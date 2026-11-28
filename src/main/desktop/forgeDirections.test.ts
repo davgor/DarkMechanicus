@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RENAME_PAUSES_MS, type RenameRetryNote } from '../../core/repo/forgeManifest'
-import { refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
+import { pausesAsked, refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
 import { scratchDir } from '../../test/gitScratch'
 import { ensureForgeDirections, FORGE_DIRECTIONS, FORGE_REPOSITORY_GUIDANCE } from './forgeDirections'
 
@@ -98,9 +98,9 @@ describe('a busy rename onto the directions', () => {
     const file = join(fixture.path, FORGE_DIRECTIONS)
     writeFileSync(file, custom)
     refuseRenames('EPERM')
-    const started = performance.now()
     ensureForgeDirections(fixture.path, onRetry)
-    expect(performance.now() - started).toBeLessThan(300)
+    expect(pausesAsked()).toEqual([RENAME_PAUSES_MS[0]])
+    expect(RENAME_PAUSES_MS[0]).toBeLessThan(300)
     expect(renamesAsked()).toBe(2)
     expect(onRetry.mock.calls).toEqual([['EPERM', file]])
     expect(readFileSync(file, 'utf8')).toContain(begin)

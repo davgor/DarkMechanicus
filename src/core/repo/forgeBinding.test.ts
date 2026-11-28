@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
+import { pausesAsked, refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
 import { scratchDir } from '../../test/gitScratch'
 import { bindForge, forgeBindingFile, withForgeTransfer } from './forgeBinding'
 import { RENAME_PAUSES_MS, type RenameRetryNote } from './forgeManifest'
@@ -39,9 +39,9 @@ describe('bindForge with a busy rename', () => {
     ['the checkout hint', ['', 'EPERM'], () => checkoutHint]
   ])('asks again after one busy refusal onto %s and binds within 300 ms', (_target, codes, target) => {
     refuseRenames(...codes)
-    const started = performance.now()
     bindForge(home, source, { member, note: 'pointer', onRetry })
-    expect(performance.now() - started).toBeLessThan(300)
+    expect(pausesAsked()).toEqual([RENAME_PAUSES_MS[0]])
+    expect(RENAME_PAUSES_MS[0]).toBeLessThan(300)
     expect(renamesAsked()).toBe(3)
     expect(onRetry.mock.calls).toEqual([['EPERM', target()]])
     expect(JSON.parse(readFileSync(forgeBindingFile(home, source), 'utf8')).member).toBe(member)
@@ -77,9 +77,9 @@ describe('withForgeTransfer advancing over a busy rename', () => {
   it('asks again after one busy refusal and records the phase within 300 ms', async () => {
     await withForgeTransfer(home, source, { target: member, force: false, onRetry }, async (_phase, advance) => {
       refuseRenames('EBUSY')
-      const started = performance.now()
       advance(2)
-      expect(performance.now() - started).toBeLessThan(300)
+      expect(pausesAsked()).toEqual([RENAME_PAUSES_MS[0]])
+      expect(RENAME_PAUSES_MS[0]).toBeLessThan(300)
       expect(renamesAsked()).toBe(2)
       expect(phase()).toBe(2)
     })
