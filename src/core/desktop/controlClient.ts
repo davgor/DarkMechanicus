@@ -19,10 +19,21 @@ type Setup = ControlClientOptions & { protocol: ControlProtocol<AnyOperation, An
 type AnyReply = ControlReplyShape<string>
 interface Prepared { requestId: string; address: string; wire: string; op: string }
 
+/**
+ * The `desktop_unavailable` message when this process was given no pipe address at all, unlike a named pipe that
+ * cannot be reached: the call ran outside the chat's shell and its `dm` launcher (DM-1151). The code stays the same.
+ */
+export function missingAddressMessage(envVar: string): string {
+  return `This process has no desktop pipe address (${envVar}): run dm from the chat's shell or its dm launcher.`
+}
+
 function inheritedAuthority(setup: Setup, requestId: string): { address: string; token: string } | { reply: AnyReply } {
   const env = setup.env ?? process.env
   const address = env[setup.envVar]
-  if (address === undefined || address === '') return { reply: setup.protocol.failure(requestId, 'desktop_unavailable') }
+  if (address === undefined || address === '') {
+    const reply = setup.protocol.failure(requestId, 'desktop_unavailable')
+    return { reply: reply.ok ? reply : { ...reply, error: { ...reply.error, message: missingAddressMessage(setup.envVar) } } as AnyReply }
+  }
   const token = env['DM_SESSION_TOKEN']
   if (token === undefined || token.trim() === '' || token.length > 1024) return { reply: setup.protocol.failure(requestId, 'unauthorized') }
   if (!serializedCredentialWithinBound(token)) return { reply: setup.protocol.failure(requestId, 'invalid_request') }

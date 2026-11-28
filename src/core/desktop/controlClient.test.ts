@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { EchoError, echoProtocol } from './__mocks__/echoProtocol'
-import { createControlClient } from './controlClient'
+import { createControlClient, missingAddressMessage } from './controlClient'
 import { createControlFrame } from './controlFrame'
 import type { ControlLimits } from './controlProtocol'
 
@@ -71,7 +71,7 @@ it('sends its own wire envelope, read from its own address variable only', async
   const seen: EchoWire[] = []
   const { address } = await endpoint('dm-echo-c-', (request) => { seen.push(request); return echoed(request) })
   const borrowed = createControlClient({ protocol: echoProtocol(), envVar: 'DM_ECHO_PIPE', env: { DM_DESKTOP_PIPE: address, DM_SESSION_TOKEN: 'grant' }, requestId: () => 'r1' })
-  expect(await borrowed.request(ECHO(1))).toEqual({ version: 1, requestId: 'r1', ok: false, error: { code: 'desktop_unavailable', message: 'Echo: desktop_unavailable.' } })
+  expect(await borrowed.request(ECHO(1))).toEqual({ version: 1, requestId: 'r1', ok: false, error: { code: 'desktop_unavailable', message: missingAddressMessage('DM_ECHO_PIPE') } })
   expect(await echoClient(address).request({ op: 'echo', args: { bytes: -1 } })).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
   expect(seen).toEqual([])
   expect(await echoClient(address).request(ECHO(3))).toMatchObject({ ok: true, data: { text: 'xxx' } })

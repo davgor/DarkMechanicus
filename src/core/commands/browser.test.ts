@@ -10,6 +10,7 @@ import { pngBytes } from '../../test/images'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { MAX_IMAGE_BYTES } from '../attachments/intake'
 import { createBrowserClient, type BrowserClient } from '../desktop/browserClient'
+import { missingAddressMessage } from '../desktop/controlClient'
 import { DomainError } from '../errors'
 import type { Workspace } from '../workspace'
 
@@ -303,7 +304,7 @@ describe('the browser pipe client', () => {
         throw new Error('unreachable')
       }
     })
-    expect(await client.request({ op: 'browser_status', args: {} })).toEqual(browserFailure(expect.any(String) as string, 'desktop_unavailable'))
+    expect(await client.request({ op: 'browser_status', args: {} })).toEqual({ ...browserFailure(expect.any(String) as string, 'desktop_unavailable'), error: { code: 'desktop_unavailable', message: missingAddressMessage('DM_BROWSER_PIPE') } })
     expect(addresses).toEqual([])
   })
 })
