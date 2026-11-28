@@ -11,6 +11,7 @@ import { createGitAdapter } from '../../src/core/repo/git'
 import { IMPORTER_VERSION, trackedChanges } from '../../src/core/repo/gitChanges'
 import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import { cpuSink, holdSummary, latencyStats, outcomeCounts } from './forge-performance-sinks'
+import { TEST_STORAGE } from '../../src/test/workspaceHarness'
 
 it('shards at the portable bundle limit and cold-imports completed revisions, history and evidence', () => {
   let created
@@ -31,8 +32,10 @@ it('shards at the portable bundle limit and cold-imports completed revisions, hi
       expect(versions[0].bundle.tickets).toHaveLength(versions[1].bundle.tickets.length)
       expect(versions[1].bundle.tickets.length).toBeLessThanOrEqual(1000)
     }
+    // A correctness check of the cold import, not a timing: the thrown-away fixture opens with the test storage that
+    // skips forced syncs (src/test/workspaceHarness.ts), which took seconds per open on a loaded Windows runner (DM-1151).
     const workspace = openWorkspace({
-      repoRoot: project.root, role: 'desktop', label: 'Profiler fixture check', transport: 'desktop', homeDir: join(root, 'home')
+      repoRoot: project.root, role: 'desktop', label: 'Profiler fixture check', transport: 'desktop', homeDir: join(root, 'home'), ...TEST_STORAGE
     })
     try {
       const { db } = workspace.ctx()

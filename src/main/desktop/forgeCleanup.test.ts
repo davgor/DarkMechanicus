@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } fr
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RENAME_PAUSES_MS, type RenameRetryNote } from '../../core/repo/forgeManifest'
-import { refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
+import { pausesAsked, refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
 import { scratchDir } from '../../test/gitScratch'
 import { cleanupForgeSource } from './forgeCleanup'
 import { installClaudeSkills, toTarget } from './skillInstall'
@@ -56,9 +56,9 @@ describe('a busy rename onto .mcp.json', () => {
     const onRetry = vi.fn<RenameRetryNote>()
     try {
       refuseRenames('EPERM')
-      const started = performance.now()
       cleanupForgeSource(root, [], onRetry)
-      expect(performance.now() - started).toBeLessThan(300)
+      expect(pausesAsked()).toEqual([RENAME_PAUSES_MS[0]])
+      expect(RENAME_PAUSES_MS[0]).toBeLessThan(300)
       expect(renamesAsked()).toBe(2)
       expect(onRetry.mock.calls).toEqual([['EPERM', file]])
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mcpServers: { other: { command: 'keep' } } })
