@@ -77,4 +77,17 @@ describe('list view and the attempt being worked on', () => {
       ['SPRINT 2', 'No goal yet', []]
     ])
   })
+
+  it('counts each sprint section its optional tickets, an empty goal named, unknown ids skipped', () => {
+    const plan = savedPlan()
+    const tickets = plan.bundle.tickets.map((item) => (item.id === 'tk_202' || item.id === 'tk_204' ? { ...item, optional: true } : item))
+    const sprints = plan.bundle.sprints.map((item) => (item.ordinal === 2 ? { ...item, goal: ' ', ticketIds: [...item.ticketIds, 'tk_999'] } : item))
+    const sections = listSections(input({ plan: { ...plan, bundle: { ...plan.bundle, tickets, sprints } } }))
+    expect(sections.map((section) => [section.goal, section.rows.length, section.optionalCount])).toEqual([
+      ['Storage foundation', 3, 0],
+      ['No goal yet', 4, 2],
+      ['Desktop editing', 3, 0]
+    ])
+    expect(sections[1]?.rows.map((row) => row.optional)).toEqual([false, true, false, true])
+  })
 })

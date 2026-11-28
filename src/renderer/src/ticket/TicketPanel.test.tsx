@@ -121,17 +121,19 @@ it('shows the planned test cases for the selected ticket', async () => {
 })
 
 describe('ticket panel optional marker', () => {
-  it('marks an optional ticket in the head row beside its state, and a required one not at all', async () => {
+  it('opens the meta line of an optional ticket with the marker, and marks a required one not at all', async () => {
     const backend = new FakeBackend()
     backend.state.ticket = { ...backend.state.ticket, ticket: { ...backend.state.ticket.ticket, optional: true } }
     renderPanel(backend)
     const panel = await screen.findByLabelText('Ticket DM-202')
     const badge = await within(panel).findByRole('img', { name: 'Optional ticket' })
-    expect([badge.textContent, badge.parentElement?.className, badge.previousElementSibling?.textContent]).toEqual([
+    expect([badge.textContent, badge.className, badge.parentElement?.className, badge.parentElement?.firstElementChild === badge]).toEqual([
       'Optional',
-      'tp-head-row',
-      'RUNNING · ATTEMPT 2'
+      'optional-badge tp-optional',
+      'tp-meta',
+      true
     ])
+    expect(badge.parentElement?.textContent).toBe('OptionalSprint 2 · Authoring through MCP · rev 4 · Read-only while run #2 is active')
     cleanup()
     renderPanel(new FakeBackend())
     const plain = await screen.findByLabelText('Ticket DM-202')

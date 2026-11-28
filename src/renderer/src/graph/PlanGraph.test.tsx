@@ -334,12 +334,15 @@ function optionalModel(): GraphModel {
 }
 
 describe('PlanGraph optional tickets', () => {
-  it('marks only the optional card, inside its head row beside the state label', () => {
+  it('marks only the optional card, with a tag on its bottom edge that leaves the state label whole', () => {
     const { container } = renderGraph('saved', optionalModel())
     const marked = [...container.querySelectorAll('.pg-card .optional-badge')].map((item) => item.closest('[data-ticket]')?.getAttribute('data-ticket'))
     expect(marked).toEqual(['tk_302'])
-    const badge = within(container.querySelector('[data-ticket="tk_302"]') as HTMLElement).getByRole('img', { name: 'Optional ticket' })
-    expect([badge.textContent, badge.className, badge.parentElement?.className]).toEqual(['Optional', 'optional-badge is-compact', 'pg-card-head'])
+    const card = container.querySelector('[data-ticket="tk_302"]') as HTMLElement
+    const badge = within(card).getByRole('img', { name: 'Optional ticket' })
+    expect([badge.textContent, badge.className, badge.parentElement === card]).toEqual(['Optional', 'optional-badge is-compact pg-optional', true])
+    expect(card.className).toBe('pg-card ew-tone-waiting is-dashed is-optional')
+    expect(card.querySelector('.pg-card-head .optional-badge')).toBe(null)
   })
 
   it('counts the optional tickets on the sprint label that holds them, and no other', () => {

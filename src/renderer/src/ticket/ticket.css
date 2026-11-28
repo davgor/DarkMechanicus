@@ -63,6 +63,11 @@
   color: var(--ink-2);
 }
 
+/* The optional marker opens the meta line, so the head row's actions keep their room. */
+.tp-optional {
+  margin-right: 8px;
+}
+
 .tp-tabs {
   display: flex;
   flex-wrap: wrap;

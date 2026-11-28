@@ -304,7 +304,6 @@ function PanelHead(props: {
           </span>
         )}
         <StatePill tone={pill.tone} label={pill.label} />
-        {detail.ticket.optional ? <OptionalBadge /> : null}
         <AutoRetryCount retries={detail.autoRetries} />
         <span className="tp-head-actions">
           {panel.canEdit ? (
@@ -323,7 +322,7 @@ function PanelHead(props: {
         </span>
       </div>
       <h2 className="tp-title">{detail.ticket.title}</h2>
-      <p className="tp-meta">{metaLine(detail, sprint?.goal ?? '', panel.plan.revisionNumber)}</p>
+      <p className="tp-meta">{detail.ticket.optional ? <OptionalBadge className="tp-optional" /> : null}{metaLine(detail, sprint?.goal ?? '', panel.plan.revisionNumber)}</p>
       <AutoRetries runner={panel.runner} retries={detail.autoRetries} onAcknowledged={props.onAcknowledged} />
       {deleting && panel.canEdit ? (
         <DeleteTicketConfirm ticketKey={detail.ticket.key} onDelete={panel.onDelete} onKeep={() => setDeleting(false)} />

@@ -27,6 +27,7 @@ function TicketNode({ data }: NodeProps<TicketFlowNode>): JSX.Element {
     `ew-tone-${card.tone}`,
     card.dashed ? 'is-dashed' : '',
     card.acceptance ? 'is-acceptance' : '',
+    card.optional ? 'is-optional' : '',
     data.active ? 'is-active' : ''
   ]
   return (
@@ -35,11 +36,11 @@ function TicketNode({ data }: NodeProps<TicketFlowNode>): JSX.Element {
       <Handle type="target" position={Position.Top} isConnectable={data.editable} />
       <span className="pg-card-head">
         <span className="pg-card-label">{card.label}</span>
-        {card.optional ? <OptionalBadge compact /> : null}
         <Hourglass card={card} onOpen={data.onOpenActivity} />
       </span>
       <span className="pg-card-title">{card.title}</span>
       {card.acceptance ? <span className="pg-kind">ACCEPTANCE</span> : null}
+      {card.optional ? <OptionalBadge compact className="pg-optional" /> : null}
       <TicketTags size={card.size} effort={card.effort} />
       <Handle type="source" position={Position.Bottom} isConnectable={data.editable} />
     </div>

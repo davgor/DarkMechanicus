@@ -266,6 +266,29 @@
   background: var(--panel-3);
 }
 
+/*
+ * OPTIONAL tag: the shared optional marker as a compact pill on the bottom edge, where ACCEPTANCE sits, so the state
+ * label keeps its whole width; on an (unusual) optional acceptance node it follows the ACCEPTANCE tag. The tag group
+ * gives way to it as it does to ACCEPTANCE.
+ */
+.pg-optional {
+  position: absolute;
+  left: 14px;
+  bottom: -8px;
+}
+
+.pg-card.is-acceptance .pg-optional {
+  left: 112px;
+}
+
+.pg-card.is-optional .pg-tags {
+  max-width: calc(100% - 118px);
+}
+
+.pg-card.is-acceptance.is-optional .pg-tags {
+  max-width: calc(100% - 216px);
+}
+
 .pg-card-title {
   font-size: 13.5px;
   line-height: 18px;
