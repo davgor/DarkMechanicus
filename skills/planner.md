@@ -86,6 +86,12 @@ Set `reasoning.effort` on every sized ticket: `low` for micro and small, `medium
 
 Precise ticket bodies are what let small workers succeed: put the context, the interfaces and file paths, and the exact verification steps in the body, so a worker never has to guess or search.
 
+**Deep or high-risk tickets.** For a `deep` ticket or one whose wrong call is costly, write a code-level edit plan into the body: the files and functions to change, the changes in order, and the test that fails first. Say in the body that the orchestrator runs a short reviewer pass on the approach before coding. Workers handed an exact edit plan commit in minutes; workers left to rediscover a deep subsystem stall.
+
+**Serial chains.** Tickets that change the same file one after another run strictly in sequence. Split work by file ownership so each ticket owns its files and can run in parallel; where that is impossible, make the chain one ticket for one worker.
+
+**Fresh-copy epics.** When an epic runs on a fresh copy (a new clone, folder or branch), never reference a commit, branch or worktree that does not exist there. Verify each one exists while planning (for example `git cat-file -e <sha>`, `git ls-remote <remote> <branch>`, `git worktree list`) before you put it in a body, a reference or the epic branch.
+
 By default, only the project's Definition of Done gates acceptance. Any further standard applies to an epic only when the plan states it, either in a "Standards" section of the epic intent or in a ticket's body. That covers tests written first, test-quality grading such as Fireguard, coverage targets beyond the Definition of Done, and a per-sprint grading ticket. Never add one by default. The one exception is corrective work created from a retro experiment (`create_corrections`, see "Corrective work from a retro" below): it adds a Fireguard ticket per repository by default, because the plan that holds a corrective sprint states it. Keep that ticket unless the person asks to drop it (`fireguard: false`), and say why in the plan rationale when it is dropped.
 
 For each ticket provide:
