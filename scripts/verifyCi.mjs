@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { evaluateCoverage } from './coverageSummary.mjs'
 
@@ -76,10 +77,10 @@ export function formatCoverage(coverage) {
 
 /**
  * @param {{ argv: string[], run: Runner, log: (line: string) => void, now: () => number,
- *   loadThresholds: () => Promise<Record<string, number>> }} io
+ *   sleep: (ms: number) => Promise<void>, loadThresholds: () => Promise<Record<string, number>> }} io
  * @returns {Promise<number>} exit code
  */
-export async function verifyCi({ argv, run, log, now, loadThresholds }) {
+export async function verifyCi({ argv, run, log, now, sleep, loadThresholds }) {
   const { base } = parseArgs(argv)
   const output = outputOf(run)
   const state = headState(run, output)
@@ -95,12 +96,45 @@ export async function verifyCi({ argv, run, log, now, loadThresholds }) {
   const runId = /\/actions\/runs\/(\d+)/.exec(dispatched)?.[1]
   if (!runId) throw new Error(`gh workflow run printed no run URL (gh 2.87 or later prints it): ${dispatched}`)
   log(`verify:ci dispatched CI Checks for ${branch} at ${head} (Fireguard base ${base}): ${dispatched}`)
-  run('gh', ['run', 'watch', runId, '--exit-status', '--interval', '30'], { inherit: true })
-
-  const view = JSON.parse(output('gh', ['run', 'view', runId, '--json', 'url,headSha,jobs']))
+  await untilReadable(run, runId, { now, sleep, started })
+  const view = completedRun(run, output, runId)
   const seconds = Math.round((now() - started) / 1000)
   const coverage = await mergedCoverage(run, runId, loadThresholds)
   return report(log, { view, head, seconds, coverage }) ? 0 : 1
+}
+
+/** How long after the dispatch the run may stay unreadable (GitHub creates it asynchronously), and the poll interval. */
+const READABLE_WITHIN_MS = 120_000
+const READABLE_POLL_MS = 5_000
+
+/**
+ * The dispatch answers before its run can be read (`gh run watch` then fails with HTTP 404), so poll the run until
+ * GitHub serves it, failing with the last error once READABLE_WITHIN_MS have passed since the dispatch.
+ * @param {Runner} run @param {string} runId
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, started: number }} clock
+ */
+async function untilReadable(run, runId, { now, sleep, started }) {
+  for (;;) {
+    const result = run('gh', ['run', 'view', runId, '--json', 'status'])
+    if (result.status === 0) return
+    if (now() - started >= READABLE_WITHIN_MS) {
+      throw new Error(`CI Checks run ${runId} was not readable within ${READABLE_WITHIN_MS / 1000} s of its dispatch: ${result.stderr.trim()}`)
+    }
+    await sleep(READABLE_POLL_MS)
+  }
+}
+
+/**
+ * Watches the run to its end and reads it; a run that is not complete has no check results, so that is an error.
+ * @param {Runner} run @param {ReturnType<typeof outputOf>} output @param {string} runId
+ */
+function completedRun(run, output, runId) {
+  const watch = run('gh', ['run', 'watch', runId, '--exit-status', '--interval', '30'], { inherit: true })
+  const view = JSON.parse(output('gh', ['run', 'view', runId, '--json', 'url,headSha,status,jobs']))
+  if (view.status !== 'completed') {
+    throw new Error(`CI Checks run ${runId} is not complete (status ${view.status}) after gh run watch exited ${watch.status}: ${watch.stderr.trim()}`)
+  }
+  return view
 }
 
 /**
@@ -161,7 +195,7 @@ function spawnRunner(command, args, options = {}) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const loadThresholds = async () => (await import('./changedCoverage.mjs')).loadVitestConfig().then((config) => config.thresholds)
-  verifyCi({ argv: process.argv.slice(2), run: spawnRunner, log: console.log, now: Date.now, loadThresholds }).then(
+  verifyCi({ argv: process.argv.slice(2), run: spawnRunner, log: console.log, now: Date.now, sleep, loadThresholds }).then(
     (code) => process.exit(code),
     (error) => {
       console.error(`verify:ci error: ${error instanceof Error ? error.message : String(error)}`)
