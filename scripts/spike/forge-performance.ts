@@ -14,7 +14,7 @@ import { createRequire } from 'node:module'
 import { join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { buildSync } from 'esbuild'
-import { seedProject, withFixture } from './forge-performance-fixture'
+import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import type { ProfileRun } from './forge-performance-main'
 
 const MODES = ['probe', 'matrix', 'production', 'revamp'] as const
@@ -111,16 +111,13 @@ withFixture((root) => {
   mkdirSync(userData)
   mkdirSync(home)
   const small = seedProject(join(root, 'unrelated-small'), 5)
-  const projects = SIZES[mode].map((count) => seedProject(join(root, `tickets-${count}`), count))
-  // Real stores are committed, which lets git scope a reconcile (DM-961). `DM_REVAMP_COMMIT_FIXTURE=0` leaves each
-  // generated project uncommitted: HEAD is then unborn and every reconcile that misses its fingerprint reads everything.
-  if (mode === 'revamp' && process.env['DM_REVAMP_COMMIT_FIXTURE'] !== '0') {
-    for (const project of projects) {
-      execFileSync('git', ['-C', project.root, 'add', '-A'], { stdio: 'ignore' })
-      execFileSync('git', ['-C', project.root, '-c', 'user.name=Profiler', '-c', 'user.email=profiler@example.invalid', 'commit', '-qm', 'Fixture'])
-    }
-  }
-  const realStore = realSource === undefined ? undefined : copyRealStore(resolve(realSource), join(root, 'DarkMechanicus'))
+  const projects = SIZES[mode].map((count) => {
+    const path = join(root, `tickets-${count}`)
+    return mode === 'revamp' ? revampFixture(path, count) : seedProject(path, count)
+  })
+  // The smoke run (PR CI) runs the real-store stage too, on a small generated store: CI has no real store to copy.
+  const realStore = realSource !== undefined ? copyRealStore(resolve(realSource), join(root, 'DarkMechanicus'))
+    : smoke ? revampFixture(join(root, 'real-store-smoke'), 10).root : undefined
   writeFileSync(join(userData, 'folders.json'), JSON.stringify({
     version: 1, folders: [{ path: small.root, addedAt: '2026-01-01T00:00:00.000Z' }]
   }))
@@ -136,4 +133,11 @@ withFixture((root) => {
   writeFileSync(configFile, JSON.stringify(config))
   runProfiler(root, configFile, userData, result)
 })
+if (smoke) {
+  // A smoke run that skipped a stage has not shaken it out: require a row from every stage of the matrix.
+  const stages = ['identity', 'cold-open', 'view', 'click-to-paint', 'footer-idle', 'unchanged-reconcile', 'lock-holds', 'cli-call', 'cli-agents', 'real-store-open', 'real-store-epic']
+  const written = new Set<unknown>(readFileSync(resultPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)?.stage))
+  const missing = stages.filter((stage) => !written.has(`revamp-${stage}`))
+  if (missing.length > 0) throw new Error(`The smoke run wrote no row for: ${missing.join(', ')}.`)
+}
 console.log(`Saved ${mode} evidence to ${resultPath}`)

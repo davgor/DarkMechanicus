@@ -185,14 +185,14 @@ jobs:
       # on changed lines) so a typical PR grades in about 2 minutes, up to 40 shards. Runs no test.
       # The account starts at most CI_RUNNER_LIMIT jobs at once (a quiet run peaked at 40 with 14
       # grading shards queued, run 46181503154): the plan leaves room for the Vitest shards (the same
-      # history plan as shard-plan) plus lint, build, deadcode on a dispatch and one hand-off job, so no
+      # history plan as shard-plan) plus lint, build, harness-smoke, deadcode on a dispatch and one hand-off job, so no
       # shard waits a wave.
       - name: Plan grading shards from the diff
         id: plan
         env:
           FIREGUARD_BASE_REF: ${{ steps.scope.outputs.base }}
           CI_RUNNER_LIMIT: '40'
-          OTHER_JOBS: ${{ github.event_name == 'workflow_dispatch' && '4' || '3' }}
+          OTHER_JOBS: ${{ github.event_name == 'workflow_dispatch' && '5' || '4' }}
           GH_TOKEN: ${{ github.token }}
           CI_HISTORY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -344,6 +344,35 @@ jobs:
           name: delivery-standards-desktop
           path: out/standards-evidence/*.png
           if-no-files-found: error
+
+  # The native measurement harness (scripts/spike/forge-performance.ts) at smoke scale: every stage of the revamp
+  # matrix once, on a 100-ticket fixture plus a 10-ticket store for the real-store stage, in the built desktop. It
+  # catches harness defects here instead of an hour into a full matrix run, which stays a manual run
+  # (docs/reports/performance-revamp.md).
+  harness-smoke:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run every harness stage once
+        env:
+          DM_REVAMP_SMOKE: '1'
+        run: node --import tsx scripts/spike/forge-performance.ts revamp out/harness-smoke.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: harness-smoke
+          path: out/harness-smoke.jsonl
+          if-no-files-found: warn
 
   # Pull requests and main pushes run deadcode in deadcode.yml; a dispatch runs it here so one run holds every check.
   deadcode:

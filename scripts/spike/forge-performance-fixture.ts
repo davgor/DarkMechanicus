@@ -132,3 +132,17 @@ const AGENT_CARDS = 12
 function requireFlushed(outcome: ReturnType<typeof flush>): void {
   if (outcome.failed !== 0) throw new Error(JSON.stringify(outcome.errors))
 }
+
+/**
+ * A revamp-matrix fixture of `tickets` tickets in `root`, committed as a real store's records are. A generated project
+ * is a fresh `git init`: left uncommitted its HEAD is unborn, so git cannot scope a reconcile (DM-961) and every
+ * reconcile that misses its fingerprint reads the whole store. `DM_REVAMP_COMMIT_FIXTURE=0` keeps that unborn mode.
+ */
+export function revampFixture(root: string, tickets: number, env: NodeJS.ProcessEnv = process.env): ProfileProject {
+  const project = seedProject(root, tickets)
+  if (env['DM_REVAMP_COMMIT_FIXTURE'] === '0') return project
+  execFileSync('git', ['-C', project.root, 'add', '-A'], { stdio: 'ignore' })
+  execFileSync('git', ['-C', project.root, '-c', 'user.name=Profiler', '-c', 'user.email=profiler@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture'])
+  return project
+}
