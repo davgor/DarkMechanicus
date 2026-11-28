@@ -3,7 +3,6 @@ id: orchestrator.lost-claim-dispatched
 type: procedure
 title: "A lost claim a worker may hold: let it report or reconcile it"
 scope.roles: [orchestrator]
-scope.events: [run.recovery]
 scope.topics: [lost-claim-response]
 priority: 75
 ---

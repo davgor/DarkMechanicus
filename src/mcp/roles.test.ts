@@ -142,6 +142,8 @@ const ORCHESTRATOR_TOOLS = [
   'advance_sprint',
   // ticket.auto_retry: the orchestrator's own bounded retry of a ticket at its retry limit.
   'retry_ticket',
+  // ticket.close_optional: closing an optional, undispatched ticket as not needed, with a reason.
+  'close_optional_ticket',
   // epic.transfer: carrying out a transfer the person queued.
   'start_transfer',
   'record_transfer_item',

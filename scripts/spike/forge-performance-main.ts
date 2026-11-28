@@ -19,6 +19,7 @@ import type { ProfileProject } from './forge-performance-fixture'
 import type { OwnerAction, OwnerReply } from './forge-performance-owner'
 import { absoluteNow, identity, loopSink } from './forge-performance-sinks'
 import { revampProject, revampRealStore, type RevampDeps } from './forge-performance-revamp'
+import { ensureRendererSink } from './forge-performance-session'
 import { fireFifteenSecondTimers, installTaps } from './forge-performance-taps'
 
 export interface ProfileRun {
@@ -215,6 +216,8 @@ function rendererCommand<T>(window: BrowserWindow, project: ProfileProject, name
 }
 
 async function livenessDuring(window: BrowserWindow, project: ProfileProject, operation: () => Promise<unknown>) {
+  // A renderer reload (click to paint reloads the shell) drops the sink: reinstall it before reading.
+  await ensureRendererSink(window.webContents, 'dmPerfRead', renderSink)
   await window.webContents.executeJavaScript('window.dmPerfRead()')
   mainSink.read()
   const start = performance.now()
@@ -496,8 +499,6 @@ async function revamp(window: BrowserWindow): Promise<void> {
   try {
     for (const project of config.projects) {
       await trackCold(window, project)
-      // Click to paint reloads the renderer, which drops the liveness sink: reinstall it when it is gone.
-      await window.webContents.executeJavaScript(`typeof window.dmPerfRead === 'function' || ${renderSink}`)
       // The owner answers at once and imports on its sync lane (DM-963): the cold open lasts until the epics are listed.
       const cold = await livenessDuring(window, config.small, async () => {
         for (;;) {

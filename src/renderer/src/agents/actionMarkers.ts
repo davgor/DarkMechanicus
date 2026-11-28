@@ -123,6 +123,7 @@ const PHRASES: Readonly<Record<string, Phrases>> = {
   get_checkpoint: { doing: 'reading the checkpoint', done: 'read the checkpoint', failed: 'could not read the checkpoint' },
   advance_sprint: { doing: 'advancing the sprint', done: 'advanced the sprint', failed: 'could not advance the sprint' },
   retry_ticket: { doing: 'retrying a ticket', done: 'retried a ticket', failed: 'could not retry a ticket' },
+  close_optional_ticket: { doing: 'closing an optional ticket', done: 'closed an optional ticket as not needed', failed: 'could not close an optional ticket' },
   redraft_next_sprint: { doing: 'redrafting the next sprint', done: 'redrafted the next sprint', failed: 'could not redraft the next sprint' }
 }
 

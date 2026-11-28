@@ -158,6 +158,7 @@ export const COMMAND_CAPABILITIES: Readonly<Record<CommandName, Capability>> = {
   authorizeAutoContinue: 'run.authorize_auto',
   grantRetry: 'ticket.retry_grant',
   retryTicket: 'ticket.auto_retry',
+  closeOptionalTicket: 'ticket.close_optional',
   acknowledgeAutoRetry: 'ticket.retry_acknowledge',
   addAttachment: 'attachment.write',
   uploadAttachment: 'attachment.write',

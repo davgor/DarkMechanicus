@@ -1,6 +1,5 @@
 import { buildSync } from 'esbuild'
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { once } from 'node:events'
 import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +18,9 @@ const WRITER_BUSY = 'DM_FIXTURE_SQLITE_BUSY'
 const WAL_READY = 'DM_FIXTURE_WAL_READY'
 const REPORT_COMMITTED = 'DM_FIXTURE_REPORT_COMMITTED'
 const CLOSE_BUSY = 'DM_FIXTURE_CLOSE_BUSY'
+const CLOCK_ADVANCED = 'DM_FIXTURE_CLOCK_ADVANCED'
+/** Past the 10 s a CLI session without a supervisor still gives a contended write (`contentionTimeoutMs`). */
+const PAST_FORMER_DEADLINE_MS = 10_100
 let bundleDir: string
 let cliPath: string
 
@@ -33,6 +35,13 @@ const SQLITE_TRACE = `
       let tested = false;
       let wroteReport = false;
       let committedReport = false;
+      // The CLI's contention deadline is measured on performance.now (database.ts). In 'past-deadline' mode the child's
+      // clock jumps past the former deadline at its first busy write, so the test needs no ten-second real wait.
+      let clockOffset = 0;
+      if (mode === 'past-deadline') {
+        const monotonicNow = performance.now.bind(performance);
+        performance.now = () => monotonicNow() + clockOffset;
+      }
       function contentionProbe(db) {
         const timeout = busyTimeout(db);
         sqliteExec.call(db, 'PRAGMA busy_timeout = 0');
@@ -59,6 +68,10 @@ const SQLITE_TRACE = `
           if (begins && error.errcode === 5) {
             if (committedReport) emit(${JSON.stringify(CLOSE_BUSY)}, busyTimeout(this));
             else emit(${JSON.stringify(WRITER_BUSY)});
+            if (mode === 'past-deadline' && clockOffset === 0) {
+              clockOffset = ${PAST_FORMER_DEADLINE_MS};
+              emit(${JSON.stringify(CLOCK_ADVANCED)}, clockOffset);
+            }
           }
           throw error;
         }
@@ -116,12 +129,14 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+type FixtureMode = 'probe' | 'audit-close' | 'past-deadline'
+
 class WorkerCli {
   private readonly children = new Set<ChildProcess>()
 
   constructor(private readonly fixture: Harness) {}
 
-  private start(token: string, command: string, json: string, mode?: 'probe' | 'audit-close') {
+  private start(token: string, command: string, json: string, mode?: FixtureMode) {
     return spawn(process.execPath, [cliPath, '--repo', this.fixture.root, 'call', command, mode === 'audit-close' ? json : '-'], {
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'], cwd: this.fixture.root, env: {
         ...process.env, DARKMECHANICUS_HOME: this.fixture.homeDir, DM_SESSION_TOKEN: token, DM_CONTENTION_FIXTURE: mode
@@ -129,7 +144,7 @@ class WorkerCli {
     }) as ChildProcessWithoutNullStreams // The first three descriptors are explicitly piped above.
   }
 
-  call(token: string, command: string, args: object, mode?: 'probe' | 'audit-close') {
+  call(token: string, command: string, args: object, mode?: FixtureMode) {
     const json = JSON.stringify(args)
     const child = this.start(token, command, json, mode)
     this.children.add(child)
@@ -171,7 +186,7 @@ class WorkerCli {
     if (mode !== 'audit-close') child.stdin.end(json)
     return {
       child, outcome, writing: writing.promise, committed: committed.promise, closing: closing.promise,
-      allowAuditClose: () => child.stdin.end()
+      allowAuditClose: () => child.stdin.end(), stderr: () => stderr
     }
   }
 
@@ -275,13 +290,15 @@ it.concurrent('waits past the former CLI deadline and commits a blocked report o
     const { desktop, comments, one } = await fixture(harness)
     const db = desktop.ctx().db
     holdAuthorizedWrite(db, comments.ticketId)
-    const call = cli.call(one.token, 'add_comment', { ...comments, body: 'Queued report', idempotencyKey: 'blocked-report' })
+    const call = cli.call(one.token, 'add_comment', { ...comments, body: 'Queued report', idempotencyKey: 'blocked-report' }, 'past-deadline')
+    const waited = waitedOnWriter(call.child, 2)
     try {
-      const progress = once(call.child, 'message')
+      // The child's clock passes the former deadline at its first busy write. A second wait on the writer after that,
+      // with the CLI still running and nothing committed, is waiting past the deadline without ten real seconds of it.
       await call.writing
-      const [message] = await beforeDeadline(progress, 2_000, 'CLI did not notify its supervisor')
-      expect(message).toBe('dm.sqlite.writer-busy')
-      await delay(10_100)
+      await beforeDeadline(waited, 2_000, 'CLI never waited on the writer again after its clock passed the former deadline')
+      expect(call.stderr()).toContain(`${CLOCK_ADVANCED} ${PAST_FORMER_DEADLINE_MS}`)
+      expect(call.child.exitCode).toBeNull()
       expect(db.get('SELECT key FROM idempotency WHERE key = ?', 'blocked-report')).toBeUndefined()
     } finally {
       db.exec('ROLLBACK')
@@ -372,6 +389,64 @@ it('preserves a live heartbeat, one idempotent report and claim fencing across o
     const lease = db.get<{ state: string; seconds: number }>(
       'SELECT state, unixepoch(lease_expires_at) - unixepoch(heartbeat_at) AS seconds FROM attempts WHERE id = ?', running.attemptId)
     expect(lease).toEqual({ state: 'running', seconds: 90 })
+  } finally {
+    await cli.close()
+    holder?.close()
+    harness.cleanup()
+  }
+})
+
+/** Resolves once `child` has told its supervisor `count` times that it is waiting on a competing writer, or has exited. */
+function waitedOnWriter(child: ChildProcess, count: number): Promise<void> {
+  const { promise, resolve } = deferred<void>()
+  let seen = 0
+  child.on('message', (message) => {
+    if (message === 'dm.sqlite.writer-busy' && ++seen >= count) resolve()
+  })
+  child.once('close', () => resolve())
+  return promise
+}
+
+it('renews three live leases from concurrent CLI heartbeats while another process holds the repo-mode writer', async () => {
+  const harness = createHarness()
+  const cli = new WorkerCli(harness)
+  let holder: Db | undefined
+  try {
+    harness.clock.set(new Date().toISOString())
+    const desktop = harness.open('desktop')
+    await desktop.initializeRepository({ name: 'Contended heartbeats', mode: 'repo' })
+    const epic = await desktop.createEpic({ title: 'Keep claims alive' })
+    await dropAcceptanceNodes(desktop, epic.id)
+    const refs = ['a', 'b', 'c'] as const
+    const draft = await desktop.updatePlanDraft({ epicId: epic.id, ops: refs.map(ref => (
+      { op: 'add_ticket' as const, ref, sprint: '1', ticket: { title: `Ticket ${ref}` } }
+    )) })
+    await desktop.savePlan({ epicId: epic.id, expectedDraftRevision: draft.draftRevision })
+    const orchestrator = harness.open('orchestrator')
+    const { id: runId } = await orchestrator.startRun({ epicId: epic.id })
+    const { token } = await desktop.issueGrant({ role: 'worker', label: 'heartbeats' })
+    const claims = await Promise.all(refs.map(async (ref) => {
+      const { attempt, packet } = issued(await orchestrator.claimTicket({ runId, ticketId: draft.refMap[ref]!, worker: { label: ref }, leaseSeconds: 60 }))
+      return { attemptId: attempt.id, claimToken: packet.claimToken }
+    }))
+    const db = desktop.ctx().db
+    const writer = holder = openDatabase(db.path, { synchronous: 'off' })
+    writer.exec('BEGIN IMMEDIATE')
+    writer.run("UPDATE comments SET body = body WHERE 0")
+    const calls = claims.map(claim => cli.call(token, 'heartbeat_attempt', { ...claim, progress: { note: 'still working' } }))
+    // Held past each CLI's SQLite busy timeout at least twice over: a refusal at the first timeout would have exited.
+    await beforeDeadline(Promise.all(calls.map(call => waitedOnWriter(call.child, 2))), 8_000, 'CLI heartbeats never waited on the writer')
+      .finally(() => writer.exec('COMMIT'))
+    const outcomes = await Promise.all(calls.map(call => call.outcome))
+    for (const [index, outcome] of outcomes.entries()) {
+      expect(outcome).toMatchObject({ code: 0, envelope: { ok: true, data: { id: claims[index]!.attemptId, state: 'running' } } })
+    }
+    const now = Date.now()
+    for (const claim of claims) {
+      const row = db.get<{ state: string; lease_expires_at: string }>('SELECT state, lease_expires_at FROM attempts WHERE id = ?', claim.attemptId)
+      expect(row?.state).toBe('running')
+      expect(Date.parse(row!.lease_expires_at)).toBeGreaterThan(now)
+    }
   } finally {
     await cli.close()
     holder?.close()

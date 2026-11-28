@@ -139,6 +139,7 @@ import type {
   RepositoryView,
   ResolveEpicConflictView,
   RetryTicketResult,
+  CloseOptionalTicketResult,
   RevisionSummaryView,
   RowCheckView,
   RunView,
@@ -280,6 +281,17 @@ export interface HeartbeatAttemptInput {
   leaseSeconds?: number
   /** A short working note shown with the attempt; kept locally, never exported with the run history. */
   progress?: { note: string; step?: string }
+  /**
+   * DM-999: the size of the worktree's diff against the commit the claim started from, as counts only (never paths
+   * or contents). The run view flags a live claim that still reports none after the plan's no-diff alert minutes.
+   */
+  worktree?: WorktreeDiffReport
+}
+
+/** Counts of a claim's worktree diff against its start commit: committed, uncommitted and untracked changes. */
+export interface WorktreeDiffReport {
+  changedFiles: number
+  changedLines: number
 }
 
 export interface SubmitAttemptInput {
@@ -369,6 +381,8 @@ interface AddAttachmentInput {
   path: string
   label: string
   purpose: AttachmentPurpose
+  /** A claim holder's token: the call renews that live claim's lease. */
+  claimToken?: string
 }
 
 /** An image's bytes sent by the desktop app (never a path). */
@@ -396,6 +410,8 @@ export interface AddCommentInput {
   /** Staged image ids (`addAttachment`) to attach, at most 20; either purpose. */
   attachments?: string[]
   idempotencyKey?: string
+  /** A claim holder's token: the call renews that live claim's lease. */
+  claimToken?: string
 }
 
 export interface AddKanbanMessageInput {
@@ -405,6 +421,8 @@ export interface AddKanbanMessageInput {
   /** Staged image ids (`addAttachment`) to attach, at most 20; either purpose. */
   attachments?: string[]
   idempotencyKey?: string
+  /** A card claim holder's token: the call renews that live claim's lease. */
+  claimToken?: string
 }
 
 /** A new Kanban card's content. It always starts in Backlog; the key and author come from the server. */
@@ -450,7 +468,7 @@ export interface LaunchKanbanCardsInput {
 /** Claims a card queued by desktop Play or an authorized orchestrator launch. */
 export interface ClaimKanbanCardInput {
   cardId: string
-  /** 30 to 86,400 seconds; 900 when omitted. */
+  /** 30 to 86,400 seconds; 3,600 when omitted. */
   leaseSeconds?: number
   idempotencyKey?: string
 }
@@ -933,6 +951,8 @@ export interface CommandApi {
    * this time; bounded per ticket over every run of the epic by the plan's `autoRetryLimit` (then `retry_escalation_required`).
    */
   retryTicket(input: { runId: string; ticketId: string; failureReason: string; newApproach: string }): Promise<RetryTicketResult>
+  /** Orchestrator only: closes an optional, undispatched ticket as not needed in the run, with a reason; never acceptance. */
+  closeOptionalTicket(input: { runId: string; ticketId: string; reason: string }): Promise<CloseOptionalTicketResult>
   /** Desktop only: records that the person read an orchestrator retry; it never gates a claim or the run. */
   acknowledgeAutoRetry(input: { runId: string; ticketId: string; number: number }): Promise<AutoRetryView>
 

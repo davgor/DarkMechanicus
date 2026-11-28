@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest'
+import { DomainError } from '../../core/errors'
 import type { CommandName } from '../../shared/domain/api'
 import { areaServer, callTool, type McpRig, sampleId, withRig } from '../../test/mcpHarness'
-import { createCannedApi, type StubApi } from '../../test/stubApi'
+import { createCannedApi, createStubApi, type StubApi } from '../../test/stubApi'
 import { registerCheckpointTools } from './checkpoints'
 
 const EPIC = sampleId('epic')
 const RUN = sampleId('run')
 const SPRINT = sampleId('sprint')
+const TICKET = sampleId('ticket')
+const REPORT_ID = sampleId('report')
+const EXPERIMENT = sampleId('experiment')
 const MARKER = { marker: 'canned' }
+const NOT_NEEDED = 'The sprint goal was met without it.'
+const FAILED = 'Both attempts timed out on the shared host.'
+const APPROACH = 'Split the work and run the slow check in CI.'
 
 function inRig<T>(api: StubApi, body: (rig: McpRig) => Promise<T>): Promise<T> {
   return withRig(areaServer(registerCheckpointTools), api, body)
@@ -64,6 +71,43 @@ const CASES: Case[] = [
     args: { runId: RUN },
     method: 'redraftNextSprint',
     input: { runId: RUN }
+  },
+  {
+    tool: 'close_optional_ticket',
+    args: { runId: RUN, ticketId: TICKET, reason: NOT_NEEDED },
+    method: 'closeOptionalTicket',
+    input: { runId: RUN, ticketId: TICKET, reason: NOT_NEEDED }
+  },
+  {
+    tool: 'retry_ticket',
+    args: { runId: RUN, ticketId: TICKET, failureReason: FAILED, newApproach: APPROACH },
+    method: 'retryTicket',
+    input: { runId: RUN, ticketId: TICKET, failureReason: FAILED, newApproach: APPROACH }
+  },
+  {
+    tool: 'preview_corrections',
+    args: { reportId: REPORT_ID, experimentIds: [EXPERIMENT], target: { kind: 'new_sprint' } },
+    method: 'previewCorrections',
+    input: { reportId: REPORT_ID, experimentIds: [EXPERIMENT], target: { kind: 'new_sprint' } }
+  },
+  {
+    tool: 'create_corrections',
+    args: { reportId: REPORT_ID, experimentIds: [EXPERIMENT], expectedDraftRevision: 3 },
+    method: 'createCorrections',
+    input: { reportId: REPORT_ID, experimentIds: [EXPERIMENT], expectedDraftRevision: 3 }
+  },
+  {
+    tool: 'get_retro_findings',
+    args: { reportId: REPORT_ID, reportRevision: 2 },
+    method: 'getRetroFindings',
+    input: { reportId: REPORT_ID, reportRevision: 2 }
+  },
+  { tool: 'get_experiment', args: { experimentId: EXPERIMENT }, method: 'getExperiment', input: { experimentId: EXPERIMENT } },
+  {
+    tool: 'record_experiment_event',
+    args: { experimentId: EXPERIMENT, event: { kind: 'status', status: 'selected' }, idempotencyKey: 'xp-1' },
+    method: 'recordExperimentEvent',
+    input: { experimentId: EXPERIMENT, event: { kind: 'status', status: 'selected' }, idempotencyKey: 'xp-1' }
   },
   { tool: 'get_run_events', args: {}, method: 'listEvents', input: {} },
   {
@@ -181,6 +225,38 @@ describe('checkpoint input validation', () => {
       await callTool(rig, 'get_run_events', { sinceSeq: 0, limit: 1 })
       await callTool(rig, 'get_run_events', { limit: 500 })
       expect(api.calls.map((call) => call.input)).toEqual([{ sinceSeq: 0, limit: 1 }, { limit: 500 }])
+    })
+  })
+})
+
+describe('close_optional_ticket', () => {
+  it('passes a refusal of a required ticket back as a structured failure', async () => {
+    const api = createStubApi({
+      closeOptionalTicket: async () => {
+        throw new DomainError('unauthorized_transition', 'DM-1 is required: only an optional work ticket can be closed as not needed.')
+      }
+    })
+    await inRig(api, async (rig) => {
+      const outcome = await callTool(rig, 'close_optional_ticket', { runId: RUN, ticketId: TICKET, reason: NOT_NEEDED })
+      expect(outcome.isError).toBe(true)
+      expect(outcome.payload).toEqual({
+        ok: false,
+        error: { code: 'unauthorized_transition', message: 'DM-1 is required: only an optional work ticket can be closed as not needed.' }
+      })
+      expect(api.calls).toEqual([{ name: 'closeOptionalTicket', input: { runId: RUN, ticketId: TICKET, reason: NOT_NEEDED } }])
+    })
+  })
+
+  it.each([
+    ['without a reason', { runId: RUN, ticketId: TICKET }],
+    ['with an overlong reason', { runId: RUN, ticketId: TICKET, reason: 'x'.repeat(5000) }],
+    ['with a malformed ticket id', { runId: RUN, ticketId: 'DM-1', reason: NOT_NEEDED }]
+  ])('rejects a call %s without calling the command', async (_label, args) => {
+    const api = createCannedApi({ closeOptionalTicket: MARKER })
+    await inRig(api, async (rig) => {
+      const outcome = await callTool(rig, 'close_optional_ticket', args)
+      expect(outcome.isError).toBe(true)
+      expect(api.calls).toEqual([])
     })
   })
 })

@@ -250,13 +250,14 @@ A session lists only the tools its role may call. Each tool adapts one command, 
 | Run overhead usage: `record_run_metrics` | | yes | | yes |
 | Checkpoints: `submit_sprint_report`, `redraft_next_sprint`, `advance_sprint` | | yes | | |
 | Retrying a ticket at its retry limit (`ticket.auto_retry`): `retry_ticket` | | yes | | |
+| Closing an optional, undispatched ticket as not needed (`ticket.close_optional`): `close_optional_ticket` | | yes | | |
 | Experiments: `record_experiment_event` | | yes | | |
 | Linear transfer (`epic.transfer`): `start_transfer`, `record_transfer_item`, `submit_transfer_readback` | | yes | | |
 | Kanban launch and claim: `launch_kanban_cards`, `claim_kanban_card` | | yes | | |
 | Kanban reporting (`kanban.report`): `heartbeat_kanban_card`, `submit_kanban_card`, `fail_kanban_card` | | yes | yes | |
 | Browser (`browser.drive`; drives the GUI chat's visible in-app browser, page content is untrusted): `browser_status`, `browser_read` (read-only), `browser_navigate`, `browser_click`, `browser_type`, `browser_press`, `browser_screenshot` | | yes | yes | |
 | Agent mail (`mail.use`; listed, but always `unauthorized` over MCP): `get_agent_identity`, `list_agent_peers`, `send_agent_message`, `read_agent_inbox`, `acknowledge_agent_messages`, `get_agent_mail_status` | yes | yes | yes | yes |
-| **Total** | 82 (83 with `--allow-save`) | 125 (125 with `--allow-save`) | 77 | 67 |
+| **Total** | 82 (83 with `--allow-save`) | 126 (126 with `--allow-save`) | 77 | 67 |
 
 An `orchestrator` lists `save_plan` and the narrow permission decision tool with or without Allow save. Explicitly disabled sessions (`--no-allow-save`) gain general saving only after approval; their separate own-run saving rule remains. `decide_save_permission` always checks original explicit authority server-side, so acquired saving cannot delegate it. `--allow-save` has no effect for `worker` and `reviewer`. No role lists a tool for the desktop-only actions: no tool presses Play on a Kanban card, approves one or kicks one back (`kanban.play` and `kanban.review` belong to a person in the desktop app).
 
@@ -352,6 +353,8 @@ A message on stdin longer than 32,000,000 bytes (`MCP_MESSAGE_MAX_BYTES`) is not
 The eight shipped skills are served as MCP prompts: `darkmechanicus-planner`, `darkmechanicus-graph-planner`, `darkmechanicus-orchestrator`, `darkmechanicus-worker`, `darkmechanicus-reviewer`, `darkmechanicus-sprint-reporter`, `darkmechanicus-linear-transfer`, and `darkmechanicus-collaboration`. Load the one that matches the job before starting. `get_capabilities` reports the skills version, and runs record it.
 
 `heartbeat_attempt` takes an optional `progress` field: a note (at most 280 characters) and an optional step label (at most 64 characters) showing what work is in progress. The worker and orchestrator skills tell agents to send one with each heartbeat. The server stores the last 200 notes per attempt as local working data, never exports them with run history, and masks anything shaped like a claim token before storing. A refused heartbeat stores no note.
+
+It also takes an optional `worktree` field, `{ changedFiles, changedLines }`: the size of the worker's worktree diff against the commit its claim started from (committed, uncommitted and untracked changes), counts only, never paths or contents. The worker skill tells workers to send it with each heartbeat. Each attempt in `get_run` (and the heartbeat's answer) carries `worktree`: `state` is `unknown` until a heartbeat reports a diff, then `no_diff` or `changed`; `stalled` is true for a live claim (claimed or running) that still reports `no_diff` the plan's `noDiffAlertMinutes` (default 15) after it was claimed, and the desktop's attempts strip shows "no diff after N min" for it. A diff clears the flag. The flag is for the orchestrator's supervision alarms only: it never fails, expires or re-claims the attempt.
 
 For a folder of Git repositories (one project over several repositories, set up with `initialize_repository` and `layout: "multi_repo"`), see [Work across a folder of repositories](multi-repo-folders.md).
 

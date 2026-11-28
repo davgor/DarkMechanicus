@@ -88,3 +88,36 @@ describe('ListView hourglass', () => {
     expect(screen.queryAllByRole('button', { name: /is being worked on/ })).toEqual([])
   })
 })
+
+describe('ListView optional tickets', () => {
+  function optionalInput(): Partial<GraphInput> {
+    const plan = savedPlan()
+    const tickets = plan.bundle.tickets.map((item) => (item.id === 'tk_302' ? { ...item, optional: true } : item))
+    return { plan: { ...plan, bundle: { ...plan.bundle, tickets } } }
+  }
+
+  it('marks only the optional row, in its title cell, with the icon and the word', () => {
+    renderList(optionalInput())
+    const badges = screen.getAllByRole('img', { name: 'Optional ticket' })
+    expect(badges).toHaveLength(1)
+    const row = screen.getByRole('button', { name: 'DM-302' }).closest('tr') as HTMLElement
+    const badge = within(row).getByRole('img', { name: 'Optional ticket' })
+    expect([badge.textContent, badge.querySelector('svg')?.getAttribute('data-icon'), badge.closest('td')?.textContent]).toEqual([
+      'Optional',
+      'optional',
+      'Ticket detail editorOptional'
+    ])
+  })
+
+  it('counts the optional tickets in the heading of the sprint that holds them, and no other', () => {
+    renderList(optionalInput())
+    const headings = screen.getAllByRole('heading', { level: 2 })
+    expect(headings.map((item) => within(item).queryByRole('img')?.getAttribute('aria-label') ?? null)).toEqual([null, null, '1 optional ticket'])
+    expect(listSections(input(optionalInput())).map((section) => section.optionalCount)).toEqual([0, 0, 1])
+  })
+
+  it('shows no optional marker or count on a plan without optional tickets', () => {
+    renderList()
+    expect(screen.queryAllByRole('img', { name: /optional/i })).toEqual([])
+  })
+})

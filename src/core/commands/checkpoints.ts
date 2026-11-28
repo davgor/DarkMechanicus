@@ -3,6 +3,7 @@ import type { Ctx } from '../context'
 import { withKnowledgeContext } from '../knowledge/push'
 import { approveWithRedraft } from '../services/approveRedraft'
 import { acknowledgeAutoRetry, retryTicket } from '../services/autoRetry'
+import { closeOptionalTicket } from '../services/ticketClosures'
 import {
   advanceSprint,
   approveAndAdvance,
@@ -124,6 +125,14 @@ const checkpointCommands = {
     run: (core, input) => {
       const retry = retryTicket(core.ctx(), input)
       return { ...retry, run: requireRunView(core.ctx(), input.runId) }
+    }
+  },
+  closeOptionalTicket: {
+    schema: COMMAND_SCHEMAS.closeOptionalTicket,
+    mutates: true,
+    run: (core, input) => {
+      const ticket = closeOptionalTicket(core.ctx(), input)
+      return { ticket, run: requireRunView(core.ctx(), input.runId) }
     }
   },
   acknowledgeAutoRetry: {

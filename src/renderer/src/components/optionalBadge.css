@@ -1,0 +1,29 @@
+/* The optional-ticket marker: a dotted outline pill with the route-fork icon, quieter than a state but never mistaken for one. */
+.optional-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  color: var(--ink-2);
+  background: var(--panel-3);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.optional-badge.is-compact {
+  height: 15px;
+  gap: 3px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
