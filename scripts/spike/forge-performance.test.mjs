@@ -7,7 +7,9 @@ import { nodeFs } from '../../src/core/repo/nodeFs'
 import { ownedPaths } from '../../src/core/repo/paths'
 import { parseRecord, snapshotRecord } from '../../src/core/repo/portable'
 import { openWorkspace } from '../../src/core/workspace'
-import { seedProject, withFixture } from './forge-performance-fixture'
+import { createGitAdapter } from '../../src/core/repo/git'
+import { IMPORTER_VERSION, trackedChanges } from '../../src/core/repo/gitChanges'
+import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import { cpuSink, holdSummary, latencyStats, outcomeCounts } from './forge-performance-sinks'
 
 it('shards at the portable bundle limit and cold-imports completed revisions, history and evidence', () => {
@@ -126,6 +128,24 @@ it('cleans up its owned fixture when generation throws', () => {
     seedProject(join(root, 'invalid'), 10_001)
   })).toThrow('Fixture ticket count must be an integer from 1 through 10,000.')
   expect(existsSync(created)).toBe(false)
+})
+
+it('commits revamp fixtures so git scopes their reconciles; DM_REVAMP_COMMIT_FIXTURE=0 keeps the unborn-HEAD mode', () => {
+  withFixture((root) => {
+    const changes = (project) => {
+      const status = createGitAdapter(project.root).statusPaths()
+      const marker = { baseCommit: status.head, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
+      return { status, changes: trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: true, diff: null }) }
+    }
+    // The defect: the generated fixtures were left uncommitted, so every reconcile that missed its fingerprint read
+    // the whole store, which a person's committed store does not.
+    const unborn = changes(revampFixture(join(root, 'unborn'), 3, { DM_REVAMP_COMMIT_FIXTURE: '0' }))
+    expect(unborn.status).toMatchObject({ ok: true, head: null })
+    expect(unborn.changes).toEqual({ kind: 'full', reason: 'unborn_head' })
+    const committed = changes(revampFixture(join(root, 'committed'), 3, {}))
+    expect(committed.status).toMatchObject({ ok: true, head: expect.stringMatching(/^[0-9a-f]{40}$/), branch: 'main', paths: [] })
+    expect(committed.changes).toMatchObject({ kind: 'targeted', epics: new Set() })
+  })
 })
 
 it('retains native probe evidence from distinct main, renderer and utility processes and two live timing sinks', () => {

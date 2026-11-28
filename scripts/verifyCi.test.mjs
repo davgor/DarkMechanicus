@@ -14,9 +14,10 @@ const THRESHOLDS = { lines: 97, branches: 95, functions: 96, statements: 97 }
 const step = (name, conclusion = 'success') => ({ name, conclusion, status: 'completed', number: 1 })
 const job = (name, conclusion = 'success', steps = []) => ({ name, conclusion, status: 'completed', steps: [step('Set up job'), ...steps] })
 
-/** A `gh run view --json url,headSha,jobs` result of a dispatched CI Checks run, trimmed to a few matrix jobs. */
+/** A `gh run view --json url,headSha,status,jobs` result of a dispatched CI Checks run, trimmed to a few matrix jobs. */
 const RUN_VIEW = {
   url: RUN_URL,
+  status: 'completed',
   headSha: HEAD,
   jobs: [
     job('shard-plan'),
@@ -35,14 +36,17 @@ const metric = (covered, total) => ({ covered, total, skipped: 0, pct: Math.floo
 const SUMMARY = { total: { lines: metric(51904, 52699), statements: metric(60433, 61837), functions: metric(18747, 19272), branches: metric(40816, 42793) } }
 
 /**
- * A runner answering each command from `answers` (keyed by the command line's start), recording every call.
- * `gh run download` writes `summary` into its `-D` directory, as gh does with the artifact.
+ * A runner answering each command from `answers` (keyed by the command line's start; the first matching key wins),
+ * recording every call. An array answers its entries in turn and then repeats its last. `gh run download` writes
+ * `summary` into its `-D` directory, as gh does with the artifact; `gh run watch` takes a minute of `clock`.
  */
-function fakeRunner(answers, summary = SUMMARY) {
+function fakeRunner(answers, summary, clock) {
   const calls = []
+  const turns = new Map()
   const run = (command, args, options) => {
     const line = [command, ...args].join(' ')
-    calls.push({ line, options })
+    calls.push({ line, options, at: clock.now })
+    if (line.startsWith('gh run watch')) clock.now += 60_000
     if (line.startsWith('gh run download')) {
       if (!summary) return { status: 1, stdout: '', stderr: 'no artifact matches' }
       writeFileSync(join(args[args.indexOf('-D') + 1], 'coverage-summary.json'), JSON.stringify(summary))
@@ -50,7 +54,12 @@ function fakeRunner(answers, summary = SUMMARY) {
     }
     const key = Object.keys(answers).find((prefix) => line.startsWith(prefix))
     if (key === undefined) return { status: 0, stdout: '', stderr: '' }
-    const answer = answers[key]
+    let answer = answers[key]
+    if (Array.isArray(answer)) {
+      const turn = turns.get(key) ?? 0
+      turns.set(key, turn + 1)
+      answer = answer[Math.min(turn, answer.length - 1)]
+    }
     return typeof answer === 'string' ? { status: 0, stdout: `${answer}\n`, stderr: '' } : answer
   }
   return { run, calls }
@@ -66,12 +75,13 @@ const cleanHead = (view = RUN_VIEW) => ({
   'gh run view': JSON.stringify(view)
 })
 
-async function verify(answers, { argv = [], summary } = {}) {
-  const { run, calls } = fakeRunner(answers, summary)
+async function verify(answers, { argv = [], summary = SUMMARY } = {}) {
+  const clock = { now: 1_000 }
+  const { run, calls } = fakeRunner(answers, summary, clock)
   const lines = []
-  let clock = 1_000
-  const code = await verifyCi({ argv, run, log: (line) => lines.push(line), now: () => (clock += 60_000), loadThresholds: async () => THRESHOLDS })
-  return { code, calls: calls.map((call) => call.line), watch: calls.find((call) => call.line.startsWith('gh run watch')), output: lines.join('\n') }
+  const sleep = async (ms) => { clock.now += ms }
+  const code = await verifyCi({ argv, run, log: (line) => lines.push(line), now: () => clock.now, sleep, loadThresholds: async () => THRESHOLDS })
+  return { code, calls: calls.map((call) => call.line), timed: calls, watch: calls.find((call) => call.line.startsWith('gh run watch')), output: lines.join('\n') }
 }
 
 describe('verifyCi refusals', () => {
@@ -115,8 +125,8 @@ describe('verifyCi dispatch and report', () => {
     const result = await verify(cleanHead(), { argv: ['--base', 'sprint/retro-run-fixes-s1'] })
     expect(result.code).toBe(0)
     expect(result.calls).toContain(`gh workflow run pr-checks.yml --ref work/dm-987 -f ref=${HEAD} -f base=sprint/retro-run-fixes-s1`)
-    expect(result.watch).toEqual({ line: 'gh run watch 46184627904 --exit-status --interval 30', options: { inherit: true } })
-    expect(result.calls).toContain('gh run view 46184627904 --json url,headSha,jobs')
+    expect(result.watch).toMatchObject({ line: 'gh run watch 46184627904 --exit-status --interval 30', options: { inherit: true } })
+    expect(result.calls).toContain('gh run view 46184627904 --json url,headSha,status,jobs')
     expect(result.output).toContain(`dispatched CI Checks for work/dm-987 at ${HEAD} (Fireguard base sprint/retro-run-fixes-s1): ${RUN_URL}`)
     expect(result.output).toContain([
       `run: ${RUN_URL}`,
@@ -155,6 +165,45 @@ describe('verifyCi dispatch and report', () => {
 
   it('refuses a dispatch that names no run', async () => {
     await expect(verify({ ...cleanHead(), 'gh workflow run': '' })).rejects.toThrow('gh workflow run printed no run URL (gh 2.87 or later prints it): ')
+  })
+})
+
+describe('verifyCi after the dispatch', () => {
+  const notFound = { status: 1, stdout: '', stderr: 'HTTP 404: Not Found (https://api.github.com/repos/davgor/DarkMechanicus/actions/runs/46184627904)\n' }
+  const readable = 'gh run view 46184627904 --json status'
+
+  it('waits until the dispatched run is readable before watching it, and never dispatches twice', async () => {
+    const result = await verify({ [readable]: [notFound, notFound, '{"status":"queued"}'], ...cleanHead() })
+    expect(result.code).toBe(0)
+    expect(result.calls.filter((line) => line.startsWith('gh workflow run'))).toHaveLength(1)
+    expect(result.calls.filter((line) => line === readable)).toHaveLength(3)
+    expect(result.watch.at).toBe(1_000 + 2 * 5_000)
+    expect(result.calls.indexOf(result.watch.line)).toBeGreaterThan(result.calls.lastIndexOf(readable))
+  })
+
+  it('stops with an explicit error, not missing checks, when the run is still not readable 120 s after the dispatch', async () => {
+    const result = verify({ [readable]: notFound, ...cleanHead() })
+    await expect(result).rejects.toThrow('CI Checks run 46184627904 was not readable within 120 s of its dispatch: HTTP 404: Not Found')
+  })
+
+  it('polls the run until the 120 s deadline and no further, without watching or dispatching again', async () => {
+    const clock = { now: 1_000 }
+    const { run, calls } = fakeRunner({ [readable]: notFound, ...cleanHead() }, SUMMARY, clock)
+    const io = { argv: [], run, log: () => {}, now: () => clock.now, sleep: async (ms) => { clock.now += ms }, loadThresholds: async () => THRESHOLDS }
+    await expect(verifyCi(io)).rejects.toThrow('not readable within 120 s')
+    const polls = calls.filter((call) => call.line === readable)
+    expect(polls.map((call) => call.at)).toEqual(Array.from({ length: 25 }, (_, index) => 1_000 + index * 5_000))
+    expect(calls.some((call) => call.line.startsWith('gh run watch'))).toBe(false)
+    expect(calls.filter((call) => call.line.startsWith('gh workflow run'))).toHaveLength(1)
+  })
+
+  it('stops with an explicit error, not check results, when gh run watch ends before the run completes', async () => {
+    const answers = { ...cleanHead({ ...RUN_VIEW, status: 'in_progress', jobs: [] }), 'gh run watch': { status: 1, stdout: '', stderr: 'HTTP 502\n' } }
+    const { run } = fakeRunner(answers, SUMMARY, { now: 0 })
+    const lines = []
+    const io = { argv: [], run, log: (line) => lines.push(line), now: () => 0, sleep: async () => {}, loadThresholds: async () => THRESHOLDS }
+    await expect(verifyCi(io)).rejects.toThrow('CI Checks run 46184627904 is not complete (status in_progress) after gh run watch exited 1: HTTP 502')
+    expect(lines.join('\n')).not.toMatch(/: (passed|failed)/)
   })
 })
 

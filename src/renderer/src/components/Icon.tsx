@@ -34,6 +34,8 @@ const ICON_PATHS = {
   kanban: 'M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z',
   hourglass: 'M4 2h8M4 14h8M5 2v2.5L8 8l-3 3.5V14M11 2v2.5L8 8l3 3.5V14',
   lock: 'M4 7.5h8v6H4zM5.5 7.5v-2a2.5 2.5 0 0 1 5 0v2',
+  /** A route fork: an optional ticket, one alternative path to a completion another ticket also reaches. */
+  optional: 'M8 14V9M8 9L4 4M8 9l4-5M4 4h2.5M4 4v2.5M12 4H9.5M12 4v2.5',
   /** A framed picture: a model that reads images. */
   image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.5h.01',
   /** A camera: the Browser panel's capture of the agent tab. */

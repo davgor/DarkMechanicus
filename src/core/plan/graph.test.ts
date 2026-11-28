@@ -568,6 +568,7 @@ describe('validatePlan content warnings', () => {
   it('warns when a required ticket depends on an optional one', () => {
     const plan = cleanBundle()
     plan.tickets = [makeTicket(1, { optional: true }), makeTicket(2), makeTicket(3)]
+    plan.relations = [{ kind: 'alternative_to', from: tid(1), to: tid(3) }]
     expect(warningsOf(plan)).toEqual([
       {
         code: 'required_depends_on_optional',
@@ -586,7 +587,7 @@ describe('validatePlan optional ticket warnings', () => {
   ])('does not warn when %s', (_label, fromOptional, toOptional) => {
     const plan = makeBundle([[1, 2]], [[1, 2]])
     plan.tickets = [makeTicket(1, { optional: fromOptional }), makeTicket(2, { optional: toOptional })]
-    expect(warningsOf(plan)).toEqual([])
+    expect(warningsOf(plan).filter((item) => item.code !== 'bare_optional_ticket')).toEqual([])
   })
 
   it('never turns warnings into errors', () => {
@@ -601,9 +602,53 @@ describe('validatePlan optional ticket warnings', () => {
         'missing_success_criteria',
         'empty_sprint',
         'missing_acceptance_criteria',
-        'missing_acceptance_node'
+        'missing_acceptance_node',
+        'bare_optional_ticket'
       ])
     )
+  })
+})
+
+describe('validatePlan bare optional ticket warnings', () => {
+  const BARE_DM_2 = {
+    code: 'bare_optional_ticket',
+    message:
+      'Optional ticket DM-2 is not an alternative to any required ticket. Use optional tickets for alternative routes ' +
+      'to the same completion: add an alternative_to relation from DM-2 to the required ticket it can replace. ' +
+      'Genuinely optional work belongs in the retro or on the Kanban board.',
+    ticketIds: [tid(2)]
+  }
+
+  function optionalPlan(): PlanBundle {
+    const plan = makeBundle([[1, 2]], [[1, 2]])
+    plan.tickets = [makeTicket(1), makeTicket(2, { optional: true })]
+    return plan
+  }
+
+  it('warns on an optional ticket with no alternative relation, naming it and saying how to model it', () => {
+    expect(warningsOf(optionalPlan())).toEqual([BARE_DM_2])
+  })
+
+  it.each([
+    ['the optional ticket is an alternative to a required one', tid(2), tid(1)],
+    ['a required ticket names the optional one as its alternative', tid(1), tid(2)]
+  ])('does not warn when %s', (_label, from, to) => {
+    const plan = optionalPlan()
+    plan.relations = [{ kind: 'alternative_to', from, to }]
+    expect(warningsOf(plan)).toEqual([])
+  })
+
+  it('still warns when the optional ticket is only related to, not an alternative of, a required ticket', () => {
+    const plan = optionalPlan()
+    plan.relations = [{ kind: 'related_to', from: tid(2), to: tid(1) }]
+    expect(warningsOf(plan)).toEqual([BARE_DM_2])
+  })
+
+  it('still warns when the optional ticket is an alternative only to another optional ticket', () => {
+    const plan = makeBundle([[1, 2, 3]], [[1, 2], [2, 3]])
+    plan.tickets = [makeTicket(1), makeTicket(2, { optional: true }), makeTicket(3, { optional: true })]
+    plan.relations = [{ kind: 'alternative_to', from: tid(2), to: tid(3) }]
+    expect(codes(warningsOf(plan))).toEqual(['bare_optional_ticket', 'bare_optional_ticket'])
   })
 })
 
@@ -809,6 +854,19 @@ describe('validatePlan orchestrator retry limit', () => {
 
   it.each([-1, 1.5, Number.NaN])('rejects an orchestrator retry limit of %s', (autoRetryLimit) => {
     expect(errorsOf(withPolicies({ autoRetryLimit }))).toEqual([{ code: 'invalid_policy', message: AUTO }])
+  })
+})
+
+describe('validatePlan no-diff alert (DM-999)', () => {
+  const NO_DIFF = 'No-diff alert must be a whole number of at least 1 minute.'
+
+  it('accepts no alert and whole minutes from 1', () => {
+    expect(errorsOf(withPolicies({ noDiffAlertMinutes: undefined }))).toEqual([])
+    expect(errorsOf(withPolicies({ noDiffAlertMinutes: 1 }))).toEqual([])
+  })
+
+  it.each([0, -1, 1.5, Number.NaN])('rejects a no-diff alert of %s minutes', (noDiffAlertMinutes) => {
+    expect(errorsOf(withPolicies({ noDiffAlertMinutes }))).toEqual([{ code: 'invalid_policy', message: NO_DIFF }])
   })
 })
 

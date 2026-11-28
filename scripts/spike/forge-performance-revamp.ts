@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { BrowserWindow } from 'electron'
 import type { ProfileProject } from './forge-performance-fixture'
 import type { OwnerAction, OwnerReply } from './forge-performance-owner'
+import { cdpClick, withCdp } from './forge-performance-session'
 import { absoluteNow, cpuSink, holdSummary, latencyStats, outcomeCounts, type HoldRecord } from './forge-performance-sinks'
 import { gitRunsDuring, laneDuring, laneSettled, lastCommandAt, ownerWorkSince, splitWindow, type WindowSplit } from './forge-performance-taps'
 
@@ -150,11 +151,9 @@ function laneSummary(from: number, to: number) {
   }
 }
 
-async function clickAt(deps: RevampDeps, point: { x: number; y: number }): Promise<void> {
-  const debug = deps.window.webContents.debugger
-  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-    await debug.sendCommand('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: 1 })
-  }
+/** A CDP click: on the stage's session, or on one of its own when an earlier stage detached it. */
+function clickAt(deps: RevampDeps, point: { x: number; y: number }): Promise<void> {
+  return cdpClick(deps.window.webContents.debugger, point)
 }
 
 async function center(deps: RevampDeps, folderName: string | null, selector: string, text: string | null): Promise<{ x: number; y: number }> {
@@ -254,8 +253,8 @@ async function ticketClicks(deps: RevampDeps, target: PaintTarget): Promise<Clic
 }
 
 async function clickToPaint(deps: RevampDeps, target: PaintTarget, tickets: number | 'real-store'): Promise<void> {
-  deps.window.webContents.debugger.attach('1.3')
-  try {
+  // One CDP session for every click of the stage.
+  await withCdp(deps.window.webContents.debugger, async () => {
     // A folder tracked through `window.dm.pickFolder()` (not the sidebar's button) shows in the sidebar after a reload.
     await reloadShell(deps)
     for (const [view, run] of [['plan', () => planClicks(deps, target)], ['ticket', () => ticketClicks(deps, target)]] as const) {
@@ -266,9 +265,7 @@ async function clickToPaint(deps: RevampDeps, target: PaintTarget, tickets: numb
         tickets, view, ...summarize(samples), render: latencyStats(renders), cpu: CPU.read(), samples
       })
     }
-  } finally {
-    deps.window.webContents.debugger.detach()
-  }
+  })
 }
 
 async function planClicks(deps: RevampDeps, target: PaintTarget): Promise<ClickSample[]> {
@@ -459,13 +456,8 @@ function checkoutStamp(root: string): string {
  * checkout's index stamp or HEAD changed (sampled every 100 ms). Measurement only.
  */
 async function footerIdle(deps: RevampDeps, project: ProfileProject): Promise<void> {
-  // Select the folder so the footer describes it. `clickToPaint` detached its CDP session; attach one for this click.
-  deps.window.webContents.debugger.attach('1.3')
-  try {
-    await clickAt(deps, await center(deps, basename(project.root), '.folder-main', null))
-  } finally {
-    deps.window.webContents.debugger.detach()
-  }
+  // Select the folder so the footer describes it. `clickToPaint` detached its CDP session; `clickAt` attaches its own.
+  await clickAt(deps, await center(deps, basename(project.root), '.folder-main', null))
   await until(() => laneSettled(project.root) || null, 'the last sync to settle')
   const stamps = [checkoutStamp(project.root)]
   const from = absoluteNow()
@@ -507,10 +499,20 @@ interface EpicRow { id: string; title: string; ticketCount: number; currentRevis
 export async function revampRealStore(deps: RevampDeps, root: string): Promise<void> {
   await deps.track(root)
   const started = absoluteNow()
-  const epics = await deps.command<EpicRow[]>({ root }, 'listEpics')
-  if (!epics.ok) throw new Error(JSON.stringify(epics.error))
-  deps.report('revamp-real-store-open', { firstCommandMs: absoluteNow() - started, epics: epics.data.length })
-  const saved = epics.data.filter((epic) => epic.currentRevisionId !== null).sort((a, b) => b.ticketCount - a.ticketCount)
+  const listEpics = async (): Promise<EpicRow[]> => {
+    const listed = await deps.command<EpicRow[]>({ root }, 'listEpics')
+    if (!listed.ok) throw new Error(JSON.stringify(listed.error))
+    return listed.data
+  }
+  const first = await listEpics()
+  deps.report('revamp-real-store-open', { firstCommandMs: absoluteNow() - started, epics: first.length })
+  // A copied store answers from its database snapshot. A store without one (the smoke run's generated store) answers
+  // at once and imports its records on the sync lane, as a cold open does: wait for that import.
+  const epics = first.length > 0 ? first : await until(async () => {
+    const listed = await listEpics()
+    return listed.length > 0 ? listed : null
+  }, 'the store\'s imported epics')
+  const saved = epics.filter((epic) => epic.currentRevisionId !== null).sort((a, b) => b.ticketCount - a.ticketCount)
   const epic = saved[0]
   if (epic === undefined) throw new Error('The real store copy has no saved epic.')
   // clickToPaint reloads the shell, so the sidebar lists the copy.

@@ -870,6 +870,23 @@ describe('dev tool installs and agent-verifiable tickets', () => {
   })
 })
 
+describe('optional tickets as alternative routes', () => {
+  it.each([
+    [
+      'the planner',
+      planner,
+      ['Use an optional ticket for an alternative route (A/B)', 'kind: "alternative_to"', 'record it for the retro or put it on the Kanban board', '`bare_optional_ticket`']
+    ],
+    [
+      'the graph planner',
+      skill('graph-planner').body,
+      ['Model an optional ticket only as such an alternative route', 'belongs in the retro or on the Kanban board', '`bare_optional_ticket`']
+    ]
+  ])('%s steers optional tickets to alternative-path modelling', (_who, text, phrases) => {
+    expect(missingPhrases(text, phrases)).toEqual([])
+  })
+})
+
 describe('splitSkillSource', () => {
   it('splits the description line from the trimmed body and ends the body with a newline', () => {
     expect(splitSkillSource('Does a thing.\n\n# Title\n\nText.\n\n')).toEqual({
