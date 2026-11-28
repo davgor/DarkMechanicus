@@ -283,6 +283,12 @@ export interface RetryTicketResult {
   run: RunView
 }
 
+/** What `close_optional_ticket` did: the ticket's execution view (state `not_needed`, with its reason) and the run. */
+export interface CloseOptionalTicketResult {
+  ticket: TicketExecutionView
+  run: RunView
+}
+
 export type Blocker =
   | { kind: 'prerequisite'; ticketId: string; key: string; state: TicketExecutionState }
   | { kind: 'concurrency'; limit: number }
@@ -365,6 +371,8 @@ export interface TicketExecutionView {
   latestAttemptId: string | null
   blockers: Blocker[]
   prerequisites: PrerequisiteOutcome[]
+  /** Why the orchestrator closed this optional ticket as not needed; present only in state `not_needed`. */
+  notNeededReason?: string
 }
 
 export interface WorkerInfo {

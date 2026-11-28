@@ -38,6 +38,8 @@ export interface ReadinessInput {
   runState: RunState
   attempts: AttemptSnapshot[]
   retryGrants: Record<string, number>
+  /** The reason of each optional ticket the orchestrator closed as not needed, by ticket id; omitted when there are none. */
+  closures?: Record<string, string>
   /** The run's row checks, in any order; omitted when there are none. */
   rowChecks?: RowCheckView[]
   /** The run's delivery checks and waivers, in any order; omitted when there are none. */
@@ -96,7 +98,7 @@ const LATEST_STATE: Partial<Record<AttemptState, TicketExecutionState>> = {
 }
 
 /** A prerequisite in one of these states cannot progress without intervention. */
-const BLOCKING_PREREQUISITE = new Set<TicketExecutionState>(['failed', 'blocked'])
+const BLOCKING_PREREQUISITE = new Set<TicketExecutionState>(['failed', 'blocked', 'not_needed'])
 
 /** Pending states that also carry a `run_state` blocker while the run has not started a sprint. */
 const QUEUED_PENDING = new Set<TicketExecutionState>(['waiting', 'blocked', 'later_sprint'])
@@ -296,7 +298,8 @@ function evaluate(model: Readiness, ticketId: string): Evaluation {
     return known
   }
   model.memo.set(ticketId, { state: 'blocked', blockers: [] })
-  const evaluation = attemptEvaluation(model, ticketId) ?? scheduleEvaluation(model, ticketId)
+  const closed = model.input.closures?.[ticketId] === undefined ? null : { state: 'not_needed' as const, blockers: [] }
+  const evaluation = attemptEvaluation(model, ticketId) ?? closed ?? scheduleEvaluation(model, ticketId)
   model.memo.set(ticketId, evaluation)
   return evaluation
 }
@@ -365,7 +368,8 @@ function ticketView(
     attemptCount: summary?.workCount ?? 0,
     latestAttemptId: summary?.latest.id ?? null,
     blockers: [...evaluation.blockers, ...runBlockers(model, evaluation.state, capacity)],
-    prerequisites: prerequisiteOutcomes(model, ticket.id)
+    prerequisites: prerequisiteOutcomes(model, ticket.id),
+    ...(evaluation.state === 'not_needed' ? { notNeededReason: model.input.closures?.[ticket.id] } : {})
   }
 }
 

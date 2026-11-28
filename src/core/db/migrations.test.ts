@@ -168,6 +168,7 @@ const EXPECTED_TABLES = [
   'sprint_learning_cards',
   'sprint_reports',
   'sync_state',
+  'ticket_closures',
   'ticket_status',
   'transfer_items',
   'transfers',

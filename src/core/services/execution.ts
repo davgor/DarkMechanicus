@@ -133,6 +133,8 @@ export interface RunContext {
   /** Every attempt of the run, in creation order. */
   attempts: AttemptRow[]
   retryGrants: Record<string, number>
+  /** The reason of each optional ticket the orchestrator closed as not needed in this run, by ticket id. */
+  closures: Record<string, string>
   /** Every row check of the run, in the order they were recorded. */
   rowChecks: RowCheckView[]
   /** Every delivery check and waiver of the run, in number order. */
@@ -285,11 +287,16 @@ export function loadRunContext(ctx: Ctx, runId: string): RunContext {
     'SELECT ticket_id, extra FROM retry_grants WHERE run_id = ?',
     runId
   )
+  const closures = ctx.db.all<{ ticket_id: string; reason: string }>(
+    'SELECT ticket_id, reason FROM ticket_closures WHERE run_id = ?',
+    runId
+  )
   return {
     run,
     bundle: loadBundle(ctx, run.revision_id),
     attempts: ctx.db.all<AttemptRow>('SELECT * FROM attempts WHERE run_id = ? ORDER BY rowid', runId),
     retryGrants: Object.fromEntries(grants.map((grant) => [grant.ticket_id, grant.extra])),
+    closures: Object.fromEntries(closures.map((closure) => [closure.ticket_id, closure.reason])),
     rowChecks: loadRowChecks(ctx, runId),
     deliveries: loadDeliveryChecks(ctx, runId)
   }
@@ -315,6 +322,7 @@ export function executionOf(context: RunContext): ExecutionSnapshot {
     runState: context.run.state,
     attempts: context.attempts.map(snapshotOf),
     retryGrants: context.retryGrants,
+    closures: context.closures,
     rowChecks: context.rowChecks,
     deliveries: context.deliveries
   })

@@ -27,7 +27,8 @@ export const EXECUTION_LABELS: Record<TicketExecutionState, string> = {
   blocked: 'BLOCKED',
   failed: 'FAILED',
   needs_reconciliation: 'NEEDS RECONCILIATION',
-  later_sprint: 'WAITING'
+  later_sprint: 'WAITING',
+  not_needed: 'NOT NEEDED'
 }
 
 export const EXECUTION_TONES: Record<TicketExecutionState, Tone> = {
@@ -39,7 +40,8 @@ export const EXECUTION_TONES: Record<TicketExecutionState, Tone> = {
   blocked: 'blocked',
   failed: 'failed',
   needs_reconciliation: 'blocked',
-  later_sprint: 'waiting'
+  later_sprint: 'waiting',
+  not_needed: 'neutral'
 }
 
 /** Waiting tickets render with a dashed outline in addition to their label. */
@@ -52,7 +54,8 @@ export const DASHED_EXECUTION: Record<TicketExecutionState, boolean> = {
   blocked: false,
   failed: false,
   needs_reconciliation: false,
-  later_sprint: true
+  later_sprint: true,
+  not_needed: false
 }
 
 export const STATUS_LABELS: Record<WorkStatus, string> = {

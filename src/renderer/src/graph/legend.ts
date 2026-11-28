@@ -14,7 +14,8 @@ const EXECUTION_STATES: LegendEntries['states'] = [
   { tone: 'ready', label: 'Ready' },
   { tone: 'waiting', label: 'Waiting' },
   { tone: 'blocked', label: 'Blocked' },
-  { tone: 'failed', label: 'Failed' }
+  { tone: 'failed', label: 'Failed' },
+  { tone: 'neutral', label: 'Not needed' }
 ]
 
 /** Legend rows for the graph: execution states in the Saved view, change states in the Draft view. */

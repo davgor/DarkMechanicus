@@ -41,6 +41,7 @@ const ORCHESTRATOR: Capability[] = [
   'epic.transfer',
   'ticket.status',
   'ticket.auto_retry',
+  'ticket.close_optional',
   'host.register',
   'run.start',
   'run.control',
@@ -152,6 +153,7 @@ const AGENT_ONLY = [
   'kanban.claim',
   'kanban.report',
   'ticket.auto_retry',
+  'ticket.close_optional',
   'metrics.report',
   'metrics.report_run',
   'mail.use',
@@ -341,6 +343,14 @@ describe('retrying a ticket at its retry limit', () => {
   it('keeps acknowledging an orchestrator retry human-only, held by the desktop alone', () => {
     expect(HUMAN_ONLY_CAPABILITIES).toContain('ticket.retry_acknowledge')
     expect(ALL_ROLES.filter((role) => capabilitiesForRole(role, { allowSave: true }).includes('ticket.retry_acknowledge'))).toEqual(['desktop'])
+  })
+})
+
+describe('closing an optional ticket as not needed', () => {
+  it('gives ticket.close_optional to the orchestrator alone, never human-only, never the desktop', () => {
+    const holders = ALL_ROLES.filter((role) => capabilitiesForRole(role, { allowSave: true }).includes('ticket.close_optional'))
+    expect(holders).toEqual(['orchestrator'])
+    expect(HUMAN_ONLY_CAPABILITIES).not.toContain('ticket.close_optional')
   })
 })
 

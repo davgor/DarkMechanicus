@@ -31,6 +31,9 @@ export const CAPABILITIES = [
   // The orchestrator's own extra attempt for a ticket at its retry limit (`retry_ticket`), bounded per ticket over
   // every run of its epic by the plan's `autoRetryLimit`. Never the person's grant: `ticket.retry_grant` stays human-only.
   'ticket.auto_retry',
+  // The orchestrator closing an optional, undispatched ticket as not needed in its run (`close_optional_ticket`), with
+  // a recorded reason. Bookkeeping only: it never accepts the ticket, never passes a gate and grants no human authority.
+  'ticket.close_optional',
   // The person marking an orchestrator retry as read. It records seeing it and never gates a claim or the run.
   'ticket.retry_acknowledge',
   'ticket.delete',
@@ -168,6 +171,7 @@ const ORCHESTRATOR: Capability[] = [
   'epic.transfer',
   'ticket.status',
   'ticket.auto_retry',
+  'ticket.close_optional',
   'host.register',
   'run.start',
   'run.control',
@@ -213,6 +217,7 @@ const AGENT_ONLY: readonly Capability[] = [
   'kanban.report',
   // The desktop grants a person's retry with `ticket.retry_grant`; a retry recorded as the orchestrator's is the agent's.
   'ticket.auto_retry',
+  'ticket.close_optional',
   // Agent and host usage is reported by the sessions that did the work; human feedback is a separate desktop input.
   'metrics.report',
   'metrics.report_run',

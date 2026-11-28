@@ -167,6 +167,7 @@ const COMMAND_FLAGS: Record<CommandName, true> = {
   authorizeAutoContinue: true,
   grantRetry: true,
   retryTicket: true,
+  closeOptionalTicket: true,
   acknowledgeAutoRetry: true,
   listEvents: true,
   getEventHead: true,

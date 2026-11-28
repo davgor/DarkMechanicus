@@ -653,6 +653,7 @@ export const COMMAND_SCHEMAS = {
     failureReason: z.string().max(LIMITS.shortText),
     newApproach: z.string().max(LIMITS.shortText)
   }),
+  closeOptionalTicket: z.strictObject({ runId: stableId, ticketId: stableId, reason: z.string().max(LIMITS.shortText) }),
   acknowledgeAutoRetry: z.strictObject({ runId: stableId, ticketId: stableId, number: z.number().int().min(1).max(1_000) }),
   listEvents: z.strictObject({
     sinceSeq: z.number().int().min(0).optional(),
