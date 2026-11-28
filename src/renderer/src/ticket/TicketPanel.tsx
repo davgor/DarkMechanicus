@@ -6,6 +6,7 @@ import type { AutoRetryView, PlanView, TicketDetailView } from '../../../shared/
 import { errorMessage } from '../api/dm'
 import type { Scheduler } from '../app/scheduler'
 import type { Runner } from '../epic/runner'
+import { OptionalBadge } from '../components/OptionalBadge'
 import { StatePill } from '../epic/StatePill'
 import type { ReviewInput } from '../epic/workspaceActions'
 import type { EvidenceOpener } from '../scorecard/ScorecardParts'
@@ -321,7 +322,7 @@ function PanelHead(props: {
         </span>
       </div>
       <h2 className="tp-title">{detail.ticket.title}</h2>
-      <p className="tp-meta">{metaLine(detail, sprint?.goal ?? '', panel.plan.revisionNumber)}</p>
+      <p className="tp-meta">{detail.ticket.optional ? <OptionalBadge className="tp-optional" /> : null}{metaLine(detail, sprint?.goal ?? '', panel.plan.revisionNumber)}</p>
       <AutoRetries runner={panel.runner} retries={detail.autoRetries} onAcknowledged={props.onAcknowledged} />
       {deleting && panel.canEdit ? (
         <DeleteTicketConfirm ticketKey={detail.ticket.key} onDelete={panel.onDelete} onKeep={() => setDeleting(false)} />

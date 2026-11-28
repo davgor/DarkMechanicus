@@ -336,6 +336,36 @@ function contentWarnings(bundle: PlanBundle, index: BundleIndex): ValidationIssu
   return warnings
 }
 
+/** The warning code of an optional ticket that is no alternative route to a required ticket. */
+export const BARE_OPTIONAL_TICKET = 'bare_optional_ticket'
+
+/**
+ * An optional ticket should be an alternative route (A/B) to a completion a required ticket also reaches, linked to it
+ * by an `alternative_to` relation in either direction. A bare optional ticket is optional work, which belongs elsewhere.
+ */
+function bareOptionalWarnings(bundle: PlanBundle, index: BundleIndex): ValidationIssue[] {
+  const required = (id: string): boolean => index.tickets.get(id)?.optional === false
+  const routed = new Set<string>()
+  for (const relation of bundle.relations.filter((item) => item.kind === 'alternative_to')) {
+    if (required(relation.to)) {
+      routed.add(relation.from)
+    }
+    if (required(relation.from)) {
+      routed.add(relation.to)
+    }
+  }
+  return bundle.tickets
+    .filter((ticket) => ticket.optional && !routed.has(ticket.id))
+    .map((ticket) => ({
+      code: BARE_OPTIONAL_TICKET,
+      message:
+        `Optional ticket ${ticket.key} is not an alternative to any required ticket. Use optional tickets for ` +
+        `alternative routes to the same completion: add an alternative_to relation from ${ticket.key} to the required ` +
+        'ticket it can replace. Genuinely optional work belongs in the retro or on the Kanban board.',
+      ticketIds: [ticket.id]
+    }))
+}
+
 /** A ticket sized large should usually be split; a micro ticket that needs deep reasoning contradicts itself. */
 function sizeWarnings(bundle: PlanBundle): ValidationIssue[] {
   const warnings: ValidationIssue[] = []
@@ -619,6 +649,7 @@ export function validatePlan(bundle: PlanBundle, options?: PlanValidationOptions
   const warnings = [
     ...isolationWarnings(bundle),
     ...contentWarnings(bundle, index),
+    ...bareOptionalWarnings(bundle, index),
     ...sizeWarnings(bundle),
     ...criterionNeedsPersonWarnings(bundle),
     ...acceptanceWarnings(bundle, index),
