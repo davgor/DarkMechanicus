@@ -1,5 +1,6 @@
 import { testWorkspace } from '../desktop/__mocks__/projectWorkspaceFixture'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,6 +15,9 @@ import { createFakeGit } from '../../test/workspaceHarness'
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
 import { FakeClock, gate } from '../terminals/__mocks__/terminalSessionsRig'
 import { createControlPipe, type ControlPipe, type NamingDispatcher, type NamingOperationContext } from './controlPipe'
+import { desktopPipeFile, recordDesktopPipe } from './desktopPipeFile'
+import { missingAddressMessage } from '../../core/desktop/controlClient'
+import { dmLauncherScript, writeDmLauncher } from '../terminals/dmLauncher'
 
 let root: string
 let repo: string
@@ -525,4 +529,35 @@ it('refuses a recovery read from a binding that carries no recovery authority, b
   const read = { op: 'recovery_context', args: { chatId: 'chat-one', generation: 'pty-one' } } as const
   expect(await raw(server.address, [wire(read)]).reply).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
   expect(dispatched).not.toHaveBeenCalled()
+})
+
+describe.skipIf(process.platform === 'win32')('a dm call from a process without DM_* reaches the live pipe through the recorded address (DM-1151)', () => {
+  it('resolves the address from the desktop pipe file, stays token-gated, and tells a missing address from a dead pipe', async () => {
+    const server = await endpoint(() => ({ applied: true }))
+    const userData = join(root, 'userData')
+    await recordDesktopPipe(userData, server.address)
+    expect(readFileSync(desktopPipeFile(userData), 'utf8')).toBe(server.address)
+    expect(statSync(desktopPipeFile(userData)).mode & 0o777).toBe(0o600)
+    // The launcher the chat's tools run: its runtime reports the pipe address it was started with.
+    const runtime = join(root, 'runtime')
+    writeFileSync(runtime, '#!/bin/sh\nprintf \'%s\' "${DM_DESKTOP_PIPE-}"\n')
+    chmodSync(runtime, 0o700)
+    const launcher = await writeDmLauncher(join(root, 'bin'), dmLauncherScript({ command: runtime, args: ['/cli.js', '--repo', repo] }, repo, desktopPipeFile(userData)))
+    // An eval kernel's environment: no DM_* names at all, as the incident's Python kernel had.
+    const run = spawnSync(launcher, ['call', 'cult_status', '{}'], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    expect(run.status, run.stderr).toBe(0)
+    const resolved = run.stdout
+    expect(resolved).toBe(server.address)
+
+    const NAME = { op: 'name_chat', args: { title: 'Semantic label' } } as const
+    expect(await createDesktopClient({ env: { DM_DESKTOP_PIPE: resolved, DM_SESSION_TOKEN: issued.token } }).request(NAME)).toMatchObject({ ok: true, data: { applied: true } })
+    expect(await createDesktopClient({ env: { DM_DESKTOP_PIPE: resolved } }).request(NAME)).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+    expect(await createDesktopClient({ env: { DM_DESKTOP_PIPE: resolved, DM_SESSION_TOKEN: 'not-a-grant' } }).request(NAME)).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+
+    const missing = await createDesktopClient({ env: { DM_SESSION_TOKEN: issued.token } }).request(NAME)
+    await server.close()
+    const dead = await createDesktopClient({ env: { DM_DESKTOP_PIPE: resolved, DM_SESSION_TOKEN: issued.token } }).request(NAME)
+    expect(missing).toMatchObject({ ok: false, error: { code: 'desktop_unavailable', message: missingAddressMessage('DM_DESKTOP_PIPE') } })
+    expect(dead).toMatchObject({ ok: false, error: { code: 'desktop_unavailable', message: 'The desktop naming transport is unavailable.' } })
+  })
 })

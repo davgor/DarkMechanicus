@@ -30,6 +30,7 @@ import { dmClientRuntime } from '../desktop/cliConfig'
 import { forgeAgentContext, forgeWorldAt } from '../desktop/forgeContext'
 import type { WorldMailDescriptor } from '../../../resources/skitarii/extension/worldDmClient'
 import { DM_LAUNCHER_NAME, dmLauncherScript, pinnedCliScript, writeDmLauncher } from './dmLauncher'
+import { desktopPipeFile } from '../naming/desktopPipeFile'
 import { ompFilePaths } from './ompSession'
 import { writePrivateFile } from './privateFile'
 
@@ -174,7 +175,7 @@ export async function writeTerminalFiles(options: WriteOptions): Promise<Termina
   const pin = options.reach === undefined ? options.folder : null
   pinnedCliScript(options.cli, pin)
   if (files.launcherDir !== null) {
-    await writeDmLauncher(files.launcherDir, dmLauncherScript(options.cli, pin))
+    await writeDmLauncher(files.launcherDir, dmLauncherScript(options.cli, pin, desktopPipeFile(options.userData)))
   }
   const { cli, role, allowSave, orchestratesRun, transferEpicId, cardId, conversation, nameFirstPrompt, skitariiMail, reach, cultRules } = options
   const text = terminalInstructions({

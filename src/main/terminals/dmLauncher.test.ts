@@ -56,7 +56,7 @@ describe.skipIf(process.platform === 'win32')('the macOS dm launcher, executed',
     mkdirSync(folder, { recursive: true })
     const binDir = join(scratch, 'bin', name)
     const out = join(scratch, `out-${HOSTILE_NAMES.indexOf(name)}`)
-    const launcher = await writeDmLauncher(binDir, dmLauncherScript({ command: runtime, args: [script, '--repo', folder] }, folder))
+    const launcher = await writeDmLauncher(binDir, dmLauncherScript({ command: runtime, args: [script, '--repo', folder] }, folder, join(scratch, 'no-pipe-file')))
 
     const run = spawnSync(launcher, AGENT_ARGS, { cwd: scratch, env: { PATH: '/usr/bin:/bin', DM_TEST_OUT: out }, encoding: 'utf8' })
 
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === 'win32')('the macOS dm launcher file', () =
   it('is a mode 0700 /bin/sh script in its own 0700 folder that ends by exec-ing the runtime with "$@"', async () => {
     const folder = join(scratch, 'plain')
     const binDir = join(scratch, 'bin', 'plain')
-    const text = dmLauncherScript({ command: '/Apps/D M.app/rt', args: ["/Apps/it's/cli.js", '--repo', folder] }, folder)
+    const text = dmLauncherScript({ command: '/Apps/D M.app/rt', args: ["/Apps/it's/cli.js", '--repo', folder] }, folder, '/data/agents/desktop-pipe/address')
     const launcher = await writeDmLauncher(binDir, text)
 
     expect(launcher).toBe(join(binDir, 'dm'))
@@ -96,13 +96,49 @@ describe.skipIf(process.platform === 'win32')('the macOS dm launcher file', () =
   it('rewrites the launcher at each start and keeps it 0700 even when the old file was opened up', async () => {
     const folder = join(scratch, 'again')
     const binDir = join(scratch, 'bin', 'again')
-    const launcher = await writeDmLauncher(binDir, dmLauncherScript({ command: '/old/rt', args: ['/old/cli.js', '--repo', folder] }, folder))
+    const launcher = await writeDmLauncher(binDir, dmLauncherScript({ command: '/old/rt', args: ['/old/cli.js', '--repo', folder] }, folder, '/p'))
     chmodSync(launcher, 0o777)
 
-    await writeDmLauncher(binDir, dmLauncherScript({ command: '/new/rt', args: ['/new/cli.js', '--repo', folder] }, folder))
+    await writeDmLauncher(binDir, dmLauncherScript({ command: '/new/rt', args: ['/new/cli.js', '--repo', folder] }, folder, '/p'))
 
     expect(readFileSync(launcher, 'utf8')).toContain("exec '/new/rt' '/new/cli.js'")
     expect(statSync(launcher).mode & 0o777).toBe(0o700)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('the macOS dm launcher and the desktop pipe file (DM-1151)', () => {
+  let scratch: string
+
+  beforeAll(() => {
+    scratch = mkdtempSync(join(tmpdir(), 'dm-launcher-pipe-'))
+  })
+
+  afterAll(() => {
+    removeScratch(scratch)
+  })
+
+  it('takes the desktop pipe address from the pipe file at each call, only when its process has none', async () => {
+    const folder = join(scratch, 'piped')
+    const binDir = join(scratch, 'bin', 'piped')
+    const runtime = join(scratch, 'pipe-runtime')
+    writeFileSync(runtime, '#!/bin/sh\nprintf \'%s\' "${DM_DESKTOP_PIPE-unset}" > "$LAUNCH_OUT"\n')
+    chmodSync(runtime, 0o700)
+    const pipeFile = join(scratch, "pipe 'file' $(touch pwned-pipe)")
+    const launcher = await writeDmLauncher(binDir, dmLauncherScript({ command: runtime, args: ['/cli.js', '--repo', folder] }, folder, pipeFile))
+    const out = join(scratch, 'pipe-out')
+    const seen = (env: Record<string, string>): string => {
+      const run = spawnSync(launcher, ['call', 'cult_status'], { cwd: scratch, env: { PATH: '/usr/bin:/bin', LAUNCH_OUT: out, ...env }, encoding: 'utf8' })
+      expect(run.status, run.stderr).toBe(0)
+      return readFileSync(out, 'utf8')
+    }
+
+    expect(seen({})).toBe('unset')
+    writeFileSync(pipeFile, '/tmp/dm-n-first/p')
+    expect(seen({})).toBe('/tmp/dm-n-first/p')
+    writeFileSync(pipeFile, '/tmp/dm-n-restarted/p')
+    expect(seen({})).toBe('/tmp/dm-n-restarted/p')
+    expect(seen({ DM_DESKTOP_PIPE: '/tmp/explicit/p' })).toBe('/tmp/explicit/p')
+    expect(readdirSync(scratch).filter((entry) => entry.startsWith('pwned'))).toEqual([])
   })
 })
 
@@ -110,8 +146,8 @@ describe('dmLauncherScript: pinned to the chat folder', () => {
   it('refuses a dm invocation that is not pinned to the chat folder', () => {
     const folder = '/Users/me/mine'
 
-    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--repo', '/elsewhere'] }, folder)).toThrow(/--repo/)
-    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--repo', folder, '--extra'] }, folder)).toThrow(/--repo/)
-    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--project', folder] }, folder)).toThrow(/--repo/)
+    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--repo', '/elsewhere'] }, folder, '/p')).toThrow(/--repo/)
+    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--repo', folder, '--extra'] }, folder, '/p')).toThrow(/--repo/)
+    expect(() => dmLauncherScript({ command: '/rt', args: ['/cli.js', '--project', folder] }, folder, '/p')).toThrow(/--repo/)
   })
 })

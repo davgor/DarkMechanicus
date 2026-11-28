@@ -85,14 +85,13 @@ export function attachWorldMessaging(pi: MailApi, world: WorldMailClients, timer
   if (routes.length === 0) pi.on('session_start', (_event, ctx) => {
     if (ctx.hasUI && ctx.agent?.kind !== 'sub') ctx.ui.setStatus?.(MAIL_STATUS_KEY, 'Skitarii mail: no project mailboxes in this Forge World')
   })
-  const base = mailTools(world.recovery, support.type)
+  // `project` is built into each tool's own schema by OMP's builders: a finished OMP schema is an opaque validator, so
+  // spreading one as a plain object drops it and leaves a bare builder where JSON Schema belongs (DM-1151).
+  const project = support.type.Optional(support.type.String({ description: `Project mailbox. Choices: ${choices.join(', ') || '(none)'}. Required for ambiguous calls.`, minLength: 1 }))
+  const base = mailTools(world.recovery, support.type, { project })
   for (const tool of base) {
     if (tool.name === 'recover_tooling') { pi.registerTool?.(tool); continue }
-    const schema = record(tool.parameters) ? tool.parameters : {}
-    const parameters = { ...schema, properties: { ...(record(schema.properties) ? schema.properties : {}),
-      project: support.type.Optional(support.type.String({ description: `Project mailbox. Choices: ${choices.join(', ') || '(none)'}. Required for ambiguous calls.`, minLength: 1 })),
-    } }
-    const scoped: MailToolDefinition = { ...tool, parameters,
+    const scoped: MailToolDefinition = { ...tool,
       description: tool.description + ' In a Forge World, set project to its listed name. Identity and peers without project list each mailbox separately; cursors belong to that project only.',
       execute: scopedExecute(routes, tool),
     }
