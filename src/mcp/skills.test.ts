@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import agentsStandards from '../../.agents/skills/delivery-standards/SKILL.md?raw'
 import claudeStandards from '../../.claude/skills/delivery-standards/SKILL.md?raw'
 import cursorStandards from '../../.cursor/skills/delivery-standards/SKILL.md?raw'
@@ -916,6 +918,47 @@ describe('single-card progress supervision skills', () => {
     expect(body).toMatch(/report actual failures honestly/i)
     expect(body).toMatch(/isolated card runs its complete Definition of Done and repository delivery gate/i)
     expect(body).toMatch(/Stop on `expired_claim` or `stale_claim`/i)
+  })
+})
+
+describe('the Sprint 4 learning guidance', () => {
+  it('moved past 1.21.2 when row checks stopped grading whole-tree deadcode, acceptance started merging its delivery branch and workers started running the guard tests', () => {
+    const [major = 0, minor = 0, patch = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && (minor > 21 || (minor === 21 && patch >= 3)))).toBe(true)
+  })
+
+  it('has row checks audit pending deadcode consumers instead of recording deadcode failed or skipped', () => {
+    expect(missingPhrases(orchestratorFactBodies('orchestrator.row-checks').join('\n'), [
+      'Whole-tree deadcode belongs to the acceptance gate, where it must report nothing',
+      'never records it as `failed` or `skipped` for an export whose consumer a later row adds',
+      'both block that row\'s dependents, the consumer included',
+      'Record `deadcode pending-consumer audit` instead',
+      'its detail lists each export with that ticket, and any other finding fails it'
+    ])).toEqual([])
+  })
+
+  it('has the orchestrator merge the branch the sprint delivers into before claiming acceptance and again if it moves', () => {
+    expect(missingPhrases(orchestratorFactBodies('orchestrator.merge-accepted').join('\n'), [
+      'before you claim its acceptance node, `git fetch origin` and merge the branch the sprint delivers into',
+      'so the gate tests what will land',
+      'with a security review when they touch authorization, grants or control code',
+      'If that branch moves before the node is submitted, merge it again and rerun the gate on the merged head'
+    ])).toEqual([])
+  })
+
+  it('names the guard tests a worker adds when it edits skills, docs or styles, and each named test exists', () => {
+    const rule = markdownSection(skill('worker').body, 'Verify').split('\n').find((line) => line.includes('`vitest related` never reaches them')) ?? ''
+    expect(rule).toMatch(/^- When a ticket edits `skills\/`, `docs\/` or `src\/renderer\/src\/styles\.css`, add the guard tests/)
+    const named = [...rule.matchAll(/`(src\/[^`]+\.test\.ts)`/g)].map((match) => match[1] ?? '')
+    expect(named).toEqual([
+      'src/mcp/skills.test.ts',
+      'src/core/knowledge/builtin.test.ts',
+      'src/mcp/server.test.ts',
+      'src/main/agents/orchestratorKickoff.test.ts',
+      'src/renderer/src/theme.contrast.test.ts'
+    ])
+    const missing = named.filter((path) => !existsSync(fileURLToPath(new URL(`../../${path}`, import.meta.url))))
+    expect(missing).toEqual([])
   })
 })
 
