@@ -18,7 +18,7 @@ import { executionOf, loadRunContext } from './execution'
 import { enqueueOutbox } from './outbox'
 import { requireOwnedRun } from './runs'
 
-export const TICKET_NOT_NEEDED_EVENT = 'ticket.not_needed'
+const TICKET_NOT_NEEDED_EVENT = 'ticket.not_needed'
 
 interface CloseOptionalTicketInput {
   runId: string
