@@ -3,11 +3,13 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
+import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
 const argv = process.argv.slice(2)
 const option = (name) => argv[argv.indexOf(name) + 1]
@@ -424,11 +426,11 @@ const BROWSER_LOOP_MS = 300
 const BROWSER_LOOP_READS = 20
 
 /**
- * A `[browser url=<u>]` keyword and its `-origin`, `-read`, `-hidden`, `-loop` and `-status` variants, or null. A value
- * is one word or a double-quoted string.
+ * A `[browser url=<u>]` keyword and its `-origin`, `-read`, `-hidden`, `-loop`, `-status` and `-native` variants, or
+ * null. A value is one word or a double-quoted string.
  */
 function browserKeyword(prompt) {
-  const match = prompt.match(/\[browser(?:-(origin|read|hidden|loop|status))?((?:\s+[a-z]+=(?:"[^"]*"|[^\s"\]]+))*)\s*\]/)
+  const match = prompt.match(/\[browser(?:-(origin|read|hidden|loop|status|native))?((?:\s+[a-z]+=(?:"[^"]*"|[^\s"\]]+))*)\s*\]/)
   if (match === null) return null
   const options = Object.fromEntries([...match[2].matchAll(/([a-z]+)=(?:"([^"]*)"|([^\s"\]]+))/g)].map((option) => [option[1], option[2] ?? option[3]]))
   return { variant: match[1] ?? 'browser', url: options.url }
@@ -507,7 +509,19 @@ async function browserLoop(url, step, pause) {
 async function browserScenario({ variant, url }, step, pause) {
   if (!['status', 'hidden'].includes(variant) && url === undefined) return 'browser failed: the prompt names no url='
   if (variant === 'loop') return browserLoop(url, step, pause)
-  return runBrowserSteps(BROWSER_STEPS[variant](url), step)
+  return BROWSER_TURNS[variant]?.() ?? runBrowserSteps(BROWSER_STEPS[variant](url), step)
+}
+
+/**
+ * Scenarios answered without the instructions' `dm` line: `[browser-native url=<u>]` asks `browser_status` through the
+ * Skitarii extension's own client over the launch's descriptor (`nativeBrowser.mjs`), and replies with its JSON outcome.
+ */
+const BROWSER_TURNS = {
+  native: () => {
+    registerHooks({ resolve: typeScriptSiblings })
+    return nativeBrowserStatus({ env: process.env, configPath: option('--config'), extensionPath: option('-e') })
+      .catch((error) => ({ error: String(error) })).then((outcome) => JSON.stringify(outcome))
+  }
 }
 
 /** Text with this run's grant token, if any, replaced: a tool result never shows it. */
