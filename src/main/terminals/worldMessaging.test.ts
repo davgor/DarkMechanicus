@@ -140,3 +140,95 @@ describe('Forge World automatic mail delivery', () => {
     await ui.fire('session_shutdown')
   })
 })
+
+// --- OMP's schema objects (DM-1151) -------------------------------------------------------------------------------
+
+/** Like OMP's `pi.typebox.Type`: every schema is an opaque validator function that renders JSON Schema on request. */
+type OpaqueSchema = ((value: unknown) => unknown) & { toJsonSchema: () => Record<string, unknown> }
+const optional = new WeakSet<object>()
+const opaque = (json: () => Record<string, unknown>): OpaqueSchema => Object.assign((value: unknown) => value, { toJsonSchema: json })
+const isOpaque = (value: unknown): value is OpaqueSchema => typeof value === 'function' && typeof (value as Partial<OpaqueSchema>).toJsonSchema === 'function'
+/** What OMP sends its validator: an opaque schema's own JSON Schema, anything else as it stands. */
+const wire = (schema: unknown): unknown => isOpaque(schema) ? schema.toJsonSchema() : schema
+const ompType: TypeBuilder = {
+  Object: (properties, options) => opaque(() => ({
+    type: 'object', properties: Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, wire(value)])),
+    required: Object.keys(properties).filter(key => !optional.has(properties[key] as object)),
+    ...(options?.additionalProperties === undefined ? {} : { additionalProperties: options.additionalProperties }),
+  })),
+  String: options => opaque(() => ({ type: 'string', ...options })), Integer: options => opaque(() => ({ type: 'integer', ...options })),
+  Boolean: options => opaque(() => ({ type: 'boolean', ...options })), Array: (items, options) => opaque(() => ({ type: 'array', items: wire(items), ...options })),
+  Optional: schema => { const made = opaque(() => wire(schema) as Record<string, unknown>); optional.add(made); return made },
+  Null: () => opaque(() => ({ type: 'null' })), Union: schemas => opaque(() => ({ anyOf: schemas.map(wire) })),
+}
+
+type JsonNode = { type?: string; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown; anyOf?: unknown[] }
+
+/** A JSON value's JSON Schema type; an integer also satisfies `integer`. */
+function kindOf(value: unknown): string[] {
+  if (Array.isArray(value)) return ['array']
+  if (value === null) return ['null']
+  return Number.isInteger(value) ? ['number', 'integer'] : [typeof value]
+}
+
+/** The JSON Schema checks OMP's validator makes on the tool arguments: the subset these tools use. */
+function violations(schema: unknown, value: unknown, path = 'arguments'): string[] {
+  if (schema === true) return []
+  const isNode = typeof schema === 'object' && schema !== null && !Array.isArray(schema)
+  return isNode ? nodeViolations(schema as JsonNode, value, path) : [`${path}: schema must be an object or boolean`]
+}
+
+function nodeViolations(node: JsonNode, value: unknown, path: string): string[] {
+  if (node.anyOf) return node.anyOf.some(branch => violations(branch, value, path).length === 0) ? [] : [`${path}: must match a schema`]
+  const kinds = kindOf(value)
+  if (node.type !== undefined && !kinds.includes(node.type)) return [`${path}: must be ${node.type}`]
+  return kinds.includes('object') ? objectViolations(node, value as Record<string, unknown>, path) : []
+}
+
+function objectViolations(node: JsonNode, record: Record<string, unknown>, path: string): string[] {
+  const properties = node.properties ?? {}
+  const extra = node.additionalProperties === false ? Object.keys(record).filter(key => !(key in properties)) : []
+  return [
+    ...Object.entries(properties).flatMap(([key, child]) => key in record ? violations(child, record[key], `${path}.${key}`) : []),
+    ...(node.required ?? []).filter(key => !(key in record)).map(key => `${path}.${key}: required`),
+    ...extra.map(key => `${path}.${key}: not allowed`),
+  ]
+}
+
+describe('Forge World tools under OMP\'s own schema objects (DM-1151)', () => {
+  function ompHost(world: WorldMailClients) {
+    const tools = new Map<string, MailToolDefinition>()
+    attachWorldMessaging({ typebox: { Type: ompType }, registerTool: tool => { tools.set(tool.name, tool) }, on: () => {} }, world, { setInterval: () => 0, clearInterval: () => {} })
+    return tools
+  }
+
+  it('validates dm_call with a project string, keeps command and args typed, and routes to that member', async () => {
+    const { world, folder } = await fixture()
+    const call = ompHost(world).get('dm_call')!
+    const schema = wire(call.parameters)
+    const input = { command: 'get_capabilities', args: {}, project: 'Beta' }
+    expect(violations(schema, input)).toEqual([])
+    expect(violations(schema, { ...input, args: '{}' })).toEqual(['arguments.args: must be object'])
+    expect(violations(schema, { args: {}, project: 'Beta' })).toEqual(['arguments.command: required'])
+    expect(violations(schema, { ...input, project: 7 })).toEqual(['arguments.project: must be string'])
+    const result = await call.execute('call', input)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]?.text).toContain(JSON.stringify(join(folder, 'Beta')))
+    expect(readFileSync(join(folder, 'Beta', 'calls.jsonl'), 'utf8')).toContain('get_capabilities')
+  })
+
+  it('gives every routed mail tool a valid schema with its own fields and the project selector', async () => {
+    const { world } = await fixture()
+    const tools = ompHost(world)
+    const valid: Record<string, Record<string, unknown>> = {
+      dm_agent_identity: {}, dm_agent_peers: { limit: 5 }, dm_inbox_read: { afterSeq: 0 }, dm_inbox_ack: { messageIds: ['mm_1'] },
+      dm_message_send: { to: 'me_peer', body: 'Hello', clientMessageId: 'one' },
+    }
+    for (const [name, input] of Object.entries(valid)) {
+      const schema = wire(tools.get(name)!.parameters)
+      expect(violations(schema, { ...input, project: 'Alpha' }), name).toEqual([])
+      expect(violations(schema, { ...input, project: 'Alpha', stray: 1 }), name).toEqual(['arguments.stray: not allowed'])
+    }
+    expect(violations(wire(tools.get('dm_message_send')!.parameters), { project: 'Alpha' })).toHaveLength(3)
+  })
+})

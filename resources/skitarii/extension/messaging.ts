@@ -197,12 +197,15 @@ interface ToolKit {
   type: TypeBuilder
   id: (description: string) => unknown
   limit: unknown
+  /** Extra properties every routed tool's own schema carries (a Forge World's `project`), built by OMP's builders. */
+  scope: Record<string, unknown>
   run: <C extends DmMailCommand>(command: C, checked: Checked<DmMailCalls[C]['input']>, signal: AbortSignal | undefined, note: string) => Promise<ToolResult>
 }
 
-function toolKit(client: DmClient, type: TypeBuilder): ToolKit {
+function toolKit(client: DmClient, type: TypeBuilder, scope: Record<string, unknown>): ToolKit {
   return {
     type,
+    scope,
     id: (description) => type.String({ description, minLength: 1, maxLength: 128, pattern: ID.source }),
     limit: type.Optional(type.Integer({ description: 'At most this many, 1 to 50 (default 50).', minimum: 1, maximum: STATUS_PAGE })),
     run: async <C extends DmMailCommand>(command: C, checked: Checked<DmMailCalls[C]['input']>, signal: AbortSignal | undefined, note: string) => {
@@ -217,12 +220,12 @@ function toolKit(client: DmClient, type: TypeBuilder): ToolKit {
 const READS = { approval: 'read', loadMode: 'essential' } as const
 const WRITES = { approval: 'write', loadMode: 'essential' } as const
 
-function identityTool({ type, run }: ToolKit): MailToolDefinition {
+function identityTool({ type, scope, run }: ToolKit): MailToolDefinition {
   return {
     name: 'dm_agent_identity',
     label: 'Skitarii mail: identity',
     description: "This chat's own Skitarii mailbox: its endpoint id (what peers send to), its name and its role.",
-    parameters: type.Object({}, { additionalProperties: false }),
+    parameters: type.Object({ ...scope }, { additionalProperties: false }),
     ...READS,
     execute: (_id, params, signal) => run('identity', strict(params, {}), signal, 'This chat’s own mailbox.')
   }
@@ -230,7 +233,7 @@ function identityTool({ type, run }: ToolKit): MailToolDefinition {
 
 const isChatRole = (value: unknown): boolean => typeof value === 'string' && (DM_CHAT_ROLES as readonly string[]).includes(value)
 
-function peersTool({ type, id, limit, run }: ToolKit): MailToolDefinition {
+function peersTool({ type, id, limit, scope, run }: ToolKit): MailToolDefinition {
   return {
     name: 'dm_agent_peers',
     label: 'Skitarii mail: peers',
@@ -242,7 +245,8 @@ function peersTool({ type, id, limit, run }: ToolKit): MailToolDefinition {
       afterId: type.Optional(id('The nextAfterId of the previous page.')),
       limit,
       epicId: type.Optional(id('Only peers whose chat is bound to this epic.')),
-      role: type.Optional(type.String({ description: 'Only peers whose chat runs as this role: planner, orchestrator, worker or reviewer.', pattern: `^(${DM_CHAT_ROLES.join('|')})$` }))
+      role: type.Optional(type.String({ description: 'Only peers whose chat runs as this role: planner, orchestrator, worker or reviewer.', pattern: `^(${DM_CHAT_ROLES.join('|')})$` })),
+      ...scope
     }, { additionalProperties: false }),
     ...READS,
     execute: (_id, params, signal) =>
@@ -250,7 +254,7 @@ function peersTool({ type, id, limit, run }: ToolKit): MailToolDefinition {
   }
 }
 
-function sendTool({ type, id, run }: ToolKit): MailToolDefinition {
+function sendTool({ type, id, scope, run }: ToolKit): MailToolDefinition {
   const checks = { to: isId, body: isBody, clientMessageId: (v: unknown) => typeof v === 'string' && CLIENT_MESSAGE_ID.test(v), inReplyTo: isId }
   return {
     name: 'dm_message_send',
@@ -269,7 +273,8 @@ function sendTool({ type, id, run }: ToolKit): MailToolDefinition {
           maxLength: 128,
           pattern: CLIENT_MESSAGE_ID.source
         }),
-        inReplyTo: type.Optional(id('The id of the message in your inbox this answers; it must come from `to`.'))
+        inReplyTo: type.Optional(id('The id of the message in your inbox this answers; it must come from `to`.')),
+        ...scope
       },
       { additionalProperties: false }
     ),
@@ -279,7 +284,7 @@ function sendTool({ type, id, run }: ToolKit): MailToolDefinition {
   }
 }
 
-function readTool({ type, limit, run }: ToolKit): MailToolDefinition {
+function readTool({ type, limit, scope, run }: ToolKit): MailToolDefinition {
   const seq = (description: string): unknown => type.Optional(type.Integer({ description, minimum: 0 }))
   const checks = { afterSeq: isSeq, throughSeq: isSeq, limit: isLimit, unacknowledgedOnly: (v: unknown) => typeof v === 'boolean' }
   return {
@@ -294,7 +299,8 @@ function readTool({ type, limit, run }: ToolKit): MailToolDefinition {
         afterSeq: seq('The nextCursor of the previous page; 0 or absent from the start.'),
         throughSeq: seq('The snapshotHighWater of the first page, so later pages skip no arrival.'),
         limit,
-        unacknowledgedOnly: type.Optional(type.Boolean({ description: 'Only messages not yet acknowledged.' }))
+        unacknowledgedOnly: type.Optional(type.Boolean({ description: 'Only messages not yet acknowledged.' })),
+        ...scope
       },
       { additionalProperties: false }
     ),
@@ -311,7 +317,7 @@ function readTool({ type, limit, run }: ToolKit): MailToolDefinition {
   }
 }
 
-function ackTool({ type, id, run }: ToolKit): MailToolDefinition {
+function ackTool({ type, id, scope, run }: ToolKit): MailToolDefinition {
   const isIds = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 100 && v.every(isId)
   return {
     name: 'dm_inbox_ack',
@@ -319,7 +325,7 @@ function ackTool({ type, id, run }: ToolKit): MailToolDefinition {
     description:
       'Acknowledge 1 to 100 messages of this chat’s inbox once you have handled them; they stop counting as unread and ' +
       'expire seven days later.',
-    parameters: type.Object({ messageIds: type.Array(id('A message id from dm_inbox_read.'), { minItems: 1, maxItems: 100 }) }, { additionalProperties: false }),
+    parameters: type.Object({ messageIds: type.Array(id('A message id from dm_inbox_read.'), { minItems: 1, maxItems: 100 }), ...scope }, { additionalProperties: false }),
     ...WRITES,
     execute: (_id, params, signal) => run('ack', strict(params, { messageIds: isIds }, ['messageIds']), signal, 'Acknowledged.')
   }
@@ -343,7 +349,7 @@ function dmCallFailure(error: DmClientError, tool = DM_CALL_TOOL_NAME): ToolResu
 }
 
 /** Any Dark Mechanicus command, through the same client as the mail tools; the grant is the only authority. */
-function dmCallTool(client: DmClient, type: TypeBuilder): MailToolDefinition {
+function dmCallTool(client: DmClient, { type, scope }: ToolKit): MailToolDefinition {
   return {
     name: DM_CALL_TOOL_NAME,
     label: 'Dark Mechanicus command',
@@ -354,7 +360,8 @@ function dmCallTool(client: DmClient, type: TypeBuilder): MailToolDefinition {
     parameters: type.Object(
       {
         command: type.String({ description: 'The command name, such as get_capabilities.', minLength: 1, maxLength: 64, pattern: DM_COMMAND_NAME.source }),
-        args: type.Optional(type.Object({}, { additionalProperties: true }))
+        args: type.Optional(type.Object({}, { additionalProperties: true })),
+        ...scope
       },
       { additionalProperties: false }
     ),
@@ -474,10 +481,14 @@ function recoveryTool(client: DmClient, type: RecoveryTypeBuilder): MailToolDefi
   }
 }
 
-/** Mail, general commands and the explicitly shaped native recovery action over the same grant-bound client. */
-export function mailTools(client: DmClient, type: TypeBuilder): MailToolDefinition[] {
-  const kit = toolKit(client, type)
-  const tools = [identityTool(kit), peersTool(kit), sendTool(kit), readTool(kit), ackTool(kit), dmCallTool(client, type)]
+/**
+ * Mail, general commands and the explicitly shaped native recovery action over the same grant-bound client. `scope`
+ * adds properties to every tool but recovery, inside OMP's own `Type.Object`: its schemas are opaque validators, so
+ * a caller can never splice a property into a finished schema.
+ */
+export function mailTools(client: DmClient, type: TypeBuilder, scope: Record<string, unknown> = {}): MailToolDefinition[] {
+  const kit = toolKit(client, type, scope)
+  const tools = [identityTool(kit), peersTool(kit), sendTool(kit), readTool(kit), ackTool(kit), dmCallTool(client, kit)]
   if (hasRecoverySchemas(type)) tools.push(recoveryTool(client, type))
   return tools
 }
