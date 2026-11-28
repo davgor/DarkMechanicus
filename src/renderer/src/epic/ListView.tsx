@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { OptionalBadge, OptionalCount } from '../components/OptionalBadge'
 import { PageControls, usePage } from '../components/PageControls'
 import { WorkingHourglass } from '../graph/WorkingHourglass'
 import type { ListRow, ListSection } from './listSections'
@@ -31,7 +32,7 @@ function Row(props: RowProps): JSX.Element {
       </td>
       <td>
         {row.title}
-        {row.optional ? <span className="ew-chip">optional</span> : null}
+        {row.optional ? <OptionalBadge className="ew-list-optional" /> : null}
       </td>
       <td>{row.status}</td>
       <td>
@@ -84,6 +85,7 @@ export function ListView(props: ListViewProps): JSX.Element {
           <h2 className="ew-list-heading">
             <span className="ew-eyebrow">{section.heading}</span>
             <span>{section.goal}</span>
+            <OptionalCount count={section.optionalCount} />
           </h2>
           <table className="ew-table">
             <thead>

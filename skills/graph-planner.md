@@ -14,7 +14,8 @@ You shape how the tickets of an epic depend on each other and how the work is cu
 
 - `add_dependency { from: A, to: B }` means B requires A's ACCEPTED result. A submitted but unreviewed result does not unlock B.
 - Add an edge only when B really needs A's output or state. For each pair ask "could B start with A absent?". If yes, add no edge. Needless edges remove parallelism.
-- `related_to` and `duplicate_of` relations are informational and never affect execution.
+- `related_to`, `duplicate_of` and `alternative_to` relations are informational and never affect execution. `alternative_to` links an optional ticket to the required ticket whose completion it can reach by another route.
+- Model an optional ticket only as such an alternative route. Optional work that no completion needs belongs in the retro or on the Kanban board, not in the plan.
 - References can be a stable id, a display key such as `DM-12`, or a client `ref` declared earlier in the same `update_plan_draft` call.
 
 ## Parallel branches and joins
@@ -67,7 +68,7 @@ Every sprint ends in one acceptance node (`kind: acceptance`). A new sprint gets
 4. Write the covering criteria on each sprint's acceptance node with `update_ticket` (`acceptanceCriteria`, each with `covers`). Add an integration ticket, if one is really needed, with `create_ticket` and `requires`, or with `add_ticket` plus `add_dependency`.
 5. Call `validate_plan` with `view: "draft"`.
    - Errors block saving: duplicate ids, unknown references, self-edges, duplicate edges, a prerequisite in a later sprint, cycles (reported as a path), bad relations.
-   - Warnings need a decision: isolated tickets (wire them in or explain), empty sprints, missing acceptance criteria, a required ticket depending on an optional one, a required work ticket no acceptance criterion covers, a redundant edge into an acceptance node, a work-ticket criterion that needs a person (`criterion_needs_person`: move it to the acceptance node or make it agent-checkable).
+   - Warnings need a decision: isolated tickets (wire them in or explain), empty sprints, missing acceptance criteria, a required ticket depending on an optional one, an optional ticket with no `alternative_to` relation to a required ticket (`bare_optional_ticket`: link it to the ticket it can replace, or remove it), a required work ticket no acceptance criterion covers, a redundant edge into an acceptance node, a work-ticket criterion that needs a person (`criterion_needs_person`: move it to the acceptance node or make it agent-checkable).
 6. Pass `expectedDraftRevision` on edits. On `conflict`, re-read the draft and re-apply.
 
 ## Explain the graph to the person

@@ -5,6 +5,7 @@ import { BUILTIN_KNOWLEDGE } from '../core/knowledge/builtin'
 import { parseFact } from '../core/knowledge/fact'
 import { draftOp } from '../core/schemas'
 import { CRITERION_NEEDS_PERSON } from '../core/plan/criterionWording'
+import { BARE_OPTIONAL_TICKET } from '../core/plan/graph'
 import { DOMAIN_ERROR_CODES } from '../shared/domain/errors'
 import type { CommandName } from '../shared/domain/api'
 import { ATTEMPT_STATES, RUN_STATES, TICKET_EXECUTION_STATES, WORK_STATUSES } from '../shared/domain/status'
@@ -527,6 +528,7 @@ const VOCABULARY = new Set<string>([
   ...DRAFT_OPS,
   ...LEARNING_DISPOSITIONS,
   CRITERION_NEEDS_PERSON,
+  BARE_OPTIONAL_TICKET,
   DM_CALL_TOOL_NAME
 ])
 

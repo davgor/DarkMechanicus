@@ -23,6 +23,8 @@ export interface ListSection {
   heading: string
   goal: string
   rows: ListRow[]
+  /** How many of the sprint's tickets are optional; the heading shows the count when there are any. */
+  optionalCount: number
 }
 
 const PRIORITY_LABELS: Record<TicketPriority, string> = {
@@ -52,13 +54,17 @@ export function listSections(input: GraphInput): ListSection[] {
   }
   return [...input.plan.bundle.sprints]
     .sort((a, b) => a.ordinal - b.ordinal)
-    .map((sprint) => ({
-      sprintId: sprint.id,
-      heading: `SPRINT ${sprint.ordinal}`,
-      goal: sprint.goal.trim() === '' ? 'No goal yet' : sprint.goal,
-      rows: sprint.ticketIds.flatMap((id) => {
+    .map((sprint) => {
+      const rows = sprint.ticketIds.flatMap((id) => {
         const item = tickets.get(id)
         return item ? [rowOf(item)] : []
       })
-    }))
+      return {
+        sprintId: sprint.id,
+        heading: `SPRINT ${sprint.ordinal}`,
+        goal: sprint.goal.trim() === '' ? 'No goal yet' : sprint.goal,
+        rows,
+        optionalCount: rows.filter((row) => row.optional).length
+      }
+    })
 }
