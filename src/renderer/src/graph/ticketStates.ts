@@ -41,7 +41,8 @@ export const EXECUTION_TONES: Record<TicketExecutionState, Tone> = {
   failed: 'failed',
   needs_reconciliation: 'blocked',
   later_sprint: 'waiting',
-  not_needed: 'neutral'
+  // Muted like waiting (the same palette color), told apart by its label and a solid outline.
+  not_needed: 'waiting'
 }
 
 /** Waiting tickets render with a dashed outline in addition to their label. */

@@ -83,7 +83,7 @@ describe('PlanGraph in the Saved view', () => {
   it('shows the execution legend', () => {
     renderGraph('saved')
     const legend = screen.getByLabelText('Legend')
-    expect(legend.textContent).toBe('AcceptedIn reviewRunningReadyWaitingBlockedFailedNot neededPrerequisite metWaiting on it')
+    expect(legend.textContent).toBe('AcceptedIn reviewRunningReadyWaitingBlockedFailedPrerequisite metWaiting on it')
   })
 
   it('colors the checkpoint awaiting approval with the attention tone, as the run bar does', () => {

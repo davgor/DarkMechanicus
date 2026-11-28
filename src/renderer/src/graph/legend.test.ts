@@ -5,7 +5,7 @@ import { EXECUTION_TONES } from './ticketStates'
 describe('graph legend', () => {
   it('lists execution states with solid and dashed edges', () => {
     const entries = legendEntries('execution', 5)
-    expect(entries.states.map((item) => item.label)).toEqual(['Accepted', 'In review', 'Running', 'Ready', 'Waiting', 'Blocked', 'Failed', 'Not needed'])
+    expect(entries.states.map((item) => item.label)).toEqual(['Accepted', 'In review', 'Running', 'Ready', 'Waiting', 'Blocked', 'Failed'])
     expect(entries.edges).toEqual([
       { label: 'Prerequisite met', dashed: false },
       { label: 'Waiting on it', dashed: true }

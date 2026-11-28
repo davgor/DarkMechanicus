@@ -4,7 +4,7 @@ import { claim, errorCode, eventKinds, lastEventPayload, startedRun } from '../.
 import { createTestCtx, withRole } from '../../test/testContext'
 import { claimTicket } from './attempts'
 import { runExecution } from './execution'
-import { getRun } from './runs'
+import { cancelRun, getRun } from './runs'
 import { closeOptionalTicket } from './ticketClosures'
 import type { PlanBundle } from '../../shared/domain/bundle'
 
@@ -60,7 +60,16 @@ describe('closeOptionalTicket', () => {
   it('refuses closing twice and needs the orchestrator capability', () => {
     const { ctx, runId, close } = world()
     close(2)
+
     expect(errorCode(() => close(2))).toBe('conflict')
     expect(errorCode(() => closeOptionalTicket(withRole(ctx, 'worker'), { runId, ticketId: tid(2), reason: REASON }))).toBe('unauthorized')
+  })
+
+  it('refuses an unknown ticket, an overlong reason and a run that is not active', () => {
+    const { orchestrator, runId, close } = world()
+    expect(errorCode(() => closeOptionalTicket(orchestrator, { runId, ticketId: tid(99), reason: REASON }))).toBe('not_found')
+    expect(errorCode(() => close(2, 'x'.repeat(5000)))).toBe('invalid_input')
+    cancelRun(orchestrator, { runId })
+    expect(errorCode(() => close(2))).toBe('run_not_active')
   })
 })
