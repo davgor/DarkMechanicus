@@ -400,3 +400,9 @@ Recorded 2026-11-28T11:43:59Z before asking the person to install v0.93.0 (28fd9
 ```
 
 Nothing was restarted, installed, rerun or dispatched by this check.
+
+## S5 → S6 pre-restart record (Fix 73)
+
+pre-restart: chatId=chat_5c20535d-0320-4e28-8410-04e775097d19 sessionId=01a21b3e-b51c-77d1-b89d-0b423dd491b7 lastItemId=toolu_01F6YiMAhJ3N224XrKSFkpMd
+
+Recorded 2026-11-28T22:31:13Z before asking the person to install v0.94.0 (fc243be6, contains PR #116 f7a82b35) and press Restart now.
