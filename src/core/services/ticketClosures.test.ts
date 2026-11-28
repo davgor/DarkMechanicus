@@ -72,4 +72,14 @@ describe('closeOptionalTicket', () => {
     cancelRun(orchestrator, { runId })
     expect(errorCode(() => close(2))).toBe('run_not_active')
   })
+
+  it('refuses an optional ticket the plan schedules in no sprint, since it has no execution state', () => {
+    const ctx = createTestCtx()
+    const orchestrator = withRole(ctx, 'orchestrator')
+    const scheduled = plan()
+    const bundle = { ...scheduled, tickets: [...scheduled.tickets, makeTicket(5, { optional: true })] }
+    const { runId } = startedRun(ctx, { bundle })
+    expect(errorCode(() => closeOptionalTicket(orchestrator, { runId, ticketId: tid(5), reason: REASON }))).toBe('not_found')
+    expect(ctx.db.get('SELECT 1 FROM ticket_closures WHERE ticket_id = ?', tid(5))).toBeUndefined()
+  })
 })

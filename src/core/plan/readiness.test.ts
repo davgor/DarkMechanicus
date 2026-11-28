@@ -59,6 +59,13 @@ describe('computeExecution — independent work', () => {
     expect(snapshot.capacity).toEqual({ limit: null, inUse: 0 })
   })
 
+  it('evaluates a plan without sprints as empty, capped only by the plan policy', () => {
+    const bundle = makeBundle([])
+    const snapshot = compute({ ...bundle, policies: { ...bundle.policies, maxConcurrency: 2 } }, [], { activeSprintId: null })
+    expect(snapshot.tickets).toEqual([])
+    expect(snapshot.capacity).toEqual({ limit: 2, inUse: 0 })
+  })
+
   it('reports the full view shape for a ticket without attempts', () => {
     expect(ticketView(compute(makeBundle([[1]])), 1)).toEqual({
       ticketId: tid(1),

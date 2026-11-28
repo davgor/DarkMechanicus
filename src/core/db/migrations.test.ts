@@ -58,6 +58,11 @@ describe('migrate on a fresh database', () => {
     expect(readSchemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(SCHEMA_VERSION)
   })
+
+  it('reads version zero from a database that answers no user_version row', () => {
+    const silent = { get: () => undefined } as unknown as Db
+    expect(readSchemaVersion(silent)).toBe(0)
+  })
 })
 
 it('retires legacy holds, restores the prior run state and credits an open lease once', () => {

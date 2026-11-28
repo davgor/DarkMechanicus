@@ -83,6 +83,8 @@ interface Readiness {
   nodeSprint: Map<string, string>
   /** One `delivery_pending` blocker per earlier sprint whose declared delivery is not yet satisfied. */
   pendingDeliveries: Blocker[]
+  /** The reason of each optional ticket closed as not needed, by ticket id. */
+  closures: Record<string, string>
 }
 
 interface RowPlace {
@@ -298,7 +300,7 @@ function evaluate(model: Readiness, ticketId: string): Evaluation {
     return known
   }
   model.memo.set(ticketId, { state: 'blocked', blockers: [] })
-  const closed = model.input.closures?.[ticketId] === undefined ? null : { state: 'not_needed' as const, blockers: [] }
+  const closed = model.closures[ticketId] === undefined ? null : { state: 'not_needed' as const, blockers: [] }
   const evaluation = attemptEvaluation(model, ticketId) ?? closed ?? scheduleEvaluation(model, ticketId)
   model.memo.set(ticketId, evaluation)
   return evaluation
@@ -369,7 +371,7 @@ function ticketView(
     latestAttemptId: summary?.latest.id ?? null,
     blockers: [...evaluation.blockers, ...runBlockers(model, evaluation.state, capacity)],
     prerequisites: prerequisiteOutcomes(model, ticket.id),
-    ...(evaluation.state === 'not_needed' ? { notNeededReason: model.input.closures?.[ticket.id] } : {})
+    ...(evaluation.state === 'not_needed' ? { notNeededReason: model.closures[ticket.id] } : {})
   }
 }
 
@@ -401,6 +403,7 @@ export function computeExecution(input: ReadinessInput): ExecutionSnapshot {
     activeOrdinal: activeSprint?.ordinal ?? 1,
     attempts: summarizeAttempts(input.attempts),
     memo: new Map(),
+    closures: input.closures ?? {},
     rows,
     rowOf: new Map(rows.flatMap((item) => item.ticketIds.map((id) => [id, { sprintId: item.sprintId, row: item.row }] as const))),
     latestChecks: latestChecksOf(input.rowChecks ?? []),
