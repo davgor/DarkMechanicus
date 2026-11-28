@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CSSProperties } from 'react'
+import { OptionalBadge, OptionalCount } from '../components/OptionalBadge'
 import type { DividerFlowNode, EpicFlowNode, JoinFlowNode, RowCheckFlowNode, SprintFlowNode, TicketFlowNode } from './flowElements'
 import type { RowCheckState, TicketNodeModel } from './graphModel'
 import type { Tone } from './ticketStates'
@@ -26,6 +27,7 @@ function TicketNode({ data }: NodeProps<TicketFlowNode>): JSX.Element {
     `ew-tone-${card.tone}`,
     card.dashed ? 'is-dashed' : '',
     card.acceptance ? 'is-acceptance' : '',
+    card.optional ? 'is-optional' : '',
     data.active ? 'is-active' : ''
   ]
   return (
@@ -38,6 +40,7 @@ function TicketNode({ data }: NodeProps<TicketFlowNode>): JSX.Element {
       </span>
       <span className="pg-card-title">{card.title}</span>
       {card.acceptance ? <span className="pg-kind">ACCEPTANCE</span> : null}
+      {card.optional ? <OptionalBadge compact className="pg-optional" /> : null}
       <TicketTags size={card.size} effort={card.effort} />
       <Handle type="source" position={Position.Bottom} isConnectable={data.editable} />
     </div>
@@ -84,6 +87,7 @@ function SprintNode({ data }: NodeProps<SprintFlowNode>): JSX.Element {
         {sprint.goal}
       </span>
       <span className="pg-sprint-detail">{sprint.detail}</span>
+      <OptionalCount count={sprint.optionalCount} className="pg-sprint-optional" />
       {data.editable ? (
         <button type="button" className="pg-add nodrag" onClick={() => data.onAddTicket(sprint.sprintId)}>
           + Ticket

@@ -50,7 +50,8 @@ import {
   ticketBudget,
   ticketInput,
   transferRef,
-  workStatus
+  workStatus,
+  worktreeDiffReport
 } from './schemas'
 import { evidenceRefSchema, measurementSchema } from './space/contract'
 import { LEDGER_LIMITS } from './space/ledger'
@@ -344,7 +345,8 @@ export const COMMAND_SCHEMAS = {
   addAttachment: z.strictObject({
     path: z.string().min(1).max(4096),
     label: z.string().max(LIMITS.label),
-    purpose: attachmentPurpose
+    purpose: attachmentPurpose,
+    claimToken: claimToken.optional()
   }),
   uploadAttachment: z.strictObject({
     /** Plain base64 of the image: no `data:` prefix, base64 alphabet only. */
@@ -358,7 +360,8 @@ export const COMMAND_SCHEMAS = {
     ticketId: stableId.optional(),
     body: commentBody,
     attachments: z.array(attachmentRef.shape.id).max(LIMITS.attachmentsPerRecord).optional(),
-    idempotencyKey
+    idempotencyKey,
+    claimToken: claimToken.optional()
   }),
   listComments: z.strictObject({ epicId: stableId, ticketId: stableId.optional() }),
   createKanbanCard: z.strictObject({ ...kanbanCardFields, size: z.enum(TICKET_SIZES).optional(), idempotencyKey }),
@@ -380,7 +383,8 @@ export const COMMAND_SCHEMAS = {
     cardId: stableId,
     body: commentBody,
     attachments: z.array(attachmentRef.shape.id).max(LIMITS.attachmentsPerRecord).optional(),
-    idempotencyKey
+    idempotencyKey,
+    claimToken: claimToken.optional()
   }),
   listKanbanMessages: z.strictObject({ cardId: stableId }),
   playKanbanCard: z.strictObject({ cardId: stableId }),
@@ -451,7 +455,8 @@ export const COMMAND_SCHEMAS = {
     attemptId: stableId,
     claimToken,
     leaseSeconds: leaseSeconds.optional(),
-    progress: heartbeatProgress.optional()
+    progress: heartbeatProgress.optional(),
+    worktree: worktreeDiffReport.optional()
   }),
   submitAttempt: z.strictObject({
     attemptId: stableId,
@@ -648,6 +653,7 @@ export const COMMAND_SCHEMAS = {
     failureReason: z.string().max(LIMITS.shortText),
     newApproach: z.string().max(LIMITS.shortText)
   }),
+  closeOptionalTicket: z.strictObject({ runId: stableId, ticketId: stableId, reason: z.string().max(LIMITS.shortText) }),
   acknowledgeAutoRetry: z.strictObject({ runId: stableId, ticketId: stableId, number: z.number().int().min(1).max(1_000) }),
   listEvents: z.strictObject({
     sinceSeq: z.number().int().min(0).optional(),

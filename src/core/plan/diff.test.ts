@@ -44,7 +44,7 @@ describe('computeChanges without a base', () => {
         target: 'policies',
         id: 'policies',
         label: 'Policies',
-        detail: 'max concurrency unlimited; retry limit 3; on ticket failure continue_independent; lease 900s'
+        detail: 'max concurrency unlimited; retry limit 3; on ticket failure continue_independent; lease 3600s'
       },
       { kind: 'added', target: 'rationale', id: 'rationale', label: 'Planning rationale', detail: 'Planning rationale added' }
     ])
@@ -60,7 +60,7 @@ describe('computeChanges without a base', () => {
       'added sprint: Sprint 2 added',
       'added ticket: DM-1 Ticket 1 added to Sprint 1',
       'added ticket: DM-2 Ticket 2 added to Sprint 2',
-      'added policies: max concurrency 4; retry limit 3; on ticket failure continue_independent; lease 900s'
+      'added policies: max concurrency 4; retry limit 3; on ticket failure continue_independent; lease 3600s'
     ])
   })
 })
@@ -248,10 +248,20 @@ describe('computeChanges for policies and rationale', () => {
         target: 'policies',
         id: 'policies',
         label: 'Policies',
-        detail: 'max concurrency unlimited → 2; retry limit 3 → 5; on ticket failure continue_independent → pause_run; lease 900s → 600s'
+        detail: 'max concurrency unlimited → 2; retry limit 3 → 5; on ticket failure continue_independent → pause_run; lease 3600s → 600s'
       }
     ])
     expect(details(next, cleared)).toEqual(['edited policies: max concurrency 2 → unlimited'])
+  })
+
+  it('shows the no-diff alert only when either side sets it, at its default when one side leaves it unset (DM-999)', () => {
+    const base = makeBundle([[1]])
+    const next = edited(base, (copy) => {
+      copy.policies.noDiffAlertMinutes = 30
+    })
+    expect(details(base, next)).toEqual(['edited policies: no-diff alert 15m → 30m'])
+    expect(details(next, base)).toEqual(['edited policies: no-diff alert 30m → 15m'])
+    expect(details(base, edited(base, (copy) => { copy.rationale = 'x' })).some((line) => line.includes('no-diff'))).toBe(false)
   })
 
   it('distinguishes added, edited, and removed rationale', () => {

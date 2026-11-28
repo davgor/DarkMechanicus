@@ -137,8 +137,71 @@ describe('progress supervision delivered to orchestrators', () => {
 })
 
 describe('the orchestrator kernel', () => {
-  it('is at most 800 words', () => {
-    expect(kernelSource.trim().split(/\s+/).length).toBeLessThanOrEqual(800)
+  it('keeps at least 10% headroom under its 800-word cap', () => {
+    expect(kernelSource.trim().split(/\s+/).length).toBeLessThanOrEqual(720)
+  })
+
+  it('keeps packets, prompts and claim tokens in durable private state, never in a record', () => {
+    expect(kernelSource).toMatch(/keep packets, prompts and tokens in a durable private file.*never in a ticket, commit or comment/)
+  })
+})
+
+/** The facts each tight event must still push whole (DM-984): what its own tests and its recipients depend on. */
+const REQUIRED_AT: [KnowledgeEvent, string[]][] = [
+  ['checkpoint.approved', [
+    'orchestrator.advance-sprint', 'orchestrator.post-checkpoint-delivery', 'orchestrator.ready-tickets', 'orchestrator.claim-ticket',
+    'orchestrator.claim-prerequisites', 'orchestrator.space-corrective-work', 'orchestrator.space-experiment-progress',
+    'orchestrator.saved-sprint-boundaries', 'orchestrator.deep-tickets'
+  ]],
+  ['run.recovery', [
+    'orchestrator.takeover-and-truth', 'orchestrator.expired-lease', 'orchestrator.lost-claim-replay', 'orchestrator.final-validation-ci',
+    'orchestrator.post-checkpoint-delivery', 'orchestrator.time-box', 'orchestrator.time-box-limits', 'orchestrator.restart-resume',
+    'orchestrator.pause-and-branch', 'orchestrator.space-duties'
+  ]]
+]
+
+describe('context headroom after checkpoint approval and recovery', () => {
+  it.each(REQUIRED_AT)('pushes every required fact for %s within 90%% of the budget', (event, required) => {
+    const result = selectFacts(merged.facts, { role: 'orchestrator', event, budgetTokens: DEFAULT_CONTEXT_BUDGET })
+    expect(result.omitted).toEqual([])
+    expect(result.facts.map((fact) => fact.id)).toEqual(expect.arrayContaining(required))
+    expect(result.usedTokens).toBeLessThan(DEFAULT_CONTEXT_BUDGET * 0.9)
+  })
+
+  it('still pulls the facts taken off those events by their topics', () => {
+    const lost = selectFacts(merged.facts, { role: 'orchestrator', topics: ['lost-claim-response'], budgetTokens: DEFAULT_CONTEXT_BUDGET })
+    expect(lost.facts.map((fact) => fact.id)).toContain('orchestrator.lost-claim-dispatched')
+    const changes = selectFacts(merged.facts, { role: 'orchestrator', topics: ['plan-changes'], budgetTokens: DEFAULT_CONTEXT_BUDGET })
+    expect(changes.omitted).toEqual([])
+    expect(changes.facts.map((fact) => fact.id)).toContain('orchestrator.decisions')
+    const redraft = selectFacts(merged.facts, { role: 'orchestrator', topics: ['retro-redraft'], budgetTokens: DEFAULT_CONTEXT_BUDGET })
+    expect(redraft.omitted).toEqual([])
+    expect(redraft.facts.map((fact) => fact.id)).toContain('orchestrator.kanban-boundary')
+  })
+})
+
+describe('worker pacing, flakes and optional tickets delivered to orchestrators', () => {
+  const pushed = (event: KnowledgeEvent): string =>
+    selectFacts(merged.facts, { role: 'orchestrator', event, budgetTokens: DEFAULT_CONTEXT_BUDGET }).facts.map((fact) => fact.body).join('\n')
+
+  it.each(['ticket.claimed', 'kanban.claimed'] as const)('pushes the pacing, lease, notice and shared-host rules with %s', (event) => {
+    const text = pushed(event)
+    for (const rule of [/every 4 minutes/, /`error.code` `busy`/, /Delivery Standards notice for the pinned revision/, /within about 10 minutes/,
+      /`test:contracts`/, /`coverage:changed`/, /`verify:ci`/, /`pkill`, `killall` or pattern kills/, /backgrounded/]) {
+      expect(text, String(rule)).toMatch(rule)
+    }
+  })
+
+  it('pushes the edit plan and design review for deep tickets when a ticket is claimed', () => {
+    expect(pushed('ticket.claimed')).toMatch(/code-level edit plan.*review of the approach before coding/s)
+  })
+
+  it.each(['row_check.failed', 'attempt.rejected', 'attempt.failed'] as const)('pushes the flake rule with %s', (event) => {
+    expect(pushed(event)).toContain('A check that fails and then passes on a rerun has failed.')
+  })
+
+  it('pushes close_optional_ticket when work lands and at the sprint report', () => {
+    for (const event of ['attempt.accepted', 'sprint.reported'] as const) expect(pushed(event), event).toContain('`close_optional_ticket`')
   })
 })
 

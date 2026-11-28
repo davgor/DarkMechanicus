@@ -59,6 +59,12 @@ describe('sprint label height', () => {
     expect(sprintLabelSize('Goal', '3 tickets', 2).height - bare).toBe(60)
   })
 
+  it('reserves a 22px row for the optional-ticket count when the sprint has optional tickets', () => {
+    const bare = sprintLabelSize('Goal', '3 tickets', 0).height
+    expect(sprintLabelSize('Goal', '3 tickets', 0, true).height - bare).toBe(22)
+    expect(sprintLabelSize('Goal', '3 tickets', 1, true).height - bare).toBe(52)
+  })
+
   it('tops out at the heading, six goal lines and the detail', () => {
     expect(sprintLabelSize('x'.repeat(2000), '3 tickets', 0).height).toBe(18 + 6 * 18 + 18)
     expect(sprintLabelSize('x'.repeat(2000), '3 tickets', 1).height).toBe(18 + 6 * 18 + 18 + 30)

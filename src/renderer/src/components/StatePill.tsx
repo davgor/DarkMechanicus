@@ -13,6 +13,7 @@ const PILL_LABELS: Record<PillState, string> = {
   failed: 'Failed',
   needs_reconciliation: 'Needs reconciliation',
   later_sprint: 'Later sprint',
+  not_needed: 'Not needed',
   backlog: 'Backlog',
   in_progress: 'In progress',
   completed: 'Completed',

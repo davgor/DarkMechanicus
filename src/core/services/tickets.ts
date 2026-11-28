@@ -23,7 +23,8 @@ interface TicketStatusRow {
 /** How an incoming relation reads from the target ticket's side. */
 const INCOMING_RELATION: Record<RelationKind, string> = {
   related_to: 'related_to',
-  duplicate_of: 'duplicated_by'
+  duplicate_of: 'duplicated_by',
+  alternative_to: 'alternative_to'
 }
 
 function statusesOf(ctx: Ctx, epicId: string): Map<string, WorkStatus> {

@@ -25,6 +25,7 @@ const DELETE_STATEMENTS = [
   'DELETE FROM metric_observations WHERE epic_id = ?',
   `DELETE FROM attempts WHERE run_id IN (${RUNS})`,
   `DELETE FROM retry_grants WHERE run_id IN (${RUNS})`,
+  `DELETE FROM ticket_closures WHERE run_id IN (${RUNS})`,
   `DELETE FROM checkpoints WHERE run_id IN (${RUNS})`,
   `DELETE FROM sprint_reports WHERE run_id IN (${RUNS})`,
   `DELETE FROM row_checks WHERE run_id IN (${RUNS})`,

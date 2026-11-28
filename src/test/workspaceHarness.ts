@@ -6,6 +6,7 @@ import { nodeFs } from '../core/repo/nodeFs'
 import type { FsAdapter, GitAdapter, GitHead } from '../core/repo/types'
 import { openWorkspace, type OpenWorkspaceOptions, type Workspace } from '../core/workspace'
 import type { SessionRole } from '../shared/domain/views'
+import { releaseScratch, trackHandle } from './scratchHandles'
 import { createSequentialIds, createTestClock, type TestClock } from './testContext'
 
 interface FakeGit extends GitAdapter {
@@ -46,9 +47,9 @@ export interface Harness {
   /** Copies tracked records (without local/) into a fresh directory, like a clone; `from` defaults to the harness root. */
   cloneTracked(from?: string): string
   /**
-   * Closes every workspace it opened, releasing each database. A test that opened one on a folder the harness does not
-   * own (a real repository) calls this before that folder is removed: Windows cannot delete a folder holding an open
-   * database file.
+   * Closes every workspace it opened, releasing each database. Removing a scratch folder (`removeScratch`, `cleanup`)
+   * closes the workspaces registered inside it first, so a workspace opened on a real repository is released before
+   * that repository is removed, whichever cleanup runs first: Windows cannot delete a folder holding an open database.
    */
   closeWorkspaces(): void
   cleanup(): void
@@ -69,8 +70,8 @@ interface OpenOptions {
   autoReconcile?: boolean
   /** Opens the restricted mailbox-poll mode, as the CLI does for status and wake polls. */
   mailPoll?: boolean
-  /** What the session reports about its own build; defaults to an unpackaged test server. */
-  serverInfo?: OpenWorkspaceOptions['serverInfo']
+  /** What the session reports about its own build; defaults to an unpackaged test server, and null reports none. */
+  serverInfo?: OpenWorkspaceOptions['serverInfo'] | null
   /** Replaces the browser pipe's client, e.g. with a fake that answers each op. */
   browserClient?: OpenWorkspaceOptions['browserClient']
 }
@@ -93,6 +94,14 @@ const UNSYNCED_FS: FsAdapter = { ...nodeFs, fsyncFile: () => undefined }
  */
 export const TEST_STORAGE: Pick<OpenWorkspaceOptions, 'fs' | 'databaseSynchronous'> = { fs: UNSYNCED_FS, databaseSynchronous: 'off' }
 
+/** The session's own build: the given one, an unpackaged test server by default, or none for null. */
+function serverInfoOf(options: OpenOptions): Pick<OpenWorkspaceOptions, 'serverInfo'> {
+  if (options.serverInfo === null) {
+    return {}
+  }
+  return { serverInfo: options.serverInfo ?? { name: 'darkmechanicus-test', version: '0.0.0-test' } }
+}
+
 function openOptions(env: HarnessEnv, role: SessionRole, options: OpenOptions): OpenWorkspaceOptions {
   return {
     repoRoot: options.root ?? env.root,
@@ -113,7 +122,7 @@ function openOptions(env: HarnessEnv, role: SessionRole, options: OpenOptions): 
     ...(options.fs ? { fs: options.fs } : {}),
     ...(options.autoReconcile === undefined ? {} : { autoReconcile: options.autoReconcile }),
     ...(options.mailPoll === undefined ? {} : { mailPoll: options.mailPoll }),
-    serverInfo: { name: 'darkmechanicus-test', version: '0.0.0-test' }
+    ...serverInfoOf(options)
   }
 }
 
@@ -131,16 +140,17 @@ export function createHarness(): Harness {
     git: createFakeGit({ branch: 'main', commit: 'a'.repeat(40), detached: false })
   }
   const { root, homeDir, clock, git } = env
-  const workspaces: Workspace[] = []
+  const workspaces: { close(): void }[] = []
   return {
     root,
     homeDir,
     clock,
     git,
     open(role, options = {}) {
-      const extra = { ...(options.serverInfo && { serverInfo: options.serverInfo }), ...(options.browserClient && { browserClient: options.browserClient }) }
-      const workspace = openWorkspace({ ...openOptions(env, role, options), ...extra })
-      workspaces.push(workspace)
+      const extra = { ...(options.browserClient && { browserClient: options.browserClient }) }
+      const opened = { ...openOptions(env, role, options), ...extra }
+      const workspace = openWorkspace(opened)
+      workspaces.push(trackHandle(`${role} workspace on ${opened.repoRoot}`, [opened.repoRoot, homeDir], () => workspace.close()))
       return workspace
     },
     cloneTracked(from = root) {
@@ -160,6 +170,7 @@ export function createHarness(): Harness {
     cleanup() {
       this.closeWorkspaces()
       for (const dir of dirs) {
+        releaseScratch(dir)
         rmSync(dir, { recursive: true, force: true })
       }
     }
