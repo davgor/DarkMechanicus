@@ -499,10 +499,20 @@ interface EpicRow { id: string; title: string; ticketCount: number; currentRevis
 export async function revampRealStore(deps: RevampDeps, root: string): Promise<void> {
   await deps.track(root)
   const started = absoluteNow()
-  const epics = await deps.command<EpicRow[]>({ root }, 'listEpics')
-  if (!epics.ok) throw new Error(JSON.stringify(epics.error))
-  deps.report('revamp-real-store-open', { firstCommandMs: absoluteNow() - started, epics: epics.data.length })
-  const saved = epics.data.filter((epic) => epic.currentRevisionId !== null).sort((a, b) => b.ticketCount - a.ticketCount)
+  const listEpics = async (): Promise<EpicRow[]> => {
+    const listed = await deps.command<EpicRow[]>({ root }, 'listEpics')
+    if (!listed.ok) throw new Error(JSON.stringify(listed.error))
+    return listed.data
+  }
+  const first = await listEpics()
+  deps.report('revamp-real-store-open', { firstCommandMs: absoluteNow() - started, epics: first.length })
+  // A copied store answers from its database snapshot. A store without one (the smoke run's generated store) answers
+  // at once and imports its records on the sync lane, as a cold open does: wait for that import.
+  const epics = first.length > 0 ? first : await until(async () => {
+    const listed = await listEpics()
+    return listed.length > 0 ? listed : null
+  }, 'the store\'s imported epics')
+  const saved = epics.filter((epic) => epic.currentRevisionId !== null).sort((a, b) => b.ticketCount - a.ticketCount)
   const epic = saved[0]
   if (epic === undefined) throw new Error('The real store copy has no saved epic.')
   // clickToPaint reloads the shell, so the sidebar lists the copy.
