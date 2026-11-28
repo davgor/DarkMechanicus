@@ -215,13 +215,15 @@ export function statePill(detail: TicketDetailView): { label: string; tone: Tone
   return { label: `${EXECUTION_LABELS[execution.state]}${attempt}`, tone: EXECUTION_TONES[execution.state] }
 }
 
-/** "Sprint 2 · Authoring through MCP · rev 4 · Read-only while run #2 is active". */
+/** "Sprint 2 · Authoring through MCP · rev 4 · Read-only while run #2 is active", plus why a ticket was closed as not needed. */
 export function metaLine(detail: TicketDetailView, goal: string, revisionNumber: number | null): string {
+  const notNeeded = detail.execution?.notNeededReason
   return [
     detail.sprintOrdinal === null ? '' : `Sprint ${detail.sprintOrdinal}`,
     goal,
     revisionNumber === null ? '' : `rev ${revisionNumber}`,
-    detail.readOnlyReason ?? ''
+    detail.readOnlyReason ?? '',
+    notNeeded === undefined ? '' : `Closed as not needed: ${notNeeded}`
   ]
     .filter((part) => part !== '')
     .join(' · ')

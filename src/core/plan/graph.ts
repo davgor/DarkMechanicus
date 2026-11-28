@@ -272,18 +272,20 @@ function criterionIssues(bundle: PlanBundle): ValidationIssue[] {
   )
 }
 
+/** A whole-number policy, its least value and the issue when it is not one; `optional` policies may be unset. */
+type WholePolicy = { value: number | undefined; min: number; message: string; optional?: boolean }
+
 function policyIssues(bundle: PlanBundle): ValidationIssue[] {
   const { policies } = bundle
-  const issues: ValidationIssue[] = []
-  if (!Number.isInteger(policies.retryLimit) || policies.retryLimit < 1) {
-    issues.push({ code: 'invalid_policy', message: 'Retry limit must be a whole number of at least 1.' })
-  }
-  if (policies.autoRetryLimit !== undefined && (!Number.isInteger(policies.autoRetryLimit) || policies.autoRetryLimit < 0)) {
-    issues.push({ code: 'invalid_policy', message: 'Orchestrator retry limit must be a whole number of at least 0.' })
-  }
-  if (!Number.isInteger(policies.leaseSeconds) || policies.leaseSeconds < 30) {
-    issues.push({ code: 'invalid_policy', message: 'Lease duration must be at least 30 seconds.' })
-  }
+  const wholes: WholePolicy[] = [
+    { value: policies.retryLimit, min: 1, message: 'Retry limit must be a whole number of at least 1.' },
+    { value: policies.autoRetryLimit, min: 0, message: 'Orchestrator retry limit must be a whole number of at least 0.', optional: true },
+    { value: policies.noDiffAlertMinutes, min: 1, message: 'No-diff alert must be a whole number of at least 1 minute.', optional: true },
+    { value: policies.leaseSeconds, min: 30, message: 'Lease duration must be at least 30 seconds.' }
+  ]
+  const isValid = ({ value, min, optional }: WholePolicy): boolean =>
+    value === undefined ? optional === true : Number.isInteger(value) && value >= min
+  const issues: ValidationIssue[] = wholes.filter((policy) => !isValid(policy)).map(({ message }) => ({ code: 'invalid_policy', message }))
   const caps = [policies.maxConcurrency, ...bundle.sprints.map((sprint) => sprint.concurrencyCap)]
   if (caps.some((cap) => cap !== null && (!Number.isInteger(cap) || cap < 1))) {
     issues.push({ code: 'invalid_policy', message: 'Concurrency caps must be whole numbers of at least 1.' })
@@ -332,6 +334,36 @@ function contentWarnings(bundle: PlanBundle, index: BundleIndex): ValidationIssu
     }
   }
   return warnings
+}
+
+/** The warning code of an optional ticket that is no alternative route to a required ticket. */
+export const BARE_OPTIONAL_TICKET = 'bare_optional_ticket'
+
+/**
+ * An optional ticket should be an alternative route (A/B) to a completion a required ticket also reaches, linked to it
+ * by an `alternative_to` relation in either direction. A bare optional ticket is optional work, which belongs elsewhere.
+ */
+function bareOptionalWarnings(bundle: PlanBundle, index: BundleIndex): ValidationIssue[] {
+  const required = (id: string): boolean => index.tickets.get(id)?.optional === false
+  const routed = new Set<string>()
+  for (const relation of bundle.relations.filter((item) => item.kind === 'alternative_to')) {
+    if (required(relation.to)) {
+      routed.add(relation.from)
+    }
+    if (required(relation.from)) {
+      routed.add(relation.to)
+    }
+  }
+  return bundle.tickets
+    .filter((ticket) => ticket.optional && !routed.has(ticket.id))
+    .map((ticket) => ({
+      code: BARE_OPTIONAL_TICKET,
+      message:
+        `Optional ticket ${ticket.key} is not an alternative to any required ticket. Use optional tickets for ` +
+        `alternative routes to the same completion: add an alternative_to relation from ${ticket.key} to the required ` +
+        'ticket it can replace. Genuinely optional work belongs in the retro or on the Kanban board.',
+      ticketIds: [ticket.id]
+    }))
 }
 
 /** A ticket sized large should usually be split; a micro ticket that needs deep reasoning contradicts itself. */
@@ -617,6 +649,7 @@ export function validatePlan(bundle: PlanBundle, options?: PlanValidationOptions
   const warnings = [
     ...isolationWarnings(bundle),
     ...contentWarnings(bundle, index),
+    ...bareOptionalWarnings(bundle, index),
     ...sizeWarnings(bundle),
     ...criterionNeedsPersonWarnings(bundle),
     ...acceptanceWarnings(bundle, index),

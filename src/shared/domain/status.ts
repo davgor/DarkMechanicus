@@ -64,7 +64,9 @@ export const TICKET_EXECUTION_STATES = [
   'blocked',
   'failed',
   'needs_reconciliation',
-  'later_sprint'
+  'later_sprint',
+  /** An optional ticket the orchestrator closed as not needed in this run: never dispatched and never accepted. */
+  'not_needed'
 ] as const
 export type TicketExecutionState = (typeof TICKET_EXECUTION_STATES)[number]
 

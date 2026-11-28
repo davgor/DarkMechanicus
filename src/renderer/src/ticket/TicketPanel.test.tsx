@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { deferred } from '../__mocks__/deferred'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { FakeBackend, scenario } from '../epic/__mocks__/fakeBackend'
-import { NOW, attempt, bundle, projectView, savedPlan, sprint, ticket, ticketDetail } from '../epic/__mocks__/fixtures'
+import { NOW, attempt, bundle, execution, projectView, savedPlan, sprint, ticket, ticketDetail } from '../epic/__mocks__/fixtures'
 import { allowSlowRendering } from '../epic/__mocks__/testTiming'
 import type { ReviewInput } from '../epic/workspaceActions'
 import { TicketPanel, type TicketPanelProps } from './TicketPanel'
@@ -120,6 +120,28 @@ it('shows the planned test cases for the selected ticket', async () => {
   ])
 })
 
+describe('ticket panel optional marker', () => {
+  it('opens the meta line of an optional ticket with the marker, and marks a required one not at all', async () => {
+    const backend = new FakeBackend()
+    backend.state.ticket = { ...backend.state.ticket, ticket: { ...backend.state.ticket.ticket, optional: true } }
+    renderPanel(backend)
+    const panel = await screen.findByLabelText('Ticket DM-202')
+    const badge = await within(panel).findByRole('img', { name: 'Optional ticket' })
+    expect([badge.textContent, badge.className, badge.parentElement?.className, badge.parentElement?.firstElementChild === badge]).toEqual([
+      'Optional',
+      'optional-badge tp-optional',
+      'tp-meta',
+      true
+    ])
+    expect(badge.parentElement?.textContent).toBe('OptionalSprint 2 · Authoring through MCP · rev 4 · Read-only while run #2 is active')
+    cleanup()
+    renderPanel(new FakeBackend())
+    const plain = await screen.findByLabelText('Ticket DM-202')
+    await within(plain).findByRole('heading', { level: 2 })
+    expect(within(plain).queryByRole('img', { name: 'Optional ticket' })).toBe(null)
+  })
+})
+
 describe('ticket panel repository', () => {
   it("shows the ticket's repository next to the key, and none for a ticket without one", async () => {
     const backend = new FakeBackend()
@@ -221,6 +243,13 @@ describe('ticket panel attempts', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Attempts (0)' }))
     expect(screen.getByText('No attempts yet.').textContent).toBe('No attempts yet.')
     expect(screen.getByText('IN PROGRESS').textContent).toBe('IN PROGRESS')
+  })
+
+  it('labels an optional ticket closed as not needed and shows the recorded reason', async () => {
+    const closed = execution('DM-202', 'sp_2', 'not_needed', { attemptCount: 0, notNeededReason: 'Covered by DM-201.' })
+    renderPanel(new FakeBackend(scenario({ ticket: ticketDetail({ attempts: [], execution: closed }) })))
+    expect((await screen.findByText('NOT NEEDED')).textContent).toBe('NOT NEEDED')
+    expect(screen.getByText(/Closed as not needed: Covered by DM-201\.$/).textContent).toMatch(/· Closed as not needed: Covered by DM-201\.$/)
   })
 })
 

@@ -230,6 +230,17 @@ describe('the worker-relay marker', () => {
   })
 })
 
+describe('full gates in CI', () => {
+  it('makes PR CI or verify:ci the default for full gates and limits local runs to targeted tests and changed-file coverage', () => {
+    const verify = markdownSection(skill('worker').body, 'Verify')
+    expect(verify).toContain('Full gates run in PR CI or by workflow dispatch for the pushed head (in Dark Mechanicus, `npm run verify:ci`), not on the shared host')
+    expect(verify).toContain('locally run only targeted tests and changed-file coverage')
+    expect(verify).toContain('A sprint acceptance node runs the full gate once for the handed integration branch, pushed and dispatched to CI by default')
+    expect(orchestratorFactBodies('orchestrator.acceptance-round').join('\n'))
+      .toContain('by default in CI for the pushed integration branch (`npm run verify:ci`)')
+  })
+})
+
 describe('the Skitarii worker-model catalog guidance', () => {
   it('moved past 1.19.0 when a Skitarii Magos started registering the catalog the app wrote and spawning workers on their claimed model', () => {
     const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
@@ -859,6 +870,23 @@ describe('dev tool installs and agent-verifiable tickets', () => {
   })
 })
 
+describe('optional tickets as alternative routes', () => {
+  it.each([
+    [
+      'the planner',
+      planner,
+      ['Use an optional ticket for an alternative route (A/B)', 'kind: "alternative_to"', 'record it for the retro or put it on the Kanban board', '`bare_optional_ticket`']
+    ],
+    [
+      'the graph planner',
+      skill('graph-planner').body,
+      ['Model an optional ticket only as such an alternative route', 'belongs in the retro or on the Kanban board', '`bare_optional_ticket`']
+    ]
+  ])('%s steers optional tickets to alternative-path modelling', (_who, text, phrases) => {
+    expect(missingPhrases(text, phrases)).toEqual([])
+  })
+})
+
 describe('splitSkillSource', () => {
   it('splits the description line from the trimmed body and ends the body with a newline', () => {
     expect(splitSkillSource('Does a thing.\n\n# Title\n\nText.\n\n')).toEqual({
@@ -953,5 +981,56 @@ describe('sprint learning card guidance', () => {
       const learningTools = (await listedTools(role)).filter((name) => name.includes('learning'))
       expect(learningTools.sort(), role).toEqual(['get_learning', 'get_staged_learning_drafts', 'list_learnings'])
     }
+  })
+})
+
+/** DM-984: the run lessons that used to live only in an orchestrator's ad-hoc worker instructions. */
+describe('pacing, lease, notice, verification and planning-hygiene guidance', () => {
+  const build = (role: SessionRole) => (api: Parameters<typeof createMcpServer>[0]) =>
+    createMcpServer(api, { name: 'darkmechanicus', version: '0.0.0' }, { role, allowSave: false })
+  const listedTools = (role: SessionRole): Promise<string[]> =>
+    withRig(build(role), createStubApi(), async (rig) => (await rig.client.listTools()).tools.map((tool) => tool.name))
+  const toolNames = (text: string): string[] =>
+    [...new Set(text.match(/`[a-z][a-z0-9]*(?:_[a-z0-9]+)+`/g)?.map((name) => name.slice(1, -1)))]
+      .filter((name) => /^(?:get|list|claim|submit|fail|heartbeat|add|close|record|retry|create|launch)_/.test(name))
+
+  it('moved past 1.21.0 when the guides started encoding these rules', () => {
+    const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && minor >= 22)).toBe(true)
+  })
+
+  it('tells the worker the lease, notice, pacing, shared-host and verification-command rules', () => {
+    const body = skillBody('worker')
+    expect(body).toMatch(/at least every 4 minutes, and before any step expected to take over 3 minutes/)
+    expect(body).toMatch(/Decide retries on `error.code` alone/)
+    expect(body).toMatch(/Delivery Standards notice repeating that revision number changes nothing/)
+    expect(body).toMatch(/start editing within about 10 minutes.*read further only where a failing typecheck or test points/)
+    expect(body).toMatch(/never use `pkill`, `killall` or any pattern kill: stop only processes you started, by PID/)
+    expect(body).toMatch(/within your shell tool's deadline or in the background/)
+    for (const command of ['npm run test:contracts', 'npm run coverage:changed', 'npm run verify:ci']) expect(body).toContain(command)
+  })
+
+  it('tells the planner about fresh-copy references, file-ownership splits and code-level edit plans', () => {
+    const body = skillBody('planner')
+    expect(body).toMatch(/never reference a commit, branch or worktree that does not exist there\. Verify each one exists while planning/)
+    expect(body).toMatch(/Split work by file ownership.*make the chain one ticket for one worker/)
+    expect(body).toMatch(/code-level edit plan.*reviewer pass on the approach before coding/)
+  })
+
+  it('names only tools the worker and the orchestrator really list', async () => {
+    const orchestratorFacts = ['worker-pacing', 'deep-tickets', 'optional-tickets', 'flakes', 'kanban-boundary', 'worker-relay'].map((id) => {
+      const source = BUILTIN_KNOWLEDGE.find((item) => item.path.endsWith(`/${id}.md`))
+      const parsed = source === undefined ? undefined : parseFact(source.source, { layer: 'builtin', path: source.path })
+      if (parsed === undefined || !parsed.ok) throw new Error(`missing or unparseable fact ${id}`)
+      return parsed.fact.body
+    })
+    const orchestratorTools = toolNames([skillBody('orchestrator'), ...orchestratorFacts].join('\n'))
+    expect(orchestratorTools).toContain('close_optional_ticket')
+    const listed = await listedTools('orchestrator')
+    expect(orchestratorTools.filter((name) => !listed.includes(name))).toEqual([])
+    const workerTools = toolNames(markdownSection(skillBody('worker'), 'Do the work'))
+    expect(workerTools.length).toBeGreaterThan(0)
+    const workerListed = await listedTools('worker')
+    expect(workerTools.filter((name) => !workerListed.includes(name))).toEqual([])
   })
 })

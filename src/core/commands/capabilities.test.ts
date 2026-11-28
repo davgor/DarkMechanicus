@@ -188,6 +188,7 @@ const PROBES: Record<CommandName, unknown> = {
   authorizeAutoContinue: { runId: RUN, enabled: true },
   grantRetry: { runId: RUN, ticketId: TICKET },
   retryTicket: { runId: RUN, ticketId: TICKET, failureReason: 'The probe failed for a probing reason.', newApproach: 'A probing approach that differs entirely.' },
+  closeOptionalTicket: { runId: RUN, ticketId: TICKET, reason: 'The sprint goal was met without it.' },
   acknowledgeAutoRetry: { runId: RUN, ticketId: TICKET, number: 1 },
   listEvents: {},
   getEventHead: undefined,
