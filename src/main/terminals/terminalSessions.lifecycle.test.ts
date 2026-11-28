@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
+import { writeCultRules } from '../cults/cultRules'
 import { ompFilePaths } from './ompSession'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import type { ChatRecord } from '../../shared/agents/chat'
@@ -435,6 +436,17 @@ describe('terminal sessions: the Skitarii mail client descriptor of an OMP launc
     expect(new Set(paths).size).toBe(2)
     expect(bound.map((binding) => binding.generation)).toHaveLength(2)
     expect(readdirSync(dmClientDir(chat))).toEqual([`${bound[1]?.generation}.json`])
+  })
+
+  it('writes a cult member’s role into its descriptor and none into a plain chat’s (DM-1118)', async () => {
+    const member = rig.store.createChat({ folder: rig.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, title: 'Acolyte', cultRunId: 'cr_terminal', cultRole: 'acolyte' })
+    await writeCultRules(rig.userData, member.id, '# Cult rules')
+    await startTerminal(rig, member)
+    await startTerminal(rig, rig.newChat('omp'))
+
+    const written = atSpawn.map((spawn) => JSON.parse(spawn.text as string) as Record<string, unknown>)
+    expect(written.map((descriptor) => descriptor['cultRole'])).toEqual(['acolyte', undefined])
+    expect(written[1]).not.toHaveProperty('cultRole')
   })
 })
 

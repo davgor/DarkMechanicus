@@ -5,10 +5,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
+import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
 const argv = process.argv.slice(2)
 const option = (name) => argv[argv.indexOf(name) + 1]
@@ -508,40 +509,19 @@ async function browserLoop(url, step, pause) {
 async function browserScenario({ variant, url }, step, pause) {
   if (!['status', 'hidden'].includes(variant) && url === undefined) return 'browser failed: the prompt names no url='
   if (variant === 'loop') return browserLoop(url, step, pause)
-  return runBrowserSteps(BROWSER_STEPS[variant](url), step)
+  return BROWSER_TURNS[variant]?.() ?? runBrowserSteps(BROWSER_STEPS[variant](url), step)
 }
 
 /**
- * `[browser-native]`, as OMP's `dm_call` runs `browser_status`: through the Skitarii extension's own client
- * (`createDmClient` in the `dmClient.ts` beside the `-e` extension it was launched with), over the descriptor its
- * launch named in `DM_SKITARII_CLIENT_DESCRIPTOR`, never the instructions' `dm` line. The descriptor must exist and
- * name this chat (its OMP folder, from `--config`) and its file's launch generation. Answers one JSON line: the
- * descriptor facts with the call's reply, or with `loadError`, the exact error when this runtime cannot load the client.
+ * Scenarios answered without the instructions' `dm` line: `[browser-native url=<u>]` asks `browser_status` through the
+ * Skitarii extension's own client over the launch's descriptor (`nativeBrowser.mjs`), and replies with its JSON outcome.
  */
-async function nativeBrowserStatus() {
-  const path = process.env.DM_SKITARII_CLIENT_DESCRIPTOR
-  const chatId = argv.includes('--config') ? basename(dirname(option('--config'))) : null
-  const facts = { descriptor: path ?? null, exists: path !== undefined && existsSync(path), chatId }
-  if (!facts.exists) return { ...facts, error: 'no descriptor file' }
-  const written = JSON.parse(readFileSync(path, 'utf8'))
-  const generation = basename(path, '.json')
-  const named = { ...facts, generation, names: written.chatId === chatId && written.generation === generation && basename(dirname(dirname(path))) === chatId }
-  if (!named.names) return { ...named, error: 'the descriptor names another chat or launch' }
-  let client
-  try {
-    // The extension's TypeScript imports its siblings without an extension, as OMP's loader resolves them.
-    registerHooks({ resolve: (specifier, context, next) => {
-      try { return next(specifier, context) } catch (error) {
-        if (specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(`${specifier}.ts`, context)
-        throw error
-      }
-    } })
-    const module = await import(pathToFileURL(join(dirname(option('-e')), 'dmClient.ts')).href)
-    client = module.createDmClient(module.nodeDmClientDeps())
-  } catch (error) {
-    return { ...named, loadError: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }
+const BROWSER_TURNS = {
+  native: () => {
+    registerHooks({ resolve: typeScriptSiblings })
+    return nativeBrowserStatus({ env: process.env, configPath: option('--config'), extensionPath: option('-e') })
+      .catch((error) => ({ error: String(error) })).then((outcome) => JSON.stringify(outcome))
   }
-  return { ...named, reply: await client.run('browser_status', {}) }
 }
 
 /** Text with this run's grant token, if any, replaced: a tool result never shows it. */
@@ -751,7 +731,6 @@ class ProtocolReplay {
    * outcome.
    */
   browser(message, keyword) {
-    if (keyword.variant === 'native') { this.native(message); return }
     const lines = this.turnLines('text', message)
     const turn = this.turn
     const head = mode === 'omp' ? lines.findIndex((line) => JSON.parse(line).type === 'message_start') : 0
@@ -774,21 +753,6 @@ class ProtocolReplay {
     void outcome.then((text) => {
       if (text === null || this.active !== held) return
       this.active = { ...held, lines: withReply(lines.slice(head), withoutToken(text)), waiting: null }
-      this.pump()
-    })
-  }
-
-  /** `[browser-native]` on the text golden: acknowledged at once, then the reply is `nativeBrowserStatus`'s JSON line. */
-  native(message) {
-    const lines = this.turnLines('text', message)
-    const head = mode === 'omp' ? lines.findIndex((line) => JSON.parse(line).type === 'message_start') : 0
-    for (const line of lines.slice(0, head)) emit(line)
-    const held = { lines: [], index: 0, waiting: 'browser', promptId: message.id, tails: new Map() }
-    this.tailQueries.clear()
-    this.active = held
-    void nativeBrowserStatus().catch((error) => ({ error: String(error) })).then((outcome) => {
-      if (this.active !== held) return
-      this.active = { ...held, lines: withReply(lines.slice(head), withoutToken(JSON.stringify(outcome))), waiting: null }
       this.pump()
     })
   }

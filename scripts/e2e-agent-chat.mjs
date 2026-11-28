@@ -3275,14 +3275,14 @@ async function browserDrive(session, signal) {
 }
 
 /**
- * The Skitarii chat's `[browser-native]` turn (`fakeAgentCli.mjs`): its fake calls `browser_status` through the
+ * The Skitarii chat's `[browser-native url=<url>]` turn (`fakeAgentCli.mjs`, `nativeBrowser.mjs`): its fake calls `browser_status` through the
  * extension's own client over the descriptor its GUI launch named (DM-1118), not the `dm` line. The descriptor must be
  * `<userData>/agents/omp/<chatId>/dm-client/<generation>.json`, present while the chat runs and naming this chat and
  * generation; the status must show the agent tab at `url`. If the fake's runtime cannot load the TypeScript client,
  * the descriptor checks stand alone and `limit` records the exact load error.
  */
 async function nativeBrowserStatus(session, signal, chat, url) {
-  const text = '[browser-native]'
+  const text = `[browser-native url=${url}]`
   const turn = await browserTurn(session, signal, chat.id, text)
   if (turn.calls.length !== 0) throw new Error(`${text}: the fake ran the dm line: ${JSON.stringify(turn.calls)}`)
   const outcome = JSON.parse(turn.reply ?? 'null')

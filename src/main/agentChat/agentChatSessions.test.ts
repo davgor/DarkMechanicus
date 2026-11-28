@@ -1888,6 +1888,33 @@ describe('omp GUI launch: its DM client descriptor (DM-1118)', () => {
   })
 })
 
+describe('omp GUI launch: what its descriptor and instructions carry per chat (DM-1118)', () => {
+  it('writes a cult member’s role into its descriptor, and none into any other chat’s', async () => {
+    const r = descriptorRig('omp', { endpointId: 'me_gui', pipes: true })
+    const member = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', cultRunId: 'cr_gui', cultRole: 'acolyte' })
+    const plain = r.newChat()
+    await r.sessions.start(member)
+    await r.sessions.start(plain)
+    const written = r.specs.map(spec => JSON.parse(readFileSync(spec.env[DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8')) as Record<string, unknown>)
+    expect(written.map(descriptor => descriptor['chatId'])).toEqual([member.id, plain.id])
+    expect(written[0]!['cultRole']).toBe('acolyte')
+    expect(written[1]).not.toHaveProperty('cultRole')
+  })
+
+  it('asks only a chat whose title is pending to name itself from its first message', async () => {
+    const r = descriptorRig('omp', { endpointId: 'me_gui', pipes: true })
+    const fields = { folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui' } as const
+    const pending = r.store.createChat({ ...fields, titleStatus: 'pending' })
+    const named = r.store.createChat({ ...fields, title: 'Named by the person', titleStatus: 'manual' })
+    await r.sessions.start(pending)
+    await r.sessions.start(named)
+    const instructions = (chat: ChatRef) => readFileSync(join(r.userData, 'agents', 'instructions', `${chat.id}.md`), 'utf8')
+    expect(instructions(pending)).toContain('## First-message chat naming')
+    expect(instructions(named)).not.toContain('## First-message chat naming')
+    expect(instructions(named)).toContain(skitariiMailGuidance())
+  })
+})
+
 describe('omp GUI launch: its descriptor across the launch lifecycle (DM-1118)', () => {
   it('removes it on stop, and a start after the stop gets a new generation and file', async () => {
     const r = descriptorRig('omp', { endpointId: 'me_gui', pipes: true }), chat = r.newChat()
