@@ -110,6 +110,18 @@ const CHECKPOINT_TOOLS = [
     run: (api, input) => api.retryTicket(input)
   }),
   defineTool({
+    name: 'close_optional_ticket',
+    description:
+      'Closes an optional ticket this run will not dispatch as not needed, with the reason, so it leaves the ready list and shows as not_needed with that reason. Only an optional work ticket with no attempt in this run that no other ticket requires; a required ticket fails with `unauthorized_transition`, a dispatched, already closed or required-by-another ticket with `conflict`. It is bookkeeping: it never accepts the ticket, never passes a gate and changes no acceptance count. The run must be active and owned by this machine. Returns the ticket and the run.',
+    kind: 'write',
+    input: {
+      runId,
+      ticketId,
+      reason: z.string().max(LIMITS.shortText).describe('Why the ticket is not needed, for example what made it unnecessary. Secrets are masked.')
+    },
+    run: (api, input) => api.closeOptionalTicket(input)
+  }),
+  defineTool({
     name: 'get_run_events',
     command: 'listEvents',
     description:

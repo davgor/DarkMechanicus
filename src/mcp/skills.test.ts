@@ -983,3 +983,54 @@ describe('sprint learning card guidance', () => {
     }
   })
 })
+
+/** DM-984: the run lessons that used to live only in an orchestrator's ad-hoc worker instructions. */
+describe('pacing, lease, notice, verification and planning-hygiene guidance', () => {
+  const build = (role: SessionRole) => (api: Parameters<typeof createMcpServer>[0]) =>
+    createMcpServer(api, { name: 'darkmechanicus', version: '0.0.0' }, { role, allowSave: false })
+  const listedTools = (role: SessionRole): Promise<string[]> =>
+    withRig(build(role), createStubApi(), async (rig) => (await rig.client.listTools()).tools.map((tool) => tool.name))
+  const toolNames = (text: string): string[] =>
+    [...new Set(text.match(/`[a-z][a-z0-9]*(?:_[a-z0-9]+)+`/g)?.map((name) => name.slice(1, -1)))]
+      .filter((name) => /^(?:get|list|claim|submit|fail|heartbeat|add|close|record|retry|create|launch)_/.test(name))
+
+  it('moved past 1.21.0 when the guides started encoding these rules', () => {
+    const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && minor >= 22)).toBe(true)
+  })
+
+  it('tells the worker the lease, notice, pacing, shared-host and verification-command rules', () => {
+    const body = skillBody('worker')
+    expect(body).toMatch(/at least every 4 minutes, and before any step expected to take over 3 minutes/)
+    expect(body).toMatch(/Decide retries on `error.code` alone/)
+    expect(body).toMatch(/Delivery Standards notice repeating that revision number changes nothing/)
+    expect(body).toMatch(/start editing within about 10 minutes.*read further only where a failing typecheck or test points/)
+    expect(body).toMatch(/never use `pkill`, `killall` or any pattern kill: stop only processes you started, by PID/)
+    expect(body).toMatch(/within your shell tool's deadline or in the background/)
+    for (const command of ['npm run test:contracts', 'npm run coverage:changed', 'npm run verify:ci']) expect(body).toContain(command)
+  })
+
+  it('tells the planner about fresh-copy references, file-ownership splits and code-level edit plans', () => {
+    const body = skillBody('planner')
+    expect(body).toMatch(/never reference a commit, branch or worktree that does not exist there\. Verify each one exists while planning/)
+    expect(body).toMatch(/Split work by file ownership.*make the chain one ticket for one worker/)
+    expect(body).toMatch(/code-level edit plan.*reviewer pass on the approach before coding/)
+  })
+
+  it('names only tools the worker and the orchestrator really list', async () => {
+    const orchestratorFacts = ['worker-pacing', 'deep-tickets', 'optional-tickets', 'flakes', 'kanban-boundary', 'worker-relay'].map((id) => {
+      const source = BUILTIN_KNOWLEDGE.find((item) => item.path.endsWith(`/${id}.md`))
+      const parsed = source === undefined ? undefined : parseFact(source.source, { layer: 'builtin', path: source.path })
+      if (parsed === undefined || !parsed.ok) throw new Error(`missing or unparseable fact ${id}`)
+      return parsed.fact.body
+    })
+    const orchestratorTools = toolNames([skillBody('orchestrator'), ...orchestratorFacts].join('\n'))
+    expect(orchestratorTools).toContain('close_optional_ticket')
+    const listed = await listedTools('orchestrator')
+    expect(orchestratorTools.filter((name) => !listed.includes(name))).toEqual([])
+    const workerTools = toolNames(markdownSection(skillBody('worker'), 'Do the work'))
+    expect(workerTools.length).toBeGreaterThan(0)
+    const workerListed = await listedTools('worker')
+    expect(workerTools.filter((name) => !workerListed.includes(name))).toEqual([])
+  })
+})

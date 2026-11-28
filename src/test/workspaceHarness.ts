@@ -70,8 +70,8 @@ interface OpenOptions {
   autoReconcile?: boolean
   /** Opens the restricted mailbox-poll mode, as the CLI does for status and wake polls. */
   mailPoll?: boolean
-  /** What the session reports about its own build; defaults to an unpackaged test server. */
-  serverInfo?: OpenWorkspaceOptions['serverInfo']
+  /** What the session reports about its own build; defaults to an unpackaged test server, and null reports none. */
+  serverInfo?: OpenWorkspaceOptions['serverInfo'] | null
   /** Replaces the browser pipe's client, e.g. with a fake that answers each op. */
   browserClient?: OpenWorkspaceOptions['browserClient']
 }
@@ -94,6 +94,14 @@ const UNSYNCED_FS: FsAdapter = { ...nodeFs, fsyncFile: () => undefined }
  */
 export const TEST_STORAGE: Pick<OpenWorkspaceOptions, 'fs' | 'databaseSynchronous'> = { fs: UNSYNCED_FS, databaseSynchronous: 'off' }
 
+/** The session's own build: the given one, an unpackaged test server by default, or none for null. */
+function serverInfoOf(options: OpenOptions): Pick<OpenWorkspaceOptions, 'serverInfo'> {
+  if (options.serverInfo === null) {
+    return {}
+  }
+  return { serverInfo: options.serverInfo ?? { name: 'darkmechanicus-test', version: '0.0.0-test' } }
+}
+
 function openOptions(env: HarnessEnv, role: SessionRole, options: OpenOptions): OpenWorkspaceOptions {
   return {
     repoRoot: options.root ?? env.root,
@@ -114,7 +122,7 @@ function openOptions(env: HarnessEnv, role: SessionRole, options: OpenOptions): 
     ...(options.fs ? { fs: options.fs } : {}),
     ...(options.autoReconcile === undefined ? {} : { autoReconcile: options.autoReconcile }),
     ...(options.mailPoll === undefined ? {} : { mailPoll: options.mailPoll }),
-    serverInfo: { name: 'darkmechanicus-test', version: '0.0.0-test' }
+    ...serverInfoOf(options)
   }
 }
 
@@ -139,7 +147,7 @@ export function createHarness(): Harness {
     clock,
     git,
     open(role, options = {}) {
-      const extra = { ...(options.serverInfo && { serverInfo: options.serverInfo }), ...(options.browserClient && { browserClient: options.browserClient }) }
+      const extra = { ...(options.browserClient && { browserClient: options.browserClient }) }
       const opened = { ...openOptions(env, role, options), ...extra }
       const workspace = openWorkspace(opened)
       workspaces.push(trackHandle(`${role} workspace on ${opened.repoRoot}`, [opened.repoRoot, homeDir], () => workspace.close()))

@@ -129,6 +129,7 @@ const TOOLS: Record<string, { method: CommandName; kind: Kind }> = {
   get_checkpoint: { method: 'getCheckpoint', kind: 'read' },
   advance_sprint: { method: 'advanceSprint', kind: 'write' },
   retry_ticket: { method: 'retryTicket', kind: 'write' },
+  close_optional_ticket: { method: 'closeOptionalTicket', kind: 'write' },
   get_run_events: { method: 'listEvents', kind: 'read' },
   get_transfer: { method: 'getTransfer', kind: 'read' },
   start_transfer: { method: 'startTransfer', kind: 'idempotent' },

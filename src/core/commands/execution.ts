@@ -72,7 +72,8 @@ function readiness(ctx: Ctx, runId: string): ReadinessView {
         !claimable(ticket) &&
         ticket.state !== 'accepted' &&
         ticket.state !== 'running' &&
-        ticket.state !== 'submitted'
+        ticket.state !== 'submitted' &&
+        ticket.state !== 'not_needed'
     ),
     inFlight: active.filter((ticket) => ticket.state === 'running' || ticket.state === 'submitted'),
     rows: snapshot.rows.filter((item) => item.sprintId === run.active_sprint_id),

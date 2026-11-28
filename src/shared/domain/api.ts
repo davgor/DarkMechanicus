@@ -139,6 +139,7 @@ import type {
   RepositoryView,
   ResolveEpicConflictView,
   RetryTicketResult,
+  CloseOptionalTicketResult,
   RevisionSummaryView,
   RowCheckView,
   RunView,
@@ -950,6 +951,8 @@ export interface CommandApi {
    * this time; bounded per ticket over every run of the epic by the plan's `autoRetryLimit` (then `retry_escalation_required`).
    */
   retryTicket(input: { runId: string; ticketId: string; failureReason: string; newApproach: string }): Promise<RetryTicketResult>
+  /** Orchestrator only: closes an optional, undispatched ticket as not needed in the run, with a reason; never acceptance. */
+  closeOptionalTicket(input: { runId: string; ticketId: string; reason: string }): Promise<CloseOptionalTicketResult>
   /** Desktop only: records that the person read an orchestrator retry; it never gates a claim or the run. */
   acknowledgeAutoRetry(input: { runId: string; ticketId: string; number: number }): Promise<AutoRetryView>
 

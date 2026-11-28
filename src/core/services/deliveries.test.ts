@@ -255,6 +255,27 @@ describe('the installed app version check', () => {
     })
     expect(observed).toMatchObject({ passed: true, installedVersion: VERSION })
   })
+
+  it('names no source when the session reports no build and the desktop app observed none', async () => {
+    const { harness, repo } = scene()
+    const delivered = await deliveredSprint(scene(), { advance: true, delivery: { target: 'main', release: true, verifyInstalled: true } })
+    const anonymous = harness.open('orchestrator', { root: repo.root, git: createGitAdapter(repo.root), serverInfo: null })
+    const recorded = await anonymous.recordDelivery(input(delivered))
+    const check = recorded.checks.find((item) => item.name === 'Installed app version')
+    expect(check).toMatchObject({ status: 'failed', detail: 'record from a session started by the installed app (get_capabilities server.packaged)' })
+    expect(recorded.passed).toBe(false)
+  })
+
+  it('stores nothing when the checkout moved while git verified the delivery', async () => {
+    const { harness, repo, orchestrator } = scene()
+    const delivered = await deliveredSprint(scene(), { advance: true })
+    const moved = (): void => {
+      throw new DomainError('conflict', 'The code checkout moved during verification.')
+    }
+    const stale = harness.open('orchestrator', { root: repo.root, git: { ...createGitAdapter(repo.root), assertCurrent: moved } })
+    await expect(stale.recordDelivery(input(delivered))).rejects.toMatchObject({ code: 'conflict', message: 'The code checkout moved during verification.' })
+    expect(storedRows(orchestrator)).toBe(0)
+  })
 })
 
 describe('recordDelivery refuses', () => {

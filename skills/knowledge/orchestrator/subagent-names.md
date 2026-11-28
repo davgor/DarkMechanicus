@@ -7,16 +7,6 @@ scope.events: [ticket.claimed, acceptance.claimed]
 priority: 85
 ---
 
-Set every subagent description to `<Role>:<ticket key> <short purpose>`:
-- Worker: `Acolyte:<key>`.
-- Adversarial reviewer or red-team: `Inquisitor:<key>`.
-- Planner: `Lexmechanic`, adding `:<key>` when working on one ticket.
-- Other helper: `Servitor:<key>`, or `Servitor-<n>` without a ticket.
+Set every subagent description to `<Role>:<ticket key> <short purpose>`, e.g. `Acolyte:DM-442 Add retry banner`: worker `Acolyte:<key>`; adversarial reviewer or red-team `Inquisitor:<key>`; planner `Lexmechanic` (plus `:<key>` on one ticket); other helper `Servitor:<key>`, or `Servitor-<n>` without a ticket.
 
-Example: `Acolyte:DM-442 Add retry banner`.
-
-Use the host's subagent description field (Agent/Task `description`, or OMP's subagent description): plain text, under 80 characters, no newlines or claim token.
-
-Never name a subagent `Magos`. The app grants that name only from its own records and ignores or replaces any other use.
-
-Use the claimed ticket's key. The app checks it against the claim token in the spawn prompt; the token wins over the label.
+Use the host's subagent description field: plain text, under 80 characters, no newlines or claim token. Never name a subagent `Magos`; the app grants that name only from its own records. Use the claimed ticket's key; the app checks it against the claim token in the spawn prompt, and the token wins over the label.

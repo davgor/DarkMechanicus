@@ -98,7 +98,8 @@ const CLAIM_REJECTIONS: Partial<Record<TicketExecutionState, Rejection>> = {
     code: 'needs_reconciliation',
     message: (key) => `${key}'s last lease expired; reconcile that attempt before claiming it again.`
   },
-  failed: { code: 'retry_limit_reached', message: (key) => `${key} has used all of its attempts in this run.` }
+  failed: { code: 'retry_limit_reached', message: (key) => `${key} has used all of its attempts in this run.` },
+  not_needed: { code: 'conflict', message: (key) => `${key} was closed as not needed in this run.` }
 }
 
 const MIN_HEARTBEAT_SECONDS = 10

@@ -3,7 +3,7 @@ import { redactedJson } from '../storedSecrets'
 import type { Db } from './database'
 
 /** Highest schema version this build understands. Newer databases are refused, never downgraded. */
-export const SCHEMA_VERSION = 40
+export const SCHEMA_VERSION = 41
 
 export interface Migration {
   version: number
@@ -1333,6 +1333,20 @@ const V40 = `
 ALTER TABLE attempts ADD COLUMN worktree_json TEXT;
 `
 
+/**
+ * v41 (DM-984): optional tickets the orchestrator closed as not needed in a run (`close_optional_ticket`), with the
+ * reason it recorded. Readiness shows such a ticket as `not_needed`; it never counts as acceptance.
+ */
+const V41 = `
+CREATE TABLE ticket_closures (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  ticket_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  closed_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, ticket_id)
+);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
@@ -1386,7 +1400,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 37, sql: V37 },
   { version: 38, sql: V38 },
   { version: 39, sql: V39 },
-  { version: 40, sql: V40 }
+  { version: 40, sql: V40 },
+  { version: 41, sql: V41 }
 ]
 
 export function readSchemaVersion(db: Db): number {
