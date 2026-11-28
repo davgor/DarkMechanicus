@@ -228,7 +228,11 @@ export interface DependencyEdge {
   to: string
 }
 
-export const RELATION_KINDS = ['related_to', 'duplicate_of'] as const
+/**
+ * `alternative_to`: `from` is another route to the completion `to` also reaches. It is how an optional ticket names the
+ * required ticket it is the alternative of; like every relation it is informational and never changes execution.
+ */
+export const RELATION_KINDS = ['related_to', 'duplicate_of', 'alternative_to'] as const
 export type RelationKind = (typeof RELATION_KINDS)[number]
 
 /** Nonblocking relationship; never interpreted as an execution edge. */

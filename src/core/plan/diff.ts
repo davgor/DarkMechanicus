@@ -23,7 +23,8 @@ const SEPARATOR = '; '
 
 const RELATION_TEXT: Record<RelationKind, string> = {
   related_to: 'related to',
-  duplicate_of: 'duplicate of'
+  duplicate_of: 'duplicate of',
+  alternative_to: 'alternative to'
 }
 
 function detailOf(phrases: Phrase[]): string {

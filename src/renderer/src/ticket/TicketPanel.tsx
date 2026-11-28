@@ -6,6 +6,7 @@ import type { AutoRetryView, PlanView, TicketDetailView } from '../../../shared/
 import { errorMessage } from '../api/dm'
 import type { Scheduler } from '../app/scheduler'
 import type { Runner } from '../epic/runner'
+import { OptionalBadge } from '../components/OptionalBadge'
 import { StatePill } from '../epic/StatePill'
 import type { ReviewInput } from '../epic/workspaceActions'
 import type { EvidenceOpener } from '../scorecard/ScorecardParts'
@@ -303,6 +304,7 @@ function PanelHead(props: {
           </span>
         )}
         <StatePill tone={pill.tone} label={pill.label} />
+        {detail.ticket.optional ? <OptionalBadge /> : null}
         <AutoRetryCount retries={detail.autoRetries} />
         <span className="tp-head-actions">
           {panel.canEdit ? (

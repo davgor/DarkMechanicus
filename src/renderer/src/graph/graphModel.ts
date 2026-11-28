@@ -97,6 +97,8 @@ export interface SprintNodeModel extends Box {
   labelHeight: number
   /** The sprint lists an acceptance node; without one the draft view offers + Acceptance. */
   hasAcceptance: boolean
+  /** How many of the sprint's tickets are optional; the label shows the count when there are any. */
+  optionalCount: number
 }
 
 export interface DividerNodeModel extends Box {
@@ -123,6 +125,8 @@ export interface TicketNodeModel extends Box {
   effort: ReasoningEffort | null
   /** A sprint's acceptance node, drawn apart from work tickets. */
   acceptance: boolean
+  /** An optional ticket: the card carries the optional marker. */
+  optional: boolean
   /** The attempt being worked on (claimed or running) in the Saved view of a run; null for any other ticket. */
   working: string | null
   /** Semantic work state for the mascot, independent of badge tone and selection. */
@@ -487,10 +491,15 @@ function sprintGoal(sprint: SprintDef): string {
   return sprint.goal.trim() === '' ? 'No goal yet' : sprint.goal
 }
 
+function optionalCountOf(sprint: SprintDef, context: Context): number {
+  return sprint.ticketIds.filter((id) => context.tickets.get(id)?.optional === true).length
+}
+
 /** The draft canvas also shows + Ticket, and + Acceptance while the sprint has no node, under the label, so it reserves room for them. */
 function labelSize(plan: SprintPlan, context: Context): SprintLabelSize {
   const buttons = context.input.mode === 'draft' ? (plan.acceptance.length > 0 ? 1 : 2) : 0
-  return sprintLabelSize(sprintGoal(plan.sprint), sprintDetail(plan.sprint, context), buttons)
+  const optional = optionalCountOf(plan.sprint, context) > 0
+  return sprintLabelSize(sprintGoal(plan.sprint), sprintDetail(plan.sprint, context), buttons, optional)
 }
 
 const POLICY_LABELS = { human: 'HUMAN APPROVAL', auto: 'AUTO CONTINUE' } as const
@@ -549,6 +558,7 @@ function ticketNode(context: Context, id: string, frame: Frame): TicketNodeModel
     size: content.size ?? null,
     effort: content.capability.reasoning.effort ?? null,
     acceptance: isAcceptanceTicket(content),
+    optional: content.optional,
     working: context.working.get(id) ?? null,
     inProgress: context.input.mode === 'saved' &&
       (context.execution === null
@@ -575,6 +585,7 @@ function sprintNode(context: Context, frame: Frame): SprintNodeModel {
     goalLines: frame.label.goalLines,
     labelHeight: frame.label.height,
     hasAcceptance: frame.plan.acceptance.length > 0,
+    optionalCount: optionalCountOf(sprint, context),
     x: LABEL_X,
     y: frame.top + LABEL_OFFSET_Y,
     width: LABEL_WIDTH,

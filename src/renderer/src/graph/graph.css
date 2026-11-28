@@ -411,6 +411,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The sprint's optional-ticket count under the detail; sprintLabel.ts reserves its 2px gap and 20px pill. */
+.pg-sprint-optional {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 .pg-add {
   align-self: flex-start;
   margin-top: 6px;

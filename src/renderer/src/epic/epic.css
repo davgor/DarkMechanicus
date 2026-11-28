@@ -477,6 +477,10 @@
   font-weight: 500;
 }
 
+.ew-list-optional {
+  margin-left: 8px;
+}
+
 .ew-table {
   width: 100%;
   table-layout: fixed;

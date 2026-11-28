@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CSSProperties } from 'react'
+import { OptionalBadge, OptionalCount } from '../components/OptionalBadge'
 import type { DividerFlowNode, EpicFlowNode, JoinFlowNode, RowCheckFlowNode, SprintFlowNode, TicketFlowNode } from './flowElements'
 import type { RowCheckState, TicketNodeModel } from './graphModel'
 import type { Tone } from './ticketStates'
@@ -34,6 +35,7 @@ function TicketNode({ data }: NodeProps<TicketFlowNode>): JSX.Element {
       <Handle type="target" position={Position.Top} isConnectable={data.editable} />
       <span className="pg-card-head">
         <span className="pg-card-label">{card.label}</span>
+        {card.optional ? <OptionalBadge compact /> : null}
         <Hourglass card={card} onOpen={data.onOpenActivity} />
       </span>
       <span className="pg-card-title">{card.title}</span>
@@ -84,6 +86,7 @@ function SprintNode({ data }: NodeProps<SprintFlowNode>): JSX.Element {
         {sprint.goal}
       </span>
       <span className="pg-sprint-detail">{sprint.detail}</span>
+      <OptionalCount count={sprint.optionalCount} className="pg-sprint-optional" />
       {data.editable ? (
         <button type="button" className="pg-add nodrag" onClick={() => data.onAddTicket(sprint.sprintId)}>
           + Ticket

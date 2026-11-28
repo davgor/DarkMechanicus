@@ -224,8 +224,8 @@ const SCHEMA_FINGERPRINTS: Record<string, string> = {
   // (DM-171) the optional planned `budget`, then (DM-183) the budget's `basis`.
   // Changed on purpose: set_policies gained the optional autoRetryLimit (orchestrator retries per ticket over the epic's runs),
   // and add_sprint/update_sprint gained the optional sprint `delivery` (DM-831), then set_policies the optional
-  // noDiffAlertMinutes (DM-999).
-  update_plan_draft: '69f08a6d99ed420c',
+  // noDiffAlertMinutes (DM-999), then the relation kinds gained `alternative_to` (DM-998).
+  update_plan_draft: 'e12e43742a1641e6',
   validate_plan: '3b52b9b5157a2fba',
   save_plan: 'a77f363be76d0e70',
   discard_plan_draft: 'e242b76040271758',

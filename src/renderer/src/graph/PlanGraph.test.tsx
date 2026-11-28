@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { installDomShims } from '../epic/__mocks__/domShims'
 import { bundle, draftPlan, edge, execution, rowCheck, rowView, runView, savedPlan, sprint, ticket } from '../epic/__mocks__/fixtures'
@@ -315,6 +315,48 @@ describe('PlanGraph sprint labels', () => {
     const reserved = graphModel.nodes.flatMap((item) => (item.kind === 'sprint' ? [item.height] : []))
     const rendered = [...container.querySelectorAll<HTMLElement>('.react-flow__node-sprint')].map((item) => item.style.height)
     expect(rendered).toEqual(reserved.map((height) => `${height}px`))
+  })
+})
+
+/** The saved plan with DM-302 optional, the only optional ticket. */
+function optionalModel(): GraphModel {
+  const plan = savedPlan()
+  const tickets = plan.bundle.tickets.map((item) => (item.id === 'tk_302' ? { ...item, optional: true } : item))
+  return buildGraphModel({
+    plan: { ...plan, bundle: { ...plan.bundle, tickets } },
+    mode: 'saved',
+    run: runView(),
+    statuses: new Map(),
+    outcome: null,
+    rejected: null,
+    draftNumber: 5
+  })
+}
+
+describe('PlanGraph optional tickets', () => {
+  it('marks only the optional card, inside its head row beside the state label', () => {
+    const { container } = renderGraph('saved', optionalModel())
+    const marked = [...container.querySelectorAll('.pg-card .optional-badge')].map((item) => item.closest('[data-ticket]')?.getAttribute('data-ticket'))
+    expect(marked).toEqual(['tk_302'])
+    const badge = within(container.querySelector('[data-ticket="tk_302"]') as HTMLElement).getByRole('img', { name: 'Optional ticket' })
+    expect([badge.textContent, badge.className, badge.parentElement?.className]).toEqual(['Optional', 'optional-badge is-compact', 'pg-card-head'])
+  })
+
+  it('counts the optional tickets on the sprint label that holds them, and no other', () => {
+    const { container } = renderGraph('saved', optionalModel())
+    const counts = [...container.querySelectorAll<HTMLElement>('.pg-sprint')].map((item) => item.querySelector('.pg-sprint-optional')?.getAttribute('aria-label') ?? null)
+    expect(counts).toEqual([null, null, '1 optional ticket'])
+  })
+
+  it('reserves the row of the count in the label height', () => {
+    const plain = model('saved').nodes.flatMap((item) => (item.kind === 'sprint' ? [item.labelHeight] : []))
+    const marked = optionalModel().nodes.flatMap((item) => (item.kind === 'sprint' ? [[item.optionalCount, item.labelHeight]] : []))
+    expect(marked).toEqual([[0, plain[0]], [0, plain[1]], [1, (plain[2] ?? 0) + 22]])
+  })
+
+  it('shows no optional marker on a plan without optional tickets', () => {
+    const { container } = renderGraph('saved')
+    expect(container.querySelectorAll('.optional-badge')).toHaveLength(0)
   })
 })
 

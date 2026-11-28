@@ -16,6 +16,8 @@ const CHARS_PER_LINE = 20
 const MAX_GOAL_LINES = 6
 /** `.pg-add`: a 6px gap above a 24px control, once per button stacked under the label. */
 const ADD_BUTTON_HEIGHT = 30
+/** `.pg-sprint-optional`: a 2px gap above the 20px optional-ticket count. */
+const OPTIONAL_COUNT_HEIGHT = 22
 
 export interface SprintLabelSize {
   /** Lines the goal is clamped to, at most `MAX_GOAL_LINES`. */
@@ -39,9 +41,13 @@ function wrappedLines(text: string): number {
   return lines
 }
 
-/** `addButtons` is how many `.pg-add` buttons the label shows: 0 in the Saved view, 1 or 2 while editing. */
-export function sprintLabelSize(goal: string, detail: string, addButtons: number): SprintLabelSize {
+/**
+ * `addButtons` is how many `.pg-add` buttons the label shows: 0 in the Saved view, 1 or 2 while editing.
+ * `optionalCount` reserves the row of the optional-ticket count when the sprint has any.
+ */
+export function sprintLabelSize(goal: string, detail: string, addButtons: number, optionalCount = false): SprintLabelSize {
   const goalLines = Math.min(wrappedLines(goal), MAX_GOAL_LINES)
   const lines = 1 + goalLines + wrappedLines(detail)
-  return { goalLines, height: lines * LINE_HEIGHT + addButtons * ADD_BUTTON_HEIGHT }
+  const optional = optionalCount ? OPTIONAL_COUNT_HEIGHT : 0
+  return { goalLines, height: lines * LINE_HEIGHT + optional + addButtons * ADD_BUTTON_HEIGHT }
 }
