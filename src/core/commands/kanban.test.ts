@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { baselineDeliveryPolicy } from '../../shared/domain/standardsPrompts'
 import type { KanbanPacket } from '../../shared/domain/kanban'
@@ -160,6 +162,73 @@ async function claimed(leaseSeconds?: number): Promise<{ packet: KanbanPacket & 
   }
   return { packet, claimToken: packet.claimToken }
 }
+
+describe('gamedev guidance on a Kanban card claim', () => {
+  it.each(['active', 'off', 'non-game', 'unknown pack root'] as const)('handles %s', async (scenario) => {
+    const packRoot = join(harness.homeDir, 'gamedev-skills')
+    if (scenario !== 'non-game') {
+      writeFileSync(join(harness.root, 'project.godot'), 'config/features=PackedStringArray("4.7", "Forward Plus")\n')
+    }
+    if (scenario === 'off') await desktop.setGamedevSkills({ setting: 'off' })
+    const card = await desktop.createKanbanCard({ title: 'Scoped card' })
+    await desktop.playKanbanCard({ cardId: card.id })
+    const agent = harness.open('orchestrator', scenario === 'unknown pack root' ? {} : { gamedevPackRoot: packRoot })
+    const packet = await agent.claimKanbanCard({ cardId: card.id })
+
+    if (scenario === 'active') {
+      expect(packet.gamedev?.instructions).toContain('Godot 4.7')
+      expect(packet.gamedev?.instructions).toContain('Official agent surface: godot CLI')
+      expect(packet.gamedev?.instructions).toContain(join(packRoot, 'router', 'SKILL.md'))
+    } else {
+      expect(packet).not.toHaveProperty('gamedev')
+    }
+  })
+})
+
+describe('gamedev guidance on folder-wide Kanban claims', () => {
+  it('carries only active registered children on folder-wide claims and omits guidance when all present children are Off', async () => {
+    const root = join(harness.root, 'collection')
+    const packRoot = join(harness.homeDir, 'gamedev-skills')
+    for (const repo of ['unity-game', 'godot-game', 'disabled-game', 'missing-game']) {
+      mkdirSync(join(root, repo, '.git'), { recursive: true })
+    }
+    mkdirSync(join(root, 'unity-game', 'Assets'))
+    mkdirSync(join(root, 'unity-game', 'ProjectSettings'))
+    writeFileSync(join(root, 'unity-game', 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.2f1\n')
+    const putGodot = (repo: string, version: string): void => {
+      writeFileSync(join(root, repo, 'project.godot'), `config/features=PackedStringArray("${version}", "Forward Plus")\n`)
+    }
+    putGodot('godot-game', '4.7')
+    putGodot('disabled-game', '4.6')
+
+    const folder = harness.open('desktop', { root })
+    await folder.initializeRepository({ layout: 'multi_repo' })
+    await folder.setGamedevSkills({ setting: 'off', repo: 'disabled-game' })
+    await folder.setGamedevSkills({ setting: 'on', repo: 'missing-game' })
+    rmSync(join(root, 'missing-game'), { recursive: true })
+    const agent = harness.open('orchestrator', { root, gamedevPackRoot: packRoot })
+    await agent.rescanRepositories()
+    mkdirSync(join(root, 'unregistered-game', '.git'), { recursive: true })
+    putGodot('unregistered-game', '4.5')
+
+    const claim = async (title: string): Promise<KanbanPacket> => {
+      const card = await folder.createKanbanCard({ title })
+      await folder.playKanbanCard({ cardId: card.id })
+      return agent.claimKanbanCard({ cardId: card.id })
+    }
+    const mixed = await claim('Mixed folder')
+    expect(mixed.gamedev?.instructions).toContain('Repository `unity-game`: `Unity 6000.3.2f1`')
+    expect(mixed.gamedev?.instructions).toContain('Official agent surface: Unity CLI')
+    expect(mixed.gamedev?.instructions).toContain('Repository `godot-game`: `Godot 4.7`')
+    expect(mixed.gamedev?.instructions).toContain('Official agent surface: godot CLI')
+    expect(mixed.gamedev?.instructions).toContain(join(packRoot, 'router', 'SKILL.md'))
+    expect(mixed.gamedev?.instructions).not.toMatch(/disabled-game|missing-game|unregistered-game|Godot 4\.[56]/)
+
+    await folder.setGamedevSkills({ setting: 'off', repo: 'unity-game' })
+    await folder.setGamedevSkills({ setting: 'off', repo: 'godot-game' })
+    expect(await claim('All Off folder')).not.toHaveProperty('gamedev')
+  })
+})
 
 describe('kanban card lifecycle commands', () => {
   it('requires the submitted merge to be reachable on origin/main before human review', async () => {

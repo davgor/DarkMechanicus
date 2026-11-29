@@ -848,6 +848,8 @@ export interface ExecutionPacket {
    * accepted work tickets target), in name order. Absent for a single repository.
    */
   repositories?: PacketRepository[]
+  /** Reference guidance for the active game project or repositories within this claim's scope. */
+  gamedev?: { instructions: string }
   predecessors: {
     ticketId: string
     key: string

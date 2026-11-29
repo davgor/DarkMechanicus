@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { isPackagedScript } from '../../core/packageInfo'
 
 interface GamedevPackOptions {
   packaged: boolean
@@ -20,6 +21,17 @@ export function gamedevPackRoot({ packaged, appPath, resourcesPath }: GamedevPac
   if (!packaged) return join(appPath, 'resources', 'gamedev-skills')
   if (!resourcesPath) throw new Error('The packaged gamedev skills pack requires resourcesPath')
   return join(resourcesPath, 'gamedev-skills')
+}
+
+/** Both built headless entries live in out/main; Electron-as-Node may not expose resourcesPath. */
+export function headlessGamedevPackRoot(script: string, resourcesPath?: string): string {
+  const appPath = resolve(dirname(script), '..', '..')
+  const insideAsar = isPackagedScript(script)
+  return gamedevPackRoot({
+    packaged: resourcesPath !== undefined || insideAsar,
+    appPath,
+    resourcesPath: resourcesPath ?? (insideAsar ? dirname(appPath) : undefined)
+  })
 }
 
 export function readPackSource(root: string): z.infer<typeof packSource> | null {

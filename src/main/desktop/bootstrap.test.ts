@@ -124,9 +124,9 @@ async function bridgeFixture(options: { home?: string; version?: string; seed?: 
   vi.stubEnv('DARKMECHANICUS_HOME', join(root, 'state'))
   const { serveWorkspaceOwner } = await import('./workspaceOwnerRuntime')
   const owners: InProcessUtility[] = []
-  desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged]: string[]) => {
+  desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged, gamedevPackRoot]: string[]) => {
     const child = new InProcessUtility()
-    serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged' }, {
+    serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged', gamedevPackRoot }, {
       on(_event, listener) { child.messages.on('request', listener); return this as Electron.ParentPort },
       postMessage(response: WorkspaceResponse) { child.emit('message', structuredClone(response)) }
     })
@@ -200,6 +200,11 @@ it('admits a desktop owner only for project work, serves its image, and retires 
   expect(f.owners).toHaveLength(0)
   await f.command(active.path, 'initializeRepository', { name: 'Active project' })
   expect(f.owners).toHaveLength(1)
+  expect(desktop.fork).toHaveBeenLastCalledWith(
+    expect.stringMatching(/workspaceOwner\.js$/),
+    expect.arrayContaining([join(f.root, 'app', 'resources', 'gamedev-skills')]),
+    { serviceName: 'Dark Mechanicus project' }
+  )
   expect(existsSync(join(lazy.path, '.darkmechanicus'))).toBe(false)
 
   const bytes = pngBytes(8, 6)

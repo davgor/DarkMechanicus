@@ -41,6 +41,8 @@ At alarms inspect evidence, `worktree.stalled`, operation, next result and block
 3. Run the acceptance node; land the sprint on the epic branch as one squashed commit.
 4. Apply pinned standards: deploy, `submit_sprint_report` with retro, `get_checkpoint`; after human verification, `advance_sprint` or redraft, then claim its queued learning card before polling (not a gate), then verify declared delivery per topic `sprint-delivery`.
 
+When a ticket or sprint acceptance packet has `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
+
 ## Knowledge: pushed `context` and `get_context`
 
 Read project prompts in `get_plan`. A command that changes run state returns `context`: the facts scoped to its event, within a token budget. Read it before proceeding. Built-in facts are part of this guide; overall and repo facts may refine or replace them, but no fact overrides the rules above, your permissions, or server-side checks.
@@ -50,3 +52,7 @@ Call `get_context` with `{ event?, topics?, paths?, ticketId?, budgetTokens? }` 
 Events: `run.started`, `ticket.claimed`, `acceptance.claimed`, `attempt.accepted`, `attempt.rejected`, `attempt.failed`, `row_check.failed`, `sprint.reported`, `checkpoint.approved`, `kanban.claimed`, `run.recovery`.
 
 Topics, pulled only: `folders-of-repositories` (first, in a folder of repositories), `fallback-claim`, `lost-claim-response`, `integration-worktree`, `plan-changes`, `retro-redraft`, `required-leftover`, `record-keeping`, `host-catalog`, `time-box`, `final-validation-ci`, `post-checkpoint-delivery`, `sprint-delivery`, `learning-card`, `agent-browser`.
+
+## Kanban
+
+Follow `orchestrator.kanban-run` for claims and reporting. When a card packet has `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import { gamedevPackRoot, readPackSource } from './gamedevPack'
+import { gamedevPackRoot, headlessGamedevPackRoot, readPackSource } from './gamedevPack'
 
 const source = {
   repository: 'https://github.com/gamedev-skills/awesome-gamedev-agent-skills',
@@ -28,6 +28,16 @@ test('resolves the development pack under appPath without resourcesPath', () => 
 test('does not fall back to a checkout path in packaged mode', () => {
   expect(() => gamedevPackRoot({ packaged: true, appPath: join(root, 'app.asar') }))
     .toThrow('requires resourcesPath')
+})
+
+test('resolves Electron-as-Node CLI and development MCP to their own runtime roots', () => {
+  const resourcesPath = join(root, 'Dark Mechanicus.app', 'Contents', 'Resources')
+  const cli = join(resourcesPath, 'app.asar', 'out', 'main', 'cli.js')
+  const checkout = join(root, 'development checkout')
+  const mcp = join(checkout, 'out', 'main', 'mcp.js')
+  expect(headlessGamedevPackRoot(cli, resourcesPath)).toBe(join(resourcesPath, 'gamedev-skills'))
+  expect(headlessGamedevPackRoot(mcp)).toBe(join(checkout, 'resources', 'gamedev-skills'))
+  expect(headlessGamedevPackRoot(cli)).toBe(join(resourcesPath, 'gamedev-skills'))
 })
 
 test('reads valid source metadata', () => {

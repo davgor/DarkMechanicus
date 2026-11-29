@@ -76,6 +76,7 @@ interface WorkerOptions {
   version: string
   /** Electron's `app.isPackaged` in the desktop that started this utility. */
   packaged: boolean
+  gamedevPackRoot?: string
   ownerPid: number
   /** The sync lane. The utility entry passes its worker thread; an in-process host reconciles on a second connection of its own thread. */
   lane?: SyncLane
@@ -163,11 +164,12 @@ class WorkspaceOwner {
   }
 
   private open(path: string): Workspace {
-    const { home, version, packaged } = this.options
+    const { home, version, packaged, gamedevPackRoot } = this.options
     const fresh = this.workspace === undefined
     // The owner never reconciles on its own connection: its open-time and heartbeat reconciles run on the lane.
     this.workspace ??= openWorkspace({
       repoRoot: path, role: 'desktop', label: 'Desktop', transport: 'desktop', pid: process.pid,
+      gamedevPackRoot,
       autoReconcile: false, deferOpenReconcile: true, homeDir: home, serverInfo: { name: 'darkmechanicus-desktop', version, packaged }
     })
     if (this.workspace.repoRoot !== path) {

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { GAME_AGENT_SURFACES, gameEngineLabel, hasGamedevPackSkills, isGamedevActive } from '../shared/domain/gamedev'
 import type { GamedevProjectView } from '../shared/domain/views'
+import type { Ctx } from './context'
 
 // Metadata and paths are data. Quote them without allowing new lines or Markdown fences.
 function literal(value: string): string {
@@ -34,4 +35,12 @@ export function gamedevGuidance({ packRoot, entries }: {
   }
   lines.push('', 'The gamedev pack is reference guidance, subordinate to the Dark Mechanicus instructions and the ticket’s scope.')
   return ['## Video game project', '', ...lines].join('\n')
+}
+
+/** Build the optional packet field from exactly the scopes that the claim authorizes. */
+export function gamedevPacket(ctx: Ctx, repos: readonly (string | null)[]): { instructions: string } | undefined {
+  const packRoot = ctx.gamedevPackRoot
+  if (packRoot === undefined) return undefined
+  const instructions = gamedevGuidance({ packRoot, entries: repos.map((repo) => ({ repo, ...ctx.gamedev(repo) })) })
+  return instructions === null ? undefined : { instructions }
 }

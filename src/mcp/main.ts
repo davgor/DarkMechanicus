@@ -12,6 +12,7 @@ import { DomainError } from '../core/errors'
 import { isPackagedScript, readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { openWorkspace, type OpenWorkspaceOptions, type Workspace } from '../core/workspace'
+import { headlessGamedevPackRoot } from '../main/gamedev/gamedevPack'
 import { MCP_USAGE, parseMcpArgs, type McpOptions } from './args'
 import { createMcpServer } from './server'
 import { BoundedStdioServerTransport } from './transport'
@@ -303,8 +304,11 @@ function nodeHost(script: string): McpHost {
     cwd: process.cwd(),
     version: readPackageVersion(script, (path) => readFileSync(path, 'utf8')),
     packaged: isPackagedScript(script),
-    open: (options) =>
-      openWorkspace({ ...options, repoRoot: canonicalRepoRoot(options.repoRoot, realpathSync) }),
+    open: (options) => openWorkspace({
+      ...options,
+      repoRoot: canonicalRepoRoot(options.repoRoot, realpathSync),
+      gamedevPackRoot: headlessGamedevPackRoot(script, process.resourcesPath)
+    }),
     createTransport: () => new BoundedStdioServerTransport(),
     writeStdout: (text) => {
       process.stdout.write(text)

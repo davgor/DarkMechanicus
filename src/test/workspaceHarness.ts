@@ -72,6 +72,7 @@ interface OpenOptions {
   mailPoll?: boolean
   /** What the session reports about its own build; defaults to an unpackaged test server, and null reports none. */
   serverInfo?: OpenWorkspaceOptions['serverInfo'] | null
+  gamedevPackRoot?: OpenWorkspaceOptions['gamedevPackRoot']
   /** Replaces the browser pipe's client, e.g. with a fake that answers each op. */
   browserClient?: OpenWorkspaceOptions['browserClient']
 }
@@ -122,6 +123,7 @@ function openOptions(env: HarnessEnv, role: SessionRole, options: OpenOptions): 
     ...(options.fs ? { fs: options.fs } : {}),
     ...(options.autoReconcile === undefined ? {} : { autoReconcile: options.autoReconcile }),
     ...(options.mailPoll === undefined ? {} : { mailPoll: options.mailPoll }),
+    gamedevPackRoot: options.gamedevPackRoot,
     ...serverInfoOf(options)
   }
 }

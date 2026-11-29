@@ -106,6 +106,8 @@ export interface OpenWorkspaceOptions {
   leaseOnly?: boolean
   /** Who serves this session. `packaged` is true only for the installed app; missing means false. */
   serverInfo?: { name: string; version: string; packaged?: boolean }
+  /** Absolute path to the external gamedev skills directory for claim packets. */
+  gamedevPackRoot?: string
   /**
    * Internal: the restricted mailbox-poll mode the `dm` CLI selects for own identity and mailbox status reads.
    * It needs the `cli` transport and a grant bound to an open mailbox here; it reuses
@@ -514,6 +516,7 @@ export class RepositoryWorkspace implements WorkspaceCore {
           ? { setting: 'auto', detected: null, active: false }
           : this.gamedevView(current, entry)
       },
+      gamedevPackRoot: this.options.gamedevPackRoot,
       repositories: () => readProject(this.layout, this.fs)?.repositories?.map((entry) => entry.name) ?? null,
       repositoryEntries: () => readProject(this.layout, this.fs)?.repositories ?? null
     }

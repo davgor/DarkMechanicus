@@ -35,6 +35,8 @@ export interface Ctx {
   definitionOfDone(): DefinitionOfDoneCheck[]
   /** Current override and detection for this repository scope, read from disk on every call. */
   gamedev(repo: string | null): GamedevProjectView
+  /** External gamedev skills directory, when the host knows where its bundled resources live. */
+  gamedevPackRoot?: string
   /**
    * The names of the project's repositories as `project.json` holds them right now when the project is a folder
    * of repositories (missing ones included), or `null` for a single repository. Read from the file on every call.

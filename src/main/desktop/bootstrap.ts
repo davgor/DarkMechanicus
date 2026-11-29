@@ -849,8 +849,11 @@ function ownerRelease(
 /** The desktop's own workspaces, one per tracked folder, opened on first use; an error in one is logged with its folder. */
 function openDesktopPool(): WorkspacePool {
   const home = darkMechanicusHome()
+  const packRoot = gamedevPackRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath })
   return createWorkspacePool({
-    open: generation => openUtilityWorkspace(generation, home, app.getVersion(), app.isPackaged),
+    open: generation => openUtilityWorkspace(generation, home, {
+      version: app.getVersion(), packaged: app.isPackaged, gamedevPackRoot: packRoot
+    }),
     canonical: path => boundForgeRoot(nodeFs, home, realpathSync.native(path)),
     authority: currentForgeTransfer,
     onError: (path, error) => logger.error('Workspace error for ' + path, error),

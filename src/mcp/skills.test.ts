@@ -984,6 +984,22 @@ describe('sprint learning card guidance', () => {
   })
 })
 
+describe('gamedev claim guidance', () => {
+  it('bumps the skills version for packet forwarding and use', () => {
+    const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && minor >= 23)).toBe(true)
+  })
+
+  it.each(['The loop', 'Kanban'] as const)('forwards scoped guidance verbatim from %s', (heading) => {
+    expect(markdownSection(skillBody('orchestrator'), heading))
+      .toContain("include `gamedev.instructions` verbatim in the worker's and reviewer's task text")
+  })
+
+  it.each([['worker', 'working on'], ['reviewer', 'reviewing']] as const)('tells the %s to follow scoped guidance first', (role, action) => {
+    expect(skillBody(role)).toContain(`read and follow \`gamedev.instructions\` before ${action} game code`)
+  })
+})
+
 /** DM-984: the run lessons that used to live only in an orchestrator's ad-hoc worker instructions. */
 describe('pacing, lease, notice, verification and planning-hygiene guidance', () => {
   const build = (role: SessionRole) => (api: Parameters<typeof createMcpServer>[0]) =>
