@@ -308,7 +308,7 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, planner]} run={run} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} />)
+    render(<AgentTabStrip ws={ws} chats={[magos, planner]} run={run} repairs={[]} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} />)
     expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual(['Magos'])
     expect(screen.getByRole('tab', { name: 'Magos' }).getAttribute('title')).toMatch(/Stopped/)
   })
@@ -322,7 +322,7 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, repair]} run={run} selectedId={repair.id}
+    render(<AgentTabStrip ws={ws} chats={[magos, repair]} run={run} repairs={[]} selectedId={repair.id}
       names={new Map([['chat_orch', 'Magos'], ['chat_repair', 'Techmarine']])} needsYou={new Set()} />)
     const tab = screen.getByRole('tab', { name: 'Techmarine' }).closest<HTMLElement>('.ats-tab')!
     expect(tab.dataset.role).toBe('Techmarine')

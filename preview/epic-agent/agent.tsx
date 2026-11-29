@@ -808,7 +808,57 @@ const agentStates: Record<string, StateDef> = {
       await until(() => document.querySelectorAll('.preview-techmarine-main .chat-msg-user').length === 2 ? true : null, 'the Techmarine’s two user turns')
       await until(() => buttonNamed('GUI', $('.chat-header') ?? document.createElement('div')), 'the header’s GUI switch')
     }
+  },
+  // DM-1114: the epic Magos's open repair as a full Techmarine tab right after the Magos, its chat read from the Dark
+  // Mechanicus source folder (transcript, composer, unread mail), named for the card it repairs.
+  'epic-techmarine-tab': {
+    mount: 'epic',
+    seed: seedEpicRepair,
+    reach: async () => {
+      await openAgentTab()
+      await clickWhenPresent(() => $('.ats-tab[data-role="Techmarine"] [role="tab"]'), 'the Techmarine tab')
+      await until(() => $('.ats-tab.is-active[data-role="Techmarine"] .ats-icon svg.role-art'), 'the selected Techmarine tab with its icon')
+      await until(() => $(`.eap-centre section.agent-chat[aria-label="${REPAIR_TAB} chat"] #agent-message-${SOURCE_TECHMARINE.id}`),
+        'the Techmarine’s composer')
+      await until(() => document.querySelectorAll('.eap-centre .chat-msg-user').length === 2 ? true : null, 'the Techmarine’s two user turns')
+    }
   }
+}
+
+/** The Dark Mechanicus source folder the epic Magos's repair chat lives in, and that chat. */
+const SOURCE_FOLDER = '/home/u/code/dark-mechanicus-source'
+const SOURCE_TECHMARINE = { ...TECHMARINE, id: 'chat_source_techmarine', folder: SOURCE_FOLDER, epicId: undefined }
+const REPAIR_TAB = 'Techmarine · DM-77'
+
+/**
+ * The epic folder's one open repair, escalated by the run's Magos; its chat is listed in the source folder, its card
+ * reads as DM-77, and the source folder's mail holds the Techmarine's unseen messages.
+ */
+function seedEpicRepair(context: Seeded): void {
+  const transcripts: Record<string, AgentChatSnapshot> = {
+    [ORCHESTRATOR.id]: { ...scenarios.empty.snapshot, items: conversation },
+    [SOURCE_TECHMARINE.id]: techmarineConversation()
+  }
+  const api = context.backend.agentChat
+  const read = api.snapshot.bind(api)
+  api.snapshot = (request) => {
+    api.snapshotResult = { ok: true, data: transcripts[request.chatId] ?? scenarios.empty.snapshot }
+    return read(request)
+  }
+  context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+  context.agents = [agentView({ kind: 'omp' })]
+  ;(context.backend.chats as FakeChats).chats.push(SOURCE_TECHMARINE)
+  context.backend.handlers.getKanbanCard = () => ({ key: 'DM-77' })
+  context.backend.recovery = {
+    openRepairs: ({ folder: asked }) => Promise.resolve({ ok: true, data: asked !== FOLDER.path ? [] : [{
+      incidentId: 'ti_fixture', callerChatId: ORCHESTRATOR.id, callerBinding: { role: 'orchestrator', runId: RUN.id, epicId: 'ep_1' },
+      cardId: 'kc_fixture', cardTitle: 'Techmarine repair: get_ticket', command: 'get_ticket',
+      repair: { folder: SOURCE_FOLDER, chatId: SOURCE_TECHMARINE.id }, startup: 'running', available: null
+    }] }),
+    onEvent: () => () => undefined
+  }
+  context.chatMail.put({ folder: SOURCE_FOLDER, chatId: SOURCE_TECHMARINE.id, unseenCount: 1, retainedCount: 1 })
+  context.epicMail = true
 }
 
 async function reachGraph(): Promise<void> {
@@ -1580,6 +1630,37 @@ function techmarineObservations(): Record<string, unknown> | null {
   }
 }
 
+/**
+ * The epic-techmarine-tab state: the strip's tab names in order, the Techmarine tab (icon, role mark, unread dot,
+ * tooltip), the chat it shows (its section's label, composer, user turns) and the rail's selected Techmarine root.
+ */
+function epicTechmarineObservations(): Record<string, unknown> | null {
+  const tab = $('.ats-tab[data-role="Techmarine"]')
+  if (tab === null || $('.preview-techmarine-side') !== null) return null
+  const chat = $('.eap-centre section.agent-chat')
+  return {
+    tabs: [...document.querySelectorAll<HTMLElement>('.ats [role="tab"] .ats-name')].map(text),
+    tab: { ...techmarineTab(), ...epicTechmarineTabMarks(tab) },
+    chat: chat?.getAttribute('aria-label') ?? null,
+    composer: chat !== null && $(`#agent-message-${SOURCE_TECHMARINE.id}`, chat) !== null,
+    turns: [...(chat?.querySelectorAll<HTMLElement>('.chat-msg-user > article') ?? [])]
+      .map((bubble) => [...bubble.children].filter((part) => !part.classList.contains('chat-msg-who')).map(text).join(' ')),
+    tree: epicTechmarineRoot()
+  }
+}
+
+/** The epic Techmarine tab's unread dot, ✕, tooltip and name colour. */
+function epicTechmarineTabMarks(tab: HTMLElement): Record<string, unknown> {
+  return { unread: $('.ats-unread', tab) !== null, closable: $('.ats-close', tab) !== null,
+    tooltip: $('[role="tab"]', tab)?.getAttribute('title') ?? null, coloured: inRoleColour($('.ats-name', tab)) }
+}
+
+/** The rail's Techmarine root: whether it is selected, and its chip. */
+function epicTechmarineRoot(): Record<string, unknown> {
+  const treeRow = treeItem('Techmarine')
+  return { selected: treeRow?.getAttribute('aria-selected') === 'true', chip: text(treeRow && $(':scope > .at-row .at-chip', treeRow)) }
+}
+
 /** The mail-card state's transcript: rows in order (mail or item) and each card's head, body and whether markup rendered. */
 function mailObservations(mail: FakeChatMail | null): Record<string, unknown> | null {
   const cards = [...document.querySelectorAll<HTMLElement>('.chat-mail')]
@@ -1837,7 +1918,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     composers: composerObservations(),
     transcript: transcriptObservations(),
     mail: mailObservations(context?.chatMail ?? null),
-    agentTabs: agentTabsObservations(), techmarine: techmarineObservations(),
+    agentTabs: agentTabsObservations(), techmarine: techmarineObservations(), epicTechmarine: epicTechmarineObservations(),
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
@@ -1981,7 +2062,8 @@ const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
-  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true
+  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
+  'epic-techmarine-tab': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

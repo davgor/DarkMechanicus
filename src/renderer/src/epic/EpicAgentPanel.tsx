@@ -1,7 +1,9 @@
 /**
  * The epic's Agent stage: the selected agent's chat in the centre and the epic's agent tree in a right rail. A root
- * is a chat bound to the epic; a subagent is a thread of a loaded transcript, shown read-only with a composer that
- * relays the person's message through the chat that owns the thread.
+ * is a chat bound to the epic, or the Techmarine of an open repair the epic's Magos escalated, whose chat lives in the
+ * Dark Mechanicus source folder: everything shown for it (transcript, composer, needs-you, rail, Browser) reads that
+ * folder. A subagent is a thread of a loaded transcript, shown read-only with a composer that relays the person's
+ * message through the chat that owns the thread.
  */
 import './epicAgentPanel.css'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -31,7 +33,17 @@ import {
   type EpicAgentNodesInput, type LoadedTranscript
 } from './epicAgentsView'
 import { agentRows, needsYouRows, type NeedsYouCount } from './needsYou'
+import { repairTabName } from './agentTabs'
+import { useEpicRepairs, type EpicRepair } from './useEpicRepairs'
 import type { WorkspaceHandle } from './useWorkspace'
+import { useWatchedMailFolders } from '../agents/useAgentMail'
+
+/** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
+interface ChatPlace {
+  folder: string
+  folderKey: string | null
+  name?: string
+}
 
 /** A watched chat's transcript plus its to-do lists by thread ('' is the chat's own). */
 interface WatchedChat extends LoadedTranscript {
@@ -129,8 +141,9 @@ function TerminalChat({ ws, chat, name }: { ws: WorkspaceHandle; chat: ChatRecor
  * to a terminal chat's GUI bridge would start a hidden process behind its terminal, so a terminal owner offers its
  * terminal and the switch to the GUI instead.
  */
-function ThreadView({ ws, owner, ownerName, threadId, name, items }: {
+function ThreadView({ ws, place, owner, ownerName, threadId, name, items }: {
   ws: WorkspaceHandle
+  place: ChatPlace
   owner: ChatRecord
   ownerName: string
   threadId: string
@@ -144,10 +157,10 @@ function ThreadView({ ws, owner, ownerName, threadId, name, items }: {
       <header className="agent-chat-header glass"><h2>{name}</h2></header>
       <div className="agent-chat-scroll glass-strong">
         {entries.length === 0 && <p className="agent-chat-empty">Nothing in this thread yet.</p>}
-        <ChatTranscript folder={ws.folder.path} agentName={name} entries={entries} />
+        <ChatTranscript folder={place.folder} agentName={name} entries={entries} />
       </div>
       {owner.surface === 'gui'
-        ? <RelayComposer folder={ws.folder.path} context={ws.data.epic.title} ownerId={owner.id} ownerName={ownerName} threadId={threadId}
+        ? <RelayComposer folder={place.folder} context={ws.data.epic.title} ownerId={owner.id} ownerName={ownerName} threadId={threadId}
           name={name} />
         : <div className="eap-terminal">
           <p className="ew-empty">{ownerName} runs in a terminal. Message this worker there, or switch {ownerName} to the GUI.</p>
@@ -216,9 +229,10 @@ function railTabs(nodes: AgentTreeNodeInput[], { selectedId, onSelect, now, chan
   }, browser]
 }
 
-/** The selected root's chat (GUI or terminal), or one of its threads; a GUI chat shares its composer's images. */
-function CentrePane({ ws, chat, threadId, nodes, items, epic, shareImages }: {
+/** The selected root's chat (GUI or terminal), or one of its threads, read in its own folder; a GUI chat shares its composer's images. */
+function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages }: {
   ws: WorkspaceHandle
+  place: ChatPlace
   chat: ChatRecord
   threadId: string | null
   nodes: readonly AgentTreeNodeInput[]
@@ -227,12 +241,12 @@ function CentrePane({ ws, chat, threadId, nodes, items, epic, shareImages }: {
   shareImages(images: ChatImagesHandle | null): void
 }): JSX.Element {
   const named = (id: string): string | undefined => nodes.find((node) => node.id === id)?.name
-  const name = named(chat.id) ?? chat.title
+  const name = place.name ?? named(chat.id) ?? chat.title
   if (threadId !== null) {
-    return <ThreadView ws={ws} owner={chat} ownerName={name} threadId={threadId} name={named(threadId) ?? 'Subagent'} items={items} />
+    return <ThreadView ws={ws} place={place} owner={chat} ownerName={name} threadId={threadId} name={named(threadId) ?? 'Subagent'} items={items} />
   }
   if (chat.surface === 'gui') {
-    return <AgentChat folder={ws.folder.path} folderKey={ws.folder.attachmentKey} chatId={chat.id} agentLabel={name}
+    return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}
       agentChip={`${name} · ${agentName(chat.agent, ws.orchestration.agents)}`} context={ws.data.epic.title} epic={epic}
       skitarii={ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'} browser={window.dm.browser}
       shareImages={shareImages} />
@@ -241,30 +255,37 @@ function CentrePane({ ws, chat, threadId, nodes, items, epic, shareImages }: {
 }
 
 /**
- * The epic's agent nodes with the folder's attention applied: a row with its own prompt waiting on the person takes
- * the needs-you status, so the tree's own header count and collapsed-ancestor bubbling show it.
+ * The epic's agent nodes with attention applied: a row with its own prompt waiting on the person takes the needs-you
+ * status, so the tree's own header count and collapsed-ancestor bubbling show it. The epic's chats read the epic
+ * folder's prompts and a Techmarine's read its source folder's.
  */
-function useNeedsYouNodes(folder: string, input: Omit<EpicAgentNodesInput, 'needsYou'>): {
+function useNeedsYouNodes(folder: string, repairFolder: string | null, input: Omit<EpicAgentNodesInput, 'needsYou'>): {
   nodes: AgentTreeNodeInput[]
   counts: ReadonlyMap<string, NeedsYouCount>
 } {
-  const attention = useNeedsYou(folder)
-  const { chats, run, epicId, transcripts, savedTickets } = input
-  const base = useMemo(() => epicAgentNodes({ chats, run, epicId, transcripts, savedTickets }),
-    [chats, run, epicId, transcripts, savedTickets])
+  const own = useNeedsYou(folder)
+  const source = useNeedsYou(repairFolder === folder ? null : repairFolder)
+  const { chats, run, epicId, repairChats, transcripts, savedTickets } = input
+  const attention = useMemo(() => {
+    if (repairFolder === null || repairFolder === folder) return own
+    const repairIds = new Set((repairChats ?? []).map((chat) => chat.id))
+    return new Map([...own, ...[...source].filter(([chatId]) => repairIds.has(chatId))])
+  }, [own, source, folder, repairFolder, repairChats])
+  const base = useMemo(() => epicAgentNodes({ chats, run, epicId, repairChats, transcripts, savedTickets }),
+    [chats, run, epicId, repairChats, transcripts, savedTickets])
   const counts = useMemo(() => needsYouRows(agentRows(base), attention), [base, attention])
   const nodes = useMemo(() => {
     const waiting = new Set([...counts].filter(([, count]) => count.own > 0).map(([id]) => id))
-    return waiting.size === 0 ? base : epicAgentNodes({ chats, run, epicId, transcripts, savedTickets, needsYou: waiting })
-  }, [base, counts, chats, run, epicId, transcripts, savedTickets])
+    return waiting.size === 0 ? base : epicAgentNodes({ chats, run, epicId, repairChats, transcripts, savedTickets, needsYou: waiting })
+  }, [base, counts, chats, run, epicId, repairChats, transcripts, savedTickets])
   return { nodes, counts }
 }
 
 /**
  * Each row's to-do progress: a worker thread's list lives in its owning chat's state, and a chat row reads its own
- * only while it runs in the GUI.
+ * only while it runs in the GUI, in the folder it lives in.
  */
-function rowTodos(folder: string, chats: readonly ChatRecord[], nodes: readonly AgentTreeNodeInput[],
+function rowTodos(placeOf: (chatId: string) => ChatPlace, chats: readonly ChatRecord[], nodes: readonly AgentTreeNodeInput[],
   watched: ReadonlyMap<string, WatchedChat>): (node: AgentTreeNode) => ReactNode {
   return (node) => {
     if (node.parentId !== null) {
@@ -273,7 +294,7 @@ function rowTodos(folder: string, chats: readonly ChatRecord[], nodes: readonly 
       return phases === undefined ? null : <TodoProgress phases={phases} />
     }
     const row = chats.find((item) => item.id === node.id)
-    return row?.surface === 'gui' ? <AgentRowTodos folder={folder} chatId={row.id} /> : null
+    return row?.surface === 'gui' ? <AgentRowTodos folder={placeOf(row.id).folder} chatId={row.id} /> : null
   }
 }
 
@@ -300,12 +321,13 @@ function tabInputs(nodes: readonly AgentTreeNodeInput[], counts: ReadonlyMap<str
 }
 
 /**
- * The selected chat's Browser rail tab. A GUI chat shown in the centre docks its site prompt above its composer; a
- * terminal chat, or a thread shown in its place, has no such slot, so the prompt docks in the Browser panel instead.
+ * The selected chat's Browser rail tab, in the chat's own folder. A GUI chat shown in the centre docks its site
+ * prompt above its composer; a terminal chat, or a thread shown in its place, has no such slot, so the prompt docks in
+ * the Browser panel instead.
  */
-function browserTab(ws: WorkspaceHandle, chat: ChatRecord, threadId: string | null): RailTab {
+function browserTab(place: ChatPlace, chat: ChatRecord, threadId: string | null): RailTab {
   return browserRailTab({
-    folder: ws.folder.path, folderKey: ws.folder.attachmentKey, chatId: chat.id, siteCard: chat.surface !== 'gui' || threadId !== null
+    folder: place.folder, folderKey: place.folderKey, chatId: chat.id, siteCard: chat.surface !== 'gui' || threadId !== null
   })
 }
 
@@ -330,19 +352,50 @@ function needsYouControls(ws: WorkspaceHandle, nodes: readonly AgentTreeNodeInpu
   }
 }
 
-export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
+/** The epic's chats with the Techmarine chats of its Magos's open repairs, and where each one lives. */
+function useStageChats(ws: WorkspaceHandle): {
+  chats: readonly ChatRecord[]
+  repairs: readonly EpicRepair[]
+  stage: readonly ChatRecord[]
+  placeOf(chatId: string): ChatPlace
+} {
   const run = ws.data.run
-  const folder = ws.folder.path
   const chats = useMemo(() => epicChats(ws.orchestration.chats, run, ws.epicId), [ws.orchestration.chats, run, ws.epicId])
+  const repairs = useEpicRepairs(ws.folder.path, ws.epicId)
+  useWatchedMailFolders(useMemo(() => [...new Set(repairs.map((repair) => repair.folder))], [repairs]))
+  const stage = useMemo(() => {
+    const own = new Set(chats.map((chat) => chat.id))
+    return [...chats, ...repairs.map((repair) => repair.chat).filter((chat) => !own.has(chat.id))]
+  }, [chats, repairs])
+  const home: ChatPlace = { folder: ws.folder.path, folderKey: ws.folder.attachmentKey }
+  const placeOf = (chatId: string): ChatPlace => {
+    const repair = repairs.find((item) => item.chat.id === chatId)
+    return repair === undefined ? home : { folder: repair.folder, folderKey: repair.folderKey, name: repairTabName(repair.label) }
+  }
+  return { chats, repairs, stage, placeOf }
+}
+
+/** The selected root (the request, else the default), the watched transcripts and the tree nodes with attention. */
+function useSelection(ws: WorkspaceHandle) {
+  const run = ws.data.run
+  const stageChats = useStageChats(ws)
+  const { chats, repairs, stage } = stageChats
   const [transcripts, onLoaded] = useTranscripts()
   const fallbackId = defaultAgentChatId(chats, run)
-  const chat = chats.find((item) => item.id === ws.state.agentChatId) ?? chats.find((item) => item.id === fallbackId)
+  const chat = stage.find((item) => item.id === ws.state.agentChatId) ?? chats.find((item) => item.id === fallbackId)
   const lead = activeOrchestratorId(chats, run)
   // Only chats still subscribed feed the tree; a chat no longer watched would otherwise stay frozen as it was.
   const watched = useMemo(() => new Map([...transcripts].filter(([id]) => id === lead || id === chat?.id)), [transcripts, lead, chat?.id])
-  const { nodes, counts } = useNeedsYouNodes(folder, {
-    chats, run, epicId: ws.epicId, transcripts: watched, savedTickets: ws.data.savedTickets
+  const repairChats = useMemo(() => repairs.map((repair) => repair.chat), [repairs])
+  const { nodes, counts } = useNeedsYouNodes(ws.folder.path, repairs[0]?.folder ?? null, {
+    chats, run, epicId: ws.epicId, repairChats, transcripts: watched, savedTickets: ws.data.savedTickets
   })
+  return { ...stageChats, chat, lead, watched, onLoaded, nodes, counts }
+}
+
+export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
+  const folder = ws.folder.path
+  const { chats, repairs, stage, placeOf, chat, lead, watched, onLoaded, nodes, counts } = useSelection(ws)
   const reveal = useRailReveal(ws)
   const epic = useChatEpic(ws)
   // The selected GUI chat's composer images, which the rail's camera adds captures to; none for a terminal chat or a
@@ -351,28 +404,29 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   if (chat === undefined) {
     return <section aria-label="Agent chat" className="eap"><NoAgents ws={ws} /></section>
   }
+  const place = placeOf(chat.id)
   const threadId = ws.state.agentChatId === chat.id ? ws.state.agentThreadId : null
   const onSelect = (id: string): void => {
     const owner = owningChatId(nodes, id)
     if (owner !== null) ws.dispatch({ type: 'select_agent', chatId: owner, threadId: owner === id ? null : id })
   }
   const needsYou = needsYouControls(ws, nodes, counts)
-  const progress = rowTodos(folder, chats, nodes, watched)
+  const progress = rowTodos(placeOf, stage, nodes, watched)
   const { names, waiting } = tabInputs(nodes, counts)
   return (
     <section aria-label="Agent chat" className="eap">
       {lead !== null && <TranscriptFeed folder={folder} chatId={lead} onLoaded={onLoaded} />}
-      {chat.id !== lead && <TranscriptFeed folder={folder} chatId={chat.id} onLoaded={onLoaded} />}
+      {chat.id !== lead && <TranscriptFeed folder={place.folder} chatId={chat.id} onLoaded={onLoaded} />}
       <div className="eap-centre">
-        <AgentTabStrip ws={ws} chats={chats} run={run} selectedId={chat.id} names={names} needsYou={waiting} />
-        <CentrePane ws={ws} chat={chat} threadId={threadId} nodes={nodes} items={watched.get(chat.id)?.items ?? []} epic={epic}
+        <AgentTabStrip ws={ws} chats={chats} run={ws.data.run} repairs={repairs} selectedId={chat.id} names={names} needsYou={waiting} />
+        <CentrePane ws={ws} place={place} chat={chat} threadId={threadId} nodes={nodes} items={watched.get(chat.id)?.items ?? []} epic={epic}
           shareImages={setComposerImages} />
       </div>
       <ChatImagesContext.Provider value={composerImages}><BrowserEpicContext.Provider value={epic}>
         <RightRail label="Epic agents" storageKey={`dm.epicRail.v1:${folder}\n${ws.epicId}`} reveal={reveal}
           tabs={railTabs(nodes, {
-            selectedId: threadId ?? chat.id, onSelect, now: ws.now, needsYou, progress, browser: browserTab(ws, chat, threadId),
-            changes: <AgentChangesCard folder={folder} epicId={ws.epicId} chat={chat} threadId={threadId}
+            selectedId: threadId ?? chat.id, onSelect, now: ws.now, needsYou, progress, browser: browserTab(place, chat, threadId),
+            changes: <AgentChangesCard folder={place.folder} epicId={ws.epicId} chat={chat} threadId={threadId}
               onOpenSourceFile={ws.orchestration.onOpenSourceFile} />
           })} />
       </BrowserEpicContext.Provider></ChatImagesContext.Provider>

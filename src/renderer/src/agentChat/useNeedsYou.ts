@@ -18,11 +18,13 @@ function withList(previous: Attention, chatId: string, items: readonly Attention
  * a chat's whole list, so pushes that land while the read is in flight win over it. A refused or rejected read is
  * logged and counts as an empty list, so no badge shows until a push arrives. Unsubscribes on unmount.
  */
-export function useNeedsYou(folder: string, api: AgentChatApi = window.dm.agentChat): Attention {
-  const [view, setView] = useState<{ folder: string; api: AgentChatApi; attention: Attention }>(
+export function useNeedsYou(folder: string | null, api: AgentChatApi = window.dm.agentChat): Attention {
+  const [view, setView] = useState<{ folder: string | null; api: AgentChatApi; attention: Attention }>(
     () => ({ folder, api, attention: EMPTY })
   )
   useEffect(() => {
+    // No folder (an epic without an open repair elsewhere) reads and subscribes to nothing.
+    if (folder === null) return
     let live = true
     let loaded = false
     // A chat's latest push, kept even when empty so it clears that chat's entry in the read.
