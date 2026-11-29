@@ -1,0 +1,732 @@
+{
+  "schemaVersion": 1,
+  "cell": {
+    "width": 512,
+    "height": 512,
+    "padding": "transparent; characters remain inside each cell",
+    "origin": "top-left"
+  },
+  "frameOrder": "row-major, left-to-right then top-to-bottom",
+  "actions": {
+    "idle": {
+      "image": "idle.png",
+      "fps": 6,
+      "loop": true,
+      "playback": "loop",
+      "facing": "center",
+      "footAnchor": {
+        "x": 256,
+        "y": 472
+      },
+      "frames": [
+        {
+          "name": "stand",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 472
+          }
+        },
+        {
+          "name": "squint",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 471
+          }
+        },
+        {
+          "name": "glass-glance",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 472
+          }
+        },
+        {
+          "name": "palm-tap",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 475
+          }
+        },
+        {
+          "name": "brim-tug",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 475
+          }
+        },
+        {
+          "name": "settle",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 475
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "walk": {
+      "image": "walk.png",
+      "fps": 10,
+      "loop": true,
+      "playback": "loop",
+      "facing": "right; mirror horizontally for left-facing playback",
+      "footAnchor": {
+        "x": 256,
+        "y": 478
+      },
+      "frames": [
+        {
+          "name": "right-contact",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 475
+          }
+        },
+        {
+          "name": "right-down",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "left-passing",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "left-contact",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "left-down",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        },
+        {
+          "name": "right-passing",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "run": {
+      "image": "run.png",
+      "fps": 14,
+      "loop": true,
+      "playback": "loop",
+      "facing": "right; mirror horizontally for left-facing playback",
+      "footAnchor": {
+        "x": 256,
+        "y": 484
+      },
+      "frames": [
+        {
+          "name": "left-push",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 484
+          }
+        },
+        {
+          "name": "airborne-split",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 435
+          }
+        },
+        {
+          "name": "right-land",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 484
+          }
+        },
+        {
+          "name": "right-push",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 485
+          }
+        },
+        {
+          "name": "airborne-split-2",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 443
+          }
+        },
+        {
+          "name": "left-land",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 486
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "jump": {
+      "image": "jump.png",
+      "fps": 12,
+      "loop": false,
+      "playback": "once",
+      "facing": "right; mirror horizontally for left-facing playback",
+      "footAnchor": {
+        "x": 256,
+        "y": 451
+      },
+      "frames": [
+        {
+          "name": "crouch",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 486
+          }
+        },
+        {
+          "name": "takeoff",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 485
+          }
+        },
+        {
+          "name": "rising-tuck",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 425
+          }
+        },
+        {
+          "name": "peak",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 365
+          }
+        },
+        {
+          "name": "descend",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 451
+          }
+        },
+        {
+          "name": "landing",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 485
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "climb": {
+      "image": "climb.png",
+      "fps": 8,
+      "loop": true,
+      "playback": "loop",
+      "facing": "center; back to the viewer",
+      "footAnchor": {
+        "x": 256,
+        "y": 484
+      },
+      "frames": [
+        {
+          "name": "right-reach",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 486
+          }
+        },
+        {
+          "name": "right-pull",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 487
+          }
+        },
+        {
+          "name": "left-reach",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 486
+          }
+        },
+        {
+          "name": "left-pull",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 484
+          }
+        },
+        {
+          "name": "two-hand-grip",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 484
+          }
+        },
+        {
+          "name": "haul-up",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 442
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "stumble": {
+      "image": "stumble.png",
+      "fps": 8,
+      "loop": false,
+      "playback": "once",
+      "facing": "center",
+      "footAnchor": {
+        "x": 256,
+        "y": 481
+      },
+      "frames": [
+        {
+          "name": "trip",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 480
+          }
+        },
+        {
+          "name": "fall-forward",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 480
+          }
+        },
+        {
+          "name": "dazed-sit",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 482
+          }
+        },
+        {
+          "name": "hat-push",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "rising",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "glare",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "type": {
+      "image": "type.png",
+      "fps": 8,
+      "loop": true,
+      "playback": "loop",
+      "facing": "right; mirror horizontally for left-facing playback",
+      "footAnchor": {
+        "x": 256,
+        "y": 478
+      },
+      "frames": [
+        {
+          "name": "poised",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        },
+        {
+          "name": "right-press",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        },
+        {
+          "name": "left-press",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        },
+        {
+          "name": "rattle",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "finger-raised",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "decisive-jab",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "inspect": {
+      "image": "inspect.png",
+      "fps": 6,
+      "loop": true,
+      "playback": "loop",
+      "facing": "right; mirror horizontally for left-facing playback",
+      "footAnchor": {
+        "x": 256,
+        "y": 476
+      },
+      "frames": [
+        {
+          "name": "glass-to-eye",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 476
+          }
+        },
+        {
+          "name": "look-low",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 476
+          }
+        },
+        {
+          "name": "look-high",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 476
+          }
+        },
+        {
+          "name": "chin-stroke",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "close-peer",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 478
+          }
+        },
+        {
+          "name": "satisfied-nod",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 479
+          }
+        }
+      ],
+      "renderScale": 1
+    },
+    "wave": {
+      "image": "wave.png",
+      "fps": 8,
+      "loop": true,
+      "playback": "loop",
+      "facing": "center",
+      "footAnchor": {
+        "x": 256,
+        "y": 481
+      },
+      "frames": [
+        {
+          "name": "wave-left",
+          "x": 0,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "wave-up",
+          "x": 512,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "wave-right",
+          "x": 1024,
+          "y": 0,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "wave-up-2",
+          "x": 0,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 481
+          }
+        },
+        {
+          "name": "wave-left-2",
+          "x": 512,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 482
+          }
+        },
+        {
+          "name": "wave-eager",
+          "x": 1024,
+          "y": 512,
+          "width": 512,
+          "height": 512,
+          "footAnchor": {
+            "x": 256,
+            "y": 483
+          }
+        }
+      ],
+      "renderScale": 1
+    }
+  }
+}

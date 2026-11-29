@@ -34,6 +34,10 @@ describe('the Antics action table', () => {
   it('requires the nine Techmarine actions', () => {
     expect(ROLE_ACTIONS.techmarine).toEqual(['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'repair', 'herd', 'salute'])
   })
+
+  it('requires the nine Inquisitor actions, with inspect as its station action', () => {
+    expect(ROLE_ACTIONS.inquisitor).toEqual(['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'type', 'inspect', 'wave'])
+  })
 })
 
 describe('the Acolyte atlases (the existing mascot)', () => {
