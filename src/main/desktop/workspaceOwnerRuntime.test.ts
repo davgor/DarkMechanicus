@@ -433,7 +433,7 @@ it.each(['close', 'initialize again'] as const)('waits for a failed reconcile be
   let reject!: (reason: Error) => void
   const failure = new Promise<never>((_resolve, rejectLane) => { reject = rejectLane })
   const lane = {
-    reconcile: vi.fn(() => failure),
+    reconcile: vi.fn<SyncLane['reconcile']>(() => failure),
     close: vi.fn(async () => undefined),
     release: vi.fn(async () => undefined)
   }
@@ -441,13 +441,19 @@ it.each(['close', 'initialize again'] as const)('waits for a failed reconcile be
   const initialize: Work = { kind: 'command', name: 'initializeRepository', input: { name: 'Closing project' } }
   const initialized = await worker.work(h.root, initialize)
   if (!initialized.ok) throw new Error(initialized.error.message)
+  const reader = operation === 'close' ? h.open('reader', { autoReconcile: false }) : undefined
   lane.release.mockClear()
   const pending = worker.sync(h.root, 'member', initialized.result.binding)
   await vi.waitFor(() => expect(lane.reconcile).toHaveBeenCalledOnce())
+  const originalSession = lane.reconcile.mock.calls[0][0].sessionId
+  const endedAt = () => reader?.ctx().db.get<{ ended_at: string | null }>(
+    'SELECT ended_at FROM sessions WHERE id = ?', originalSession
+  )?.ended_at
   const exclusive = operation === 'close'
     ? worker.close()
     : worker.work(h.root, initialize, initialized.result.binding)
   try {
+    if (operation === 'close') expect(endedAt()).toBeNull()
     // Let exclusive work reach the owner queue while the lane still holds the reconcile.
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(lane.close).not.toHaveBeenCalled()
@@ -460,6 +466,7 @@ it.each(['close', 'initialize again'] as const)('waits for a failed reconcile be
   const board: Work = { kind: 'command', name: 'listKanbanCards', input: {} }
   if (operation === 'close') {
     expect(lane.close).toHaveBeenCalledOnce()
+    expect(endedAt()).toEqual(expect.any(String))
     await expect(worker.work(h.root, board)).resolves.toMatchObject({ ok: false, error: { code: 'conflict' } })
     const reopened = owner(h.homeDir, 2)
     await expect(reopened.work(h.root, board, initialized.result.binding)).resolves.toMatchObject({ ok: true })
