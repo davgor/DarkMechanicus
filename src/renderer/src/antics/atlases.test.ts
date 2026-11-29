@@ -38,6 +38,10 @@ describe('the Antics action table', () => {
   it('requires the nine Inquisitor actions, with inspect as its station action', () => {
     expect(ROLE_ACTIONS.inquisitor).toEqual(['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'type', 'inspect', 'wave'])
   })
+
+  it('requires the nine Servitor actions, with carry as its station action', () => {
+    expect(ROLE_ACTIONS.servitor).toEqual(['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'type', 'carry', 'wave'])
+  })
 })
 
 describe('the Acolyte atlases (the existing mascot)', () => {
