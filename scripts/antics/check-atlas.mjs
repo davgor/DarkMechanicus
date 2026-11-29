@@ -271,7 +271,14 @@ function originalErrors(ctx, entry, committed) {
   if (!existsSync(doc) || !readFileSync(doc, 'utf8').includes(digest)) {
     errors.push(`${entry.path}: the original's sha256 ${digest} is not in its provenance doc ${entry.provenance}`)
   }
-  if (sha256(downscalePng(original, entry.factor)) !== sha256(committed)) {
+  let recipe = null
+  try {
+    recipe = downscalePng(original, entry.factor)
+  } catch (error) {
+    errors.push(`${entry.path}: the original cannot be decoded (${error.message})`)
+    return { errors, original: null }
+  }
+  if (sha256(recipe) !== sha256(committed)) {
     errors.push(`${entry.path}: the committed file is not recipe(original) at factor ${entry.factor}`)
   }
   return { errors, original }
@@ -376,7 +383,12 @@ function checkSceneFile(ctx, dir, file, theme) {
   if (info.bitDepth !== 8 || (info.colorType !== 6 && info.colorType !== 2)) {
     return { errors: [...errors, `${file}: not an 8-bit RGB or RGBA PNG`], layer: null }
   }
-  const img = decodePng(buf)
+  let img
+  try {
+    img = decodePng(buf)
+  } catch (error) {
+    return { errors: [...errors, `${file}: cannot be decoded (${error.message})`], layer: null }
+  }
   const backdrop = file.toLowerCase().startsWith('backdrop')
   const corner = cornerAlpha(img)
   if (!backdrop && corner > MAX_CORNER_ALPHA) errors.push(`${file}: a prop needs true alpha (corner alpha ${corner} > ${MAX_CORNER_ALPHA})`)

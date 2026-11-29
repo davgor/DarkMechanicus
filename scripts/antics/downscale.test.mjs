@@ -128,6 +128,10 @@ describe('the committed atlases', () => {
         }
       }
       expect(downscaleAtlas(original, factorOf), entry.path).toEqual(committed)
+      // Byte for byte: the committed text is what `--apply` writes (a hand-formatted atlas changes only its downscaled clips).
+      const text = readFileSync(join(ROOT, entry.path), 'utf8').replace(/\r\n/g, '\n')
+      const originalText = atlasText(text, original)
+      expect(atlasText(originalText, downscaleAtlas(original, factorOf)), entry.path).toBe(text)
     }
   })
 })

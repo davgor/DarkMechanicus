@@ -370,6 +370,35 @@ describe('check-atlas on display-size folders and scene layers', () => {
     }
   })
 
+})
+
+describe('check-atlas on corrupted PNGs', () => {
+  it('reports a corrupted committed scene layer by name without throwing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'check-scene-corrupt-'))
+    dirs.push(dir)
+    const prop = canvas(32, 32)
+    fill(prop, [8, 8, 20, 20], [40, 30, 28, 255])
+    const png = encodePng(prop)
+    const idat = png.indexOf('IDAT', 0, 'latin1')
+    png.fill(0xff, idat + 6, idat + 20)
+    writeFileSync(join(dir, 'crate.png'), png)
+    const { errors } = checkSceneDir(dir, { theme: paneTheme() })
+    expect(errors.some((e) => e.startsWith('crate.png: cannot be decoded ('))).toBe(true)
+  })
+
+  it('reports a corrupted original by name without throwing', () => {
+    const { root, originals, dir } = displayRepo()
+    const file = join(originals, 'assets', 'role', 'idle.png')
+    const png = readFileSync(file)
+    const idat = png.indexOf('IDAT', 0, 'latin1')
+    png.fill(0xff, idat + 6, idat + 40)
+    writeFileSync(file, png)
+    const { errors } = checkAtlasDir(dir, { root, originals })
+    expect(errors.some((e) => e.startsWith('assets/role/idle.png: the original cannot be decoded ('))).toBe(true)
+  })
+})
+
+describe('check-atlas scene display sizes', () => {
   it('refuses a scene layer committed below its largest display size at 150 % DPI', () => {
     const root = mkdtempSync(join(tmpdir(), 'check-scene-size-'))
     dirs.push(root)

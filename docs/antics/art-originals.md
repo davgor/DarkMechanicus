@@ -106,9 +106,10 @@ keeps F = 1, as do the ladder (stretched to 570 CSS px tall) and the catwalk. `d
 | **In scope** | **59** | **120,966,994** | **26,259,091** |
 | Identity masters (`build/antics`, unchanged) | 4 | — | 5,321,477 |
 
-The sprint's art is 31.6 MB committed, over the ticket's 20 MB check. The orchestrator approved it (2026-11-29) before
-the commit: the 150 % rule allows no smaller actor factor, and 26 MB in scope is still about a fifth of the 121 MB of
-originals.
+**Orchestrator-approved size:** 26,259,091 bytes (26.26 MB) in scope, 31,580,568 bytes (31.58 MB) with the unchanged
+identity masters, over the ticket's 20 MB check. The orchestrator approved exactly this measured figure on 2026-11-29,
+before the commit: the 150 % rule allows no smaller actor factor, and 26 MB in scope is still about a fifth of the
+121 MB of originals.
 
 ## Checking
 
