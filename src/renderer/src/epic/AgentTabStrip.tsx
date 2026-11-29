@@ -1,7 +1,9 @@
 /**
  * The epic's top-level agents as browser-style tabs over the Agent stage: the run's Magos, then any live Lexmechanic,
- * transfer or board-conversation chat, and the selected chat. A tab selects its chat with the same `select_agent` the
- * rail tree uses, so the two stay in step; workers stay in the rail. "+" starts an agent or reopens a stopped one.
+ * transfer or board-conversation chat, and the selected chat, with the Techmarine of each open repair the Magos
+ * escalated right after it. A tab selects its chat with the same `select_agent` the rail tree uses, so the two stay in
+ * step; workers stay in the rail. Each tab's signals and Stop read the folder its chat lives in (the source folder for a
+ * Techmarine). "+" starts an agent or reopens a stopped one.
  */
 import './agentTabStrip.css'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -19,7 +21,9 @@ import { classNames } from '../components/classNames'
 import { Dialog } from '../components/Dialog'
 import { Icon } from '../components/Icon'
 import { AgentPickerDialog } from './AgentPickerDialog'
-import { agentTabs, cycleTab, reopenableChats, tabAfterClose, type AgentTab, type AgentTabSignals } from './agentTabs'
+import {
+  agentTabs, cycleTab, reopenableChats, REPAIR_STATE_TEXT, tabAfterClose, type AgentTab, type AgentTabSignals, type RepairTabInput
+} from './agentTabs'
 import type { WorkspaceHandle } from './useWorkspace'
 
 type Report = (chatId: string, signals: AgentTabSignals) => void
@@ -75,9 +79,15 @@ function tabLabel(tab: AgentTab): string {
   ].filter(Boolean).join(', ')
 }
 
-/** The hover text: the agent, and for any agent but a Skitarii one, that it does not coordinate over Skitarii mail. */
+/**
+ * The hover text: the agent, and for any agent but a Skitarii one, that it does not coordinate over Skitarii mail. A
+ * Techmarine tab names its incident, its card and where the repair stands.
+ */
 function tabTooltip(tab: AgentTab, agent: string): string {
   const lines = [`${tab.name} · ${agent}`]
+  if (tab.repair !== null) {
+    lines.push(`Incident ${tab.repair.incidentId}`, tab.repair.cardTitle, REPAIR_STATE_TEXT[tab.repair.state])
+  }
   if (!tab.coordinates) lines.push('No coordination: only Skitarii agents message each other')
   if (!tab.live) lines.push('Stopped')
   return lines.join('\n')
@@ -146,11 +156,17 @@ function ReopenList({ chats, names, onReopen }: {
   )
 }
 
-/** Feeds every epic chat's signals to the strip; renders nothing. */
-function SignalFeeds({ folder, chats, report }: { folder: string; chats: readonly ChatRecord[]; report: Report }): JSX.Element {
-  return <>{chats.map((chat) => chat.surface === 'gui'
-    ? <GuiSignals key={chat.id} folder={folder} chatId={chat.id} report={report} />
-    : <TerminalSignals key={chat.id} folder={folder} chatId={chat.id} report={report} />)}</>
+/** Feeds the signals of the epic's chats and of each repair's Techmarine, each read in the folder it lives in, to the strip; renders nothing. */
+function SignalFeeds({ folder, chats, repairs, report }: {
+  folder: string
+  chats: readonly ChatRecord[]
+  repairs: readonly RepairTabInput[]
+  report: Report
+}): JSX.Element {
+  const feeds = [...chats.map((chat) => ({ folder, chat })), ...repairs.map((repair) => ({ folder: repair.folder, chat: repair.chat }))]
+  return <>{feeds.map(({ folder: home, chat }) => chat.surface === 'gui'
+    ? <GuiSignals key={chat.id} folder={home} chatId={chat.id} report={report} />
+    : <TerminalSignals key={chat.id} folder={home} chatId={chat.id} report={report} />)}</>
 }
 
 /**
@@ -170,6 +186,17 @@ function useCtrlTab(tabs: readonly AgentTab[], selectedId: string | null, select
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [select])
+}
+
+/** When the selected Techmarine tab leaves because its incident closed, the selection moves as a closed tab's does. */
+function useRepairClose(tabs: readonly AgentTab[], selectedId: string | null, select: (chatId: string | null) => void): void {
+  const previous = useRef(tabs)
+  useEffect(() => {
+    const before = previous.current
+    previous.current = tabs
+    const closed = before.find((tab) => tab.repair !== null && tab.chatId === selectedId)
+    if (closed !== undefined && !tabs.some((tab) => tab.chatId === closed.chatId)) select(tabAfterClose(before, closed.chatId))
+  }, [tabs, selectedId, select])
 }
 
 /** The tab an arrow, Home or End key moves to within the tablist; null for any other key. */
@@ -240,6 +267,8 @@ interface AgentTabStripProps {
   /** The epic's chats (`epicChats`). */
   chats: readonly ChatRecord[]
   run: RunView | null
+  /** The epic Magos's open repairs, each a Techmarine tab reading its chat in the source folder. */
+  repairs: readonly RepairTabInput[]
   /** The selected root chat (a selected worker selects its owner here). */
   selectedId: string | null
   names: ReadonlyMap<string, string>
@@ -247,24 +276,25 @@ interface AgentTabStripProps {
   needsYou: ReadonlySet<string>
 }
 
-export function AgentTabStrip({ ws, chats, run, selectedId, names, needsYou }: AgentTabStripProps): JSX.Element {
+export function AgentTabStrip({ ws, chats, run, repairs, selectedId, names, needsYou }: AgentTabStripProps): JSX.Element {
   const folder = ws.folder.path
   const agents = ws.orchestration.agents
   const [signals, report] = useSignals()
   const [confirming, setConfirming] = useState<AgentTab | null>(null)
   const [picking, setPicking] = useState(false)
   const tabs = useMemo(() => agentTabs({
-    chats, run, selectedId, names, signals, needsYou,
+    chats, run, folder, repairs, selectedId, names, signals, needsYou,
     coordinates: (chat) => (agents.find((agent) => agent.id === chat.agent)?.kind ?? chat.agent) === 'omp'
-  }), [chats, run, selectedId, names, signals, needsYou, agents])
+  }), [chats, run, folder, repairs, selectedId, names, signals, needsYou, agents])
   const { dispatch } = ws
   const select = useCallback((chatId: string | null) => {
     if (chatId !== null) dispatch({ type: 'select_agent', chatId })
   }, [dispatch])
   useCtrlTab(tabs, selectedId, select)
+  useRepairClose(tabs, selectedId, select)
 
   async function stop(tab: AgentTab): Promise<void> {
-    const result = await window.dm.agentChat.stop({ folder, chatId: tab.chatId })
+    const result = await window.dm.agentChat.stop({ folder: tab.folder, chatId: tab.chatId })
     if (!result.ok) throw new Error(result.error.message)
     // The selected chat would stay a tab (and its view could start it again), so the selection moves off it.
     if (tab.chatId === selectedId) select(tabAfterClose(tabs, tab.chatId))
@@ -284,7 +314,7 @@ export function AgentTabStrip({ ws, chats, run, selectedId, names, needsYou }: A
 
   return (
     <div className="ats">
-      <SignalFeeds folder={folder} chats={chats} report={report} />
+      <SignalFeeds folder={folder} chats={chats} repairs={repairs} report={report} />
       <TabList tabs={tabs} selectedId={selectedId} agents={agents} select={select} onClose={setConfirming} />
       <button type="button" className="ats-new" aria-label="Start or reopen an agent" title="Start or reopen an agent" onClick={() => setPicking(true)}>
         <Icon name="plus" size={14} />

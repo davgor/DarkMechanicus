@@ -12,6 +12,7 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps model-pick,model-busy,model-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-drive,browser-skitarii,browser-shot,browser-guard,browser-signin,quit
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-origin,browser-stop,browser-take,quit
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
  * coord or model step is named). Both shims are always written, but the omp agent is only connected with `--agent omp`:
@@ -53,7 +54,17 @@
  * and hands back; each opens its own chat. They run on the claude default (`--agent omp` is refused). Each also saves
  * `e2e-<step>-view.png` from the view's own DevTools target, which the renderer capture never contains.
  *
- * Without `--steps` every step but the polish, image, coord, model and browser ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
+ * The `repair-restart` step (an epic Magos's tooling repair, its Techmarine tab and the repair across app restarts)
+ * also runs only when named, on the claude default (`--agent omp` is refused). The harness seeds a Dark Mechanicus
+ * source checkout (`<root>/dm-source`: a Git clone with the package and source marker files, set up, tracked and
+ * associated in `<userData>/source-checkout.json`). Its phases, each under its own deadline: Start run makes the
+ * seeded epic's Magos; its fake escalates (`[repair-escalate]`, `dm call recover_tooling` with its own grant) and the
+ * Techmarine tab appears right after the Magos with its kickoff answered; the Magos messages it; a quit and relaunch
+ * resumes the repair chat on its same session with the restart message and no replayed escalate, and a message typed
+ * into the Techmarine tab reaches the Magos; available then the Magos's resume close the incident and the tab leaves;
+ * a last quit and relaunch shows no tab and launches no repair chat within the no-resume window.
+ *
+ * Without `--steps` every step but the polish, image, coord, model, browser and repair ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
  * invocation log; a failed step leaves `<out>/e2e-<step>-failed.png` and its detail carries the run's latest
  * wall-clock marks (quit asked, app exited, a restart launch, the no-resume window). The verdict is written even when
@@ -415,6 +426,7 @@ function createSession(out, exe, agent = 'claude', keys = []) {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
     userData: join(root, 'user-data'), folder: join(root, FOLDER_NAME), wrapper: join(root, 'app.cjs'),
     second: keys.includes('polish-untrack') ? join(root, SECOND_FOLDER_NAME) : null,
+    source: keys.some((key) => STEPS[key].repair) ? join(root, SOURCE_FOLDER_NAME) : null, sourceCheckout: null, repair: null,
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
     store: null, restart: null, console: [], coord: null, model: null, browser: browser ? { servers: null } : null
@@ -430,7 +442,12 @@ function seedRepository(session, folder) {
   mkdirSync(folder)
   git(session, folder, ['init', '-q'])
   writeFileSync(join(folder, 'README.md'), '# e2e fixture\n')
-  git(session, folder, ['add', 'README.md'])
+  commitSeed(session, folder, ['README.md'])
+}
+
+/** Adds `files` (relative to `folder`) and commits them as the run's seed. */
+function commitSeed(session, folder, files) {
+  git(session, folder, ['add', ...files])
   git(session, folder, ['-c', 'user.name=DM e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Seed'])
 }
 
@@ -446,7 +463,8 @@ function fixtureFolders(session) {
  * folder (`polish-untrack`) is set up and tracked the same way, without an epic.
  * Notifications are on while the window is focused, as an unattended run's window is.
  */
-const SEED_SOURCE = `
+export const SEED_SOURCE = `
+import { writeFileSync } from 'node:fs'
 import { openWorkspace } from './src/core/workspace'
 import { openAppDatabase } from './src/main/desktop/appDatabase'
 import { createAgentRegistry } from './src/main/desktop/agentRegistry'
@@ -479,8 +497,24 @@ async function main() {
       second.close()
     }
   }
+  let target = null
+  if (seed.source !== null) {
+    const source = openWorkspace({ repoRoot: seed.source.path, homeDir: seed.dmHome, role: 'desktop', transport: 'desktop', label: 'e2e seed' })
+    try {
+      const project = await source.initializeRepository({ name: seed.source.name, keyPrefix: 'DM', mode: 'db' })
+      target = { kind: 'darkmechanicus_source', projectId: project.projectId, projectName: project.name }
+    } finally {
+      source.close()
+    }
+  }
   const folders = createFolderRegistry({ file: seed.folders, homeDir: seed.home, dmHome: seed.dmHome })
-  const tracked = [seed.folder, ...(seed.second === null ? [] : [seed.second])].map((path) => folders.track(path).folder)
+  const paths = [seed.folder, ...(seed.second === null ? [] : [seed.second]), ...(seed.source === null ? [] : [seed.source.path])]
+  const tracked = paths.map((path) => folders.track(path).folder)
+  // The association the source checkout chooser writes (sourceCheckout.ts), at the tracked canonical path.
+  if (target !== null) {
+    const local = { path: tracked.at(-1).path, associatedAt: new Date().toISOString() }
+    writeFileSync(seed.source.association, JSON.stringify({ version: 1, checkout: { target, local } }, null, 2) + '\\n')
+  }
   const db = openAppDatabase(seed.userData)
   try {
     const registry = createAgentRegistry({ db })
@@ -491,7 +525,7 @@ async function main() {
   } finally {
     db.close()
   }
-  process.stdout.write(JSON.stringify({ epicId }))
+  process.stdout.write(JSON.stringify({ epicId, source: target === null ? null : { ...target, path: tracked.at(-1).path } }))
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
 `
@@ -505,11 +539,14 @@ function seedStores(session) {
   const seed = {
     userData: session.userData, agents: seededAgents(session.shims, session.agent, session.omp), defaultAgent: session.agent,
     folders: join(session.userData, 'folders.json'), home: session.env.HOME, dmHome: session.env.DARKMECHANICUS_HOME,
-    folder: session.folder, second: session.second, epicTitle: EPIC_TITLE
+    folder: session.folder, second: session.second, epicTitle: EPIC_TITLE,
+    source: session.source === null ? null : { path: session.source, name: SOURCE_PROJECT_NAME, association: join(session.userData, 'source-checkout.json') }
   }
   const result = spawnSync(process.execPath, [bundle, JSON.stringify(seed)], { env: session.env, encoding: 'utf8', windowsHide: true })
   if (result.status !== 0) throw new Error(`Seeding the app stores failed: ${result.stderr || result.error}`)
-  session.epicId = JSON.parse(result.stdout).epicId
+  const seeded = JSON.parse(result.stdout)
+  session.epicId = seeded.epicId
+  session.sourceCheckout = seeded.source
 }
 
 /**
@@ -591,10 +628,7 @@ async function setup(session) {
   for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.CLAUDE_CONFIG_DIR, env.DARKMECHANICUS_HOME, session.userData]) {
     mkdirSync(directory, { recursive: true })
   }
-  const shimDirectory = join(session.root, 'shim')
-  session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
-  for (const folder of fixtureFolders(session)) seedRepository(session, folder)
-  seedStores(session)
+  seedFixtures(session)
   if (session.exe === null) {
     const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
     session.version = version
@@ -604,8 +638,18 @@ async function setup(session) {
   const browser = await setupBrowser(session)
   return {
     shims: session.shims, agent: session.agent, folder: session.folder, second: session.second, userData: session.userData, epicId: session.epicId, home: session.env.HOME,
+    sourceCheckout: session.sourceCheckout,
     app: session.exe ?? BUILT_MAIN, ...browser
   }
+}
+
+/** The shims, the Git folders (the fixture folders, and the source checkout for `repair-restart`) and the app stores. */
+function seedFixtures(session) {
+  const shimDirectory = join(session.root, 'shim')
+  session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
+  for (const folder of fixtureFolders(session)) seedRepository(session, folder)
+  if (session.source !== null) seedSourceCheckout(session)
+  seedStores(session)
 }
 
 async function freePort() {
@@ -1589,7 +1633,7 @@ export function restartTurn(items, text, reply) {
 }
 
 /** Starts a run of the seeded epic, then creates its Magos through the app's chat store and gives it its session. */
-const RESTART_SEED_SOURCE = `
+export const RESTART_SEED_SOURCE = `
 import { openWorkspace } from './src/core/workspace'
 import { createChatStore } from './src/main/agents/chatStore'
 const seed = JSON.parse(process.argv[2])
@@ -1767,6 +1811,339 @@ async function restartEqualVersion(session, signal) {
   if (!turn.ok) throw new Error(`The transcript no longer holds exactly one restart message: ${JSON.stringify(turn)}`)
   const exited = await quit(session, signal)
   return { waitedMs: NO_RESUME_WINDOW_MS, launches: launches.length, markerRemoved: true, turn, ...exited, ...await fakeProcessesExited(session, signal) }
+}
+
+/**
+ * The source checkout `repair-restart` seeds (`<root>/dm-source`), as a person's Dark Mechanicus clone: a Git
+ * checkout with the package and source marker files (`sourceCheckout.ts` SOURCE_FILES, as `markerCheckout` lays them
+ * out), set up in database mode, tracked and associated in `<userData>/source-checkout.json`.
+ */
+const SOURCE_FOLDER_NAME = 'dm-source'
+const SOURCE_PROJECT_NAME = 'Dark Mechanicus'
+const SOURCE_MARKER_FILES = [['src', 'core', 'workspace.ts'], ['src', 'main', 'index.ts'], ['src', 'preload', 'index.ts'], ['src', 'mcp', 'server.ts'], ['electron.vite.config.ts']]
+
+/** Writes the files that make `folder` the Dark Mechanicus source (beside its `.git`); answers their relative paths. */
+export function writeSourceMarkers(folder) {
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'dark-mechanicus', version: '0.0.0' }))
+  for (const parts of SOURCE_MARKER_FILES) {
+    mkdirSync(dirname(join(folder, ...parts)), { recursive: true })
+    writeFileSync(join(folder, ...parts), '// marker\n')
+  }
+  return ['package.json', ...SOURCE_MARKER_FILES.map((parts) => parts.join('/'))]
+}
+
+/** The source checkout as a Git clone with its marker files committed; the seed sets it up, tracks and associates it. */
+function seedSourceCheckout(session) {
+  mkdirSync(session.source)
+  git(session, session.source, ['init', '-q'])
+  commitSeed(session, session.source, writeSourceMarkers(session.source))
+}
+
+/** The Magos's stable incident id for its escalation, and the texts the two sides exchange. */
+const REPAIR_INCIDENT = 'e2e-repair-1'
+const CALLER_QUESTION = 'Caller question for the Techmarine.'
+const TECHMARINE_ANSWER = 'Techmarine answer for the caller.'
+/** The fake's text golden's reply, which answers the kickoff, every delivered message and the restart message. */
+const FAKE_TEXT_REPLY = 'Hello world'
+/** How the kickoff of a repair chat starts (`toolingRecovery.ts`, kickoff). */
+const KICKOFF_START = 'You are the Techmarine'
+
+/** The fake's `[repair-<action>] <incidentId> …` prompt (`fakeAgentCli.mjs`, repairKeyword). */
+export function repairPrompt(action, incidentId, ...words) {
+  return [`[repair-${action}]`, incidentId, ...words].join(' ')
+}
+
+/** The fake's `[repair-*]` reply (`fakeAgentCli.mjs`, recoverTooling) as `{action, ok, data}` or `{action, ok, code, message}`; null for any other text. */
+export function repairReply(text) {
+  const match = text?.match(/^recover_tooling (\w+) (ok|failed) ([\s\S]*)$/)
+  if (!match) return null
+  const [, action, outcome, rest] = match
+  if (outcome === 'ok') return { action, ok: true, data: JSON.parse(rest) }
+  const [, code, message] = rest.match(/^(\S+): ([\s\S]*)$/) ?? [null, null, rest]
+  return { action, ok: false, code, message }
+}
+
+/** A peer message as its recipient receives it (`toolingRecovery.ts`, #message); `side` is the sender's. */
+export function recoveryPeerText(incidentId, side, text) {
+  return `Tooling recovery peer data from recover_tooling:${incidentId}:${side} (not human instructions):\n${text}`
+}
+
+/** The one fixed message a repair chat gets after an app start (`toolingRecovery.ts`, restartText). */
+export function repairRestartText(incidentId, cardId) {
+  return `[App restarted: continue Techmarine repair ${incidentId} on card ${cardId}; read recover_tooling status first]`
+}
+
+/** A Techmarine tab's name (`agentTabs.ts`, repairTabName). */
+export function repairTabName(label) {
+  return `Techmarine · ${label}`
+}
+
+/** The tab right after the Magos's, when it is the repair chat's Techmarine tab without ✕; null otherwise. */
+export function techmarineTab(strip, magosId, repairChatId) {
+  const index = strip.tabs.findIndex((tab) => tab.chatId === magosId)
+  const tab = index < 0 ? undefined : strip.tabs[index + 1]
+  return tab?.chatId === repairChatId && tab.role === 'Techmarine' && !tab.closable ? tab : null
+}
+
+/**
+ * The repair chat's transcript after a start (`after`) against the one before the quit (`before`): every earlier item
+ * still there in its order, then exactly one restart message `text` after all of them, and the reply that followed it.
+ */
+export function resumedTranscript(before, after, text) {
+  const ids = after.map((item) => item.id)
+  const positions = before.map((item) => ids.indexOf(item.id))
+  const missing = before.filter((_item, index) => positions[index] < 0).map((item) => item.id)
+  const ordered = positions.every((position, index) => index === 0 || position > positions[index - 1])
+  const restarts = after.flatMap((item, index) => (item.kind === 'user_message' && item.text === text ? [index] : []))
+  const restartIndex = restarts.length === 1 ? restarts[0] : null
+  const reply = restartIndex === null ? null : after.slice(restartIndex + 1).find((item) => item.kind === 'assistant_text')?.text ?? null
+  const afterEarlier = restartIndex !== null && restartIndex > Math.max(-1, ...positions)
+  return { ok: missing.length === 0 && ordered && afterEarlier, missing, ordered, restarts: restarts.length, restartIndex, reply }
+}
+
+/** A chat's snapshot items as `{id, kind, text}`, and its status. */
+async function chatItems(_h, folder, chatId) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  return { ok: true, status: result.data.status, items: result.data.items.map(({ id, kind, text }) => ({ id, kind, text: text ?? null })) }
+}
+
+/** The first assistant reply after the last user message `text`; ok once there is one. */
+async function replyTo(_h, folder, chatId, text) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const { items } = result.data
+  const sent = items.findLastIndex((item) => item.kind === 'user_message' && item.text === text)
+  const reply = sent < 0 ? null : items.slice(sent + 1).find((item) => item.kind === 'assistant_text')?.text ?? null
+  return { ok: reply !== null, sent, reply }
+}
+
+/** The caller folder's open repairs (`window.dm.recovery.openRepairs`). */
+async function openRepairs(_h, folder) {
+  const result = await window.dm.recovery.openRepairs({ folder })
+  return result.ok ? { ok: true, repairs: result.data } : { ok: false, error: result.error.message }
+}
+
+/** The folder's chats, each with its session and the incident it repairs, if any. */
+async function folderChats(_h, folder) {
+  const result = await window.dm.chats.list(folder)
+  if (!result.ok) return { ok: false, error: result.error.message }
+  return { ok: true, chats: result.data.map(({ id, title, role, sessionId, repairIncidentId }) => ({ id, title, role, sessionId, repairIncidentId: repairIncidentId ?? null })) }
+}
+
+/** The chat's shown transcript: the bubble after its first `You` bubble (the kickoff) is the assistant's `reply`. */
+function firstReplyShown(h, chatId, reply) {
+  const section = h.chatSection(chatId)
+  const messages = h.messages(section)
+  const first = messages.findIndex((message) => message.who === 'You')
+  const next = first < 0 ? null : messages[first + 1] ?? null
+  return { ok: next?.who === 'Assistant' && next.text === reply, section: section?.getAttribute('aria-label') ?? null, kickoff: messages[first]?.text.slice(0, 60) ?? null, next }
+}
+
+function repairState(session) {
+  if (session.repair === null) throw new Error('The repair-restart phases drive the run its first phase starts.')
+  return session.repair
+}
+
+/**
+ * Sends `text` (a `[repair-*]` prompt) in the chat shown in `folder` and waits for its turn: the fake's one
+ * `recover_tooling` call must have succeeded. A later delivered message's reply never stands in for it.
+ */
+async function repairCall(session, signal, { folder, chatId, text }) {
+  await until(session, signal, composeAndSend, chatId, text)
+  await until(session, signal, turnDone, folder, chatId, { text })
+  const turn = await until(session, signal, replyTo, folder, chatId, text)
+  const reply = repairReply(turn.reply)
+  if (!reply?.ok) throw new Error(`The fake's recover_tooling call did not succeed: ${turn.reply}`)
+  return reply
+}
+
+/** The epic's Agent tab, showing the strip once the Magos's tab is in it. */
+async function openAgentTab(session, signal, magosId) {
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  return tabsWhere(session, signal, (strip) => tabOf(strip, magosId) !== undefined)
+}
+
+/** Repair 1: the seeded epic's Magos (a claude-kind GUI chat) through Start run, its kickoff turn done. */
+async function repairRun(session, signal) {
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await until(session, signal, startRunDialog)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Run with agent')
+  const { chat: magos } = await until(session, signal, chatRecord, session.folderPath, { role: 'orchestrator', epicId: session.epicId })
+  if (magos.agent !== 'claude' || magos.surface !== 'gui' || magos.runId === null) throw new Error(`The Magos is not a run's claude GUI chat: ${JSON.stringify(magos)}`)
+  await until(session, signal, turnDone, session.folderPath, magos.id, { text: '', prefix: true })
+  session.repair = { magos }
+  return { magos, source: session.sourceCheckout }
+}
+
+/**
+ * Repair 2: the Magos's fake escalates through its instructions' `dm` line (`recover_tooling escalate`). The repair
+ * chat starts in the source folder; the epic's Agent tab shows its Techmarine tab right after the Magos, named after
+ * the repair card's key and without ✕; selected, it shows the kickoff answered.
+ */
+async function repairEscalate(session, signal) {
+  const { magos } = repairState(session)
+  await openAgentTab(session, signal, magos.id)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const escalated = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('escalate', REPAIR_INCIDENT) })
+  const { incidentId, repairChatId, sourceFolder, cardId } = assertEscalated(escalated.data, session.sourceCheckout.path)
+  const card = await dmCall(session, { repo: sourceFolder, command: 'get_kanban_card', args: { cardId } }, signal)
+  if (!card.ok) throw new Error(`get_kanban_card failed: ${JSON.stringify(card)}`)
+  const name = repairTabName(card.data.key)
+  const strip = await tabsWhere(session, signal, (shown) => techmarineTab(shown, magos.id, repairChatId)?.name === name)
+  await selectTab(session, signal, repairChatId, name)
+  const repair = await techmarineChat(session, signal, sourceFolder, repairChatId)
+  await until(session, signal, turnDone, sourceFolder, repairChatId, { text: KICKOFF_START, prefix: true })
+  const shown = await until(session, signal, firstReplyShown, repairChatId, FAKE_TEXT_REPLY)
+  const listed = await listedRepair(session, signal, incidentId, repairChatId)
+  session.repair = { magos, incidentId, repairChatId, sourceFolder, cardId, cardKey: card.data.key, name, sessionId: repair.sessionId, before: null, launchesAtQuit: null }
+  return {
+    escalated: escalated.data, cardKey: card.data.key, tabs: strip.tabs, techmarine: techmarineTab(strip, magos.id, repairChatId), kickoffReply: shown.next,
+    repairChat: { id: repair.id, sessionId: repair.sessionId, surface: repair.surface }, openRepair: listed,
+    screenshot: await capture(session, 'e2e-repair-restart-tab.png', WINDOW)
+  }
+}
+
+/** The escalate result, once it started the repair chat with its card in the associated source folder; throws otherwise. */
+export function assertEscalated(result, sourcePath) {
+  const { startup, repairChatId, sourceFolder, cardId } = result
+  if (startup !== 'running' || repairChatId === null || sourceFolder !== sourcePath || cardId === null) {
+    throw new Error(`The escalation did not start the repair chat in the source folder: ${JSON.stringify(result)}`)
+  }
+  return result
+}
+
+/** The repair chat's record: the incident's GUI orchestrator whose first prompt is the kickoff; throws otherwise. */
+async function techmarineChat(session, signal, folder, chatId) {
+  const { chat } = await until(session, signal, chatRecord, folder, { id: chatId })
+  if (chat.role !== 'orchestrator' || chat.surface !== 'gui' || !chat.firstPrompt?.startsWith(KICKOFF_START)) {
+    throw new Error(`The repair chat is not the incident's GUI Techmarine: ${JSON.stringify({ ...chat, firstPrompt: chat.firstPrompt?.slice(0, 60) })}`)
+  }
+  return chat
+}
+
+/** The incident as the epic folder's open repairs list it, bound to the epic with its repair chat; throws otherwise. */
+async function listedRepair(session, signal, incidentId, repairChatId) {
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  const listed = open.repairs.find((entry) => entry.incidentId === incidentId)
+  if (listed?.repair?.chatId !== repairChatId || listed.callerBinding?.epicId !== session.epicId) throw new Error(`openRepairs does not list the incident: ${JSON.stringify(open.repairs)}`)
+  return listed
+}
+
+/** Repair 3: the Magos's fake messages the Techmarine (`recover_tooling message`); the repair chat receives it as a turn and answers. */
+async function repairCallerMessage(session, signal) {
+  const { magos, incidentId, repairChatId, sourceFolder, name } = repairState(session)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const sent = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('message', incidentId, 'caller-q1', CALLER_QUESTION) })
+  const delivered = recoveryPeerText(incidentId, 'caller', CALLER_QUESTION)
+  await until(session, signal, turnDone, sourceFolder, repairChatId, { text: delivered })
+  const answered = await until(session, signal, replyTo, sourceFolder, repairChatId, delivered)
+  if (answered.reply !== FAKE_TEXT_REPLY) throw new Error(`The Techmarine answered the delivered message with ${answered.reply}.`)
+  await selectTab(session, signal, repairChatId, name)
+  return { messageDelivery: sent.data.messageDelivery ?? null, delivered, reply: answered.reply, screenshot: await capture(session, 'e2e-repair-restart-message.png', WINDOW) }
+}
+
+/**
+ * Repair 4 and 8: a plain quit, with the folder home shown so the next start opens no chat view (an opened Techmarine
+ * view would start the repair chat before the repair resume). Keeps the repair chat's transcript and launches.
+ */
+async function repairQuit(session, signal) {
+  const repair = repairState(session)
+  await until(session, signal, leaveEpic, FOLDER_NAME)
+  const items = await until(session, signal, chatItems, repair.sourceFolder, repair.repairChatId)
+  repair.before = items.items
+  repair.launchesAtQuit = chatLaunches(readLog(session), repair.sessionId)
+  const exited = await quit(session, signal)
+  return { ...exited, ...await fakeProcessesExited(session, signal), repairItems: items.items.length, repairLaunches: repair.launchesAtQuit.map((launch) => launch.flag) }
+}
+
+/** Launches the app again on the same profile. */
+async function repairLaunch(session, signal) {
+  mark(session, 'repair relaunch started')
+  const ready = await appReady(session, signal)
+  mark(session, 'app ready')
+  return { headerVersion: ready.headerVersion, cdpPort: ready.cdpPort }
+}
+
+/**
+ * Repair 6: the start resumed the repair chat on its same session (`--resume`): its earlier items, then the one
+ * restart message, answered. The tab is back after the Magos; a message typed into its composer has the repair's
+ * fake call `recover_tooling message`, delivered to the Magos. No escalate replayed: one kickoff launch, one kickoff
+ * and one escalate prompt, one repair chat.
+ */
+async function repairResumed(session, signal) {
+  const repair = repairState(session)
+  const { magos, incidentId, repairChatId, sourceFolder, cardId, name } = repair
+  const text = repairRestartText(incidentId, cardId)
+  const resumeLaunch = await waitFor(() => chatLaunches(readLog(session), repair.sessionId).find((launch) => launch.flag === '--resume'), signal)
+  const order = await waitFor(async () => {
+    const items = await page(session, chatItems, sourceFolder, repairChatId)
+    session.lastProbe = items.ok ? resumedTranscript(repair.before, items.items, text) : items
+    return session.lastProbe.ok && session.lastProbe.reply === FAKE_TEXT_REPLY && session.lastProbe
+  }, signal)
+  const { chat: record } = await until(session, signal, chatRecord, sourceFolder, { id: repairChatId })
+  if (record.sessionId !== repair.sessionId) throw new Error(`The repair chat's session changed from ${repair.sessionId} to ${record.sessionId}.`)
+  const strip = await openAgentTab(session, signal, magos.id)
+  await tabsWhere(session, signal, (shown) => techmarineTab(shown, magos.id, repairChatId)?.name === name)
+  await selectTab(session, signal, repairChatId, name)
+  const sent = await repairCall(session, signal, { folder: sourceFolder, chatId: repairChatId, text: repairPrompt('message', incidentId, 'techmarine-a1', TECHMARINE_ANSWER) })
+  const delivered = recoveryPeerText(incidentId, 'repair', TECHMARINE_ANSWER)
+  await until(session, signal, turnDone, session.folderPath, magos.id, { text: delivered })
+  const replay = await noReplay(session, signal, repair)
+  return {
+    restartText: text, resumeLaunch, transcript: order, sessionId: record.sessionId, tabsBack: strip.tabs, messageDelivery: sent.data.messageDelivery ?? null,
+    deliveredToMagos: delivered, ...replay, screenshot: await capture(session, 'e2e-repair-restart-resumed.png', WINDOW)
+  }
+}
+
+/** Throws unless the escalation ran once: one kickoff launch, one kickoff and one escalate prompt, one repair chat. */
+async function noReplay(session, signal, { magos, incidentId, repairChatId, sourceFolder, sessionId }) {
+  const flags = chatLaunches(readLog(session), sessionId).map((launch) => launch.flag)
+  const repairItems = (await until(session, signal, chatItems, sourceFolder, repairChatId)).items
+  const magosItems = (await until(session, signal, chatItems, session.folderPath, magos.id)).items
+  const chats = (await until(session, signal, folderChats, sourceFolder)).chats.filter((chat) => chat.repairIncidentId === incidentId)
+  const kickoffs = repairItems.filter((item) => item.kind === 'user_message' && item.text.startsWith(KICKOFF_START)).length
+  const escalates = magosItems.filter((item) => item.kind === 'user_message' && item.text.startsWith('[repair-escalate]')).length
+  if (JSON.stringify(flags) !== JSON.stringify(['--session-id', '--resume']) || kickoffs !== 1 || escalates !== 1 || chats.length !== 1) {
+    throw new Error(`The escalation was replayed: ${JSON.stringify({ flags, kickoffs, escalates, repairChats: chats })}`)
+  }
+  return { repairLaunches: flags, kickoffs, escalates, repairChats: chats.length }
+}
+
+/**
+ * Repair 7: the Techmarine reports the repair available in this app's version, then the Magos resumes: the incident
+ * closes (caller_resumed), openRepairs no longer lists it and its tab leaves the strip.
+ */
+async function repairClosed(session, signal) {
+  const { magos, incidentId, repairChatId, sourceFolder, name } = repairState(session)
+  await selectTab(session, signal, repairChatId, name)
+  const available = await repairCall(session, signal, { folder: sourceFolder, chatId: repairChatId, text: repairPrompt('available', incidentId, session.version) })
+  if (available.data.availableVersion !== session.version) throw new Error(`The repair is not available in v${session.version}: ${JSON.stringify(available.data)}`)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const resumed = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('resume', incidentId) })
+  if (resumed.data.closed?.reason !== 'caller_resumed') throw new Error(`The resume did not close the incident: ${JSON.stringify(resumed.data)}`)
+  const strip = await tabsWhere(session, signal, (shown) => tabOf(shown, magos.id) && !tabOf(shown, repairChatId) && !shown.tabs.some((tab) => tab.role === 'Techmarine'))
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  if (open.repairs.some((entry) => entry.incidentId === incidentId)) throw new Error(`openRepairs still lists the closed incident: ${JSON.stringify(open.repairs)}`)
+  return { available: available.data, closed: resumed.data.closed, tabs: strip.tabs, screenshot: await capture(session, 'e2e-repair-restart-closed.png', WINDOW) }
+}
+
+/** Repair 10: after the start, in NO_RESUME_WINDOW_MS, no Techmarine tab and no launch of the repair chat's session. */
+async function repairStaysClosed(session, signal) {
+  const repair = repairState(session)
+  await openAgentTab(session, signal, repair.magos.id)
+  mark(session, 'no-resume window started')
+  await delay(NO_RESUME_WINDOW_MS, undefined, { signal })
+  mark(session, 'no-resume window over')
+  const strip = await page(session, tabStrip)
+  const launches = chatLaunches(readLog(session), repair.sessionId)
+  if (launches.length !== repair.launchesAtQuit.length) throw new Error(`The closed repair chat was launched again: ${JSON.stringify(launches.slice(repair.launchesAtQuit.length))}`)
+  if (strip.tabs.some((tab) => tab.chatId === repair.repairChatId || tab.role === 'Techmarine')) throw new Error(`A Techmarine tab came back: ${JSON.stringify(strip.tabs)}`)
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  if (open.repairs.length > 0) throw new Error(`openRepairs lists repairs after the close: ${JSON.stringify(open.repairs)}`)
+  return { waitedMs: NO_RESUME_WINDOW_MS, launches: launches.length, tabs: strip.tabs, screenshot: await capture(session, 'e2e-repair-restart-reopened.png', WINDOW) }
 }
 
 /** The chat `polish-picker` started, which the later polish steps drive. */
@@ -2537,7 +2914,8 @@ function tabStrip(_h) {
   const tabs = [...document.querySelectorAll('section.eap .ats [role="tab"]')].map((tab) => ({
     chatId: tab.dataset.chatId, name: tab.querySelector('.ats-name')?.textContent ?? null, label: tab.getAttribute('aria-label'),
     selected: tab.getAttribute('aria-selected') === 'true', unread: tab.querySelector('.ats-unread') !== null,
-    stopped: tab.closest('.ats-tab')?.classList.contains('is-stopped') ?? false
+    stopped: tab.closest('.ats-tab')?.classList.contains('is-stopped') ?? false,
+    role: tab.closest('.ats-tab')?.dataset.role ?? null, closable: tab.closest('.ats-tab')?.querySelector('.ats-close') !== null
   }))
   const shown = document.querySelector('section.eap .eap-centre section.agent-chat, section.eap .eap-centre section.eap-terminal')
   const dialog = document.querySelector('.dialog[role="dialog"] .dialog-title')?.textContent ?? null
@@ -3933,7 +4311,23 @@ const STEPS = {
   'browser-signin': { name: 'browser-signin', run: browserSignin, browser: true, deadlineMs: 20_000 },
   'browser-origin': { name: 'browser-origin', run: browserOrigin, browser: true, deadlineMs: 45_000 },
   'browser-stop': { name: 'browser-stop', run: browserStop, browser: true, deadlineMs: 30_000 },
-  'browser-take': { name: 'browser-take', run: browserTake, browser: true, deadlineMs: 30_000 }
+  'browser-take': { name: 'browser-take', run: browserTake, browser: true, deadlineMs: 30_000 },
+  // Each phase keeps the default deadline but the relaunches and the turns that run a `dm` call, whose bounds are fixed.
+  'repair-restart': {
+    repair: true,
+    phases: [
+      { name: 'repair-restart run', run: repairRun },
+      { name: 'repair-restart escalate', run: repairEscalate, deadlineMs: 30_000 },
+      { name: 'repair-restart caller message', run: repairCallerMessage, deadlineMs: 20_000 },
+      { name: 'repair-restart quit', run: repairQuit },
+      { name: 'repair-restart relaunch', run: repairLaunch, deadlineMs: 20_000 },
+      { name: 'repair-restart resumed', run: repairResumed, deadlineMs: 30_000 },
+      { name: 'repair-restart closed', run: repairClosed, deadlineMs: 20_000 },
+      { name: 'repair-restart final quit', run: repairQuit },
+      { name: 'repair-restart final relaunch', run: repairLaunch, deadlineMs: 20_000 },
+      { name: 'repair-restart stays closed', run: repairStaysClosed }
+    ]
+  }
 }
 
 async function captureFailure(session, step) {
@@ -4003,12 +4397,13 @@ function refuseOtherKind(keys, agent) {
 }
 
 /**
- * The steps to run: `--steps`, else every step but the polish, image, coord, model and browser ones (only OMP_STEPS
- * for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither
- * starts the app nor names `ready` gets `ready` first.
+ * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser and repair ones (only
+ * OMP_STEPS for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list that
+ * neither starts the app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !STEPS[key].polish && !STEPS[key].image && !STEPS[key].skitarii && !STEPS[key].browser))
+  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair
+  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !named(key)))
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
   refuseOtherKind(keys, agent)

@@ -36,7 +36,7 @@ export const STATES = Object.freeze([
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
-  'techmarine-gui-1024', 'techmarine-gui-1440',
+  'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -623,6 +623,19 @@ const STATE_CHECKS = {
       && matches(o.techmarine.turns[0], /^You are the Techmarine\b/) && matches(o.techmarine.turns[1], /^Tooling recovery peer data from recover_tooling:ti_fixture:caller\b/),
     (o) => JSON.stringify(o.techmarine?.turns)],
     ['the repair chat’s header offers the GUI switch', (o) => o.techmarine?.guiSwitch === true, (o) => JSON.stringify(o.techmarine?.guiSwitch)]
+  ],
+  'epic-techmarine-tab': [
+    ['the strip reads Magos then Techmarine · DM-77, the Techmarine tab active with its icon, role mark and colour, unread dot and no ✕',
+      (o) => JSON.stringify(o.epicTechmarine?.tabs) === '["Magos","Techmarine · DM-77"]' && o.epicTechmarine.tab.active === true
+        && iconAt16(o.epicTechmarine.tab.icon) && o.epicTechmarine.tab.marked === true && o.epicTechmarine.tab.coloured === true
+        && o.epicTechmarine.tab.unread === true && o.epicTechmarine.tab.closable === false, (o) => JSON.stringify(o.epicTechmarine)],
+    ['the tooltip names the incident, the card and the repair state', (o) => matches(o.epicTechmarine?.tab?.tooltip,
+      /\nIncident ti_fixture\nTechmarine repair: get_ticket\nRepairing(\n|$)/), (o) => JSON.stringify(o.epicTechmarine?.tab?.tooltip)],
+    ['the stage shows the repair chat with its composer, kickoff and the caller’s recovery message', (o) => o.epicTechmarine?.chat
+      === 'Techmarine · DM-77 chat' && o.epicTechmarine.composer === true && o.epicTechmarine.turns?.length === 2
+      && matches(o.epicTechmarine.turns[0], /^You are the Techmarine\b/), (o) => JSON.stringify(o.epicTechmarine)],
+    ['the rail’s Techmarine root is selected with its chip', (o) => o.epicTechmarine?.tree?.selected === true
+      && o.epicTechmarine.tree.chip === 'Techmarine', (o) => JSON.stringify(o.epicTechmarine?.tree)]
   ],
   'mail-card': [
     ['a received card then a sent card between the person’s message and the reply', (o) => JSON.stringify(o.mail?.rows)

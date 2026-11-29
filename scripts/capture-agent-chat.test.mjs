@@ -336,10 +336,23 @@ function passingQuestionStates() {
   }
 }
 
+/** The epic-techmarine-tab state: the Magos then the selected Techmarine tab, its chat from the source folder and its rail root. */
+const EPIC_TECHMARINE = {
+  tabs: ['Magos', 'Techmarine · DM-77'],
+  tab: {
+    name: 'Techmarine · DM-77, 1 unread message', active: true, icon: { width: 16, height: 16 }, marked: true, unread: true, closable: false,
+    tooltip: 'Techmarine · DM-77 · Skitarii\nIncident ti_fixture\nTechmarine repair: get_ticket\nRepairing', coloured: true
+  },
+  chat: 'Techmarine · DM-77 chat', composer: true,
+  turns: TECHMARINE_GUI.turns,
+  tree: { selected: true, chip: 'Techmarine' }
+}
+
 function passingTechmarineStates() {
   return {
     ...Object.fromEntries(['techmarine-chip-1024', 'techmarine-chip-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE })])),
-    ...Object.fromEntries(['techmarine-gui-1024', 'techmarine-gui-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE_GUI })]))
+    ...Object.fromEntries(['techmarine-gui-1024', 'techmarine-gui-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE_GUI })])),
+    ...Object.fromEntries(['epic-techmarine-tab-1024', 'epic-techmarine-tab-1440'].map((state) => [state, ready(state, { epicTechmarine: EPIC_TECHMARINE })]))
   }
 }
 
@@ -492,7 +505,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 87 states once each, in capture order', () => {
+  it('lists the 89 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -503,6 +516,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
+      'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -512,7 +526,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([87, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([89, true])
   })
 })
 
@@ -534,9 +548,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1320 s overall bound: 87 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1350 s overall bound: 89 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_320_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_350_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -799,6 +813,27 @@ describe('capture-agent-chat: techmarine-gui', () => {
     expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: [...TECHMARINE_GUI.turns].reverse() }))).toHaveLength(1)
     expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, guiSwitch: false }))).toHaveLength(1)
     expect(validateObservations('techmarine-gui-1440', ready('techmarine-gui-1440'))).toHaveLength(3)
+  })
+})
+
+describe('capture-agent-chat: epic-techmarine-tab', () => {
+  const record = (epicTechmarine, state = 'epic-techmarine-tab-1024') => ready(state, { epicTechmarine })
+
+  it('passes the full Techmarine tab after the Magos with its chat from the source folder, at both widths', () => {
+    expect(validateObservations('epic-techmarine-tab-1024', record(EPIC_TECHMARINE))).toEqual([])
+    expect(validateObservations('epic-techmarine-tab-1440', record(EPIC_TECHMARINE, 'epic-techmarine-tab-1440'))).toEqual([])
+  })
+
+  it('fails a misplaced or closable tab, no unread dot, a bare tooltip, another chat, no composer, an unselected root and no page', () => {
+    const tab = EPIC_TECHMARINE.tab
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tabs: ['Techmarine · DM-77', 'Magos'] }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, closable: true } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, unread: false } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, tooltip: 'Techmarine · DM-77' } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, chat: 'Magos chat' }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, composer: false }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tree: { selected: false, chip: 'Techmarine' } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1440', ready('epic-techmarine-tab-1440'))).toHaveLength(4)
   })
 })
 

@@ -58,9 +58,14 @@
   background: inherit;
 }
 
-/* A Techmarine tab (a tooling repair chat) carries its role colour as a bar along the top, active or not. */
+/* A Techmarine tab (a tooling repair chat) carries its role colour as a bar along the top and on its name, active or
+   not. */
 .ats-tab[data-role="Techmarine"] {
   box-shadow: inset 0 2px 0 var(--role-techmarine);
+}
+
+.ats-tab[data-role="Techmarine"] .ats-name {
+  color: var(--role-techmarine);
 }
 
 /* A separator between two inactive tabs, as in a browser. */

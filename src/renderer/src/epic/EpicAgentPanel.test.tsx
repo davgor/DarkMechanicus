@@ -10,6 +10,7 @@ import { FakeChats } from '../__mocks__/fakeChats'
 import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore } from '../agents/useAgentMail'
 import { installDomShims } from './__mocks__/domShims'
+import type { OpenRepair, RecoveryEvent } from '../../../shared/agents/toolingRecovery'
 import { chatModelOptions } from '../../../shared/agents/models'
 import hostCatalog from '../../../main/agentChat/__fixtures__/omp/models.json'
 import { FakeBackend, scenario } from './__mocks__/fakeBackend'
@@ -795,5 +796,153 @@ describe('EpicAgentPanel: mail cards are read by the open chat only', () => {
     expect(new Set(asked('conversation'))).toEqual(new Set(['chat_orch']))
     expect(asked('markSeen')).toEqual(['chat_orch'])
     expect(store.view(FOLDER, 'chat_plan').state).toMatchObject({ humanSeenSeq: 0, unseenCount: 1 })
+  })
+})
+
+  const SOURCE = '/home/u/code/dm-source'
+  const techmarine = chatRecord({
+    id: 'chat_tm', folder: SOURCE, role: 'orchestrator', repairIncidentId: 'ti_1', cardId: 'kc_1', surface: 'gui',
+    title: 'Techmarine: get_ticket', createdAt: '2026-03-01T11:00:00.000Z'
+  })
+  const repair: OpenRepair = {
+    incidentId: 'ti_1', callerChatId: 'chat_orch', callerBinding: { role: 'orchestrator', runId: run.id, epicId: 'ep_1' },
+    cardId: 'kc_1', cardTitle: 'Techmarine repair: get_ticket', command: 'get_ticket', repair: { folder: SOURCE, chatId: 'chat_tm' },
+    startup: 'running', available: null
+  }
+
+  /** The epic folder's open repairs answer `open` and change on `push`; the source folder lists the repair chat and its card. */
+  function repairBackend(open: OpenRepair[]): { backend: FakeBackend; push(next: OpenRepair[]): void } {
+    const backend = backendWith()
+    snapshotsByChat(backend, {
+      chat_orch: snapshot({ items }),
+      chat_tm: snapshot({ items: [{ id: 'tm1', at: AT, kind: 'assistant_text', text: 'Reproducing get_ticket now' }] })
+    })
+    let current = open
+    const listeners = new Set<(event: RecoveryEvent) => void>()
+    backend.recovery = {
+      openRepairs: ({ folder: asked }) => Promise.resolve({ ok: true, data: asked === FOLDER ? current : [] }),
+      onEvent: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    }
+    ;(backend.chats as FakeChats).chats.push(techmarine)
+    backend.handlers.getKanbanCard = () => ({ key: 'DM-77' })
+    const push = (next: OpenRepair[]): void => {
+      current = next
+      for (const listener of listeners) listener({ type: 'repairs_changed', folder: FOLDER })
+    }
+    return { backend, push }
+  }
+
+  async function selectTechmarine(stage: HTMLElement): Promise<HTMLElement> {
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    fireEvent.click(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ }))
+    return within(stage).findByRole('region', { name: 'Techmarine · DM-77 chat' })
+  }
+
+describe('EpicAgentPanel: the epic Magos’s Techmarine tab', () => {
+  it('follows the Magos and shows the repair chat’s transcript and composer from the source folder', async () => {
+    const { backend } = repairBackend([repair])
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    await waitFor(() => expect(within(tabs).getAllByRole('tab').map((tab) => tab.querySelector('.ats-name')?.textContent))
+      .toEqual(['Magos', 'Techmarine · DM-77']))
+    const tab = within(tabs).getByRole('tab', { name: /^Techmarine · DM-77/ })
+    expect(tab.closest<HTMLElement>('.ats-tab')?.dataset.role).toBe('Techmarine')
+    expect(tab.querySelector('.ats-icon svg.role-art')).not.toBeNull()
+    expect(tab.getAttribute('title')).toContain('Incident ti_1\nTechmarine repair: get_ticket\nRepairing')
+    expect(within(tabs).queryByRole('button', { name: /^Stop Techmarine/ })).toBeNull()
+
+    const chat = await selectTechmarine(stage)
+    expect(await within(chat).findByText('Reproducing get_ticket now')).toBeTruthy()
+    const reads = (backend.agentChat.callsOf('snapshot') as [{ folder: string; chatId: string }][]).map(([request]) => request)
+    expect(reads).toContainEqual({ folder: SOURCE, chatId: 'chat_tm' })
+    expect(reads.filter((request) => request.chatId === 'chat_tm' && request.folder !== SOURCE)).toEqual([])
+    const rail = within(stage).getByRole('complementary', { name: 'Epic agents' })
+    expect((await within(rail).findByRole('treeitem', { name: 'Techmarine' })).getAttribute('aria-selected')).toBe('true')
+
+    const input = within(chat).getByRole('textbox', { name: 'Message Techmarine · DM-77' })
+    fireEvent.change(input, { target: { value: 'Is the fix merged?' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(backend.agentChat.callsOf('send')).toEqual([[{ folder: SOURCE, chatId: 'chat_tm', text: 'Is the fix merged?' }]]))
+  })
+
+  it('takes its unread dot from the source folder’s mail, while the Magos keeps the epic folder’s', async () => {
+    const { backend } = repairBackend([repair])
+    const mail = new FakeChatMail()
+    backend.chats.mail = mail
+    mail.put({ folder: SOURCE, chatId: 'chat_tm', unseenCount: 2 })
+    mail.put({ folder: FOLDER, chatId: 'chat_orch', unseenCount: 1 })
+    const store = createAgentMailStore(mail)
+    store.track([FOLDER])
+    renderWorkspace(backend, { orchestration: fakeOrchestration({ chats: [orchestrator] }), epicId: 'ep_1' }, store)
+    const stage = await agentStage()
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    const tab = await within(tabs).findByRole('tab', { name: 'Techmarine · DM-77, 2 unread messages' })
+    expect(tab.querySelector('.ats-unread')).not.toBeNull()
+    expect(await within(tabs).findByRole('tab', { name: 'Magos, 1 unread message' })).toBeTruthy()
+    const snapshots = mail.calls.filter((call) => call.method === 'snapshot').map((call) => call.args[0])
+    expect(new Set(snapshots)).toEqual(new Set([FOLDER, SOURCE]))
+  })
+})
+
+describe('EpicAgentPanel: a terminal Techmarine tab', () => {
+  it('switches and opens the Techmarine in the source folder, while the Magos keeps the epic folder', async () => {
+    const { backend } = repairBackend([repair])
+    const chats = (backend.chats as FakeChats).chats
+    chats.splice(chats.indexOf(techmarine), 1, { ...techmarine, surface: 'terminal' })
+    const terminalMagos = { ...orchestrator, surface: 'terminal' as const }
+    const { orchestration } = openAgent(backend, [terminalMagos])
+    const stage = await agentStage()
+
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    fireEvent.click(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ }))
+    const chat = await within(stage).findByRole('region', { name: 'Techmarine · DM-77 chat' })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Open terminal' }))
+    expect(orchestration.openedChatsIn).toEqual([{ folder: SOURCE, chatId: 'chat_tm' }])
+    expect(orchestration.openedChats).toEqual([])
+    fireEvent.click(within(chat).getByRole('button', { name: 'Switch to GUI' }))
+    await waitFor(() => expect(backend.agentChat.callsOf('setSurface')).toEqual([[{ folder: SOURCE, chatId: 'chat_tm', surface: 'gui' }]]))
+
+    fireEvent.click(within(tabs).getByRole('tab', { name: /^Magos/ }))
+    const magos = await within(stage).findByRole('region', { name: 'Magos chat' })
+    fireEvent.click(within(magos).getByRole('button', { name: 'Open terminal' }))
+    expect(orchestration.openedChats).toEqual(['chat_orch'])
+    fireEvent.click(within(magos).getByRole('button', { name: 'Switch to GUI' }))
+    await waitFor(() => expect(backend.agentChat.callsOf('setSurface')).toContainEqual([{ folder: FOLDER, chatId: 'chat_orch', surface: 'gui' }]))
+    expect(orchestration.openedChatsIn).toHaveLength(1)
+  })
+})
+
+describe('EpicAgentPanel: which repairs get a Techmarine tab', () => {
+  it('shows no tab for a Lexmechanic’s repair or another epic’s, and leaves when its incident closes', async () => {
+    const lex = { ...repair, incidentId: 'ti_lex', callerBinding: { role: 'planner' as const, runId: null, epicId: 'ep_1' } }
+    const other = { ...repair, incidentId: 'ti_other', callerBinding: { role: 'orchestrator' as const, runId: 'rn_x', epicId: 'ep_2' } }
+    const { backend, push } = repairBackend([lex, other])
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    await within(tabs).findByRole('tab', { name: /^Magos/ })
+    act(() => push([repair]))
+    await selectTechmarine(stage)
+    act(() => push([]))
+    await waitFor(() => expect(within(tabs).queryByRole('tab', { name: /^Techmarine/ })).toBeNull())
+    expect(await within(stage).findByRole('region', { name: 'Magos chat' })).toBeTruthy()
+    expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('shows the tab once the binding backfill and the repair chat start push repairs_changed', async () => {
+    const { backend, push } = repairBackend([{ ...repair, callerBinding: null, repair: null }])
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    await within(tabs).findByRole('tab', { name: /^Magos/ })
+    act(() => push([{ ...repair, repair: null }]))
+    act(() => push([{ ...repair, callerBinding: null }]))
+    expect(within(tabs).queryByRole('tab', { name: /^Techmarine/ })).toBeNull()
+    act(() => push([repair]))
+    expect(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ })).toBeTruthy()
   })
 })

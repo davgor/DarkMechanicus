@@ -97,7 +97,8 @@ function orchestrationFor(shell: ShellModel, folder: TrackedFolderView): Orchest
     onAddAgent: actions.openAddAgent,
     onAgentStatus: shell.agents.recordStatus,
     onOpenSourceFile: (absolutePath) => actions.openSourceFile(folder.path, absolutePath),
-    onOpenChat: (chatId, threadId) => (threadId === undefined ? actions.selectChat(folder.path, chatId) : actions.openThread(folder.path, chatId, threadId))
+    onOpenChat: (chatId, threadId) => (threadId === undefined ? actions.selectChat(folder.path, chatId) : actions.openThread(folder.path, chatId, threadId)),
+    onOpenChatIn: (chatFolder, chatId) => actions.selectChat(chatFolder, chatId)
   }
 }
 

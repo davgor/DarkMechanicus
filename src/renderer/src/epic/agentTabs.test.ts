@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { chatRecord } from '../__mocks__/fixtures'
 import { runView } from './__mocks__/fixtures'
-import { agentTabs, cycleTab, reopenableChats, runMagosId, tabAfterClose, type AgentTabSignals, type AgentTabsInput } from './agentTabs'
+import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
+import {
+  agentTabs, cycleTab, epicRepairs, reopenableChats, repairState, repairTabName, runMagosId, tabAfterClose,
+  type AgentTabSignals, type AgentTabsInput, type RepairTabInput
+} from './agentTabs'
 
 const run = runView()
 const magos = chatRecord({ id: 'chat_magos', role: 'orchestrator', runId: run.id, agent: 'omp', surface: 'gui', createdAt: '2026-03-01T12:00:00.000Z' })
@@ -16,7 +20,7 @@ const stopped = (patch: Partial<AgentTabSignals> = {}): AgentTabSignals => ({ li
 
 function input(patch: Partial<AgentTabsInput> = {}): AgentTabsInput {
   return {
-    chats: CHATS, run, selectedId: magos.id,
+    chats: CHATS, run, folder: '/epic', repairs: [], selectedId: magos.id,
     names: new Map([[magos.id, 'Magos'], [planner.id, 'Lexmechanic'], [planner2.id, 'Lexmechanic-2']]),
     signals: new Map(), needsYou: new Set(), coordinates: (chat) => chat.agent === 'omp',
     ...patch
@@ -96,5 +100,66 @@ describe('agentTabs: reopening and moving between tabs', () => {
     const noMagos = agentTabs(input({ run: null, signals: new Map([[planner.id, live()], [planner2.id, live()]]) }))
     expect(tabAfterClose(noMagos, planner.id)).toBe(planner2.id)
     expect(tabAfterClose(noMagos.slice(0, 1), planner.id)).toBeNull()
+  })
+})
+
+const SOURCE = '/source/dm'
+const repairChat = chatRecord({
+  id: 'chat_tm', folder: SOURCE, role: 'orchestrator', repairIncidentId: 'ti_1', cardId: 'kc_1', agent: 'claude', surface: 'gui',
+  title: 'Techmarine: get_ticket', createdAt: '2026-03-01T13:00:00.000Z'
+})
+const repairInput: RepairTabInput = {
+  incidentId: 'ti_1', callerChatId: magos.id, chat: repairChat, folder: SOURCE, label: 'DM-77', cardTitle: 'Techmarine repair: get_ticket',
+  state: 'repairing'
+}
+
+function openRepair(patch: Partial<OpenRepair> = {}): OpenRepair {
+  return {
+    incidentId: 'ti_1', callerChatId: magos.id, callerBinding: { role: 'orchestrator', runId: run.id, epicId: 'ep_1' },
+    cardId: 'kc_1', cardTitle: 'Techmarine repair: get_ticket', command: 'get_ticket', repair: { folder: SOURCE, chatId: 'chat_tm' },
+    startup: 'running', available: null, ...patch
+  }
+}
+
+describe('agentTabs: the epic Magos’s Techmarine', () => {
+  it('lists only repairs a Magos of this epic escalated, with a repair chat to open', () => {
+    const lex = openRepair({ incidentId: 'ti_lex', callerBinding: { role: 'planner', runId: null, epicId: 'ep_1' } })
+    const other = openRepair({ incidentId: 'ti_other', callerBinding: { role: 'orchestrator', runId: 'rn_2', epicId: 'ep_2' } })
+    const unbound = openRepair({ incidentId: 'ti_unbound', callerBinding: null })
+    const unstarted = openRepair({ incidentId: 'ti_unstarted', repair: null })
+    const ours = openRepair()
+    expect(epicRepairs([lex, other, unbound, unstarted, ours], 'ep_1').map((item) => item.incidentId)).toEqual(['ti_1'])
+  })
+
+  it('follows its caller Magos, is never closable, and carries its label, incident and source folder', () => {
+    const tabs = agentTabs(input({ repairs: [repairInput], signals: new Map([[planner.id, live()], ['chat_tm', live({ unread: 1 })]]) }))
+    expect(tabs.map((tab) => tab.chatId)).toEqual([magos.id, 'chat_tm', planner.id])
+    expect(tabs[1]).toMatchObject({
+      name: 'Techmarine · DM-77', callsign: 'Techmarine', magos: false, live: true, unread: 1, closable: false, folder: SOURCE,
+      repair: { incidentId: 'ti_1', cardTitle: 'Techmarine repair: get_ticket', state: 'repairing' }
+    })
+    expect(tabs[0]).toMatchObject({ folder: '/epic', repair: null })
+    expect(tabs[2]).toMatchObject({ folder: '/epic', repair: null })
+  })
+
+  it('follows the Magos when its caller has no tab, and leaves with its incident', () => {
+    const earlier = { ...repairInput, callerChatId: 'chat_earlier_magos' }
+    expect(ids({ repairs: [earlier], signals: new Map([[planner.id, live()]]) })).toEqual([magos.id, 'chat_tm', planner.id])
+    expect(ids({ run: null, selectedId: null, repairs: [earlier] })).toEqual(['chat_tm'])
+    const open = agentTabs(input({ repairs: [repairInput], selectedId: 'chat_tm' }))
+    expect(open.map((tab) => tab.chatId)).toEqual([magos.id, 'chat_tm'])
+    expect(ids({ repairs: [], selectedId: 'chat_tm' })).toEqual([magos.id])
+    expect(tabAfterClose(open, 'chat_tm')).toBe(magos.id)
+  })
+
+  it('names the repair state: repairing, a fix in this app to verify, or a restart pending', () => {
+    expect(repairState(null, '1.2.0')).toBe('repairing')
+    expect(repairState({ version: '1.2.0' }, '1.2.0')).toBe('available')
+    expect(repairState({ version: '1.3.0' }, '1.2.0')).toBe('restart_pending')
+    expect(repairState({ version: '1.3.0' }, null)).toBe('restart_pending')
+    expect(repairState({ version: '0.98.0' }, '0.100.0')).toBe('available')
+    expect(repairState({ version: '0.100.0' }, '0.98.0')).toBe('restart_pending')
+    expect(repairState({ version: '1.2.0' }, '1.10.0')).toBe('available')
+    expect(repairTabName('get_ticket')).toBe('Techmarine · get_ticket')
   })
 })
