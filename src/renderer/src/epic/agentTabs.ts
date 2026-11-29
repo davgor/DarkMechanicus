@@ -18,7 +18,7 @@ export interface AgentTabSignals {
 }
 
 /** Where an open repair stands: the Techmarine works, its fix is in this app (verify it), or a newer app has it. */
-export type RepairState = 'repairing' | 'available' | 'restart_pending'
+type RepairState = 'repairing' | 'available' | 'restart_pending'
 
 export const REPAIR_STATE_TEXT: Readonly<Record<RepairState, string>> = {
   repairing: 'Repairing',
