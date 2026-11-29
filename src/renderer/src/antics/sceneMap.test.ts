@@ -41,12 +41,12 @@ function minimalMap(props: JsonProp[], herd: unknown = { on: 'floor', x: { ancho
 }
 
 /** A narrow (about 36 px wide at 900 px) sign standing at an anchored x, optionally with one station at its centre. */
-function narrow(id: string, on: string, anchor: string, offset: number, station: boolean): JsonProp {
-  return { kind: 'prop', id, image: 'joke-no-necrons', layer: on === 'floor' ? 'floor' : 'deck', on, x: { anchor, offset }, height: 50,
+function narrow(id: string, on: string, x: { anchor: string; offset: number }, station: boolean): JsonProp {
+  return { kind: 'prop', id, image: 'joke-no-necrons', layer: on === 'floor' ? 'floor' : 'deck', on, x, height: 50,
     ...(station ? { stations: [{ id, at: 0.5, facing: 'left', allows: ['type'] }] } : {}) }
 }
-const cogs = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, anchor, offset, true)
-const decor = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, anchor, offset, false)
+const cogs = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, { anchor, offset }, true)
+const decor = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, { anchor, offset }, false)
 
 /** Every unordered pair of `items`. */
 const pairs = <T>(items: T[]): Array<[T, T]> => items.flatMap((a, i) => items.slice(i + 1).map((b): [T, T] => [a, b]))
@@ -204,7 +204,7 @@ describe('layoutScene fitting', () => {
 
   it('drops a prop that overlaps a placed one, or leaves the stage', () => {
     const layout = layoutScene(minimalMap([
-      decor('first', 'floor', 'center', 0), decor('overlapping', 'floor', 'center', 4), decor('off-stage', 'floor', 'left', -2)
+      decor('first', 'floor', 'center', 0), decor('overlapping', 'floor', 'center', 4), decor('off-stage', 'floor', 'right', -2)
     ]), WIDE)
     expect(layout.dropped).toEqual(['overlapping', 'off-stage'])
   })
@@ -215,7 +215,9 @@ describe('layoutScene fitting', () => {
     expect(layout.dropped).toEqual(['ladder-off', 'hanging'])
     expect(buildGraph(layout.scene).rejected).toEqual([])
   })
+})
 
+describe('layoutScene geometry and dependants', () => {
   it("puts the floor on the backdrop's floor line and each deck its elevation above it, on the art's deck line", () => {
     const layout = layoutScene(MAP, WIDE)
     // cover: the 1536x1024 backdrop drawn 1440 wide is 960 tall, its floor line 0.84375 down, anchored at the bottom.

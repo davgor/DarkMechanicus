@@ -64,12 +64,13 @@ function Overlay({ layout }: { layout: SceneLayout }): JSX.Element {
       <line x1={item.x} x2={item.x} y1={item.top} y2={item.bottom} />
       <text x={item.x + 6} y={(item.top + item.bottom) / 2}>{item.id}</text>
     </g>)}
-    {scene.stations.map((item) => {
+    {scene.stations.map((item, i) => {
       const y = surface(item.surfaceId).y
+      // Neighbouring labels alternate between two rows so they never overprint.
       return <g key={item.id} className="antics-overlay-station">
         <rect className="antics-overlay-gap" x={item.x - STATION_GAP} y={y - 6} width={STATION_GAP * 2} height={12} />
         <circle cx={item.x} cy={y} r={6} />
-        <text x={item.x} y={y - 12}>{`${item.id}: ${item.allows.join(' ')}`}</text>
+        <text x={item.x} y={y - 12 - (i % 2) * 14}>{`${item.id}: ${item.allows.join(' ')}`}</text>
       </g>
     })}
     {scene.doors.map((item) => <g key={item.id} className="antics-overlay-door">
