@@ -6,17 +6,28 @@
  *   node scripts/antics/imagegen.mjs --prompt-file <file> --out <dir> [--ref <png>]... [--name <base>]
  *        [--provenance <json>] [--log <file>] [--codex <exe>]
  *
- * Every run is contained: `codex exec --json --skip-git-repo-check --sandbox read-only`, every MCP server and
- * plugin named in ~/.codex/config.toml disabled by `-c` override, the `notify` hook emptied, the plugin, app,
- * browser and computer-use features off, and OPENAI_API_KEY / CODEX_API_KEY deleted from the child
- * environment. The person's config file is only read, never written. Outputs are picked from the run's own
- * session directory ($CODEX_HOME/generated_images/<session id>/), never by modification time.
+ * Every run is contained: `codex exec --json --skip-git-repo-check --sandbox read-only`, started in a fresh empty
+ * temp folder (so no repository's `.codex/config.toml` loads), every MCP server and plugin named in
+ * ~/.codex/config.toml disabled by `-c` override (an MCP definition this script cannot read refuses the run), the
+ * `notify` hook emptied, the plugin, app, browser and computer-use features off, and OPENAI_API_KEY /
+ * CODEX_API_KEY deleted from the child environment. The person's config file is only read, never written.
+ * Outputs are picked from the run's own session directory ($CODEX_HOME/generated_images/<session id>/), never by
+ * modification time.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Child-environment variables that would let Codex bill an API key instead of the signed-in subscription. */
@@ -64,16 +75,38 @@ export function codexHome(env = process.env) {
   return env.CODEX_HOME || join(homedir(), '.codex')
 }
 
+const KEY = String.raw`("[^"]+"|[A-Za-z0-9_-]+)`
+const MCP_SERVER_HEADER = new RegExp(String.raw`^\s*\[mcp_servers\.${KEY}\]\s*(#.*)?$`)
+const MCP_SUBTABLE_HEADER = new RegExp(String.raw`^\s*\[mcp_servers\.${KEY}\.[A-Za-z0-9_-]+\]\s*(#.*)?$`)
+const PLUGIN_HEADER = new RegExp(String.raw`^\s*\[plugins\.${KEY}\]\s*(#.*)?$`)
+const unquote = (key) => key.replace(/^"(.*)"$/, '$1')
+
+/**
+ * Every line that mentions `mcp_servers` must be a `[mcp_servers.<name>]` header or a sub-table of a server
+ * already named that way; anything else (inline tables, dotted keys, `[mcp_servers]`, spaced headers) could hide
+ * a server the overrides would miss, so the run is refused.
+ */
+function mcpServerName(line, known) {
+  if (/^\s*#/.test(line) || !line.includes('mcp_servers')) return null
+  const server = MCP_SERVER_HEADER.exec(line)
+  if (server) return unquote(server[1])
+  const sub = MCP_SUBTABLE_HEADER.exec(line)
+  if (sub && known.has(unquote(sub[1]))) return null
+  throw new Error(
+    `config.toml defines MCP servers in a form this wrapper cannot read, so it cannot disable them: "${line.trim()}". ` +
+      'Write each server as a [mcp_servers.<name>] table, or run Codex yourself.'
+  )
+}
+
 /** Names of the top-level `[mcp_servers.<name>]` and `[plugins."<id>"]` tables of a Codex config.toml. */
 export function configuredExtensions(toml) {
   const mcpServers = new Set()
   const plugins = new Set()
-  const name = (key) => key.replace(/^"(.*)"$/, '$1')
   for (const line of toml.split(/\r?\n/)) {
-    const mcp = /^\s*\[mcp_servers\.("[^"]+"|[A-Za-z0-9_-]+)\]\s*$/.exec(line)
-    if (mcp) mcpServers.add(name(mcp[1]))
-    const plugin = /^\s*\[plugins\.("[^"]+"|[A-Za-z0-9_-]+)\]\s*$/.exec(line)
-    if (plugin) plugins.add(name(plugin[1]))
+    const server = mcpServerName(line, mcpServers)
+    if (server) mcpServers.add(server)
+    const plugin = PLUGIN_HEADER.exec(line)
+    if (plugin) plugins.add(unquote(plugin[1]))
   }
   return { mcpServers: [...mcpServers], plugins: [...plugins] }
 }
@@ -122,24 +155,21 @@ export function childEnv(env = process.env) {
   return out
 }
 
+/** Only a real executable: a `codex.cmd` npm shim cannot be spawned without a shell (EINVAL on Windows). */
 function onPath(env) {
-  const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd'] : ['codex']
+  const name = process.platform === 'win32' ? 'codex.exe' : 'codex'
   for (const dir of (env.PATH || env.Path || '').split(delimiter)) {
-    for (const name of names) if (dir && existsSync(join(dir, name))) return join(dir, name)
+    if (dir && existsSync(join(dir, name))) return join(dir, name)
   }
   return null
 }
 
 function fromAppx() {
   if (process.platform !== 'win32') return null
-  const res = spawnSync(
-    'powershell.exe',
-    ['-NoProfile', '-Command', '(Get-AppxPackage OpenAI.Codex).InstallLocation'],
-    {
-      encoding: 'utf8',
-      windowsHide: true
-    }
-  )
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', '(Get-AppxPackage OpenAI.Codex).InstallLocation'], {
+    encoding: 'utf8',
+    windowsHide: true
+  })
   const location = (res.stdout || '').trim().split(/\r?\n/)[0]
   const exe = location && join(location, 'app', 'resources', 'codex.exe')
   return exe && existsSync(exe) ? exe : null
@@ -151,11 +181,14 @@ function fromConfig(toml) {
   return exe && existsSync(exe) ? exe : null
 }
 
-/** Resolve Codex the same way on every run: PATH, then the MSIX Desktop app, then CODEX_CLI_PATH in config. */
-export function resolveCodex(toml, env = process.env) {
+/**
+ * Resolve Codex the same way on every run: PATH, then the MSIX Desktop app, then CODEX_CLI_PATH in config.
+ * `appx` is the package lookup (tests replace it).
+ */
+export function resolveCodex(toml, env = process.env, appx = fromAppx) {
   const routes = [
     ['PATH', () => onPath(env)],
-    ['appx', fromAppx],
+    ['appx', appx],
     ['config CODEX_CLI_PATH', () => fromConfig(toml)]
   ]
   for (const [route, find] of routes) {
@@ -233,22 +266,49 @@ function codexVersion(exe, env) {
   return (res.stdout || '').trim() || null
 }
 
-function runCodex(exe, args, prompt, env) {
+/**
+ * Runs Codex in a fresh empty temp folder, removed afterwards, so a trusted repository's `.codex/config.toml`
+ * (with its own MCP servers) can never load into an unattended run.
+ */
+async function runCodex(exe, args, prompt, env) {
   const [command, fullArgs] = commandFor(exe, args)
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(command, fullArgs, {
-      env,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe']
+  const cwd = mkdtempSync(join(tmpdir(), 'imagegen-'))
+  try {
+    return await new Promise((resolveRun, reject) => {
+      const child = spawn(command, fullArgs, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d))
+      child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d))
+      child.on('error', reject)
+      child.on('close', (code) => resolveRun({ code, stdout, stderr }))
+      child.stdin.end(prompt)
     })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d))
-    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d))
-    child.on('error', reject)
-    child.on('close', (code) => resolveRun({ code, stdout, stderr }))
-    child.stdin.end(prompt)
-  })
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The code of each tool call that invoked `image_gen` in the session's rollout
+ * ($CODEX_HOME/sessions/…/rollout-…-<session id>.jsonl). The model rewrites the prompt before it reaches ImageGen,
+ * so this is what ImageGen was actually asked. Empty when the rollout is missing.
+ */
+export function imageGenCalls(home, sessionId) {
+  const sessions = join(home, 'sessions')
+  if (!existsSync(sessions)) return []
+  const rollout = readdirSync(sessions, { recursive: true }).find((f) =>
+    basename(String(f)).endsWith(`-${sessionId}.jsonl`)
+  )
+  if (!rollout) return []
+  const calls = []
+  for (const line of readFileSync(join(sessions, String(rollout)), 'utf8').split(/\r?\n/)) {
+    if (!line.includes('image_gen')) continue
+    const payload = JSON.parse(line).payload ?? {}
+    const code = payload.input ?? payload.arguments
+    if (/^(custom_tool_call|function_call)$/.test(payload.type) && String(code).includes('image_gen')) calls.push(code)
+  }
+  return calls
 }
 
 function appendProvenance(file, records) {
@@ -317,6 +377,7 @@ export async function generate(opts, env = process.env) {
     argv: args,
     prompt,
     promptFile: opts.promptFile,
+    imageGenCalls: imageGenCalls(codexHome(env), sessionId),
     references: refs.map((ref) => ({
       file: ref,
       sha256: sha256(readFileSync(ref))

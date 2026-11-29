@@ -43,7 +43,7 @@ codex.exe exec --json --skip-git-repo-check --sandbox read-only --color never
   - [--image <ref.png>]...
 ```
 
-Environment: the parent environment with `OPENAI_API_KEY` and `CODEX_API_KEY` deleted (matched case-insensitively). No `--dangerously-*`, `--approve-for-me`, `workspace-write` or `danger-full-access` flag is passed. The person's `config.toml` is only read, to list its MCP servers and plugins; it is never written.
+Environment: the parent environment with `OPENAI_API_KEY` and `CODEX_API_KEY` deleted (matched case-insensitively). Working directory: a fresh, empty `%TEMP%\imagegen-*` folder, removed after the run, so a trusted repository's `.codex/config.toml` (this repository's defines the Dark Mechanicus MCP servers) can never load. The evidence runs below ran from the probe folders outside any repository, and the proof run after the review fixes ran from the temp folder. No `--dangerously-*`, `--approve-for-me`, `workspace-write` or `danger-full-access` flag is passed. The person's `config.toml` is only read, to list its MCP servers and plugins; it is never written. If it defines an MCP server in a form the wrapper cannot read (an inline table, dotted keys, a `[mcp_servers]` table or a spaced header), the wrapper refuses to run instead of running with that server enabled.
 
 **Containment checked by Codex itself, before the runs.** `codex app-server` with the same overrides was asked `config/read` (JSON-RPC over stdio). It returned the effective config:
 
@@ -56,13 +56,13 @@ features = {"apps":false,"browser_use":false,"browser_use_external":false,"compu
 
 Without overrides the same call returns the person's `notify` (`…\codex-computer-use.exe turn-ended`), `node_repl` enabled and all 11 plugins enabled. `codex debug prompt-input` with the overrides shows that the model sees no `mcp__node_repl`/`mcp__cua_repl` tools, no computer-use or browser tools, and only the `imagegen`, `openai-docs`, `skill-creator` and `skill-installer` system skills.
 
-*Found and fixed during the probe.* A dotted override such as `-c plugins."browser@openai-bundled".enabled=false` does **not** disable the plugin. `config/read` showed that it creates a new key whose name keeps the literal quotes (`"\"browser@openai-bundled\""`), and the real plugin stays enabled. The wrapper therefore passes one inline table per section (`-c plugins={"<id>"={enabled=false},…}`), which Codex merges into the configured table. `-c mcp_servers={}` does not remove servers either (it merges as well). The first three generations (attempt 1, below) ran with the dotted form. They were still contained by `--disable plugins`, and `debug prompt-input` showed no plugin tools. The three evidence runs were repeated with the corrected argv.
+*Found and fixed during the probe.* A dotted override such as `-c plugins."browser@openai-bundled".enabled=false` does **not** disable the plugin. `config/read` showed that it creates a new key whose name keeps the literal quotes (`"\"browser@openai-bundled\""`), and the real plugin stays enabled. The wrapper therefore passes one inline table per section (`-c plugins={"<id>"={enabled=false},…}`), which Codex merges into the configured table. `-c mcp_servers={}` does not remove servers either (it merges as well). The first three generations (attempt 1, below) ran with the dotted form, and also **without `--disable remote_plugin`**, which was added at the same time. They were still contained by `--disable plugins`, and `debug prompt-input` showed no plugin tools. The three evidence runs were repeated with the corrected argv.
 
 Step 2 prompt (`--name grid`, no reference):
 
 > Use the built-in image_gen tool exactly once to generate one PNG image: canvas exactly 1536x1024 pixels, fully transparent background (alpha 0 everywhere outside the shapes), a simple test grid of 3 columns by 2 rows of 512x512 cells, each cell containing one centered filled circle of a different flat colour (red, orange, yellow, green, blue, purple) with a thin dark outline, at least 60 transparent pixels between each circle and its cell edges. No text. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.
 
-Result: exit code 0, **31.8 s**, `turn.completed` usage `input_tokens 31472 (cached 29696), output_tokens 301`. The JSONL stream held only `thread.started`, `turn.started`, two `agent_message` items and `turn.completed`: no shell command or file-change items. The model's final message was the generated file's path.
+Result: exit code 0, **31.8 s**, `turn.completed` usage `input_tokens 31472 (cached 29696), output_tokens 301`. The `--json` stream held only `thread.started`, `turn.started`, two `agent_message` items and `turn.completed`. The session rollout (`~/.codex/sessions/…/rollout-…-<session id>.jsonl`) shows the tool use that the stream does not: **one `functions.exec` code-mode call per run**, and its only action was `await tools.image_gen__imagegen({…})` (with `referenced_image_paths` for the reference and edit runs). There was no shell command and no file change. This holds for all six runs. That call carries the model's **rewritten** prompt, not the prompt file verbatim (for example, it turned "at least 60 transparent pixels" into explicit circle centres and a 180 px radius). The wrapper therefore records those calls as `imageGenCalls` next to `prompt`. The model's final message was the generated file's path.
 
 ### 3. Where the output lands, and the provenance id
 
@@ -107,7 +107,7 @@ All three images have true alpha: the corners and backgrounds are transparent, t
 
 ## Runs and observed limits
 
-Six ImageGen generations count toward the S6 ceiling of 180: 4 generations and 2 edits.
+Seven ImageGen generations count toward the S6 ceiling of 180: 5 generations and 2 edits. The seventh is the proof run after the review fixes (temp working folder, fail-closed MCP parsing, `imageGenCalls`).
 
 | Run | Provenance id | Time | Output sha256 | C2PA (`caBX`) |
 | --- | --- | --- | --- | --- |
@@ -117,8 +117,9 @@ Six ImageGen generations count toward the S6 ceiling of 180: 4 generations and 2
 | **evidence**, step 2 `grid` | `01a224df-326a-7ea2-9825-322c15c4be9b/exec-84c2dc24-4ab0-4b00-967e-5eed4c9709fb.png` | 31.8 s | `a5e4f0f3343c84103195c01d9385a524eee03be21649e4b09f8b5c4445605f44` | present |
 | **evidence**, step 4 `wave` | `01a224df-b130-7b11-8e9f-b82e8c99c215/exec-6ef4d4ff-1c6d-4b2e-9d0f-ded474b42c4c.png` | 40.5 s | `cc897246c86bbb0bed3c5ab010fe77b15355161ff64189795892d0b1a771db5d` | present |
 | **evidence**, step 5 `wave-framed` | `01a224e0-5219-76b2-9114-50319ac0e8a0/exec-d7192720-81d2-4c5d-b02e-efe366e317c6.png` | 31.2 s | `2221bbccd2d0df1f15d21676905abf3fbadab893ed098569798bfe7fdff44000` | present |
+| **proof after review fixes**, step 2 `grid` | `01a224f3-a752-7e10-a427-c930f55b8ebe/exec-a6b16383-4ca5-45f6-8af6-3052c3de82ac.png` | 26.8 s | `8c6a1ca2b019bc6c53bd0ba465db567c2727c66c6231e497a12d9c59504a98b1` | present |
 
-- **Time per image:** 31–42 s wall time, including Codex start-up. Runs went one at a time.
+- **Time per image:** 27–42 s wall time, including Codex start-up. Runs went one at a time. The proof run started Codex in `%TEMP%\imagegen-*`. Afterwards no `imagegen-*` folder was left in `%TEMP%`, its record held one `imageGenCalls` entry, and its PNG is 1536×1024 RGBA with transparent corners and a 55 px margin.
 - **Usage and rate limits:** no rate-limit, usage-limit or quota text appeared in any run's events or stderr. Each turn reported about 31–38 k input tokens (29–32 k cached) and 300–430 output tokens. The CLI reports no image quota.
 - **C2PA:** every output carries a `caBX` chunk (the C2PA manifest). The wrapper records `c2pa: true|false` for each file.
 - **Ownership:** OpenAI's [Terms of Use](https://openai.com/policies/terms-of-use/), "Ownership of content": "As between you and OpenAI, and to the extent permitted by applicable law, you (a) retain your ownership rights in Input and (b) own the Output. We hereby assign to you all our right, title, and interest, if any, in and to Output."
@@ -133,13 +134,24 @@ node scripts/antics/imagegen.mjs --prompt-file <file> --out <dir> [--ref <png>].
      [--provenance <json>] [--log <file>] [--codex <exe>]
 ```
 
-- Resolves Codex the same way on every run: PATH, then the `OpenAI.Codex` app package, then `CODEX_CLI_PATH`. `--codex` overrides the resolution, for the tests' stub.
-- Runs the contained argv above, with the prompt file on stdin, each `--ref` as `--image`, and the API keys deleted from the child environment.
+- Resolves Codex the same way on every run: PATH (only `codex.exe`, or `codex` on POSIX; an npm `codex.cmd` shim cannot be spawned without a shell), then the `OpenAI.Codex` app package, then `CODEX_CLI_PATH`. `--codex` overrides the resolution, for the tests' stub.
+- Runs the contained argv above in a fresh empty temp folder (removed afterwards), with the prompt file on stdin, each `--ref` as `--image`, and the API keys deleted from the child environment. It refuses to run if `config.toml` defines an MCP server in a form it cannot read.
 - Takes the session id from `thread.started` and copies every PNG in that session's directory into `--out`. With `--name`, the copy is `<name>.png` (`<name>-<n>.png` when there are several); without it, the copy keeps its `exec-<uuid>.png` name. It fails when no PNG is there.
-- Appends one record per PNG to the `--provenance` JSON array (default `<out>/provenance.json`): `id`, `sessionId`, `sourceFile`, `sourceSha256`, `outFile`, `outSha256`, `width`, `height`, `c2pa`, `codexVersion`, `codexPath`, `codexRoute`, `argv`, `prompt`, `promptFile`, `references` (file and sha256), `startedAt`, `finishedAt`, `durationMs`, `usage`. With `--log`, it also saves the raw JSONL and stderr.
+- Appends one record per PNG to the `--provenance` JSON array (default `<out>/provenance.json`): `id`, `sessionId`, `sourceFile`, `sourceSha256`, `outFile`, `outSha256`, `width`, `height`, `c2pa`, `codexVersion`, `codexPath`, `codexRoute`, `argv`, `prompt`, `promptFile`, `imageGenCalls` (the code of each `image_gen` call in the session rollout, which holds the prompt ImageGen actually received), `references` (file and sha256), `startedAt`, `finishedAt`, `durationMs`, `usage`. With `--log`, it also saves the raw JSONL and stderr.
 - Art tickets: record the sha256 of the committed file as well. If a committed asset is not a byte-for-byte copy, its hash differs from `outSha256`.
 
-`scripts/antics/imagegen.test.mjs` runs the wrapper against a stub Codex (a Node script that writes a PNG into its session directory and prints the events). It never calls Codex. It covers argument parsing, the contained argv, deleting the API keys, reading the session id, the PNG and C2PA facts, copying into `--out`, appending to the provenance file while ignoring a newer PNG in another session, and failing when no PNG landed.
+`scripts/antics/imagegen.test.mjs` runs the wrapper against a stub Codex (a Node script that writes a PNG into its session directory and a rollout file, and prints the events). It never calls Codex. It covers:
+
+- argument parsing and the contained argv;
+- an empty config;
+- refusing MCP definitions it cannot read (inline table, `[mcp_servers]`, dotted keys, spaced headers, a sub-table of an unknown server);
+- the three lookup routes in order, the ignored `codex.cmd` shim, and the error when all routes fail;
+- deleting the API keys;
+- the stub starting in an empty temp folder outside the repository, which is gone afterwards;
+- reading the session id and the rollout's `image_gen` calls;
+- the PNG and C2PA facts;
+- copying into `--out` and appending to the provenance file while ignoring a newer PNG in another session;
+- failing when no PNG landed.
 
 ## Not exercised
 

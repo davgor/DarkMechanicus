@@ -1,8 +1,23 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { childEnv, configuredExtensions, execArgs, generate, parseArgs, pngFacts, sessionIdFrom } from './imagegen.mjs'
+import {
+  childEnv,
+  configuredExtensions,
+  containmentArgs,
+  execArgs,
+  generate,
+  imageGenCalls,
+  parseArgs,
+  pngFacts,
+  resolveCodex,
+  sessionIdFrom
+} from './imagegen.mjs'
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const CALL = 'await tools.image_gen__imagegen({prompt:"rewritten"})'
 
 const SESSION = '01a2aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee'
 const SOURCE = 'exec-11111111-2222-4333-8444-555555555555.png'
@@ -45,19 +60,28 @@ command = 'node_repl.exe'
 CODEX_HOME = 'x'
 `
 
-/** Stub Codex: records what it was given, writes a PNG into its session directory and prints JSONL events. */
+/**
+ * Stub Codex: records what it was given (argv, prompt, env names, its cwd and that folder's contents), writes a
+ * PNG into its session directory and a rollout file, and prints JSONL events.
+ */
 const STUB = `
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('codex-cli 9.9.9-stub'); process.exit(0) }
 let prompt = ''
 process.stdin.setEncoding('utf8').on('data', (d) => (prompt += d)).on('end', () => {
   const home = process.env.CODEX_HOME
-  writeFileSync(join(home, 'seen.json'), JSON.stringify({ args, prompt, keys: Object.keys(process.env) }))
+  const cwd = process.cwd()
+  const seen = { args, prompt, keys: Object.keys(process.env), cwd, cwdEntries: readdirSync(cwd) }
+  writeFileSync(join(home, 'seen.json'), JSON.stringify(seen))
   const dir = join(home, 'generated_images', '${SESSION}')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, '${SOURCE}'), readFileSync(join(home, 'source.png')))
+  const day = join(home, 'sessions', '2026', '11', '29')
+  mkdirSync(day, { recursive: true })
+  const call = { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', input: ${JSON.stringify(CALL)} } }
+  writeFileSync(join(day, 'rollout-2026-11-29T01-00-00-${SESSION}.jsonl'), JSON.stringify(call) + '\\n')
   console.log(JSON.stringify({ type: 'thread.started', thread_id: '${SESSION}' }))
   console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }))
 })
@@ -99,6 +123,7 @@ function expectRecord(record, dir, out) {
     codexVersion: 'codex-cli 9.9.9-stub',
     codexRoute: '--codex',
     prompt: 'draw a test grid',
+    imageGenCalls: [CALL],
     usage: [{ usage: { input_tokens: 10, output_tokens: 2 } }]
   })
   expect(record.sourceSha256).toMatch(/^[0-9a-f]{64}$/)
@@ -168,6 +193,83 @@ describe('antics imagegen run helpers', () => {
   })
 })
 
+describe('antics imagegen config handling', () => {
+  it('adds only the always-on overrides when config.toml is empty or missing', () => {
+    expect(configuredExtensions('')).toEqual({ mcpServers: [], plugins: [] })
+    const args = containmentArgs('')
+    expect(args.filter((a) => a.startsWith('mcp_servers') || a.startsWith('plugins='))).toEqual([])
+    expect(args).toContain('notify=[]')
+    expect(args).toContain('plugins')
+  })
+
+  it('refuses MCP server definitions it cannot read instead of running uncontained', () => {
+    const refused = [
+      'mcp_servers = { evil = { command = "x" } }',
+      '[mcp_servers]\nevil = { command = "x" }',
+      'mcp_servers.evil.command = "x"',
+      '[ mcp_servers.evil ]\ncommand = "x"',
+      '[mcp_servers . evil]',
+      '[mcp_servers.unknown.env]\nA = "b"'
+    ]
+    for (const toml of refused) expect(() => containmentArgs(toml), toml).toThrow(/cannot read, so it cannot disable/)
+    expect(configuredExtensions('# [mcp_servers] commented out\n[mcp_servers."a.b"]\n[mcp_servers."a.b".env]')).toEqual({
+      mcpServers: ['a.b'],
+      plugins: []
+    })
+  })
+
+  it('reads the image_gen calls from the session rollout, or none without one', () => {
+    const home = mkdtempSync(join(tmpdir(), 'imagegen-rollout-'))
+    try {
+      expect(imageGenCalls(home, SESSION)).toEqual([])
+      mkdirSync(join(home, 'sessions', '2026', '11', '29'), { recursive: true })
+      const lines = [
+        { payload: { type: 'custom_tool_call', input: CALL } },
+        { payload: { type: 'message', content: 'mentions image_gen only in text' } }
+      ]
+      writeFileSync(
+        join(home, 'sessions', '2026', '11', '29', `rollout-x-${SESSION}.jsonl`),
+        lines.map((l) => JSON.stringify(l)).join('\n')
+      )
+      expect(imageGenCalls(home, SESSION)).toEqual([CALL])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('antics imagegen Codex lookup', () => {
+  const exeName = process.platform === 'win32' ? 'codex.exe' : 'codex'
+  let dir
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'imagegen-lookup-'))
+    for (const sub of ['shim', 'bin', 'cfg']) mkdirSync(join(dir, sub))
+    writeFileSync(join(dir, 'shim', 'codex.cmd'), '@echo off')
+    writeFileSync(join(dir, 'bin', exeName), '')
+    writeFileSync(join(dir, 'cfg', 'codex.exe'), '')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const none = () => null
+
+  it('takes PATH first, and only a real executable there, never the codex.cmd shim', () => {
+    const env = { PATH: [join(dir, 'shim'), join(dir, 'bin')].join(delimiter) }
+    expect(resolveCodex('', env, () => 'appx.exe')).toEqual({ path: join(dir, 'bin', exeName), route: 'PATH' })
+    const shimOnly = { PATH: join(dir, 'shim') }
+    expect(resolveCodex('', shimOnly, () => 'appx.exe')).toEqual({ path: 'appx.exe', route: 'appx' })
+  })
+
+  it('falls back to the app package, then CODEX_CLI_PATH in config.toml', () => {
+    const toml = `model = "x"\nCODEX_CLI_PATH = '${join(dir, 'cfg', 'codex.exe')}'\n`
+    expect(resolveCodex(toml, { PATH: '' }, () => 'appx.exe').route).toBe('appx')
+    expect(resolveCodex(toml, { PATH: '' }, none)).toEqual({ path: join(dir, 'cfg', 'codex.exe'), route: 'config CODEX_CLI_PATH' })
+  })
+
+  it('throws when all three routes fail', () => {
+    const missing = `CODEX_CLI_PATH = '${join(dir, 'nowhere', 'codex.exe')}'`
+    expect(() => resolveCodex(missing, { PATH: join(dir, 'shim') }, none)).toThrow(/Codex CLI not found/)
+  })
+})
+
 describe('antics imagegen against a stub Codex', () => {
   let dir
   let env
@@ -186,6 +288,9 @@ describe('antics imagegen against a stub Codex', () => {
     const seen = JSON.parse(readFileSync(join(env.CODEX_HOME, 'seen.json'), 'utf8'))
     expect(seen.prompt).toBe('draw a test grid')
     expect(seen.args).toContain('--skip-git-repo-check')
+    expect(seen.cwdEntries).toEqual([])
+    expect(resolve(seen.cwd).toLowerCase().startsWith(resolve(REPO).toLowerCase())).toBe(false)
+    expect(existsSync(seen.cwd)).toBe(false)
     expect(seen.keys.map((k) => k.toUpperCase())).not.toContain('OPENAI_API_KEY')
     expect(seen.keys.map((k) => k.toUpperCase())).not.toContain('CODEX_API_KEY')
 
