@@ -218,27 +218,37 @@ function passingChatStates() {
   }
 }
 
+/** A checkbox group drawn as a checklist of `rows` lines: stacked, no row border or background, every box visible. */
+const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true })
+
 /**
  * The question-multi state's docked card: one question (no step counter), two options checked and both in view, Submit
- * enabled and in view, and the transcript at its 96 px minimum or more.
+ * enabled and in view, the options a checklist with Other last, and the transcript at its 96 px minimum or more.
  */
 const QUESTION = {
   legend: 'Which checks should the worker run before it submits?', progress: null, checkboxes: 4,
   checked: ['Lint', 'Unit tests'], checkedInView: ['Lint', 'Unit tests'], count: '2 selected', submitEnabled: true,
-  submitInView: true, transcriptHeight: 110, transcriptMin: 96
+  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 110, transcriptMin: 96
+}
+/** The question-checklist-long state's card: nine unchecked checklist lines and Other scrolling under the question, Submit in view. */
+const LONG_QUESTION = {
+  ...QUESTION, legend: 'Which checks should run before the sprint lands?', checkboxes: 9, checked: [], checkedInView: [],
+  count: '0 selected', submitEnabled: false, checklists: [checklist(9)]
 }
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, and the transcript at its 96 px minimum or more. At 1440 everything shows without scrolling;
- * at 1024 the fields scroll inside the card, the first question and its defaults in view.
+ * enabled Submit in view, the checkbox group a checklist and the radio group not, and the transcript at its 96 px
+ * minimum or more. At 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first
+ * question and its defaults in view.
  */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
 const FORM = {
   cards: 1, glassStrong: true, heading: 'Answer 3 questions', legends: FORM_LEGENDS,
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
-  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96
+  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
+  checklists: [checklist(4)], radioChecklists: 0
 }
 const FORM_1024 = { ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'] }
 
@@ -297,12 +307,14 @@ const AGENT_TABS = {
   aboveChat: true, activeJoined: true, roundedTop: true
 }
 
-/** Passing records for the docked question states: the one multi-select question and the form at both widths. */
+/** Passing records for the docked question states: the one multi-select question, the form and the long checklist at both widths. */
 function passingQuestionStates() {
   return {
     'question-multi': ready('question-multi', { questionCard: QUESTION, checkedCount: 2 }),
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
-    'question-form-1440': ready('question-form-1440', { formCard: FORM })
+    'question-form-1440': ready('question-form-1440', { formCard: FORM }),
+    'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
+    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 })
   }
 }
 
@@ -455,7 +467,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 81 states once each, in capture order', () => {
+  it('lists the 83 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -463,7 +475,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-planners', 'chat-rail-legacy', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'agent-transcript',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -474,7 +486,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([81, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([83, true])
   })
 })
 
@@ -496,9 +508,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1230 s overall bound: 81 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1260 s overall bound: 83 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_230_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_260_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1200,7 +1212,7 @@ describe('capture-agent-chat: question-multi observations', () => {
     expect(question({ checked: ['Lint'] })).toEqual([expect.stringMatching(/^question-multi: expected Lint and Unit tests checked/)])
     expect(question({ count: '1 selected' })).toHaveLength(1)
     expect(question({ submitEnabled: false })).toEqual([expect.stringMatching(/^question-multi: expected an enabled Submit/)])
-    expect(validateObservations('question-multi', ready('question-multi'))).toHaveLength(7)
+    expect(validateObservations('question-multi', ready('question-multi'))).toHaveLength(8)
   })
 
   it('fails a checked option scrolled out of view, Submit out of view and a transcript squeezed below its minimum', () => {
@@ -1213,6 +1225,36 @@ describe('capture-agent-chat: question-multi observations', () => {
   it('reads the checked count and fails any other', () => {
     expect(question({}, 1)).toEqual(['question-multi: expected two options checked; got 1'])
     expect(question({}, null)).toEqual(['question-multi: expected two options checked; got null'])
+  })
+
+  it('fails options that are not a checklist: option cards, rows side by side, a row border or fill, a hidden checkbox', () => {
+    const layout = /^question-multi: expected the options as a checklist/
+    for (const patch of [{ layout: 'other' }, { stacked: false }, { rowBorder: 1 }, { rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }, { boxesVisible: false }, { rows: 0 }]) {
+      expect(question({ checklists: [{ ...QUESTION.checklists[0], ...patch }] }), JSON.stringify(patch)).toEqual([expect.stringMatching(layout)])
+    }
+    expect(question({ checklists: [] })).toEqual([expect.stringMatching(layout)])
+  })
+})
+
+describe('capture-agent-chat: question-checklist-long observations', () => {
+  const long = (patch, state = 'question-checklist-long-1024') => validateObservations(state,
+    ready(state, { questionCard: { ...LONG_QUESTION, ...patch }, checkedCount: 0 }))
+
+  it('passes nine checklist lines and Other scrolling inside the card with Submit in view, at both widths', () => {
+    expect(long({})).toEqual([])
+    expect(long({}, 'question-checklist-long-1440')).toEqual([])
+  })
+
+  it('fails fewer lines, Other not last, a selection, lines that are not a checklist, a list that does not scroll and Submit out of view', () => {
+    expect(long({ checkboxes: 8 })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected a docked multi-select question of nine checklist lines/)])
+    expect(long({ otherLast: false })).toHaveLength(1)
+    expect(long({ checked: ['Lint'], count: '1 selected', submitEnabled: true })).toHaveLength(1)
+    expect(long({ checklists: [{ ...LONG_QUESTION.checklists[0], rowBorder: 1 }] })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected the nine lines as a checklist/)])
+    expect(long({ checklists: [{ ...LONG_QUESTION.checklists[0], rows: 4 }] })).toHaveLength(1)
+    expect(long({ choicesScroll: false })).toEqual(['question-checklist-long-1024: expected the lines scroll inside the card; got false'])
+    expect(long({ submitInView: false })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected Submit in view/)])
+    expect(long({ transcriptHeight: 42 })).toHaveLength(1)
+    expect(validateObservations('question-checklist-long-1024', ready('question-checklist-long-1024'))).toHaveLength(5)
   })
 })
 
@@ -1239,7 +1281,7 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ count: '2 of 3 answered' })).toHaveLength(1)
     expect(form({ submitInView: false })).toEqual([expect.stringMatching(/^question-form-1440: expected Submit in view/)])
     expect(form({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-form-1440: expected the transcript keeps at least its declared minimum/)])
-    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(7)
+    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
   })
 
   it('fails at 1440 a hidden question, a scrolling form or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
@@ -1250,6 +1292,14 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
+  })
+
+  it('fails a checkbox group that is not a checklist and a radio group drawn as one', () => {
+    const layout = /^question-form-1440: expected the checkbox group as a checklist/
+    expect(form({ checklists: [{ ...FORM.checklists[0], stacked: false }] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ checklists: [{ ...FORM.checklists[0], rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ checklists: [] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ radioChecklists: 1 })).toEqual([expect.stringMatching(layout)])
   })
 })
 

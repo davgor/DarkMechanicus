@@ -14,6 +14,7 @@ import {
   browserToolCalls,
   canAskToQuit,
   chatLaunches,
+  checklistProblems,
   claudeSessionPath,
   consoleText,
   countLines,
@@ -585,6 +586,32 @@ describe('polish verdict', () => {
   it('keeps every classic step\'s phases, restart-resume\'s seven included', () => {
     expect(stepPhases(['restart-resume']).map((phase) => phase.name)).toHaveLength(7)
     expect(stepPhases(['ready', 'quit']).map((phase) => phase.name)).toEqual(['app ready', 'quit'])
+  })
+})
+
+describe('checklistProblems', () => {
+  const box = { kind: 'checkbox', checklist: true, hasChecklist: true, rows: 4, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true }
+  const radio = { kind: 'radio', checklist: false, hasChecklist: false, rows: 4, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: false }
+  const text = { ...radio, kind: 'text', rows: 0 }
+  const fields = (patch = {}, radioPatch = {}) => [
+    { legend: 'Which databases? (optional)', layout: { ...box, ...patch } }, { legend: 'Which region?', layout: { ...radio, ...radioPatch } },
+    { legend: 'Anything else? (optional)', layout: text }
+  ]
+
+  it('passes a checkbox group drawn as a checklist beside a radio group and a text field that are not', () => {
+    expect(checklistProblems(fields())).toEqual([])
+  })
+
+  it('names each way a checkbox group falls short of a checklist, a radio group drawn as one and a form without one', () => {
+    expect(checklistProblems(fields({ checklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'], boxesVisible: false }))).toEqual([
+      'Which databases? (optional): its rows are not in ul.agent-prompt-checklist',
+      'Which databases? (optional): its rows are not stacked one per line',
+      'Which databases? (optional): a 1 px row border',
+      'Which databases? (optional): row backgrounds ["rgba(214, 155, 74, 0.14)"]',
+      'Which databases? (optional): a checkbox is not visible'
+    ])
+    expect(checklistProblems(fields({}, { hasChecklist: true }))).toEqual(['Which region?: a radio group drawn as a checklist'])
+    expect(checklistProblems(fields().slice(1))).toEqual(['no checkbox group'])
   })
 })
 
