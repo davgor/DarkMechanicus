@@ -301,7 +301,7 @@ function fakePi() {
   return { pi, handlers }
 }
 
-describe('the OMP entry', () => {
+describe('OMP provider requests', () => {
 
   it('resumes at the latest compaction block and retains its tool exchange', () => {
     const { pi, handlers } = fakePi()
@@ -319,6 +319,9 @@ describe('the OMP entry', () => {
     expect(request({ payload: { messages: [reply] } }, ctx)).toBeUndefined()
   })
 
+})
+
+describe('the OMP entry', () => {
   it('wires session start, work and shutdown to OMP events, only where OMP has a UI', () => {
     const timers = fakeTimers()
     const { pi, handlers } = fakePi()

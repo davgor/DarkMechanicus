@@ -84,23 +84,23 @@ function isResumed(ctx: OmpContext): boolean {
   }
 }
 
+interface ProviderMessage {
+  role?: string
+  content?: string | { type?: string }[]
+}
+
 /** Anthropic resumes from the latest compaction block, including any tool calls that follow it. */
 function resumeFromCompaction(event: unknown): unknown {
-  if (!event || typeof event !== 'object' || !('payload' in event)) return
-  const payload = event.payload
-  if (!payload || typeof payload !== 'object' || !('messages' in payload) || !Array.isArray(payload.messages)) return
-  const messages: unknown[] = payload.messages
+  const { payload } = event as { payload?: { messages?: ProviderMessage[] } }
+  if (!Array.isArray(payload?.messages)) return
+  const messages = payload.messages
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
-    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'assistant'
-      || !('content' in message) || !Array.isArray(message.content)) continue
-    const content: unknown[] = message.content
-    for (let j = content.length - 1; j >= 0; j--) {
-      const block = content[j]
-      if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'compaction') continue
-      if (i === 0 && j === 0) return
-      return { ...payload, messages: [{ ...message, content: content.slice(j) }, ...messages.slice(i + 1)] }
-    }
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue
+    const index = message.content.map(block => block?.type).lastIndexOf('compaction')
+    if (index < 0) continue
+    if (i === 0 && index === 0) return
+    return { ...payload, messages: [{ ...message, content: message.content.slice(index) }, ...messages.slice(i + 1)] }
   }
 }
 
