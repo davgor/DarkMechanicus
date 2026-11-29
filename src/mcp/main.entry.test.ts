@@ -1,28 +1,18 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
+import { createInterface, type Interface as Readline } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createHarness } from '../test/workspaceHarness'
 
-/** Runs the actual mcp.js entry on isolated stdio, never attaching it to the test runner's input stream. */
-async function startEntry(script: string, args: string[]) {
-  const input = new PassThrough()
-  const output = new PassThrough()
-  const lines = createInterface({ input: output })
-  const replies = lines[Symbol.asyncIterator]()
+/** Owns the streams and process state even if the entry never signals ready or exit. */
+function entryLifetime(input: PassThrough, output: PassThrough, lines: Readline) {
   const argv = process.argv
   const warningListeners = process.rawListeners('warning')
   const signals = ['SIGINT', 'SIGTERM'] as const
   const signalListeners = signals.map(signal => new Set(process.rawListeners(signal)))
   const { log, info, debug } = console
-  const stderr: string[] = []
-  let stdout = ''
-  let ready!: () => void
-  let exit!: (code: Parameters<typeof process.exit>[0]) => void
-  const started = new Promise<void>(resolve => { ready = resolve })
-  const exited = new Promise<Parameters<typeof process.exit>[0]>(resolve => { exit = resolve })
   let disposed = false
   const dispose = () => {
     if (disposed) return
@@ -56,40 +46,37 @@ async function startEntry(script: string, args: string[]) {
       dispose()
     }
   })
-  const close = async () => {
-    try {
-      input.end()
-      return await exited
-    } finally {
-      dispose()
-    }
-  }
-  try {
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
-    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
-      stdout += String(chunk)
-      return output.write(chunk)
-    })
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
-      stderr.push(String(chunk))
-      if (String(chunk).includes(' ready: ')) ready()
-      return true
-    })
-    vi.spyOn(process, 'exit').mockImplementation(code => {
-      exit(code)
-      output.end()
-      ready()
-      return undefined as never
-    })
-    process.argv = [process.execPath, script, ...args]
-    // The real entry check runs at module load, after the isolated process arguments are in place.
-    vi.resetModules()
-    await import('./main')
-    if (!args.includes('--help')) await started
-  } catch (error) {
-    dispose()
-    throw error
-  }
+  return dispose
+}
+
+function captureEntryProcess(input: PassThrough, output: PassThrough) {
+  const stderr: string[] = []
+  let stdout = ''
+  let ready!: () => void
+  let exit!: (code: Parameters<typeof process.exit>[0]) => void
+  const started = new Promise<void>(resolve => { ready = resolve })
+  const exited = new Promise<Parameters<typeof process.exit>[0]>(resolve => { exit = resolve })
+  vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    stdout += String(chunk)
+    return output.write(chunk)
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    stderr.push(String(chunk))
+    if (String(chunk).includes(' ready: ')) ready()
+    return true
+  })
+  vi.spyOn(process, 'exit').mockImplementation(code => {
+    exit(code)
+    output.end()
+    ready()
+    return undefined as never
+  })
+  return { started, exited, stderr, stdout: () => stdout }
+}
+
+function entryProtocol(input: PassThrough, lines: Readline, stderr: string[]) {
+  const replies = lines[Symbol.asyncIterator]()
   let id = 0
   const notify = (method: string, params?: object) => input.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
   const call = async (method: string, params?: object) => {
@@ -101,7 +88,38 @@ async function startEntry(script: string, args: string[]) {
     expect(reply).toMatchObject({ jsonrpc: '2.0', id: expected })
     return reply.result
   }
-  return { call, notify, close, stderr, stdout: () => stdout }
+  return { call, notify }
+}
+
+/** Runs the actual mcp.js entry on isolated stdio, never attaching it to the test runner's input stream. */
+async function startEntry(script: string, args: string[]) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const lines = createInterface({ input: output })
+  const dispose = entryLifetime(input, output, lines)
+  try {
+    const { started, exited, stderr, stdout } = captureEntryProcess(input, output)
+    const protocol = entryProtocol(input, lines, stderr)
+    process.argv = [process.execPath, script, ...args]
+    // The real entry check runs at module load, after the isolated process arguments are in place.
+    vi.resetModules()
+    await import('./main')
+    if (!args.includes('--help')) await started
+    return {
+      ...protocol, stderr, stdout,
+      async close() {
+        try {
+          input.end()
+          return await exited
+        } finally {
+          dispose()
+        }
+      }
+    }
+  } catch (error) {
+    dispose()
+    throw error
+  }
 }
 
 function entryFixture() {

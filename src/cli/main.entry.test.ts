@@ -85,7 +85,9 @@ describe('dm as the cli.js entry point', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
 
+describe('dm in the packaged layout', () => {
   it('claims a real card with the router outside the packaged script', async () => {
     const h = createHarness()
     let desktop: Workspace | undefined
