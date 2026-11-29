@@ -310,6 +310,8 @@ export interface TerminalSessionsDeps {
   checkAuth: (kind: BuiltInAgentKind, executablePath: string) => Promise<AgentAuthStatus>
   /** The `dm` invocation pinned to `folder` (to none for null: a project-less chat's), without a grant: what the start files name. */
   cliFor: (folder: string | null) => DarkMechanicusCli
+  /** The current gamedev instructions for a tracked folder, absent when inactive or the pack is missing. */
+  gamedevFor: (folder: string) => Promise<string | undefined>
   runs: OrchestratorRuns
   /** Issues the chat's grant, bound to its mailbox when it has one, before anything is spawned (`chatGrants.ts`). */
   issueChatCli: (folder: string, grant: GrantOptions, chat: GrantChat) => Promise<IssuedChatCli>
@@ -578,7 +580,7 @@ async function cultRulesOf(userData: string, chat: ChatRecord): Promise<{ cultRu
  * write issues nothing. The instructions and, on macOS, the chat's `dm` launcher; for Claude also its settings
  * file with the memory guards (`claudeSettingsFile.ts`), passed as `files.claudeSettings`.
  */
-async function writeStartFiles(context: StartContext, repairCheckout: string | undefined): Promise<TerminalFiles> {
+async function writeStartFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined): Promise<TerminalFiles> {
   const { manager, chat, agent, folder, reach, newSession: fresh } = context
   const { userData, platform } = manager.deps
   const cli = manager.deps.cliFor(reach === undefined ? folder : null)
@@ -599,6 +601,7 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
     ...(chat.transferEpicId === undefined ? {} : { transferEpicId: chat.transferEpicId }),
     ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }),
     conversation: chat.conversation,
+    gamedev,
     ...(reach === undefined ? {} : { reach }),
     ...cultRules
   })
@@ -1175,7 +1178,8 @@ async function runStart(context: StartContext, step: Step): Promise<StartOutcome
   const refusal = await startAuthRefusal(context, step)
   if (refusal !== null) return refusal
   const repairCheckout = await step(recheckFolder(context))
-  const files = await step(writeStartFiles(context, repairCheckout))
+  const gamedev = context.reach === undefined ? await step(manager.deps.gamedevFor(folder)) : undefined
+  const files = await step(writeStartFiles(context, repairCheckout, gamedev))
   await step(recheckFolder(context))
   const grant = {
     role: chat.role, allowSave: chat.allowSave, label: grantLabel(agent.displayName, chat.title), ...(chat.cultRole === 'magos' ? { runSave: false } : {}),
@@ -1198,7 +1202,7 @@ async function runStart(context: StartContext, step: Step): Promise<StartOutcome
     revokeAll(grantIds)
   })
   try {
-    return { state: 'running', live: await spawnWithGrant(context, files, issued, step) }
+    return { state: 'running', live: await spawnWithGrant(context, files, issued, { step, gamedev }) }
   } catch (error) {
     revokeAll(issued.grantIds)
     throw error
@@ -1289,14 +1293,16 @@ async function withDmClient(context: StartContext, files: TerminalFiles, issued:
 }
 
 /** Spawns the launch with its mail client descriptor, if it gets one; the descriptor goes again when the start fails. */
-async function spawnWithGrant(context: StartContext, files: TerminalFiles, issued: IssuedGrants, step: Step): Promise<Live> {
+async function spawnWithGrant(context: StartContext, files: TerminalFiles, issued: IssuedGrants, { step, gamedev }: {
+  step: Step; gamedev: string | undefined
+}): Promise<Live> {
   const generation = randomUUID()
   const drop = (launched: TerminalFiles): void => {
     if (launched.omp?.dmClient !== undefined) void dropDmClient(context.manager, launched.omp.dmClient)
   }
   const launched = await step(withDmClient(context, files, issued, generation), drop)
   try {
-    return await spawnLaunch(context, launched, issued, { step, generation, dmClient: launched.omp?.dmClient ?? null })
+    return await spawnLaunch(context, launched, issued, { step, generation, dmClient: launched.omp?.dmClient ?? null, gamedev })
   } catch (error) {
     drop(launched)
     throw error
@@ -1318,9 +1324,11 @@ async function bindGrants(manager: Manager, chat: ChatRecord, generation: string
  * Builds the launch, stores the grants' ids (and the mailbox's id), the session id the CLI runs under and a kickoff
  * on its command line (`kickoffSent`) on the chat, then spawns; throws on any failure (the caller revokes).
  */
-async function spawnLaunch(context: StartContext, files: TerminalFiles, issued: IssuedGrants, launch: { step: Step; generation: string; dmClient: string | null }): Promise<Live> {
+async function spawnLaunch(context: StartContext, files: TerminalFiles, issued: IssuedGrants, launch: {
+  step: Step; generation: string; dmClient: string | null; gamedev: string | undefined
+}): Promise<Live> {
   const { manager, chat, agent, folder, reach } = context
-  const { step, generation, dmClient } = launch
+  const { step, generation, dmClient, gamedev } = launch
   const host = await step(manager.deps.host())
   await step(bindGrants(manager, chat, generation, issued.grantIds))
   const repairCheckout = await step(recheckFolder(context))
@@ -1331,6 +1339,7 @@ async function spawnLaunch(context: StartContext, files: TerminalFiles, issued: 
     folder,
     repairCheckout,
     cli: issued.cli,
+    gamedev,
     ...(reach === undefined ? {} : { reach }),
     files,
     platform: manager.deps.platform,

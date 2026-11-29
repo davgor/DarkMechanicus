@@ -25,7 +25,7 @@ import { chatModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
-import { dmClientDescriptorPath } from '../terminals/terminalFiles'
+import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminalFiles'
 
 /** The app logger the main process passes the Magos gate; neither the gate nor its runner imports one. */
 const log = { info: vi.fn<Console['info']>(), warn: vi.fn<Console['warn']>() }
@@ -53,6 +53,27 @@ function turn(child: { write(line: string): boolean }, kind: 'claude' | 'omp', t
     ? { type: 'user', message: { role: 'user', content: text } }
     : { type: 'prompt', id: `test-${text}`, message: text }))).toBe(true)
 }
+
+it.each(['claude', 'omp'] as const)('materializes current gamedev guidance on %s GUI start and resume, not on a project-less launch', async (kind) => {
+  const gamedev = '## Video game project\n\nGodot 4.7; read `/pack/router/SKILL.md`.'
+  const gamedevFor = vi.fn<(folder: string) => Promise<string | undefined>>().mockResolvedValue(gamedev)
+  const r = rig(kind, { gamedevFor })
+  const chat = r.newChat()
+  const instructions = (id: string) => readFileSync(terminalFilePaths(r.userData, id, process.platform).instructions, 'utf8')
+
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(instructions(chat.id)).toContain(gamedev)
+  await r.sessions.stop(chat)
+  gamedevFor.mockResolvedValue(undefined)
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(instructions(chat.id)).not.toContain('## Video game project')
+
+  const projectless = r.newChat(undefined, null)
+  expect(await r.sessions.start(projectless)).toMatchObject({ status: 'idle' })
+  expect(instructions(projectless.id)).not.toContain('## Video game project')
+  expect(gamedevFor.mock.calls).toEqual([[r.repo], [r.repo]])
+})
+
 /**
  * The real Magos gate on the rig's sessions: a stub runner settling `verdict` (pending forever when omitted), or the
  * real runner over the fake CLI's arbiter mode when `real` is given.

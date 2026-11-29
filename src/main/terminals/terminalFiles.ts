@@ -60,6 +60,7 @@ export function terminalFilePaths(userData: string, chatId: string, platform: No
 interface InstructionOptions {
   forgeWorld?: boolean
   repositoryContext?: string
+  gamedev?: string
   cli: DarkMechanicusCli
   role: ChatRole
   allowSave: boolean
@@ -113,6 +114,19 @@ function taskGuidance(options: InstructionOptions): string[] {
   ]
 }
 
+function firstMessageNamingGuidance(reach: InstructionOptions['reach']): string {
+  return [
+    '## First-message chat naming',
+    'Before acting on the first user message, infer its intent with your selected model and report a concise semantic title, normally 2–5 words and never more than five.',
+    reach === undefined
+      ? 'Use the dm invocation above with: call name_chat \'{"title":"your inferred intent label"}\'.'
+      : 'Use the dm line of any folder above with: call name_chat \'{"title":"your inferred intent label"}\'.',
+    'Do not copy the prompt, take its first words, truncate it, or use a canned category. For example, a conversational question about sign-in after expiry can become "Repair expired-session sign-in".',
+    'This is metadata only: keep and act on the complete original user message exactly once. Never ask the user to resend it for naming. A manual name always wins; applied:false means leave it alone.',
+    'If your model cannot infer the intent, report the real problem using call name_chat \'{"error":"concise real inference failure"}\'; never substitute a prefix. Do not claim naming succeeded unless the command succeeds.'
+  ].join('\n')
+}
+
 /**
  * The chat's instructions: how to run `dm`, then the shared collaboration policy for every chat.
  * Task-specific run, Linear transfer or Kanban guidance follows, so even a new session retains its task.
@@ -124,19 +138,11 @@ export function terminalInstructions(options: InstructionOptions): string {
     skillBody('collaboration'),
     ...(options.repositoryContext ? [options.repositoryContext] : []),
     ...(options.forgeWorld ? ['This world-level chat has no project mailbox. Use the per-project dm commands above; open a project-level agent when its Skitarii mailbox is needed.'] : []),
+    ...(options.gamedev === undefined ? [] : [options.gamedev]),
     ...taskGuidance(options)
   ]
   // A project-less chat that reaches no folder has no dm line to name itself with.
-  if (options.nameFirstPrompt && options.reach?.length !== 0) sections.push([
-    '## First-message chat naming',
-    'Before acting on the first user message, infer its intent with your selected model and report a concise semantic title, normally 2–5 words and never more than five.',
-    options.reach === undefined
-      ? 'Use the dm invocation above with: call name_chat \'{"title":"your inferred intent label"}\'.'
-      : 'Use the dm line of any folder above with: call name_chat \'{"title":"your inferred intent label"}\'.',
-    'Do not copy the prompt, take its first words, truncate it, or use a canned category. For example, a conversational question about sign-in after expiry can become "Repair expired-session sign-in".',
-    'This is metadata only: keep and act on the complete original user message exactly once. Never ask the user to resend it for naming. A manual name always wins; applied:false means leave it alone.',
-    'If your model cannot infer the intent, report the real problem using call name_chat \'{"error":"concise real inference failure"}\'; never substitute a prefix. Do not claim naming succeeded unless the command succeeds.'
-  ].join('\n'))
+  if (options.nameFirstPrompt && options.reach?.length !== 0) sections.push(firstMessageNamingGuidance(options.reach))
   return sections.join('\n\n')
 }
 
@@ -160,6 +166,7 @@ interface WriteOptions {
   conversation?: ConversationTarget
   nameFirstPrompt?: boolean
   skitariiMail?: boolean
+  gamedev?: string
   /** A project-less chat's folders and token files (`chatReach.ts`); absent for a chat of a folder. */
   reach?: readonly ReachTarget[]
   cultRules?: string
@@ -190,6 +197,7 @@ export async function writeTerminalFiles(options: WriteOptions): Promise<Termina
     ...(transferEpicId === undefined ? {} : { transferEpicId }),
     ...(cardId === undefined ? {} : { cardId }),
     ...(conversation === undefined ? {} : { conversation }),
+    gamedev: options.gamedev,
     ...(reach === undefined ? {} : { reach }),
     ...(cultRules === undefined ? {} : { cultRules }),
     launcherDir: files.launcherDir
