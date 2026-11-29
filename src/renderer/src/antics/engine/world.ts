@@ -188,12 +188,19 @@ function applyInput(world: World, input: AnticsInput): AnticsEvent | null {
     ? null : { kind: 'unreachable', id: input.id, target: input.target }
 }
 
-/** The highest surface the feet crossed going down from `fromY` to `toY` at `x`. */
-function firstCrossed(surfaces: WalkSurface[], x: number, fromY: number, toY: number): WalkSurface | undefined {
-  let found: WalkSurface | undefined
+interface Crossing { surface: WalkSurface; x: number }
+
+/**
+ * The highest surface top the feet crossed going down along the step's straight path from `from` to `to`, and the x
+ * where the path crossed it: a fast actor whose step starts and ends beyond a platform's ends still lands on it.
+ */
+function firstCrossed(surfaces: WalkSurface[], from: { x: number; y: number }, to: { x: number; y: number }):
+  Crossing | undefined {
+  let found: Crossing | undefined
   for (const surface of surfaces) {
-    if (surface.y < fromY || surface.y > toY || x < surface.x || x > surface.x + surface.width) continue
-    if (!found || surface.y < found.y) found = surface
+    if (surface.y < from.y || surface.y > to.y || (found && surface.y >= found.surface.y)) continue
+    const x = from.x + (to.x - from.x) * (surface.y - from.y) / (to.y - from.y)
+    if (x >= surface.x && x <= surface.x + surface.width) found = { surface, x }
   }
   return found
 }
@@ -226,14 +233,18 @@ function bounceOffWalls(world: World, actor: Actor): void {
 
 function fly(world: World, actor: Actor): void {
   const dt = STEP_MS / 1000
-  const fromY = actor.y
+  const from = { x: actor.x, y: actor.y }
   actor.vy += FALL_ACCELERATION * dt
   actor.x += actor.vx * dt
   actor.y += actor.vy * dt
+  const crossing = actor.vy > 0 ? firstCrossed(world.scene.surfaces, from, actor) : undefined
+  if (crossing) {
+    actor.x = crossing.x
+    land(world, actor, crossing.surface)
+    return
+  }
   bounceOffWalls(world, actor)
-  const surface = actor.vy > 0 ? firstCrossed(world.scene.surfaces, actor.x, fromY, actor.y) : undefined
-  if (surface) land(world, actor, surface)
-  else if (actor.y > world.scene.height) land(world, actor, catchFall(world, actor))
+  if (actor.y > world.scene.height) land(world, actor, catchFall(world, actor))
 }
 
 function recover(world: World, actor: Actor): void {

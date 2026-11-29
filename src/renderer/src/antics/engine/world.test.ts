@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FIXTURE_SCENE } from './fixtureScene'
 import { CLIMB_SPEED, JUMP_MS, WALK_SPEED } from './graph'
-import type { AnticsAction, AnticsEvent, AnticsInput, AnticsRole, RouteTarget } from './types'
+import type { AnticsAction, AnticsEvent, AnticsInput, AnticsRole, AnticsScene, RouteTarget } from './types'
 import {
   advance, canPerform, createWorld, drainEvents, fling, frameClock, MAX_ACTORS, MAX_STEPS_PER_ADVANCE, perform, poke,
   random, routeTo, snapshot, step, STEP_MS, STUMBLE_MS, type World
@@ -149,6 +149,7 @@ describe('actors: unreachable targets, re-routing and the actor cap', () => {
       role: 'acolyte', doorId: 'door-right' }))
     step(world, [...spawns, { kind: 'spawn', id: 'a0', role: 'servitor', doorId: 'door-left' },
       { kind: 'spawn', id: 'x', role: 'servitor', doorId: 'nope' }])
+    expect(MAX_ACTORS).toBe(12)
     expect(world.actors).toHaveLength(MAX_ACTORS)
     expect(drainEvents(world)).toEqual([
       { kind: 'rejected', id: `a${MAX_ACTORS}`, reason: 'full' },
@@ -213,6 +214,65 @@ describe('impulses: flings', () => {
     for (let i = 0; i < 40; i++) step(world)
     expect(drainEvents(world).map((event) => event.kind)).toEqual(['landed', 'recovered', 'unreachable'])
     expect(actorOf(world, 'a1').target).toBeNull()
+  })
+})
+
+/** Steps a flung actor until it lands, returning each step's start and end feet points and the landing surface. */
+function flight(world: World, id: string): { path: Array<{ x: number; y: number }>; surfaceId: string } {
+  const actor = actorOf(world, id)
+  const path = [{ x: actor.x, y: actor.y }]
+  for (let i = 0; i < 300 && actor.surfaceId === null; i++) {
+    step(world)
+    path.push({ x: actor.x, y: actor.y })
+  }
+  return { path, surfaceId: actor.surfaceId! }
+}
+
+describe('impulses: landing where the flight path crosses a surface top', () => {
+  it('lands on the ledge when the path crosses its top inside the span but the step ends past its end', () => {
+    const world = onUpperDeck()
+    fling(world, 'a1', 655, -300)
+    const { path, surfaceId } = flight(world, 'a1')
+    expect(surfaceId).toBe('ledge')
+    const landing = path[path.length - 1]!
+    expect(landing.y).toBe(520)
+    expect(landing.x).toBeGreaterThan(1490)
+    expect(landing.x).toBeLessThanOrEqual(1500)
+    const before = path[path.length - 2]!
+    expect(before.x + 655 * STEP_MS / 1000).toBeGreaterThan(1500)
+  })
+
+  it('lands back on the upper deck near its left end rather than falling through to the gantry', () => {
+    const world = onUpperDeck()
+    fling(world, 'a1', -560, -300)
+    const { path, surfaceId } = flight(world, 'a1')
+    expect(surfaceId).toBe('upper')
+    expect(path[path.length - 1]).toMatchObject({ y: 360 })
+    expect(path[path.length - 1]!.x).toBeGreaterThanOrEqual(760)
+    expect(path[path.length - 2]!.x - 560 * STEP_MS / 1000).toBeLessThan(760)
+  })
+
+  it('lands a very fast fling on a platform narrower than one step of travel', () => {
+    const open: AnticsScene = { ...FIXTURE_SCENE, width: 4000, surfaces: [{ id: 'floor', kind: 'floor', x: 0, y: 600,
+      width: 4000 }], ladders: [], jumps: [], stations: [] }
+    const dry = createWorld(open, 5)
+    step(dry, [{ kind: 'spawn', id: 'a1', role: 'servitor', doorId: 'door-left' }])
+    fling(dry, 'a1', 2400, -600)
+    const { path } = flight(dry, 'a1')
+    const index = path.findIndex((point, i) => i > 0 && path[i - 1]!.y < 520 && point.y >= 520 && point.y > path[i - 1]!.y)
+    const from = path[index - 1]!, to = path[index]!
+    const crossX = from.x + (to.x - from.x) * (520 - from.y) / (to.y - from.y)
+    const pin = { id: 'pin', kind: 'platform' as const, x: crossX - 5, y: 520, width: 10 }
+    expect(Math.abs(to.x - crossX)).toBeGreaterThan(5)
+    expect(Math.abs(from.x - crossX)).toBeGreaterThan(5)
+
+    const world = createWorld({ ...open, surfaces: [...open.surfaces, pin] }, 5)
+    step(world, [{ kind: 'spawn', id: 'a1', role: 'servitor', doorId: 'door-left' }])
+    fling(world, 'a1', 2400, -600)
+    const landed = flight(world, 'a1')
+    expect(landed.surfaceId).toBe('pin')
+    expect(landed.path[landed.path.length - 1]!.x).toBeCloseTo(crossX, 6)
+    expect(landed.path).toHaveLength(index + 1)
   })
 })
 
