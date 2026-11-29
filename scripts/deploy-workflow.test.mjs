@@ -37,6 +37,16 @@ function shouldDeployJobSource(yml) {
   return match[0]
 }
 
+/** Slice the `prepare:` job block (until the next top-level job). */
+function prepareJobSource(yml) {
+  const normalized = yml.replace(/\r\n/g, '\n')
+  const match = /\n {2}prepare:\n[\s\S]*?(?=\n {2}[\w-]+:\n|$)/.exec(normalized)
+  if (!match) {
+    throw new Error('deploy.yml: could not find top-level prepare job')
+  }
+  return match[0]
+}
+
 describe('releaseJobSource', () => {
   it('finds the release job when the workflow uses CRLF line endings', () => {
     const crlf = [
@@ -71,6 +81,17 @@ describe('packageMacJobSource', () => {
   })
 })
 
+describe('deploy.yml concurrency', () => {
+  const normalized = deployYml.replace(/\r\n/g, '\n')
+
+  it('runs one Deploy at a time and never cancels one mid-release', () => {
+    const groupAt = normalized.search(/^concurrency:\n {2}group: deploy\n {2}cancel-in-progress: false$/m)
+    expect(groupAt).toBeGreaterThan(-1)
+    expect(groupAt).toBeLessThan(normalized.indexOf('\njobs:\n'))
+    expect(normalized).not.toMatch(/cancel-in-progress:\s*true/)
+  })
+})
+
 describe('deploy.yml should_deploy job', () => {
   const gate = shouldDeployJobSource(deployYml)
 
@@ -90,6 +111,35 @@ describe('deploy.yml should_deploy job', () => {
     const diffAt = gate.indexOf('git diff --name-only')
     expect(dispatchAt).toBeGreaterThan(-1)
     expect(diffAt).toBeGreaterThan(dispatchAt)
+  })
+
+  it('checks out the current tip of the triggering branch, not the commit the event recorded', () => {
+    expect(gate).toMatch(
+      /uses:\s*actions\/checkout@v4\n\s*with:\n\s*ref:\s*\$\{\{\s*github\.ref\s*\}\}\n\s*fetch-depth:\s*0/
+    )
+  })
+
+  it('skips a trigger that a release on the current tip already contains, before diffing paths', () => {
+    const dispatchAt = gate.indexOf('"workflow_dispatch" ]')
+    const releasedAt = gate.search(/RELEASED=\$\(git log -1 --format=%H --grep='\^chore: release v' HEAD\)/)
+    const skipAt = gate.search(
+      /git merge-base --is-ancestor "\$HEAD_SHA" "\$RELEASED"; then\n[^\n]*\n\s*echo "deploy=false" >> "\$GITHUB_OUTPUT"\n\s*exit 0/
+    )
+    const baseAt = gate.indexOf('BASE=$(')
+    expect(releasedAt).toBeGreaterThan(dispatchAt)
+    expect(skipAt).toBeGreaterThan(releasedAt)
+    expect(baseAt).toBeGreaterThan(skipAt)
+  })
+})
+
+describe('deploy.yml prepare job', () => {
+  const prepare = prepareJobSource(deployYml)
+
+  it('bumps the version on the current branch tip, after any release queued ahead of it', () => {
+    expect(prepare).toMatch(
+      /uses:\s*actions\/checkout@v4\n\s*with:\n\s*ref:\s*\$\{\{\s*github\.ref\s*\}\}\n\s*token:/
+    )
+    expect(prepare).toMatch(/git commit -m "chore: release v\$\{\{ steps\.version\.outputs\.version \}\} \[skip ci\]"/)
   })
 })
 

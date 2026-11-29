@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One Deploy at a time, never cancelled mid-release, so releases publish in version order.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 jobs:
   should_deploy:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
@@ -14,8 +19,11 @@ jobs:
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
     steps:
+      # The tip of the triggering branch now, not the commit the event recorded: a release
+      # another Deploy pushed since then must be visible to the already-released check below.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -39,6 +47,14 @@ jobs:
             echo "deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Another Deploy may already have released this commit (it releases the branch tip,
+          # which can hold several merges); releasing again would publish an empty version bump.
+          RELEASED=$(git log -1 --format=%H --grep='^chore: release v' HEAD)
+          if [ -n "$RELEASED" ] && git merge-base --is-ancestor "$HEAD_SHA" "$RELEASED"; then
+            echo "$HEAD_SHA is already released in $RELEASED"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           BASE=$(git log -1 --format=%H --grep='^chore: release v' "$HEAD_SHA")
           if [ -z "$BASE" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
@@ -58,8 +74,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.release.outputs.sha }}
     steps:
+      # The branch tip now, so a version bump queued behind another Deploy builds on its release.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-node@v4

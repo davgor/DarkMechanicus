@@ -179,6 +179,8 @@ Successful merges to `main` (CI Checks green, not `[skip ci]`) trigger **Deploy*
 2. Package on `windows-latest` (`DarkMechanicus-Setup-*.exe` NSIS + portable) and `macos-latest` (`.dmg`)
 3. Create a GitHub Release with top-level `release/` files only (including `latest.yml` for updater)
 
+Deploy runs one at a time (concurrency group `deploy`, never cancelled mid-release) and releases the branch tip as it stands when the run starts. A CI-triggered run whose commit is already inside a release on that tip is skipped, so merges landing close together publish one release instead of an extra empty version bump.
+
 macOS builds are ad-hoc signed (no Developer ID / notarization yet), so the first launch of a downloaded `.dmg` is blocked by Gatekeeper. See [first launch on macOS](../docs/runbooks/auto-update.md#first-launch-on-macos).
 
 In-app updates use `electron-updater` against GitHub Releases. See [`docs/runbooks/auto-update.md`](../docs/runbooks/auto-update.md).
