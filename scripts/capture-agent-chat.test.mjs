@@ -1441,7 +1441,10 @@ describe('capture-agent-chat: capture validator', () => {
 /** A passing Antics capture record for `state`, with `patch` over its observations. */
 const antics = (state, patch = {}) => ({
   state, ready: true, empty: false, bytes: MIN_PNG_BYTES, colors: MIN_COLORS, viewport: { ...viewportOf(state) },
-  observations: { state, rows: 9, masters: 12, layers: 19, panes: state.startsWith('scene-glass') ? 1 : 0, images: { total: 9, failed: [] }, errors: [], ...patch }
+  observations: {
+    state, rows: 9, masters: 12, layers: 19, panes: state.startsWith('scene-glass') ? 1 : 0,
+    overlays: state.startsWith('scene-overlay') ? 1 : 0, stations: 5, surfaces: 3, images: { total: 9, failed: [] }, errors: [], ...patch
+  }
 })
 
 describe('capture-agent-chat: the Antics preview', () => {
@@ -1488,16 +1491,20 @@ describe('capture-agent-chat: the Antics preview', () => {
 })
 
 describe('capture-agent-chat: the Antics scene preview', () => {
-  it('captures the scene alone and under the glass pane at 1024x768 and 1440x900, and fails a missing layer or pane', () => {
-    expect(ANTICS_SCENE_STATES).toEqual(['scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440'])
+  it('captures the scene alone, under the glass pane and with the map overlay at 1024x768 and 1440x900, and fails a missing layer, pane or overlay', () => {
+    expect(ANTICS_SCENE_STATES).toEqual([
+      'scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440', 'scene-overlay-stage-1024', 'scene-overlay-stage-1440'
+    ])
     const records = Object.fromEntries(ANTICS_SCENE_STATES.map((state) => [state, antics(state)]))
     expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([])
     records['scene-1024'] = antics('scene-1024', { layers: 0, errors: ['Layer "door" is missing'] })
     records['scene-glass-1440'] = antics('scene-glass-1440', { panes: 0 })
+    records['scene-overlay-stage-1024'] = antics('scene-overlay-stage-1024', { stations: 2 })
     expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([
       'scene-1024: page error: Layer "door" is missing',
       'scene-1024: no scene layer',
-      'scene-glass-1440: expected one glass pane; got 0'
+      'scene-glass-1440: expected one glass pane; got 0',
+      'scene-overlay-stage-1024: expected the map overlay with surfaces and at least three stations; got 1 overlays, 3 surfaces, 2 stations'
     ])
   })
 })

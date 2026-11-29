@@ -1,0 +1,368 @@
+/**
+ * The Antics scene map: `assets/antics/scene/scene.json` places the DM-1079 scene art and names the engine surfaces each
+ * prop provides (platform decks, ladders, cogitator stations with use-points, the carry pair, the door, the herd spot).
+ * `loadSceneMap` validates it; `layoutScene` lays it out for one stage rectangle, in CSS pixels, and returns the props to
+ * draw and the engine's `AnticsScene`.
+ *
+ * Units. Nothing in `scene.json` is an image pixel, so a downscale of the art leaves it valid: `art` gives each image's
+ * aspect ratio and its alpha > 16 box as fractions of its own size; lengths are scene units, one unit being
+ * `min(stage height / designHeight, stage width / minWidth)` pixels, so a narrow stage shrinks the scene rather than
+ * losing it; a deck line or a use-point is a fraction of its prop's trimmed box.
+ *
+ * Fitting. Props are placed in file order. A prop is dropped, never squeezed, when it would leave the stage, overlap a
+ * placed prop it does not stand on or climb to, stand on a dropped platform or off its deck, or put a station nearer
+ * than `STATION_GAP` px to another station or to an end of its surface. A platform no door can reach is then dropped
+ * with everything on it.
+ */
+import { z } from 'zod'
+import { buildGraph, findRoute } from './engine/graph'
+import type { AnticsScene, Ladder, StationAction, SurfacePoint, WalkSurface } from './engine/types'
+
+/** Every image in `assets/antics/scene/`; `scene.json` may name no other. */
+export const SCENE_IMAGES = [
+  'backdrop', 'cargo-hopper', 'cog-pile', 'cogitator-a', 'cogitator-b', 'cogitator-c', 'crate-stack', 'door',
+  'incense-burner', 'joke-do-not-wake', 'joke-file-a-ticket', 'joke-lost-and-found', 'joke-no-necrons', 'joke-rite-7',
+  'joke-tomb-tours', 'ladder', 'platform-catwalk', 'platform-girder', 'servo-skull'
+] as const
+type SceneImage = (typeof SCENE_IMAGES)[number]
+
+/** Minimum px between two station use-points and between a use-point and an end of its surface (DM-1081 review). */
+export const STATION_GAP = 80
+
+const STATION_ACTIONS = ['type', 'inspect', 'carry', 'drill', 'repair'] as const satisfies readonly StationAction[]
+
+const fraction = z.number().min(0).max(1)
+const units = z.number().nonnegative()
+const id = z.string().regex(/^[a-z][a-z0-9-]*$/, 'ids are lower-case words joined by hyphens')
+const image = z.enum(SCENE_IMAGES, { error: (issue) => `unknown prop "${String(issue.input)}"` })
+const action = z.enum(STATION_ACTIONS, { error: (issue) => `unknown action "${String(issue.input)}"` })
+const facing = z.enum(['left', 'right'])
+
+/** A horizontal position: the trimmed box's centre, `offset` units in from the stage's (or, on a platform, the deck's) anchor. */
+const anchorX = z.strictObject({ anchor: z.enum(['left', 'center', 'right']), offset: z.number() })
+/** Draw order, back to front: wall signs, floor props and ladders, platforms, props standing on platforms. */
+const layer = z.enum(['wall', 'floor', 'platform', 'deck'])
+
+const station = z.strictObject({
+  id,
+  /** The use-point, as a fraction of the prop's trimmed width from its left edge. */
+  at: fraction,
+  facing,
+  allows: z.array(action).min(1)
+})
+
+const art = z.strictObject({
+  /** Image width over height. */
+  aspect: z.number().positive(),
+  /** The alpha > 16 box as fractions of the image: left, top, right, bottom. */
+  trim: z.tuple([fraction, fraction, fraction, fraction])
+}).refine(({ trim: [x0, y0, x1, y1] }) => x0 < x1 && y0 < y1, 'trim must be left < right and top < bottom')
+
+const base = { id, image, layer, x: anchorX }
+
+const platform = z.strictObject({
+  ...base,
+  kind: z.literal('platform'),
+  /** The trimmed width, in units. */
+  width: units,
+  /** The deck line's height above the floor, in units. */
+  elevation: units,
+  /** The walkable deck: its line and ends as fractions of the trimmed box. */
+  deck: z.strictObject({ y: fraction, left: fraction, right: fraction })
+})
+
+const ladder = z.strictObject({
+  ...base,
+  kind: z.literal('ladder'),
+  image: z.literal('ladder', { error: 'every ladder draws ladder.png' }),
+  /** The platform it climbs to from the floor. */
+  to: id,
+  /** The trimmed width, in units; the height spans the floor to `above` units over the deck (ladder.png is stretched to it). */
+  width: units,
+  above: units
+})
+
+const prop = z.strictObject({
+  ...base,
+  kind: z.literal('prop'),
+  /** `floor`, `wall` or the id of a platform placed earlier. */
+  on: id,
+  /** The trimmed height, in units. */
+  height: units,
+  /** For a `wall` prop, its bottom's height above the floor, in units. */
+  elevation: units.optional(),
+  stations: z.array(station).optional(),
+  door: z.strictObject({ id, facing }).optional()
+})
+
+const sceneMapSchema = z.strictObject({
+  $comment: z.string().optional(),
+  /** The stage height, in px, at which one unit is one pixel. */
+  designHeight: z.number().positive(),
+  /** The narrowest stage the layout is drawn for, in units; a narrower stage has smaller units. */
+  minWidth: z.number().positive(),
+  /** The backdrop is laid out with CSS `cover` anchored at the bottom; `floor` is its floor line, a fraction of its height. */
+  backdrop: z.strictObject({ image: z.literal('backdrop'), aspect: z.number().positive(), floor: fraction }),
+  art: z.partialRecord(image, art),
+  props: z.array(z.discriminatedUnion('kind', [platform, ladder, prop])).min(1),
+  herd: z.strictObject({ on: id, x: anchorX })
+})
+
+export type SceneMap = z.infer<typeof sceneMapSchema>
+type MapProp = SceneMap['props'][number]
+type PlatformProp = Extract<MapProp, { kind: 'platform' }>
+
+type StandingProp = Extract<MapProp, { kind: 'prop' }>
+
+/** What a wall prop gets wrong: it needs an elevation and carries no station or door. */
+function wallErrors(item: StandingProp, at: string): string[] {
+  const missing = item.elevation === undefined ? [`${at}: every wall prop needs an elevation`] : []
+  return item.stations?.length || item.door ? [...missing, `${at}: a wall prop has no station or door`] : missing
+}
+
+/** What a standing prop (`kind: 'prop'`) gets wrong about its ground, wall elevation, stations or door. */
+function standingErrors(item: StandingProp, at: string, platforms: Set<string>): string[] {
+  if (item.on === 'wall') return wallErrors(item, at)
+  return [
+    ...(item.on !== 'floor' && !platforms.has(item.on) ? [`${at}: stands on "${item.on}", which is not floor, wall or an earlier platform`] : []),
+    ...(item.elevation !== undefined ? [`${at}: elevation is for wall props only`] : []),
+    ...(item.door && item.on !== 'floor' ? [`${at}: a door stands on the floor`] : [])
+  ]
+}
+
+/** The cross-references zod cannot see: unique ids, known grounds and platforms, art for every image, wall-only fields. */
+function referenceErrors(map: SceneMap): string[] {
+  const errors: string[] = []
+  const ids = new Set<string>()
+  const unique = (kind: string, value: string): void => {
+    if (ids.has(`${kind}:${value}`)) errors.push(`duplicate ${kind} id "${value}"`)
+    ids.add(`${kind}:${value}`)
+  }
+  const platforms = new Set<string>()
+  map.props.forEach((item, i) => {
+    const at = `props[${i}] "${item.id}"`
+    unique('prop', item.id)
+    if (!map.art[item.image]) errors.push(`${at}: no art entry for "${item.image}"`)
+    if (item.kind === 'platform') platforms.add(item.id)
+    if (item.kind === 'ladder' && !platforms.has(item.to)) errors.push(`${at}: climbs to "${item.to}", which is not an earlier platform`)
+    if (item.kind !== 'prop') return
+    errors.push(...standingErrors(item, at, platforms))
+    for (const entry of item.stations ?? []) unique('station', entry.id)
+    if (item.door) unique('door', item.door.id)
+  })
+  if (map.herd.on !== 'floor' && !platforms.has(map.herd.on)) errors.push(`herd: stands on "${map.herd.on}", which is not floor or a platform`)
+  if (!map.props.some((item) => item.kind === 'prop' && item.door)) errors.push('the map has no door')
+  return errors
+}
+
+/** Validates a parsed `scene.json`; throws one error listing every problem (an unknown prop or action names it). */
+export function loadSceneMap(json: unknown): SceneMap {
+  const parsed = sceneMapSchema.safeParse(json)
+  if (!parsed.success) {
+    const lines = parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+    throw new Error(`scene.json is invalid:\n${lines.join('\n')}`)
+  }
+  const errors = referenceErrors(parsed.data)
+  if (errors.length > 0) throw new Error(`scene.json is invalid:\n${errors.join('\n')}`)
+  return parsed.data
+}
+
+interface Rect { x: number; y: number; width: number; height: number }
+
+/**
+ * A prop to draw: `box` is its trimmed art on the stage and `imageRect` the whole image's rectangle (the background size
+ * and position that show the trimmed art in `box`). A ladder's `imageRect` is ladder.png stretched to its height.
+ */
+interface PlacedProp {
+  id: string
+  image: SceneImage
+  layer: SceneMap['props'][number]['layer']
+  box: Rect
+  imageRect: Rect
+}
+
+export interface SceneLayout {
+  width: number
+  height: number
+  /** Pixels per scene unit. */
+  unit: number
+  floorY: number
+  /** In draw order (`layer`, then file order). */
+  props: PlacedProp[]
+  /** Props that did not fit this stage, with everything that depended on them. */
+  dropped: string[]
+  scene: AnticsScene
+}
+
+interface Placed { item: MapProp; box: Rect; imageRect: Rect; surface?: WalkSurface }
+
+interface Stage {
+  map: SceneMap
+  width: number
+  height: number
+  unit: number
+  floorY: number
+  placed: Map<string, Placed>
+  stations: Array<{ x: number; surface: WalkSurface }>
+}
+
+const LAYERS: Record<PlacedProp['layer'], number> = { wall: 0, floor: 1, platform: 2, deck: 3 }
+
+function anchoredX(x: SceneMap['herd']['x'], from: number, to: number, unit: number): number {
+  if (x.anchor === 'left') return from + x.offset * unit
+  if (x.anchor === 'right') return to - x.offset * unit
+  return (from + to) / 2 + x.offset * unit
+}
+
+/** The whole image's box for a trimmed box `box` (`scaleY` differs from the width's only for a stretched ladder). */
+function imageBox(box: Rect, trim: readonly [number, number, number, number]): Rect {
+  const width = box.width / (trim[2] - trim[0])
+  const height = box.height / (trim[3] - trim[1])
+  return { x: box.x - trim[0] * width, y: box.y - trim[1] * height, width, height }
+}
+
+const overlaps = (a: Rect, b: Rect): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+const insideStage = (stage: Stage, box: Rect): boolean =>
+  box.x >= 0 && box.y >= 0 && box.x + box.width <= stage.width && box.y + box.height <= stage.height
+
+/** The surface a prop stands on and the span it is anchored in: the floor, a placed platform's deck, or the wall. */
+function groundOf(stage: Stage, on: string): { surface?: WalkSurface; from: number; to: number; y: number } | null {
+  if (on === 'floor' || on === 'wall') {
+    return { surface: on === 'floor' ? floorSurface(stage) : undefined, from: 0, to: stage.width, y: stage.floorY }
+  }
+  const surface = stage.placed.get(on)?.surface
+  return surface ? { surface, from: surface.x, to: surface.x + surface.width, y: surface.y } : null
+}
+
+const floorSurface = (stage: Stage): WalkSurface => ({ id: 'floor', kind: 'floor', x: 0, y: stage.floorY, width: stage.width })
+
+function placePlatform(stage: Stage, item: PlatformProp): Placed {
+  const { trim, aspect } = stage.map.art[item.image]!
+  const width = item.width * stage.unit
+  // The trimmed box's height follows from its width and the image's own aspect ratio.
+  const height = width / aspect * (trim[3] - trim[1]) / (trim[2] - trim[0])
+  const deckY = stage.floorY - item.elevation * stage.unit
+  const centre = anchoredX(item.x, 0, stage.width, stage.unit)
+  const box = { x: centre - width / 2, y: deckY - item.deck.y * height, width, height }
+  const left = box.x + item.deck.left * width
+  const surface: WalkSurface = { id: item.id, kind: 'platform', x: left, y: deckY, width: (item.deck.right - item.deck.left) * width }
+  return { item, box, imageRect: imageBox(box, trim), surface }
+}
+
+function placeLadder(stage: Stage, item: Extract<MapProp, { kind: 'ladder' }>): Placed | null {
+  const deck = stage.placed.get(item.to)?.surface
+  if (!deck) return null
+  const width = item.width * stage.unit
+  const centre = anchoredX(item.x, deck.x, deck.x + deck.width, stage.unit)
+  const top = deck.y - item.above * stage.unit
+  const box = { x: centre - width / 2, y: top, width, height: stage.floorY - top }
+  if (centre < deck.x || centre > deck.x + deck.width) return null
+  return { item, box, imageRect: imageBox(box, stage.map.art.ladder!.trim) }
+}
+
+function placeProp(stage: Stage, item: StandingProp): Placed | null {
+  const ground = groundOf(stage, item.on)
+  if (!ground) return null
+  const { trim, aspect } = stage.map.art[item.image]!
+  const height = item.height * stage.unit
+  const width = height * aspect * (trim[2] - trim[0]) / (trim[3] - trim[1])
+  const centre = anchoredX(item.x, ground.from, ground.to, stage.unit)
+  const bottom = ground.y - (item.elevation ?? 0) * stage.unit
+  const box = { x: centre - width / 2, y: bottom - height, width, height }
+  if (ground.surface && ground.surface.kind === 'platform' && (box.x < ground.from || box.x + width > ground.to)) return null
+  return { item, box, imageRect: imageBox(box, trim), surface: ground.surface }
+}
+
+/** A placed prop may overlap the platform it stands on or climbs to; nothing else. */
+function related(a: MapProp, b: MapProp): boolean {
+  const leansOn = (x: MapProp, y: MapProp): boolean => (x.kind === 'prop' && x.on === y.id) || (x.kind === 'ladder' && x.to === y.id)
+  return leansOn(a, b) || leansOn(b, a)
+}
+
+/**
+ * The use-points a placed prop adds, or null when one is nearer than `STATION_GAP` to an end of its surface or to
+ * another station's use-point (the distance between the two points, so a deck station may stand above a floor one).
+ */
+function stationPoints(stage: Stage, placed: Placed): Array<{ x: number; surface: WalkSurface }> | null {
+  const { item, box, surface } = placed
+  if (item.kind !== 'prop' || !item.stations?.length || !surface) return []
+  const points = item.stations.map((entry) => ({ x: box.x + entry.at * box.width, surface }))
+  const taken = [...stage.stations]
+  for (const point of points) {
+    if (point.x - surface.x < STATION_GAP || surface.x + surface.width - point.x < STATION_GAP) return null
+    if (taken.some((other) => Math.hypot(other.x - point.x, other.surface.y - surface.y) < STATION_GAP)) return null
+    taken.push(point)
+  }
+  return points
+}
+
+function place(stage: Stage, item: MapProp): void {
+  const placed = item.kind === 'platform' ? placePlatform(stage, item)
+    : item.kind === 'ladder' ? placeLadder(stage, item) : placeProp(stage, item)
+  if (!placed || !insideStage(stage, placed.box)) return
+  for (const other of stage.placed.values()) {
+    if (!related(item, other.item) && overlaps(placed.box, other.box)) return
+  }
+  const points = stationPoints(stage, placed)
+  if (!points) return
+  stage.stations.push(...points)
+  stage.placed.set(item.id, placed)
+}
+
+/** The engine scene of the placed props. */
+function sceneOf(stage: Stage, herd: SurfacePoint): AnticsScene {
+  const placed = [...stage.placed.values()]
+  const floor = floorSurface(stage)
+  const ladders: Ladder[] = placed.flatMap(({ item, box }) => item.kind === 'ladder'
+    ? [{ id: item.id, x: box.x + box.width / 2, top: stage.placed.get(item.to)!.surface!.y, bottom: floor.y }] : [])
+  return {
+    width: stage.width,
+    height: stage.height,
+    surfaces: [floor, ...placed.flatMap(({ item, surface }) => (item.kind === 'platform' ? [surface!] : []))],
+    ladders,
+    jumps: [],
+    stations: placed.flatMap(({ item, box, surface }) => item.kind === 'prop' && surface
+      ? (item.stations ?? []).map((entry) => ({ id: entry.id, surfaceId: surface.id, x: box.x + entry.at * box.width,
+        facing: entry.facing, allows: [...entry.allows] }))
+      : []),
+    herdSpot: herd,
+    doors: placed.flatMap(({ item, box }) => item.kind === 'prop' && item.door
+      ? [{ id: item.door.id, surfaceId: 'floor', x: box.x + box.width / 2, facing: item.door.facing }] : [])
+  }
+}
+
+/** Drops each platform no door reaches, with whatever stands on it or climbs to it; true when anything was dropped. */
+function dropUnreachable(stage: Stage, scene: AnticsScene): boolean {
+  const graph = buildGraph(scene)
+  const door = scene.doors[0]!
+  const unreachable = scene.surfaces.filter((surface) => surface.kind === 'platform' &&
+    !findRoute(graph, door, { surfaceId: surface.id, x: surface.x + surface.width / 2 }, 'walk'))
+  for (const surface of unreachable) {
+    const platform = stage.placed.get(surface.id)!.item
+    for (const [key, { item }] of stage.placed) {
+      if (item === platform || related(item, platform)) stage.placed.delete(key)
+    }
+  }
+  return unreachable.length > 0
+}
+
+/** Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. */
+export function layoutScene(map: SceneMap, viewport: { width: number; height: number }): SceneLayout {
+  const { width, height } = viewport
+  const unit = Math.min(height / map.designHeight, width / map.minWidth)
+  const backdropHeight = Math.max(width / map.backdrop.aspect, height)
+  const floorY = height - (1 - map.backdrop.floor) * backdropHeight
+  const stage: Stage = { map, width, height, unit, floorY, placed: new Map(), stations: [] }
+  for (const item of map.props) place(stage, item)
+  const herdGround = groundOf(stage, map.herd.on) ?? groundOf(stage, 'floor')!
+  const herdOf = (): SurfacePoint => ({ surfaceId: herdGround.surface!.id, x: anchoredX(map.herd.x, herdGround.from, herdGround.to, unit) })
+  let scene = sceneOf(stage, herdOf())
+  if (scene.doors.length === 0) throw new Error(`No door of the scene map fits a ${width}x${height} stage`)
+  while (dropUnreachable(stage, scene)) scene = sceneOf(stage, herdOf())
+  const props = [...stage.placed.values()]
+    .map(({ item, box, imageRect }) => ({ id: item.id, image: item.image, layer: item.layer, box, imageRect }))
+    .sort((a, b) => LAYERS[a.layer] - LAYERS[b.layer])
+  return { width, height, unit, floorY, props, dropped: map.props.map((item) => item.id).filter((key) => !stage.placed.has(key)), scene }
+}

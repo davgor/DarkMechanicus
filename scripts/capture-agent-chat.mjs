@@ -8,8 +8,8 @@
  *
  * `--page antics` captures `preview/antics/actions.html` the same way instead (built with the repository as Vite's root,
  * since its globs start at `/src` and `/build`): ANTICS_STATES, each judged by its loaded images and page errors.
- * `--page antics-scene` captures `preview/antics/scene.html` (the scene layers, alone and under the Antics pane glass):
- * ANTICS_SCENE_STATES, judged the same way.
+ * `--page antics-scene` captures `preview/antics/scene.html` (the scene map's layout, alone, under the Antics pane glass
+ * and with the map's debug overlay on the real stage right of the sidebar): ANTICS_SCENE_STATES, judged the same way.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -61,8 +61,13 @@ export const S3_STATES = Object.freeze([
 
 /** The Antics preview's states: every atlas (with stand-ins) and the identity masters, at both capture sizes. */
 export const ANTICS_STATES = Object.freeze(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
-/** The Antics scene preview's states: the layers alone and under the Antics transcript pane, at both capture sizes. */
-export const ANTICS_SCENE_STATES = Object.freeze(['scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440'])
+/**
+ * The Antics scene preview's states: the layers alone, under the Antics transcript pane, and with the scene map's debug
+ * overlay on the stage right of the 272 px sidebar, at both capture sizes.
+ */
+export const ANTICS_SCENE_STATES = Object.freeze([
+  'scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440', 'scene-overlay-stage-1024', 'scene-overlay-stage-1440'
+])
 
 /** Per state, from loading its URL to `#observations[data-ready="1"]`. */
 export const STATE_DEADLINE_MS = 15_000
@@ -828,7 +833,9 @@ const ANTICS_VIEW_RULES = [
   ['actions', (o) => (o.rows > 0 ? null : 'no atlas row')],
   ['masters', (o) => (o.masters === 12 ? null : `expected six masters on two tiles; got ${o.masters} figures`)],
   ['scene', (o) => (o.layers > 0 ? null : 'no scene layer')],
-  ['scene-glass', (o) => (o.panes === 1 ? null : `expected one glass pane; got ${o.panes}`)]
+  ['scene-glass', (o) => (o.panes === 1 ? null : `expected one glass pane; got ${o.panes}`)],
+  ['scene-overlay', (o) => (o.overlays === 1 && o.stations >= 3 && o.surfaces >= 1 ? null
+    : `expected the map overlay with surfaces and at least three stations; got ${o.overlays} overlays, ${o.surfaces} surfaces, ${o.stations} stations`)]
 ]
 
 /** What an Antics state's observations must show: no page error, every image decoded, and its atlases, masters or layers. */
