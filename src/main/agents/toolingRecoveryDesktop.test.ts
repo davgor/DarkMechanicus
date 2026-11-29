@@ -111,7 +111,7 @@ it('advises only active peers once and exposes no project diagnostic or incident
   const result = await f.desktop.dispatch(escalation, context(f.caller)) as { incidentId: string }
   const read = (chat: ChatRecord) => f.desktop.dispatch({ op: 'recovery_context', args: { chatId: chat.id, generation: 'fixture-start' } }, context(chat)) as { messages: { id: string; text: string }[] }
   const notice = read(peer).messages[0]!
-  expect(notice.text).toContain('already working on a Dark Mechanicus failure in get_ticket')
+  expect(notice.text).toContain('a Techmarine is already repairing a Dark Mechanicus failure in get_ticket')
   expect(notice.text).toContain(result.incidentId)
   expect(notice.text).not.toContain(diagnostic.message)
   expect(read(idle)).toEqual({ messages: [] })
@@ -140,7 +140,7 @@ it('isolates notice delivery failures and pastes a generic advisory once to a li
     diagnostic: { ...diagnostic, command: privateCommand } } }
   expect(await f.desktop.dispatch(escalation, context(f.caller))).toMatchObject({ connection: 'connected', problem: null })
   expect(f.onNoticeError).toHaveBeenCalledExactlyOnceWith(failure)
-  expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(claude, expect.stringContaining('already working on a Dark Mechanicus failure'))
+  expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(claude, expect.stringContaining('a Techmarine is already repairing a Dark Mechanicus failure'))
   expect(f.pasteIfRunning.mock.calls[0]![1]).not.toContain(privateCommand)
   expect(f.ledger.pending().some(entry => entry.chatId === unsupported.id)).toBe(false)
   await f.desktop.poll('projectless')
@@ -167,7 +167,7 @@ it('stops advertising a repair once its repair agent reports availability', asyn
     op: 'recover_tooling', args: { action: 'escalate', incidentId: 'resolved-notice', diagnostic }
   }, context(f.caller)) as { incidentId: string; repairChatId: string }
   const read = { op: 'recovery_context', args: { chatId: peer.id, generation: 'fixture-start' } } as const
-  expect(f.desktop.dispatch(read, context(peer))).toMatchObject({ messages: [{ text: expect.stringContaining('already working') }] })
+  expect(f.desktop.dispatch(read, context(peer))).toMatchObject({ messages: [{ text: expect.stringContaining('a Techmarine is already repairing') }] })
   f.live.delete(repairChatId)
   expect(f.desktop.dispatch(read, context(peer))).toEqual({ messages: [] })
   f.live.add(repairChatId)

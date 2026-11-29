@@ -72,6 +72,13 @@ describe('cliInstructions', () => {
     expect(guidance).toMatch(/Save.*only.*plan/i)
     expect(guidance).toMatch(/authorized single card.*not.*unsolicited epic.*Save/i)
   })
+
+  it.each(['planner', 'orchestrator'] as const)('tells a %s that recover_tooling starts the Techmarine, which alone reports the repair available', (role) => {
+    const guidance = cliInstructions({ cli: CLI, role, allowSave: false })
+    expect(guidance).toContain('start the Techmarine, a dedicated repair orchestrator')
+    expect(guidance).toContain('Only the Techmarine (the repair chat) can report available')
+    expect(cliInstructions({ cli: CLI, role: 'worker', allowSave: false })).not.toContain('Techmarine')
+  })
 })
 
 describe('cliInstructions: a project-less chat', () => {

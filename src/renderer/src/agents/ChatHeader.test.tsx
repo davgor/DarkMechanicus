@@ -46,3 +46,26 @@ describe('ChatHeader GUI switch', () => {
     expect(gui()).not.toBeNull()
   })
 })
+
+describe('ChatHeader role chip', () => {
+  const chip = (): HTMLElement => screen.getByRole('list', { name: 'Chat details' }).querySelector<HTMLElement>('.chat-chip')!
+
+  it('reads Techmarine, with its icon and role colour hook, for a tooling repair chat', () => {
+    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Techmarine: get_ticket', role: 'orchestrator', repairIncidentId: 'ti_1' })} agentName="Skitarii" fact="Running" />)
+    expect(chip().textContent).toBe('Techmarine')
+    expect(chip().dataset.role).toBe('Techmarine')
+    expect(chip().querySelector('svg.role-art')?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.queryByText('Orchestrator')).toBeNull()
+  })
+
+  it.each([
+    ['orchestrator', 'run-1', 'Orchestrator'],
+    ['orchestrator', undefined, 'Orchestrator'],
+    ['planner', undefined, 'Planner']
+  ] as const)('keeps the %s role label without the Techmarine icon (run %s)', (role, runId, label) => {
+    render(<ChatHeader chat={chatRecord({ id: 'o', role, ...(runId === undefined ? {} : { runId }) })} agentName="Skitarii" fact="Running" />)
+    expect(chip().textContent).toBe(label)
+    expect(chip().dataset.role).toBeUndefined()
+    expect(chip().querySelector('svg')).toBeNull()
+  })
+})

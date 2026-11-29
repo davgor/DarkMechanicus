@@ -129,7 +129,7 @@ function fingerprint(state: ChatMailState): string {
 }
 
 /**
- * How a mail card names a side: the callsign the chat record gives (Magos, Lexmechanic) when the chat is one of this
+ * How a mail card names a side: the callsign the chat record gives (Magos, Lexmechanic, Techmarine) when the chat is one of this
  * folder's and not bound to another epic than `self`; otherwise the mailbox's stored name, labelled as a name.
  */
 function mailParty(self: ChatRecord, chat: ChatRecord | undefined, name: string): ChatMailParty {

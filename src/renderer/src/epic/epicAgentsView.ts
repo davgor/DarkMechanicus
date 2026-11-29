@@ -47,6 +47,7 @@ export function defaultAgentChatId(chats: readonly ChatRecord[], run: RunView | 
 
 /** What the chat is to the epic, shown under its name. */
 function chatKindLabel(chat: ChatRecord, run: RunView | null): string {
+  if (chat.repairIncidentId !== undefined) return 'Techmarine repair'
   if (chat.transferEpicId !== undefined) return 'Transfer'
   if (chat.conversation !== undefined) return 'Conversation'
   if (chat.role === 'planner') return 'Planner'

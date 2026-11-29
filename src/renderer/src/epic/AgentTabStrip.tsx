@@ -10,6 +10,7 @@ import type { RunView } from '../../../shared/domain/views'
 import { useAgentChat } from '../agentChat/useAgentChat'
 import { LexmechanicArt } from '../agentRoles/LexmechanicArt'
 import { MagosArt } from '../agentRoles/MagosArt'
+import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { agentName } from '../agents/agentText'
 import { useLiveTerminal } from '../agents/liveTerminals'
 import { useChatMail } from '../agents/useAgentMail'
@@ -57,7 +58,9 @@ function useSignals(): [ReadonlyMap<string, AgentTabSignals>, Report] {
 function TabIcon({ callsign }: { callsign: AgentTab['callsign'] }): JSX.Element {
   return (
     <span className="ats-icon" aria-hidden="true">
-      {callsign === 'Magos' ? <MagosArt size={16} /> : callsign === 'Lexmechanic' ? <LexmechanicArt size={16} /> : <Icon name="agent" />}
+      {callsign === 'Magos' ? <MagosArt size={16} />
+        : callsign === 'Lexmechanic' ? <LexmechanicArt size={16} />
+          : callsign === 'Techmarine' ? <TechmarineArt size={16} /> : <Icon name="agent" />}
     </span>
   )
 }
@@ -189,7 +192,7 @@ function TabItem({ tab, selected, agent, onSelect, onClose }: {
   onClose(): void
 }): JSX.Element {
   return (
-    <div className={classNames('ats-tab', selected && 'is-active glass', !tab.live && 'is-stopped')}>
+    <div className={classNames('ats-tab', selected && 'is-active glass', !tab.live && 'is-stopped')} data-role={tab.callsign ?? undefined}>
       <button type="button" role="tab" className="ats-select" data-chat-id={tab.chatId} aria-selected={selected}
         aria-label={tabLabel(tab)} tabIndex={selected ? 0 : -1} title={tabTooltip(tab, agent)} onClick={onSelect}>
         <TabIcon callsign={tab.callsign} />

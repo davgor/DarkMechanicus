@@ -11,6 +11,8 @@ import type { ChatItem, ChatRecord } from '../../src/shared/agents/chat'
 import type { AgentView, TrackedFolderView } from '../../src/shared/desktop/api'
 import type { PlanView } from '../../src/shared/domain/views'
 import { AgentRolePicker } from '../../src/renderer/src/agentRoles/AgentRolePicker'
+import { ChatHeader } from '../../src/renderer/src/agents/ChatHeader'
+import { ChatRow } from '../../src/renderer/src/sidebar/ChatRow'
 import { AgentChat } from '../../src/renderer/src/agentChat/AgentChat'
 import { FirstPromptDialog } from '../../src/renderer/src/agents/ChatDialogs'
 import { agentChatScenarioClockStart, agentChatScenarios } from '../../src/renderer/src/agentChat/__mocks__/agentChatScenario'
@@ -43,7 +45,7 @@ declare global {
   interface Window { __errors: string[] }
 }
 
-type Mount = 'epic' | 'chat' | 'models' | 'composer' | 'settings' | 'roles' | 'newChat' | 'newChatModel' | 'mail'
+type Mount = 'epic' | 'chat' | 'models' | 'composer' | 'settings' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
 interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
@@ -90,6 +92,13 @@ const DM442: Callsign = { role: 'Acolyte', ticketKey: 'DM-442', ordinal: null, p
 const WORKER_DM2 = chatRecord({
   id: 'chat_dm2', folder: FOLDER.path, role: 'worker', epicId: 'ep_1', surface: 'gui', title: 'Acolyte:DM-2', createdAt: '2026-03-01T09:00:00.000Z'
 })
+/** The tooling repair chat `recover_tooling` started for the epic's failed get_ticket: the Techmarine. */
+const TECHMARINE = chatRecord({
+  id: 'chat_techmarine', folder: FOLDER.path, role: 'orchestrator', allowSave: false, agent: 'omp', epicId: 'ep_1', surface: 'gui',
+  title: 'Techmarine: get_ticket', repairIncidentId: 'ti_fixture', cardId: 'kc_fixture', createdAt: '2026-03-01T11:00:00.000Z',
+  updatedAt: '2026-03-01T11:30:00.000Z'
+})
+const TECHMARINE_CALLSIGN: Callsign = { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false }
 
 // ---------------------------------------------------------------------------------------------- DOM helpers
 
@@ -273,6 +282,21 @@ function namedApproval(): AgentChatSnapshot {
       ...prompt, id: 'approval-442', title: 'Run npm test?', detail: 'Run the targeted tests for DM-442.', threadId: 'th-442', callsign: DM442,
       attributed: true, arbitration: { state: 'escalated', reason: 'npm test is on your always-ask list.' },
       tool: { name: 'Bash', input: { command: 'npm test' } }
+    }
+  }
+}
+
+/** The Techmarine's own approval, docked over its conversation: the heading names it by the callsign its record grants. */
+function techmarineApproval(): AgentChatSnapshot {
+  const base = scenarios.approval.snapshot
+  const prompt = base.pending as Extract<PendingPrompt, { kind: 'approval' }>
+  return {
+    ...base,
+    status: 'busy',
+    pending: {
+      ...prompt, id: 'approval-techmarine', title: 'Run the typecheck?', detail: 'Verify the get_ticket repair before review.', threadId: null,
+      callsign: TECHMARINE_CALLSIGN, attributed: true, arbitration: { state: 'off', reason: null },
+      tool: { name: 'Bash', input: { command: 'npm run typecheck' } }
     }
   }
 }
@@ -731,6 +755,23 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await until(() => $('.ats-tab .ats-unread'), 'the Lexmechanic tab’s unread dot')
       await chatLoaded()
+    }
+  },
+  // The Techmarine (the tooling repair chat) beside the run's Magos: its sidebar row, header chip, tree root, tab and the
+  // approval it docks, each naming it from its record.
+  'techmarine-chip': {
+    mount: 'techmarine',
+    seed: (context) => {
+      snapshot(context, techmarineApproval())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, TECHMARINE]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await selectNode('Techmarine')
+      await until(() => $('.ats-tab.is-active[data-role="Techmarine"] .ats-icon svg.role-art'), 'the selected Techmarine tab with its icon')
+      await until(() => text($('.agent-prompt h3'))?.startsWith('Techmarine wants to run') === true, 'the Techmarine’s docked approval card')
+      await until(() => $('.chat-row-role svg.role-art') && $('.chat-chip[data-role="Techmarine"] svg.role-art'), 'the sidebar icon and header chip')
     }
   }
 }
@@ -1451,6 +1492,55 @@ function agentTabsObservations(): Record<string, unknown> | null {
   }
 }
 
+/** Whether `element`'s text is painted in the Techmarine role colour, as the page resolves `--role-techmarine`. */
+function inRoleColour(element: HTMLElement | null): boolean {
+  if (element === null) return false
+  const probe = document.createElement('span')
+  probe.style.color = 'var(--role-techmarine)'
+  document.body.append(probe)
+  const role = getComputedStyle(probe).color
+  probe.remove()
+  return getComputedStyle(element).color === role
+}
+
+/** A rendered Techmarine icon: its drawn size, and whether it is the Techmarine's own art. */
+function techmarineIcon(scope: Element | null): { width: number; height: number } | null {
+  const art = scope?.querySelector<SVGElement>('svg.role-art') ?? null
+  if (art === null || art.querySelector('.ra-stroke-techmarine') === null) return null
+  const box = art.getBoundingClientRect()
+  return { width: Math.round(box.width), height: Math.round(box.height) }
+}
+
+/** A Techmarine role chip: its text, role hook, icon and whether its text wears the role colour. */
+function techmarineChip(chip: HTMLElement | null): Record<string, unknown> {
+  return { chip: text(chip), role: chip?.dataset.role ?? null, icon: techmarineIcon(chip), coloured: inRoleColour(chip) }
+}
+
+/** The Techmarine's tab: its accessible name, whether it is active, its icon and its role-colour mark. */
+function techmarineTab(): Record<string, unknown> | null {
+  const tab = $('.ats-tab[data-role="Techmarine"]')
+  if (tab === null) return null
+  return {
+    name: $('[role="tab"]', tab)?.getAttribute('aria-label') ?? null, active: tab.classList.contains('is-active'),
+    icon: techmarineIcon($('.ats-icon', tab)), marked: getComputedStyle(tab).boxShadow.includes('inset')
+  }
+}
+
+/** The techmarine-chip state: the Techmarine's sidebar icon, header chip, tree root chip, tab and docked approval heading. */
+function techmarineObservations(): Record<string, unknown> | null {
+  const side = $('.preview-techmarine-side')
+  if (side === null) return null
+  const sideIcon = $('.chat-row-role', side)
+  const treeRow = treeItem('Techmarine')
+  return {
+    sidebar: { label: sideIcon?.getAttribute('aria-label') ?? null, icon: techmarineIcon(sideIcon), rowsWithIcon: side.querySelectorAll('.chat-row-role').length },
+    header: techmarineChip($('.chat-header .chat-chip')),
+    tree: { ...techmarineChip(treeRow && $(':scope > .at-row .at-chip', treeRow)), selected: treeRow?.getAttribute('aria-selected') === 'true' },
+    tab: techmarineTab(),
+    cardHeading: text($('.agent-prompt h3'))
+  }
+}
+
 /** The mail-card state's transcript: rows in order (mail or item) and each card's head, body and whether markup rendered. */
 function mailObservations(mail: FakeChatMail | null): Record<string, unknown> | null {
   const cards = [...document.querySelectorAll<HTMLElement>('.chat-mail')]
@@ -1708,7 +1798,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     composers: composerObservations(),
     transcript: transcriptObservations(),
     mail: mailObservations(context?.chatMail ?? null),
-    agentTabs: agentTabsObservations(),
+    agentTabs: agentTabsObservations(), techmarine: techmarineObservations(),
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
@@ -1796,6 +1886,7 @@ function render(mount: Mount, context: Seeded): JSX.Element {
     </div></ClockContext.Provider>
   }
   if (mount === 'mail') return mailChat(context)
+  if (mount === 'techmarine') return techmarinePage(context)
   if (mount === 'composer') {
     const dm = new FakeDm()
     dm.agentChat = context.chatApi
@@ -1808,8 +1899,13 @@ function render(mount: Mount, context: Seeded): JSX.Element {
       {pane('Busy Magos', 'fixture-busy-chat', context.busyChatApi)}
     </div></ClockContext.Provider>
   }
+  return epicWorkspace(context)
+}
+
+/** The epic workspace over the seeded backend: the epic mount, and the main column of the Techmarine page. */
+function epicWorkspace(context: Seeded): JSX.Element {
   window.dm = context.backend
-  return <ClockContext.Provider value={clock}><ViewMemoryContext.Provider value={createViewMemory()}>
+  return <ClockContext.Provider value={context.clock}><ViewMemoryContext.Provider value={createViewMemory()}>
     <AgentMailContext.Provider value={context.epicMail ? epicMailStore(context) : null}><div className="preview-epic-agent">
       <EpicWorkspace folder={context.folder} epicId="ep_1" refreshToken={0} onChanged={() => undefined} onOpenEpic={() => undefined}
         onDeleted={() => undefined} orchestration={fakeOrchestration({ chats: context.chats, agents: context.agents, statuses: context.statuses })}
@@ -1818,12 +1914,34 @@ function render(mount: Mount, context: Seeded): JSX.Element {
   </ViewMemoryContext.Provider></ClockContext.Provider>
 }
 
+/**
+ * The Techmarine's surfaces on one page: the sidebar's chat rows (the Techmarine selected among the epic's chats), the
+ * folder chat view's header for its record, and the epic's Agent stage with its tab, tree root and docked approval.
+ */
+function techmarinePage(context: Seeded): JSX.Element {
+  const rows = [TECHMARINE, { ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+  return <div className="preview-techmarine">
+    <aside className="sidebar preview-techmarine-side" aria-label="Chats">
+      <ul className="chat-list">
+        {rows.map((chat) => <li key={chat.id}>
+          <ChatRow chat={chat} agents={context.agents} signInWaiting={false} selected={chat.id === TECHMARINE.id}
+            onOpen={() => undefined} onRename={() => undefined} onDelete={() => undefined} />
+        </li>)}
+      </ul>
+    </aside>
+    <div className="preview-techmarine-main">
+      <ChatHeader chat={TECHMARINE} agentName="Skitarii" fact="Running" />
+      {epicWorkspace(context)}
+    </div>
+  </div>
+}
+
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
-  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true
+  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
