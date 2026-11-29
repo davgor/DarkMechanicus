@@ -301,7 +301,9 @@ describe('impulses: wall corners', () => {
     expect(actorOf(world, 'a1').x).toBeGreaterThan(1595)
     expect(actorOf(world, 'a1').x).toBeLessThanOrEqual(1600)
   })
+})
 
+describe('impulses: near-wall flights', () => {
   it('lands a near-wall fling where its unclamped path crosses a narrow platform, and only there', () => {
     const scene: AnticsScene = { ...FIXTURE_SCENE, surfaces: [...FIXTURE_SCENE.surfaces,
       { id: 'pin', kind: 'platform', x: 1520, y: 520, width: 10 }] }
