@@ -1,34 +1,44 @@
 /**
  * Checks Antics art against the contract in docs/antics/art-bible.md. Development-time only; the app never runs it.
  *
- *   node scripts/antics/check-atlas.mjs <dir> [--role <role>]     every atlas named by <dir>/atlas.json
- *   node scripts/antics/check-atlas.mjs <dir> --scene [--max-luminance]   every PNG in a scene folder (no atlas.json);
- *                                                                          `--max-luminance` alone implies `--scene`
+ *   node scripts/antics/check-atlas.mjs <dir> [--role <role>] [--originals <dir|zip>]   every atlas of <dir>/atlas.json
+ *   node scripts/antics/check-atlas.mjs <dir> --scene [--max-luminance] [--originals <dir|zip>]   a scene folder
+ *   node scripts/antics/check-atlas.mjs --contrast-set     the blurred-display rule over the whole Antics contrast set
  *
- * Atlas mode: the mascot's atlas.json schema; each sheet a 1536x1024 8-bit RGBA PNG with a C2PA manifest (`caBX`,
- * which ImageGen writes and no hand edit keeps); every cell's corners at alpha <= 2; each frame's alpha > 16 bounds at
- * least 4 px inside its 512 px cell; each frame's foot anchor within 2 px of the frame's lowest alpha > 128 row (the
- * mascot's drill sheet is the one recorded exemption); and, with `--role`, every action that role's row of the action
- * table requires.
+ * Display-size art (DM-1174, docs/antics/art-originals.md): a PNG listed in src/renderer/src/assets/antics/downscale.json
+ * is committed at display size by scripts/antics/downscale.mjs, and its ImageGen original is archived on the
+ * `antics-art-originals-s6` release. Without `--originals` such a file is checked for its size, its atlas schema, its
+ * manifest entry (committed sha256 and factor) and, for a scene layer, its largest display size at 150 % DPI; the run
+ * says the originals were not checked. With `--originals` (a folder or ZIP laid out by repository path) each original
+ * must exist, carry the C2PA `caBX` chunk ImageGen writes and no edit keeps, match the sha256 of the provenance docs and
+ * the manifest, and reproduce the committed file through the recipe; an atlas's original atlas.json divided by the
+ * factor must equal the committed one; and the geometric rules below run on the originals.
  *
- * Scene mode: every PNG carries C2PA; a `backdrop*.png` may be opaque, every other PNG (a prop) needs transparent
- * corners; and no visible pixel may be brighter than the limit derived from `--glass-bg-pane-antics` (the Antics pane
- * tint) in src/renderer/src/styles.css. `--max-luminance` also prints each file's brightest pixel.
+ * Geometric rules (revision 19's fixed numbers, on a 1536x1024 sheet of 512 px cells): every cell's corners at alpha
+ * <= 2; each frame's alpha > 16 bounds at least 4 px inside its cell; each foot anchor within 2 px of the frame's lowest
+ * alpha > 128 row (the mascot's drill sheet is the one recorded exemption); with `--role`, the role's row of the action
+ * table. A full-size sheet outside the manifest (the mascot's and the Cults atlases) is held to them directly, with C2PA.
+ *
+ * Scene mode adds: a `backdrop*.png` may be opaque, every other PNG (a prop) needs transparent corners, and the
+ * blurred-display contrast rule (scripts/antics/contrast.mjs) under `--glass-bg-pane-antics` must pass for every layer.
+ * `--max-luminance` also prints each layer's brightest blurred colour and the lightest pane alpha it allows.
  *
  * Exits 0 when every check passes and 1 with one line per failure. PNGs are decoded with node:zlib.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from '../mascotFrames.mjs'
+import { blurredDisplay, paneTheme, PANE_TOKEN } from './contrast.mjs'
+import { downscaleAtlas, downscalePng, MANIFEST, originalsReader } from './downscale.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const STYLES = join(ROOT, 'src', 'renderer', 'src', 'styles.css')
 
 const SHEET = { width: 1536, height: 1024 }
 const CELL = 512
 const COLUMNS = 3
+const ROWS = 2
 const FRAMES = 6
 /** Corner pixels may keep ImageGen's faint haze up to this alpha. */
 const MAX_CORNER_ALPHA = 2
@@ -38,6 +48,13 @@ const MIN_MARGIN = 4
 /** Alpha above which a pixel counts as the solid foot, and how far the anchor may sit from it. */
 const FOOT_ALPHA = 128
 const ANCHOR_TOLERANCE = 2
+/** The device scale every display size is checked at (150 % DPI). */
+const DEVICE_SCALE = 1.5
+/**
+ * The fill of an Antics speech bubble in the contrast set: `--panel-3`, the chat bubble fill (agents/chatView.css),
+ * until the bubble ticket (DM-1086) names its own.
+ */
+const BUBBLE_FILL_TOKEN = '--panel-3'
 
 const MOTIONS = ['idle', 'walk', 'run', 'jump', 'climb', 'stumble']
 
@@ -61,6 +78,7 @@ const ANCHOR_EXEMPTIONS = new Map([['08797cc0f5cc7085327e23343103c4be26c4212cc2d
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isPoint = (p) => isObject(p) && Number.isFinite(p.x) && Number.isFinite(p.y)
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex')
+const isCell = (c) => isObject(c) && c.width === c.height && Number.isInteger(c.width) && c.width > 0 && CELL % c.width === 0
 
 /** IHDR facts and whether a C2PA manifest (`caBX` chunk) is present. */
 export function pngInfo(buf) {
@@ -75,10 +93,26 @@ export function pngInfo(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), bitDepth: buf[24], colorType: buf[25], c2pa }
 }
 
+/**
+ * The display-size context of a check: the repository root (repository paths are relative to it), the downscale
+ * manifest's entries by repository path, and the originals reader when `--originals` was given.
+ */
+function context({ root = ROOT, originals } = {}) {
+  const file = join(root, ...MANIFEST.split('/'))
+  const manifest = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { files: [], atlases: [], recipe: {} }
+  return {
+    root, manifest,
+    entries: new Map(manifest.files.map((entry) => [entry.path, entry])),
+    readOriginal: originals ? originalsReader(originals) : null
+  }
+}
+
+const repoPath = (ctx, file) => relative(ctx.root, file).split(sep).join('/')
+
 /** The top-level rules of an atlas.json (the mascot's: src/renderer/src/assets/mascot/atlas.json), as [holds, error]. */
 const ATLAS_RULES = [
   [(a) => a.schemaVersion === 1, 'atlas.json: schemaVersion must be 1'],
-  [(a) => isObject(a.cell) && a.cell.width === CELL && a.cell.height === CELL, `atlas.json: cell must be ${CELL}x${CELL}`],
+  [(a) => isCell(a.cell), `atlas.json: cell must be square, ${CELL} px or ${CELL} px divided by a whole factor`],
   [(a) => typeof a.frameOrder === 'string' && a.frameOrder.startsWith('row-major'), 'atlas.json: frameOrder must be row-major'],
   [(a) => isObject(a.actions) && Object.keys(a.actions).length > 0, 'atlas.json: actions must name at least one action']
 ]
@@ -91,34 +125,38 @@ const CLIP_RULES = [
   [(c) => c.playback === (c.loop ? 'loop' : 'once'), 'playback must be "loop" for a loop, else "once"'],
   [(c) => typeof c.facing === 'string' && c.facing !== '', 'facing must be a string'],
   [(c) => c.renderScale === undefined || c.renderScale > 0, 'renderScale must be positive'],
-  [(c) => isPoint(c.footAnchor), 'footAnchor must be {x, y}']
+  [(c) => isPoint(c.footAnchor), 'footAnchor must be {x, y}'],
+  [(c) => c.cell === undefined || isCell(c.cell), `cell must be square, ${CELL} px divided by a whole factor`]
 ]
 
 const broken = (rules, value) => rules.filter(([holds]) => !holds(value)).map(([, error]) => error)
+const clipCell = (atlas, clip) => (isCell(clip.cell) ? clip.cell : atlas.cell).width
 
-function frameSchemaErrors(name, frame, i) {
+function frameSchemaErrors(name, frame, i, cell) {
   const at = `${name} frame ${i + 1}:`
   if (!isObject(frame)) return [`${at} not an object`]
-  const want = { x: (i % COLUMNS) * CELL, y: Math.floor(i / COLUMNS) * CELL, width: CELL, height: CELL }
+  const want = { x: (i % COLUMNS) * cell, y: Math.floor(i / COLUMNS) * cell, width: cell, height: cell }
   const errors = Object.entries(want).filter(([key, value]) => frame[key] !== value)
-    .map(([key, value]) => `${at} ${key} must be ${value} (row-major ${CELL} px cells)`)
+    .map(([key, value]) => `${at} ${key} must be ${value} (row-major ${cell} px cells)`)
   if (typeof frame.name !== 'string' || frame.name === '') errors.unshift(`${at} name must be a string`)
   if (frame.footAnchor !== undefined && !isPoint(frame.footAnchor)) errors.push(`${at} footAnchor must be {x, y}`)
   return errors
 }
 
-function clipSchemaErrors(name, clip) {
+function clipSchemaErrors(atlas, name, clip) {
   if (!isObject(clip)) return [`${name}: not an object`]
   const errors = broken(CLIP_RULES, clip).map((error) => `${name}: ${error}`)
   if (!Array.isArray(clip.frames) || clip.frames.length !== FRAMES) return [...errors, `${name}: frames must list ${FRAMES} frames`]
-  return [...errors, ...clip.frames.flatMap((frame, i) => frameSchemaErrors(name, frame, i))]
+  if (errors.length > 0) return errors
+  const cell = clipCell(atlas, clip)
+  return clip.frames.flatMap((frame, i) => frameSchemaErrors(name, frame, i, cell))
 }
 
 function schemaErrors(atlas) {
   if (!isObject(atlas)) return ['atlas.json is not an object']
   const errors = broken(ATLAS_RULES, atlas)
-  if (!isObject(atlas.actions)) return errors
-  return [...errors, ...Object.entries(atlas.actions).flatMap(([name, clip]) => clipSchemaErrors(name, clip))]
+  if (!isObject(atlas.actions) || errors.length > 0) return errors
+  return Object.entries(atlas.actions).flatMap(([name, clip]) => clipSchemaErrors(atlas, name, clip))
 }
 
 /** Alpha > `threshold` bounds of one cell, in cell coordinates, or null when the cell is empty. */
@@ -137,23 +175,29 @@ function cellBounds(img, cx, cy, threshold) {
   return x1 < 0 ? null : { x0, y0, x1, y1 }
 }
 
-/** Header errors of one sheet; `img` is the decoded sheet when its frames can be measured (right size, 8-bit RGBA). */
-function sheetErrors(file, label) {
-  if (!existsSync(file)) return { errors: [`${label}: ${basename(file)} is missing`], img: null, buf: null }
-  const buf = readFileSync(file)
-  let info
+const tryInfo = (buf) => {
   try {
-    info = pngInfo(buf)
+    return pngInfo(buf)
   } catch {
-    return { errors: [`${label}: ${basename(file)} is not a PNG`], img: null, buf }
+    return null
   }
-  const errors = []
-  const sized = info.width === SHEET.width && info.height === SHEET.height
+}
+
+/**
+ * Header errors of a PNG of the expected `size` (`{ label, file, size, c2pa }`); with `c2pa`, the C2PA chunk is required
+ * and `img` is the decoded sheet when it can be measured (right size, 8-bit RGBA).
+ */
+function headerErrors(buf, { label, file, size, c2pa }) {
+  const info = tryInfo(buf)
+  if (info === null) return { errors: [`${label}: ${file} is not a PNG`], img: null }
+  const sized = info.width === size.width && info.height === size.height
   const rgba = info.colorType === 6 && info.bitDepth === 8
-  if (!sized) errors.push(`${label}: canvas is ${info.width}x${info.height}, not ${SHEET.width}x${SHEET.height}`)
-  if (!rgba) errors.push(`${label}: not an 8-bit RGBA PNG`)
-  if (!info.c2pa) errors.push(`${label}: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted`)
-  return { errors, img: sized && rgba ? decodePng(buf) : null, buf }
+  const errors = [
+    [sized, `${label}: canvas is ${info.width}x${info.height}, not ${size.width}x${size.height}`],
+    [rgba, `${label}: not an 8-bit RGBA PNG`],
+    [!c2pa || info.c2pa, `${label}: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted`]
+  ].filter(([holds]) => !holds).map(([, error]) => error)
+  return { errors, img: c2pa && sized && rgba ? decodePng(buf) : null }
 }
 
 function frameErrors(img, name, clip, anchorTolerance) {
@@ -193,86 +237,116 @@ function readAtlas(dir) {
 }
 
 function roleErrors(role, actions) {
+  if (role === undefined) return []
   const required = ROLE_ACTIONS[role]
   if (!required) return [`unknown role "${role}" (one of ${Object.keys(ROLE_ACTIONS).join(', ')})`]
   return required.filter((action) => !actions.includes(action)).map((action) => `${role}: missing action "${action}"`)
 }
 
+/** A full-size sheet: 1536x1024 RGBA with C2PA and the geometric rules. */
+function fullSheetErrors(buf, label, file, clip) {
+  const { errors, img } = headerErrors(buf, { label, file, size: SHEET, c2pa: true })
+  if (img === null) return errors
+  return [...errors, ...frameErrors(img, label, clip, ANCHOR_EXEMPTIONS.get(sha256(buf)) ?? ANCHOR_TOLERANCE)]
+}
+
 /**
- * Checks the atlas folder `dir`. With `role`, also requires the role's actions. Returns `{ errors, actions }`.
+ * The checks of a manifest file against its original: present, C2PA, sha256 equal to the manifest's and listed in its
+ * provenance doc, and the recipe reproducing the committed bytes. Returns `{ errors, original }`.
  */
-export function checkAtlasDir(dir, { role } = {}) {
+function originalErrors(ctx, entry, committed) {
+  const original = ctx.readOriginal(entry.path)
+  if (!original) return { errors: [`${entry.path}: original missing from the originals archive`], original: null }
+  const errors = []
+  let info = null
+  try {
+    info = pngInfo(original)
+  } catch {
+    return { errors: [`${entry.path}: the original is not a PNG`], original: null }
+  }
+  if (!info.c2pa) errors.push(`${entry.path}: the original has no C2PA manifest (caBX chunk)`)
+  const digest = sha256(original)
+  if (digest !== entry.original?.sha256) errors.push(`${entry.path}: the original's sha256 ${digest} is not the manifest's`)
+  const doc = join(ctx.root, ...entry.provenance.split('/'))
+  if (!existsSync(doc) || !readFileSync(doc, 'utf8').includes(digest)) {
+    errors.push(`${entry.path}: the original's sha256 ${digest} is not in its provenance doc ${entry.provenance}`)
+  }
+  let recipe = null
+  try {
+    recipe = downscalePng(original, entry.factor)
+  } catch (error) {
+    errors.push(`${entry.path}: the original cannot be decoded (${error.message})`)
+    return { errors, original: null }
+  }
+  if (sha256(recipe) !== sha256(committed)) {
+    errors.push(`${entry.path}: the committed file is not recipe(original) at factor ${entry.factor}`)
+  }
+  return { errors, original }
+}
+
+/** The committed file against its manifest entry: committed sha256 and size. */
+function manifestErrors(entry, buf) {
+  const digest = sha256(buf)
+  return digest === entry.committed?.sha256 ? [] : [`${entry.path}: committed sha256 ${digest} is not the manifest's`]
+}
+
+/** The original atlas.json from the archive, divided by the factors, must equal the committed one. */
+function originalAtlasErrors(ctx, dir, atlas) {
+  const path = repoPath(ctx, join(dir, 'atlas.json'))
+  const original = ctx.readOriginal(path)
+  if (!original) return { errors: [`${path}: original missing from the originals archive`], atlas: null }
+  const parsed = JSON.parse(original.toString('utf8'))
+  const factors = (image) => ctx.entries.get(repoPath(ctx, resolve(dir, image)))?.factor
+  const derived = downscaleAtlas(parsed, factors)
+  const same = JSON.stringify(derived) === JSON.stringify(atlas)
+  return { errors: same ? [] : [`${path}: the committed atlas.json is not the original's divided by its factors`], atlas: parsed }
+}
+
+/**
+ * Checks the atlas folder `dir`. With `role`, also requires the role's actions; with `originals` (a folder or ZIP laid
+ * out by repository path), also checks every display-size sheet against its original. `root` is the repository root
+ * the manifest and the repository paths belong to. Returns `{ errors, actions, originalsChecked }`; `originalsChecked`
+ * is false when display-size sheets were checked without their originals.
+ */
+export function checkAtlasDir(dir, { role, originals, root } = {}) {
+  const ctx = context({ root, originals })
   const { atlas, error } = readAtlas(dir)
-  if (error) return { errors: [error], actions: [] }
+  if (error) return { errors: [error], actions: [], originalsChecked: true }
   const actions = isObject(atlas?.actions) ? Object.keys(atlas.actions) : []
-  const errors = [...schemaErrors(atlas), ...(role === undefined ? [] : roleErrors(role, actions))]
-  if (errors.length > 0) return { errors, actions }
-  for (const [name, clip] of Object.entries(atlas.actions)) {
-    const sheet = sheetErrors(resolve(dir, clip.image), name)
-    errors.push(...sheet.errors)
-    if (sheet.img !== null) {
-      errors.push(...frameErrors(sheet.img, name, clip, ANCHOR_EXEMPTIONS.get(sha256(sheet.buf)) ?? ANCHOR_TOLERANCE))
-    }
+  const errors = [...schemaErrors(atlas), ...roleErrors(role, actions)]
+  if (errors.length > 0) return { errors, actions, originalsChecked: true }
+  const display = actions.filter((name) => ctx.entries.has(repoPath(ctx, resolve(dir, atlas.actions[name].image))))
+  const original = ctx.readOriginal && display.length > 0 ? originalAtlasErrors(ctx, dir, atlas) : { errors: [], atlas: null }
+  errors.push(...original.errors)
+  for (const [name, clip] of Object.entries(atlas.actions)) errors.push(...clipErrors(ctx, { dir, atlas, name, clip, original: original.atlas }))
+  return { errors, actions, originalsChecked: display.length === 0 || ctx.readOriginal !== null }
+}
+
+/** One clip's sheet: a full-size sheet by the geometric rules, a display-size one by its manifest entry and original. */
+function clipErrors(ctx, { dir, atlas, name, clip, original }) {
+  const file = resolve(dir, clip.image)
+  if (!existsSync(file)) return [`${name}: ${basename(file)} is missing`]
+  const buf = readFileSync(file)
+  const entry = ctx.entries.get(repoPath(ctx, file))
+  const cell = clipCell(atlas, clip)
+  if (!entry) {
+    return cell === CELL ? fullSheetErrors(buf, name, basename(file), clip) : [`${name}: a ${cell} px cell needs an entry in ${MANIFEST}`]
   }
-  return { errors, actions }
+  const size = { width: COLUMNS * cell, height: ROWS * cell }
+  const errors = [
+    ...(cell === CELL / entry.factor ? [] : [`${name}: cell is ${cell} px, not ${CELL / entry.factor} (factor ${entry.factor})`]),
+    ...headerErrors(buf, { label: name, file: basename(file), size, c2pa: false }).errors,
+    ...manifestErrors(entry, buf)
+  ]
+  if (!ctx.readOriginal) return errors
+  const checked = originalErrors(ctx, entry, buf)
+  const originalClip = original?.actions?.[name]
+  const geometry = checked.original && originalClip ? fullSheetErrors(checked.original, `${name} (original)`, entry.path, originalClip) : []
+  return [...errors, ...checked.errors, ...geometry]
 }
 
-const linear = (c) => {
-  const s = c / 255
-  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-}
-/** WCAG relative luminance of an sRGB colour (0-255 channels). */
-export const relativeLuminance = ({ r, g, b }) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-
-function cssColor(css, token) {
-  const match = css.match(new RegExp(`(?<![\\w-])${token}:\\s*([^;]+);`))
-  if (!match) throw new Error(`styles.css has no ${token}`)
-  const value = match[1].trim()
-  const hex = value.match(/^#([0-9a-f]{6})$/i)
-  if (hex) {
-    const n = parseInt(hex[1], 16)
-    return { r: n >> 16, g: (n >> 8) & 255, b: n & 255, a: 1 }
-  }
-  const rgba = value.match(/^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)$/)
-  if (!rgba) throw new Error(`${token} is not a hex or rgba() colour: ${value}`)
-  return { r: +rgba[1], g: +rgba[2], b: +rgba[3], a: rgba[4] === undefined ? 1 : +rgba[4] }
-}
-
-/** The transcript pane's tint while Antics is on (DM-1079); the scene's luminance limit is derived from it. */
-const PANE_TOKEN = '--glass-bg-pane-antics'
-
-/**
- * The glass-pane limit: a scene pixel seen through `--glass-bg-pane-antics` (source-over in sRGB, as browsers blend)
- * must keep `--muted` text at 4.5:1, so the composite's luminance may be at most (L(--muted) + 0.05) / 4.5 - 0.05.
- * `--bg` is the pane's own tint colour and the fallback ground; a pane whose tint is not --bg is refused.
- */
-export function paneLimit(css = readFileSync(STYLES, 'utf8')) {
-  const pane = cssColor(css, PANE_TOKEN)
-  const bg = cssColor(css, '--bg')
-  const muted = cssColor(css, '--muted')
-  if (pane.r !== bg.r || pane.g !== bg.g || pane.b !== bg.b) throw new Error(`${PANE_TOKEN} is no longer a --bg tint`)
-  const maxComposite = (relativeLuminance(muted) + 0.05) / 4.5 - 0.05
-  const composite = (p) => ({
-    r: pane.r * pane.a + p.r * (1 - pane.a),
-    g: pane.g * pane.a + p.g * (1 - pane.a),
-    b: pane.b * pane.a + p.b * (1 - pane.a)
-  })
-  return { pane, maxComposite, compositeLuminance: (p) => relativeLuminance(composite(p)) }
-}
-
-/** The visible pixel of most composite luminance, and how many visible pixels break the limit. */
-function brightness(img, limit) {
-  let best = { luminance: -1, composite: -1, x: 0, y: 0 }
-  let over = 0
-  for (let i = 0; i < img.width * img.height; i++) {
-    if (img.data[i * 4 + 3] <= BOUNDS_ALPHA) continue
-    const p = { r: img.data[i * 4], g: img.data[i * 4 + 1], b: img.data[i * 4 + 2] }
-    const composite = limit.compositeLuminance(p)
-    if (composite > limit.maxComposite) over++
-    if (composite > best.composite) best = { luminance: relativeLuminance(p), composite, x: i % img.width, y: Math.floor(i / img.width) }
-  }
-  return { best, over }
-}
+/** The blur radius in an image's own pixels when it is drawn `cssWidth` CSS px wide under a `blurPx` CSS px blur. */
+const sigmaAt = (blurPx, imageWidth, cssWidth) => blurPx * imageWidth / cssWidth
 
 function cornerAlpha(img) {
   const alpha = (x, y) => img.data[(y * img.width + x) * 4 + 3]
@@ -280,49 +354,102 @@ function cornerAlpha(img) {
   return Math.max(alpha(0, 0), alpha(w, 0), alpha(0, h), alpha(w, h))
 }
 
-/** One scene PNG: `{ errors, brightest }`; a `backdrop*.png` may be opaque, any other PNG is a prop. */
-function checkSceneFile(dir, file, limit) {
+/**
+ * A display-size scene layer: its manifest sha256, its largest display size at 150 % DPI (or the original's own size
+ * when the layer is shown larger than its original), and with `--originals` its original.
+ */
+function displayLayerErrors(ctx, { file, entry, buf, info }) {
+  const need = {
+    width: Math.min(entry.original.width, Math.ceil(entry.display.cssWidth * DEVICE_SCALE)),
+    height: Math.min(entry.original.height, Math.ceil(entry.display.cssHeight * DEVICE_SCALE))
+  }
+  const small = info.width < need.width || info.height < need.height
+    ? [`${file}: ${info.width}x${info.height} is below its largest display size at 150 % DPI ` +
+      `(${need.width}x${need.height}; ${entry.display.cssWidth}x${entry.display.cssHeight} CSS px)`]
+    : []
+  return [...manifestErrors(entry, buf), ...small, ...(ctx.readOriginal ? originalErrors(ctx, entry, buf).errors : [])]
+}
+
+/** A layer's largest display width in CSS px: its manifest entry's, or its own width for a layer outside the manifest. */
+const displayWidth = (entry, img) => entry?.display?.cssWidth ?? img.width
+
+/** One scene PNG: `{ errors, layer }`, `layer` the contrast layer at its display size; a `backdrop*.png` may be opaque. */
+function checkSceneFile(ctx, dir, file, theme) {
   const buf = readFileSync(join(dir, file))
   const info = pngInfo(buf)
-  const errors = info.c2pa ? [] : [`${file}: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted`]
+  const entry = ctx.entries.get(repoPath(ctx, join(dir, file)))
+  const errors = entry ? displayLayerErrors(ctx, { file, entry, buf, info })
+    : info.c2pa ? [] : [`${file}: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted`]
   if (info.bitDepth !== 8 || (info.colorType !== 6 && info.colorType !== 2)) {
-    return { errors: [...errors, `${file}: not an 8-bit RGB or RGBA PNG`], brightest: null }
+    return { errors: [...errors, `${file}: not an 8-bit RGB or RGBA PNG`], layer: null }
   }
-  const img = decodePng(buf)
+  let img
+  try {
+    img = decodePng(buf)
+  } catch (error) {
+    return { errors: [...errors, `${file}: cannot be decoded (${error.message})`], layer: null }
+  }
+  const backdrop = file.toLowerCase().startsWith('backdrop')
   const corner = cornerAlpha(img)
-  if (!file.toLowerCase().startsWith('backdrop') && corner > MAX_CORNER_ALPHA) {
-    errors.push(`${file}: a prop needs true alpha (corner alpha ${corner} > ${MAX_CORNER_ALPHA})`)
-  }
-  const { best, over } = brightness(img, limit)
-  if (over > 0) {
-    errors.push(`${file}: ${over} px too bright under the glass pane (brightest at ${best.x},${best.y}: composite ` +
-      `luminance ${best.composite.toFixed(4)} > ${limit.maxComposite.toFixed(4)})`)
-  }
-  return { errors, brightest: { file, ...best } }
+  if (!backdrop && corner > MAX_CORNER_ALPHA) errors.push(`${file}: a prop needs true alpha (corner alpha ${corner} > ${MAX_CORNER_ALPHA})`)
+  return { errors, layer: { name: file, img, backdrop, sigma: sigmaAt(theme.blurPx, img.width, displayWidth(entry, img)) } }
 }
 
-/** Checks a scene folder. Returns `{ errors, brightest }`, `brightest` per file: the visible pixel of most luminance. */
-export function checkSceneDir(dir, limit = paneLimit()) {
+const describe = (r) => `${r.name}: brightest blurred rgb(${r.brightest.r}, ${r.brightest.g}, ${r.brightest.b}), ` +
+  `worst ${r.worst.text} ${r.worst.contrast.toFixed(2)}:1, lightest pane alpha ${r.lightestAlpha ?? 'none'}`
+
+/**
+ * Checks a scene folder: every layer's own rules, and the blurred-display contrast rule over the folder's layers.
+ * Returns `{ errors, contrast, originalsChecked }`; `contrast` is `blurredDisplay`'s result.
+ */
+export function checkSceneDir(dir, { theme = paneTheme(), originals, root } = {}) {
+  const ctx = context({ root, originals })
   const files = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.png')).sort()
-  const results = files.map((file) => checkSceneFile(dir, file, limit))
+  const results = files.map((file) => checkSceneFile(ctx, dir, file, theme))
+  const contrast = blurredDisplay(results.flatMap((r) => r.layer ?? []), theme)
+  const dark = contrast.layers.filter((r) => !r.passes).map((r) =>
+    `${r.name}: too bright under the glass pane by the blurred-display rule (${describe(r)})`)
+  const displayFiles = files.filter((file) => ctx.entries.has(repoPath(ctx, join(dir, file))))
   return {
-    errors: [...(files.length === 0 ? [`${dir}: no PNG`] : []), ...results.flatMap((result) => result.errors)],
-    brightest: results.flatMap((result) => result.brightest ?? [])
+    errors: [...(files.length === 0 ? [`${dir}: no PNG`] : []), ...results.flatMap((r) => r.errors), ...dark],
+    contrast, originalsChecked: displayFiles.length === 0 || ctx.readOriginal !== null
   }
 }
+
+/** The whole contrast set (DM-1087's): every scene layer, every actor atlas in the manifest, the bubble fill. */
+export function contrastSet({ root = ROOT, theme = paneTheme(), scrim = 0 } = {}) {
+  const ctx = context({ root })
+  const layers = ctx.manifest.files.map((entry) => {
+    const img = decodePng(readFileSync(join(root, ...entry.path.split('/'))))
+    const scene = entry.path.includes('/scene/')
+    const cssWidth = scene ? entry.display.cssWidth : entry.display.cellCss * COLUMNS
+    return { name: entry.path, img, backdrop: scene && basename(entry.path).startsWith('backdrop'), sigma: sigmaAt(theme.blurPx, img.width, cssWidth) }
+  })
+  const css = readFileSync(join(root, 'src', 'renderer', 'src', 'styles.css'), 'utf8')
+  const fill = new RegExp(`(?<![\\w-])${BUBBLE_FILL_TOKEN}:\\s*#([0-9a-f]{6});`, 'i').exec(css)
+  const n = parseInt(fill[1], 16)
+  return blurredDisplay(layers, theme, { scrim, fills: [{ name: `bubble fill ${BUBBLE_FILL_TOKEN}`, colour: { r: n >> 16, g: (n >> 8) & 255, b: n & 255 } }] })
+}
+
+/** Flags without a value, and what each sets. */
+const FLAGS = {
+  '--scene': { scene: true }, '--max-luminance': { maxLuminance: true, scene: true }, '--contrast-set': { contrastSet: true }
+}
+/** Flags that take a value, and how it is read. */
+const VALUE_FLAGS = { '--role': ['role', (v) => v], '--originals': ['originals', resolve], '--root': ['root', resolve] }
 
 function parseArgs(argv) {
-  const opts = { dir: null, role: undefined, scene: false, maxLuminance: false }
+  const opts = { dir: null, role: undefined, scene: false, maxLuminance: false, originals: undefined, root: undefined, contrastSet: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--role') opts.role = argv[++i]
-    else if (arg === '--scene') opts.scene = true
-    else if (arg === '--max-luminance') opts.maxLuminance = opts.scene = true
+    if (FLAGS[arg]) Object.assign(opts, FLAGS[arg])
+    else if (VALUE_FLAGS[arg]) opts[VALUE_FLAGS[arg][0]] = VALUE_FLAGS[arg][1](argv[++i])
     else if (!arg.startsWith('--') && opts.dir === null) opts.dir = arg
     else throw new Error(`unknown argument ${arg}`)
   }
-  if (opts.dir === null) {
-    throw new Error('usage: check-atlas.mjs <dir> [--role <role>] | <dir> --scene [--max-luminance]')
+  if (opts.dir === null && !opts.contrastSet) {
+    throw new Error('usage: check-atlas.mjs <dir> [--role <role>] [--originals <dir|zip>] | <dir> --scene [--max-luminance] ' +
+      '[--originals <dir|zip>] | --contrast-set')
   }
   if (opts.scene && opts.role !== undefined) throw new Error('--role does not apply to --scene or --max-luminance')
   return opts
@@ -330,19 +457,27 @@ function parseArgs(argv) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.contrastSet) {
+    const theme = paneTheme()
+    const result = contrastSet({ theme, root: opts.root })
+    for (const layer of result.layers) console.log(describe(layer))
+    console.log(`${PANE_TOKEN} alpha ${theme.pane.a}, blur ${theme.blurPx}px: worst ${result.worst.text} ` +
+      `${result.worst.contrast.toFixed(2)}:1 (${result.worst.layer}); lightest passing alpha ${result.lightestAlpha}`)
+    return report('the Antics contrast set', result.passes ? [] : [`the contrast set fails at alpha ${theme.pane.a}`])
+  }
   if (opts.scene) {
-    const limit = paneLimit()
-    const { errors, brightest } = checkSceneDir(opts.dir, limit)
+    const { errors, contrast, originalsChecked } = checkSceneDir(opts.dir, { originals: opts.originals, root: opts.root })
     if (opts.maxLuminance) {
-      console.log(`limit: composite luminance under ${PANE_TOKEN} <= ${limit.maxComposite.toFixed(4)}`)
-      for (const b of brightest) {
-        console.log(`${b.file}: brightest ${b.x},${b.y} luminance ${b.luminance.toFixed(4)}, composite ${b.composite.toFixed(4)}`)
-      }
+      console.log(`blurred-display rule under ${PANE_TOKEN}: --ink and --muted keep 4.5:1 (lightest passing alpha ` +
+        `${contrast.lightestAlpha})`)
+      for (const layer of contrast.layers) console.log(describe(layer))
     }
+    if (!originalsChecked) console.log('originals not checked (pass --originals <dir|zip>)')
     return report(opts.dir, errors)
   }
-  const { errors, actions } = checkAtlasDir(opts.dir, { role: opts.role })
+  const { errors, actions, originalsChecked } = checkAtlasDir(opts.dir, opts)
   if (errors.length === 0) console.log(`${actions.length} atlases: ${actions.join(', ')}`)
+  if (!originalsChecked) console.log('originals not checked (pass --originals <dir|zip>)')
   report(opts.dir, errors)
 }
 

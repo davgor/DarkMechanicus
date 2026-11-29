@@ -69,10 +69,11 @@ C2PA manifest, so the files are kept at their generated size.
 ## Luminance
 
 `node scripts/antics/check-atlas.mjs --max-luminance src/renderer/src/assets/antics/scene` passes: every prop has
-true alpha and every visible pixel stays under the limit derived from `--glass-bg-pane-antics`
-(`rgba(21, 18, 17, 0.89)`, composite luminance ≤ 0.0262). Every prop's brightest pixel is ImageGen's near-white
-specular dot (luminance 0.93–1.00, composite 0.0249–0.0258); the backdrop's is `rgb(238, 198, 115)` (luminance 0.598,
-composite 0.0201, which alone would allow a 0.86 tint). The art bible records why the tint is 0.89.
+true alpha and every layer passes the art bible's blurred-display rule under `--glass-bg-pane-antics`. DM-1079 first
+judged the brightest unblurred pixel: every prop's brightest pixel is ImageGen's near-white specular dot (luminance
+0.93–1.00), which needed a 0.89 tint. Under the revision 24 rule (each layer at its display size, through the pane's
+4 px Antics blur) the scene alone allows 0.81 (`joke-tomb-tours`, `--muted` 5.22:1 at 0.86); the whole contrast set,
+actors included, sets the tint at `rgba(21, 18, 17, 0.86)`. The art bible records the derivation.
 
 ## Prompts
 
@@ -153,3 +154,29 @@ Each prompt as sent (the wrapper adds nothing but the attached references).
 ### `joke-no-necrons.png`
 
 > Use the built-in image_gen tool exactly once. The first attached image is the style reference: the chibi red-hooded tech-priest mascot (do NOT draw the mascot or any character). The second attached image is the workshop backdrop of the same scene: match its palette, darkness and lighting. Create ONE isolated prop sprite for a 2D side-view platformer scene set in a cosy chibi Mechanicus forge-temple workshop, in exactly the same polished 2D painted chibi game-art style as the mascot reference: bold even dark-brown outlines, thinner inner lines, soft painterly cel shading with a warm top-left light, chunky cute rounded proportions, Mechanicus palette of crimson cloth, ivory step-pattern trim, brass, gunmetal and charcoal metal, dark leather. The prop: a sturdy warning sign on a short iron post: a dark square metal plate with yellow-and-black hazard stripes around its border and a cartoon of a crossed-out little robot skeleton. Flat 2D side view (straight front elevation, as in a side-scrolling platformer), the base sitting level on an implied flat floor. LIGHTING IS LOW-KEY AND DIM, like a dark workshop at night: every colour is muted and dark; no pure white anywhere, no bright highlights, no bloom, no light rays, no hot spots; any screen, lens, lamp or glow is a deep, dull, desaturated tone (dim olive green, dull amber, dark crimson) and never bright. Specular highlights are small and dull. The ONLY text is exactly "NO NECRONS PAST THIS POINT" in large, clear, bold, evenly spaced capital block letters, spelled exactly as given, painted in a dull dusty parchment colour (not white) on a very dark panel so it stays legible when small; no other letters, numbers or symbols anywhere. Original design only: no Games Workshop logos, artwork, chapter symbols, aquilas or iconography, no characters or creatures, no watermark. Layout: one PNG, canvas exactly 1254x1254 pixels, exactly one complete prop centred in the canvas and filling most of it, fully transparent background (alpha exactly 0 everywhere outside the prop: no floor, no ground shadow, no haze, no glow fringe, no checkerboard, no border, no backdrop), at least 60 transparent pixels between the prop and every canvas edge, nothing clipped. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.
+
+## Display-size copies (DM-1174)
+
+The repository holds display-size copies of these sheets, written by `scripts/antics/downscale.mjs` (recipe `antics-box-premultiplied@1`, factor below) from the ImageGen originals. The originals, C2PA manifests intact, are archived in [`antics-art-originals-s6.zip`](https://github.com/davgor/DarkMechanicus/releases/download/antics-art-originals-s6/antics-art-originals-s6.zip) ([art-originals.md](art-originals.md)); the provenance sha256 values above are the originals'. The committed files carry no C2PA manifest; `node scripts/antics/check-atlas.mjs <folder> --originals <zip>` proves each one is the recipe applied to its archived original.
+
+| File | Factor | Original (ImageGen output, archived) sha256 | Committed (display size) sha256 | Size | Bytes (original → committed) |
+| --- | --- | --- | --- | --- | --- |
+| `backdrop.png` | 1× | `447707c50bb3718e3cdcdd6096ec754016fa2f0e6f2decd7c29f17bc08558cef` | `447707c50bb3718e3cdcdd6096ec754016fa2f0e6f2decd7c29f17bc08558cef` | 1536×1024 → 1536×1024 | 1,657,130 → 1,657,130 |
+| `cargo-hopper.png` | 3× | `ce67abace6d7401008392d5dd8cf33557e7b7ecb1d04257c69639cc1b8703131` | `8d0f72f43dab40990c23ac89449db53e363d271da277c3fa3132a16148ea8623` | 1254×1254 → 418×418 | 1,921,673 → 206,448 |
+| `cog-pile.png` | 6× | `fb480688ffe755edc2c0527a0b67cde861104ddf0e33340a5070003199295368` | `8c7105f4cd7b31404c7ba3c3e96b58244b6701c9106332d3fade5c76090ac12b` | 1254×1254 → 209×209 | 1,506,796 → 53,364 |
+| `cogitator-a.png` | 3× | `6cd973649514cac583b7c0ba1ca6ad3fda8676ec8973bfec66cdf974faa651ff` | `91c9947a5f1fa9889726b0f5a028479d1ee697a8484d3c71343c99e2849a5047` | 1254×1254 → 418×418 | 1,681,459 → 178,491 |
+| `cogitator-b.png` | 3× | `bad0531eaa3eb7020c63f764cdef6cf453eb6199ce18622978041ca20827d1ea` | `49ec9c814c973fe33550fe0321ae69733b0b12a9f806aa5b7b13263a72cb66e3` | 1254×1254 → 418×418 | 1,408,535 → 151,976 |
+| `cogitator-c.png` | 3× | `46ee2757cb8c2a79521d40b34320b52c92f0a519fa9f84513b638be4ca2622e8` | `8a5212e72a83ca7017499dbd742a327184ecda6d3f737ce26d758f07ea938d26` | 1254×1254 → 418×418 | 1,748,365 → 208,600 |
+| `crate-stack.png` | 3× | `8899cffce445f3d15789949b11b3c1f71a80ae5168c31e80c05dde60bd7a1433` | `f7841901f0a6c3e0cb4557ca3ca9dd0436898e17eb6cc6fe382f072dcb0daa79` | 1254×1254 → 418×418 | 1,654,717 → 190,300 |
+| `door.png` | 2× | `b2b02f4f5fc6da673cedb35b10104d84d7544ab4cb3784c3bd6ee9a7e5bcf9a7` | `77c638bfdedacc58ae5aecd16c65bb47ee7cc82057dbf4b8e0006ef0cad7b220` | 1024×1536 → 512×768 | 2,390,632 → 524,491 |
+| `incense-burner.png` | 6× | `6e037e376da32fc500c530174250cffb68a623a39b8aa8dac6bef42971dbe50c` | `bcc7ac3004244287a4d10693c1e27ca7d1a12c897005fde2c3ba44a40e7ae5ef` | 1254×1254 → 209×209 | 986,299 → 34,491 |
+| `joke-do-not-wake.png` | 3× | `81971823f89496180a1030cb6321bf3c36d69b10c22cb8b528009ecc6e0b940f` | `328238df3553afae34eed0ebf419f2dff4cc92ced974748f869ca952f53358f6` | 1254×1254 → 418×418 | 1,280,324 → 148,582 |
+| `joke-file-a-ticket.png` | 2× | `afb40c003c68ee4ea09119e8b0b114000b2bb921d55ce8f28adc92de965d853b` | `fe19dabb5d464d6f5892c426d66385c1fa00691b98ce1412e3f35e7037f51749` | 1024×1536 → 512×768 | 2,076,960 → 417,062 |
+| `joke-lost-and-found.png` | 3× | `eb015628fd0aa2716a4ec77bde60c88eae628093a7a93ce32abce937e3792ea7` | `8689236b9698a029a6927e1e5159a4e54572f1ced18be855c5e465eee6c11c31` | 1254×1254 → 418×418 | 1,729,047 → 191,005 |
+| `joke-no-necrons.png` | 3× | `4a36033fba11346fbd7821bf1997456f00f1d74f267ab548fe017c6507d998ea` | `1c3cf243d9b6b7e14bfa4b88fc930514850347dfeaa551302eed5fd20b86d160` | 1254×1254 → 418×418 | 1,428,134 → 159,861 |
+| `joke-rite-7.png` | 3× | `d69c645d141e6755db4412bd341596ba15797110fcf3e6179cb8e9d2bad3f7f3` | `2c00a7f4c990aad0ac2a6241f37e50f576add2b292a0f8e5aa57fcfd135e89d4` | 1254×1254 → 418×418 | 1,751,893 → 190,266 |
+| `joke-tomb-tours.png` | 2× | `a5a7e50abd02365beb94c08ed91cf9e08eabc100092d36325032daf5cbf94f6f` | `968d7b3a54264a46afdc6c42239b6ba6a00299b782ea8e08469abb93649795af` | 1536×1024 → 768×512 | 2,080,416 → 430,760 |
+| `ladder.png` | 1× | `e64065979a097728355857e318aa046b5e6c4d47a919b9e49fc2230411b81549` | `e64065979a097728355857e318aa046b5e6c4d47a919b9e49fc2230411b81549` | 1024×1536 → 1024×1536 | 1,373,805 → 1,373,805 |
+| `platform-catwalk.png` | 1× | `2cf8f86ef8deaef6260278bb99e87b3a8b0cf4d8e840320123f010f29aeaf7d7` | `2cf8f86ef8deaef6260278bb99e87b3a8b0cf4d8e840320123f010f29aeaf7d7` | 1536×1024 → 1536×1024 | 1,162,782 → 1,162,782 |
+| `platform-girder.png` | 2× | `27ece549bf557707a252de9307db512861da4e96bdd8a0ea4889a66f7333256d` | `b91f8f0ea67ce290d019ee46a97fd0d6e64df099398232879047bb5d295e7694` | 1536×1024 → 768×512 | 1,173,735 → 158,118 |
+| `servo-skull.png` | 6× | `a124f7cc8e3a3ed0e007702999100aad4ad26ab13fa3df821cf7fc806f5d20e9` | `2e14637c11b581f581540a7fcf81e2dfe56e90700677cfcc6556f8db5243cd7c` | 1254×1254 → 209×209 | 1,355,356 → 47,898 |

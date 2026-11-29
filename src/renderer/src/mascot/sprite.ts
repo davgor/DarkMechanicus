@@ -13,7 +13,14 @@ import type { MotionAction, MotionFacing } from './motion'
 
 interface Point { x: number; y: number }
 interface SpriteFrame { x: number; y: number; width: number; height: number; footAnchor?: Point }
-export interface SpriteClip { fps: number; loop: boolean; renderScale: number; footAnchor: Point; frames: SpriteFrame[] }
+/**
+ * One action's atlas. `cell` overrides the atlas's cell for a clip whose sheet is drawn at another resolution (a
+ * display-size sheet beside full-size ones in the same atlas, docs/antics/art-originals.md).
+ */
+export interface SpriteClip {
+  fps: number; loop: boolean; renderScale: number; footAnchor: Point; frames: SpriteFrame[]
+  cell?: { width: number; height: number }
+}
 
 /** One character's atlases: the shared 3×2-cell contract (`docs/mascot-sprites.md`) plus its sheet images. */
 export interface SpriteSheet<A extends string> {
@@ -90,7 +97,7 @@ export function spritePlacement<A extends string>(pose: SpritePose<A>, sheet: Sp
 export function spritePlacement(pose: SpritePose<string>, sheet: SpriteSheet<string> = MASCOT_SHEET): SpritePlacement {
   const { action, elapsed, progress, facing, x, y } = pose
   const { clip, frame, index } = frameForMotion(action, elapsed, progress, sheet)
-  const { cell } = sheet.atlas
+  const cell = clip.cell ?? sheet.atlas.cell
   const scale = sheet.cellSize / cell.width * clip.renderScale * (pose.scale ?? 1)
   const anchor = frame.footAnchor ?? clip.footAnchor
   const mirrored = facing !== sheet.facing
