@@ -1,11 +1,13 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
 import type { CultInput, CultPetitionView, CultView } from '../../shared/cults/cult'
 import { CULT_EVENT_CHANNEL, type CultModelsView, type CultPipelinePage, type CultRunDetail } from '../../shared/cults/cultApi'
 import { SHRINE_HTML_CSP, SHRINE_SCHEME, shrineUrl } from '../../shared/cults/shrine'
+import type { GrantView } from '../../shared/domain/views'
 import type { CommandResult } from '../../shared/desktop/api'
+import { cultControlPath } from '../cults/cultControl'
 import { createCultStore } from '../cults/cultStore'
 import type * as ProcessTreeModule from '../agents/processTree'
 import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
@@ -119,6 +121,85 @@ function connectOmp(userData: string): void {
   finally { db.close() }
 }
 
+async function cultArchive(): Promise<{ f: BridgeFixture; host: FakePtyHost; path: string }> {
+  const host = new FakePtyHost()
+  offlineOmp(host)
+  const f = await bridgeFixture()
+  vi.stubEnv('PI_CODING_AGENT_DIR', join(f.root, 'omp-agent'))
+  connectOmp(f.userData)
+  desktop.keepAwake.mockReturnValue(12)
+  desktop.startPty.mockResolvedValue(host)
+  const { path } = await track(f, 'archive')
+  await f.command(path, 'initializeRepository', { name: 'Archive' })
+  return { f, host, path }
+}
+
+it('binds Plan Forge to its actual workspace revision and refuses conclusion after an external edit', async () => {
+  const { f, host, path } = await cultArchive()
+  const { id: epicId } = await f.command<{ id: string }>(path, 'createEpic', { title: 'Catalogue plan' })
+  const cult = await cultCall<CultView>(f, 'create', { ...definition(path), archetype: 'plan_forge', targetEpicId: epicId, defaultCap: 6 })
+  const launched = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  expect(launched).toMatchObject({ run: { state: 'running' }, targetEpicId: epicId })
+  const magos = createDesktopClient({ env: host.last().spec.env })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'collecting', missingFixed: expect.arrayContaining(['security', 'quality']) } }
+  })
+  expect(await magos.request({ op: 'cult_summon_acolyte', args: { slotId: 'security', mission: 'Review the archive plan.' } }))
+    .toMatchObject({ ok: true })
+  const specialist = createDesktopClient({ env: host.last().spec.env })
+  expect(await specialist.request({ op: 'cult_conclude_service', args: { report: 'The inventory is isolated.' } }))
+    .toMatchObject({ ok: true, data: { reportStored: true } })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'collecting', missingFixed: expect.not.arrayContaining(['security']) } }
+  })
+  const memberId = (await cultCall<CultRunDetail[]>(f, 'runs', cult.id))[0]?.members.find(member => member.role === 'acolyte')?.chatId
+  if (memberId === undefined) throw new Error('Expected the reporting specialist')
+  const control = cultControlPath(f.userData, memberId)
+  await vi.waitFor(() => expect(JSON.parse(readFileSync(control, 'utf8'))).toMatchObject({
+    actions: expect.arrayContaining([expect.objectContaining({ action: 'shutdown' })])
+  }))
+  host.last().exit()
+  await f.command(path, 'updatePlanDraft', {
+    epicId, ops: [{ op: 'add_ticket', ref: 'amend', sprint: '1', ticket: { title: 'Audit the archive inventory' } }]
+  })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'stale' } }
+  })
+  expect(await magos.request({ op: 'cult_conclude_run', args: { chronicle: 'Resolved.' } })).toMatchObject(refused('target_stale'))
+  const [run] = await cultCall<CultRunDetail[]>(f, 'runs', cult.id)
+  expect(run?.run).toMatchObject({ state: 'running', chronicle: null })
+  await cultCall(f, 'killNow', launched.run.id)
+})
+
+it('exposes approved folder access only to its live Magos and revokes it on stop', async () => {
+  const { f, host, path } = await cultArchive()
+  const { path: library } = await track(f, 'library')
+  await f.command(library, 'initializeRepository', { name: 'Library' })
+  const cult = await cultCall<CultView>(f, 'create', definition(path))
+  const launched = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  const magos = createDesktopClient({ env: host.last().spec.env })
+  const asked = await magos.request({ op: 'cult_petition', args: { kind: 'folder_access', folder: library, reason: 'Read the library plan.' } })
+  if (!asked.ok || !('petitionId' in asked.data)) throw new Error('Expected the live Magos folder petition')
+  expect(await cultCall<CultPetitionView>(f, 'decidePetition', asked.data.petitionId, true)).toMatchObject({ state: 'approved', folderPath: library })
+  const granted = await magos.request({ op: 'cult_status', args: {} })
+  if (!granted.ok || !('folderAccess' in granted.data)) throw new Error('Expected live granted folders')
+  expect(granted.data.folderAccess).toMatchObject([{ folder: library, tokenFile: expect.any(String) }])
+  const tokenFile = granted.data.folderAccess[0]!.tokenFile
+  expect(readFileSync(tokenFile, 'utf8').length).toBeGreaterThan(0)
+  const grants = () => f.command<GrantView[]>(library, 'listGrants')
+  const libraryGrant = (await grants()).find(grant => grant.active)
+  expect(libraryGrant).toMatchObject({ role: 'orchestrator', allowSave: false, active: true })
+
+  expect(await magos.request({ op: 'cult_summon_acolyte', args: { name: 'Acolyte Ivory', mission: 'Read the local archive.' } }))
+    .toMatchObject({ ok: true })
+  const acolyte = createDesktopClient({ env: host.last().spec.env })
+  expect(await acolyte.request({ op: 'cult_status', args: {} })).toMatchObject({ ok: true, data: { folderAccess: [] } })
+  await cultCall(f, 'killNow', launched.run.id)
+  expect(await grants()).toContainEqual(expect.objectContaining({ id: libraryGrant?.id, active: false }))
+  expect(existsSync(tokenFile)).toBe(false)
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
+})
+
 function memberControl(f: BridgeFixture, host: FakePtyHost, started: CultRunDetail, cultId: string) {
   const { id: runId } = started.run
   const [magos] = started.members
@@ -173,18 +254,10 @@ async function checkMemberOrders(f: BridgeFixture, host: FakePtyHost, context: R
 }
 
 it('supervises real member control, pages owner-backed orders, and preserves the published Shrine and ended run on quit', async () => {
-  const host = new FakePtyHost()
-  offlineOmp(host)
-  const f = await bridgeFixture()
-  vi.stubEnv('PI_CODING_AGENT_DIR', join(f.root, 'omp-agent'))
-  connectOmp(f.userData)
-  desktop.keepAwake.mockReturnValue(12)
-  desktop.startPty.mockResolvedValue(host)
-  const folder = await track(f, 'archive')
-  await f.command(folder.path, 'initializeRepository', { name: 'Archive' })
-  const cult = await cultCall<CultView>(f, 'create', definition(folder.path))
+  const { f, host, path } = await cultArchive()
+  const cult = await cultCall<CultView>(f, 'create', definition(path))
   const started = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
-  expect(started.run).toMatchObject({ state: 'running', workDir: folder.path, cap: 3 })
+  expect(started.run).toMatchObject({ state: 'running', workDir: path, cap: 3 })
   expect(started.members[0]).toMatchObject({ role: 'magos', model: MODEL })
   expect(f.bridge.chats.busy()).toBe(true)
   const context = memberControl(f, host, started, cult.id)
@@ -192,7 +265,7 @@ it('supervises real member control, pages owner-backed orders, and preserves the
   const { request, runId } = context
 
   const html = '<h1>Archive inventory</h1>'
-  const shrinePath = join(folder.path, 'inventory.html')
+  const shrinePath = join(path, 'inventory.html')
   writeFileSync(shrinePath, html)
   writeFileSync(join(f.root, 'outside.html'), '<h1>Not this run</h1>')
   const shrine = (bridge: BridgeFixture, id: string) => bridge.requestProtocol(SHRINE_SCHEME, new Request(shrineUrl(id, '1')))
