@@ -29,6 +29,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
     source, store, incidents: createRecoveryStore({ userData: root }),
     version: () => '1.0.0',
     transportProblem: vi.fn(() => null as string | null),
+    repairSurface: vi.fn((_caller: ChatRecord): 'gui' | 'terminal' => 'terminal'),
     createCard: vi.fn(async (_folder: string, input: { body: string }) => { events.push('card'); const card = { id: 'kc_fixture', body: input.body }; cards.push(card); return card.id }),
     play: vi.fn(async () => { events.push('play') }),
     notifyPeers: vi.fn(async () => { events.push('notify') }),
@@ -39,7 +40,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
       store.updateChat(chat, { firstPromptDelivery: 'submitted' })
       receipts.add(chat.id + '\0' + prompt)
       live.add(chat.id)
-      return { state: 'running', pid: 123 }
+      return { state: 'running' }
     }),
     running: vi.fn((chat: ChatRecord) => live.has(chat.id)),
     delivery: {
@@ -120,7 +121,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
   })
 
   it('does not equate a running PTY, accepted queue or invented peer ids with host delivery', async () => {
-    const f = fixture(); f.deps.start.mockImplementation(async () => ({ state: 'running', pid: 123 }))
+    const f = fixture(); f.deps.start.mockImplementation(async () => ({ state: 'running' }))
     f.deps.running.mockReturnValue(true)
     f.deps.delivery.queue.mockImplementation(async () => {})
     const result = await f.service(escalation, f.context())
@@ -164,7 +165,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
     native.deps.start.mockImplementationOnce(async (_chat, _prompt, guard) => {
       native.source.requireAvailable.mockImplementation(() => { throw new Error('Source replaced during native auth') })
       await guard()
-      return { state: 'running', pid: 123 }
+      return { state: 'running' }
     })
     const stopped = await native.service(escalation, native.context())
     expect(stopped).toMatchObject({ startup: 'failed', waitingForRepair: true, connection: 'unavailable' })
@@ -262,7 +263,7 @@ it('does not retry ambiguous first input, but exact input and both recipient rec
   f.deps.start.mockImplementationOnce(async chat => {
     f.store.updateChat(chat, { firstPromptDelivery: 'uncertain' })
     f.live.add(chat.id)
-    return { state: 'running', pid: 123 }
+    return { state: 'running' }
   })
   const first = await f.service(escalation, f.context())
   expect(first).toMatchObject({ startup: 'running', prompt: 'uncertain', connection: 'pending' })
@@ -273,6 +274,35 @@ it('does not retry ambiguous first input, but exact input and both recipient rec
   f.receipts.add(repair.id + '\0' + repair.firstPrompt!)
   f.live.add(repair.id)
   expect(await f.service({ action: 'status', incidentId: first.incidentId }, f.context())).toMatchObject({ prompt: 'delivered', connection: 'connected' })
+})
+
+it.each(['gui', 'terminal'] as const)('creates the repair chat on the %s surface the caller\'s agent allows', async surface => {
+  const f = fixture(); f.deps.repairSurface.mockReturnValue(surface)
+  const result = await f.service(escalation, f.context())
+  expect(f.deps.repairSurface).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.caller.id }))
+  expect(f.store.getChat({ folder: f.sourceFolder, id: result.repairChatId! })).toMatchObject({ surface, role: 'orchestrator', allowSave: false, cardId: 'kc_fixture' })
+})
+
+it.each(['after the kickoff was sent', 'before any input'] as const)('never sends the kickoff twice when the repair crashes %s once its start was attempted', async moment => {
+  const f = fixture(); f.deps.repairSurface.mockReturnValue('gui')
+  const kickoffs: string[] = []
+  // The launch path's rule: a stored first prompt goes only while its delivery is unrecorded (`firstTurn`, `firstMessageFor`).
+  f.deps.start.mockImplementation(async (chat, prompt, guard) => {
+    await guard()
+    if (f.store.getChat(chat)!.firstPromptDelivery === undefined) {
+      kickoffs.push(prompt); f.receipts.add(chat.id + '\0' + prompt)
+      f.store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true })
+    }
+    f.live.add(chat.id)
+    return { state: 'running' }
+  })
+  if (moment === 'before any input') f.deps.start.mockRejectedValueOnce(new Error('Fixture app crashed during launch'))
+  const first = await f.service(escalation, f.context())
+  expect(f.deps.incidents.get(first.incidentId)).toMatchObject({ startAttempted: true })
+  f.live.delete(first.repairChatId!)
+  const replay = createToolingRecovery({ ...f.deps, incidents: createRecoveryStore({ userData: f.root }) })
+  expect(await replay(escalation, f.context(f.caller.id, 'restarted'))).toMatchObject({ repairChatId: first.repairChatId, startup: 'running', prompt: 'delivered' })
+  expect([kickoffs.length, f.deps.start.mock.calls.length, f.deps.play.mock.calls.length, f.store.listChats(f.sourceFolder).length]).toEqual([1, 2, 1, 1])
 })
 
 it('replays pending handshake delivery without duplicating startup or already received context', async () => {

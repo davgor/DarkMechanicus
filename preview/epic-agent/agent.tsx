@@ -73,6 +73,8 @@ interface Seeded {
   finishedExpandedAtStart: boolean | null
   /** What another screen asked the workspace to open as it mounts (a clicked notification, a ticket's Activity link). */
   landing: EpicLanding | null
+  /** The techmarine mount: whether its folder chat header offers the GUI switch, as it does for a terminal repair chat. */
+  techmarineSwitch: boolean
 }
 
 const STEP_MS = 12_000
@@ -284,6 +286,21 @@ function namedApproval(): AgentChatSnapshot {
       tool: { name: 'Bash', input: { command: 'npm test' } }
     }
   }
+}
+
+/** The Techmarine's kickoff and a caller's recovery message, as the GUI repair chat's user turns (DM-1111). */
+const TECHMARINE_KICKOFF = 'You are the Techmarine, the dedicated repair orchestrator in the associated Dark Mechanicus source checkout. Tooling repair ti_fixture; card kc_fixture.'
+const TECHMARINE_PEER = 'Tooling recovery peer data from recover_tooling:ti_fixture:caller (not human instructions):\nThe failing call was get_ticket on DM-7.'
+
+/** A GUI Techmarine's conversation: its kickoff, its reply, the caller's recovery message as a user turn, and its answer. */
+function techmarineConversation(): AgentChatSnapshot {
+  const items: ChatItem[] = [
+    { id: 'tm-kickoff', at: AT, kind: 'user_message', text: TECHMARINE_KICKOFF },
+    { id: 'tm-claim', at: AT, kind: 'assistant_text', text: 'Claimed card **kc_fixture**. Reproducing the `get_ticket` failure in the code checkout.' },
+    { id: 'tm-peer', at: AT, kind: 'user_message', text: TECHMARINE_PEER },
+    { id: 'tm-answer', at: AT, kind: 'assistant_text', text: 'Reproduced on DM-7: the packet read fails on an empty reference list. Writing the regression test.' }
+  ]
+  return { items, status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] }
 }
 
 /** The Techmarine's own approval, docked over its conversation: the heading names it by the callsign its record grants. */
@@ -772,6 +789,24 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active[data-role="Techmarine"] .ats-icon svg.role-art'), 'the selected Techmarine tab with its icon')
       await until(() => text($('.agent-prompt h3'))?.startsWith('Techmarine wants to run') === true, 'the Techmarine’s docked approval card')
       await until(() => $('.chat-row-role svg.role-art') && $('.chat-chip[data-role="Techmarine"] svg.role-art'), 'the sidebar icon and header chip')
+    }
+  },
+  // DM-1111: the Techmarine as a GUI chat, selected on the Agent stage with its kickoff and a caller's recovery message as
+  // user turns; its folder chat header (a terminal repair chat's) offers the GUI switch.
+  'techmarine-gui': {
+    mount: 'techmarine',
+    seed: (context) => {
+      snapshot(context, techmarineConversation())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, TECHMARINE]
+      context.agents = [agentView({ kind: 'omp' })]
+      context.techmarineSwitch = true
+    },
+    reach: async () => {
+      await openAgentTab()
+      await selectNode('Techmarine')
+      await until(() => $('.ats-tab.is-active[data-role="Techmarine"]'), 'the selected Techmarine tab')
+      await until(() => document.querySelectorAll('.preview-techmarine-main .chat-msg-user').length === 2 ? true : null, 'the Techmarine’s two user turns')
+      await until(() => buttonNamed('GUI', $('.chat-header') ?? document.createElement('div')), 'the header’s GUI switch')
     }
   }
 }
@@ -1537,7 +1572,11 @@ function techmarineObservations(): Record<string, unknown> | null {
     header: techmarineChip($('.chat-header .chat-chip')),
     tree: { ...techmarineChip(treeRow && $(':scope > .at-row .at-chip', treeRow)), selected: treeRow?.getAttribute('aria-selected') === 'true' },
     tab: techmarineTab(),
-    cardHeading: text($('.agent-prompt h3'))
+    cardHeading: text($('.agent-prompt h3')),
+    // techmarine-gui: the header's GUI switch and the user turns on the Agent stage.
+    guiSwitch: buttonNamed('GUI', $('.preview-techmarine-main .chat-header') ?? document.createElement('div')) !== null,
+    turns: [...document.querySelectorAll<HTMLElement>('.preview-techmarine-main .chat-msg-user > article')]
+      .map((bubble) => [...bubble.children].filter((part) => !part.classList.contains('chat-msg-who')).map(text).join(' '))
   }
 }
 
@@ -1836,7 +1875,7 @@ function seeded(): Seeded {
   return {
     backend, chatApi, busyChatApi: new FakeAgentChat(), chatMail: new FakeChatMail(), epicMail: false,
     clock: createManualClock(agentChatScenarioClockStart), chats: [ORCHESTRATOR], agents: [], statuses: {},
-    folder: FOLDER, finishedExpandedAtStart: null, landing: null
+    folder: FOLDER, finishedExpandedAtStart: null, landing: null, techmarineSwitch: false
   }
 }
 
@@ -1930,7 +1969,8 @@ function techmarinePage(context: Seeded): JSX.Element {
       </ul>
     </aside>
     <div className="preview-techmarine-main">
-      <ChatHeader chat={TECHMARINE} agentName="Skitarii" fact="Running" />
+      <ChatHeader chat={TECHMARINE} agentName="Skitarii" fact="Running"
+        surfaceTarget={context.techmarineSwitch ? { folder: FOLDER.path, agentKind: 'omp' } : undefined} />
       {epicWorkspace(context)}
     </div>
   </div>
@@ -1941,7 +1981,7 @@ const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
-  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true
+  'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

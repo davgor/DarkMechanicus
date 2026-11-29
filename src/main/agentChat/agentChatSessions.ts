@@ -33,7 +33,7 @@ import type { ToolResultBlob, TurnImage } from './toolResultImages'
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
-  'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged'> {
+  'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
   terminalLive(ref: ChatRef): boolean
   /** The live terminal owner's generation; null when no PTY runs. */
@@ -799,15 +799,29 @@ class SessionManager {
     }, 3_600_000)
     entry.release = () => { stopFolder(); stopRenew(); release() }
   }
-  private async startFiles(entry: Entry, cwd: string, reach: ReachTarget[] | undefined): Promise<TerminalFiles> {
+  /**
+   * A tooling repair chat's launch check, the terminal's (`verifiedStartDirectory`): its live caller guard answers the
+   * code checkout it runs in, and without one the start is refused with the guard's own text before anything launches.
+   * Undefined for every other chat.
+   */
+  private async repairCheckout(entry: Entry): Promise<string | undefined> {
+    const { chat } = entry
+    if (chat.repairIncidentId === undefined) return undefined
+    const verify = this.deps.assertRecoveryLaunch
+    if (verify === undefined) throw new Error('Repair startup authority is unavailable.')
+    const checkout = await this.step(entry, Promise.resolve(verify(chat)))
+    if (typeof checkout !== 'string') throw new Error('The repair checkout is unavailable.')
+    return checkout
+  }
+  private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
-      folder: cwd, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
+      folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach),
       transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, reach }))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
-      userData: deps.userData, chatId: chat.id, platform: deps.platform, folder: cwd, cli, home: homedir(), tmp: tmpdir(),
+      userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
     return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
   }
@@ -846,16 +860,17 @@ class SessionManager {
     return dmClient === null ? paths : { ...paths, omp: { ...paths.omp, dmClient } }
   }
   private launch(entry: Entry, input: {
-    agent: AgentView; cwd: string; reach: ReachTarget[] | undefined
+    agent: AgentView; folder: string; repairCheckout: string | undefined; reach: ReachTarget[] | undefined
     paths: TerminalFiles; grant: DarkMechanicusCli; firstMessage?: string
   }): AgentChatLaunchSpec {
-    const { agent, cwd, reach, paths, grant, firstMessage } = input
+    const { agent, folder, repairCheckout, reach, paths, grant, firstMessage } = input
     const { chat } = entry, { deps } = this
     const found = paths.omp ? ompSessionId(paths.omp.sessionDir) : null
+    const cwd = repairCheckout ?? folder
     const sessionStarted = agent.kind === 'omp' ? found !== null : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
-      agent, folder: cwd, grant, paths, platform: deps.platform, env: deps.env,
-      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach })
+      agent, folder, grant, paths, platform: deps.platform, env: deps.env,
+      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
   }
   private spawn(entry: Entry, spec: AgentChatLaunchSpec): void {
     entry.todos.clear()
@@ -922,17 +937,22 @@ class SessionManager {
       return this.snapshot(chat)
     }
     this.assertCurrent(entry)
-    const cwd = this.folder(chat)
-    const reach = chat.folder === null ? reachTargets(cwd, deps.reachFolders()) : undefined
+    const folder = this.folder(chat)
+    const reach = chat.folder === null ? reachTargets(folder, deps.reachFolders()) : undefined
+    // A repair chat runs in the code checkout its guard answers; its grant, files and descriptor stay on its folder.
+    const repairCheckout = await this.repairCheckout(entry)
+    this.assertCurrent(entry)
     // The launch generation, minted before any file: its descriptor and every grant binding name it.
     const generation = randomUUID()
-    const files = await this.startFiles(entry, cwd, reach)
+    const files = await this.startFiles(entry, folder, reach, repairCheckout)
     this.assertCurrent(entry)
-    const issued = await this.issue(entry, agent, cwd, reach)
+    const issued = await this.issue(entry, agent, folder, reach)
     this.assertCurrent(entry)
-    const paths = await this.withDmClient(entry, files, { cwd, reach, generation, issued })
+    const paths = await this.withDmClient(entry, files, { cwd: folder, reach, generation, issued })
     this.assertCurrent(entry)
-    const spec = this.launch(entry, { agent, cwd, reach, paths, grant: issued.cli, firstMessage })
+    if (await this.repairCheckout(entry) !== repairCheckout) throw new Error('The repair checkout changed before launch.')
+    this.assertCurrent(entry)
+    const spec = this.launch(entry, { agent, folder, repairCheckout, reach, paths, grant: issued.cli, firstMessage })
     this.update(entry, { grantIds: issued.grantIds, sessionId: spec.sessionId })
     this.assertCurrent(entry)
     this.spawn(entry, spec)
@@ -1064,13 +1084,12 @@ class SessionManager {
     return entry.turnActive || entry.queued > 0 || Boolean(entry.prompts?.snapshot())
   }
   /**
-   * Forge setup keeps the terminal's setup-action gate, no-new-session rule and checkout verification; tooling repair
-   * keeps the terminal's live-caller handoff and repair-checkout verification; a Forge World merge resolver keeps the
-   * terminal's member reach grants and resolver context, which this launch does not give.
+   * Forge setup keeps the terminal's setup-action gate, no-new-session rule and checkout verification; a Forge World
+   * merge resolver keeps the terminal's member reach grants and resolver context, which this launch does not give. A
+   * tooling repair chat runs here too, through the terminal's live-caller guard and repair checkout (`repairCheckout`).
    */
   private assertGuiCapable(chat: ChatRecord): void {
     if (chat.forgeSetup !== undefined) throw new DomainError('unsupported', 'Forge setup conversations run only in the terminal.')
-    if (chat.repairIncidentId !== undefined) throw new DomainError('unsupported', 'Tooling repair conversations run only in the terminal.')
     if (chat.forgeResolver !== undefined) throw new DomainError('unsupported', 'Forge World merge resolvers run only in the terminal.')
   }
   private assertSurfaceAllowed(chat: ChatRecord, surface: 'gui' | 'terminal'): void {
