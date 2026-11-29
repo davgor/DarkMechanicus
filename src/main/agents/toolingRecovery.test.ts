@@ -32,6 +32,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
     repairSurface: vi.fn((_caller: ChatRecord): 'gui' | 'terminal' => 'terminal'),
     createCard: vi.fn(async (_folder: string, input: { body: string }) => { events.push('card'); const card = { id: 'kc_fixture', body: input.body }; cards.push(card); return card.id }),
     play: vi.fn(async () => { events.push('play') }),
+    card: vi.fn(async (_folder: string, _cardId: string): Promise<'open' | 'done' | 'removed'> => 'open'),
     notifyPeers: vi.fn(async () => { events.push('notify') }),
     authorizeLaunch: vi.fn(),
     start: vi.fn<Parameters<typeof createToolingRecovery>[0]['start']>(async (chat, prompt, assertLaunch) => {
@@ -443,4 +444,146 @@ it('retains pending communication and wake failure until the exact recipient can
   f.deps.delivery.wake.mockResolvedValue(null)
   expect(await f.service(input, f.context())).toMatchObject({ messageDelivery: 'delivered' })
   expect(f.deps.incidents.get(first.incidentId)?.messages.filter(message => message.id.endsWith('_caller_wake')).map(message => message.recipient)).toEqual(['repair'])
+})
+
+it('closes with caller_resumed only when the caller resumes after availability; before it resume only reports', async () => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  const resume = { action: 'resume' as const, incidentId: first.incidentId }
+  expect(await f.service(resume, f.context())).toMatchObject({ waitingForRepair: true, closed: null })
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
+  await f.service({ action: 'available', incidentId: first.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' }, f.context(first.repairChatId!))
+  expect(await f.service(resume, f.context())).toMatchObject({ waitingForRepair: false, closed: { reason: 'caller_resumed', at: expect.any(String) } })
+  const closed = f.deps.incidents.get(first.incidentId)!.closed
+  expect(await f.service(resume, f.context())).toMatchObject({ closed })
+  expect(await f.service({ action: 'status', incidentId: first.incidentId }, f.context())).toMatchObject({ closed })
+})
+
+it('refuses a message to a closed incident with a clear text and changes nothing', async () => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  await f.service({ action: 'available', incidentId: first.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' }, f.context(first.repairChatId!))
+  await f.service({ action: 'resume', incidentId: first.incidentId }, f.context())
+  const before = f.deps.incidents.get(first.incidentId)
+  const queued = f.deps.delivery.queue.mock.calls.length
+  for (const from of [f.caller.id, first.repairChatId!]) {
+    await expect(f.service({ action: 'message', incidentId: first.incidentId, messageId: 'late', text: 'Anyone there?' }, f.context(from)))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('is closed (caller_resumed)') })
+  }
+  expect(f.deps.incidents.get(first.incidentId)).toEqual(before)
+  expect(f.deps.delivery.queue).toHaveBeenCalledTimes(queued)
+})
+
+it('creates, starts or wakes nothing when a closed incident is replayed, even after a service restart', async () => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  await f.service({ action: 'available', incidentId: first.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' }, f.context(first.repairChatId!))
+  await f.service({ action: 'resume', incidentId: first.incidentId }, f.context())
+  f.live.delete(first.repairChatId!)
+  const replay = createToolingRecovery({ ...f.deps, incidents: createRecoveryStore({ userData: f.root }) })
+  expect(await replay(escalation, f.context(f.caller.id, 'restarted'))).toMatchObject({ repairChatId: first.repairChatId, closed: { reason: 'caller_resumed' }, startup: 'failed' })
+  expect([f.deps.createCard.mock.calls.length, f.deps.play.mock.calls.length, f.deps.start.mock.calls.length, f.deps.authorizeLaunch.mock.calls.length]).toEqual([1, 1, 1, 1])
+  expect(f.store.listChats(f.sourceFolder)).toHaveLength(1)
+  const repair = f.store.getChat({ folder: f.sourceFolder, id: first.repairChatId! })!
+  await expect(replay.assertLaunch(repair, async () => f.sourceFolder)).rejects.toThrow('is closed (caller_resumed)')
+  expect(replay.openStarted()).toEqual([])
+})
+
+it.each([['done', 'card_done'], ['removed', 'card_removed']] as const)('closes an incident whose card is %s on the sweep', async (state, reason) => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  expect(await f.service.closeFinished()).toEqual([])
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
+  f.deps.card.mockResolvedValue(state)
+  expect(await f.service.closeFinished(join(f.root, 'unrelated'))).toEqual([])
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
+  expect(await f.service.closeFinished(f.sourceFolder)).toEqual([])
+  expect(f.deps.card).toHaveBeenLastCalledWith(f.sourceFolder, 'kc_fixture')
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toMatchObject({ reason })
+  expect(f.service.openStarted()).toEqual([])
+})
+
+it.each(['deleted', 'archived'] as const)('closes an incident whose repair chat was %s on the sweep', async change => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  const ref = { folder: f.sourceFolder, id: first.repairChatId! }
+  if (change === 'deleted') f.store.deleteChat(ref); else f.store.updateChat(ref, { archived: true })
+  await f.service.closeFinished()
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toMatchObject({ reason: 'repair_chat_removed' })
+})
+
+it('keeps the sweep going past one incident whose card cannot be read, and reports that failure', async () => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  const second = await f.service({ ...escalation, incidentId: 'second' }, f.context())
+  const failure = new Error('Fixture workspace unavailable')
+  f.deps.card.mockRejectedValueOnce(failure).mockResolvedValueOnce('done')
+  expect(await f.service.closeFinished()).toEqual([failure])
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
+  expect(f.deps.incidents.get(second.incidentId)?.closed).toMatchObject({ reason: 'card_done' })
+})
+
+async function restarted() {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  f.live.delete(first.repairChatId!)
+  const incidents = createRecoveryStore({ userData: f.root })
+  const service = createToolingRecovery({ ...f.deps, incidents })
+  const repair = f.store.getChat({ folder: f.sourceFolder, id: first.repairChatId! })!
+  return { f, first, service, repair, incidents }
+}
+
+it('answers the code checkout from the stored incident alone after a service restart', async () => {
+  const { f, service, repair } = await restarted()
+  await expect(service.assertLaunch(repair, undefined)).resolves.toBe(f.sourceFolder)
+})
+
+it('lets a live caller guard from a replayed escalate win over the incident guard', async () => {
+  const { f, service, repair } = await restarted()
+  f.deps.card.mockResolvedValue('done')
+  await expect(service.assertLaunch(repair, async () => 'live checkout')).resolves.toBe('live checkout')
+  await expect(service.assertLaunch(repair, undefined)).rejects.toThrow('repair card is done or no longer exists')
+})
+
+it.each([
+  ['a changed source identity', 'identity changed', (f: ReturnType<typeof fixture>) => { f.source.requireAvailable.mockReturnValue({ path: f.sourceFolder, target: { kind: 'darkmechanicus_source', projectId: 'pj_replaced', projectName: 'Replaced' } }) }],
+  ['a done card', 'repair card is done', (f: ReturnType<typeof fixture>) => { f.deps.card.mockResolvedValue('done') }],
+  ['a missing card', 'repair card is done or no longer exists', (f: ReturnType<typeof fixture>) => { f.deps.card.mockResolvedValue('removed') }],
+  ['a deleted caller', 'caller chat no longer exists', (f: ReturnType<typeof fixture>) => { f.store.deleteChat(f.caller) }],
+  ['a caller no longer planner or orchestrator', 'caller chat no longer exists', (f: ReturnType<typeof fixture>) => { f.store.updateChat(f.caller, { role: 'worker' }) }],
+  ['an archived caller', 'caller chat no longer exists', (f: ReturnType<typeof fixture>) => { f.store.updateChat(f.caller, { archived: true }) }]
+] as const)('refuses %s', async (_name, text, change) => {
+  const { f, service, repair } = await restarted()
+  change(f)
+  await expect(service.assertLaunch(repair, undefined)).rejects.toThrow(text)
+})
+
+it('refuses a chat that is not the incident\'s repair chat, whatever incident id it claims', async () => {
+  const { f, first, service } = await restarted()
+  const impostor = f.store.createChat({ folder: f.sourceFolder, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, cardId: 'kc_fixture', repairIncidentId: first.incidentId })
+  await expect(service.assertLaunch(impostor, undefined)).rejects.toThrow('this chat is not its repair chat')
+  const unknown = f.store.createChat({ folder: f.sourceFolder, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, repairIncidentId: 'invented' })
+  await expect(service.assertLaunch(unknown, undefined)).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('restarts an open incident on its lane with the fixed text, records running, and refuses a guard failure as its problem', async () => {
+  const { f, first, service, repair, incidents } = await restarted()
+  expect(service.openStarted()).toEqual([first.incidentId])
+  const sent: string[] = []
+  await service.restart(first.incidentId, async (chat, text) => { sent.push(`${chat.id} ${text}`); f.live.add(chat.id); return null })
+  expect(sent).toEqual([`${repair.id} [App restarted: continue Techmarine repair ${first.incidentId} on card kc_fixture; read recover_tooling status first]`])
+  expect(incidents.get(first.incidentId)).toMatchObject({ startup: 'running', problem: null })
+  f.deps.card.mockResolvedValue('removed')
+  await service.restart(first.incidentId, async () => { sent.push('second'); return null })
+  expect(sent).toHaveLength(1)
+  expect(incidents.get(first.incidentId)).toMatchObject({ startup: 'failed', problem: expect.stringContaining('no longer exists') })
+})
+
+it('serializes a restart with a concurrent replayed escalate, which starts nothing more', async () => {
+  const { f, first, service } = await restarted()
+  const order: string[] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const restart = service.restart(first.incidentId, async chat => { order.push('restart start'); await held; f.live.add(chat.id); order.push('restart end'); return null })
+  const replay = service(escalation, f.context(f.caller.id, 'replayed')).then(result => { order.push('escalate'); return result })
+  // Every dependency here settles in microtasks: one macrotask turn lets an unserialized operation finish.
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  await restart
+  expect(await replay).toMatchObject({ repairChatId: first.repairChatId, startup: 'running' })
+  expect(order).toEqual(['restart start', 'restart end', 'escalate'])
+  expect(f.deps.start).toHaveBeenCalledTimes(1)
 })
