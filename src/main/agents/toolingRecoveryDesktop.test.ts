@@ -1,6 +1,6 @@
 import { testWorkspace } from '../desktop/__mocks__/projectWorkspaceFixture'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
@@ -76,9 +76,9 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
   const { terminalStart, agentChats } = launchers(start, live, store)
   const sourceCheckout = { requireAvailable: vi.fn(() => ({ path: source.root, target: { kind: 'darkmechanicus_source' as const, projectId: sourceWs.ctx().projectId, projectName: 'Source fixture' } })) }
   const resolveFolder = vi.fn((folder: string) => folder === source.root || folder === customer.root ? folder : null)
-  const paste = vi.fn()
-  const pasteIfRunning = vi.fn()
-  const onNoticeError = vi.fn()
+  const [paste, pasteIfRunning, onNoticeError] = [vi.fn(), vi.fn(), vi.fn()]
+  const onRepairsChanged = vi.fn<(folder: string | null) => void>()
+  const workspace = vi.fn((folder: string) => testWorkspace(folder === source.root ? sourceWs : customerWs))
   const resume = vi.fn(async (chat: ChatRecord) => {
     await desktop.assertLaunch(chat)
     const received = await desktop.dispatch({ op: 'recovery_context', args: { chatId: chat.id, generation: 'fixture-start' } }, context(chat)) as { messages: { id: string; text: string }[] }
@@ -89,17 +89,17 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
     desktop = createDesktopToolingRecovery({ userData, version: () => '1.0.0',
       source: sourceCheckout,
       store, agents: { get: id => builtInAgent(agentKind(id)) },
-      workspace: folder => testWorkspace(folder === source.root ? sourceWs : customerWs),
+      workspace,
       resolveFolder,
       context: delivery, deliveries: ledger,
       terminals: { start: terminalStart, isRunning: id => live.has(id), paste, pasteIfRunning,
         activeChats: () => [null, source.root, customer.root].flatMap(folder => store.listChats(folder)).filter(chat => live.has(chat.id)) },
-      agentChats, resume, onNoticeError
+      agentChats, resume, onNoticeError, onRepairsChanged
     })
     return desktop
   }
   const initialDesktop = restart()
-  return { source, sourceWs, customer, customerWs, store, caller, start, agentChats, claudeEnv, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError }
+  return { source, sourceWs, customer, customerWs, store, caller, start, agentChats, claudeEnv, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError, onRepairsChanged, workspace }
 }
 
 describe('connected desktop recovery with durable workspaces and host receipts', () => {
@@ -591,5 +591,53 @@ describe('surfacing recovery failures after unrelated polling progress', () => {
     })
     await expect(desktop.poll(f.source.root)).rejects.toMatchObject({ message: 'Tooling recovery delivery reconciliation failed.', errors: [stale, host] })
     expect(f.ledger.proof('projectless', active.caller.id, 'recovery', `recovery_${active.incidentId}_repair_failing-host`)).toMatchObject({ state: 'pending' })
+  })
+})
+
+describe('open repairs per caller folder (DM-1113)', () => {
+  it('pushes the caller folder on every incident write and lists the open repair from the incident store alone', async () => {
+    const f = await recoveryFixture(false)
+    f.store.updateChat(f.caller, { epicId: 'ep_customer' })
+    const caller = f.store.getChat(f.caller)!
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'listed', diagnostic } }, context(caller)) as { incidentId: string; repairChatId: string; cardId: string }
+    expect(f.onRepairsChanged.mock.calls.length).toBeGreaterThan(0)
+    expect(new Set(f.onRepairsChanged.mock.calls.map(([folder]) => folder))).toEqual(new Set([f.customer.root]))
+    // Reading the list touches no chat, card, run, terminal or GUI session, and writes nothing.
+    const reads = { chats: vi.spyOn(f.store, 'getChat'), listChats: vi.spyOn(f.store, 'listChats'), create: vi.spyOn(f.store, 'createChat'), update: vi.spyOn(f.store, 'updateChat') }
+    for (const spy of [f.workspace, f.start, f.resume, f.onRepairsChanged, f.agentChats.start, f.agentChats.send, f.paste, f.pasteIfRunning]) spy.mockClear()
+    expect(f.desktop.openRepairsOf(f.customer.root)).toEqual([{ incidentId: result.incidentId, callerChatId: f.caller.id,
+      callerBinding: { role: 'orchestrator', runId: null, epicId: 'ep_customer' }, cardId: result.cardId, cardTitle: 'Techmarine repair: get_ticket',
+      command: 'get_ticket', repair: { folder: f.source.root, chatId: result.repairChatId }, startup: 'running', available: null }])
+    expect(f.desktop.openRepairsOf(f.source.root)).toEqual([])
+    for (const spy of Object.values(reads)) expect(spy).not.toHaveBeenCalled()
+    expect([f.workspace, f.start, f.resume, f.onRepairsChanged, f.agentChats.start, f.agentChats.send, f.paste, f.pasteIfRunning].map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+  })
+
+  it('backfills an incident stored before the caller binding in the app start sweep, reading the run epic through the workspace', async () => {
+    const f = await recoveryFixture(false)
+    f.store.updateChat(f.caller, { epicId: 'ep_sweep' })
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'swept', diagnostic } }, context(f.store.getChat(f.caller)!)) as { incidentId: string }
+    const file = join(f.source.root, 'userData', 'agents', 'tooling-recovery.json')
+    writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>[]).map(({ callerBinding: _dropped, ...record }) => record)))
+    const restarted = f.restart()
+    expect(restarted.openRepairsOf(f.customer.root)[0]?.callerBinding).toBeNull()
+    f.onRepairsChanged.mockClear()
+    await restarted.closeFinished()
+    expect(restarted.openRepairsOf(f.customer.root)[0]).toMatchObject({ incidentId: result.incidentId, callerBinding: { role: 'orchestrator', runId: null, epicId: 'ep_sweep' } })
+    expect(f.onRepairsChanged.mock.calls).toEqual([[f.customer.root]])
+  })
+
+  it('records an unknown epic when the caller run cannot be read', async () => {
+    const f = await recoveryFixture(false)
+    const caller = f.store.createChat({ folder: f.customer.root, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, runId: 'rn_missing' })
+    await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'no-run', diagnostic } }, { ...context(caller), binding: { ...context(caller).binding, runId: 'rn_missing' } })
+    expect(f.workspace).toHaveBeenCalledWith(f.customer.root)
+    expect(f.desktop.openRepairsOf(f.customer.root)[0]?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_missing', epicId: null })
+  })
+
+  it('refuses the list while the recovery state is corrupt', () => {
+    const h = createHarness(); harnesses.push(h)
+    mkdirSync(join(h.root, 'agents')); writeFileSync(join(h.root, 'agents', 'tooling-recovery.json'), 'corrupt fixture')
+    expect(() => createDesktopToolingRecovery({ userData: h.root } as never).openRepairsOf(h.root)).toThrow('Tooling recovery state is unavailable')
   })
 })

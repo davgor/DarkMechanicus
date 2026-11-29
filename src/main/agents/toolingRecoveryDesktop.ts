@@ -3,6 +3,7 @@ import { COMMAND_SCHEMAS } from '../../core/commandSchemas'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
 import { GUI_PROTOCOL_KINDS } from '../../shared/agents/agentChat'
+import type { OpenRepair } from '../../shared/agents/toolingRecovery'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentChatSessions } from '../agentChat/agentChatSessions'
 import type { AgentRegistry } from '../desktop/agentRegistry'
@@ -14,7 +15,7 @@ import { launchChatOnSurface } from './chatSurfaceStart'
 import type { ConversationDeliveries, ConversationDelivery } from './conversationDeliveries'
 import type { ChatStore } from './chatStore'
 import { createToolingRecovery, type ToolingRecoveryBroker } from './toolingRecovery'
-import { createRecoveryStore, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
+import { createRecoveryStore, openRepairsOf, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
 
 interface DesktopRecoveryDeps {
   userData: string
@@ -32,6 +33,8 @@ interface DesktopRecoveryDeps {
   deliveries: ConversationDeliveries
   /** Same-chat activation on the stored surface (`resumeChatOnSurface`): null once the agent runs, else why not. */
   resume(chat: ChatRecord): Promise<string | null>
+  /** Told the caller folder of every incident write, close included (`recovery:event`). */
+  onRepairsChanged?(callerFolder: string | null): void
 }
 export interface DesktopToolingRecovery {
   dispatch: NamingDispatcher
@@ -39,8 +42,13 @@ export interface DesktopToolingRecovery {
   poll(folder: string): Promise<void>
   /** A repair chat's launch authority: the live caller guard, else the persisted incident guard; refused once closed. */
   assertLaunch(chat: ChatRecord): Promise<string | undefined>
-  /** The app start's sweep: closes every open incident whose card is done or gone or whose repair chat was removed. */
+  /**
+   * The app start's sweep: backfills the caller binding of incidents stored before it, then closes every open incident
+   * whose card is done or gone or whose repair chat was removed.
+   */
   closeFinished(): Promise<void>
+  /** The read-only `recovery:openRepairs` answer: the open incidents whose caller chat is in `folder`. Reads only the incident store. */
+  openRepairsOf(folder: string): OpenRepair[]
   /** The open incidents whose repair chat was started. */
   openRepairs(): string[]
   /** Resumes one open incident's repair chat on its lane; see `ToolingRecoveryBroker.restart`. */
@@ -68,7 +76,12 @@ class DesktopRecovery implements DesktopToolingRecovery {
     return this.#broker.assertLaunch(chat, this.#launchGuards.get(chat.id))
   }
   async closeFinished(): Promise<void> {
-    this.#throwFailures(await this.#closeFinished())
+    const failures = [...await this.#broker?.bindCallers() ?? [], ...await this.#closeFinished() ?? []]
+    this.#throwFailures(failures.length === 0 ? undefined : failures)
+  }
+  openRepairsOf(folder: string): OpenRepair[] {
+    if (this.#incidents === undefined) throw new Error(RECOVERY_UNAVAILABLE)
+    return openRepairsOf(this.#incidents.list(), folder)
   }
   async #closeFinished(folder?: string): Promise<unknown[] | undefined> {
     const failures = await this.#broker?.closeFinished(folder)
@@ -234,7 +247,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
     return []
   }
   #createDispatch(): NamingDispatcher {
-    const incidents = createRecoveryStore({ userData: this.deps.userData })
+    const incidents = createRecoveryStore({ userData: this.deps.userData, onWrite: incident => this.deps.onRepairsChanged?.(incident.caller.folder) })
     this.#incidents = incidents
     const recovery = this.#broker = createToolingRecovery({
       source: this.deps.source, store: this.deps.store, incidents, version: this.deps.version,
@@ -245,6 +258,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
       card: (folder, cardId) => this.#card(folder, cardId),
       notifyPeers: (caller, repair, incident) => this.#notifyPeers(caller, repair, incident),
       authorizeLaunch: (chat, guard) => { this.#launchGuards.set(chat.id, guard) },
+      runEpic: async (folder, runId) => (await this.deps.workspace(folder).getRun({ runId }))?.epicId ?? null,
       start: (chat, prompt, guard) => {
         this.#launchGuards.set(chat.id, guard)
         return launchChatOnSurface({ terminals: this.deps.terminals, agentChats: this.deps.agentChats }, chat, prompt)

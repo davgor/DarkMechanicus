@@ -14,6 +14,7 @@ import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
 import { announcingDispatcher, createCultHandlers, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
+import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
 import { existsSync, realpathSync } from 'node:fs'
 import {
   app,
@@ -602,12 +603,10 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
-  recovery = createDesktopToolingRecovery({
-    userData: app.getPath('userData'), version: () => app.getVersion(),
+  recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
-    context: contextDelivery, deliveries, resume: resumeChat,
-    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    context: contextDelivery, deliveries, resume: resumeChat
   })
   let cults: NamingDispatcher | null = null
   namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), () => recovery, () => cults), pipe => { namingPipe = pipe })
@@ -619,6 +618,23 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
+}
+
+type RecoveryOptions = Omit<Parameters<typeof createDesktopToolingRecovery>[0], 'userData' | 'version' | 'onNoticeError' | 'onRepairsChanged'>
+
+/**
+ * The tooling-recovery broker of the control pipe, with its read-only `recovery:openRepairs` channel and the
+ * `recovery:event` push of every incident write (DM-1113): the channel lists a caller folder's open repairs from the
+ * incident store and adds no grant, capability or launch path.
+ */
+function startToolingRecovery(ipc: Pick<IpcMain, 'handle'>, folders: Pick<FolderRegistry, 'resolve'>, options: RecoveryOptions): DesktopToolingRecovery {
+  const push = createRecoveryPush(() => BrowserWindow.getAllWindows())
+  const recovery = createDesktopToolingRecovery({ ...options, userData: app.getPath('userData'), version: () => app.getVersion(),
+    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    onRepairsChanged: folder => push({ type: 'repairs_changed', folder })
+  })
+  registerRecoveryIpc(ipc, createRecoveryIpcHandlers({ registry: folders, repairs: recovery, onUnexpectedError: error => logger.error('Open repairs failed:', error) }))
+  return recovery
 }
 
 /** What owns a chat's live process (`wireAgentChats`): the terminals with their context delivery, and the GUI manager. */

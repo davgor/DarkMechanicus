@@ -467,7 +467,7 @@ function recoveryMachine(m: Machine, f: ReturnType<typeof forgeSource>) {
     },
     play: async (folder, cardId) => { expect(folder).toBe(f.member); await workspace.playKanbanCard({ cardId }) },
     card: async () => 'open',
-    authorizeLaunch: () => undefined, start, running: () => start.mock.calls.length > 0,
+    authorizeLaunch: () => undefined, runEpic: async () => null, start, running: () => start.mock.calls.length > 0,
     delivery: {
       hasInput: (_chat, prompt) => promptInput.has(prompt),
       queue: async (_chat, message) => { messages.add(message.id) },

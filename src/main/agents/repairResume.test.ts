@@ -31,7 +31,7 @@ function stores() {
     source: { requireAvailable }, store, incidents, version: () => '0.98.0', transportProblem: () => null, repairSurface: () => 'gui' as const,
     createCard: vi.fn(async () => 'kc_new'), play: vi.fn(async () => {}),
     card: vi.fn(async (_folder: string, cardId: string) => cards.get(cardId) ?? 'removed'),
-    notifyPeers: async () => {}, authorizeLaunch: vi.fn(),
+    notifyPeers: async () => {}, authorizeLaunch: vi.fn(), runEpic: async () => null,
     start: vi.fn(async (chat: ChatRecord) => { live.add(chat.id); return { state: 'running' as const } }),
     running: (chat: ChatRecord) => live.has(chat.id),
     delivery: { hasInput: () => true, queue: async () => {}, received: () => true, wake: async () => null }

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { DomainError } from '../../core/errors'
-import { toolingRecoveryInputSchema, type ToolingRecoveryCloseReason, type ToolingRecoveryInput, type ToolingRecoveryResult } from '../../shared/agents/toolingRecovery'
+import { toolingRecoveryInputSchema, type RepairCallerBinding, type ToolingRecoveryCloseReason, type ToolingRecoveryInput, type ToolingRecoveryResult } from '../../shared/agents/toolingRecovery'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { SourceCheckouts } from '../desktop/sourceCheckout'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import type { ChatLaunch } from './chatSurfaceStart'
 import type { ChatStore } from './chatStore'
 import { maskClaimTokens } from './claimTokenMask'
-import type { RecoveryIncident, RecoveryStore } from './toolingRecoveryStore'
+import { repairCardTitle, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
 
 interface Message { id: string; text: string }
 interface ToolingRecoveryDeps {
@@ -24,6 +24,8 @@ interface ToolingRecoveryDeps {
   card(folder: string, cardId: string): Promise<'open' | 'done' | 'removed'>
   notifyPeers(caller: ChatRecord, repair: ChatRecord, incident: RecoveryIncident): Promise<void>
   authorizeLaunch(chat: ChatRecord, assertLaunch: () => Promise<string>): void
+  /** The epic of a run in its folder (the desktop workspace's `getRun`), or null when it has none or cannot be read. */
+  runEpic(folder: string, runId: string): Promise<string | null>
   /** Starts the repair chat on its stored surface with the kickoff as its first input (`launchChatOnSurface`). */
   start(chat: ChatRecord, prompt: string, assertLaunch: () => Promise<string>): Promise<ChatLaunch>
   /** Whether the chat's agent runs, in its terminal or in the GUI. */
@@ -127,7 +129,7 @@ class ToolingRecovery {
     if (incident.cardId !== null) return incident.cardId
     await this.#verify(context)
     const source = this.#exactSource(incident)
-    incident.cardId = await this.deps.createCard(source.projectPath ?? source.path, { title: `Techmarine repair: ${incident.diagnostic.command}`,
+    incident.cardId = await this.deps.createCard(source.projectPath ?? source.path, { title: repairCardTitle(incident),
       body: `Tooling incident ${incident.id}\nOrigin chat ${caller.id}; project ${caller.folder ?? '(project-less)'}; run ${caller.runId ?? '(none)'}; card ${caller.cardId ?? '(none)'}; runtime ${incident.version}.\nCaller ${address(incident.id, 'caller')}; repair ${address(incident.id, 'repair')}.\nSanitized diagnostic:\n${JSON.stringify(incident.diagnostic, null, 2)}\n\nDelegate fix and independent review; prove regression, required gates and integration. Preserve human-only outcome and checkpoint approvals. Report deployed runtime availability, never source merge alone.`,
       idempotencyKey: `tooling-${incident.id}` })
     this.#save(incident)
@@ -232,11 +234,23 @@ class ToolingRecovery {
     const existing = this.deps.incidents.get(id)
     if (existing !== null && JSON.stringify(existing.diagnostic) !== JSON.stringify(diagnostic)) throw new DomainError('conflict', 'This incident id already belongs to another diagnostic.')
     if (existing !== null) return existing
-    const incident: RecoveryIncident = { id, callerIncidentId: input.incidentId, caller: { folder: caller.folder, id: caller.id },
+    // From the grant `#actor` verified against the stored caller chat, never from the model's input.
+    const callerBinding = await this.#callerBinding(caller, context.binding.runId ?? null)
+    const incident: RecoveryIncident = { id, callerIncidentId: input.incidentId, caller: { folder: caller.folder, id: caller.id }, callerBinding,
       version: this.deps.version(), diagnostic, sourceFolder: null, sourceIdentity: null, cardId: null, repairChatId: null,
       startup: 'not_started', startAttempted: false, problem: null, messages: [], available: null, closed: null }
     await context.publish(() => this.#save(incident))
     return incident
+  }
+  /** The caller's role, run and epic: the chat's own epic binding, else its run's epic, else null. */
+  async #callerBinding(caller: ChatRecord, runId: string | null): Promise<RepairCallerBinding> {
+    const role = caller.role === 'planner' || caller.role === 'orchestrator' ? caller.role : null
+    const epicId = caller.epicId ?? (runId === null || caller.folder === null ? null : await this.#runEpic(caller.folder, runId))
+    return { role, runId, epicId }
+  }
+  async #runEpic(folder: string, runId: string): Promise<string | null> {
+    // An unreadable run (the very tooling being repaired, say) never blocks the escalation; its epic stays unknown.
+    try { return await this.deps.runEpic(folder, runId) } catch { return null }
   }
   async #escalate(input: Escalation, caller: ChatRecord, context: NamingOperationContext): Promise<ToolingRecoveryResult> {
     const incident = await this.#incident(input, caller, context)
@@ -361,6 +375,26 @@ class ToolingRecovery {
     const card = await this.deps.card(incident.sourceFolder, incident.cardId)
     if (card !== 'open') this.#close(incident, card === 'done' ? 'card_done' : 'card_removed')
   }
+  /**
+   * The one backfill of incidents stored before the caller binding: from the caller chat as stored now, each on its
+   * lane. A caller chat that is gone leaves every field null, which also marks the incident done.
+   */
+  async bindCallers(): Promise<unknown[]> {
+    const failures: unknown[] = []
+    for (const { id, callerBinding } of this.deps.incidents.list()) {
+      if (callerBinding !== undefined) continue
+      try {
+        await this.#onLane(id, async () => {
+          const incident = this.deps.incidents.get(id)
+          if (incident === null || incident.callerBinding !== undefined) return
+          const caller = this.deps.store.getChat(incident.caller)
+          incident.callerBinding = caller === null ? { role: null, runId: null, epicId: null } : await this.#callerBinding(caller, caller.runId ?? null)
+          this.#save(incident)
+        })
+      } catch (error) { failures.push(error) }
+    }
+    return failures
+  }
   /** The open incidents whose repair chat was started: the ones an app start resumes. */
   openStarted(): string[] {
     return this.deps.incidents.list().flatMap(incident => incident.closed === null && incident.startAttempted && incident.repairChatId !== null ? [incident.id] : [])
@@ -412,6 +446,7 @@ function restartText(incident: RecoveryIncident): string {
 export interface ToolingRecoveryBroker {
   (input: ToolingRecoveryInput, context: NamingOperationContext): Promise<ToolingRecoveryResult>
   assertLaunch(chat: ChatRecord, live: (() => Promise<string>) | undefined): Promise<string>
+  bindCallers(): Promise<unknown[]>
   closeFinished(folder?: string): Promise<unknown[]>
   openStarted(): string[]
   restart(id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>): Promise<void>
@@ -422,6 +457,7 @@ export function createToolingRecovery(deps: ToolingRecoveryDeps): ToolingRecover
   const recovery = new ToolingRecovery(deps)
   return Object.assign((input: ToolingRecoveryInput, context: NamingOperationContext) => recovery.call(input, context), {
     assertLaunch: (chat: ChatRecord, live: (() => Promise<string>) | undefined) => recovery.assertLaunch(chat, live),
+    bindCallers: () => recovery.bindCallers(),
     closeFinished: (folder?: string) => recovery.closeFinished(folder),
     openStarted: () => recovery.openStarted(),
     restart: (id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>) => recovery.restart(id, resume)
