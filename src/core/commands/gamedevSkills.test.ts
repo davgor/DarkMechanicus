@@ -35,10 +35,12 @@ async function folder() {
 }
 
 it('overrides Auto in a single repository and removes the key when restored', async () => {
-  await harness.open('desktop').initializeRepository({ name: 'single' })
-  const original = projectText()
   const planner = harness.open('planner')
   const reader = harness.open('reader')
+  expect((await planner.getCapabilities()).capabilities).toContain('project.gamedev')
+  expect((await reader.getCapabilities()).capabilities).not.toContain('project.gamedev')
+  await harness.open('desktop').initializeRepository({ name: 'single' })
+  const original = projectText()
   expect((await reader.getProject()).gamedev).toEqual(auto)
 
   expect((await planner.setGamedevSkills({ setting: 'on' })).gamedev).toEqual({ setting: 'on', detected: null, active: true })
@@ -92,4 +94,51 @@ it('refuses unknown or absent repo names for folders and a worker without the ca
 it('refuses a named repo in a single-repository project', async () => {
   await harness.open('desktop').initializeRepository({ name: 'single' })
   await expect(harness.open('planner').setGamedevSkills({ setting: 'on', repo: 'alpha' })).rejects.toMatchObject({ code: 'invalid_input' })
+})
+
+it('keeps the override when a child goes missing and resumes detection when it returns', async () => {
+  await folder()
+  const planner = harness.open('planner')
+  const reader = harness.open('reader')
+  const context = reader.ctx()
+  const root = join(harness.root, 'alpha')
+  putGodot(root)
+  await planner.setGamedevSkills({ setting: 'on', repo: 'alpha' })
+  expect(context.gamedev('alpha')).toEqual({ setting: 'on', detected: godot, active: true })
+  expect(context.gamedev('unknown')).toEqual(auto)
+  expect(context.gamedev(null)).toEqual(auto)
+
+  rmSync(root, { recursive: true })
+  await planner.rescanRepositories()
+  const missing = { setting: 'on', detected: null, active: true }
+  expect((await reader.getProject()).repositories).toEqual([
+    { name: 'alpha', missing: true, gamedev: missing },
+    { name: 'beta', missing: false, gamedev: auto }
+  ])
+  expect(context.gamedev('alpha')).toEqual(missing)
+
+  mkdirSync(join(root, '.git'), { recursive: true })
+  putGodot(root)
+  await planner.rescanRepositories()
+  expect(context.gamedev('alpha')).toEqual({ setting: 'on', detected: godot, active: true })
+})
+
+it('refuses a read or write after the active project record is removed', async () => {
+  await harness.open('desktop').initializeRepository({ name: 'single' })
+  const planner = harness.open('planner')
+  const context = planner.ctx()
+  const { projectFile } = resolveLayout(harness.root)
+  await planner.setGamedevSkills({ setting: 'on' })
+  expect(context.gamedev(null)).toEqual({ setting: 'on', detected: null, active: true })
+
+  rmSync(projectFile)
+  await expect(planner.getProject()).rejects.toMatchObject({ code: 'not_initialized' })
+  await expect(planner.setGamedevSkills({ setting: 'off' })).rejects.toMatchObject({ code: 'not_initialized' })
+  await expect(planner.rescanRepositories()).rejects.toMatchObject({ code: 'not_initialized' })
+  expect(context.gamedev(null)).toEqual(auto)
+  expect(context.gamedev('unknown')).toEqual(auto)
+  const { events } = await planner.listEvents({})
+  expect(events.filter((event) => event.kind === 'project.gamedev_skills_set').map((event) => event.payload)).toEqual([
+    { setting: 'on' }
+  ])
 })

@@ -1,7 +1,10 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bindAgentMailEndpoint, provisionAgentMailEndpoint } from '../core/services/agentMail'
+import { dbProjectDir } from '../core/repo/storageMode'
 import type { GrantableRole, SessionRole } from '../shared/domain/views'
-import { callTool, sampleId, withRig } from '../test/mcpHarness'
+import { callTool, sampleId, withRig, withServer } from '../test/mcpHarness'
 import { createCannedApi, createStubApi } from '../test/stubApi'
 import { createHarness, type Harness } from '../test/workspaceHarness'
 import type { Workspace } from '../core/workspace'
@@ -297,6 +300,62 @@ it('refuses set_gamedev_skills for a worker before invoking the command', async 
     expect(outcome.payload).toMatchObject({ ok: false, error: { code: 'unauthorized', details: { capability: 'project.gamedev' } } })
     expect(api.calls).toEqual([])
   })
+})
+
+it('sets a child repository override through planner MCP and refuses the same write from a reader', async () => {
+  const h = createHarness()
+  try {
+    for (const repo of ['alpha', 'beta']) mkdirSync(join(h.root, repo, '.git'), { recursive: true })
+    writeFileSync(join(h.root, 'alpha', 'project.godot'), 'config/features=PackedStringArray("4.7")\n')
+    await h.open('desktop').initializeRepository({ layout: 'multi_repo' })
+    const projectFile = join(dbProjectDir(h.root, h.homeDir), 'project.json')
+    const original = readFileSync(projectFile, 'utf8')
+    const detected = { engine: 'godot', version: '4.7', signal: 'project.godot', confidence: 'high' }
+    const planner = h.open('planner', { transport: 'stdio', allowSave: false })
+    const reader = h.open('reader', { transport: 'stdio', allowSave: false })
+
+    await withServer(serverFor('planner', false)(planner), async (rig) => {
+      for (const setting of ['on', 'off', 'auto'] as const) {
+        const write = await callTool(rig, 'set_gamedev_skills', { setting, repo: 'alpha' })
+        expect(write.isError).toBe(false)
+        expect(write.payload).toEqual((await callTool(rig, 'get_project')).payload)
+        expect(write.payload).toMatchObject({
+          ok: true,
+          data: { repositories: [
+            { name: 'alpha', gamedev: { setting, detected, active: setting !== 'off' } },
+            { name: 'beta', gamedev: { setting: 'auto', detected: null, active: false } }
+          ] }
+        })
+        const stored = JSON.parse(readFileSync(projectFile, 'utf8'))
+        expect(stored.repositories).toEqual([
+          setting === 'auto' ? { name: 'alpha' } : { name: 'alpha', gamedevSkills: setting },
+          { name: 'beta' }
+        ])
+        if (setting === 'off') {
+          const rescan = await callTool(rig, 'rescan_repositories')
+          expect(rescan.payload).toEqual({
+            ok: true,
+            data: [
+              { name: 'alpha', missing: false, gamedev: { setting: 'off', detected, active: false } },
+              { name: 'beta', missing: false, gamedev: { setting: 'auto', detected: null, active: false } }
+            ]
+          })
+        }
+      }
+    })
+    await withServer(serverFor('reader', false)(reader), async (rig) => {
+      expect((await rig.client.listTools()).tools.map(({ name }) => name)).not.toContain('set_gamedev_skills')
+      const write = await callTool(rig, 'set_gamedev_skills', { setting: 'off', repo: 'alpha' })
+      expect(write.isError).toBe(true)
+      expect(write.payload).toMatchObject({
+        ok: false,
+        error: { code: 'unauthorized', details: { role: 'reader', capability: 'project.gamedev', tool: 'set_gamedev_skills' } }
+      })
+    })
+    expect(readFileSync(projectFile, 'utf8')).toBe(original)
+  } finally {
+    h.cleanup()
+  }
 })
 
 describe('calls to tools the role does not list', () => {
