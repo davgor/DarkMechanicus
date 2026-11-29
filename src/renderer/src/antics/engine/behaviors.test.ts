@@ -134,7 +134,17 @@ describe('working', () => {
     })
 })
 
-describe('working: detours and station contention', () => {
+/**
+ * True for a detour that ends beside a station another dooder holds, on a surface the gremlin is not on: only a crowd
+ * detour does that (a wander stays on its own surface, and ladder tops and jump ends sit nowhere near a station).
+ */
+function crowds(antics: Antics, id: string, point: SurfacePoint): boolean {
+  return point.surfaceId !== actorOf(antics, id)!.surfaceId && FIXTURE_SCENE.stations.some((station) =>
+    station.surfaceId === point.surfaceId && Math.abs(station.x - point.x) >= 24 &&
+    Math.abs(station.x - point.x) <= 40 && antics.minds.some((other) => other.stationId === station.id))
+}
+
+describe('working: detours', () => {
   it('makes gremlin detours (wander, ladder, jump, crowding a cogitator) and always gets back to its task', () => {
     const antics = scene(
       { id: 'a1', role: 'acolyte', state: 'working', doorId: 'door-left' },
@@ -143,7 +153,6 @@ describe('working: detours and station contention', () => {
     const errands: SurfacePoint[] = []
     const backAtWork = new Set<string>()
     const detoured = new Set<string>()
-    /** Detours that end beside a station another dooder holds, on a surface the gremlin is not on (no wander can). */
     let crowded = 0
     steps(antics, 9000, () => {
       for (const mind of antics.minds) {
@@ -151,11 +160,7 @@ describe('working: detours and station contention', () => {
           const point = mind.errand.point
           errands.push(point)
           detoured.add(mind.id)
-          if (point.surfaceId !== actorOf(antics, mind.id)!.surfaceId && FIXTURE_SCENE.stations.some((station) =>
-            station.surfaceId === point.surfaceId && Math.abs(station.x - point.x) >= 24 &&
-            Math.abs(station.x - point.x) <= 40 && antics.minds.some((other) => other.stationId === station.id))) {
-            crowded++
-          }
+          if (crowds(antics, mind.id, point)) crowded++
         }
         if (mind.phase === 'work' && detoured.has(mind.id)) backAtWork.add(mind.id)
       }
@@ -169,7 +174,9 @@ describe('working: detours and station contention', () => {
     expect(crowded).toBeGreaterThan(0)
     expect(errands.some((point) => !jumpEnds.includes(point) && point.x !== ladder.x)).toBe(true)
   })
+})
 
+describe('working: station contention', () => {
   it('never lets two dooders work one cogitator: the other waits or detours', () => {
     const single: AnticsScene = { ...FIXTURE_SCENE, stations: [stationOf('cogitator-1'), stationOf('drill-rig')] }
     const antics = createAntics(single, SEED)
@@ -424,6 +431,20 @@ describe('the Techmarine fixed, and leading its repair chat', () => {
     until(antics, () => playing(antics, 'a1', 'type'), 2000)
     // Back to its own repair afterwards.
     until(antics, () => atStation(antics, 't', 'cogitator-repair', 'repair'), 2000)
+  })
+})
+
+describe('the Techmarine salute', () => {
+  it('fixed: standing near the lead is not enough; it walks onto its spot before it salutes', () => {
+    // The lead waits at the herd spot (floor, x 700), so its first beside spot is x 644.
+    const antics = scene({ id: 'm', role: 'magos', state: 'waiting', lead: true, doorId: 'door-left' },
+      { id: 't', role: 'techmarine', state: 'idle', doorId: 'door-left' })
+    until(antics, () => playing(antics, 'm', 'wave'))
+    until(antics, () => actorOf(antics, 't')!.route.length === 0 && mindOf(antics, 't')!.phase === 'start')
+    Object.assign(actorOf(antics, 't')!, { surfaceId: 'floor', x: 674, y: 600 })
+    setState(antics, 't', 'fixed')
+    until(antics, () => playing(antics, 't', 'salute'), 300)
+    expect(actorOf(antics, 't')!.x).toBeCloseTo(644, 0)
   })
 })
 
