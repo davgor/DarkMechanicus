@@ -84,12 +84,33 @@ function isResumed(ctx: OmpContext): boolean {
   }
 }
 
+interface ProviderMessage {
+  role?: string
+  content?: string | { type?: string }[]
+}
+
+/** Anthropic resumes from the latest compaction block, including any tool calls that follow it. */
+function resumeFromCompaction(event: unknown): unknown {
+  const { payload } = event as { payload?: { messages?: ProviderMessage[] } }
+  if (!Array.isArray(payload?.messages)) return
+  const messages = payload.messages
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue
+    const index = message.content.map(block => block?.type).lastIndexOf('compaction')
+    if (index < 0) continue
+    if (i === 0 && index === 0) return
+    return { ...payload, messages: [{ ...message, content: message.content.slice(index) }, ...messages.slice(i + 1)] }
+  }
+}
+
 /** Registers the extension's handlers; `lookup` and `timers` are OMP's and the process's own unless a test gives them. */
 export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCESS_TIMERS): Skitarii {
   const skitarii = new Skitarii(frames as MascotFrames, { timers, reducedMotion: reducedMotion(pi, lookup) })
   const withUi = (run: (ctx: OmpContext) => void): Handler => (_event, ctx) => {
     if (ctx.hasUI) run(ctx)
   }
+  pi.on('before_provider_request', resumeFromCompaction)
   pi.on('session_start', withUi((ctx) => skitarii.start(ctx.ui, ctx.cwd, isResumed(ctx))))
   pi.on('agent_start', withUi((ctx) => skitarii.workStarted(ctx.ui)))
   pi.on('turn_start', withUi((ctx) => skitarii.turnStarted(ctx.ui)))
