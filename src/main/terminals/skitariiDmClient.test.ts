@@ -614,7 +614,7 @@ describe('the DM client run: an absolute lifetime', () => {
     vi.useRealTimers()
   })
 
-  it('kills a child that reports writer contention every second at the standards read’s absolute deadline, while an agent’s call keeps renewing', async () => {
+  it('kills a child that reports writer contention every second at the standards read’s absolute 30 s, while an agent’s call keeps renewing', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     const standards = hungChild()
     const agent = hungChild()

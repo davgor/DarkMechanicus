@@ -7,7 +7,9 @@ const PROMPTS = ['planned', 'ticket', 'sprint', 'epic'] as const
 /** A successful read is reused this long without spawning another `get_project`. */
 export const STANDARDS_CACHE_MS = 60_000
 /** The standards read's absolute lifetime: writer contention cannot keep its child alive past this. */
-export const STANDARDS_LIFETIME_MS = 3_000
+export const STANDARDS_LIFETIME_MS = 30_000
+/** The shorter end-to-end context deadline also covers descriptor lookup and cancels the child. */
+const STANDARDS_WAIT_MS = 3_000
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -56,7 +58,7 @@ async function readStandards(client: Pick<DmClient, 'run'>) {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<undefined>(resolve => {
-    timer = setTimeout(() => { resolve(undefined); controller.abort() }, STANDARDS_LIFETIME_MS)
+    timer = setTimeout(() => { resolve(undefined); controller.abort() }, STANDARDS_WAIT_MS)
   })
   try {
     return await Promise.race([deadline, client.run('get_project', {}, controller.signal, { lifetimeMs: STANDARDS_LIFETIME_MS })])
