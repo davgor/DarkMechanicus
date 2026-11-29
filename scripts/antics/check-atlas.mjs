@@ -2,7 +2,8 @@
  * Checks Antics art against the contract in docs/antics/art-bible.md. Development-time only; the app never runs it.
  *
  *   node scripts/antics/check-atlas.mjs <dir> [--role <role>]     every atlas named by <dir>/atlas.json
- *   node scripts/antics/check-atlas.mjs <dir> --scene [--max-luminance]   every PNG in a scene folder (no atlas.json)
+ *   node scripts/antics/check-atlas.mjs <dir> --scene [--max-luminance]   every PNG in a scene folder (no atlas.json);
+ *                                                                          `--max-luminance` alone implies `--scene`
  *
  * Atlas mode: the mascot's atlas.json schema; each sheet a 1536x1024 8-bit RGBA PNG with a C2PA manifest (`caBX`,
  * which ImageGen writes and no hand edit keeps); every cell's corners at alpha <= 2; each frame's alpha > 16 bounds at
@@ -11,8 +12,8 @@
  * table requires.
  *
  * Scene mode: every PNG carries C2PA; a `backdrop*.png` may be opaque, every other PNG (a prop) needs transparent
- * corners; and no visible pixel may be brighter than the glass-pane limit derived from src/renderer/src/styles.css.
- * `--max-luminance` also prints each file's brightest pixel.
+ * corners; and no visible pixel may be brighter than the limit derived from `--glass-bg-pane-antics` (the Antics pane
+ * tint) in src/renderer/src/styles.css. `--max-luminance` also prints each file's brightest pixel.
  *
  * Exits 0 when every check passes and 1 with one line per failure. PNGs are decoded with node:zlib.
  */
@@ -237,16 +238,19 @@ function cssColor(css, token) {
   return { r: +rgba[1], g: +rgba[2], b: +rgba[3], a: rgba[4] === undefined ? 1 : +rgba[4] }
 }
 
+/** The transcript pane's tint while Antics is on (DM-1079); the scene's luminance limit is derived from it. */
+const PANE_TOKEN = '--glass-bg-pane-antics'
+
 /**
- * The glass-pane limit: a scene pixel seen through `--glass-bg-pane` (source-over in sRGB, as browsers blend) must keep
- * `--muted` text at 4.5:1, so the composite's luminance may be at most (L(--muted) + 0.05) / 4.5 - 0.05. `--bg` is
- * the pane's own tint colour and the fallback ground; a pane whose tint is not --bg is refused.
+ * The glass-pane limit: a scene pixel seen through `--glass-bg-pane-antics` (source-over in sRGB, as browsers blend)
+ * must keep `--muted` text at 4.5:1, so the composite's luminance may be at most (L(--muted) + 0.05) / 4.5 - 0.05.
+ * `--bg` is the pane's own tint colour and the fallback ground; a pane whose tint is not --bg is refused.
  */
 export function paneLimit(css = readFileSync(STYLES, 'utf8')) {
-  const pane = cssColor(css, '--glass-bg-pane')
+  const pane = cssColor(css, PANE_TOKEN)
   const bg = cssColor(css, '--bg')
   const muted = cssColor(css, '--muted')
-  if (pane.r !== bg.r || pane.g !== bg.g || pane.b !== bg.b) throw new Error('--glass-bg-pane is no longer a --bg tint')
+  if (pane.r !== bg.r || pane.g !== bg.g || pane.b !== bg.b) throw new Error(`${PANE_TOKEN} is no longer a --bg tint`)
   const maxComposite = (relativeLuminance(muted) + 0.05) / 4.5 - 0.05
   const composite = (p) => ({
     r: pane.r * pane.a + p.r * (1 - pane.a),
@@ -313,14 +317,14 @@ function parseArgs(argv) {
     const arg = argv[i]
     if (arg === '--role') opts.role = argv[++i]
     else if (arg === '--scene') opts.scene = true
-    else if (arg === '--max-luminance') opts.maxLuminance = true
+    else if (arg === '--max-luminance') opts.maxLuminance = opts.scene = true
     else if (!arg.startsWith('--') && opts.dir === null) opts.dir = arg
     else throw new Error(`unknown argument ${arg}`)
   }
   if (opts.dir === null) {
     throw new Error('usage: check-atlas.mjs <dir> [--role <role>] | <dir> --scene [--max-luminance]')
   }
-  if (opts.scene && opts.role !== undefined) throw new Error('--role does not apply to --scene')
+  if (opts.scene && opts.role !== undefined) throw new Error('--role does not apply to --scene or --max-luminance')
   return opts
 }
 
@@ -330,7 +334,7 @@ function main() {
     const limit = paneLimit()
     const { errors, brightest } = checkSceneDir(opts.dir, limit)
     if (opts.maxLuminance) {
-      console.log(`limit: composite luminance under --glass-bg-pane <= ${limit.maxComposite.toFixed(4)}`)
+      console.log(`limit: composite luminance under ${PANE_TOKEN} <= ${limit.maxComposite.toFixed(4)}`)
       for (const b of brightest) {
         console.log(`${b.file}: brightest ${b.x},${b.y} luminance ${b.luminance.toFixed(4)}, composite ${b.composite.toFixed(4)}`)
       }

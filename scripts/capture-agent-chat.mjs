@@ -8,6 +8,8 @@
  *
  * `--page antics` captures `preview/antics/actions.html` the same way instead (built with the repository as Vite's root,
  * since its globs start at `/src` and `/build`): ANTICS_STATES, each judged by its loaded images and page errors.
+ * `--page antics-scene` captures `preview/antics/scene.html` (the scene layers, alone and under the Antics pane glass):
+ * ANTICS_SCENE_STATES, judged the same way.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PREVIEW = join(REPO, 'preview', 'epic-agent')
 const ANTICS_PAGE = join(REPO, 'preview', 'antics', 'actions.html')
+const ANTICS_SCENE_PAGE = join(REPO, 'preview', 'antics', 'scene.html')
 const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
@@ -57,6 +60,8 @@ export const S3_STATES = Object.freeze([
 
 /** The Antics preview's states: every atlas (with stand-ins) and the identity masters, at both capture sizes. */
 export const ANTICS_STATES = Object.freeze(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
+/** The Antics scene preview's states: the layers alone and under the Antics transcript pane, at both capture sizes. */
+export const ANTICS_SCENE_STATES = Object.freeze(['scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440'])
 
 /** Per state, from loading its URL to `#observations[data-ready="1"]`. */
 export const STATE_DEADLINE_MS = 15_000
@@ -126,7 +131,7 @@ export function parseArgs(argv) {
     else if (arg === '--viewport') viewport = parseViewport(rest[++index])
     else throw new Error(`Unknown argument: ${arg}`)
   }
-  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir> [--page antics]')
+  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir> [--page antics|antics-scene]')
   return { out: resolve(out), viewport, page }
 }
 
@@ -809,21 +814,31 @@ export function runFailures(records, viewport = DEFAULT_VIEWPORT) {
   })
 }
 
-/** What an Antics state's observations must show: no page error, every image decoded, and its atlases or masters. */
+/** Per kind of Antics state (by its name's prefix): what its observations must show, as [prefix, problem or null]. */
+const ANTICS_VIEW_RULES = [
+  ['actions', (o) => (o.rows > 0 ? null : 'no atlas row')],
+  ['masters', (o) => (o.masters === 12 ? null : `expected six masters on two tiles; got ${o.masters} figures`)],
+  ['scene', (o) => (o.layers > 0 ? null : 'no scene layer')],
+  ['scene-glass', (o) => (o.panes === 1 ? null : `expected one glass pane; got ${o.panes}`)]
+]
+
+/** What an Antics state's observations must show: no page error, every image decoded, and its atlases, masters or layers. */
 function anticsProblems(state, o) {
   const images = o.images ?? { total: 0, failed: [] }
   return [
     ...(o.errors ?? ['no errors list']).map((error) => `page error: ${error}`),
     ...images.failed.map((url) => `image did not decode: ${url}`),
     ...(images.total > 0 ? [] : ['the page showed no image']),
-    ...(state.startsWith('actions') && !(o.rows > 0) ? ['no atlas row'] : []),
-    ...(state.startsWith('masters') && o.masters !== 12 ? [`expected six masters on two tiles; got ${o.masters} figures`] : [])
+    ...ANTICS_VIEW_RULES.flatMap(([prefix, problem]) => (state.startsWith(prefix) ? [problem(o)] : [])).filter((p) => p !== null)
   ]
 }
 
-/** The reasons the Antics preview's states fail: a state never reported or never ready, its observations, its capture. */
-export function anticsFailures(records) {
-  return ANTICS_STATES.flatMap((state) => {
+/**
+ * The reasons an Antics preview's states fail (`states`: ANTICS_STATES or ANTICS_SCENE_STATES): a state never reported
+ * or never ready, its observations, its capture.
+ */
+export function anticsFailures(records, states = ANTICS_STATES) {
+  return states.flatMap((state) => {
     const record = records[state]
     if (record === undefined) return [`${state}: Electron reported nothing for this state`]
     if (record.ready !== true) return [`${state}: #observations[data-ready="1"] never appeared${record.error ? ` (${record.error})` : ''}`]
@@ -857,18 +872,22 @@ export function previewBuildConfig(outDir) {
   }
 }
 
-/** The Antics preview's Vite config: the repository is the root, as its `/src` and `/build` globs need. */
-export function anticsBuildConfig(outDir) {
+/** An Antics preview's Vite config (`input`: actions.html or scene.html): the repository is the root, as its `/src` and `/build` globs need. */
+export function anticsBuildConfig(outDir, input = ANTICS_PAGE) {
   return {
     configFile: join(REPO, 'preview', 'antics', 'vite.config.ts'), root: REPO, logLevel: 'error', clearScreen: false,
-    build: { outDir, emptyOutDir: true, rollupOptions: { input: ANTICS_PAGE } }
+    build: { outDir, emptyOutDir: true, rollupOptions: { input } }
   }
 }
 
 /** Each capturable page: its states, its build, the built page's path and how its records are judged. */
 const PAGES = {
   'epic-agent': { states: STATES, buildConfig: previewBuildConfig, path: '/agent.html', failures: runFailures },
-  antics: { states: ANTICS_STATES, buildConfig: anticsBuildConfig, path: '/preview/antics/actions.html', failures: anticsFailures }
+  antics: { states: ANTICS_STATES, buildConfig: anticsBuildConfig, path: '/preview/antics/actions.html', failures: (records) => anticsFailures(records) },
+  'antics-scene': {
+    states: ANTICS_SCENE_STATES, buildConfig: (outDir) => anticsBuildConfig(outDir, ANTICS_SCENE_PAGE), path: '/preview/antics/scene.html',
+    failures: (records) => anticsFailures(records, ANTICS_SCENE_STATES)
+  }
 }
 
 async function buildPreview(page, outDir) {

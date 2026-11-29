@@ -181,28 +181,47 @@ requested margins are not honoured exactly (60 px asked, 37 px got), so prompts 
 
 ## Scene style and luminance limit
 
-The scene (DM-1079) is a side-view Mechanicus workshop in the mascot's painted style, sitting behind the chat's glass:
-cogitator consoles with flat tops to stand on, platforms and gantries, ladders between them, crates, cable runs and
-brass pipes. Joke signs are original and short ("PRAISE THE OMNISSIAH, THEN FILE A TICKET", "NO NECRONS PAST THIS
-POINT", "WE HAVE TRIED TURNING IT OFF AND ON AGAIN (RITE 7)") and poke at Necrons: a "lost and found" crate holding a
-sad gauss blaster, a "DO NOT WAKE" sign on a sarcophagus-shaped tea urn. No characters in the scene art; dooders are
-sprites. `check-atlas.mjs <dir> --scene` checks a scene folder (no `atlas.json`): every PNG carries C2PA; a
-`backdrop*.png` may be opaque; every other PNG is a prop and needs true alpha (corner alpha ≤ 2); and every visible
-pixel (alpha > 16) obeys the limit below. `--max-luminance` prints each file's brightest pixel.
+The scene (DM-1079, `src/renderer/src/assets/antics/scene/`, provenance in [sprites-scene.md](sprites-scene.md)) is a
+side-view Mechanicus workshop in the mascot's painted style, sitting behind the chat's glass: a `backdrop.png` far wall
+(opaque, 1536×1024, painted floor band from y 864, laid out with CSS `cover` anchored at the bottom; up to 1.5×
+upscaling is accepted, so it covers windows up to about 2300×1530) and separate true-alpha prop sprites the scene map
+(DM-1082) places as real surfaces: cogitator consoles with flat tops to stand on, platforms, a ladder, a door, crates,
+a cargo hopper, a servo-skull, cogs and incense. Nothing interactive is painted into the backdrop. Joke signs are
+original and short ("PRAISE THE OMNISSIAH THEN FILE A TICKET", "NO NECRONS PAST THIS POINT", "TRIED TURNING IT OFF AND
+ON AGAIN? RITE 7") and poke at Necrons: a "LOST & FOUND" crate holding a sad ray-gun, a "DO NOT WAKE" sign on a
+sarcophagus-shaped tea urn, "NECRON TOMB TOURS - NOW 60 MILLION YEARS LATE". No characters in the scene art; dooders
+are sprites. `check-atlas.mjs <dir> --scene` (or `--max-luminance`, which implies `--scene`) checks a scene folder (no
+`atlas.json`): every PNG carries C2PA; a `backdrop*.png` may be opaque; every other PNG is a prop and needs true alpha
+(corner alpha ≤ 2); and every visible pixel (alpha > 16) obeys the limit below. `--max-luminance` prints each file's
+brightest pixel.
 
-**Deriving the limit.** The transcript pane is `--glass-bg-pane`, `rgba(21, 18, 17, 0.5)`: `--bg` (`#151211`) at
-alpha 0.5. A scene pixel `P` seen through it is the source-over blend in sRGB, as browsers composite:
-`C = 0.5 · --bg + 0.5 · P`. Body text inside the pane keeps WCAG 4.5:1 when `--muted` (`#9c9284`, the quietest text,
-relative luminance 0.2929) holds 4.5:1 on `C`:
+**Stations the map needs.** The scene supplies at least three cogitators that allow `type` (and `inspect`), at least
+one cogitator that allows `repair` (`cogitator-c`, the broken console with its hatch open), and a reachable `carry`
+pair: a pick-up (`crate-stack`) and a drop (`cargo-hopper`) on surfaces a Servitor can walk between. Spacing, from the
+DM-1081 review (the idle step-aside lands 24–40 px beside a station, and a station within about 32 px of a surface end
+is clamped): **every two stations are at least 80 px apart, and every station is at least 80 px from both ends of its
+surface**, at every window size the map supports. The engine fixture (`antics/engine/fixtureScene.ts`) follows this,
+and DM-1082's `sceneMap.test.ts` should hold `scene.json` to it.
+
+**Deriving the limit.** While Antics is on, the transcript pane is tinted `--glass-bg-pane-antics`,
+`rgba(21, 18, 17, a)`: `--bg` (`#151211`) at alpha `a`. A scene pixel `P` seen through it is the source-over blend in
+sRGB, as browsers composite: `C = a · --bg + (1 − a) · P`. Body text inside the pane keeps WCAG 4.5:1 when `--muted`
+(`#9c9284`, the quietest text, relative luminance 0.2929) holds 4.5:1 on `C`:
 
 $$\frac{L(\text{--muted}) + 0.05}{L(C) + 0.05} \ge 4.5 \iff L(C) \le \frac{0.2929 + 0.05}{4.5} - 0.05 = 0.0262$$
 
-So every scene pixel must satisfy `L(0.5 · --bg + 0.5 · P) ≤ 0.0262`. The checker reads the three tokens from
-`src/renderer/src/styles.css` each run, so the limit follows the theme; it refuses a pane tint that is not `--bg`. For
-a grey pixel this is sRGB 71 or darker (L(P) ≤ 0.063). It is strict: Mechanicus red `#b51a1f` composites to 0.034,
-lens green `#84c20a` to 0.119, brass `#d69b4a` to 0.108, and the Cults chamber art (not under glass) composites up to
-0.249. The scene must be painted low-key, a dim workshop with glows kept to deep, desaturated tones; the dooders
-themselves are sprites, not scene pixels.
+So every scene pixel must satisfy `L(a · --bg + (1 − a) · P) ≤ 0.0262`. The checker reads the three tokens from
+`src/renderer/src/styles.css` each run, so the limit follows the theme; it refuses a pane tint that is not `--bg`.
+
+**Choosing `a`.** DM-1073 first derived the limit from the plain pane, `--glass-bg-pane` at 0.5, which allows only
+grey sRGB 71 or darker (Mechanicus red `#b51a1f` composites to 0.034, brass `#d69b4a` to 0.108): too strict for
+painted art. The Magos's decision was a separate Antics tint at the smallest alpha that keeps `--muted` at 4.5:1 over
+the real scene's brightest pixel. ImageGen paints pure-white specular dots even when the prompt asks for a dim,
+low-key scene (every DM-1079 prop peaks at sRGB 255 or near it; the backdrop alone peaks at `rgb(238, 198, 115)`,
+which needs 0.86). White needs `a = 0.89` (composite 0.0258; at 0.88 it is 0.0284), so `--glass-bg-pane-antics` is
+`rgba(21, 18, 17, 0.89)`, the lowest two-decimal alpha the scene passes at, and with it any sRGB pixel passes. The
+pane's backdrop blur only averages pixels, which never raises the brightest one. DM-1087 wires the token into Antics
+mode and proves `--ink` and `--muted` over the composited scene and actors.
 
 ## Prompt templates
 
@@ -260,6 +279,20 @@ leave at least 40 transparent pixels on all four sides … Do not crop, redraw, 
 Magos background-cleanup edit (docs/mascot-sprites.md). After keeping a sheet, measure each frame's lowest alpha > 128
 row for its `footAnchor` (x 256) and run `node scripts/antics/check-atlas.mjs <folder> --role <role>`.
 
+### Scene layer (DM-1079)
+
+The backdrop takes the mascot master as its only reference; every prop takes the mascot master first and the kept
+backdrop second, so the props match its palette and darkness. The prompt (full text per layer in
+[sprites-scene.md](sprites-scene.md)): “Use the built-in image_gen tool exactly once.” + the references sentence +
+“Create ONE isolated prop sprite for a 2D side-view platformer scene set in a cosy chibi Mechanicus forge-temple
+workshop, in exactly the same polished 2D painted chibi game-art style as the mascot reference …” + the prop + “Flat
+2D side view … the base sitting level on an implied flat floor.” + the low-key lighting paragraph (“every colour is
+muted and dark; no pure white …”) + either “No text …” or, for a joke prop, “The ONLY text is exactly "<text>" in
+large, clear, bold … capital block letters … in a dull dusty parchment colour (not white) on a very dark panel” + the
+originality line + the layout (canvas 1254×1254, 1536×1024 or 1024×1536, fully transparent background, at least 60
+transparent pixels to every edge) + the usual closing. The backdrop asks for a flat, dark, calm far wall with detail
+kept to the edges, a plain floor band along the bottom and no foreground objects.
+
 ## Preview and checks
 
 - `npx vite --config preview/antics/vite.config.ts --host 127.0.0.1 --port 5179` from the repository root, then open
@@ -269,6 +302,11 @@ row for its `footAnchor` (x 256) and run `node scripts/antics/check-atlas.mjs <f
   `?state=masters` shows the masters at 180 px and 64 px.
 - `node scripts/capture-agent-chat.mjs --page antics --out <dir>` captures the atlases and the masters at 1024×768 and
   1440×900.
+- `preview/antics/scene.html` lays the scene layers out (backdrop under `cover`, each prop trimmed to its alpha bounds
+  and stood on the floor, a platform or the wall); `?state=scene-glass` adds a transcript-sized `.glass-strong` pane
+  tinted `--glass-bg-pane-antics`. `node scripts/capture-agent-chat.mjs --page antics-scene --out <dir>` captures both
+  at 1024×768 and 1440×900. It is a preview, not the scene map (DM-1082).
+- `node scripts/antics/check-atlas.mjs --max-luminance src/renderer/src/assets/antics/scene` checks the scene layers.
 - `npx vitest run src/renderer/src/antics/atlases.test.ts` checks every `assets/antics/*` folder and the mascot folder
   against the table.
 
