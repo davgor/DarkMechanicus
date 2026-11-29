@@ -16,7 +16,7 @@
       "facing": "center",
       "footAnchor": {
         "x": 256,
-        "y": 456
+        "y": 472
       },
       "frames": [
         {
@@ -27,7 +27,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 472
           }
         },
         {
@@ -38,7 +38,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 471
           }
         },
         {
@@ -49,7 +49,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 472
           }
         },
         {
@@ -60,7 +60,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 475
           }
         },
         {
@@ -71,18 +71,18 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 475
           }
         },
         {
-          "name": "gesture",
+          "name": "settle",
           "x": 1024,
           "y": 512,
           "width": 512,
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 456
+            "y": 475
           }
         }
       ],

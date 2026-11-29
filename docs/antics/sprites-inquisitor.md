@@ -31,7 +31,7 @@ processing, hand-painted edits or vector stand-ins were used.
 
 | Sheet | Playback | ImageGen output (session / file) | Framing edit of | sha256 | Run |
 | --- | --- | --- | --- | --- | --- |
-| `idle.png` | loop, 6 fps, `center` | `01a225f6-1579-72b3-b6c4-226b51f374a2/exec-a7523f9b-2695-48be-80a9-6459f13ebd77.png` | none | `96f939a5672f2cf5d014cc7bd85ded29094af2ecbed08a1950aaa51b5608bb42` | 57.1 s |
+| `idle.png` | loop, 6 fps, `center` | `01a2261b-741e-77f0-ada8-8d544c001975/exec-65591741-12e3-4251-97c8-3e08625c538e.png` | none | `95e6d9fb466f88586950f81c5b34bdfc81025b76bf3e441416d6820697e3d57b` | 55.8 s |
 | `walk.png` | loop, 10 fps, `right` | `01a225f6-f72d-7f40-8efd-b9febdb942e4/exec-67382dc8-f153-4676-82b5-859a291f7f9d.png` | none | `bc91b68a8083a0a3a999eee84b8eaa85fa0d28d34e1463916b8a9be8049a1f11` | 57.2 s |
 | `run.png` | loop, 14 fps, `right` | `01a225fe-24f0-7fb1-a657-6e5483c90b3a/exec-8c04f7e6-b010-4b56-9625-2e4dde6b7f30.png` | none | `faf5208db7df56a2ac54ed35da92f24738e88bc2872149768d77ab4ce679b5c7` | 56.2 s |
 | `jump.png` | once, 12 fps, `right` | `01a225f8-af8f-72b3-bd8d-9bd0706da76d/exec-7ecd3b2d-1790-4d0f-b01f-9c43a09ccd99.png` | none | `ba16df022c2296dbd424c974acd5c574851a54fa18f33db7b27167e06f6bf621` | 56.2 s |
@@ -47,8 +47,15 @@ Rejected and not in the repository: `run` generation 1, `01a225f7-da1c-7792-82d2
 rewritten so the hat stays on by itself, both arms pump and the second half is the opposite-side version of the first,
 and the sheet regenerated.
 
-**ImageGen use: 10 generations, 0 edits** (one generation per atlas, two for `run`), within the 3 generations and 2
-edits allowed per atlas. Bytes added: 19,552,295 (nine PNGs and `atlas.json`).
+Rejected and not in the repository: `idle` generation 1, `01a225f6-1579-72b3-b6c4-226b51f374a2/exec-a7523f9b-2695-48be-80a9-6459f13ebd77.png` (sha256
+`96f939a5672f2cf5d014cc7bd85ded29094af2ecbed08a1950aaa51b5608bb42`): the magnifying glass sat in the image-right hand in frames 1–3, passed to the
+image-left hand at the frame 4 palm tap and stayed there through frame 6, so the loop's frame 6 → frame 1 seam jumped the
+glass across the body (its brass moved about 170 px in one frame, once a second while idling). The review rejected it;
+the paragraph was rewritten to keep the glass in the same right hand in all six frames (the right hand taps the left
+palm in frame 4, the left hand tugs the brim in frame 5) and the sheet regenerated.
+
+**ImageGen use: 11 generations, 0 edits** (one generation per atlas, two for `run` and two for `idle`), within the 3
+generations and 2 edits allowed per atlas. Bytes added: 19,540,773 (nine PNGs and `atlas.json`).
 
 ### Prompts
 
@@ -65,7 +72,7 @@ Layout paragraph:
 
 Action paragraphs (the kept generation of each sheet):
 
-- `idle`: “Action (loop, facing the VIEWER, front three-quarter view, both boots planted on the baseline in every frame, small suspicious fidgets while standing watch): 1 standing, magnifying glass held low in the right hand; 2 head tilts and the red lenses narrow to squint to one side; 3 lifts the magnifying glass to chest height and glances through it; 4 lowers the glass and taps it against the left palm; 5 left hand tugs the hat brim down, shoulders rise with a slow breath; 6 back to the standing pose. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
+- `idle`: “Action (loop, facing the VIEWER, front three-quarter view, both boots planted on the baseline in every frame, small suspicious fidgets while standing watch; the magnifying glass stays in the SAME right gloved hand in all six frames and never passes to the other hand, so frame 6 flows straight back into frame 1): 1 standing, magnifying glass held low in the right hand; 2 head tilts and the red lenses narrow to squint to one side, glass still low in the right hand; 3 the right hand lifts the magnifying glass to chest height and glances through it; 4 the right hand taps the glass against the open left palm held in front of the chest; 5 the left hand tugs the hat brim down while the right hand lowers the glass, shoulders rise with a slow breath; 6 back to the standing pose, glass low in the right hand exactly as in frame 1. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
 - `walk`: “Action (loop, facing RIGHT in side three-quarter view in all six frames, a measured, purposeful patrolling walk cycle, magnifying glass carried in the right hand at the side, greatcoat hem swaying): 1 contact, right boot forward heel down, left boot back; 2 down, weight sinks onto the right boot; 3 passing, left leg swings forward past the right; 4 contact, left boot forward heel down, right boot back; 5 down, weight sinks onto the left boot; 6 passing, right leg swings forward past the left. Arms swing opposite to the legs. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
 - `run`: “Action (loop, facing RIGHT in side three-quarter view in all six frames, an urgent pursuing sprint leaning forward, greatcoat tails flaring behind but inside the cell; the hat stays on by itself, so BOTH arms pump: the right hand grips the magnifying glass and the left hand is a fist, and the arms swing opposite to the legs, so the two arms visibly swap front and back between frames 1-3 and frames 4-6): 1 push-off from the left boot behind, right knee driving up in front, left fist forward, glass arm back; 2 airborne stride, both boots off the floor, right leg reaching forward and left leg trailing; 3 right boot lands under the body, left leg swinging through; 4 push-off from the right boot behind, left knee driving up in front, glass arm forward, left fist back; 5 airborne stride, both boots off the floor, left leg reaching forward and right leg trailing; 6 left boot lands under the body, right leg swinging through. Frames 4, 5 and 6 are the opposite-side versions of frames 1, 2 and 3: the leg and the arm that were in front are now behind, so no frame repeats another. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
 - `jump`: “Action (once, facing RIGHT in side three-quarter view in all six frames, a springy chibi jump, magnifying glass gripped in the right hand, the left hand holding the hat on in the air): 1 deep crouch, both boots planted; 2 takeoff, legs extending, toes still on the floor; 3 rising, knees tucked, coat flaring; 4 peak of the jump, body compact, boots well above the baseline; 5 descending, legs reaching down for the landing; 6 landing in a crouch, both boots planted on the baseline. Feet touch the baseline only in frames 1, 2 and 6. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
@@ -77,16 +84,18 @@ Action paragraphs (the kept generation of each sheet):
 
 The rejected `run` generation 1 used: “Action (loop, facing RIGHT in side three-quarter view in all six frames, an urgent pursuing run leaning forward, the left hand holding the hat on, magnifying glass gripped in the right hand, greatcoat tails flaring behind but inside the cell): 1 push-off from the left boot, right knee driving up; 2 airborne stride, both boots off the floor, legs split; 3 right boot lands under the body; 4 push-off from the right boot, left knee driving up; 5 airborne stride, legs split the other way; 6 left boot lands under the body. Arms pump opposite to the legs. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
 
+The rejected `idle` generation 1 used: “Action (loop, facing the VIEWER, front three-quarter view, both boots planted on the baseline in every frame, small suspicious fidgets while standing watch): 1 standing, magnifying glass held low in the right hand; 2 head tilts and the red lenses narrow to squint to one side; 3 lifts the magnifying glass to chest height and glances through it; 4 lowers the glass and taps it against the left palm; 5 left hand tugs the hat brim down, shoulders rise with a slow breath; 6 back to the standing pose. Six clearly distinct sequential poses, no repeated or merely shifted frames.”
+
 ## Inspection and checks
 
 Each sheet was opened and inspected at full size and frame by frame, and in
 `preview/antics/actions.html?role=inquisitor` on light, dark and backdrop tiles with the static six-frame grid and
 foot-anchor lines, at 1024×768 and 1440×900. Every frame shows the master's identity (hat and band, red lenses, brass
 rebreather, greatcoat, sash, pendant, magnifying glass), two arms and two legs in place and no clipping; the six frames
-of each sheet are distinct poses. In `idle` the glass passes to the other hand at the palm tap (frame 4) and stays
-there through frames 5 and 6. Measured per frame (source-local, row-major):
+of each sheet are distinct poses. In `idle` the glass stays in the same hand in all six frames, and frame 6 returns to
+frame 1's pose, so the loop seam is smooth. Measured per frame (source-local, row-major):
 
-- `idle`: frames `stand`, `squint`, `glass-glance`, `palm-tap`, `brim-tug`, `gesture`; foot anchors `456, 456, 456, 456, 456, 456`, fallback `456`; alpha > 16 bounds keep at least 26 px of margin.
+- `idle`: frames `stand`, `squint`, `glass-glance`, `palm-tap`, `brim-tug`, `settle`; foot anchors `472, 471, 472, 475, 475, 475`, fallback `472`; alpha > 16 bounds keep at least 33 px of margin.
 - `walk`: frames `right-contact`, `right-down`, `left-passing`, `left-contact`, `left-down`, `right-passing`; foot anchors `475, 478, 478, 478, 479, 479`, fallback `478`; alpha > 16 bounds keep at least 21 px of margin.
 - `run`: frames `left-push`, `airborne-split`, `right-land`, `right-push`, `airborne-split-2`, `left-land`; foot anchors `484, 435, 484, 485, 443, 486`, fallback `484`; alpha > 16 bounds keep at least 13 px of margin.
 - `jump`: frames `crouch`, `takeoff`, `rising-tuck`, `peak`, `descend`, `landing`; foot anchors `486, 485, 425, 365, 451, 485`, fallback `451`; alpha > 16 bounds keep at least 18 px of margin.
