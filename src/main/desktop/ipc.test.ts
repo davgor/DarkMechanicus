@@ -113,6 +113,7 @@ function createRecordingHandlers(): { handlers: DesktopHandlers; calls: unknown[
       calls.push(['command', folder, name, input])
       return { ok: true, data: 'command-result' }
     },
+    getGamedevPackVersion: async () => { calls.push(['getGamedevPackVersion']); return 'v2.0.0' },
     getMcpConfig: async (folder) => { calls.push(['getMcpConfig', folder]); return MCP_VIEW },
     installSkills: async (folder) => {
       calls.push(['installSkills', folder])
@@ -156,6 +157,7 @@ const EXPECTED_CHANNELS = [
   'dm:command',
   'dm:connectClaudeCode',
   'dm:copyText',
+  'dm:getGamedevPackVersion',
   'dm:getMcpConfig',
   'dm:installSkills',
   'dm:listFolders',
@@ -206,6 +208,7 @@ describe('registerDesktopIpc forwarding', () => {
     await ipc.invoke('dm:openTrackedFolder', '/member', '/code', 'stray')
     await ipc.invoke('dm:untrackFolder', '/repos/a', 'stray')
     await ipc.invoke('dm:command', '/repos/a', 'getEpic', { epicId: 'e' }, 'stray')
+    await ipc.invoke('dm:getGamedevPackVersion', '/stray/path')
     await ipc.invoke('dm:getMcpConfig', '/repos/a', 'stray')
     await ipc.invoke('dm:installSkills', '/repos/a', 'stray')
     await ipc.invoke('dm:connectClaudeCode', '/repos/a', { role: 'planner' }, 'stray')
@@ -220,6 +223,7 @@ describe('registerDesktopIpc forwarding', () => {
       ['openTrackedFolder', '/member', '/code'],
       ['untrackFolder', '/repos/a'],
       ['command', '/repos/a', 'getEpic', { epicId: 'e' }],
+      ['getGamedevPackVersion'],
       ['getMcpConfig', '/repos/a'],
       ['installSkills', '/repos/a'],
       ['connectClaudeCode', '/repos/a', { role: 'planner' }],
@@ -238,6 +242,7 @@ describe('registerDesktopIpc forwarding', () => {
     expect(await ipc.invoke('dm:pickFolder')).toEqual({ folder: null, added: false })
     expect(await ipc.invoke('dm:untrackFolder', 'p')).toEqual([])
     expect(await ipc.invoke('dm:command', 'f', 'n', 'i')).toEqual({ ok: true, data: 'command-result' })
+    expect(await ipc.invoke('dm:getGamedevPackVersion')).toBe('v2.0.0')
     expect(await ipc.invoke('dm:getMcpConfig', 'f')).toEqual(MCP_VIEW)
     expect(await ipc.invoke('dm:installSkills', 'f')).toEqual({ written: ['a'] })
     expect(await ipc.invoke('dm:connectClaudeCode', 'f', 'r')).toEqual({ outcome: 'created' })

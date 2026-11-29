@@ -129,6 +129,7 @@ import { createCultShrines } from '../cults/cultShrine'
 import { createShrineLookup, registerShrineProtocol } from '../cults/shrineProtocol'
 import { cheapest, createOmpModelCatalog } from '../cults/ompModels'
 import { createFolderRegistry, type FolderRegistry } from './folderRegistry'
+import { gamedevPackRoot, readPackSource } from '../gamedev/gamedevPack'
 import { createDesktopHandlers, firstPickedDirectory } from './handlers'
 import {
   createCustomAgents,
@@ -1514,6 +1515,9 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
     openExternal: (url) => shell.openExternal(url),
     folderTarget: tracked => sourceControlTarget(tracked, folderRunner, registry.list()),
     openPath: path => shell.openPath(path),
+    gamedevPackVersion: () => readPackSource(gamedevPackRoot({
+      packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath
+    }))?.tag ?? null,
     mcpConfig: mcpConfigFor,
     installSkills: (repoPath) => ({ written: installClaudeSkills(repoPath, skills) }),
     connectClaudeCode: (repoPath, { role, allowSave, replace }) =>

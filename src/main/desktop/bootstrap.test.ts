@@ -221,6 +221,19 @@ it('admits a desktop owner only for project work, serves its image, and retires 
   expect(posted.filter(name => name.startsWith('sync:'))).toEqual(['sync:heartbeat'])
 })
 
+it('reads only the pack tag from the app resources without opening a project', async () => {
+  const f = await bridgeFixture()
+  const pack = join(f.root, 'app', 'resources', 'gamedev-skills')
+  expect(await f.invoke('dm:getGamedevPackVersion')).toBeNull()
+  mkdirSync(pack, { recursive: true })
+  writeFileSync(join(pack, 'SOURCE.json'), JSON.stringify({
+    repository: 'https://github.com/example/gamedev-skills', tag: 'v2.0.0',
+    commit: 'a'.repeat(40), syncedAt: '2026-11-29T00:00:00Z'
+  }))
+  expect(await f.invoke('dm:getGamedevPackVersion', '/stray/path')).toBe('v2.0.0')
+  expect(f.owners).toHaveLength(0)
+})
+
 it('makes an untracked attachment key unusable without opening a replacement owner', async () => {
   const f = await bridgeFixture()
   const folder = await track(f, 'project')

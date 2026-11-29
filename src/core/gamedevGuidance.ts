@@ -1,16 +1,6 @@
 import { join } from 'node:path'
-import { gameEngineLabel, isGamedevActive } from '../shared/domain/gamedev'
-import type { GameDetection, GamedevProjectView } from '../shared/domain/views'
-
-type Engine = GameDetection['engine']
-const NO_PACK: Partial<Record<Engine, true>> = { gamemaker: true, babylonjs: true, playcanvas: true }
-const SURFACES: Partial<Record<Engine, string>> = {
-  unreal: 'Unreal MCP (editor plugin, HTTP on loopback) and editor Python',
-  unity: 'Unity CLI (`unity command`, `unity eval`, `unity build`, `unity test`)',
-  godot: 'godot CLI (`--headless --import`, `--headless --check-only --script`, `--export-release`, `--write-movie`), GDScript LSP/DAP',
-  bevy: 'Bevy Remote Protocol (`bevy_remote`; the game must add `RemotePlugin`)',
-  defold: 'editor HTTP API (`/openapi.json`) and `bob`'
-}
+import { GAME_AGENT_SURFACES, gameEngineLabel, hasGamedevPackSkills, isGamedevActive } from '../shared/domain/gamedev'
+import type { GamedevProjectView } from '../shared/domain/views'
 
 // Metadata and paths are data. Quote them without allowing new lines or Markdown fences.
 function literal(value: string): string {
@@ -32,10 +22,10 @@ export function gamedevGuidance({ packRoot, entries }: {
       needsRouter = true
       continue
     }
-    const hasPack = NO_PACK[detected.engine] !== true
+    const hasPack = hasGamedevPackSkills(detected.engine)
     lines.push(`- ${scope}${literal(gameEngineLabel(detected))} ${hasPack ? 'detected' : 'detected; no pack skills for this engine'} (signal: ${literal(detected.signal)}).`)
-    const surface = SURFACES[detected.engine]
-    if (surface !== undefined) lines.push(`  Official agent surface: ${surface}.`)
+    const surface = GAME_AGENT_SURFACES[detected.engine]
+    if (surface !== undefined) lines.push(`  Official agent surface: ${surface.name}${surface.details}.`)
     needsRouter ||= hasPack
   }
   if (lines.length === 0) return null

@@ -191,6 +191,7 @@ function createWorld(options: WorldOptions = {}): World {
           ? Promise.reject(new Error('no handler for this URL'))
           : Promise.resolve()
       },
+      gamedevPackVersion: () => null,
       mcpConfig: (repoPath): McpConfigView => {
         world.mcpCalls.push(repoPath)
         return { command: 'node', args: ['mcp.js', '--repo', repoPath], env: {}, json: '{}', note: 'test' }

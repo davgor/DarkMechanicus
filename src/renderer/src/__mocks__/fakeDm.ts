@@ -11,6 +11,7 @@ import { FakeAgentChat } from './fakeAgentChat'
 import { FakeBrowser } from './fakeBrowser'
 import { FakeSettings } from './fakeSettings'
 import { FakeNotifications } from './fakeNotifications'
+import { projectView } from '../epic/__mocks__/fixtures'
 import type { Deferred } from './deferred'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
 import type { BoardRemovalResultView, BoardRemovalView } from '../../../shared/domain/views'
@@ -51,6 +52,7 @@ type PlainMethod =
   | 'pickFolder'
   | 'untrackFolder'
   | 'getMcpConfig'
+  | 'getGamedevPackVersion'
   | 'installSkills'
   | 'connectClaudeCode'
   | 'previewBoardRemoval'
@@ -78,7 +80,7 @@ export class FakeDm implements DmApi {
   folders: TrackedFolderView[] = []
   pickQueue: FolderPickResult[] = []
   responses: Partial<Record<CommandName, unknown>> = {
-    getProject: {},
+    getProject: projectView(),
     listEpics: [],
     getEventHead: 0,
     getKanbanOpenCount: 0,
@@ -146,6 +148,11 @@ export class FakeDm implements DmApi {
       this.folders = this.folders.filter((folder) => folder.path !== path)
       return [...this.folders]
     })
+  }
+
+  gamedevPackVersion: string | null = null
+  getGamedevPackVersion(): Promise<string | null> {
+    return this.answer('getGamedevPackVersion', () => this.gamedevPackVersion)
   }
 
   getMcpConfig(folder: string): Promise<McpConfigView> {

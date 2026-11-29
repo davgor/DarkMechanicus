@@ -180,6 +180,7 @@ describe('FolderHome repositories', () => {
     await settle()
     expect(dm.callsOf('getProject').map((call) => call.folder)).toEqual(['/a'])
     expect(screen.queryByRole('region', { name: 'Repositories' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Gamedev' })).toBeTruthy()
   })
 
   it('lists each repository with its path and tags the missing ones', async () => {
@@ -243,6 +244,9 @@ describe('FolderHome repository rescan', () => {
     expect(screen.getByText('Rescanned. Added worker. Missing api.')).toBeTruthy()
     expect(within(card).getByText('/a/worker')).toBeTruthy()
     expect(within(card).getByText('Missing')).toBeTruthy()
+    const gamedev = within(screen.getByRole('region', { name: 'Gamedev' }))
+    expect(gamedev.getByText('worker')).toBeTruthy()
+    expect(gamedev.getByText('Missing')).toBeTruthy()
   })
 })
 

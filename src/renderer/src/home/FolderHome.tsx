@@ -1,13 +1,17 @@
 import { useState } from 'react'
 import type { AgentView, TrackedFolderView } from '../../../shared/desktop/api'
 import type { CreateEpicInput } from '../../../shared/domain/api'
-import type { BoardImportView, EpicConflictChoice, EpicDetailView, StorageStatusView } from '../../../shared/domain/views'
+import type { BoardImportView, EpicConflictChoice, EpicDetailView, ProjectView, StorageStatusView } from '../../../shared/domain/views'
+import { runCommand } from '../api/dm'
 import type { EpicListState } from '../app/useEpicLists'
+import { useToasts } from '../app/toasts'
+import { useResource } from '../app/useResource'
 import { Button } from '../components/Button'
 import { BoardImportCard } from './BoardImportCard'
 import { DefaultAgentCard } from './DefaultAgentCard'
 import { BranchEpics } from './BranchEpics'
 import { EpicBuckets } from './EpicBuckets'
+import { GamedevCard } from './GamedevCard'
 import { HistorySearch } from './HistorySearch'
 import { GrantsCard } from './GrantsCard'
 import { KnowledgeCard } from './KnowledgeCard'
@@ -36,6 +40,28 @@ interface FolderHomeProps {
   onOpenLearnings(): void
 }
 
+function ProjectCards({ folder }: { folder: TrackedFolderView }): JSX.Element {
+  const toasts = useToasts()
+  const loaded = useResource({
+    key: folder.path, version: 0,
+    load: () => runCommand(folder.path, 'getProject', undefined), onError: toasts.reportError
+  })
+  const [saved, setSaved] = useState<ProjectView | null>(null)
+  const project = saved === null ? loaded : { status: 'ready' as const, value: saved }
+  return (
+    <>
+      <RepositoriesCard
+        folder={folder}
+        repositories={project.status === 'ready' ? { status: 'ready', value: project.value.repositories } : project}
+        onRescanned={(repositories) => {
+          if (project.status === 'ready') setSaved({ ...project.value, repositories })
+        }}
+      />
+      <GamedevCard folder={folder} project={project} onSaved={setSaved} />
+    </>
+  )
+}
+
 /**
  * An initialized folder with no epic open: its epics, history search, storage and MCP status, and
  * the import of an old-style board while the folder still has one.
@@ -51,7 +77,7 @@ function SecondaryColumn(props: FolderHomeProps & { titles: Readonly<Record<stri
         onImport={props.onImportBoard}
         onOpenEpic={props.onOpenEpic}
       />
-      <RepositoriesCard folder={folder} />
+      <ProjectCards key={folder.path} folder={folder} />
       <StorageCard
         forgeMember={!!folder.forgeParent}
         status={props.status}
