@@ -1,189 +1,32 @@
-import type { IpcMain } from 'electron'
-import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, it, vi } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { expect, it, vi } from 'vitest'
+import { createDesktopClient } from '../../core/desktop/desktopClient'
+import { FIXTURE_ROOT as BOARD_FIXTURE_ROOT } from '../../core/board/__mocks__/boardFixtures'
+import { AGENT_CHAT_CHANNELS, type AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
-import type { CommandResult, FolderPickResult } from '../../shared/desktop/api'
+import type { SendConversationResult, StartOrchestratorResult } from '../../shared/agents/chatApi'
+import type { TerminalAttachWire, TerminalPortGrant } from '../../shared/agents/terminalApi'
+import type { AgentFindResult, CommandResult, McpConfigView } from '../../shared/desktop/api'
 import { ATTACHMENT_SCHEME } from '../../shared/desktop/attachmentUrl'
+import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import type { ForgeSetupConversationStatus, ForgeSetupProjectView } from '../../shared/desktop/forgeSetup'
-import { gitIn, scratchDir } from '../../test/gitScratch'
+import type { BoardImportView, BoardRemovalView } from '../../shared/domain/views'
+import { gitIn, put } from '../../test/gitScratch'
 import { seedForgeFixture } from '../../test/forgeFixture'
 import { pngBytes } from '../../test/images'
 import type * as SessionsModule from '../agentChat/agentChatSessions'
 import type { AgentChatSessions, AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
+import { fakeAgentShim } from '../agentChat/__mocks__/fakeAgentShim'
+import { createChatStore } from '../agents/chatStore'
+import type * as ProcessTreeModule from '../agents/processTree'
 import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
 import { windowsCommandLine } from '../terminals/windowsCommandLine'
-import type { WorkspaceRequest, WorkspaceResponse } from './workspaceClient'
-
-const desktop = vi.hoisted(() => ({
-  appPath: '',
-  home: '',
-  userData: '',
-  fork: vi.fn(),
-  getFocusedWindow: vi.fn(),
-  showOpenDialog: vi.fn(),
-  showMessageBox: vi.fn(),
-  registerProtocol: vi.fn(),
-  writeClipboard: vi.fn(),
-  openExternal: vi.fn(),
-  startPty: vi.fn(),
-  keepAwake: vi.fn<() => number>(() => { throw new Error('Unexpected terminal start') }),
-  send: vi.fn(),
-  closedWindowSend: vi.fn(),
-  version: '1.0.0-test',
-  setBeforeInstall: vi.fn<(hook: () => void) => void>(),
-  packaged: vi.fn(() => false),
-  encryption: vi.fn(() => false)
-}))
-
-vi.mock('electron', () => ({
-  app: {
-    getPath: (kind: 'home' | 'userData') => desktop[kind],
-    getAppPath: () => desktop.appPath,
-    getVersion: () => desktop.version,
-    get isPackaged() { return desktop.packaged() }
-  },
-  BrowserWindow: {
-    getFocusedWindow: desktop.getFocusedWindow,
-    getAllWindows: () => [
-      { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: desktop.send } },
-      { isDestroyed: () => true, webContents: { isDestroyed: () => true, send: desktop.closedWindowSend } }
-    ]
-  },
-  clipboard: { writeText: desktop.writeClipboard },
-  dialog: { showOpenDialog: desktop.showOpenDialog, showMessageBox: desktop.showMessageBox },
-  net: { fetch: () => { throw new Error('Unexpected network operation') } },
-  // The bridge creates the OS notifier; these tests raise no notification, so the class is never constructed.
-  Notification: class { static isSupported(): boolean { return false } },
-  powerSaveBlocker: { start: desktop.keepAwake, stop: () => undefined },
-  protocol: { handle: desktop.registerProtocol },
-  safeStorage: {
-    isEncryptionAvailable: desktop.encryption,
-    getSelectedStorageBackend: () => 'gnome_libsecret',
-    decryptString: (data: Buffer) => data.toString('utf8')
-  },
-  shell: { openExternal: desktop.openExternal },
-  utilityProcess: { fork: desktop.fork }
-}))
-
-vi.mock('../logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-vi.mock('../autoUpdate', () => ({ setBeforeInstall: desktop.setBeforeInstall }))
-vi.mock('../terminals/ptyHost', () => ({ createNodePtyHost: desktop.startPty }))
-
-// The first import of the bridge transforms its whole module graph (seconds on a busy host). Paying it here, before any
-// test, keeps it out of the first test's budget; each fixture still re-evaluates fresh modules after `vi.resetModules()`.
-await import('./workspaceOwnerRuntime')
-await import('./bootstrap')
-
-class InProcessUtility extends EventEmitter {
-  readonly messages = new EventEmitter()
-  readonly requests: WorkspaceRequest[] = []
-  killed = false
-
-  postMessage(request: WorkspaceRequest): void {
-    this.requests.push(request)
-    this.messages.emit('request', { data: structuredClone(request) })
-  }
-
-  kill(): boolean {
-    this.killed = true
-    this.emit('exit', 0)
-    return true
-  }
-}
-
-const cleanups: Array<() => void | Promise<void>> = []
-afterEach(async () => {
-  try {
-    while (cleanups.length) await cleanups.pop()?.()
-  } finally {
-    vi.unstubAllEnvs()
-    vi.useRealTimers()
-    vi.resetAllMocks()
-  }
-})
-
-/** A scratch home with an empty `user-data`, or the same home again when the app restarts over it. */
-function bridgeHome(home?: string): string {
-  if (home !== undefined) return home
-  const scratch = scratchDir('dm-bridge-')
-  cleanups.push(scratch.cleanup)
-  mkdirSync(join(scratch.path, 'user-data'))
-  return scratch.path
-}
-
-async function bridgeFixture(options: { home?: string; version?: string; seed?: (userData: string) => void } = {}) {
-  vi.resetModules()
-  const root = bridgeHome(options.home)
-  const userData = join(root, 'user-data')
-  const appPath = join(root, 'app')
-  options.seed?.(userData)
-  Object.assign(desktop, { home: root, userData, appPath, version: options.version ?? '1.0.0-test' })
-  vi.stubEnv('DARKMECHANICUS_HOME', join(root, 'state'))
-  const { serveWorkspaceOwner } = await import('./workspaceOwnerRuntime')
-  const owners: InProcessUtility[] = []
-  desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged, gamedevPackRoot]: string[]) => {
-    const child = new InProcessUtility()
-    serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged', gamedevPackRoot }, {
-      on(_event, listener) { child.messages.on('request', listener); return this as Electron.ParentPort },
-      postMessage(response: WorkspaceResponse) { child.emit('message', structuredClone(response)) }
-    })
-    owners.push(child)
-    return child
-  })
-  const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>()
-  const { startDesktopBridge } = await import('./bootstrap')
-  // The bridge registers its protocols synchronously: those after this mark are its own, never another test's bridge's.
-  const registered = desktop.registerProtocol.mock.calls.length
-  const bridge = startDesktopBridge([], { handle: (channel, listener) => { handlers.set(channel, listener) } })
-  const attachmentHandler = desktop.registerProtocol.mock.calls.slice(registered).find(([scheme]) => scheme === ATTACHMENT_SCHEME)?.[1] as ((request: Request) => Promise<Response>) | undefined
-  let closed = false
-  const finish = async () => {
-    if (closed) return
-    await bridge.chats.dispose()
-    await bridge.close()
-    closed = true
-  }
-  cleanups.push(finish)
-  async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-    const handle = handlers.get(channel)
-    if (!handle) throw new Error('Unregistered IPC ' + channel)
-    return await handle({} as Electron.IpcMainInvokeEvent, ...args) as T
-  }
-  function command<T>(folder: string, name: string, input?: unknown): Promise<T> {
-    return data(invoke<CommandResult<T>>('dm:command', folder, name, input))
-  }
-  return {
-    root, owners, invoke, bridge, finish, command,
-    attach: async (url: string) => {
-      if (!attachmentHandler) throw new Error('The attachment protocol was not registered')
-      return attachmentHandler(new Request(url))
-    }
-  }
-}
-
-async function data<T>(result: Promise<CommandResult<T>>): Promise<T> {
-  const received = await result
-  if (!received.ok) throw new Error(received.error.message)
-  return received.data
-}
-
-async function track(fixture: Awaited<ReturnType<typeof bridgeFixture>>, name: string) {
-  const path = join(fixture.root, name)
-  mkdirSync(path)
-  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [path] })
-  const result = await fixture.invoke<FolderPickResult>('dm:pickFolder')
-  expect(result).toMatchObject({ added: true, folder: { path } })
-  if (result.folder === null) throw new Error('Folder picker returned no folder')
-  return result.folder
-}
-
-function postedNames(owner: InProcessUtility): string[] {
-  return owner.requests.map(request => request.type === 'close' ? 'close' : request.type === 'sync' ? 'sync:' + request.mode :
-    request.work.kind === 'heartbeat' ? 'heartbeat' : request.work.name)
-}
+import { bridgeFixture, cleanup, data, desktop, desktopLogger as logger, postedNames, TestMessagePort, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import { createAgentRegistry } from './agentRegistry'
+import { openAppDatabase } from './appDatabase'
 
 it('admits a desktop owner only for project work, serves its image, and retires it before finishing shutdown', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -210,7 +53,7 @@ it('admits a desktop owner only for project work, serves its image, and retires 
   const bytes = pngBytes(8, 6)
   const image = await f.command<{ id: string }>(active.path, 'uploadAttachment', { data: bytes.toString('base64') })
   const url = `${ATTACHMENT_SCHEME}://${active.attachmentKey}/${image.id}`
-  const response = await f.attach(url)
+  const response = await f.requestProtocol(ATTACHMENT_SCHEME, new Request(url))
   expect(response.headers.get('content-type')).toBe('image/png')
   expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes)
   expect(f.bridge.chats.busy()).toBe(false)
@@ -239,16 +82,59 @@ it('reads only the pack tag from the app resources without opening a project', a
   expect(f.owners).toHaveLength(0)
 })
 
+it('uses the external pack and rejects the running packaged app as a source checkout without tracking it', async () => {
+  const previousResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+  cleanup(() => {
+    if (previousResources === undefined) Reflect.deleteProperty(process, 'resourcesPath')
+    else Object.defineProperty(process, 'resourcesPath', previousResources)
+  })
+  desktop.packaged.mockReturnValue(true)
+  const f = await bridgeFixture({ seed: userData => {
+    const resources = join(userData, 'Example.app', 'Contents', 'Resources')
+    const manifest = { repository: 'https://example.test/gamedev', commit: 'a'.repeat(40), syncedAt: '2026-11-29T00:00:00Z' }
+    put(resources, 'gamedev-skills/SOURCE.json', JSON.stringify({ ...manifest, tag: 'v2.0.0' }))
+    put(join(userData, '..', 'app'), 'resources/gamedev-skills/SOURCE.json', JSON.stringify({ ...manifest, tag: 'wrong-copy' }))
+    Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true })
+  } })
+  const archive = join(f.userData, 'Example.app', 'Contents', 'Resources')
+  expect(await f.invoke('dm:getGamedevPackVersion')).toBe('v2.0.0')
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [archive] })
+  expect(await f.invoke('sourceCheckout:pick')).toMatchObject({ outcome: 'refused', problem: 'installed_app' })
+  expect(await f.invoke('dm:listFolders')).toEqual([])
+  expect(f.owners).toHaveLength(0)
+})
+
+it('leaves unreadable legacy agent data intact and permits a fresh connection in the recovered registry', async () => {
+  const corrupted = '{ broken agents'
+  const f = await bridgeFixture({ seed: userData => {
+    writeFileSync(join(userData, 'agents.json'), corrupted)
+  } })
+  const file = join(f.userData, 'agents.json')
+  expect(await f.invoke('agents:list')).toEqual([])
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('imported no agents'))
+
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+  const connected = await f.invoke<AgentFindResult>('agents:addCustom', { name: 'Recovered agent', args: [] })
+  expect(connected).toMatchObject({ outcome: 'connected', agent: { displayName: 'Recovered agent' } })
+  await f.finish()
+
+  const reopened = await bridgeFixture({ home: f.root })
+  expect(await reopened.invoke('agents:list')).toMatchObject([{ displayName: 'Recovered agent' }])
+  expect(readFileSync(file, 'utf8')).toBe(corrupted)
+  expect(logger.warn).toHaveBeenCalledTimes(1)
+})
+
 it('makes an untracked attachment key unusable without opening a replacement owner', async () => {
   const f = await bridgeFixture()
   const folder = await track(f, 'project')
   await f.command(folder.path, 'initializeRepository', { name: 'Project' })
   const image = await f.command<{ id: string }>(folder.path, 'uploadAttachment', { data: pngBytes(5, 3).toString('base64') })
   const url = `${ATTACHMENT_SCHEME}://${folder.attachmentKey}/${image.id}`
-  expect((await f.attach(url)).status).toBe(200)
+  expect((await f.requestProtocol(ATTACHMENT_SCHEME, new Request(url))).status).toBe(200)
   expect(await f.invoke('dm:untrackFolder', folder.path)).toEqual([])
   expect(f.owners[0]?.killed).toBe(true)
-  expect((await f.attach(url)).status).toBe(404)
+  expect((await f.requestProtocol(ATTACHMENT_SCHEME, new Request(url))).status).toBe(404)
   expect(f.owners).toHaveLength(1)
   expect(await f.invoke('dm:command', folder.path, 'getProject')).toMatchObject({
     ok: false, error: { code: 'unauthorized' }
@@ -302,7 +188,7 @@ function nextWindowEvent(): Promise<string> {
   return new Promise(resolve => desktop.send.mockImplementationOnce((channel: string) => resolve(channel)))
 }
 
-async function trackForgeFixture(f: Awaited<ReturnType<typeof bridgeFixture>>) {
+async function trackForgeFixture(f: BridgeFixture) {
   const paths = forgeMember(f.root)
   desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [paths.world] })
   expect(await f.invoke('dm:pickFolder', 'forge-world')).toMatchObject({ added: true, folder: { path: paths.world } })
@@ -417,7 +303,6 @@ it('a start after an update consumes the marker and skips a chat of an untracked
     }))
   } })
   expect(existsSync(join(desktop.userData, 'agents', 'restart-resume.json'))).toBe(false)
-  const { logger } = await import('../logger')
   await vi.waitFor(() => expect(vi.mocked(logger.warn)).toHaveBeenCalledWith('Restart resume skipped chat magos-1: its folder is no longer tracked.'))
 })
 
@@ -476,7 +361,7 @@ it('untracking releases the GUI chats before forgetting the folder, and removing
       }
     } }
   })
-  cleanups.push(() => { vi.doUnmock('../agentChat/agentChatSessions') })
+  cleanup(() => { vi.doUnmock('../agentChat/agentChatSessions') })
   const f = await bridgeFixture()
   const { openAppDatabase } = await import('./appDatabase')
   const { createAgentRegistry } = await import('./agentRegistry')
@@ -493,4 +378,410 @@ it('untracking releases the GUI chats before forgetting the folder, and removing
 
   expect(await f.invoke('agents:remove', 'omp')).toEqual([])
   expect(calls).toEqual(['release ' + folder.path, 'forget', 'endAgent omp'])
+})
+
+it('reopens a tracked folder after it returns without opening an owner for refused requests', async () => {
+  const f = await bridgeFixture()
+  const folder = await track(f, 'movable')
+  const moved = join(f.root, 'temporarily-absent')
+  const unrelated = join(f.root, 'untracked')
+  mkdirSync(unrelated)
+  desktop.openPath.mockResolvedValue('')
+
+  expect(await f.invoke('dm:openTrackedFolder', unrelated)).toMatchObject({
+    ok: false, error: { code: 'unauthorized' }
+  })
+  expect(await f.invoke('dm:openTrackedFolder', folder.path, unrelated)).toMatchObject({
+    ok: false, error: { code: 'invalid_state', message: expect.stringContaining('Refresh') }
+  })
+  renameSync(folder.path, moved)
+  expect(await f.invoke('dm:listFolders')).toMatchObject([{ path: folder.path, available: false }])
+  expect(await f.invoke('dm:openTrackedFolder', folder.path)).toMatchObject({ ok: false })
+  expect(desktop.openPath).not.toHaveBeenCalled()
+  expect(f.owners).toHaveLength(0)
+
+  writeFileSync(folder.path, 'Replaced folder')
+  expect(await f.invoke('dm:openTrackedFolder', folder.path)).toMatchObject({
+    ok: false, error: { code: 'not_found', message: expect.stringContaining('moved or was replaced') }
+  })
+  expect(desktop.openPath).not.toHaveBeenCalled()
+  rmSync(folder.path)
+
+  renameSync(moved, folder.path)
+  desktop.openPath.mockResolvedValueOnce('File manager not available')
+  expect(await f.invoke('dm:openTrackedFolder', folder.path)).toMatchObject({
+    ok: false, error: { code: 'invalid_state', message: 'File manager not available' }
+  })
+  expect(await f.invoke('dm:openTrackedFolder', folder.path, folder.path)).toEqual({ ok: true, data: null })
+  expect(desktop.openPath.mock.calls).toEqual([[folder.path], [folder.path]])
+  expect(await f.invoke('dm:listFolders')).toMatchObject([{ path: folder.path, available: true }])
+  expect(await f.invoke('dm:untrackFolder', unrelated)).toMatchObject([{ path: folder.path }])
+  expect(f.owners).toHaveLength(0)
+})
+
+it('refuses an unavailable Forge checkout rather than opening its ticket directory', async () => {
+  const f = await bridgeFixture()
+  const { member } = await trackForgeFixture(f)
+  expect(await f.invoke('dm:openTrackedFolder', member)).toMatchObject({
+    ok: false, error: { code: 'not_found' }
+  })
+  expect(desktop.openPath).not.toHaveBeenCalled()
+  expect(f.owners).toHaveLength(0)
+})
+
+it('puts renderer-safe text on the clipboard and never sends unsafe links to the OS', async () => {
+  const f = await bridgeFixture()
+  const note = 'The locally tracked project is ready.'
+  await f.invoke('dm:copyText', note)
+  await expect(f.invoke('dm:copyText', { text: note })).rejects.toThrow()
+  expect(desktop.writeClipboard.mock.calls).toEqual([[note]])
+
+  expect(await f.invoke('dm:openExternal', 'file:///etc/passwd')).toBe(false)
+  expect(desktop.openExternal).not.toHaveBeenCalled()
+  const link = 'https://example.test/release-notes'
+  desktop.openExternal.mockRejectedValueOnce(new Error('No browser'))
+  expect(await f.invoke('dm:openExternal', link)).toBe(false)
+  desktop.openExternal.mockResolvedValueOnce(undefined)
+  expect(await f.invoke('dm:openExternal', link)).toBe(true)
+  expect(desktop.openExternal.mock.calls).toEqual([[link], [link]])
+})
+
+it('requires native consent to loosen approvals and persists only the confirmed settings across startup', async () => {
+  const f = await bridgeFixture()
+  const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, enabled: false } }
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', settings))).toEqual(settings)
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
+
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0 })
+  expect(await f.invoke('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS)).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(settings)
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Loosen approval settings?', defaultId: 0 }))
+
+  const window = { isDestroyed: () => false }
+  desktop.getFocusedWindow.mockReturnValue(window)
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(window, expect.objectContaining({ title: 'Loosen approval settings?' }))
+  await f.finish()
+
+  const restarted = await bridgeFixture({ home: f.root })
+  expect(await data(restarted.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(restarted.owners).toHaveLength(0)
+})
+
+it('selects the source checkout only via the native picker, then reports when the persisted location disappears', async () => {
+  const f = await bridgeFixture()
+  const checkout = join(f.root, 'source-code')
+  mkdirSync(checkout)
+  gitIn(checkout, 'init', '-q')
+  for (const name of ['src/core/workspace.ts', 'src/main/index.ts', 'src/preload/index.ts', 'src/mcp/server.ts', 'electron.vite.config.ts']) {
+    put(checkout, name, '')
+  }
+  put(checkout, 'package.json', JSON.stringify({ name: 'dark-mechanicus' }))
+  put(checkout, '.darkmechanicus/project.json', JSON.stringify({
+    format: 'darkmechanicus.project', formatVersion: 1, projectId: 'pj_00000000000000000000000001',
+    name: 'Dark Mechanicus', keyPrefix: 'DM', createdAt: '2026-01-01T00:00:00.000Z'
+  }))
+  await expect(f.invoke('sourceCheckout:associate', checkout)).rejects.toMatchObject({ code: 'unauthorized' })
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [] })
+  expect(await f.invoke('sourceCheckout:pick', checkout)).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('dm:listFolders')).toEqual([])
+
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [checkout] })
+  expect(await f.invoke('sourceCheckout:pick')).toMatchObject({
+    outcome: 'associated', added: true, checkout: { status: 'available', local: { path: checkout } }
+  })
+  expect(await f.invoke('dm:listFolders')).toMatchObject([{ path: checkout, initialized: true }])
+  await f.finish()
+
+  const restarted = await bridgeFixture({ home: f.root })
+  expect(await restarted.invoke('sourceCheckout:get')).toMatchObject({ status: 'available', local: { path: checkout } })
+  renameSync(checkout, join(f.root, 'moved-source-code'))
+  expect(await restarted.invoke('sourceCheckout:get')).toMatchObject({ status: 'unavailable', problem: 'missing' })
+  expect(await restarted.invoke('sourceCheckout:clear')).toMatchObject({ status: 'none' })
+  expect(await restarted.invoke('dm:listFolders')).toMatchObject([{ path: checkout, available: false }])
+  expect([...f.owners, ...restarted.owners]).toHaveLength(0)
+})
+
+it('reopens the same project after a utility launch failure without retrying the failed renderer request', async () => {
+  const f = await bridgeFixture()
+  const folder = await track(f, 'recoverable-owner')
+  const forkFailure = new Error('Project utility is unavailable')
+  desktop.fork.mockImplementationOnce(() => { throw forkFailure })
+  expect(await f.invoke('dm:command', folder.path, 'initializeRepository', { name: 'Recovered' })).toMatchObject({
+    ok: false, error: { code: 'internal' }
+  })
+  expect(desktop.fork).toHaveBeenCalledTimes(1)
+  expect(existsSync(join(folder.path, '.darkmechanicus', 'project.json'))).toBe(false)
+  expect(logger.error).toHaveBeenCalledWith('Desktop command failed:', forkFailure)
+
+  await f.command(folder.path, 'initializeRepository', { name: 'Recovered' })
+  expect(await f.command(folder.path, 'getProject')).toMatchObject({ name: 'Recovered' })
+  await f.finish()
+  expect(f.owners).toHaveLength(1)
+  expect(f.owners[0]?.killed).toBe(true)
+})
+
+it('checks the actual saved run after an update and does not reopen a cancelled run’s orchestrator', async () => {
+  const first = await bridgeFixture({ version: '0.83.0' })
+  const folder = await track(first, 'stopped-run')
+  await first.command(folder.path, 'initializeRepository', { name: 'Restart recovery' })
+  const epic = await first.command<{ id: string }>(folder.path, 'createEpic', { title: 'Finished work' })
+  const draft = await first.command<{ draftRevision: number }>(folder.path, 'openDraft', { epicId: epic.id })
+  await first.command(folder.path, 'savePlan', { epicId: epic.id, expectedDraftRevision: draft.draftRevision })
+  const run = await first.command<{ id: string }>(folder.path, 'queueRun', { epicId: epic.id })
+  await first.command(folder.path, 'cancelRun', { runId: run.id, reason: 'Do not resume' })
+  await first.finish()
+
+  const userData = join(first.root, 'user-data')
+  const store = createChatStore({ root: join(userData, 'agents', 'chats') })
+  const chat = store.createChat({ folder: folder.path, agent: 'omp', model: null, role: 'orchestrator', allowSave: true,
+    surface: 'terminal', epicId: epic.id, runId: run.id, title: 'Stopped orchestrator' })
+  const marker = join(userData, 'agents', 'restart-resume.json')
+  writeFileSync(marker, JSON.stringify({
+    fromVersion: '0.83.0', writtenAt: new Date().toISOString(), chats: [{ folder: folder.path, chatId: chat.id }]
+  }))
+
+  const restarted = await bridgeFixture({ home: first.root, version: '0.84.0' })
+  await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledWith(`Restart resume skipped chat ${chat.id}: its run is no longer active.`))
+  expect(existsSync(marker)).toBe(false)
+  expect(restarted.owners.flatMap(postedNames)).toContain('getRun')
+  expect(await data(restarted.invoke<CommandResult<ChatRecord[]>>('chats:list', folder.path))).toMatchObject([{ id: chat.id, surface: 'terminal' }])
+  expect(desktop.startPty).not.toHaveBeenCalled()
+})
+
+it('writes a live Magos restart marker and resumes its run into the GUI exactly once after an update', async () => {
+  const host = bridgePty()
+  const first = await bridgeFixture({ version: '0.83.0', seed: userData => {
+    const program = fileURLToPath(new URL('../agentChat/__fixtures__/fakeAgentCli.mjs', import.meta.url))
+    const executablePath = fakeAgentShim(join(userData, 'offline-agent'), program)
+    const db = openAppDatabase(userData)
+    try { createAgentRegistry({ db }).upsert({ kind: 'omp', executablePath, version: null, connectedVia: 'found' }) }
+    finally { db.close() }
+  } })
+  vi.stubEnv('FAKE_AGENT_SIGNED_OUT', '0')
+  vi.stubEnv('FAKE_AGENT_LOG', undefined)
+  const folder = await track(first, 'active-update')
+  await first.command(folder.path, 'initializeRepository', { name: 'Update handoff' })
+  const epic = await first.command<{ id: string }>(folder.path, 'createEpic', { title: 'Continue after updating' })
+  const draft = await first.command<{ draftRevision: number }>(folder.path, 'openDraft', { epicId: epic.id })
+  await first.command(folder.path, 'savePlan', { epicId: epic.id, expectedDraftRevision: draft.draftRevision })
+  const started = await data(first.invoke<CommandResult<StartOrchestratorResult>>('chats:startOrchestrator', {
+    folder: folder.path, epicId: epic.id, agent: 'omp'
+  }))
+  expect(started).toMatchObject({ problem: null, run: { state: 'queued' }, chat: { surface: 'gui', role: 'orchestrator' } })
+  const chat = started.chat
+  if (chat === null) throw new Error('Expected a live orchestrator')
+  expect(first.bridge.chats.busy()).toBe(true)
+
+  const marker = join(first.userData, 'agents', 'restart-resume.json')
+  const hook = desktop.setBeforeInstall.mock.lastCall?.[0]
+  if (hook === undefined) throw new Error('Expected the update install hook')
+  hook()
+  expect(JSON.parse(readFileSync(marker, 'utf8'))).toMatchObject({
+    fromVersion: '0.83.0', chats: [{ folder: folder.path, chatId: chat.id }]
+  })
+  await first.finish()
+
+  const updated = await bridgeFixture({ home: first.root, version: '0.84.0' })
+  expect(existsSync(marker)).toBe(false)
+  await expectRestoredUpdateTurn(updated, folder.path, chat.id)
+  expect(host.spawns).toHaveLength(0)
+  expect(updated.owners.flatMap(postedNames)).toContain('getRun')
+})
+
+async function expectRestoredUpdateTurn(f: BridgeFixture, folder: string, chatId: string): Promise<void> {
+  const message = '[App restarted after an update from v0.83.0 to v0.84.0: resume your run from get_run]'
+  await vi.waitFor(async () => {
+    const snapshot = await data(f.invoke<CommandResult<AgentChatSnapshot>>(AGENT_CHAT_CHANNELS.snapshot, { folder, chatId }))
+    expect(snapshot).toMatchObject({ status: 'idle', surface: 'gui' })
+    expect(snapshot.items.filter(item => item.kind === 'user_message' && item.text === message)).toHaveLength(1)
+    expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: 'assistant_text' }))
+  }, { timeout: 3_000 })
+}
+
+it('keeps a legacy board intact until its single open epic has been imported', async () => {
+  const f = await bridgeFixture()
+  const folder = await track(f, 'legacy-board')
+  await f.command(folder.path, 'initializeRepository', { name: 'Board migration' })
+  cpSync(join(BOARD_FIXTURE_ROOT, 'board'), join(folder.path, 'board'), { recursive: true })
+  const filename = 'board/in-progress/014-cross-host-release.md'
+  const preview = await f.invoke<BoardRemovalView>('dm:previewBoardRemoval', folder.path)
+  expect(preview.remove).toContain(filename)
+  await expect(f.invoke('dm:removeBoardFiles', folder.path, [filename])).rejects.toMatchObject({
+    code: 'conflict', message: 'Import the board first: 1 open epic on it has not been imported yet.'
+  })
+  expect(existsSync(join(folder.path, filename))).toBe(true)
+
+  const imported = await f.command<BoardImportView>(folder.path, 'importBoard', {})
+  expect(imported.open).toMatchObject([{ boardId: '014', state: 'created', epicId: expect.any(String) }])
+  expect(await f.invoke('dm:removeBoardFiles', folder.path, [filename])).toMatchObject({ removed: [filename] })
+  expect(existsSync(join(folder.path, filename))).toBe(false)
+})
+
+it('refreshes the stale desktop-managed Claude Code entry after restart without rewriting another server', async () => {
+  const f = await bridgeFixture()
+  const folder = await track(f, 'claude-config')
+  const config = await f.invoke<McpConfigView>('dm:getMcpConfig', folder.path)
+  expect(config.args).toEqual([join(f.appPath, 'out', 'main', 'mcp.js'), '--repo', folder.path])
+  const file = join(folder.path, '.mcp.json')
+  const mine = { command: 'node', args: ['my-own-server.js'] }
+  writeFileSync(file, JSON.stringify({ mcpServers: { mine } }))
+  expect(await f.invoke('dm:connectClaudeCode', folder.path, { role: 'planner', allowSave: false, replace: false })).toMatchObject({
+    outcome: 'added'
+  })
+  const previous = JSON.parse(readFileSync(file, 'utf8'))
+  const stale = join(f.root, 'old-app', 'out', 'main', 'mcp.js')
+  const entry = previous.mcpServers.darkmechanicus
+  const args = entry.args.slice(1)
+  entry.args = [stale, ...args]
+  entry.env = { ...entry.env, KEEP_ME: 'custom' }
+  writeFileSync(file, JSON.stringify(previous))
+  put(f.appPath, 'out/main/mcp.js', '')
+  await f.finish()
+
+  const restarted = await bridgeFixture({ home: f.root })
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mcpServers: {
+    mine, darkmechanicus: { ...entry, args: [config.args[0], ...args] }
+  } })
+  expect(restarted.owners).toHaveLength(0)
+})
+
+it('binds the live terminal grant to its own folder and releases its port, grant and owner on untrack', async () => {
+  const host = bridgePty()
+  const f = await bridgeFixture()
+  const agent = (await connectSetupAgents()).member
+  const project = await track(f, 'terminal-owner')
+  const other = await track(f, 'another-folder')
+  await f.command(project.path, 'initializeRepository', { name: 'Terminal owner' })
+  const chat = await data(f.invoke<CommandResult<ChatRecord>>('chats:create', {
+    folder: project.path, agent: agent.id, role: 'worker', allowSave: false, firstPrompt: 'Check this repository for stale files.'
+  }))
+  const ref = { folder: project.path, chatId: chat.id }
+  const postMessage = vi.fn<(channel: string, grant: TerminalPortGrant, ports: TestMessagePort[]) => void>()
+  const senderFrame = { postMessage } as unknown as Electron.WebFrameMain
+  expect(await f.invokeFrom({ senderFrame }, 'terminals:attach', { ...ref, folder: other.path })).toMatchObject({
+    ok: false, error: { code: 'not_found' }
+  })
+  expect(postMessage).not.toHaveBeenCalled()
+  expect(host.spawns).toHaveLength(0)
+
+  const attachment = await data(f.invokeFrom<CommandResult<TerminalAttachWire>>({ senderFrame }, 'terminals:attach', ref))
+  expect(attachment).toMatchObject({ state: 'running', port: expect.any(String) })
+  expect(postMessage).toHaveBeenCalledWith('terminals:port', { port: attachment.port }, [expect.any(TestMessagePort)])
+  const port = postMessage.mock.calls[0]![2][0]!
+  cleanup(() => port.close())
+  const pty = host.last()
+  expect(pty.spec.cwd).toBe(project.path)
+  expect(f.bridge.chats.busy()).toBe(true)
+  const received = vi.fn()
+  port.on('message', received)
+  pty.emitData('Project terminal ready')
+  await vi.waitFor(() => expect(received).toHaveBeenCalledWith({ data: { type: 'output', data: 'Project terminal ready' } }))
+
+  const live = createDesktopClient({ env: pty.spec.env })
+  expect(await live.request({ op: 'name_chat', args: { title: 'Review the project' } })).toMatchObject({
+    ok: true, data: { applied: true }
+  })
+  expect(await data(f.invoke<CommandResult<ChatRecord[]>>('chats:list', project.path))).toMatchObject([{ id: chat.id, title: 'Review the project' }])
+
+  const released = vi.fn()
+  port.once('close', released)
+  expect(await f.invoke('dm:untrackFolder', project.path)).toMatchObject([{ path: other.path }])
+  await vi.waitFor(() => expect(released).toHaveBeenCalledOnce())
+  expect(received).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'exit', exitCode: 0 }) })
+  expect(pty.kills).toBe(1)
+  expect(f.owners[0]?.killed).toBe(true)
+  expect(f.bridge.chats.busy()).toBe(false)
+  expect(await live.request({ op: 'name_chat', args: { title: 'No longer authorized' } })).toMatchObject({
+    ok: false, error: { code: 'unauthorized' }
+  })
+})
+
+function bridgePty(): FakePtyHost {
+  const host = new FakePtyHost()
+  // Only the OS kill is replaced: the fake PTY has no real PID, and session teardown waits for its exit.
+  vi.doMock('../agents/processTree', async (importOriginal) => ({
+    ...await importOriginal<typeof ProcessTreeModule>(),
+    killPtyTree: async (tree: { pid: number }) => {
+      const pty = host.spawns.find(candidate => candidate.pid === tree.pid)
+      if (!pty) throw new Error('Cannot stop an unrelated process')
+      // node-pty reports exit after the kill call returns; do not re-enter the live session's kill synchronously.
+      await Promise.resolve()
+      if (!pty.exited) { pty.kill(); pty.exit() }
+      return true
+    }
+  }))
+  cleanup(() => { vi.doUnmock('../agents/processTree') })
+  desktop.keepAwake.mockReturnValue(12)
+  desktop.startPty.mockResolvedValue(host)
+  return host
+}
+
+it('starts the selected orchestrator on its saved run, and uses persisted run state for conversation routing', async () => {
+  const host = bridgePty()
+  const f = await bridgeFixture()
+  const agent = (await connectSetupAgents()).member
+  const folder = await track(f, 'run-conversation')
+  await f.command(folder.path, 'initializeRepository', { name: 'Run routing' })
+  const epic = await f.command<{ id: string }>(folder.path, 'createEpic', { title: 'Coordinate the release' })
+  const draft = await f.command<{ draftRevision: number }>(folder.path, 'openDraft', { epicId: epic.id })
+  await f.command(folder.path, 'savePlan', { epicId: epic.id, expectedDraftRevision: draft.draftRevision })
+
+  const preview = await f.invoke('chats:startPlanner', { folder: folder.path, epicId: epic.id })
+  expect(preview).toMatchObject({ ok: false, error: { code: 'no_agent' } })
+  expect(host.spawns).toHaveLength(0)
+  const request = { folder: folder.path, target: { epicId: epic.id } }
+  expect(await data(f.invoke<CommandResult<unknown>>('chats:conversationState', { ...request, messageIds: [] }))).toEqual({
+    chat: null, deliveries: {}
+  })
+
+  const started = await data(f.invoke<CommandResult<StartOrchestratorResult>>('chats:startOrchestrator', {
+    folder: folder.path, epicId: epic.id, agent: agent.id
+  }))
+  expect(started).toMatchObject({ problem: null, run: { state: 'queued' }, chat: { role: 'orchestrator', epicId: epic.id, runId: started.run.id } })
+  expect(host.spawns).toHaveLength(1)
+  expect(host.last().spec.cwd).toBe(folder.path)
+
+  const receipt = await data(f.invoke<CommandResult<SendConversationResult>>('chats:sendConversationMessage', {
+    ...request, body: 'Record this decision before doing the release.'
+  }))
+  expect(receipt).toMatchObject({ messageId: expect.any(String), chatId: null, state: 'failed', problem: expect.stringContaining('No default agent') })
+  expect(await f.command(folder.path, 'listComments', { epicId: epic.id })).toMatchObject([{ id: receipt.messageId, body: 'Record this decision before doing the release.' }])
+  expect(f.owners.flatMap(postedNames)).toEqual(expect.arrayContaining(['getRun', 'getRunTimeline']))
+  await f.command(folder.path, 'cancelRun', { runId: started.run.id, reason: 'Not releasing yet' })
+  expect(await data(f.invoke<CommandResult<unknown>>('chats:conversationState', { ...request, messageIds: [receipt.messageId] }))).toEqual({
+    chat: null, deliveries: { [receipt.messageId]: { chatId: null, chatExists: false, state: 'failed', problem: receipt.problem } }
+  })
+  await f.finish()
+  expect(host.last().kills).toBe(1)
+  expect(f.owners[0]?.killed).toBe(true)
+})
+
+it('uses the selected executable and a checked native confirmation before connecting a custom CLI', async () => {
+  const f = await bridgeFixture()
+  const original = { name: 'Local test agent', args: ['--version'] }
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+  expect(await f.invoke('agents:addCustom', original)).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:list')).toEqual([])
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+    checkboxChecked: false, detail: expect.stringContaining(process.execPath)
+  }))
+
+  const window = { isDestroyed: () => false }
+  desktop.getFocusedWindow.mockReturnValue(window)
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+  const result = await f.invoke<AgentFindResult>('agents:addCustom', original)
+  expect(result).toMatchObject({ outcome: 'connected', agent: {
+    displayName: original.name, args: original.args, executablePath: process.execPath, kind: 'custom'
+  } })
+  if (result.outcome !== 'connected') throw new Error('Expected a connected custom CLI')
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(window, expect.objectContaining({ checkboxChecked: false }))
+  await f.finish()
+
+  const restarted = await bridgeFixture({ home: f.root })
+  expect(await restarted.invoke('agents:list')).toEqual([result.agent])
+  expect(desktop.startPty).not.toHaveBeenCalled()
 })
