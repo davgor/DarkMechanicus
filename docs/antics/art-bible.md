@@ -165,7 +165,8 @@ fallback, optional `renderScale`, and an `atlas.json` with the schema of `src/re
 - each frame's foot anchor `y` is within 2 px of the frame's lowest alpha > 128 row, and its `x` lies inside the cell;
 - with `--role`, every action in the role's row exists.
 
-With these numbers all nine mascot atlases and all seven Cults Magos atlases pass unchanged.
+With these numbers all ten mascot atlases (the nine shipped before Antics, unchanged, and DM-1076's `wave`) and all
+seven Cults Magos atlases pass.
 
 **Recorded exemption: the mascot's `drill.png`.** Its six anchors were measured on the drill's faint contact edge
 (DM-487) and sit 3–5 px below the lowest alpha > 128 row (frames 1, 2, 4 and 6 are 4, 3, 4 and 5 px off). The art is

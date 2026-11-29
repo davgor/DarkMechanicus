@@ -72,7 +72,8 @@ function clearRoute(actor: Actor): void {
   actor.legElapsed = 0
 }
 
-function targetPoint(world: World, target: RouteTarget): SurfacePoint | undefined {
+/** Where a route target stands: a station's use-point, a door, the herd spot or a point. */
+export function targetPoint(world: World, target: RouteTarget): SurfacePoint | undefined {
   const { scene } = world
   if (target.kind === 'herd') return scene.herdSpot
   if (target.kind === 'point') return target.point
@@ -188,19 +189,29 @@ function applyInput(world: World, input: AnticsInput): AnticsEvent | null {
     ? null : { kind: 'unreachable', id: input.id, target: input.target }
 }
 
-interface Crossing { surface: WalkSurface; x: number }
+/** `atWall`: the feet met this top beyond a wall, so the landing is on the path clamped at the wall. */
+interface Crossing { surface: WalkSurface; x: number; atWall: boolean }
+
+interface Point { x: number; y: number }
+
+const crossX = (from: Point, to: Point, y: number): number => from.x + (to.x - from.x) * (y - from.y) / (to.y - from.y)
 
 /**
- * The highest surface top the feet crossed going down along the step's straight path from `from` to `to`, and the x
- * where the path crossed it: a fast actor whose step starts and ends beyond a platform's ends still lands on it.
+ * The highest surface top the feet crossed going down this step, and the x where they crossed it: a fast actor whose
+ * step starts and ends beyond a platform's ends still lands on it. Each top is crossed where the unclamped path meets
+ * its height when that lies inside the scene (0..`width`); only a path that meets it beyond a wall is checked along
+ * the path clamped at that wall, which catches a fall into a wall–surface corner.
  */
-function firstCrossed(surfaces: WalkSurface[], from: { x: number; y: number }, to: { x: number; y: number }):
+function firstCrossed(surfaces: WalkSurface[], width: number, from: Point, path: { unclamped: Point; clamped: Point }):
   Crossing | undefined {
+  const { unclamped, clamped } = path
   let found: Crossing | undefined
   for (const surface of surfaces) {
-    if (surface.y < from.y || surface.y > to.y || (found && surface.y >= found.surface.y)) continue
-    const x = from.x + (to.x - from.x) * (surface.y - from.y) / (to.y - from.y)
-    if (x >= surface.x && x <= surface.x + surface.width) found = { surface, x }
+    if (surface.y < from.y || surface.y > unclamped.y || (found && surface.y >= found.surface.y)) continue
+    const inside = crossX(from, unclamped, surface.y)
+    const atWall = inside < 0 || inside > width
+    const x = atWall ? crossX(from, clamped, surface.y) : inside
+    if (x >= surface.x && x <= surface.x + surface.width) found = { surface, x, atWall }
   }
   return found
 }
@@ -237,10 +248,14 @@ function fly(world: World, actor: Actor): void {
   actor.vy += FALL_ACCELERATION * dt
   actor.x += actor.vx * dt
   actor.y += actor.vy * dt
-  // Clamp at a wall first, so a fall into a wall–surface corner tests the path that stays inside the scene.
+  const unclamped = { x: actor.x, y: actor.y }
+  const facing = actor.facing
   bounceOffWalls(world, actor)
-  const crossing = actor.vy > 0 ? firstCrossed(world.scene.surfaces, from, actor) : undefined
+  const crossing = actor.vy > 0
+    ? firstCrossed(world.scene.surfaces, world.scene.width, from, { unclamped, clamped: actor }) : undefined
   if (crossing) {
+    // Landing before the feet reach the wall: the bounce never happened, so neither did its turn.
+    if (!crossing.atWall) actor.facing = facing
     actor.x = crossing.x
     land(world, actor, crossing.surface)
     return

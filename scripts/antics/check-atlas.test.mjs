@@ -228,14 +228,17 @@ describe('check-atlas on the shipped atlases', () => {
   it('accepts the mascot folder unchanged as the Acolyte folder', () => {
     const { errors, actions } = checkAtlasDir(MASCOT)
     expect(errors).toEqual([])
-    expect(actions.sort()).toEqual(['climb', 'drill', 'idle', 'jump', 'run', 'salute', 'stumble', 'type', 'walk'])
+    expect(actions.sort()).toEqual(['climb', 'drill', 'idle', 'jump', 'run', 'salute', 'stumble', 'type', 'walk', 'wave'])
     const cli = run(MASCOT)
     expect(cli.code).toBe(0)
     expect(cli.out).toContain('PASS')
   })
 
-  it('requires the Acolyte wave only through --role acolyte, until DM-1076 draws it', () => {
-    expect(checkAtlasDir(MASCOT, { role: 'acolyte' }).errors).toEqual(['acolyte: missing action "wave"'])
+  it('holds the mascot folder to the whole Acolyte row, including the wave DM-1076 drew', () => {
+    expect(checkAtlasDir(MASCOT, { role: 'acolyte' }).errors).toEqual([])
+    const cli = run(MASCOT, '--role', 'acolyte')
+    expect(cli.code).toBe(0)
+    expect(cli.out).toContain('PASS')
   })
 
   it('accepts the Cults Magos atlases the Antics Magos reuses', () => {
