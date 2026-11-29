@@ -95,7 +95,7 @@ class WorkspaceOwner {
   private closed = false
   private readonly lane: SyncLane
   /** The lane reconcile in progress; at most one, as the pool admits. */
-  private syncing: Promise<unknown> | undefined
+  private syncing: Promise<void> | undefined
   /** One owner serves one project for its life, so it keeps the stamps of that project's files. */
   private readonly reads = new StampedReads()
 
@@ -108,7 +108,7 @@ class WorkspaceOwner {
     if (request.type === 'close') {
       this.closed = true
       // The lane stops before the owner's own connection closes.
-      await this.syncing?.catch(() => undefined)
+      await this.syncing
       await this.lane.close()
       this.closeWorkspace()
       return { value: undefined }
@@ -192,7 +192,7 @@ class WorkspaceOwner {
     this.assertBinding(path, before, expected)
     if (exclusiveWork(work)) {
       // The store may move or be replaced: the lane finishes and lets go of its connection first.
-      await this.syncing?.catch(() => undefined)
+      await this.syncing
       await this.lane.release()
     }
     const workspace = this.workspace ?? this.open(path)

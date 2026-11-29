@@ -73,8 +73,8 @@ function owner(home: string, generation = 1, lane?: SyncLane, packaged = false) 
   return { work, sync, close, observed, child }
 }
 
-/** A lane whose reconciles wait at a barrier before they run. */
-function heldLane() {
+/** A real reconcile whose work or reply waits at a barrier. */
+function heldLane(hold: 'before' | 'reply' = 'before') {
   const inner = inThreadLane()
   let release: () => void = () => undefined
   const barrier = new Promise<void>(resolve => { release = resolve })
@@ -82,9 +82,18 @@ function heldLane() {
   const finished: string[] = []
   const lane: SyncLane = {
     async reconcile(request) {
-      entered.push(request.mode)
-      await barrier
-      try { return await inner.reconcile(request) } finally { finished.push(request.mode) }
+      try {
+        if (hold === 'before') {
+          entered.push(request.mode)
+          await barrier
+        }
+        const result = await inner.reconcile(request)
+        if (hold === 'reply') {
+          entered.push(request.mode)
+          await barrier
+        }
+        return result
+      } finally { finished.push(request.mode) }
     },
     release: () => inner.release(),
     close: () => inner.close()
@@ -373,6 +382,92 @@ it('closes the lane only after its running reconcile finishes, and replies to th
   // The close is confirmed only once the lane's reconcile finished; that reconcile's late result is then fenced.
   await expect(closing).resolves.toMatchObject({ response: { ok: true }, laneFinished: ['member'] })
   await expect(reconciled).resolves.toMatchObject({ ok: false, error: { details: { completion: 'stale' } } })
+})
+
+it('fences an admitted reconcile when the project is replaced before the lane replies', async () => {
+  const h = fixture()
+  const held = heldLane('reply')
+  const worker = owner(h.homeDir, 1, held.lane)
+  const initialized = await worker.work(h.root, { kind: 'command', name: 'initializeRepository', input: { name: 'First project' } })
+  if (!initialized.ok) throw new Error(initialized.error.message)
+  const pending = worker.sync(h.root, 'member', initialized.result.binding)
+  try {
+    await vi.waitFor(() => expect(held.entered).toEqual(['member']))
+    const file = resolveLayout(h.root).projectFile
+    const replacement = JSON.parse(readFileSync(file, 'utf8'))
+    replacement.projectId = 'pj_00000000000000000000000999'
+    writeFileSync(file, JSON.stringify(replacement))
+  } finally {
+    held.release()
+  }
+  await expect(pending).resolves.toMatchObject({
+    ok: false, error: { code: 'conflict', details: { bindingChanged: true, completion: 'stale' } }
+  })
+  await expect(worker.close()).resolves.toMatchObject({ ok: true })
+})
+
+it('preserves a successful reconcile reply when the checkout moves before its portable flush', async () => {
+  const h = fixture()
+  gitIn(h.root, 'init', '-q', '-b', 'main')
+  const held = heldLane('reply')
+  const worker = owner(h.homeDir, 1, held.lane)
+  const initialized = await worker.work(h.root, { kind: 'command', name: 'initializeRepository', input: { name: 'Branch fence' } })
+  if (!initialized.ok) throw new Error(initialized.error.message)
+  const pending = worker.sync(h.root, 'explicit', initialized.result.binding)
+  try {
+    await vi.waitFor(() => expect(held.entered).toEqual(['explicit']))
+    gitIn(h.root, 'symbolic-ref', 'HEAD', 'refs/heads/elsewhere')
+  } finally {
+    held.release()
+  }
+  await expect(pending).resolves.toMatchObject({
+    ok: true, result: { binding: initialized.result.binding, value: { result: { rejected: [] } } }
+  })
+  const flush: Work = { kind: 'command', name: 'flushPortableState', input: {} }
+  await expect(worker.work(h.root, flush)).resolves.toMatchObject({ ok: false, error: { code: 'branch_changed' } })
+  await expect(worker.close()).resolves.toMatchObject({ ok: true })
+})
+
+it.each(['close', 'initialize again'] as const)('waits for a failed reconcile before exclusive work: %s', async (operation) => {
+  const h = fixture()
+  let reject!: (reason: Error) => void
+  const failure = new Promise<never>((_resolve, rejectLane) => { reject = rejectLane })
+  const lane = {
+    reconcile: vi.fn(() => failure),
+    close: vi.fn(async () => undefined),
+    release: vi.fn(async () => undefined)
+  }
+  const worker = owner(h.homeDir, 1, lane)
+  const initialize: Work = { kind: 'command', name: 'initializeRepository', input: { name: 'Closing project' } }
+  const initialized = await worker.work(h.root, initialize)
+  if (!initialized.ok) throw new Error(initialized.error.message)
+  lane.release.mockClear()
+  const pending = worker.sync(h.root, 'member', initialized.result.binding)
+  await vi.waitFor(() => expect(lane.reconcile).toHaveBeenCalledOnce())
+  const exclusive = operation === 'close'
+    ? worker.close()
+    : worker.work(h.root, initialize, initialized.result.binding)
+  try {
+    // Let exclusive work reach the owner queue while the lane still holds the reconcile.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(lane.close).not.toHaveBeenCalled()
+    expect(lane.release).not.toHaveBeenCalled()
+  } finally {
+    reject(new Error('Reconcile connection failed'))
+  }
+  await expect(pending).resolves.toMatchObject({ ok: false, error: { message: 'Reconcile connection failed' } })
+  await expect(exclusive).resolves.toMatchObject({ ok: true })
+  const board: Work = { kind: 'command', name: 'listKanbanCards', input: {} }
+  if (operation === 'close') {
+    expect(lane.close).toHaveBeenCalledOnce()
+    await expect(worker.work(h.root, board)).resolves.toMatchObject({ ok: false, error: { code: 'conflict' } })
+    const reopened = owner(h.homeDir, 2)
+    await expect(reopened.work(h.root, board, initialized.result.binding)).resolves.toMatchObject({ ok: true })
+  } else {
+    expect(lane.release).toHaveBeenCalledOnce()
+    expect(await exclusive).toMatchObject({ result: { value: { alreadyInitialized: true } } })
+    await expect(worker.work(h.root, board)).resolves.toMatchObject({ ok: true })
+  }
 })
 
 

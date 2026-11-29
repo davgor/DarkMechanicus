@@ -288,6 +288,30 @@ describe('startMcpServer shutdown', () => {
     expect(rig.closedWith).toEqual([failure])
     expect(rig.jobs[0]?.cancelled).toBe(true)
   })
+
+  it('still closes the workspace when the transport fails to close', async () => {
+    const workspace = createStubWorkspace()
+    const failure = new Error('transport failed to close')
+    const closed: unknown[] = []
+    const handle = await startMcpServer({
+      argv: [],
+      env: {},
+      cwd: '/cwd',
+      open: () => workspace,
+      transport: {
+        start: async () => undefined,
+        send: async () => undefined,
+        close: async () => { throw failure }
+      },
+      log: () => undefined,
+      version: '1.2.3',
+      packaged: false,
+      onClosed: (error) => { closed.push(error) }
+    })
+    await expect(handle.close()).rejects.toBe(failure)
+    expect(workspace.closes).toBe(1)
+    expect(closed).toEqual([failure])
+  })
 })
 
 describe('startMcpServer startup failures', () => {
