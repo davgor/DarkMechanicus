@@ -69,13 +69,17 @@
   --glass-bg: rgba(33, 27, 24, 0.7);
   --glass-bg-strong: rgba(21, 18, 17, 0.9);
   --glass-bg-pane: rgba(21, 18, 17, 0.5);
-  /* The transcript pane's --bg tint while Antics is on: the lowest two-decimal alpha that keeps --muted at 4.5:1 over
-     the brightest visible pixel of the Antics scene layers (assets/antics/scene). ImageGen paints pure-white specular
-     dots, so this is also the alpha that holds for any pixel. scripts/antics/check-atlas.mjs derives the scene's
-     luminance limit from it; docs/antics/art-bible.md records the derivation. */
-  --glass-bg-pane-antics: rgba(21, 18, 17, 0.89);
+  /* The transcript pane's --bg tint while Antics is on: the lowest two-decimal alpha that keeps --ink and --muted at
+     4.5:1 by the blurred-display rule (revision 24): every scene layer, actor atlas and the bubble fill at its largest
+     display size, through --glass-blur-antics, under this tint; the maximum over every pixel, never a percentile. The
+     blur spreads ImageGen's lone white specular dots, so they no longer set the tint; the brightest blurred areas do.
+     `node scripts/antics/check-atlas.mjs --contrast-set` computes it; docs/antics/art-bible.md records the derivation. */
+  --glass-bg-pane-antics: rgba(21, 18, 17, 0.86);
   --glass-edge: rgba(242, 215, 174, 0.12);
   --glass-blur: 16px;
+  /* The panes' backdrop blur while Antics is on (revision 19: at most 4 px, so the scene reads through). The Antics
+     contrast rule (scripts/antics/contrast.mjs) blurs every scene and actor layer by it. */
+  --glass-blur-antics: 4px;
   --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   --glow-brass: rgba(214, 155, 74, 0.28);
   --glow-crimson: rgba(181, 26, 31, 0.3);

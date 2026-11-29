@@ -169,3 +169,60 @@ describe('a sheet whose frames share the clip foot anchor', () => {
     expect(own.top).toBe(200 - 270 * 0.5)
   })
 })
+
+/**
+ * Display-size atlases (DM-1174, docs/antics/art-originals.md): every committed persona atlas and the mascot's `wave`
+ * are drawn from sheets downscaled by an integer factor, with every cell, frame and anchor value divided by it. The
+ * original-geometry atlas is the committed one multiplied back by each sheet's factor; both must place every frame at
+ * the same CSS rectangle and anchor.
+ */
+describe('display-size atlases keep the rendered CSS geometry', () => {
+  const personaAtlases = import.meta.glob<SpriteSheet<string>['atlas']>('../assets/antics/*/atlas.json', { eager: true, import: 'default' })
+  const sheets: Array<[string, SpriteSheet<string>['atlas'], string[]]> = [
+    ...Object.entries(personaAtlases).map(([key, value]): [string, SpriteSheet<string>['atlas'], string[]] =>
+      [key, value, Object.keys(value.actions)]),
+    ['mascot', atlas as SpriteSheet<string>['atlas'], ['wave']]
+  ]
+
+  /** The atlas with every downscaled clip multiplied back to its 512 px original cell. */
+  function originalGeometry(display: SpriteSheet<string>['atlas']): SpriteSheet<string>['atlas'] {
+    const times = (p: { x: number; y: number }, f: number): { x: number; y: number } => ({ x: p.x * f, y: p.y * f })
+    const actions = Object.fromEntries(Object.entries(display.actions).map(([name, clip]) => {
+      const f = 512 / (clip.cell ?? display.cell).width
+      const { cell: _cell, ...rest } = clip
+      return [name, { ...rest, footAnchor: times(clip.footAnchor, f), frames: clip.frames.map((frame) => ({
+        ...frame, x: frame.x * f, y: frame.y * f, width: frame.width * f, height: frame.height * f,
+        ...(frame.footAnchor ? { footAnchor: times(frame.footAnchor, f) } : {})
+      })) }]
+    }))
+    return { cell: { width: 512, height: 512 }, actions }
+  }
+
+  it('covers the five persona folders and at least one display-size sheet in each', () => {
+    expect(Object.keys(personaAtlases)).toHaveLength(5)
+    for (const [key, display] of sheets.slice(0, 5)) {
+      expect(Object.values(display.actions).some((clip) => (clip.cell ?? display.cell).width < 512), key).toBe(true)
+    }
+    expect(atlas.actions.wave.cell).toEqual({ width: 256, height: 256 })
+  })
+
+  it.each(sheets)('%s: identical left, top, width, height and anchorX for every clip and frame', (_key, display, actions) => {
+    const full = originalGeometry(display)
+    const sheet = (a: SpriteSheet<string>['atlas']): SpriteSheet<string> => ({
+      atlas: a, images: Object.fromEntries(actions.map((name) => [name, `${name}.png`])), cellSize: 100, facing: 'right'
+    })
+    const poses = actions.flatMap((action) => {
+      const clip = display.actions[action]!
+      return clip.frames.flatMap((_, index) => (['left', 'right'] as const).map((facing) => ({
+        action, elapsed: index * 1000 / clip.fps, progress: (index + 0.5) / clip.frames.length, facing, x: 333, y: 444, scale: 1.2
+      })))
+    })
+    for (const pose of poses) {
+      const small = spritePlacement(pose, sheet(display))
+      const big = spritePlacement(pose, sheet(full))
+      for (const key of ['left', 'top', 'width', 'height', 'anchorX', 'sheetWidth', 'sheetHeight'] as const) {
+        expect(small[key], `${pose.action} ${pose.elapsed} ${pose.facing} ${key}`).toBeCloseTo(big[key], 9)
+      }
+    }
+  })
+})

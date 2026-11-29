@@ -93,3 +93,17 @@ row-major):
 `node scripts/antics/check-atlas.mjs --role lexmechanic src/renderer/src/assets/antics/lexmechanic` passes (canvas,
 C2PA, corner alpha, margins, foot anchors and the seven required actions), and
 `src/renderer/src/antics/atlases.test.ts` checks the folder against the action table.
+
+## Display-size copies (DM-1174)
+
+The repository holds display-size copies of these sheets, written by `scripts/antics/downscale.mjs` (recipe `antics-box-premultiplied@1`, factor below) from the ImageGen originals. The originals, C2PA manifests intact, are archived in [`antics-art-originals-s6.zip`](https://github.com/davgor/DarkMechanicus/releases/download/antics-art-originals-s6/antics-art-originals-s6.zip) ([art-originals.md](art-originals.md)); the provenance sha256 values above are the originals'. The committed files carry no C2PA manifest; `node scripts/antics/check-atlas.mjs <folder> --originals <zip>` proves each one is the recipe applied to its archived original.
+
+| File | Factor | Original (ImageGen output, archived) sha256 | Committed (display size) sha256 | Size | Bytes (original → committed) |
+| --- | --- | --- | --- | --- | --- |
+| `climb.png` | 2× | `eccd92fe34426c11c83377265e44124312547031cd472f29eea05f1f5a6e9f32` | `2fb3473cd8c1d3ef5a86f73df0c21029a802b1dc3d814b5e43d9f43d7e711cb1` | 1536×1024 → 768×512 | 2,177,629 → 460,303 |
+| `herd.png` | 2× | `2efebd53b76608e521cc8012f634598cc170cb15a27e604b549eb21940ae94e6` | `b2766f5004d3014e2c03e38836784d090958fd4e44468632eb56c95e4272164a` | 1536×1024 → 768×512 | 2,324,249 → 454,414 |
+| `idle.png` | 2× | `b26e1bb0a9a8d4a437f988c9d9a9ca4eae19bb2822af794ea5d490b45e97d288` | `5bb75636c6027895d8f0ae60671348b67c2cbf9372c0c78662109ce657f9f06a` | 1536×1024 → 768×512 | 2,283,781 → 415,301 |
+| `jump.png` | 2× | `43d404186baab1b2bb03e247c6130ea45acf21004031d2c9ee72cb2bafb57f0b` | `f79c965a94552bf4f58b6dcfbc7dedb8d819135e4ce7257af3d95a5898af02d2` | 1536×1024 → 768×512 | 2,186,662 → 410,084 |
+| `run.png` | 2× | `d0f11c905c1231c0978f0b1ff87ca2b3a877a073d0c322577944acace43495cb` | `a6030245880e3c804a762387aa2d9ba4527cfb61c41ae5a9cce40b11b34ee102` | 1536×1024 → 768×512 | 2,307,511 → 478,547 |
+| `stumble.png` | 2× | `16a274398eaa611c5f21e80d8c5f313b0b7846b53b77bb7d155f81b6093c0f2a` | `cadc84aedadabbc50213e7f6d946342ac8b2e5e5c03791b11e89d338949a55ff` | 1536×1024 → 768×512 | 2,468,126 → 546,294 |
+| `walk.png` | 2× | `aed975a88f7f63281ed77798d419235420a58d22bd8979d430403a027cc9036b` | `107e980dd4790e398fe334ea3cb21f35f403e77465265adeecba78e9b27fb0b3` | 1536×1024 → 768×512 | 2,227,204 → 407,883 |

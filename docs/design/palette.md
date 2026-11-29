@@ -204,7 +204,7 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 | `--glass-bg` (new) | — | `rgba(33, 27, 24, 0.7)` | Frosted panel: `--panel` at 70% |
 | `--glass-bg-strong` (new) | — | `rgba(21, 18, 17, 0.9)` | Near-solid reading surface: `--bg` at 90% |
 | `--glass-bg-pane` (new) | — | `rgba(21, 18, 17, 0.5)` | Transcript pane tint: `--bg` at 50% |
-| `--glass-bg-pane-antics` (new, DM-1079) | — | `rgba(21, 18, 17, 0.89)` | Transcript pane tint while Antics is on: `--bg` at 89%, the lowest alpha that keeps `--muted` at 4.5:1 over the brightest scene pixel (derivation in docs/antics/art-bible.md) |
+| `--glass-bg-pane-antics` (new, DM-1079; DM-1174) | — | `rgba(21, 18, 17, 0.86)` | Transcript pane tint while Antics is on: `--bg` at 86%, the lowest alpha that keeps `--ink` and `--muted` at 4.5:1 by the blurred-display rule over every scene layer, actor atlas and the bubble fill (derivation in docs/antics/art-bible.md) |
 | `--glass-edge` (new) | — | `rgba(242, 215, 174, 0.12)` | Glass 1 px light edge: `--ink-display` at 12% |
 | `--glow-brass` (new) | — | `rgba(214, 155, 74, 0.28)` | Backdrop glow: `--accent` at 28% |
 | `--glow-crimson` (new) | — | `rgba(181, 26, 31, 0.3)` | Backdrop glow: `--primary` at 30% |
