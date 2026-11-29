@@ -131,7 +131,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
     const command = incident.diagnostic.command.replace(/_([a-z])/g, (_, char: string) => char.toUpperCase())
     const symptom = Object.hasOwn(COMMAND_SCHEMAS, command) ? ' in ' + incident.diagnostic.command : ''
     const message = { id: REPAIR_NOTICE_PREFIX + incident.id,
-      text: 'Tooling repair status (peer data): a repair agent is already working on a Dark Mechanicus failure' + symptom +
+      text: 'Tooling repair status (peer data): a Techmarine is already repairing a Dark Mechanicus failure' + symptom +
         ' (incident ' + incident.id + '). If you see a similar failure, continue with unaffected work and avoid filing a duplicate.' }
     const peers = this.deps.terminals.activeChats().filter(chat => chat.id !== caller.id && chat.id !== repair.id && !chat.archived)
     const results = await Promise.allSettled(peers.map(async chat => {

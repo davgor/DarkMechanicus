@@ -67,6 +67,16 @@ describe('agentTabs', () => {
     // A chat without a root callsign keeps its title and the generic icon.
     expect(tabs[1]).toMatchObject({ name: transfer.title, callsign: null })
   })
+
+  it('marks a tooling repair chat’s tab with the Techmarine callsign, whatever its other role fields say', () => {
+    const repair = chatRecord({ id: 'chat_repair', role: 'orchestrator', runId: run.id, repairIncidentId: 'ti_1', agent: 'omp', surface: 'terminal',
+      title: 'Techmarine: get_ticket', createdAt: '2026-03-01T13:00:00.000Z' })
+    const tabs = agentTabs(input({ chats: [magos, repair], signals: new Map([[repair.id, live()]]) }))
+    expect(tabs.map(({ chatId, callsign }) => ({ chatId, callsign }))).toEqual([
+      { chatId: magos.id, callsign: 'Magos' },
+      { chatId: repair.id, callsign: 'Techmarine' }
+    ])
+  })
 })
 
 describe('agentTabs: reopening and moving between tabs', () => {

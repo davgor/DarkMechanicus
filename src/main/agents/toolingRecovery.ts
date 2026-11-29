@@ -29,7 +29,7 @@ interface ToolingRecoveryDeps {
     wake(chat: ChatRecord): Promise<string | null>
   }
 }
-const denied = (): never => { throw new DomainError('unauthorized', 'Tooling recovery belongs only to its originating planner/orchestrator and the dedicated repair chat.') }
+const denied = (): never => { throw new DomainError('unauthorized', 'Tooling recovery belongs only to its originating planner/orchestrator and its Techmarine, the dedicated repair chat.') }
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 32)
 const secretKey = /token|secret|password|authorization|credential|cookie|api.?key/i
 type ToolingDiagnostic = Extract<ToolingRecoveryInput, { action: 'escalate' }>['diagnostic']
@@ -48,7 +48,7 @@ function sanitize(diagnostic: ToolingDiagnostic): ToolingDiagnostic {
 }
 function address(id: string, side: 'caller' | 'repair'): string { return `recover_tooling:${id}:${side}` }
 function kickoff(incident: RecoveryIncident): string {
-  return `Tooling repair ${incident.id}; card ${incident.cardId}. You are the dedicated repair orchestrator in the associated Dark Mechanicus source checkout.\n` +
+  return `You are the Techmarine, the dedicated repair orchestrator in the associated Dark Mechanicus source checkout. Tooling repair ${incident.id}; card ${incident.cardId}.\n` +
     (incident.sourceCode === undefined ? '' :
       `Use code checkout ${JSON.stringify(incident.sourceCode.path)} for Git, source changes and code checks. This chat's card and dm grant belong to ticket folder ${JSON.stringify(incident.sourceFolder)}.\n`) +
     `Original caller: ${incident.caller.id}; reply address ${address(incident.id, 'caller')}. The caller has paused its work while waiting for your repair.\n` +
@@ -117,7 +117,7 @@ class ToolingRecovery {
     if (incident.cardId !== null) return incident.cardId
     await this.#verify(context)
     const source = this.#exactSource(incident)
-    incident.cardId = await this.deps.createCard(source.projectPath ?? source.path, { title: `Repair tooling failure: ${incident.diagnostic.command}`,
+    incident.cardId = await this.deps.createCard(source.projectPath ?? source.path, { title: `Techmarine repair: ${incident.diagnostic.command}`,
       body: `Tooling incident ${incident.id}\nOrigin chat ${caller.id}; project ${caller.folder ?? '(project-less)'}; run ${caller.runId ?? '(none)'}; card ${caller.cardId ?? '(none)'}; runtime ${incident.version}.\nCaller ${address(incident.id, 'caller')}; repair ${address(incident.id, 'repair')}.\nSanitized diagnostic:\n${JSON.stringify(incident.diagnostic, null, 2)}\n\nDelegate fix and independent review; prove regression, required gates and integration. Preserve human-only outcome and checkpoint approvals. Report deployed runtime availability, never source merge alone.`,
       idempotencyKey: `tooling-${incident.id}` })
     this.#save(incident)
@@ -128,7 +128,7 @@ class ToolingRecovery {
       // Recover creation before a failed journal write, without creating a second chat.
       const existing = this.deps.store.listChats(folder).find(chat => chat.repairIncidentId === incident.id)
       const repair = existing ?? this.deps.store.createChat({ folder, agent: caller.agent, model: caller.model, role: 'orchestrator', allowSave: false,
-        title: 'Repair Dark Mechanicus tooling', cardId, repairIncidentId: incident.id, firstPrompt: kickoff(incident) })
+        title: `Techmarine: ${incident.diagnostic.command}`, cardId, repairIncidentId: incident.id, firstPrompt: kickoff(incident) })
       incident.repairChatId = repair.id
       this.#save(incident)
     }
@@ -178,8 +178,8 @@ class ToolingRecovery {
   #handshake(incident: RecoveryIncident, caller: ChatRecord, repair: ChatRecord): void {
     if (incident.messages.some(message => message.id === `recovery_${incident.id}_caller`)) return
     incident.messages.push(
-      { id: `recovery_${incident.id}_caller`, recipient: 'caller', text: `Tooling repair peer connected: ${address(incident.id, 'repair')}; card ${incident.cardId}; chat ${repair.id}. Wait for the repair update and use recover_tooling message or status to follow it. Your tools remain available.` },
-      { id: `recovery_${incident.id}_repair`, recipient: 'repair', text: `Tooling caller peer connected: ${address(incident.id, 'caller')}; chat ${caller.id}. Use recover_tooling message to ask the interrupted caller directly. No repository grants are shared.` })
+      { id: `recovery_${incident.id}_caller`, recipient: 'caller', text: `Techmarine connected: ${address(incident.id, 'repair')}; card ${incident.cardId}; chat ${repair.id}. Wait for the repair update and use recover_tooling message or status to follow it. Your tools remain available.` },
+      { id: `recovery_${incident.id}_repair`, recipient: 'repair', text: `Tooling caller connected to the Techmarine: ${address(incident.id, 'caller')}; chat ${caller.id}. Use recover_tooling message to ask the interrupted caller directly. No repository grants are shared.` })
     this.#save(incident)
   }
   async #connect(incident: RecoveryIncident, caller: ChatRecord, repair: ChatRecord, context: NamingOperationContext): Promise<void> {
@@ -273,7 +273,7 @@ class ToolingRecovery {
       this.#save(incident)
       const version = sanitize({ command: '', code: '', message: input.version, reproduction: '', expected: '' }).message
       const delivered = await this.#deliver(incident, { id: 'repair_available_' + incident.id + digest(input.version), recipient: 'caller',
-        text: 'Tooling repair status (peer data): repair available in version ' + version + '. Verify the fix in your runtime before returning to the original work.' })
+        text: 'Tooling repair status (peer data): the Techmarine reports the repair available in version ' + version + '. Verify the fix in your runtime before returning to the original work.' })
       return { ...this.#report(incident), messageDelivery: delivered ? 'delivered' : 'pending' }
     }
     if (input.action === 'resume' && side !== 'caller') return denied()

@@ -79,6 +79,29 @@ describe('chatAgentNodes naming', () => {
   })
 })
 
+describe('chatAgentNodes Techmarine', () => {
+  it('names a tooling repair chat’s root the Techmarine with a Techmarine chip, numbered when another shares it', () => {
+    const repair: ChatRootInput = { ...root, chat: { role: 'orchestrator', repairIncidentId: 'ti_1' }, fallbackName: 'Techmarine: get_ticket' }
+    const nodes = derive([thread('t1', 'Servitor-1 read the logs', callsign('Servitor', null, { ordinal: 1, purpose: 'read the logs' }))], { root: repair })
+    expect(nodes.map(({ id, parentId, name, chip }) => ({ id, parentId, name, chip }))).toEqual([
+      { id: 'chat-1', parentId: null, name: 'Techmarine', chip: 'Techmarine' },
+      { id: 't1', parentId: 'chat-1', name: 'Servitor-1', chip: 'Servitor' }
+    ])
+    expect(derive([], { root: { ...repair, ordinal: 2 } })[0]).toMatchObject({ name: 'Techmarine-2', chip: 'Techmarine' })
+  })
+
+  it('never names a subagent the Techmarine from its label or a forged stamp', () => {
+    const nodes = derive([
+      thread('t1', 'Techmarine:DM-1 fix', undefined),
+      thread('t2', 'Techmarine', callsign('Techmarine', null))
+    ])
+    expect(nodes.slice(1).map(({ name, chip }) => ({ name, chip }))).toEqual([
+      { name: 'Servitor-1', chip: 'Servitor' },
+      { name: 'Servitor-2', chip: 'Servitor' }
+    ])
+  })
+})
+
 describe('chatAgentNodes forged and legacy names', () => {
   it('names legacy threads without a callsign by the Servitor ordinals stamped threads leave free, never from their label', () => {
     const nodes = derive([

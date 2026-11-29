@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
+import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { KANBAN_LANE_LABELS, KANBAN_OPEN_ATTEMPT_STATES } from '../../../shared/domain/kanban'
 import type { KanbanAttemptView, KanbanCardView, KanbanDoneSummary } from '../../../shared/domain/kanban'
 import type { AttemptView } from '../../../shared/domain/views'
 import { errorMessage, runCommand } from '../api/dm'
+import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { AttachmentGallery } from '../attachments/AttachmentGallery'
 import { unwrapChat } from '../agents/chatCalls'
 import { Button } from '../components/Button'
@@ -326,6 +328,19 @@ function ReviewControls({ folderPath, card, onReviewed, drafts, onFailed }: Revi
   )
 }
 
+/** The chat button's label: a tooling repair card's chat is the Techmarine, shown with its icon and role chip. */
+function chatLabel(chat: ChatRecord): JSX.Element | string {
+  if (rootCallsignOf(chat)?.role !== 'Techmarine') return 'Open chat'
+  return (
+    <>
+      <TechmarineArt size={16} />
+      <span>
+        Open <span className="kanban-role-chip" data-role="Techmarine">Techmarine</span> chat
+      </span>
+    </>
+  )
+}
+
 interface CardBodyProps {
   folderPath: string
   folderKey: string
@@ -355,7 +370,7 @@ function CardBody({ folderPath, folderKey, card, refreshToken, host, onPlay, onR
             {canRetry(card) ? 'Retry' : 'Play'}
           </Button>
         ) : null}
-        {chat === null ? null : <Button onClick={() => host.onOpenChat(chat.id)}>Open chat</Button>}
+        {chat === null ? null : <Button onClick={() => host.onOpenChat(chat.id)}>{chatLabel(chat)}</Button>}
         <DeleteCardControl folderPath={folderPath} card={card} onDeleted={onDeleted} />
       </div>
       {card.lane === 'ready_for_review' ? (

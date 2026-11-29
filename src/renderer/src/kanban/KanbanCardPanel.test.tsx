@@ -477,3 +477,25 @@ describe('KanbanCardPanel Done card', () => {
     expect(opened).toEqual(['chat_new'])
   })
 })
+
+describe('KanbanCardPanel Techmarine chat', () => {
+  it("names a tooling repair card's chat the Techmarine, with its icon and role chip, and no other card's chat", async () => {
+    seed(cardView({ id: 'kc_a', key: 'DM-7', title: 'Techmarine repair: get_ticket', lane: 'in_progress', openAttempt: { number: 1, state: 'running' } }))
+    seed(cardView({ id: 'kc_b', key: 'DM-8', lane: 'in_progress', openAttempt: { number: 1, state: 'running' } }))
+    await showBoard([
+      chatRecord({ id: 'chat_repair', folder: '/a', cardId: 'kc_a', role: 'orchestrator', title: 'Techmarine: get_ticket', repairIncidentId: 'ti_1' }),
+      chatRecord({ id: 'chat_card', folder: '/a', cardId: 'kc_b', role: 'orchestrator', title: 'Card chat' })
+    ])
+    const panel = await openCard('DM-7')
+    const button = within(panel).getByRole('button', { name: 'Open Techmarine chat' })
+    const chip = button.querySelector<HTMLElement>('.kanban-role-chip')!
+    expect([chip.textContent, chip.dataset.role]).toEqual(['Techmarine', 'Techmarine'])
+    expect(button.querySelector('svg.role-art')?.getAttribute('aria-hidden')).toBe('true')
+    fireEvent.click(button)
+    expect(opened).toEqual(['chat_repair'])
+    cleanup()
+    await showBoard([chatRecord({ id: 'chat_card', folder: '/a', cardId: 'kc_b', role: 'orchestrator', title: 'Card chat' })])
+    const other = await openCard('DM-8')
+    expect(within(other).getByRole('button', { name: 'Open chat' }).querySelector('svg, .kanban-role-chip')).toBeNull()
+  })
+})

@@ -227,3 +227,21 @@ describe('AgentTree from a chat transcript mixing legacy and stamped threads', (
     expect(blockName(restamped)).toBe('Servitor-2')
   })
 })
+
+describe('AgentTree Techmarine chip', () => {
+  it('shows the Techmarine icon and role chip on a tooling repair root, and on no other row', () => {
+    const nodes = chatAgentNodes({
+      root: { id: 'repair', chat: { role: 'orchestrator', repairIncidentId: 'ti_1' }, fallbackName: 'Techmarine: get_ticket', secondary: 'Techmarine repair',
+        status: 'running', startedAt: null, endedAt: null },
+      items: [{ id: 't1', at: '2026-11-25T10:00:00.000Z', kind: 'thread', parentItemId: null, label: 'Servitor-1 read logs', state: 'running',
+        callsign: { role: 'Servitor', ticketKey: null, ordinal: 1, purpose: 'read logs', ticketVerified: false } }],
+      savedTickets: []
+    })
+    show([...nodes, node('magos', { name: 'Magos', chip: 'Magos' })], 'repair')
+    const chips = [...document.querySelectorAll<HTMLElement>('.at-chip')]
+    expect(chips.map((chip) => [chip.textContent, chip.dataset.role ?? null, chip.querySelector('svg.role-art') !== null])).toEqual([
+      ['Techmarine', 'Techmarine', true], ['Servitor', null, false], ['Magos', null, false]
+    ])
+    expect(row('Techmarine').querySelector('svg.role-art')?.getAttribute('aria-hidden')).toBe('true')
+  })
+})

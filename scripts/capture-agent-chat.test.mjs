@@ -299,6 +299,14 @@ const lexmechanicModelRecord = (patch = {}) => ready('lexmechanic-model', {
 })
 
 /** The epic-agent-tabs strip: the selected Magos without ✕, then a Lexmechanic with two unread messages. */
+/** The techmarine-chip state's Techmarine surfaces as the page measures them. */
+const TECHMARINE = {
+  sidebar: { label: 'Techmarine', icon: { width: 16, height: 16 }, rowsWithIcon: 1 },
+  header: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true },
+  tree: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true, selected: true },
+  tab: { name: 'Techmarine, working', active: true, icon: { width: 16, height: 16 }, marked: true },
+  cardHeading: 'Techmarine wants to run: npm run typecheck'
+}
 const AGENT_TABS = {
   tabs: [
     { name: 'Magos', selected: true, unread: false, closable: false },
@@ -318,13 +326,17 @@ function passingQuestionStates() {
   }
 }
 
+function passingTechmarineStates() {
+  return Object.fromEntries(['techmarine-chip-1024', 'techmarine-chip-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE })]))
+}
+
 /** A passing record for every state, as a full capture of the preview would report it. */
 function passing() {
   return {
     ...passingRailStates(),
     ...passingChatStates(),
     ...passingDeliveryStates(),
-    ...passingQuestionStates(), ...passingBrowserStates(),
+    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(),
     graph: ready('graph', { planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null }),
     'header-long': ready('header-long', {
       planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null,
@@ -467,7 +479,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 83 states once each, in capture order', () => {
+  it('lists the 85 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -477,7 +489,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
       'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
-      'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -486,7 +498,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([83, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([85, true])
   })
 })
 
@@ -508,9 +520,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1260 s overall bound: 83 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1290 s overall bound: 85 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_260_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_290_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -736,6 +748,26 @@ describe('capture-agent-chat: epic-agent-tabs at 1024 and 1440 px', () => {
     expect(validateObservations('epic-agent-tabs-1024', tabsRecord({ aboveChat: false }))).toHaveLength(1)
     expect(validateObservations('epic-agent-tabs-1440', tabsRecord({ activeJoined: false }, 'epic-agent-tabs-1440'))).toHaveLength(1)
     expect(validateObservations('epic-agent-tabs-1440', ready('epic-agent-tabs-1440'))).toHaveLength(2)
+  })
+})
+
+describe('capture-agent-chat: techmarine-chip', () => {
+  const record = (techmarine, state = 'techmarine-chip-1024') => ready(state, { techmarine })
+
+  it('passes the Techmarine icon, colour and chip in the sidebar, header, tree and tab, and its docked approval, at both widths', () => {
+    expect(validateObservations('techmarine-chip-1024', record(TECHMARINE))).toEqual([])
+    expect(validateObservations('techmarine-chip-1440', record(TECHMARINE, 'techmarine-chip-1440'))).toEqual([])
+  })
+
+  it('fails a missing icon, an icon on another row, an uncoloured chip, an unmarked tab, a card headed by another and no page at all', () => {
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, sidebar: { ...TECHMARINE.sidebar, icon: null } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, sidebar: { ...TECHMARINE.sidebar, rowsWithIcon: 2 } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, header: { ...TECHMARINE.header, chip: 'Orchestrator' } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tree: { ...TECHMARINE.tree, coloured: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, marked: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, icon: { width: 24, height: 24 } } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, cardHeading: 'The Magos wants to run: npm run typecheck' }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1440', ready('techmarine-chip-1440'))).toHaveLength(5)
   })
 })
 

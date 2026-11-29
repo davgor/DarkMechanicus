@@ -134,6 +134,14 @@ Tokens marked (DM-3) were added by the token-consolidation ticket for colors tha
 |---|---|---|---|
 | `--lens` (new) | — | `#84c20a` | Brand glow only (mascot, brand mark) |
 
+### Role colours (DM-1110)
+
+The Techmarine (the tooling repair chat `recover_tooling` starts) wears this lit Mars red on its role chips, with brass (`--accent`) trim, in the chat header, the agent tree, the epic's agent tabs and the Kanban card panel; its icon's armour uses the crimson ramp. `agentRoles/roleColours.test.ts` holds it to 4.5:1 on `--panel`, `--panel-2`, `--panel-3`, `--sidebar` and on each glass tint over the brightest backdrop glow.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--role-techmarine` (new) | — | `#f07a60` | Techmarine role chip text and tab mark |
+
 ### States, attention and danger
 
 | Token | Today | Proposed | Role |

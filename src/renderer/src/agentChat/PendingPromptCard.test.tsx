@@ -55,6 +55,11 @@ it('offers allow for this chat only when supplied and uses the Magos heading', a
   expect(screen.getByRole('button', { name: 'Allow for this chat' })).toBeTruthy()
 })
 
+it('heads a tooling repair chat\'s own request with the Techmarine callsign', async () => {
+  await mount({ ...approval, threadId: null, callsign: { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false } })
+  expect(screen.getByRole('alertdialog', { name: 'Techmarine wants to run: npm test' })).toBeTruthy()
+})
+
 it('uses the unknown agent fallback, and deciding does not disable human answers', async () => {
   await mount({ ...approval, callsign: null, attributed: false, arbitration: { state: 'deciding', reason: null } })
   const card = screen.getByRole('alertdialog', { name: 'The agent wants to run: npm test' })

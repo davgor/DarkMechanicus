@@ -28,7 +28,8 @@ export const STATES = Object.freeze([
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
-  'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic',
+  'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
+  'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -58,8 +59,8 @@ export const STATE_DEADLINE_MS = 15_000
  * built page is one bundled script. The build took about 4 s on a quiet Windows host; the bound allows 15 times that.
  */
 export const BUILD_LIMIT_MS = 60_000
-/** A declared bound once the preview is built: 83 states at up to 15 s each, plus the preview server and Electron start. */
-export const OVERALL_LIMIT_MS = 1_260_000
+/** A declared bound once the preview is built: every state at up to 15 s each, plus 15 s for the preview server and Electron start. */
+export const OVERALL_LIMIT_MS = STATES.length * STATE_DEADLINE_MS + 15_000
 export const MIN_PNG_BYTES = 10 * 1024
 /** Fewer distinct colours than this among a capture's sampled pixels is a blank page. */
 export const MIN_COLORS = 16
@@ -141,6 +142,8 @@ const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
 const near = (value, target) => typeof value === 'number' && Math.abs(value - target) <= 1
 const rowNamed = (o, name) => Array.isArray(o.treeRows) && o.treeRows.find((row) => row.name === name)
 const matches = (value, pattern) => typeof value === 'string' && pattern.test(value)
+/** A rendered Techmarine icon at its 16 px size. */
+const iconAt16 = (icon) => icon?.width === 16 && icon?.height === 16
 /** The alpha of a computed `rgb()`/`rgba()` color; null for anything else. */
 const alphaOf = (color) => {
   const match = /^rgba?\([^,]+,[^,]+,[^,)]+(?:,\s*([\d.]+))?\)$/.exec(typeof color === 'string' ? color : '')
@@ -570,6 +573,20 @@ const STATE_CHECKS = {
       && o.agentTabs?.aboveChat === true, (o) => JSON.stringify(o.agentTabs)],
     ['the active tab is joined to the chat header: the same surface, rounded top corners', (o) => o.agentTabs?.activeJoined === true
       && o.agentTabs?.roundedTop === true, (o) => JSON.stringify(o.agentTabs)]
+  ],
+  'techmarine-chip': [
+    ['the sidebar row of the repair chat, and only it, carries the 16 px Techmarine icon', (o) => o.techmarine?.sidebar?.label === 'Techmarine'
+      && o.techmarine.sidebar.rowsWithIcon === 1 && iconAt16(o.techmarine.sidebar.icon), (o) => JSON.stringify(o.techmarine?.sidebar)],
+    ['the chat header chip reads Techmarine, with its icon, in the role colour', (o) => o.techmarine?.header?.chip === 'Techmarine'
+      && o.techmarine.header.role === 'Techmarine' && iconAt16(o.techmarine.header.icon) && o.techmarine.header.coloured === true,
+    (o) => JSON.stringify(o.techmarine?.header)],
+    ['the selected agent-tree root is named Techmarine with its icon and role-coloured chip', (o) => o.techmarine?.tree?.chip === 'Techmarine'
+      && o.techmarine.tree.role === 'Techmarine' && iconAt16(o.techmarine.tree.icon) && o.techmarine.tree.coloured === true
+      && o.techmarine.tree.selected === true, (o) => JSON.stringify(o.techmarine?.tree)],
+    ['the active Techmarine tab shows its icon and the role-colour mark', (o) => matches(o.techmarine?.tab?.name, /^Techmarine\b/)
+      && o.techmarine.tab.active === true && iconAt16(o.techmarine.tab.icon) && o.techmarine.tab.marked === true, (o) => JSON.stringify(o.techmarine?.tab)],
+    ['the docked approval card is headed by the Techmarine', (o) => o.techmarine?.cardHeading === 'Techmarine wants to run: npm run typecheck',
+      (o) => JSON.stringify(o.techmarine?.cardHeading)]
   ],
   'mail-card': [
     ['a received card then a sent card between the person’s message and the reply', (o) => JSON.stringify(o.mail?.rows)
