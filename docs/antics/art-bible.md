@@ -228,7 +228,17 @@ pair: a pick-up (`crate-stack`) and a drop (`cargo-hopper`) on surfaces a Servit
 DM-1081 review (the idle step-aside lands 24–40 px beside a station, and a station within about 32 px of a surface end
 is clamped): **every two stations are at least 80 px apart, and every station is at least 80 px from both ends of its
 surface**, at every window size the map supports. The engine fixture (`antics/engine/fixtureScene.ts`) follows this,
-and DM-1082's `sceneMap.test.ts` should hold `scene.json` to it.
+and `sceneMap.test.ts` holds `scene.json` to it.
+
+**The scene map (DM-1082).** `src/renderer/src/assets/antics/scene/scene.json`, loaded and validated (zod) by
+`src/renderer/src/antics/sceneMap.ts`, places every prop and names the engine surfaces it provides: the platforms'
+decks, the ladders (each draws the one `ladder.png`, stretched from the floor to just above its deck), the stations
+with their use-points and allowed actions, the door and the herd spot. Nothing in it is an image pixel: each image's
+aspect ratio and alpha > 16 box are fractions of its own size, and lengths are scene units (`stage height / 900`,
+capped at `stage width / 1000`), so a downscale of the art keeps the file valid. `layoutScene(map, stage)` lays it out
+for one stage rectangle (the window right of the 272 px sidebar in a folder chat) and drops, never squeezes, a prop
+that leaves the stage, overlaps another or crowds a station, with everything that depends on it. A new or redrawn prop
+updates its `art` entry; `sceneMap.test.ts` measures every PNG against it.
 
 **The blurred-display rule (revision 24).** While Antics is on, the transcript pane is tinted `--glass-bg-pane-antics`,
 `rgba(21, 18, 17, a)` (`--bg` at alpha `a`), and the panes blur what is under them by `--glass-blur-antics` (4 px, the
@@ -334,10 +344,12 @@ kept to the edges, a plain floor band along the bottom and no foreground objects
   `?state=masters` shows the masters at 180 px and 64 px.
 - `node scripts/capture-agent-chat.mjs --page antics --out <dir>` captures the atlases and the masters at 1024×768 and
   1440×900.
-- `preview/antics/scene.html` lays the scene layers out (backdrop under `cover`, each prop trimmed to its alpha bounds
-  and stood on the floor, a platform or the wall); `?state=scene-glass` adds a transcript-sized `.glass-strong` pane
-  tinted `--glass-bg-pane-antics`. `node scripts/capture-agent-chat.mjs --page antics-scene --out <dir>` captures both
-  at 1024×768 and 1440×900. It is a preview, not the scene map (DM-1082).
+- `preview/antics/scene.html` draws the scene map's layout (backdrop under `cover`, each prop's trimmed art where
+  `layoutScene` puts it); `?state=scene-glass` adds a transcript-sized `.glass-strong` pane tinted
+  `--glass-bg-pane-antics`, and `?state=scene-overlay-stage` lays the scene on the real stage right of the sidebar
+  with a debug overlay of prop boxes, walk surfaces, ladders, stations (with their 80 px band), the door and the herd
+  spot. `node scripts/capture-agent-chat.mjs --page antics-scene --out <dir>` captures all three at 1024×768 and
+  1440×900.
 - `node scripts/antics/check-atlas.mjs --max-luminance src/renderer/src/assets/antics/scene [--originals <zip>]` checks
   the scene layers; `--contrast-set` runs the blurred-display rule over the whole contrast set.
 - `node scripts/antics/downscale.mjs --report` prints the bytes per file, per folder and in total.

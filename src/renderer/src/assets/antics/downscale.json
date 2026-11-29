@@ -501,9 +501,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 179,
-        "cssHeight": 179
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 159,
+        "cssHeight": 159
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -524,9 +524,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 6,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 92,
-        "cssHeight": 92
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 56,
+        "cssHeight": 56
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -547,9 +547,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 251,
-        "cssHeight": 251
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 213,
+        "cssHeight": 213
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -570,9 +570,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 254,
-        "cssHeight": 254
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 215,
+        "cssHeight": 215
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -593,9 +593,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 217,
-        "cssHeight": 217
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 184,
+        "cssHeight": 184
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -616,9 +616,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 195,
-        "cssHeight": 195
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 176,
+        "cssHeight": 176
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -639,9 +639,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 2,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 273,
-        "cssHeight": 409
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 218,
+        "cssHeight": 327
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -662,9 +662,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 6,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 135,
-        "cssHeight": 135
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 121,
+        "cssHeight": 121
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -685,9 +685,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 159,
-        "cssHeight": 159
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 146,
+        "cssHeight": 146
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -708,9 +708,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 2,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 264,
-        "cssHeight": 395
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 238,
+        "cssHeight": 356
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -731,9 +731,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 178,
-        "cssHeight": 178
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 124,
+        "cssHeight": 124
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -754,9 +754,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 217,
-        "cssHeight": 217
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 179,
+        "cssHeight": 179
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -777,9 +777,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 3,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 165,
-        "cssHeight": 165
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 140,
+        "cssHeight": 140
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -800,9 +800,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 2,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 308,
-        "cssHeight": 206
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 267,
+        "cssHeight": 178
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -823,9 +823,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 1,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 389,
-        "cssHeight": 583
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 196,
+        "cssHeight": 570
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -846,7 +846,7 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 1,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
         "cssWidth": 541,
         "cssHeight": 361
       },
@@ -869,9 +869,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 2,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 461,
-        "cssHeight": 307
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 435,
+        "cssHeight": 290
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {
@@ -892,9 +892,9 @@
       "provenance": "docs/antics/sprites-scene.md",
       "factor": 6,
       "display": {
-        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
-        "cssWidth": 121,
-        "cssHeight": 121
+        "reason": "largest display size from layoutScene (src/renderer/src/antics/sceneMap.ts) over the integrated scene.json on a 1920x1080 stage (scene unit 1.2 px), whole image rect; the committed PNG must hold 1.5x it (150 % DPI)",
+        "cssWidth": 106,
+        "cssHeight": 106
       },
       "recipe": "antics-box-premultiplied@1",
       "original": {

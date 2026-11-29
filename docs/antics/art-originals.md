@@ -69,24 +69,26 @@ so the ticket's 150 % rule rejects it: 4× dooders would be upscaled 1.4× and l
 quality standard the person set for all Antics art. F = 2 is the only factor of 512 that meets the rule.
 
 **Scene layers: per layer.** Each layer keeps at least its largest display size in device pixels at 150 % DPI on a
-1920×1080 stage, taking the larger of DM-1082's `scene.json` and `preview/antics/scene.tsx`; F is the largest factor
-that divides the image and still holds it. The backdrop is laid out with CSS `cover` (1920×1280 CSS px at 1920×1080),
-already above its 1536×1024 original, so it and the two tallest/widest layers keep F = 1. `downscale.json` records each
-layer's `display.cssWidth`/`cssHeight` and the reason, and `check-atlas.mjs --scene` fails a layer committed below
-1.5× that size (or below the original, when the layer is shown larger than its original). **DM-1082 or any later change
-that enlarges a layer must recheck its entry.**
+1920×1080 stage. The sizes are measured with `layoutScene` (`src/renderer/src/antics/sceneMap.ts`) over the integrated
+`scene.json` (DM-1082): the whole image rectangle each prop is drawn from (scene unit 1.2 px), the largest over its
+placements. F is the factor chosen first and still holds at the integrated sizes; no factor changed when DM-1082 landed.
+The backdrop is laid out with CSS `cover` (1920×1280 CSS px at 1920×1080), already above its 1536×1024 original, so it
+keeps F = 1, as do the ladder (stretched to 570 CSS px tall) and the catwalk. `downscale.json` records each layer's
+`display.cssWidth`/`cssHeight` and the reason, and `check-atlas.mjs --scene` fails a layer committed below 1.5× that size
+(or below the original, when the layer is shown larger than its original). **Any change that enlarges a layer in
+`scene.json` must update its entry.**
 
 | Layer | Original | Largest CSS size | Device size at 150 % | F | Committed |
 | --- | --- | --- | --- | --- | --- |
 | backdrop | 1536×1024 | 1920×1280 (`cover`) | 2880×1920 | 1 | 1536×1024 |
-| ladder | 1024×1536 | 389×583 | 584×875 | 1 | 1024×1536 |
+| ladder | 1024×1536 | 196×570 | 294×855 | 1 | 1024×1536 |
 | platform-catwalk | 1536×1024 | 541×361 | 812×542 | 1 | 1536×1024 |
-| door | 1024×1536 | 273×409 | 410×614 | 2 | 512×768 |
-| joke-file-a-ticket | 1024×1536 | 264×395 | 396×593 | 2 | 512×768 |
-| joke-tomb-tours | 1536×1024 | 308×206 | 462×309 | 2 | 768×512 |
-| platform-girder | 1536×1024 | 461×307 | 692×461 | 2 | 768×512 |
-| cogitator-a, -b, -c, crate-stack, cargo-hopper, joke-no-necrons, joke-lost-and-found, joke-do-not-wake | 1254×1254 | ≤ 254×254 | ≤ 381×381 | 3 | 418×418 |
-| cog-pile, incense-burner, servo-skull | 1254×1254 | ≤ 135×135 | ≤ 203×203 | 6 | 209×209 |
+| door | 1024×1536 | 218×327 | 327×491 | 2 | 512×768 |
+| joke-file-a-ticket | 1024×1536 | 238×356 | 357×534 | 2 | 512×768 |
+| joke-tomb-tours | 1536×1024 | 267×178 | 401×267 | 2 | 768×512 |
+| platform-girder | 1536×1024 | 435×290 | 653×435 | 2 | 768×512 |
+| cogitator-a, -b, -c, crate-stack, cargo-hopper, joke-no-necrons, joke-lost-and-found, joke-do-not-wake, joke-rite-7 | 1254×1254 | ≤ 215×215 | ≤ 323×323 | 3 | 418×418 |
+| cog-pile, incense-burner, servo-skull | 1254×1254 | ≤ 121×121 | ≤ 182×182 | 6 | 209×209 |
 
 ## Bytes
 
