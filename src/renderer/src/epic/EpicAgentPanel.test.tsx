@@ -886,7 +886,34 @@ describe('EpicAgentPanel: the epic Magos’s Techmarine tab', () => {
     const snapshots = mail.calls.filter((call) => call.method === 'snapshot').map((call) => call.args[0])
     expect(new Set(snapshots)).toEqual(new Set([FOLDER, SOURCE]))
   })
+})
 
+describe('EpicAgentPanel: a terminal Techmarine tab', () => {
+  it('switches and opens the Techmarine in the source folder, while the Magos keeps the epic folder', async () => {
+    const { backend } = repairBackend([repair])
+    const chats = (backend.chats as FakeChats).chats
+    chats.splice(chats.indexOf(techmarine), 1, { ...techmarine, surface: 'terminal' })
+    const terminalMagos = { ...orchestrator, surface: 'terminal' as const }
+    const { orchestration } = openAgent(backend, [terminalMagos])
+    const stage = await agentStage()
+
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    fireEvent.click(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ }))
+    const chat = await within(stage).findByRole('region', { name: 'Techmarine · DM-77 chat' })
+    fireEvent.click(within(chat).getByRole('button', { name: 'Open terminal' }))
+    expect(orchestration.openedChatsIn).toEqual([{ folder: SOURCE, chatId: 'chat_tm' }])
+    expect(orchestration.openedChats).toEqual([])
+    fireEvent.click(within(chat).getByRole('button', { name: 'Switch to GUI' }))
+    await waitFor(() => expect(backend.agentChat.callsOf('setSurface')).toEqual([[{ folder: SOURCE, chatId: 'chat_tm', surface: 'gui' }]]))
+
+    fireEvent.click(within(tabs).getByRole('tab', { name: /^Magos/ }))
+    const magos = await within(stage).findByRole('region', { name: 'Magos chat' })
+    fireEvent.click(within(magos).getByRole('button', { name: 'Open terminal' }))
+    expect(orchestration.openedChats).toEqual(['chat_orch'])
+    fireEvent.click(within(magos).getByRole('button', { name: 'Switch to GUI' }))
+    await waitFor(() => expect(backend.agentChat.callsOf('setSurface')).toContainEqual([{ folder: FOLDER, chatId: 'chat_orch', surface: 'gui' }]))
+    expect(orchestration.openedChatsIn).toHaveLength(1)
+  })
 })
 
 describe('EpicAgentPanel: which repairs get a Techmarine tab', () => {

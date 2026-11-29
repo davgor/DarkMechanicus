@@ -98,15 +98,16 @@ function NoAgents({ ws }: { ws: WorkspaceHandle }): JSX.Element {
 /**
  * A terminal chat's actions: the epic has no terminal kit, so it links to the chat or switches it to the GUI. Main
  * owns the switch (it refuses while the terminal is live), so the epic never talks to the chat's GUI process directly.
+ * Both name the folder the chat lives in: a Techmarine's is the source folder, not the epic's.
  */
-function SurfaceActions({ ws, chat }: { ws: WorkspaceHandle; chat: ChatRecord }): JSX.Element {
+function SurfaceActions({ ws, place, chat }: { ws: WorkspaceHandle; place: ChatPlace; chat: ChatRecord }): JSX.Element {
   const [switching, setSwitching] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   async function switchToGui(): Promise<void> {
     setSwitching(true)
     setProblem(null)
     try {
-      const result = await window.dm.agentChat.setSurface({ folder: ws.folder.path, chatId: chat.id, surface: 'gui' })
+      const result = await window.dm.agentChat.setSurface({ folder: place.folder, chatId: chat.id, surface: 'gui' })
       if (result.ok) await ws.orchestration.onChatsChanged()
       else setProblem(result.error.message)
     } catch (error) {
@@ -115,10 +116,14 @@ function SurfaceActions({ ws, chat }: { ws: WorkspaceHandle; chat: ChatRecord })
       setSwitching(false)
     }
   }
+  const openTerminal = (): void => {
+    if (place.folder === ws.folder.path) ws.orchestration.onOpenChat(chat.id)
+    else ws.orchestration.onOpenChatIn(place.folder, chat.id)
+  }
   return (
     <>
       <div className="eap-actions">
-        <button className="btn" type="button" onClick={() => ws.orchestration.onOpenChat(chat.id)}>Open terminal</button>
+        <button className="btn" type="button" onClick={openTerminal}>Open terminal</button>
         <button className="btn btn-primary" type="button" disabled={switching} onClick={() => void switchToGui()}>Switch to GUI</button>
       </div>
       {problem !== null && <p role="alert" className="ew-notice-error">{problem}</p>}
@@ -126,12 +131,12 @@ function SurfaceActions({ ws, chat }: { ws: WorkspaceHandle; chat: ChatRecord })
   )
 }
 
-function TerminalChat({ ws, chat, name }: { ws: WorkspaceHandle; chat: ChatRecord; name: string }): JSX.Element {
+function TerminalChat({ ws, place, chat, name }: { ws: WorkspaceHandle; place: ChatPlace; chat: ChatRecord; name: string }): JSX.Element {
   return (
     <section className="eap-terminal" aria-label={`${name} chat`}>
       <h2>{chat.title}</h2>
       <p className="ew-empty">This chat runs in a terminal.</p>
-      <SurfaceActions ws={ws} chat={chat} />
+      <SurfaceActions ws={ws} place={place} chat={chat} />
     </section>
   )
 }
@@ -164,7 +169,7 @@ function ThreadView({ ws, place, owner, ownerName, threadId, name, items }: {
           name={name} />
         : <div className="eap-terminal">
           <p className="ew-empty">{ownerName} runs in a terminal. Message this worker there, or switch {ownerName} to the GUI.</p>
-          <SurfaceActions ws={ws} chat={owner} />
+          <SurfaceActions ws={ws} place={place} chat={owner} />
         </div>}
     </section>
   )
@@ -251,7 +256,7 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
       skitarii={ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'} browser={window.dm.browser}
       shareImages={shareImages} />
   }
-  return <TerminalChat ws={ws} chat={chat} name={name} />
+  return <TerminalChat ws={ws} place={place} chat={chat} name={name} />
 }
 
 /**

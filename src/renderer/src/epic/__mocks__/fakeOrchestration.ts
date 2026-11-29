@@ -21,6 +21,8 @@ export interface FakeOrchestration extends OrchestrationHost {
   reportedStatuses: [AgentId, AgentAuthStatus][]
   /** The chats that were opened. */
   openedChats: string[]
+  /** The chats of another folder that were opened in their own folder. */
+  openedChatsIn: { folder: string; chatId: string }[]
   openedSourceFiles: string[]
   /** Times the shell was told to fetch the folder's chats again. */
   chatsChanged: { count: number }
@@ -37,6 +39,7 @@ export function fakeOrchestration(patch: Partial<OrchestrationHost> = {}): FakeO
   const added = { count: 0 }
   const reportedStatuses: [AgentId, AgentAuthStatus][] = []
   const openedChats: string[] = []
+  const openedChatsIn: { folder: string; chatId: string }[] = []
   const openedSourceFiles: string[] = []
   const chatsChanged = { count: 0 }
   const chats: readonly ChatRecord[] = []
@@ -52,11 +55,13 @@ export function fakeOrchestration(patch: Partial<OrchestrationHost> = {}): FakeO
     },
     onAgentStatus: (kind, status) => reportedStatuses.push([kind, status]),
     onOpenChat: (chatId) => openedChats.push(chatId),
+    onOpenChatIn: (folder, chatId) => { openedChatsIn.push({ folder, chatId }) },
     onOpenSourceFile: (absolutePath) => { openedSourceFiles.push(absolutePath) },
     ...patch,
     added,
     reportedStatuses,
     openedChats,
+    openedChatsIn,
     openedSourceFiles,
     chatsChanged
   }

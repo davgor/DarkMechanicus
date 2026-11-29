@@ -58,6 +58,7 @@ function host(): OrchestrationHost {
     onAddAgent: () => undefined,
     onAgentStatus: () => undefined,
     onOpenChat: () => undefined,
+    onOpenChatIn: () => undefined,
     onOpenSourceFile: () => undefined
   }
 }
