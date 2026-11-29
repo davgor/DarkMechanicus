@@ -302,17 +302,20 @@ it('refuses set_gamedev_skills for a worker before invoking the command', async 
   })
 })
 
-it('sets a child repository override through planner MCP and refuses the same write from a reader', async () => {
+async function gamedevFolder(h: Harness): Promise<string> {
+  for (const repo of ['alpha', 'beta']) mkdirSync(join(h.root, repo, '.git'), { recursive: true })
+  await h.open('desktop').initializeRepository({ layout: 'multi_repo' })
+  return join(dbProjectDir(h.root, h.homeDir), 'project.json')
+}
+
+it('sets and clears a child repository override through planner MCP, preserving it through rescan', async () => {
   const h = createHarness()
   try {
-    for (const repo of ['alpha', 'beta']) mkdirSync(join(h.root, repo, '.git'), { recursive: true })
-    writeFileSync(join(h.root, 'alpha', 'project.godot'), 'config/features=PackedStringArray("4.7")\n')
-    await h.open('desktop').initializeRepository({ layout: 'multi_repo' })
-    const projectFile = join(dbProjectDir(h.root, h.homeDir), 'project.json')
+    const projectFile = await gamedevFolder(h)
     const original = readFileSync(projectFile, 'utf8')
+    writeFileSync(join(h.root, 'alpha', 'project.godot'), 'config/features=PackedStringArray("4.7")\n')
     const detected = { engine: 'godot', version: '4.7', signal: 'project.godot', confidence: 'high' }
     const planner = h.open('planner', { transport: 'stdio', allowSave: false })
-    const reader = h.open('reader', { transport: 'stdio', allowSave: false })
 
     await withServer(serverFor('planner', false)(planner), async (rig) => {
       for (const setting of ['on', 'off', 'auto'] as const) {
@@ -343,6 +346,18 @@ it('sets a child repository override through planner MCP and refuses the same wr
         }
       }
     })
+    expect(readFileSync(projectFile, 'utf8')).toBe(original)
+  } finally {
+    h.cleanup()
+  }
+})
+
+it('does not list or allow the gamedev override tool for a reader in an initialized project', async () => {
+  const h = createHarness()
+  try {
+    const projectFile = await gamedevFolder(h)
+    const original = readFileSync(projectFile, 'utf8')
+    const reader = h.open('reader', { transport: 'stdio', allowSave: false })
     await withServer(serverFor('reader', false)(reader), async (rig) => {
       expect((await rig.client.listTools()).tools.map(({ name }) => name)).not.toContain('set_gamedev_skills')
       const write = await callTool(rig, 'set_gamedev_skills', { setting: 'off', repo: 'alpha' })
