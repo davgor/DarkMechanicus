@@ -1,12 +1,15 @@
 import { COMMAND_SCHEMAS } from '../../core/commandSchemas'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
+import { GUI_PROTOCOL_KINDS } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
+import type { AgentChatSessions } from '../agentChat/agentChatSessions'
 import type { AgentRegistry } from '../desktop/agentRegistry'
 import type { SourceCheckouts } from '../desktop/sourceCheckout'
 import type { NamingDispatcher, NamingOperationContext } from '../naming/controlPipe'
 import type { TerminalSessions } from '../terminals/terminalSessions'
 import type { AgentContextDelivery } from './agentContextDelivery'
+import { launchChatOnSurface } from './chatSurfaceStart'
 import type { ConversationDeliveries, ConversationDelivery } from './conversationDeliveries'
 import type { ChatStore } from './chatStore'
 import { createToolingRecovery } from './toolingRecovery'
@@ -22,8 +25,11 @@ interface DesktopRecoveryDeps {
   resolveFolder(folder: string): string | null
   onNoticeError?(error: unknown): void
   terminals: Pick<TerminalSessions, 'start' | 'isRunning' | 'activeChats' | 'paste' | 'pasteIfRunning'>
+  /** The one GUI session manager (`wireAgentChats`): a GUI repair chat's start, liveness and recovery user turns. */
+  agentChats: Pick<AgentChatSessions, 'start' | 'send' | 'isLive'>
   context: AgentContextDelivery
   deliveries: ConversationDeliveries
+  /** Same-chat activation on the stored surface (`resumeChatOnSurface`): null once the agent runs, else why not. */
   resume(chat: ChatRecord): Promise<string | null>
 }
 export interface DesktopToolingRecovery { dispatch: NamingDispatcher; poll(folder: string): Promise<void>; assertLaunch(chat: ChatRecord): Promise<string | undefined> }
@@ -94,11 +100,18 @@ class DesktopRecovery implements DesktopToolingRecovery {
     if (incident?.available != null) {
       this.deps.deliveries.record({ ...entry, state: 'failed', problem: 'Repair availability superseded the notice.', at: new Date().toISOString() })
     }
-    return incident?.available === null && incident.repairChatId !== null && this.deps.terminals.isRunning(incident.repairChatId)
+    return incident?.available === null && incident.repairChatId !== null && incident.sourceFolder !== null &&
+      this.#running({ folder: incident.sourceFolder, id: incident.repairChatId })
+  }
+  /** Whether the chat's agent runs, in its terminal or in the GUI. */
+  #running(ref: { folder: string | null; id: string }): boolean {
+    return this.deps.terminals.isRunning(ref.id) || this.deps.agentChats.isLive(ref)
   }
   async #resumePending(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
     const kind = this.deps.agents.get(chat.agent)?.kind
+    // A Skitarii chat on either surface reads the message itself: its extension polls `recovery_context`.
     if (kind === 'omp') await this.deps.resume(chat)
+    else if (kind === 'claude' && chat.surface === 'gui') await this.#sendRecovery(chat, entry, text)
     else if (kind === 'claude') await this.#pasteRecovery(chat, entry, text)
   }
   async #pasteRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string, liveOnly = false): Promise<void> {
@@ -107,6 +120,20 @@ class DesktopRecovery implements DesktopToolingRecovery {
     this.deps.deliveries.record({ ...entry, inputUncertain: true, at: new Date().toISOString() })
     if (liveOnly) this.deps.terminals.pasteIfRunning(chat, text)
     else await this.deps.terminals.paste(chat, text)
+  }
+  /**
+   * A Claude GUI chat's recovery message as its user turn through the one GUI manager, started first when stopped and
+   * queued behind a running turn. The ledger claim is taken after the start and before the send, as `pasteBoardOnSurface`
+   * does, so a message is sent at most once; only the host transcript (`hasRecoveryMessage`) then proves delivery.
+   */
+  async #sendRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
+    if (entry.inputUncertain) return
+    const problem = await this.deps.resume(chat)
+    if (problem !== null) { this.#recordRestartPending(entry, problem); return }
+    const current = this.deps.deliveries.proof(entry.folder, chat.id, 'recovery', entry.messageId)
+    if (current?.state !== 'pending' || current.inputUncertain === true) return
+    this.deps.deliveries.record({ ...current, inputUncertain: true, at: new Date().toISOString() })
+    await this.deps.agentChats.send(chat, { text })
   }
   #restartProblem(chat: ChatRecord): string | null {
     return chat.repairIncidentId !== undefined && !this.#launchGuards.has(chat.id) ? CALLER_REPLAY_REQUIRED : null
@@ -174,15 +201,16 @@ class DesktopRecovery implements DesktopToolingRecovery {
     const recovery = createToolingRecovery({
       source: this.deps.source, store: this.deps.store, incidents, version: this.deps.version,
       transportProblem: chat => this.#transportProblem(chat),
+      repairSurface: caller => GUI_PROTOCOL_KINDS.some(kind => kind === this.deps.agents.get(caller.agent)?.kind) ? 'gui' : 'terminal',
       createCard: (folder, input) => this.#createCard(folder, input),
       play: async (folder, cardId) => { await this.deps.workspace(folder).playKanbanCard({ cardId }) },
       notifyPeers: (caller, repair, incident) => this.#notifyPeers(caller, repair, incident),
       authorizeLaunch: (chat, guard) => { this.#launchGuards.set(chat.id, guard) },
       start: (chat, prompt, guard) => {
         this.#launchGuards.set(chat.id, guard)
-        return this.deps.terminals.start(chat, { kickoff: prompt })
+        return launchChatOnSurface({ terminals: this.deps.terminals, agentChats: this.deps.agentChats }, chat, prompt)
       },
-      running: chat => this.deps.terminals.isRunning(chat.id),
+      running: chat => this.#running(chat),
       delivery: {
         hasInput: (chat, text) => this.deps.context.hasInput(chat, text),
         queue: (chat, message) => this.deps.context.queueRecovery(chat, message),
@@ -198,7 +226,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
 }
 
-/** Normal terminal startup owns the repair lifecycle; no ad-hoc process or transferable grant. */
+/** Normal chat startup on the repair chat's stored surface owns the repair lifecycle; no ad-hoc process or transferable grant. */
 export function createDesktopToolingRecovery(deps: DesktopRecoveryDeps): DesktopToolingRecovery {
   return new DesktopRecovery(deps)
 }

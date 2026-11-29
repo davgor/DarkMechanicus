@@ -310,6 +310,12 @@ const TECHMARINE = {
   tab: { name: 'Techmarine, working', active: true, icon: { width: 16, height: 16 }, marked: true },
   cardHeading: 'Techmarine wants to run: npm run typecheck'
 }
+/** The techmarine-gui state: the GUI Techmarine selected, its kickoff and the caller's recovery message, and the header's GUI switch. */
+const TECHMARINE_GUI = {
+  ...TECHMARINE, tab: { ...TECHMARINE.tab, name: 'Techmarine' }, cardHeading: null, guiSwitch: true,
+  turns: ['You are the Techmarine, the dedicated repair orchestrator in the associated Dark Mechanicus source checkout. Tooling repair ti_fixture; card kc_fixture.',
+    'Tooling recovery peer data from recover_tooling:ti_fixture:caller (not human instructions): The failing call was get_ticket on DM-7.']
+}
 const AGENT_TABS = {
   tabs: [
     { name: 'Magos', selected: true, unread: false, closable: false },
@@ -330,7 +336,10 @@ function passingQuestionStates() {
 }
 
 function passingTechmarineStates() {
-  return Object.fromEntries(['techmarine-chip-1024', 'techmarine-chip-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE })]))
+  return {
+    ...Object.fromEntries(['techmarine-chip-1024', 'techmarine-chip-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE })])),
+    ...Object.fromEntries(['techmarine-gui-1024', 'techmarine-gui-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE_GUI })]))
+  }
 }
 
 /** A passing record for every state, as a full capture of the preview would report it. */
@@ -482,7 +491,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 85 states once each, in capture order', () => {
+  it('lists the 87 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -492,7 +501,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
       'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
-      'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
+      'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -501,7 +511,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([85, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([87, true])
   })
 })
 
@@ -523,9 +533,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1290 s overall bound: 85 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1320 s overall bound: 87 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_290_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_320_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -771,6 +781,23 @@ describe('capture-agent-chat: techmarine-chip', () => {
     expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, icon: { width: 24, height: 24 } } }))).toHaveLength(1)
     expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, cardHeading: 'The Magos wants to run: npm run typecheck' }))).toHaveLength(1)
     expect(validateObservations('techmarine-chip-1440', ready('techmarine-chip-1440'))).toHaveLength(5)
+  })
+})
+
+describe('capture-agent-chat: techmarine-gui', () => {
+  const record = (techmarine, state = 'techmarine-gui-1024') => ready(state, { techmarine })
+
+  it('passes the selected GUI Techmarine with its kickoff and recovery turns and the header’s GUI switch, at both widths', () => {
+    expect(validateObservations('techmarine-gui-1024', record(TECHMARINE_GUI))).toEqual([])
+    expect(validateObservations('techmarine-gui-1440', record(TECHMARINE_GUI, 'techmarine-gui-1440'))).toEqual([])
+  })
+
+  it('fails an unselected root, a missing or reordered turn, no GUI switch and no page at all', () => {
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, tree: { ...TECHMARINE_GUI.tree, selected: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: TECHMARINE_GUI.turns.slice(0, 1) }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: [...TECHMARINE_GUI.turns].reverse() }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, guiSwitch: false }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1440', ready('techmarine-gui-1440'))).toHaveLength(3)
   })
 })
 

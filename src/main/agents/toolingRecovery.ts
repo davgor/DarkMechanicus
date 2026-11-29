@@ -4,7 +4,7 @@ import { toolingRecoveryInputSchema, type ToolingRecoveryInput, type ToolingReco
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { SourceCheckouts } from '../desktop/sourceCheckout'
 import type { NamingOperationContext } from '../naming/controlPipe'
-import type { TerminalStart } from '../terminals/terminalSessions'
+import type { ChatLaunch } from './chatSurfaceStart'
 import type { ChatStore } from './chatStore'
 import { maskClaimTokens } from './claimTokenMask'
 import type { RecoveryIncident, RecoveryStore } from './toolingRecoveryStore'
@@ -16,11 +16,15 @@ interface ToolingRecoveryDeps {
   incidents: RecoveryStore
   version(): string
   transportProblem(chat: ChatRecord): string | null
+  /** The surface a new repair chat gets: the GUI when the caller's agent has a GUI protocol, else the terminal. */
+  repairSurface(caller: ChatRecord): 'gui' | 'terminal'
   createCard(folder: string, input: { title: string; body: string; idempotencyKey: string }): Promise<string>
   play(folder: string, cardId: string): Promise<void>
   notifyPeers(caller: ChatRecord, repair: ChatRecord, incident: RecoveryIncident): Promise<void>
   authorizeLaunch(chat: ChatRecord, assertLaunch: () => Promise<string>): void
-  start(chat: ChatRecord, prompt: string, assertLaunch: () => Promise<string>): Promise<TerminalStart>
+  /** Starts the repair chat on its stored surface with the kickoff as its first input (`launchChatOnSurface`). */
+  start(chat: ChatRecord, prompt: string, assertLaunch: () => Promise<string>): Promise<ChatLaunch>
+  /** Whether the chat's agent runs, in its terminal or in the GUI. */
   running(chat: ChatRecord): boolean
   delivery: {
     hasInput(chat: ChatRecord, text: string): boolean
@@ -128,7 +132,7 @@ class ToolingRecovery {
       // Recover creation before a failed journal write, without creating a second chat.
       const existing = this.deps.store.listChats(folder).find(chat => chat.repairIncidentId === incident.id)
       const repair = existing ?? this.deps.store.createChat({ folder, agent: caller.agent, model: caller.model, role: 'orchestrator', allowSave: false,
-        title: `Techmarine: ${incident.diagnostic.command}`, cardId, repairIncidentId: incident.id, firstPrompt: kickoff(incident) })
+        title: `Techmarine: ${incident.diagnostic.command}`, cardId, repairIncidentId: incident.id, firstPrompt: kickoff(incident), surface: this.deps.repairSurface(caller) })
       incident.repairChatId = repair.id
       this.#save(incident)
     }

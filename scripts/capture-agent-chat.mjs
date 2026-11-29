@@ -33,6 +33,7 @@ export const STATES = Object.freeze([
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
+  'techmarine-gui-1024', 'techmarine-gui-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -604,6 +605,14 @@ const STATE_CHECKS = {
       && o.techmarine.tab.active === true && iconAt16(o.techmarine.tab.icon) && o.techmarine.tab.marked === true, (o) => JSON.stringify(o.techmarine?.tab)],
     ['the docked approval card is headed by the Techmarine', (o) => o.techmarine?.cardHeading === 'Techmarine wants to run: npm run typecheck',
       (o) => JSON.stringify(o.techmarine?.cardHeading)]
+  ],
+  'techmarine-gui': [
+    ['the Techmarine root is selected and its tab active', (o) => o.techmarine?.tree?.selected === true && matches(o.techmarine?.tab?.name, /^Techmarine\b/)
+      && o.techmarine.tab.active === true, (o) => JSON.stringify([o.techmarine?.tree, o.techmarine?.tab])],
+    ['the GUI Techmarine shows its kickoff and the caller’s recovery message as its two user turns', (o) => o.techmarine?.turns?.length === 2
+      && matches(o.techmarine.turns[0], /^You are the Techmarine\b/) && matches(o.techmarine.turns[1], /^Tooling recovery peer data from recover_tooling:ti_fixture:caller\b/),
+    (o) => JSON.stringify(o.techmarine?.turns)],
+    ['the repair chat’s header offers the GUI switch', (o) => o.techmarine?.guiSwitch === true, (o) => JSON.stringify(o.techmarine?.guiSwitch)]
   ],
   'mail-card': [
     ['a received card then a sent card between the person’s message and the reply', (o) => JSON.stringify(o.mail?.rows)

@@ -601,7 +601,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
   recovery = createDesktopToolingRecovery({
     userData: app.getPath('userData'), version: () => app.getVersion(),
-    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals,
+    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
     context: contextDelivery, deliveries, resume: resumeChat,
     onNoticeError: error => logger.error('Tooling repair notice failed:', error),
@@ -638,7 +638,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, reachFolders: options.reachFolders, agents: options.agents }, owned, { ...gui.claims, chatImages: gui.chatImages }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention
@@ -676,10 +676,10 @@ function startNotifications(
 /** How GUI chats verify a worker's claim token; the bindings and ticket-key lookup come with the Magos wiring. */
 type GuiClaimDeps = Pick<AgentChatSessionsDeps, 'verifyAttemptClaim'>
 
-/** The one GUI session manager over the same store, grants and agents as the terminals, and the terminals' ownership. */
+/** The one GUI session manager over the same store, grants, agents and repair launch guard as the terminals, and the terminals' ownership. */
 function createGuiChats(
   store: ChatStore,
-  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'reachFolders' | 'agents'>,
+  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks and the one chat image store (`startDesktopBridge`). */
   gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages'>
@@ -691,6 +691,7 @@ function createGuiChats(
     ...gui,
     store,
     agentFor: (id) => deps.agents.get(id),
+    assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),

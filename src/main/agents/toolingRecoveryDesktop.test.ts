@@ -1,8 +1,10 @@
 import { testWorkspace } from '../desktop/__mocks__/projectWorkspaceFixture'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
+import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { RECOVERY_DATA_NOTE } from '../../../resources/skitarii/extension/contextDelivery'
@@ -20,6 +22,29 @@ function context(chat: ChatRecord, generation = 'fixture-start'): NamingOperatio
   return { binding: { grantId: 'gr_fixture', folder: chat.folder, chatId: chat.id, generation, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), signal: new AbortController().signal, assertCurrent() {}, assertRecovery() {} }, signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: action => action() }
 }
 
+const GUI_SNAPSHOT: AgentChatSnapshot = { items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] }
+
+/** An OMP host's session entry for `chat`, as the host persists a user or agent-attributed message. */
+function ompTranscript(userData: string) {
+  let entry = 0
+  return (chat: ChatRecord, content: string, attribution: 'user' | 'agent'): void => {
+    const sessions = join(userData, 'agents', 'omp', chat.id, 'sessions'); mkdirSync(sessions, { recursive: true })
+    appendFileSync(join(sessions, '2026-11-21T00-00-00-000Z_01234567-89ab-4cde-8123-456789abcdef.jsonl'), JSON.stringify({ type: 'message', id: `fixture-entry-${++entry}`, message: { role: 'user', attribution, content } }) + '\n')
+  }
+}
+
+/** The terminal start and the one GUI manager over one launch, which takes the chat's kickoff as its first input. */
+function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>) {
+  return {
+    terminalStart: async (chat: ChatRecord, options: { kickoff: string }) => { await start(chat, options.kickoff); return { state: 'running' as const, pid: 123 } },
+    agentChats: {
+      start: vi.fn(async (chat: ChatRecord, options: { firstMessage?: string } = {}) => { await start(chat, options.firstMessage); return GUI_SNAPSHOT }),
+      send: vi.fn(async (_chat: ChatRecord, _input: { text: string }) => {}),
+      isLive: (ref: { id: string }) => live.has(ref.id)
+    }
+  }
+}
+
 async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'codex' = 'omp') {
   const source = createHarness(); const customer = createHarness(); harnesses.push(source, customer)
   const sourceWs = source.open('desktop'); const customerWs = customer.open('desktop')
@@ -29,19 +54,19 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
   const caller = store.createChat({ folder: projectless ? null : customer.root, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, title: 'Unfinished original work' })
   const ledger = createConversationDeliveries({ userData, onChanged() {} })
   const agentKind = (id: string) => id === 'claude' || id === 'codex' ? id : kind
-  const delivery = createAgentContextDelivery({ userData, deliveries: ledger, agentKind: chat => agentKind(chat.agent) })
+  // Claude Code's session files live under this fixture's own config folder, never the person's.
+  const claudeEnv = { CLAUDE_CONFIG_DIR: join(userData, 'claude-config') }
+  const delivery = createAgentContextDelivery({ userData, deliveries: ledger, agentKind: chat => agentKind(chat.agent), env: claudeEnv })
   const live = new Set([caller.id])
-  let entry = 0
-  const persist = (chat: ChatRecord, content: string, attribution: 'user' | 'agent'): void => {
-    const sessions = join(userData, 'agents', 'omp', chat.id, 'sessions'); mkdirSync(sessions, { recursive: true })
-    appendFileSync(join(sessions, '2026-11-21T00-00-00-000Z_01234567-89ab-4cde-8123-456789abcdef.jsonl'), JSON.stringify({ type: 'message', id: `fixture-entry-${++entry}`, message: { role: 'user', attribution, content } }) + '\n')
-  }
+  const persist = ompTranscript(userData)
   let desktop: DesktopToolingRecovery
-  const start = vi.fn(async (chat: ChatRecord, options: { kickoff: string }) => {
+  /** One launch on either surface, with the chat's kickoff as its first input. */
+  const start = vi.fn(async (chat: ChatRecord, kickoff: string | undefined) => {
     await desktop.assertLaunch(chat)
-    persist(chat, options.kickoff, 'user'); store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }); live.add(chat.id)
-    return { state: 'running' as const, pid: 123 }
+    if (kickoff !== undefined) { persist(chat, kickoff, 'user'); store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
+    live.add(chat.id)
   })
+  const { terminalStart, agentChats } = launchers(start, live)
   const sourceCheckout = { requireAvailable: vi.fn(() => ({ path: source.root, target: { kind: 'darkmechanicus_source' as const, projectId: sourceWs.ctx().projectId, projectName: 'Source fixture' } })) }
   const resolveFolder = vi.fn((folder: string) => folder === source.root || folder === customer.root ? folder : null)
   const paste = vi.fn()
@@ -60,14 +85,14 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
       workspace: folder => testWorkspace(folder === source.root ? sourceWs : customerWs),
       resolveFolder,
       context: delivery, deliveries: ledger,
-      terminals: { start, isRunning: id => live.has(id), paste, pasteIfRunning,
+      terminals: { start: terminalStart, isRunning: id => live.has(id), paste, pasteIfRunning,
         activeChats: () => [null, source.root, customer.root].flatMap(folder => store.listChats(folder)).filter(chat => live.has(chat.id)) },
-      resume, onNoticeError
+      agentChats, resume, onNoticeError
     })
     return desktop
   }
   const initialDesktop = restart()
-  return { source, sourceWs, customer, customerWs, store, caller, start, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError }
+  return { source, sourceWs, customer, customerWs, store, caller, start, agentChats, claudeEnv, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError }
 }
 
 describe('connected desktop recovery with durable workspaces and host receipts', () => {
@@ -277,6 +302,90 @@ it('marks Claude input uncertain before paste and never replays unreceipted phys
   expect(f.paste).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.caller.id }), message.text)
   expect(f.resume).not.toHaveBeenCalled()
   expect(f.ledger.proof(f.customer.root, f.caller.id, 'recovery', message.id)).toMatchObject({ state: 'pending', inputUncertain: true })
+})
+
+/** Claude Code's own session entry for a user turn, as the host writes it: the only receipt of a Claude GUI input. */
+function persistClaude(f: RecoveryFixture, chat: ChatRecord, text: string): void {
+  const sessionId = f.store.getChat(chat)!.sessionId!
+  const dir = join(f.claudeEnv.CLAUDE_CONFIG_DIR, 'projects', 'C--code-checkout'); mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: 'user', sessionId, uuid: randomUUID(), message: { role: 'user', content: text } }) + '\n')
+}
+
+/** Claude GUI chats on both sides: launches write the kickoff to the host transcript; sends are recorded with their ledger claim. */
+async function claudeGuiFixture() {
+  const f = await recoveryFixture(false, 'claude')
+  const caller = f.store.updateChat(f.caller, { surface: 'gui', sessionId: randomUUID() })!
+  f.start.mockImplementation(async (chat, kickoff) => {
+    await f.desktop.assertLaunch(chat)
+    const stored = f.store.updateChat(chat, { sessionId: f.store.getChat(chat)!.sessionId ?? randomUUID() })!
+    if (kickoff !== undefined) { persistClaude(f, stored, kickoff); f.store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
+    f.live.add(chat.id)
+  })
+  // A running GUI chat: activation is a no-op, and a Claude chat has no recovery_context poll.
+  f.resume.mockImplementation(async () => null)
+  const turns: { chatId: string; text: string; claimed: boolean }[] = []
+  let receipted = true
+  f.agentChats.send.mockImplementation(async (chat, input) => {
+    const claim = f.ledger.pending().find(entry => entry.source === 'recovery' && entry.chatId === chat.id && entry.text === input.text)
+    turns.push({ chatId: chat.id, text: input.text, claimed: claim?.inputUncertain === true })
+    if (receipted) persistClaude(f, f.store.getChat(chat)!, input.text)
+  })
+  const escalate = async (generation?: string) => await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'gui', diagnostic } }, context(caller, generation)) as { incidentId: string; repairChatId: string; connection: string; prompt: string }
+  const sent = async (from: ChatRecord, incidentId: string, messageId: string, text: string) => await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId, messageId, text } }, context(from)) as { messageDelivery: string }
+  return { f, caller, turns, escalate, sent, unreceipted: () => { receipted = false } }
+}
+
+describe('Techmarine repair chats on the GUI surface (DM-1111)', () => {
+  it('creates a GUI repair chat for a Claude GUI caller, launched once through the GUI manager with its kickoff, and a replay creates no second chat', async () => {
+    const { f, escalate } = await claudeGuiFixture()
+    const first = await escalate()
+    expect(first).toMatchObject({ connection: 'connected', prompt: 'delivered' })
+    const repair = f.store.getChat({ folder: f.source.root, id: first.repairChatId })!
+    expect(repair).toMatchObject({ surface: 'gui', role: 'orchestrator', repairIncidentId: first.incidentId })
+    expect(f.agentChats.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: repair.id }), { firstMessage: repair.firstPrompt })
+    expect(await escalate('replayed-generation')).toMatchObject({ repairChatId: repair.id, connection: 'connected' })
+    expect([f.store.listChats(f.source.root).length, f.start.mock.calls.length, f.agentChats.start.mock.calls.length]).toEqual([1, 1, 1])
+  })
+
+  it('delivers caller-to-repair and repair-to-caller messages as one ledger-claimed GUI user turn each, receipted only from the host transcript', async () => {
+    const { f, caller, turns, escalate, sent } = await claudeGuiFixture()
+    const { incidentId, repairChatId } = await escalate()
+    const repair = f.store.getChat({ folder: f.source.root, id: repairChatId })!
+    expect(await sent(repair, incidentId, 'question', 'Which saved ticket failed?')).toMatchObject({ messageDelivery: 'delivered' })
+    expect(await sent(caller, incidentId, 'answer', 'The fixture ticket.')).toMatchObject({ messageDelivery: 'delivered' })
+    // The two handshake messages, then the question to the caller and the answer to the Techmarine.
+    expect(turns.map(turn => [turn.chatId, turn.claimed])).toEqual([[caller.id, true], [repair.id, true], [caller.id, true], [repair.id, true]])
+    expect(turns[2]!.text).toContain('Which saved ticket failed?')
+    expect(turns[3]!.text).toContain('The fixture ticket.')
+    // The ledger records a message delivered only once a reconcile reads it in the recipient's host transcript.
+    for (const folder of [f.customer.root, f.source.root]) await f.desktop.poll(folder)
+    expect(f.ledger.pending().filter(entry => entry.source === 'recovery')).toEqual([])
+    expect(f.ledger.proof(f.source.root, repair.id, 'recovery', `recovery_${incidentId}_caller_answer`)).toMatchObject({ state: 'delivered' })
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_question`)).toMatchObject({ state: 'delivered' })
+    expect(turns).toHaveLength(4)
+    expect(f.paste).not.toHaveBeenCalled()
+  })
+
+  it('never sends an unreceipted GUI turn twice; the ledger keeps it pending and uncertain', async () => {
+    const { f, caller, turns, escalate, sent, unreceipted } = await claudeGuiFixture()
+    const { incidentId } = await escalate()
+    unreceipted()
+    expect(await sent(caller, incidentId, 'lost', 'Still need the packet')).toMatchObject({ messageDelivery: 'pending' })
+    for (const folder of [f.customer.root, f.source.root]) await f.desktop.poll(folder)
+    expect(turns.filter(turn => turn.text.includes('Still need the packet'))).toHaveLength(1)
+    expect(f.ledger.proof(f.source.root, turns.at(-1)!.chatId, 'recovery', `recovery_${incidentId}_caller_lost`)).toMatchObject({ state: 'pending', inputUncertain: true })
+  })
+
+  it('keeps a Skitarii GUI repair chat on its recovery_context poll and never sends it a GUI turn', async () => {
+    const f = await recoveryFixture(false)
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'omp-gui', diagnostic } }, context(f.caller)) as { incidentId: string; repairChatId: string }
+    const repair = f.store.getChat({ folder: f.source.root, id: result.repairChatId })!
+    expect(repair.surface).toBe('gui')
+    expect(f.agentChats.start).toHaveBeenCalledOnce()
+    expect(await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: result.incidentId, messageId: 'q', text: 'Which ticket?' } }, context(f.caller))).toMatchObject({ messageDelivery: 'delivered' })
+    expect(f.resume).toHaveBeenCalledWith(expect.objectContaining({ id: repair.id }))
+    expect(f.agentChats.send).not.toHaveBeenCalled()
+  })
 })
 
 it('starts the repair without opening the caller workspace during its Forge transfer', async () => {
