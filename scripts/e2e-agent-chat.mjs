@@ -66,8 +66,9 @@
  * `--exe` runs the same steps against a packaged app (for example an extracted Portable build) instead of the built
  * sources: the exe starts in the same isolated environment, paused in main's inspector (`--inspect-brk`), which the
  * harness uses to point the app's home at the isolated one before main runs, and later to resize and quit it. The
- * header must show the packaged app's own version. The stores are seeded by this checkout's code, so the exe should be
- * built from the same revision.
+ * header must show the packaged app's own version. The stores are seeded by this checkout's code, so the exe must be
+ * built from the same revision: a packaged app whose version differs from this checkout's package.json fails its
+ * launch before main runs (check the harness out at the release commit the exe was built from).
  *
  * Each run first removes the isolated roots that earlier runs left behind when they were killed before their own
  * cleanup (`harness.json` names the harness that owns a root; a root whose harness is gone is stale).
@@ -749,9 +750,20 @@ const UNPAUSED_WORKERS = `(() => {
 })()`
 
 /**
+ * Why this checkout cannot drive a packaged app of `exeVersion`, or null when it can. The harness seeds the stores
+ * with this checkout's code, so a release built from another revision (a different version) can reject that seed and
+ * fail a step for the harness's reason, not the app's.
+ */
+export function packagedVersionMismatch(exeVersion, checkoutVersion) {
+  if (exeVersion === checkoutVersion) return null
+  return `The packaged app is v${exeVersion} but this harness checkout is v${checkoutVersion}: check the harness out at the release commit the exe was built from and run it again.`
+}
+
+/**
  * The packaged app's main, paused on its first line by `--inspect-brk`: its home becomes the isolated one (Electron
  * reads the real profile otherwise; the wrapper does the same for the built sources), its worker threads start
- * unpaused, it quits once this harness is gone (as the wrapper's IPC disconnect does), and then it runs.
+ * unpaused, it quits once this harness is gone (as the wrapper's IPC disconnect does), and then it runs. A packaged
+ * app of another version than this checkout never runs: the launch fails while main is still paused.
  */
 async function startPackagedMain(session, signal) {
   const target = await waitFor(() => devtoolsTarget(session, session.inspectorPort, signal, () => true), signal)
@@ -766,6 +778,12 @@ async function startPackagedMain(session, signal) {
   await evaluateMain(session, UNPAUSED_WORKERS)
   await evaluateMain(session, `(setInterval(() => { try { process.kill(${process.pid}, 0) } catch { app.quit() } }, 1000).unref(), true)`)
   session.version = await evaluateMain(session, 'app.getVersion()')
+  const mismatch = packagedVersionMismatch(session.version, JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).version)
+  if (mismatch !== null) {
+    forceKill(session.child)
+    await session.exited
+    throw new Error(mismatch)
+  }
   await session.main.call('Debugger.resume')
   await session.main.call('Debugger.disable')
 }

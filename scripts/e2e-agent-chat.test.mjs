@@ -33,6 +33,7 @@ import {
   newChatLaunch,
   newerVersion,
   newTargets,
+  packagedVersionMismatch,
   parseArgs,
   pngSize,
   refusedImages,
@@ -558,6 +559,15 @@ describe('parseArgs', () => {
     expect(parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'browser-skitarii']).keys).toEqual(['ready', 'browser-skitarii'])
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'browser-drive,browser-skitarii'])).toThrow('browser-drive, browser-skitarii run on the claude default: leave out --agent omp.')
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'browser-origin,browser-stop,browser-take'])).toThrow('browser-origin, browser-stop, browser-take run on the claude default: leave out --agent omp.')
+  })
+})
+
+describe('packagedVersionMismatch', () => {
+  it('drives a packaged app only from a checkout of the same version', () => {
+    expect(packagedVersionMismatch('0.94.0', '0.94.0')).toBeNull()
+    expect(packagedVersionMismatch('0.94.0', '0.93.0')).toBe(
+      'The packaged app is v0.94.0 but this harness checkout is v0.93.0: check the harness out at the release commit the exe was built from and run it again.'
+    )
   })
 })
 
