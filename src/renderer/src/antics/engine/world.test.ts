@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { FALL_ACCELERATION } from '../../mascot/motion'
 import { FIXTURE_SCENE } from './fixtureScene'
 import { CLIMB_SPEED, JUMP_MS, WALK_SPEED } from './graph'
 import type { AnticsAction, AnticsEvent, AnticsInput, AnticsRole, AnticsScene, RouteTarget } from './types'
@@ -299,6 +300,28 @@ describe('impulses: wall corners', () => {
     expect(actorOf(world, 'a1')).toMatchObject({ surfaceId: 'wall-shelf', y: 450 })
     expect(actorOf(world, 'a1').x).toBeGreaterThan(1595)
     expect(actorOf(world, 'a1').x).toBeLessThanOrEqual(1600)
+  })
+
+  it('lands a near-wall fling where its unclamped path crosses a narrow platform, and only there', () => {
+    const scene: AnticsScene = { ...FIXTURE_SCENE, surfaces: [...FIXTURE_SCENE.surfaces,
+      { id: 'pin', kind: 'platform', x: 1520, y: 520, width: 10 }] }
+    const dt = STEP_MS / 1000
+    // One step from (1510, 515) at 3000 px/s runs 100 px, past the wall at 1600; it meets y 520 at `crossAt`.
+    const oneStepFrom = (crossAt: number) => {
+      const world = createWorld(scene, 7)
+      step(world, [{ kind: 'spawn', id: 'a1', role: 'acolyte', doorId: 'door-right' }])
+      const drop = 5 * 100 / (crossAt - 1510)
+      fling(world, 'a1', 3000, drop / dt - FALL_ACCELERATION * dt)
+      Object.assign(actorOf(world, 'a1'), { x: 1510, y: 515 })
+      step(world)
+      return actorOf(world, 'a1')
+    }
+    const landed = oneStepFrom(1520.5)
+    expect(landed).toMatchObject({ surfaceId: 'pin', y: 520 })
+    expect(landed.x).toBeCloseTo(1520.5, 6)
+    const missed = oneStepFrom(1531)
+    expect(missed.surfaceId).toBeNull()
+    expect(missed.x).toBe(1600)
   })
 
   it('never puts an airborne actor below the floor across a grid of flings from both doors', () => {
