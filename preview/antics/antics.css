@@ -19,3 +19,7 @@
 .antics-masters figure { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0; }
 .antics-masters img { object-fit: contain; }
 .antics-masters figcaption { font: 12px var(--font-mono); }
+.antics-scene { position: fixed; inset: 0; overflow: hidden; background-color: var(--bg); background-size: cover; background-position: center bottom; background-repeat: no-repeat; }
+.antics-scene-layer { position: absolute; background-repeat: no-repeat; pointer-events: none; }
+.antics-scene-pane { --glass-bg-strong: var(--glass-bg-pane-antics); position: absolute; left: 22%; right: 22%; top: 8%; bottom: 4%; padding: 20px 24px; color: var(--ink); font: 14px/1.6 var(--font-sans); }
+.antics-scene-muted { color: var(--muted); }

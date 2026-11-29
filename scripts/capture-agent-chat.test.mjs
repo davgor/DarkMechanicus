@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ANTICS_SCENE_STATES,
   ANTICS_STATES,
   BUILD_LIMIT_MS,
   DEFAULT_VIEWPORT,
@@ -1410,17 +1411,20 @@ describe('capture-agent-chat: capture validator', () => {
   })
 })
 
+/** A passing Antics capture record for `state`, with `patch` over its observations. */
+const antics = (state, patch = {}) => ({
+  state, ready: true, empty: false, bytes: MIN_PNG_BYTES, colors: MIN_COLORS, viewport: { ...viewportOf(state) },
+  observations: { state, rows: 9, masters: 12, layers: 19, panes: state.startsWith('scene-glass') ? 1 : 0, images: { total: 9, failed: [] }, errors: [], ...patch }
+})
+
 describe('capture-agent-chat: the Antics preview', () => {
-  const antics = (state, patch = {}) => ({
-    state, ready: true, empty: false, bytes: MIN_PNG_BYTES, colors: MIN_COLORS, viewport: { ...viewportOf(state) },
-    observations: { state, rows: 9, masters: 12, images: { total: 9, failed: [] }, errors: [], ...patch }
-  })
   const passingAntics = () => Object.fromEntries(ANTICS_STATES.map((state) => [state, antics(state)]))
 
-  it('takes --page antics and refuses an unknown page', () => {
+  it('takes --page antics or antics-scene and refuses an unknown page', () => {
     expect(parseArgs(['--out', 'x']).page).toBe('epic-agent')
     expect(parseArgs(['--out', 'x', '--page', 'antics']).page).toBe('antics')
-    expect(() => parseArgs(['--out', 'x', '--page', 'cults'])).toThrow(/--page takes epic-agent or antics; got cults/)
+    expect(parseArgs(['--out', 'x', '--page', 'antics-scene']).page).toBe('antics-scene')
+    expect(() => parseArgs(['--out', 'x', '--page', 'cults'])).toThrow(/--page takes epic-agent or antics or antics-scene; got cults/)
   })
 
   it('builds actions.html with the repository as the root, for its /src and /build globs', () => {
@@ -1430,6 +1434,8 @@ describe('capture-agent-chat: the Antics preview', () => {
       configFile: join(repo, 'preview', 'antics', 'vite.config.ts'), root: repo,
       build: { outDir, emptyOutDir: true, rollupOptions: { input: join(repo, 'preview', 'antics', 'actions.html') } }
     })
+    expect(anticsBuildConfig(outDir, join(repo, 'preview', 'antics', 'scene.html')).build.rollupOptions.input)
+      .toBe(join(repo, 'preview', 'antics', 'scene.html'))
   })
 
   it('captures the atlases and the masters at 1024x768 and 1440x900', () => {
@@ -1450,6 +1456,21 @@ describe('capture-agent-chat: the Antics preview', () => {
       'actions-1440: image did not decode: /src/x.png',
       'masters-1024: expected six masters on two tiles; got 10 figures',
       'masters-1440: Electron reported nothing for this state'
+    ])
+  })
+})
+
+describe('capture-agent-chat: the Antics scene preview', () => {
+  it('captures the scene alone and under the glass pane at 1024x768 and 1440x900, and fails a missing layer or pane', () => {
+    expect(ANTICS_SCENE_STATES).toEqual(['scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440'])
+    const records = Object.fromEntries(ANTICS_SCENE_STATES.map((state) => [state, antics(state)]))
+    expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([])
+    records['scene-1024'] = antics('scene-1024', { layers: 0, errors: ['Layer "door" is missing'] })
+    records['scene-glass-1440'] = antics('scene-glass-1440', { panes: 0 })
+    expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([
+      'scene-1024: page error: Layer "door" is missing',
+      'scene-1024: no scene layer',
+      'scene-glass-1440: expected one glass pane; got 0'
     ])
   })
 })

@@ -258,6 +258,28 @@ describe('check-atlas on the shipped atlases', () => {
   })
 })
 
+describe('check-atlas scene limit (paneLimit)', () => {
+  const limit = paneLimit()
+
+  it('derives the limit from --glass-bg-pane-antics, --bg and --muted so --muted keeps 4.5:1', () => {
+    const muted = relativeLuminance({ r: 0x9c, g: 0x92, b: 0x84 })
+    expect(limit.maxComposite).toBeCloseTo((muted + 0.05) / 4.5 - 0.05, 10)
+    const styles = readFileSync(join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8')
+    const alpha = Number(/--glass-bg-pane-antics:\s*rgba\(21, 18, 17, ([\d.]+)\);/.exec(styles)?.[1])
+    expect(limit.pane).toEqual({ r: 21, g: 18, b: 17, a: alpha })
+  })
+
+  it('reads the Antics pane tint, not the plain pane tint, and refuses one that is not a --bg tint', () => {
+    const css = (antics) => `--bg: #151211; --muted: #9c9284; --glass-bg-pane: rgba(21, 18, 17, 0.5); --glass-bg-pane-antics: ${antics};`
+    const white = { r: 255, g: 255, b: 255 }
+    expect(paneLimit(css('rgba(21, 18, 17, 0.9)')).pane.a).toBe(0.9)
+    expect(paneLimit(css('rgba(21, 18, 17, 0.9)')).compositeLuminance(white))
+      .toBeLessThan(paneLimit(css('rgba(21, 18, 17, 0.8)')).compositeLuminance(white))
+    expect(() => paneLimit(css('rgba(33, 27, 24, 0.9)'))).toThrow('--glass-bg-pane-antics is no longer a --bg tint')
+    expect(() => paneLimit('--bg: #151211; --muted: #9c9284;')).toThrow('styles.css has no --glass-bg-pane-antics')
+  })
+})
+
 describe('check-atlas --scene', () => {
   const limit = paneLimit()
 
@@ -269,12 +291,6 @@ describe('check-atlas --scene', () => {
     return dir
   }
 
-  it('derives the limit from --glass-bg-pane, --bg and --muted so --muted keeps 4.5:1', () => {
-    const muted = relativeLuminance({ r: 0x9c, g: 0x92, b: 0x84 })
-    expect(limit.maxComposite).toBeCloseTo((muted + 0.05) / 4.5 - 0.05, 10)
-    expect(limit.pane).toEqual({ r: 21, g: 18, b: 17, a: 0.5 })
-  })
-
   it('allows an opaque dark backdrop and a dark prop with true alpha', () => {
     const backdrop = canvas(64, 32)
     fill(backdrop, [0, 0, 63, 31], [40, 30, 28, 255])
@@ -285,12 +301,13 @@ describe('check-atlas --scene', () => {
   })
 
   it('rejects an opaque prop, a missing C2PA manifest and a pixel too bright for the glass pane', () => {
+    const halfPane = paneLimit('--bg: #151211; --muted: #9c9284; --glass-bg-pane-antics: rgba(21, 18, 17, 0.5);')
     const prop = canvas(64, 64)
     fill(prop, [0, 0, 63, 63], [40, 30, 28, 255])
     const bright = canvas(64, 64)
     fill(bright, [20, 20, 21, 20], [255, 255, 255, 255])
     const dir = sceneDir({ 'crate.png': encodePng(prop, { c2pa: false }), 'lamp.png': encodePng(bright) })
-    const { errors, brightest } = checkSceneDir(dir, limit)
+    const { errors, brightest } = checkSceneDir(dir, halfPane)
     expect(errors[0]).toBe('crate.png: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted')
     expect(errors[1]).toBe('crate.png: a prop needs true alpha (corner alpha 255 > 2)')
     expect(errors[2]).toMatch(/^lamp\.png: 2 px too bright under the glass pane \(brightest at 20,20/)
@@ -299,14 +316,16 @@ describe('check-atlas --scene', () => {
     expect(lamp?.luminance).toBeCloseTo(1, 6)
   })
 
-  it('prints the brightest pixel with --max-luminance', () => {
+  it('prints the brightest pixel with --max-luminance, which implies --scene', () => {
     const prop = canvas(32, 32)
     fill(prop, [8, 8, 9, 9], [30, 30, 30, 255])
     const dir = sceneDir({ 'gear.png': encodePng(prop) })
-    const cli = run(dir, '--scene', '--max-luminance')
-    expect(cli.code).toBe(0)
-    expect(cli.out).toMatch(/limit: composite luminance under --glass-bg-pane <= 0\.0\d{3}/)
-    expect(cli.out).toMatch(/gear\.png: brightest 8,8 luminance 0\.0130, composite 0\.0\d{3}/)
+    for (const cli of [run(dir, '--scene', '--max-luminance'), run('--max-luminance', dir)]) {
+      expect(cli.code).toBe(0)
+      expect(cli.out).toMatch(/limit: composite luminance under --glass-bg-pane-antics <= 0\.0\d{3}/)
+      expect(cli.out).toMatch(/gear\.png: brightest 8,8 luminance 0\.0130, composite 0\.0\d{3}/)
+    }
+    expect(run(dir, '--max-luminance', '--role', 'servitor').out).toContain('--role does not apply to --scene or --max-luminance')
   })
 })
 
