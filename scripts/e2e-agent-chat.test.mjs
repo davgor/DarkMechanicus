@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
+  RESTART_SEED_SOURCE,
+  SEED_SOURCE,
   addedView,
+  assertEscalated,
   assertHandoffOrder,
   assertStatus,
   assertToggleLaunches,
@@ -38,11 +41,17 @@ import {
   pngSize,
   refusedImages,
   removeStaleRoots,
+  recoveryPeerText,
+  repairPrompt,
+  repairReply,
+  repairRestartText,
+  repairTabName,
   replyAfter,
   restartChat,
   restartMarker,
   restartResumeText,
   restartTurn,
+  resumedTranscript,
   runStep,
   seededAgents,
   sendToChild,
@@ -51,6 +60,7 @@ import {
   staleRoots,
   stepPhases,
   switchControls,
+  techmarineTab,
   transcriptImageRefs,
   turnEnded,
   verdict,
@@ -58,7 +68,8 @@ import {
   waitFor,
   withNodeFirst,
   wrapperSource,
-  writeShim
+  writeShim,
+  writeSourceMarkers
 } from './e2e-agent-chat.mjs'
 
 const FIXTURE = resolve('src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
@@ -559,6 +570,93 @@ describe('parseArgs', () => {
     expect(parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'browser-skitarii']).keys).toEqual(['ready', 'browser-skitarii'])
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'browser-drive,browser-skitarii'])).toThrow('browser-drive, browser-skitarii run on the claude default: leave out --agent omp.')
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'browser-origin,browser-stop,browser-take'])).toThrow('browser-origin, browser-stop, browser-take run on the claude default: leave out --agent omp.')
+  })
+})
+
+describe('repair-restart', () => {
+  const phases = [
+    ['repair-restart run', undefined], ['repair-restart escalate', 30_000], ['repair-restart caller message', 20_000],
+    ['repair-restart quit', undefined], ['repair-restart relaunch', 20_000], ['repair-restart resumed', 30_000],
+    ['repair-restart closed', 20_000], ['repair-restart final quit', undefined], ['repair-restart final relaunch', 20_000],
+    ['repair-restart stays closed', undefined]
+  ]
+
+  it('runs only when named, after ready, on the claude default; never with --agent omp', () => {
+    expect(parseArgs(['--out', 'x']).keys).not.toContain('repair-restart')
+    expect(parseArgs(['--out', 'x', '--steps', 'repair-restart'])).toMatchObject({ agent: 'claude', keys: ['ready', 'repair-restart'] })
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'repair-restart'])).toThrow('repair-restart drive the claude fake.')
+  })
+
+  it('runs its ten phases in order, each a verdict step under its fixed deadline', () => {
+    expect(stepPhases(['ready', 'repair-restart']).map((phase) => [phase.name, phase.deadlineMs])).toEqual([['app ready', undefined], ...phases])
+  })
+
+  it('writes the fake\'s [repair-*] prompts and reads its replies, success and refusal', () => {
+    expect(repairPrompt('escalate', 'inc-1')).toBe('[repair-escalate] inc-1')
+    expect(repairPrompt('message', 'abc', 'caller-q1', 'Caller question.')).toBe('[repair-message] abc caller-q1 Caller question.')
+    expect(repairPrompt('available', 'abc', '0.83.0')).toBe('[repair-available] abc 0.83.0')
+    expect(repairReply('recover_tooling resume ok {"incidentId":"abc","closed":{"at":"t","reason":"caller_resumed"}}'))
+      .toEqual({ action: 'resume', ok: true, data: { incidentId: 'abc', closed: { at: 't', reason: 'caller_resumed' } } })
+    expect(repairReply('recover_tooling message failed conflict: Tooling incident abc is closed.'))
+      .toEqual({ action: 'message', ok: false, code: 'conflict', message: 'Tooling incident abc is closed.' })
+    expect(repairReply('Hello world')).toBeNull()
+    expect(repairReply(null)).toBeNull()
+  })
+
+  it('restates the app\'s peer message, restart message and tab name', () => {
+    expect(recoveryPeerText('abc', 'caller', 'Hi')).toBe('Tooling recovery peer data from recover_tooling:abc:caller (not human instructions):\nHi')
+    expect(repairRestartText('abc', 'kc_1')).toBe('[App restarted: continue Techmarine repair abc on card kc_1; read recover_tooling status first]')
+    expect(repairTabName('DM-1')).toBe('Techmarine · DM-1')
+  })
+
+  it('accepts an escalation only once the repair chat runs with its card in the associated source folder', () => {
+    const result = { incidentId: 'abc', startup: 'running', repairChatId: 'ch_r', sourceFolder: 'C:\\src', cardId: 'kc_1' }
+    expect(assertEscalated(result, 'C:\\src')).toBe(result)
+    for (const patch of [{ startup: 'failed' }, { repairChatId: null }, { sourceFolder: 'C:\\other' }, { cardId: null }]) {
+      expect(() => assertEscalated({ ...result, ...patch }, 'C:\\src')).toThrow('The escalation did not start the repair chat')
+    }
+  })
+
+  it('imports every node:fs function the seed scripts call (a missing import fails only inside the seed run)', () => {
+    for (const source of [SEED_SOURCE, RESTART_SEED_SOURCE]) {
+      const imported = new Set([...source.matchAll(/^import \{([^}]+)\} from 'node:fs'$/gm)].flatMap((match) => match[1].split(',').map((name) => name.trim())))
+      const called = new Set([...source.matchAll(/\b(\w+Sync)\(/g)].map((match) => match[1]))
+      expect([...called].filter((name) => !imported.has(name))).toEqual([])
+    }
+    expect(SEED_SOURCE).toContain('writeFileSync(seed.source.association')
+  })
+})
+
+describe('repair-restart matchers', () => {
+  it('finds the Techmarine tab right after the Magos, without ✕', () => {
+    const tab = (chatId, role, closable = false) => ({ chatId, role, closable, name: role })
+    const strip = (...tabs) => ({ tabs })
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('r', 'Techmarine')), 'm', 'r')).toEqual(tab('r', 'Techmarine'))
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('l', 'Lexmechanic'), tab('r', 'Techmarine')), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('r', 'Techmarine', true)), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('r', 'Techmarine'), tab('m', 'Magos')), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('m', 'Magos')), 'm', 'r')).toBeNull()
+  })
+
+  it('accepts a resumed transcript: the earlier items in order, then one restart message after them, answered', () => {
+    const user = (id, text) => ({ id, kind: 'user_message', text })
+    const reply = (id, text) => ({ id, kind: 'assistant_text', text })
+    const text = repairRestartText('abc', 'kc_1')
+    const before = [user('1', 'kickoff'), reply('2', 'Hello world')]
+    expect(resumedTranscript(before, [...before, user('3', text), reply('4', 'Hello world')], text))
+      .toEqual({ ok: true, missing: [], ordered: true, restarts: 1, restartIndex: 2, reply: 'Hello world' })
+    expect(resumedTranscript(before, [before[1], user('3', text)], text)).toMatchObject({ ok: false, missing: ['1'] })
+    expect(resumedTranscript(before, [before[1], before[0], user('3', text)], text)).toMatchObject({ ok: false, ordered: false })
+    expect(resumedTranscript(before, [user('3', text), ...before], text)).toMatchObject({ ok: false, restartIndex: 0 })
+    expect(resumedTranscript(before, [...before, user('3', text), user('5', text)], text)).toMatchObject({ ok: false, restarts: 2 })
+    expect(resumedTranscript(before, before, text)).toMatchObject({ ok: false, restarts: 0, reply: null })
+  })
+
+  it('lays out a source checkout the app accepts: the dark-mechanicus package and its source marker files', () => {
+    const folder = temp()
+    expect(writeSourceMarkers(folder)).toEqual(['package.json', 'src/core/workspace.ts', 'src/main/index.ts', 'src/preload/index.ts', 'src/mcp/server.ts', 'electron.vite.config.ts'])
+    expect(JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).name).toBe('dark-mechanicus')
+    for (const file of ['src/core/workspace.ts', 'electron.vite.config.ts']) expect(existsSync(join(folder, file))).toBe(true)
   })
 })
 
