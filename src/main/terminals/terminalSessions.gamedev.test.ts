@@ -7,7 +7,7 @@ import { isGamedevActive } from '../../shared/domain/gamedev'
 import type { GamedevSetting, ProjectView } from '../../shared/domain/views'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
-import { CUSTOM_AGENT, claudeSessionFile, eventually, settle, startTerminal, terminalRig, type TerminalRig } from './__mocks__/terminalSessionsRig'
+import { CUSTOM_AGENT, claudeSessionFile, eventually, gate, settle, startTerminal, terminalRig, type TerminalRig } from './__mocks__/terminalSessionsRig'
 import { terminalFilePaths } from './terminalFiles'
 
 const SECTION = '## Video game project'
@@ -94,6 +94,34 @@ it('rewrites the instructions from the current Off override when actually resumi
   expect(resumed.pty.spec.args).toContain('--resume')
   expect(instructions(chat.id)).not.toContain(SECTION)
   expect(getProject.mock.calls).toEqual([[rig.repo], [rig.repo]])
+})
+
+it('does not let a cancelled lookup overwrite a replacement terminal’s current instructions', async () => {
+  unity()
+  installPack()
+  const chat = rig.newChat()
+  const reading = gate<void>(), original = gate<Pick<ProjectView, 'gamedev' | 'repositories'>>()
+  getProject.mockImplementationOnce(() => { reading.open(); return original.promise })
+  const starting = rig.sessions.start(chat, { kickoff: 'Cancelled startup' })
+  await reading.promise
+  await rig.sessions.endChat(chat.id)
+  expect(await starting).toMatchObject({ state: 'failed' })
+  expect(rig.grantsAsked).toBe(0)
+  expect(rig.host.spawns).toEqual([])
+
+  setting = 'off'
+  const replacement = await startTerminal(rig, chat)
+  const current = instructions(chat.id)
+  original.open({ gamedev: { setting: 'auto', detected: detectGameEngine(nodeFs, rig.repo), active: true }, repositories: null })
+  await settle()
+  expect(current).not.toContain(SECTION)
+  expect(instructions(chat.id)).toBe(current)
+  expect(rig.grantsAsked).toBe(1)
+  expect(rig.host.spawns).toHaveLength(1)
+  expect(replacement.pty.spec.args).not.toContain('Cancelled startup')
+  replacement.pty.exit()
+  await rig.sessions.dispose()
+  expect(rig.revoked).toEqual(['gr_1'])
 })
 
 it('omits guidance for a non-game folder and a project-less chat even when its reached folder has an active game', async () => {
