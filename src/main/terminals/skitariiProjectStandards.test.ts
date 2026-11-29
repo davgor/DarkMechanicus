@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachProjectStandards, STANDARDS_CACHE_MS, STANDARDS_LIFETIME_MS } from '../../../resources/skitarii/extension/projectStandards'
+import { attach, type OmpApi } from '../../../resources/skitarii/extension/index'
 import type { DmCallResult, DmClient } from '../../../resources/skitarii/extension/dmClient'
 import { baselineDeliveryPolicy, defaultPrompts } from '../../shared/domain/standardsPrompts'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
@@ -45,7 +46,7 @@ it('reads each member on the first model request and delivers a save to a runnin
     const { token } = await desktop.issueGrant({ role: 'planner', label: name, allowSave: true })
     const client = h!.open('reader', { root, transport: 'cli', grantToken: token })
     const run: DmClient['run'] = async (command, args, signal, options) => {
-      expect([command, args, signal, options]).toEqual(['get_project', {}, undefined, { lifetimeMs: STANDARDS_LIFETIME_MS }])
+      expect([command, args, signal, options]).toEqual(['get_project', {}, expect.any(AbortSignal), { lifetimeMs: STANDARDS_LIFETIME_MS }])
       return { ok: true, data: await client.getProject() }
     }
     const save = (expectedRevision: number, planned: string) => desktop.setDeliveryStandards({
@@ -59,12 +60,17 @@ it('reads each member on the first model request and delivers a save to a runnin
   await first.save(0, 'Engine renderer tests')
   await sibling.save(0, 'Editor key-binding tests')
   later()
-  const prior = (await first.request())!.messages
+  await first.request() // Refresh the cached empty policy in the background.
+  const prior = (await vi.waitUntil(() => first.request()))!.messages
   const payload = JSON.parse(prior[0].content.slice(prior[0].content.indexOf('{')))
   expect(payload).toMatchObject({ revision: 1, prompts: { ...defaultPrompts, planned: 'Engine renderer tests' } })
   await first.save(1, 'First-party renderer fixtures')
   later()
-  const now = (await first.request(prior))!.messages
+  await first.request(prior)
+  const now = (await vi.waitUntil(async () => {
+    const reply = await first.request(prior)
+    return reply && notices(reply.messages).length ? reply.messages : undefined
+  }))!
   // The standing guidance carries revision 2 and a single notice announces the change.
   expect(now).toHaveLength(2)
   expect(notices(now)).toEqual([now[1]])
@@ -111,7 +117,7 @@ it('shares one get_project among 20 concurrent context events, and spawns none f
   await vi.advanceTimersByTimeAsync(500)
   const replies = await first
   expect(run).toHaveBeenCalledTimes(1)
-  expect(run).toHaveBeenCalledWith('get_project', {}, undefined, { lifetimeMs: STANDARDS_LIFETIME_MS })
+  expect(run).toHaveBeenCalledWith('get_project', {}, expect.any(AbortSignal), { lifetimeMs: STANDARDS_LIFETIME_MS })
   expect(replies[0]!.messages).toHaveLength(1)
   expect(replies[0]!.messages[0].content).toContain('"revision": 3')
   for (const reply of replies) expect(reply).toEqual(replies[0])
@@ -120,9 +126,8 @@ it('shares one get_project among 20 concurrent context events, and spawns none f
   expect(run).toHaveBeenCalledTimes(1)
   // Past the window the next burst refreshes, once.
   await vi.advanceTimersByTimeAsync(1)
-  const refreshed = burst()
+  expect(await burst()).toEqual(replies) // The cached policy is available before the refresh resolves.
   await vi.advanceTimersByTimeAsync(500)
-  expect(await refreshed).toEqual(replies)
   expect(run).toHaveBeenCalledTimes(2)
 })
 
@@ -169,18 +174,19 @@ it('sends one notice per revision or prompt change and none for repeated identic
     return (await reply)!.messages
   }
   const first = await turn()
-  expect(first[0]).toMatchObject({ customType: 'dm-project-delivery-standards', content: expect.stringContaining('"revision": 4') })
+  expect(first[1]).toMatchObject({ customType: 'dm-project-delivery-standards', content: expect.stringContaining('"revision": 4') })
   expect(notices(first)).toEqual([])
   expect(notices(await turn())).toEqual([])
+  await turn() // Start the refresh for revision 5.
   const saved = await turn()
-  expect(saved[0].content).toContain('"revision": 5')
+  expect(saved[1].content).toContain('"revision": 5')
   expect(notices(saved)).toHaveLength(1)
   expect(saved.at(-1)).toBe(notices(saved)[0])
   expect(notices(saved)[0].content).toContain('revision 5')
   expect(notices(await turn())).toEqual([])
   const edited = await turn()
   expect(notices(edited)).toHaveLength(1)
-  expect(edited[0].content).toContain('Edited in place')
+  expect(edited[1].content).toContain('Edited in place')
   expect(notices(await turn())).toEqual([])
 })
 
@@ -195,6 +201,39 @@ it('delivers a change to 20 concurrent context events as a single notice', async
   }
   expect(notices(await burst())).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(STANDARDS_CACHE_MS)
+  expect(notices(await burst())).toHaveLength(0)
   expect(notices(await burst())).toHaveLength(1)
   expect(run).toHaveBeenCalledTimes(2)
+})
+
+it('bounds a stuck first read, cancels it and backs off before recovering', async () => {
+  vi.useFakeTimers()
+  const run = vi.fn<DmClient['run']>()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ ok: true, data: PROJECT })
+  const request = runtime(run)
+  const first = request()
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(await first).toBeUndefined()
+  expect(run.mock.calls[0][2]?.aborted).toBe(true)
+  expect(await request()).toBeUndefined()
+  expect(run).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(STANDARDS_CACHE_MS)
+  expect((await request())?.messages[0].content).toContain('"revision": 3')
+})
+
+it('retains fresh standards after the provider trims a compacted tool exchange', async () => {
+  const request = runtime(async () => ({ ok: true, data: PROJECT }))
+  const history = { role: 'user', content: 'summarized history' }
+  const summary = { role: 'assistant', content: [{ type: 'compaction' }, { type: 'tool_use', id: 'a' }] }
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a' }] }
+  const reply = await request([history, summary, result])
+  const guidance = reply!.messages.at(-1)!
+  expect(guidance).toMatchObject({ customType: 'dm-project-delivery-standards', content: expect.stringContaining('"revision": 3') })
+  const wireGuidance = { role: 'user', content: [{ type: 'text', text: guidance.content }] }
+  const messages = reply!.messages.map(message => message === guidance ? wireGuidance : message)
+  const handlers = new Map<string, Parameters<OmpApi['on']>[1]>()
+  attach({ on: (event, handler) => handlers.set(event, handler) }, null)
+  const hook = handlers.get('before_provider_request')!
+  expect(hook({ payload: { messages } }, {} as Parameters<typeof hook>[1])).toEqual({ messages: [summary, result, wireGuidance] })
 })
