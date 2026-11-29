@@ -587,3 +587,15 @@ it('serializes a restart with a concurrent replayed escalate, which starts nothi
   expect(order).toEqual(['restart start', 'restart end', 'escalate'])
   expect(f.deps.start).toHaveBeenCalledTimes(1)
 })
+
+it('answers the Techmarine\'s own status call while the incident is open and after it closed, but still denies it resume', async () => {
+  const f = fixture(); const first = await f.service(escalation, f.context())
+  const fromRepair = () => f.context(first.repairChatId!)
+  expect(await f.service({ action: 'status', incidentId: first.incidentId }, fromRepair())).toMatchObject({ incidentId: first.incidentId, repairChatId: first.repairChatId, closed: null })
+  await expect(f.service({ action: 'resume', incidentId: first.incidentId }, fromRepair())).rejects.toMatchObject({ code: 'unauthorized' })
+  await f.service({ action: 'available', incidentId: first.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' }, fromRepair())
+  await expect(f.service({ action: 'resume', incidentId: first.incidentId }, fromRepair())).rejects.toMatchObject({ code: 'unauthorized' })
+  expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
+  await f.service({ action: 'resume', incidentId: first.incidentId }, f.context())
+  expect(await f.service({ action: 'status', incidentId: first.incidentId }, fromRepair())).toMatchObject({ waitingForRepair: false, closed: { reason: 'caller_resumed' } })
+})

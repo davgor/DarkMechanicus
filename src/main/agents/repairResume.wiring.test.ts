@@ -67,7 +67,8 @@ function appBroker(r: Rig, sessions: () => AgentChatSessions): ToolingRecoveryBr
   })
 }
 
-const callerContext = (callerId: string, folder: string) => ({ binding: { grantId: 'gr_caller', folder, chatId: callerId, generation: 'after-restart', signal: new AbortController().signal, assertCurrent() {} },
+/** The control-pipe context of one chat's own grant: its folder, id and bound card. */
+const chatContext = (chat: ChatRecord) => ({ binding: { grantId: 'gr_chat', folder: chat.folder, chatId: chat.id, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), generation: 'after-restart', signal: new AbortController().signal, assertCurrent() {} },
   signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: (fn: () => void) => fn() }) as NamingOperationContext
 
 for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GUI chat after an app restart`, () => {
@@ -104,8 +105,11 @@ for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GU
     expect(r.store.getChat(repair)!.sessionId).toBe(session)
     expect(userTurns(r, repair)).toEqual([KICKOFF, restart])
 
+    // The restart text tells the Techmarine to read status first: its own status call is answered, not refused.
+    expect(await broker({ action: 'status', incidentId: 'ti_restart' }, chatContext(repair))).toMatchObject({ incidentId: 'ti_restart', repairChatId: repair.id, startup: 'running', closed: null })
+
     // A caller message after the restart reaches the resumed chat on the same session, with no replayed escalate.
-    expect(await broker({ action: 'message', incidentId: 'ti_restart', messageId: 'after', text: 'Caller data after the restart' }, callerContext(caller.id, r.repo))).toMatchObject({ messageDelivery: 'delivered' })
+    expect(await broker({ action: 'message', incidentId: 'ti_restart', messageId: 'after', text: 'Caller data after the restart' }, chatContext(caller))).toMatchObject({ messageDelivery: 'delivered' })
     const turns = userTurns(r, repair)
     expect(turns).toHaveLength(3)
     expect(turns.slice(0, 2)).toEqual([KICKOFF, restart])

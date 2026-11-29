@@ -280,8 +280,12 @@ class ToolingRecovery {
     const side = this.#side(incident, caller)
     if (input.action === 'message') return this.#message(incident, input, side)
     if (input.action === 'available') return this.#available(incident, input, side)
+    if (input.action === 'resume') return this.#resume(incident, side)
+    return this.#report(incident)
+  }
+  /** Only the caller resumes; once the repair is available that finishes the incident. Before it, only a report. */
+  #resume(incident: RecoveryIncident, side: RecoverySide): ToolingRecoveryResult {
     if (side !== 'caller') return denied()
-    // The caller resumes its own work once the repair is available: that finishes the incident. Before it, only a report.
     if (incident.available !== null && incident.closed === null) this.#close(incident, 'caller_resumed')
     return this.#report(incident)
   }
