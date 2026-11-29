@@ -1,10 +1,10 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createChatStore } from './chatStore'
 import { createToolingRecovery } from './toolingRecovery'
-import { createRecoveryStore } from './toolingRecoveryStore'
+import { createRecoveryStore, openRepairsOf } from './toolingRecoveryStore'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import type { ToolingRecoveryInput } from '../../shared/agents/toolingRecovery'
 import type { ChatRecord } from '../../shared/agents/chat'
@@ -14,11 +14,13 @@ const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 const diagnostic = { command: 'get_ticket', code: 'internal_error', message: 'Failure token=private-fixture-secret', reproduction: 'Read the saved ticket', expected: 'Return its packet', arguments: { ticketId: 'tk_fixture', authorization: 'private-fixture-secret' } }
 const escalation: ToolingRecoveryInput = { action: 'escalate', incidentId: 'fixture-incident', diagnostic }
-function fixture(role: 'planner' | 'orchestrator' = 'planner') {
+function fixture(role: 'planner' | 'orchestrator' = 'planner', bound: { runId?: string; epicId?: string } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm901-recovery-'))); roots.push(root)
   const sourceFolder = join(root, 'source'); mkdirSync(sourceFolder)
   const store = createChatStore({ root: join(root, 'chats') })
-  const caller = store.createChat({ folder: root, agent: 'omp', role, model: null, allowSave: false, title: 'Unfinished original task' })
+  const caller = store.createChat({ folder: root, agent: 'omp', role, model: null, allowSave: false, title: 'Unfinished original task', ...bound })
+  /** The runs of the caller's folder and their epics, as the desktop workspace's `getRun` reads them. */
+  const runs = new Map<string, string | null>()
   const events: string[] = []
   const source = { requireAvailable: vi.fn<SourceCheckouts['requireAvailable']>(() => ({ path: sourceFolder, target: { kind: 'darkmechanicus_source', projectId: 'pj_fixture', projectName: 'Dark Mechanicus fixture' } })) }
   const cards: { id: string; body: string }[] = []
@@ -35,6 +37,7 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
     card: vi.fn(async (_folder: string, _cardId: string): Promise<'open' | 'done' | 'removed'> => 'open'),
     notifyPeers: vi.fn(async () => { events.push('notify') }),
     authorizeLaunch: vi.fn(),
+    runEpic: vi.fn(async (folder: string, runId: string) => { expect(folder).toBe(root); return runs.get(runId) ?? null }),
     start: vi.fn<Parameters<typeof createToolingRecovery>[0]['start']>(async (chat, prompt, assertLaunch) => {
       await assertLaunch()
       events.push('start')
@@ -53,9 +56,9 @@ function fixture(role: 'planner' | 'orchestrator' = 'planner') {
   }
   const context = (chatId = caller.id, generation = 'initial'): NamingOperationContext => {
     const chat = store.getChat({ folder: chatId === caller.id ? root : sourceFolder, id: chatId }) ?? store.getChat({ folder: root, id: chatId })!
-    return { binding: { grantId: 'gr_fixture', folder: chat.folder, chatId, generation, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), signal: new AbortController().signal, assertCurrent() {} }, signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: fn => fn() }
+    return { binding: { grantId: 'gr_fixture', folder: chat.folder, chatId, generation, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), ...(chat.runId === undefined ? {} : { runId: chat.runId }), signal: new AbortController().signal, assertCurrent() {} }, signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: fn => fn() }
   }
-  return { root, sourceFolder, store, caller, events, source, cards, receipts, messages, live, deps, context, service: createToolingRecovery(deps) }
+  return { root, sourceFolder, store, caller, events, source, cards, receipts, messages, live, runs, deps, context, service: createToolingRecovery(deps) }
 }
 
   it.each(['planner', 'orchestrator'] as const)('interrupts unfinished %s work before filing and starts a card-bound repair with proven input and two-way routes', async role => {
@@ -598,4 +601,80 @@ it('answers the Techmarine\'s own status call while the incident is open and aft
   expect(f.deps.incidents.get(first.incidentId)?.closed).toBeNull()
   await f.service({ action: 'resume', incidentId: first.incidentId }, f.context())
   expect(await f.service({ action: 'status', incidentId: first.incidentId }, fromRepair())).toMatchObject({ waitingForRepair: false, closed: { reason: 'caller_resumed' } })
+})
+
+/** Rewrites the stored journal as revision 20 left it: no caller binding on any incident. */
+function storedBeforeBinding(root: string): void {
+  const file = join(root, 'agents', 'tooling-recovery.json')
+  const records = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>[]
+  writeFileSync(file, JSON.stringify(records.map(({ callerBinding: _dropped, ...record }) => record)))
+}
+
+it('records a run Magos caller binding from its grant and its run, and lists the repair under the caller folder', async () => {
+  const f = fixture('orchestrator', { runId: 'rn_fixture' }); f.runs.set('rn_fixture', 'ep_from_run')
+  const result = await f.service(escalation, f.context())
+  expect(f.deps.incidents.get(result.incidentId)?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_fixture', epicId: 'ep_from_run' })
+  expect(f.deps.runEpic).toHaveBeenCalledExactlyOnceWith(f.root, 'rn_fixture')
+  expect(openRepairsOf(f.deps.incidents.list(), f.root)).toEqual([{ incidentId: result.incidentId, callerChatId: f.caller.id,
+    callerBinding: { role: 'orchestrator', runId: 'rn_fixture', epicId: 'ep_from_run' }, cardId: 'kc_fixture', cardTitle: 'Techmarine repair: get_ticket',
+    command: 'get_ticket', repair: { folder: f.sourceFolder, chatId: result.repairChatId }, startup: 'running', available: null }])
+  // The repair chat lives in the source project, never listed as that folder's caller repair.
+  expect(openRepairsOf(f.deps.incidents.list(), f.sourceFolder)).toEqual([])
+})
+
+it('records an epic-bound Magos chat without a run by its own epic, and a planner caller by its role', async () => {
+  const magos = fixture('orchestrator', { epicId: 'ep_chat' })
+  const fromMagos = await magos.service(escalation, magos.context())
+  expect(magos.deps.incidents.get(fromMagos.incidentId)?.callerBinding).toEqual({ role: 'orchestrator', runId: null, epicId: 'ep_chat' })
+  expect(magos.deps.runEpic).not.toHaveBeenCalled()
+  const planner = fixture('planner', { epicId: 'ep_plan' })
+  const fromPlanner = await planner.service(escalation, planner.context())
+  expect(planner.deps.incidents.get(fromPlanner.incidentId)?.callerBinding).toEqual({ role: 'planner', runId: null, epicId: 'ep_plan' })
+})
+
+it('keeps escalating when the run cannot be read, with its epic unknown', async () => {
+  const f = fixture('orchestrator', { runId: 'rn_unreadable' }); f.deps.runEpic.mockRejectedValueOnce(new Error('get_run failed'))
+  const result = await f.service(escalation, f.context())
+  expect(result).toMatchObject({ startup: 'running', cardId: 'kc_fixture' })
+  expect(f.deps.incidents.get(result.incidentId)?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_unreadable', epicId: null })
+})
+
+it('backfills a stored incident without a caller binding once from its caller chat', async () => {
+  const f = fixture('orchestrator', { runId: 'rn_stored' }); f.runs.set('rn_stored', 'ep_stored')
+  const first = await f.service(escalation, f.context())
+  storedBeforeBinding(f.root)
+  const writes: string[] = []
+  const incidents = createRecoveryStore({ userData: f.root, onWrite: incident => { writes.push(incident.id) } })
+  expect(incidents.get(first.incidentId)).not.toHaveProperty('callerBinding')
+  expect(openRepairsOf(incidents.list(), f.root)[0]?.callerBinding).toBeNull()
+  const service = createToolingRecovery({ ...f.deps, incidents })
+  f.deps.runEpic.mockClear()
+  expect(await service.bindCallers()).toEqual([])
+  expect(incidents.get(first.incidentId)?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_stored', epicId: 'ep_stored' })
+  expect(await service.bindCallers()).toEqual([])
+  expect(writes).toEqual([first.incidentId])
+  expect(f.deps.runEpic).toHaveBeenCalledOnce()
+  expect(createRecoveryStore({ userData: f.root }).get(first.incidentId)?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_stored', epicId: 'ep_stored' })
+})
+
+it('backfills a stored incident whose caller chat is gone with nulls, once', async () => {
+  const f = fixture('orchestrator', { epicId: 'ep_gone' })
+  const first = await f.service(escalation, f.context())
+  storedBeforeBinding(f.root)
+  f.store.deleteChat(f.caller)
+  const writes: string[] = []
+  const incidents = createRecoveryStore({ userData: f.root, onWrite: incident => { writes.push(incident.id) } })
+  const service = createToolingRecovery({ ...f.deps, incidents })
+  await service.bindCallers(); await service.bindCallers()
+  expect(incidents.get(first.incidentId)?.callerBinding).toEqual({ role: null, runId: null, epicId: null })
+  expect(writes).toEqual([first.incidentId])
+})
+
+it('lists only open incidents and stops listing one once the caller resumes after availability', async () => {
+  const f = fixture('orchestrator', { epicId: 'ep_open' })
+  const first = await f.service(escalation, f.context())
+  await f.service({ action: 'available', incidentId: first.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' }, f.context(first.repairChatId!))
+  expect(openRepairsOf(f.deps.incidents.list(), f.root)).toMatchObject([{ incidentId: first.incidentId, available: { version: '1.0.1' } }])
+  await f.service({ action: 'resume', incidentId: first.incidentId }, f.context())
+  expect(openRepairsOf(f.deps.incidents.list(), f.root)).toEqual([])
 })

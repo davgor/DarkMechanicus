@@ -59,7 +59,7 @@ function appBroker(r: Rig, sessions: () => AgentChatSessions): ToolingRecoveryBr
   return createToolingRecovery({
     source: { requireAvailable: () => ({ path: r.repo, target: TARGET }) }, store: r.store, incidents: createRecoveryStore({ userData: r.userData }),
     version: () => '0.98.0', transportProblem: () => null, repairSurface: () => 'gui', createCard: async () => 'kc_repair', play: async () => {},
-    card: async () => 'open', notifyPeers: async () => {}, authorizeLaunch: () => {}, start: async () => ({ state: 'running' }),
+    card: async () => 'open', notifyPeers: async () => {}, authorizeLaunch: () => {}, runEpic: async () => null, start: async () => ({ state: 'running' }),
     running: chat => sessions().isLive(chat),
     delivery: { hasInput: () => true, queue: async (_chat, message) => { wakeText = message.text },
       received: (chat, message) => userTurns(r, chat).includes(message.text),

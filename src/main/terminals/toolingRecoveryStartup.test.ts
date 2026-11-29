@@ -109,7 +109,7 @@ describe('repair startup after an app restart: the persisted incident guard (DM-
     broker = createToolingRecovery({
       source: { requireAvailable: () => ({ path: rig.repo, target: TARGET }) }, store: rig.store, incidents, version: () => '0.98.0',
       transportProblem: () => null, repairSurface: () => 'terminal', createCard: async () => 'kc_repair', play: async () => {}, card: async () => card,
-      notifyPeers: async () => {}, authorizeLaunch: () => {}, start: async () => ({ state: 'running' }), running: () => false,
+      notifyPeers: async () => {}, authorizeLaunch: () => {}, runEpic: async () => null, start: async () => ({ state: 'running' }), running: () => false,
       delivery: { hasInput: () => true, queue: async () => {}, received: () => true, wake: async () => null }
     })
     return { rig, chat, incidents }

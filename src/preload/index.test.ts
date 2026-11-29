@@ -20,6 +20,8 @@ import type { ChatHandlers } from '../main/agents/chatHandlers'
 import type { ChatMailHandlers } from '../main/agents/agentMailDesktop'
 import { registerAutoUpdateHandlers } from '../main/autoUpdate'
 import { registerBrowserIpc, type BrowserIpcHandlers } from '../main/browser/browserIpc'
+import { registerRecoveryIpc, type RecoveryIpcHandlers } from '../main/agents/recoveryIpc'
+import { RECOVERY_CHANNELS } from '../shared/agents/toolingRecovery'
 import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from '../main/desktop/ipc'
 import type { YoloHandlers } from '../main/desktop/yoloHandlers'
 import { registerCrossRepoCorrectionIpc, type CrossRepoCorrectionHandlers } from '../main/desktop/crossRepoCorrections'
@@ -127,7 +129,8 @@ function unregisteredChannel(path: string): string | undefined {
 const PUSH_PAYLOADS: Record<string, unknown> = {
   'dm.agentChat.onEvent': { type: 'status', folder: null, chatId: 'chat_1', status: 'idle' },
   'dm.notifications.onNavigate': { kind: 'epic', folder: '/repo', epicId: 'ep_01j0000000000000000000000e' },
-  'dm.browser.onEvent': BROWSER_STATE
+  'dm.browser.onEvent': BROWSER_STATE,
+  'dm.recovery.onEvent': { type: 'repairs_changed', folder: '/repo' }
 }
 
 async function recordForgeChannels(): Promise<void> {
@@ -166,6 +169,7 @@ beforeAll(async () => {
   registerChatIpc(recorder(true), recordingHandlers<ChatHandlers>())
   registerChatMailIpc(recorder(true), recordingHandlers<ChatMailHandlers>())
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
+  registerRecoveryIpc(recorder(true), recordingHandlers<RecoveryIpcHandlers>())
   registerCultIpc(recorder(true), recordingHandlers<CultHandlers>())
   registerTelegramIpc(recorder(false), () => ({}), async () => 'code', () => {})
   registerAutoUpdateHandlers(recorder(false))
@@ -269,6 +273,7 @@ describe('preload bridge subscriptions', () => {
       'dm.cults.onEvent': CULT_EVENT_CHANNEL,
       'dm.agentChat.onEvent': AGENT_CHAT_CHANNELS.event,
       'dm.browser.onEvent': BROWSER_CHANNELS.event,
+      'dm.recovery.onEvent': RECOVERY_CHANNELS.event,
       'dm.onAgentDownloadProgress': 'agents:downloadProgress',
       'dm.onFoldersChanged': 'forge:foldersChanged',
       'git.onProgress': GIT_PROGRESS_CHANNEL,
