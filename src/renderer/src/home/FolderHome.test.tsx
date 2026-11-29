@@ -85,6 +85,7 @@ describe('FolderHome layout', () => {
       expect(screen.getByRole('region', { name })).toBeTruthy()
     }
     await settle()
+    expect(screen.getByRole('region', { name: 'Gamedev' })).toBeTruthy()
   })
 
   it('lists the epics by bucket and opens one', async () => {
@@ -180,7 +181,6 @@ describe('FolderHome repositories', () => {
     await settle()
     expect(dm.callsOf('getProject').map((call) => call.folder)).toEqual(['/a'])
     expect(screen.queryByRole('region', { name: 'Repositories' })).toBeNull()
-    expect(screen.getByRole('region', { name: 'Gamedev' })).toBeTruthy()
   })
 
   it('lists each repository with its path and tags the missing ones', async () => {

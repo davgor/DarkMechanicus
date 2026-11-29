@@ -187,9 +187,7 @@ function createWorld(options: WorldOptions = {}): World {
       },
       openExternal: (url) => {
         world.external.push(url)
-        return options.externalFails === true
-          ? Promise.reject(new Error('no handler for this URL'))
-          : Promise.resolve()
+        return options.externalFails === true ? Promise.reject(new Error('no handler for this URL')) : Promise.resolve()
       },
       gamedevPackVersion: () => null,
       mcpConfig: (repoPath): McpConfigView => {

@@ -197,6 +197,15 @@ describe('registerDesktopIpc registration', () => {
   })
 })
 
+it('gets the pack version without forwarding a renderer-supplied path', async () => {
+  const ipc = createFakeIpcMain()
+  const { handlers, calls } = createRecordingHandlers()
+  registerDesktopIpc(ipc, handlers)
+
+  expect(await ipc.invoke('dm:getGamedevPackVersion', '/stray/path')).toBe('v2.0.0')
+  expect(calls).toEqual([['getGamedevPackVersion']])
+})
+
 describe('registerDesktopIpc forwarding', () => {
   it('forwards each channel to its handler with only the payload arguments', async () => {
     const ipc = createFakeIpcMain()
@@ -208,7 +217,6 @@ describe('registerDesktopIpc forwarding', () => {
     await ipc.invoke('dm:openTrackedFolder', '/member', '/code', 'stray')
     await ipc.invoke('dm:untrackFolder', '/repos/a', 'stray')
     await ipc.invoke('dm:command', '/repos/a', 'getEpic', { epicId: 'e' }, 'stray')
-    await ipc.invoke('dm:getGamedevPackVersion', '/stray/path')
     await ipc.invoke('dm:getMcpConfig', '/repos/a', 'stray')
     await ipc.invoke('dm:installSkills', '/repos/a', 'stray')
     await ipc.invoke('dm:connectClaudeCode', '/repos/a', { role: 'planner' }, 'stray')
@@ -223,7 +231,6 @@ describe('registerDesktopIpc forwarding', () => {
       ['openTrackedFolder', '/member', '/code'],
       ['untrackFolder', '/repos/a'],
       ['command', '/repos/a', 'getEpic', { epicId: 'e' }],
-      ['getGamedevPackVersion'],
       ['getMcpConfig', '/repos/a'],
       ['installSkills', '/repos/a'],
       ['connectClaudeCode', '/repos/a', { role: 'planner' }],
