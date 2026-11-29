@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AgentView, TrackedFolderView } from '../../../shared/desktop/api'
 import type { CreateEpicInput } from '../../../shared/domain/api'
-import type { BoardImportView, EpicConflictChoice, EpicDetailView, ProjectView, StorageStatusView } from '../../../shared/domain/views'
+import type { BoardImportView, EpicConflictChoice, EpicDetailView, ProjectView, RepositoryView, StorageStatusView } from '../../../shared/domain/views'
 import { runCommand } from '../api/dm'
 import type { EpicListState } from '../app/useEpicLists'
 import { useToasts } from '../app/toasts'
@@ -48,15 +48,16 @@ function ProjectCards({ folder }: { folder: TrackedFolderView }): JSX.Element {
   })
   const [saved, setSaved] = useState<ProjectView | null>(null)
   const project = saved === null ? loaded : { status: 'ready' as const, value: saved }
+  const repositoryCard = project.status !== 'ready' ? project
+    : project.value.repositories === null ? { status: 'single' as const }
+      : {
+        status: 'ready' as const,
+        repositories: project.value.repositories,
+        onRescanned: (repositories: RepositoryView[]) => setSaved({ ...project.value, repositories })
+      }
   return (
     <>
-      <RepositoriesCard
-        folder={folder}
-        repositories={project.status === 'ready' ? { status: 'ready', value: project.value.repositories } : project}
-        onRescanned={(repositories) => {
-          if (project.status === 'ready') setSaved({ ...project.value, repositories })
-        }}
-      />
+      <RepositoriesCard folder={folder} {...repositoryCard} />
       <GamedevCard folder={folder} project={project} onSaved={setSaved} />
     </>
   )

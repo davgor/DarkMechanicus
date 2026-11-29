@@ -3,7 +3,6 @@ import type { RepositoryView } from '../../../shared/domain/views'
 import { runCommand } from '../api/dm'
 import { useToasts } from '../app/toasts'
 import { repositoryCount } from '../app/useRepositories'
-import type { Resource } from '../app/useResource'
 import { Button } from '../components/Button'
 import { useState } from 'react'
 
@@ -86,16 +85,15 @@ function Card({ folder, repositories, onRescanned }: CardProps): JSX.Element {
   )
 }
 
-/** The repositories of a folder of repositories, with a rescan; nothing for a single repository. */
-export function RepositoriesCard({ folder, repositories, onRescanned }: {
+type RepositoriesCardProps = ({ status: 'ready' } & CardProps) | {
   folder: TrackedFolderView
-  repositories: Resource<RepositoryView[] | null>
-  onRescanned(repositories: RepositoryView[]): void
-}): JSX.Element | null {
-  if (repositories.status === 'loading') {
-    return null
-  }
-  if (repositories.status === 'error') {
+  status: 'loading' | 'error' | 'single'
+  onRescanned?: never
+}
+
+/** The repositories of a folder of repositories, with a rescan; nothing for a single repository. */
+export function RepositoriesCard(props: RepositoriesCardProps): JSX.Element | null {
+  if (props.status === 'error') {
     return (
       <section className="card" aria-label="Repositories">
         <h2 className="card-title">Repositories</h2>
@@ -103,8 +101,8 @@ export function RepositoriesCard({ folder, repositories, onRescanned }: {
       </section>
     )
   }
-  if (repositories.value === null) {
-    return null
+  if (props.status === 'ready') {
+    return <Card folder={props.folder} repositories={props.repositories} onRescanned={props.onRescanned} />
   }
-  return <Card folder={folder} repositories={repositories.value} onRescanned={onRescanned} />
+  return null
 }

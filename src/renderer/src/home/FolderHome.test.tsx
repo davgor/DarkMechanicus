@@ -174,15 +174,30 @@ describe('FolderHome old-style board', () => {
   })
 })
 
-describe('FolderHome repositories', () => {
+describe('FolderHome project loading', () => {
   it('shows no repositories card for a single repository', async () => {
     dm.responses.getProject = projectView({ repositories: null })
     renderHome()
+    expect(screen.queryByRole('region', { name: 'Repositories' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Gamedev' })).toBeNull()
     await settle()
     expect(dm.callsOf('getProject').map((call) => call.folder)).toEqual(['/a'])
     expect(screen.queryByRole('region', { name: 'Repositories' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Gamedev' })).toBeTruthy()
   })
 
+  it('shows a read error in the card when the project cannot be read', async () => {
+    dm.failures.getProject = { code: 'internal', message: 'The project file is unreadable.' }
+    renderHome()
+    await settle()
+    const card = screen.getByRole('region', { name: 'Repositories' })
+    expect(within(card).getByText('Could not read the repositories.')).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: 'Rescan' })).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Gamedev' })).getByText('Could not read gamedev settings.')).toBeTruthy()
+  })
+})
+
+describe('FolderHome repositories', () => {
   it('lists each repository with its path and tags the missing ones', async () => {
     dm.responses.getProject = projectView({
       repositories: [
@@ -216,15 +231,6 @@ describe('FolderHome repositories', () => {
       '1 Definition of Done check',
       'No Definition of Done'
     ])
-  })
-
-  it('shows a read error in the card when the project cannot be read', async () => {
-    dm.failures.getProject = { code: 'internal', message: 'The project file is unreadable.' }
-    renderHome()
-    await settle()
-    const card = screen.getByRole('region', { name: 'Repositories' })
-    expect(within(card).getByText('Could not read the repositories.')).toBeTruthy()
-    expect(within(card).queryByRole('button', { name: 'Rescan' })).toBeNull()
   })
 })
 
