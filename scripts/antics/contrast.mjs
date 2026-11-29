@@ -70,31 +70,62 @@ function boxes(sigma) {
 }
 
 /**
- * One box pass from `src` to `dst` along `count` lines of `length` samples; outside the line reads `edge`, or the
- * nearest sample when `edge` is null.
+ * One box pass from `src` to `dst` along each row of a `width` x `height` plane; outside the row reads `edge`, or the
+ * nearest sample when `edge` is null. Each row is copied once into a padded buffer, so the sliding sum reads it with no
+ * per-sample bounds test.
  */
-function boxPass([src, dst], { length, stride, count, lineStride }, [left, right], edge) {
+function rowPass([src, dst], { width, height }, [left, right], edge) {
   const size = left + right + 1
-  for (let line = 0; line < count; line++) {
-    const base = line * lineStride
-    const at = (i) => (i >= 0 && i < length ? src[base + i * stride]
-      : edge ?? src[base + Math.min(length - 1, Math.max(0, i)) * stride])
+  const padded = new Float64Array(width + size + 1)
+  for (let row = 0; row < height; row++) {
+    const base = row * width
+    for (let i = 0; i < left; i++) padded[i] = edge ?? src[base]
+    padded.set(src.subarray(base, base + width), left)
+    for (let i = left + width; i < padded.length; i++) padded[i] = edge ?? src[base + width - 1]
+    // padded[left + i] holds the sample at i, for i in [-left, width + right].
     let sum = 0
-    for (let i = -left; i <= right; i++) sum += at(i)
-    for (let i = 0; i < length; i++) {
-      dst[base + i * stride] = sum / size
-      sum += at(i + right + 1) - at(i - left)
+    for (let i = 0; i < size; i++) sum += padded[i]
+    for (let i = 0; i < width; i++) {
+      dst[base + i] = sum / size
+      sum += padded[i + size] - padded[i]
     }
   }
 }
 
-function gaussianBlur(plane, { width, height }, sigma, edge) {
+/**
+ * The same box pass down each column, every column's sliding sum advanced together a row at a time so the plane is
+ * read row by row (each column's sums and their order are those of a pass along it).
+ */
+function columnPass([src, dst], { width, height }, [left, right], edge) {
+  const size = left + right + 1
+  const sum = new Float64Array(width)
+  const edgeRow = edge === null ? null : new Float64Array(width).fill(edge)
+  const rowAt = (row) => {
+    if (row >= 0 && row < height) return src.subarray(row * width, (row + 1) * width)
+    if (edgeRow !== null) return edgeRow
+    const nearest = Math.min(height - 1, Math.max(0, row))
+    return src.subarray(nearest * width, (nearest + 1) * width)
+  }
+  for (let row = -left; row <= right; row++) {
+    const values = rowAt(row)
+    for (let x = 0; x < width; x++) sum[x] += values[x]
+  }
+  for (let row = 0; row < height; row++) {
+    const base = row * width
+    const enter = rowAt(row + right + 1)
+    const leave = rowAt(row - left)
+    for (let x = 0; x < width; x++) {
+      dst[base + x] = sum[x] / size
+      sum[x] += enter[x] - leave[x]
+    }
+  }
+}
+
+function gaussianBlur(plane, img, sigma, edge) {
   const tmp = new Float64Array(plane.length)
-  const rows = { length: width, stride: 1, count: height, lineStride: width }
-  const columns = { length: height, stride: width, count: width, lineStride: 1 }
   for (const box of boxes(sigma)) {
-    boxPass([plane, tmp], rows, box, edge)
-    boxPass([tmp, plane], columns, box, edge)
+    rowPass([plane, tmp], img, box, edge)
+    columnPass([tmp, plane], img, box, edge)
   }
 }
 
