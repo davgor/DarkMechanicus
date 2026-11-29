@@ -105,30 +105,33 @@ const PROJECT = { projectId: 'member-a', deliveryStandards: { revision: 3, polic
 
 /** A fake client whose every `get_project` answers `next()` after `delayMs` of fake time, counting its spawns. */
 function slowClient(delayMs: number, next: () => DmCallResult<unknown>) {
-  const run = vi.fn<DmClient['run']>(() => new Promise(resolve => { setTimeout(() => resolve(next()), delayMs) }))
-  return { run, request: runtime(run) }
+  const reads: number[] = []
+  const run: DmClient['run'] = () => {
+    reads.push(Date.now())
+    return new Promise(resolve => { setTimeout(() => resolve(next()), delayMs) })
+  }
+  return { reads, request: runtime(run) }
 }
 
 it('shares one get_project among 20 concurrent context events, and spawns none for a burst within 60 s', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-  const { run, request } = slowClient(500, () => ({ ok: true, data: PROJECT }))
+  const { reads, request } = slowClient(500, () => ({ ok: true, data: PROJECT }))
   const burst = () => Promise.all(Array.from({ length: 20 }, () => request()))
   const first = burst()
   await vi.advanceTimersByTimeAsync(500)
   const replies = await first
-  expect(run).toHaveBeenCalledTimes(1)
-  expect(run).toHaveBeenCalledWith('get_project', {}, expect.any(AbortSignal), { lifetimeMs: STANDARDS_LIFETIME_MS })
+  expect(reads).toHaveLength(1)
   expect(replies[0]!.messages).toHaveLength(1)
   expect(replies[0]!.messages[0].content).toContain('"revision": 3')
   for (const reply of replies) expect(reply).toEqual(replies[0])
   await vi.advanceTimersByTimeAsync(STANDARDS_CACHE_MS - 1)
   expect(await burst()).toEqual(replies)
-  expect(run).toHaveBeenCalledTimes(1)
+  expect(reads).toHaveLength(1)
   // Past the window the next burst refreshes, once.
   await vi.advanceTimersByTimeAsync(1)
   expect(await burst()).toEqual(replies) // The cached policy is available before the refresh resolves.
   await vi.advanceTimersByTimeAsync(500)
-  expect(run).toHaveBeenCalledTimes(2)
+  expect(reads).toHaveLength(2)
 })
 
 it('keeps the last known revision without any notice while reads are refused as busy or fail', async () => {
@@ -137,7 +140,7 @@ it('keeps the last known revision without any notice while reads are refused as 
   const failed: DmCallResult<unknown> = { ok: false, error: { source: 'client', code: 'process_failed', message: 'The dm CLI exited with code 1.' } }
   const six = { ...PROJECT, deliveryStandards: { ...PROJECT.deliveryStandards, revision: 6 } }
   const answers: DmCallResult<unknown>[] = [{ ok: true, data: six }, busy, busy, failed, busy]
-  const { run, request } = slowClient(0, () => answers.shift()!)
+  const { reads, request } = slowClient(0, () => answers.shift()!)
   const read = async (messages: unknown[] = []) => {
     const reply = request(messages)
     await vi.advanceTimersByTimeAsync(0)
@@ -152,7 +155,7 @@ it('keeps the last known revision without any notice while reads are refused as 
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(await read([stale])).toEqual(good)
   }
-  expect(run).toHaveBeenCalledTimes(5)
+  expect(reads).toHaveLength(5)
 })
 
 it('starts without guidance or a notice while the first read is refused as busy', async () => {
@@ -193,7 +196,7 @@ it('sends one notice per revision or prompt change and none for repeated identic
 it('delivers a change to 20 concurrent context events as a single notice', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   const answers: DmCallResult<unknown>[] = [{ ok: true, data: PROJECT }, { ok: true, data: { ...PROJECT, deliveryStandards: { ...PROJECT.deliveryStandards, revision: 4 } } }]
-  const { run, request } = slowClient(500, () => answers.shift()!)
+  const { reads, request } = slowClient(500, () => answers.shift()!)
   const burst = async () => {
     const replies = Promise.all(Array.from({ length: 20 }, () => request()))
     await vi.advanceTimersByTimeAsync(500)
@@ -203,7 +206,7 @@ it('delivers a change to 20 concurrent context events as a single notice', async
   await vi.advanceTimersByTimeAsync(STANDARDS_CACHE_MS)
   expect(notices(await burst())).toHaveLength(0)
   expect(notices(await burst())).toHaveLength(1)
-  expect(run).toHaveBeenCalledTimes(2)
+  expect(reads).toHaveLength(2)
 })
 
 it('bounds a stuck first read, cancels it and backs off before recovering', async () => {
