@@ -26,8 +26,8 @@ export const STATES = Object.freeze([
   'agent-planners', 'chat-rail-legacy',
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
-  'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'agent-transcript',
-  'agent-worked-for', 'image-result', 'agent-image-viewer',
+  'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
+  'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -58,8 +58,8 @@ export const STATE_DEADLINE_MS = 15_000
  * built page is one bundled script. The build took about 4 s on a quiet Windows host; the bound allows 15 times that.
  */
 export const BUILD_LIMIT_MS = 60_000
-/** A declared bound once the preview is built: 81 states at up to 15 s each, plus the preview server and Electron start. */
-export const OVERALL_LIMIT_MS = 1_230_000
+/** A declared bound once the preview is built: 83 states at up to 15 s each, plus the preview server and Electron start. */
+export const OVERALL_LIMIT_MS = 1_260_000
 export const MIN_PNG_BYTES = 10 * 1024
 /** Fewer distinct colours than this among a capture's sampled pixels is a blank page. */
 export const MIN_COLORS = 16
@@ -215,6 +215,15 @@ const formAllInView = (card) => JSON.stringify(card?.legendsInView) === JSON.str
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
   && JSON.stringify(card.checkedInView?.slice(0, 2)) === '["SQLite","Postgres"]'
+
+/**
+ * A checkbox group drawn as a checklist: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
+ * border, a transparent row background and every checkbox visible.
+ */
+const isChecklist = (group) => group?.layout === 'checklist' && group.rows > 0 && group.stacked === true && group.rowBorder === 0
+  && JSON.stringify(group.rowBackgrounds) === '["rgba(0, 0, 0, 0)"]' && group.boxesVisible === true
+/** Exactly `count` checkbox groups, every one a checklist. */
+const checklists = (groups, count) => Array.isArray(groups) && groups.length === count && groups.every(isChecklist)
 
 /**
  * The agent-tree state's shipped tree in document order, as [name, level, parent]: the Magos root, its live workers
@@ -501,7 +510,9 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.questionCard)],
     ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
-      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
+      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)],
+    ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
+      (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]
   ],
   'question-form': [
     ['one docked glass-strong card headed Answer 3 questions', (o) => o.formCard?.cards === 1 && o.formCard.glassStrong === true
@@ -518,7 +529,21 @@ const STATE_CHECKS = {
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.formCard?.transcriptMin > 0
-      && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)]
+      && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)],
+    ['the checkbox group as a checklist (stacked one per line, no row border or background, every checkbox visible) and the radio group not one',
+      (o) => checklists(o.formCard?.checklists, 1) && o.formCard.radioChecklists === 0,
+      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioChecklists])]
+  ],
+  'question-checklist-long': [
+    ['a docked multi-select question of nine checklist lines with Other last, nothing checked, 0 selected and Submit disabled',
+      (o) => o.questionCard?.checkboxes === 9 && o.questionCard.otherLast === true && JSON.stringify(o.questionCard.checked) === '[]'
+        && o.questionCard.count === '0 selected' && o.questionCard.submitEnabled === false, (o) => JSON.stringify(o.questionCard)],
+    ['the nine lines as a checklist: stacked one per line, no row border or background, every checkbox visible',
+      (o) => checklists(o.questionCard?.checklists, 1) && o.questionCard.checklists[0].rows === 9, (o) => JSON.stringify(o.questionCard?.checklists)],
+    ['the lines scroll inside the card', (o) => o.questionCard?.choicesScroll === true, (o) => JSON.stringify(o.questionCard?.choicesScroll)],
+    ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
+    ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
+      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,

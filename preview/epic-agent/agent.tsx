@@ -298,6 +298,25 @@ function multiQuestion(): AgentChatSnapshot {
   }
 }
 
+/** A multi-select question longer than the docked card: nine options with descriptions and Other, as a checklist. */
+function longChecklistQuestion(): AgentChatSnapshot {
+  const checks = [
+    ['Lint', 'ESLint over the changed files'], ['Typecheck', 'Both tsconfig projects'], ['Unit tests', 'Vitest for the touched files'],
+    ['Coverage', 'Changed lines only'], ['Dead code', 'Knip over the exports'], ['Build', 'The production bundle'],
+    ['Captures', 'The preview states at both widths'], ['End to end', 'The built app against the fake CLIs'],
+    ['Contracts', 'The CLI and IPC contract tests']
+  ]
+  return {
+    ...multiQuestion(),
+    pending: {
+      id: 'question-checklist-long-1', kind: 'question', title: 'Which checks should run before the sprint lands?',
+      detail: 'Choose every check that applies.', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, multi: true,
+      options: [...checks.map(([label, description], index) => ({ id: `option_${index}`, label, description })), { id: 'text', label: 'Other' }]
+    }
+  }
+}
+
 /**
  * Every question of one ask as one form (the recorded OMP ask): a checkbox group with two defaults, a radio group with
  * its default and Other, and a free-text field, docked over the conversation.
@@ -632,6 +651,15 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked form of three questions')
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+    }
+  },
+  'question-checklist-long': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, longChecklistQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.agent-prompt-multi ul.agent-prompt-checklist'), 'the docked checklist of nine options')
+      await until(() => text($('.agent-prompt-count')) === '0 selected', '0 selected')
     }
   },
   'agent-magos-decided': {
@@ -1157,6 +1185,31 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
 }
 
 /**
+ * A checkbox group's layout: `checklist` when its options sit in `ul.agent-prompt-checklist`, how many option rows,
+ * whether they stack one per line (one left edge, each below the last), the widest row border, the backgrounds of the
+ * rows the pointer is not over, and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
+ */
+function checklistLayout(group: HTMLElement): Record<string, unknown> {
+  const list = group.querySelector<HTMLElement>('ul.agent-prompt-checklist')
+  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')].filter((row) => row.querySelector('input[type="checkbox"]'))
+  const boxes = rows.map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+  const rects = rows.map((row) => row.getBoundingClientRect())
+  const boxShows = (box: HTMLInputElement): boolean => {
+    const style = getComputedStyle(box)
+    const rect = box.getBoundingClientRect()
+    return rect.width >= 16 && rect.height >= 16 && style.appearance !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0
+  }
+  return {
+    layout: list !== null && rows.every((row) => list.contains(row)) ? 'checklist' : 'other',
+    rows: rows.length,
+    stacked: rects.every((rect, index) => index === 0 || (Math.abs(rect.left - rects[0].left) <= 1 && rect.top >= rects[index - 1].bottom - 1)),
+    rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
+    rowBackgrounds: [...new Set(rows.filter((row) => !row.matches(':hover')).map((row) => getComputedStyle(row).backgroundColor))],
+    boxesVisible: boxes.length > 0 && boxes.every(boxShows)
+  }
+}
+
+/**
  * The docked multi-select question: its legend, progress, checked option labels, count and Submit, whether each checked
  * option and Submit are in view, and the transcript's height beside it against its declared minimum; null without one.
  */
@@ -1164,6 +1217,7 @@ function questionObservations(): Record<string, unknown> | null {
   const form = $('.agent-prompt .agent-prompt-multi')
   if (form === null) return null
   const rows = [...form.querySelectorAll<HTMLElement>('label.agent-prompt-check')]
+  const list = form.querySelector<HTMLElement>('.agent-prompt-choices')
   const checkedRows = rows.filter((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked === true)
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
   return {
@@ -1173,6 +1227,9 @@ function questionObservations(): Record<string, unknown> | null {
     checked: checkedRows.map((row) => text(row.querySelector('.agent-prompt-check-label'))),
     count: text(form.querySelector('.agent-prompt-count')),
     submitEnabled: submit === null ? null : !submit.matches(':disabled'),
+    checklists: [checklistLayout(form)],
+    choicesScroll: list === null ? null : list.scrollHeight > list.clientHeight,
+    otherLast: (list?.lastElementChild?.querySelector('textarea') ?? null) !== null,
     ...questionLayout(form, checkedRows)
   }
 }
@@ -1208,6 +1265,8 @@ function formObservations(): Record<string, unknown> | null {
     submitEnabled: submits.length === 1 ? !submits[0].matches(':disabled') : null,
     legendsInView,
     fieldsScroll: list === null ? null : list.scrollHeight > list.clientHeight,
+    checklists: fields.filter((field) => kind(field) === 'checkbox').map(checklistLayout),
+    radioChecklists: fields.filter((field) => kind(field) === 'radio' && field.querySelector('.agent-prompt-checklist') !== null).length,
     ...questionLayout(form, checkedRows)
   }
 }
@@ -1762,7 +1821,7 @@ function render(mount: Mount, context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true
 }

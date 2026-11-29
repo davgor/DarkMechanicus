@@ -422,12 +422,32 @@ describe('the chat composer card', () => {
 })
 
 describe('the docked multi-select card beside the transcript', () => {
-  it('keeps the transcript at its declared minimum and the options to one line each', () => {
+  const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
+
+  it('keeps the transcript at its declared minimum and each description to one line', () => {
     const chat = rulesOf(SHEETS['./agentChat/agentChat.css'] ?? '')
     expect(chat.get('.agent-chat')?.['--agent-transcript-min']).toBe('96px')
     expect(chat.get('.agent-chat-scroll')?.['min-height']).toBe('var(--agent-transcript-min)')
-    const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
     expect(prompt.get('.agent-prompt-check-description')).toMatchObject({ 'white-space': 'nowrap', 'text-overflow': 'ellipsis' })
-    expect(prompt.get('.agent-prompt-check-text')?.display).toBe('flex')
+  })
+
+  it('draws a multi-select question as a checklist: bare stacked lines, no border, pill or fill, checked or not', () => {
+    expect(prompt.get('.agent-prompt-checklist')).toMatchObject({ margin: '0', padding: '0', 'list-style': 'none' })
+    expect(prompt.get('.agent-prompt-field .agent-prompt-checklist')?.['grid-template-columns']).toBe('minmax(0, 1fr)')
+    for (const row of ['.agent-prompt-checklist .agent-prompt-check', '.agent-prompt-checklist .agent-prompt-check:has(input:checked)']) {
+      expect(prompt.get(row), row).toMatchObject({ border: '0', background: 'transparent' })
+    }
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check-text')?.['flex-direction']).toBe('column')
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:hover')?.background).toBe('var(--accent-soft)')
+  })
+
+  it('shows a native checkbox of at least 16 px in the theme accent, with a keyboard focus ring on the box', () => {
+    const box = { ...prompt.get('.agent-prompt-check input'), ...prompt.get('.agent-prompt-checklist .agent-prompt-check input') }
+    expect(box.appearance).not.toBe('none')
+    expect(parseFloat(box.width)).toBeGreaterThanOrEqual(16)
+    expect(parseFloat(box.height)).toBeGreaterThanOrEqual(16)
+    expect(box['accent-color']).toBe('var(--accent)')
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check input:focus-visible')).toMatchObject({ outline: '2px solid var(--accent)' })
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:has(input:focus-visible)')?.outline).toBe('none')
   })
 })
