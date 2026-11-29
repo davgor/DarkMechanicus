@@ -1,11 +1,15 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkAtlasDir, checkSceneDir, paneLimit, pngInfo, relativeLuminance, ROLE_ACTIONS } from './check-atlas.mjs'
+import { checkAtlasDir, checkSceneDir, contrastSet, pngInfo, ROLE_ACTIONS } from './check-atlas.mjs'
+import { blurredDisplay, paneTheme } from './contrast.mjs'
+import { applyDownscale, MANIFEST, originalsReader } from './downscale.mjs'
+import { writeZip } from './zip.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..', '..')
@@ -258,30 +262,205 @@ describe('check-atlas on the shipped atlases', () => {
   })
 })
 
-describe('check-atlas scene limit (paneLimit)', () => {
-  const limit = paneLimit()
+/**
+ * A repository root with one display-size atlas folder `assets/role` (factor 2), its manifest, a provenance doc and
+ * the originals laid out by repository path, written by downscale.mjs's own recipe.
+ */
+function displayRepo() {
+  const root = mkdtempSync(join(tmpdir(), 'check-originals-'))
+  dirs.push(root)
+  const originals = join(root, 'originals')
+  const write = (base, path, buf) => {
+    mkdirSync(dirname(join(base, path)), { recursive: true })
+    writeFileSync(join(base, path), buf)
+  }
+  const original = encodePng(goodSheet())
+  const atlas = {
+    schemaVersion: 1, cell: { width: 512, height: 512 }, frameOrder: 'row-major', actions: { idle: clip('idle.png') }
+  }
+  const atlasText = `${JSON.stringify(atlas, null, 2)}\n`
+  write(originals, 'assets/role/idle.png', original)
+  write(originals, 'assets/role/atlas.json', Buffer.from(atlasText))
+  write(root, 'docs/sprites.md', Buffer.from(`| idle.png | \`${createHash('sha256').update(original).digest('hex')}\` |\n`))
+  write(root, MANIFEST, Buffer.from(JSON.stringify({
+    files: [{ path: 'assets/role/idle.png', provenance: 'docs/sprites.md', factor: 2, display: { cellCss: 120 } }],
+    atlases: [{ path: 'assets/role/atlas.json' }]
+  })))
+  mkdirSync(join(root, 'assets', 'role'), { recursive: true })
+  applyDownscale(root, originalsReader(originals))
+  return { root, originals, dir: join(root, 'assets', 'role') }
+}
 
-  it('derives the limit from --glass-bg-pane-antics, --bg and --muted so --muted keeps 4.5:1', () => {
-    const muted = relativeLuminance({ r: 0x9c, g: 0x92, b: 0x84 })
-    expect(limit.maxComposite).toBeCloseTo((muted + 0.05) / 4.5 - 0.05, 10)
-    const styles = readFileSync(join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8')
-    const alpha = Number(/--glass-bg-pane-antics:\s*rgba\(21, 18, 17, ([\d.]+)\);/.exec(styles)?.[1])
-    expect(limit.pane).toEqual({ r: 21, g: 18, b: 17, a: alpha })
+describe('check-atlas --originals (display-size art, DM-1174)', () => {
+  it('passes recipe(original) with C2PA on the original, and says when the originals were not checked', () => {
+    const { root, originals, dir } = displayRepo()
+    expect(readFileSync(join(dir, 'idle.png')).readUInt32BE(16)).toBe(768)
+    expect(pngInfo(readFileSync(join(dir, 'idle.png'))).c2pa).toBe(false)
+    expect(checkAtlasDir(dir, { root, originals })).toMatchObject({ errors: [], originalsChecked: true })
+    expect(checkAtlasDir(dir, { root })).toMatchObject({ errors: [], originalsChecked: false })
   })
 
-  it('reads the Antics pane tint, not the plain pane tint, and refuses one that is not a --bg tint', () => {
-    const css = (antics) => `--bg: #151211; --muted: #9c9284; --glass-bg-pane: rgba(21, 18, 17, 0.5); --glass-bg-pane-antics: ${antics};`
-    const white = { r: 255, g: 255, b: 255 }
-    expect(paneLimit(css('rgba(21, 18, 17, 0.9)')).pane.a).toBe(0.9)
-    expect(paneLimit(css('rgba(21, 18, 17, 0.9)')).compositeLuminance(white))
-      .toBeLessThan(paneLimit(css('rgba(21, 18, 17, 0.8)')).compositeLuminance(white))
-    expect(() => paneLimit(css('rgba(33, 27, 24, 0.9)'))).toThrow('--glass-bg-pane-antics is no longer a --bg tint')
-    expect(() => paneLimit('--bg: #151211; --muted: #9c9284;')).toThrow('styles.css has no --glass-bg-pane-antics')
+  it('reads the originals from a ZIP archive too', () => {
+    const { root, originals, dir } = displayRepo()
+    const zip = join(root, 'originals.zip')
+    writeFileSync(zip, writeZip(['assets/role/atlas.json', 'assets/role/idle.png'].map((p) => [p, readFileSync(join(originals, p))])))
+    expect(checkAtlasDir(dir, { root, originals: zip }).errors).toEqual([])
+  })
+
+  it('refuses a committed file with one byte changed, naming the file', () => {
+    const { root, originals, dir } = displayRepo()
+    const committed = readFileSync(join(dir, 'idle.png'))
+    committed[committed.length - 20] ^= 1
+    writeFileSync(join(dir, 'idle.png'), committed)
+    const { errors } = checkAtlasDir(dir, { root, originals })
+    expect(errors).toContain('assets/role/idle.png: the committed file is not recipe(original) at factor 2')
+    expect(errors.some((e) => e.startsWith('assets/role/idle.png: committed sha256'))).toBe(true)
+  })
+
+  it('refuses a missing original, naming the file', () => {
+    const { root, originals, dir } = displayRepo()
+    rmSync(join(originals, 'assets', 'role', 'idle.png'))
+    expect(checkAtlasDir(dir, { root, originals }).errors)
+      .toContain('assets/role/idle.png: original missing from the originals archive')
+  })
+
+  it('refuses an original without its C2PA manifest, or whose sha256 is not the provenance doc\'s', () => {
+    const { root, originals, dir } = displayRepo()
+    writeFileSync(join(originals, 'assets', 'role', 'idle.png'), encodePng(goodSheet(), { c2pa: false }))
+    const { errors } = checkAtlasDir(dir, { root, originals })
+    expect(errors).toContain('assets/role/idle.png: the original has no C2PA manifest (caBX chunk)')
+    expect(errors.some((e) => /the original's sha256 [0-9a-f]{64} is not in its provenance doc docs\/sprites\.md/.test(e))).toBe(true)
+  })
+
+})
+
+describe('check-atlas --originals on atlases and original geometry', () => {
+  it('refuses a committed atlas.json that is not the original divided by its factor', () => {
+    const { root, originals, dir } = displayRepo()
+    rewriteAtlas(dir, (atlas) => {
+      atlas.actions.idle.footAnchor.y = 219
+    })
+    expect(checkAtlasDir(dir, { root, originals }).errors)
+      .toContain('assets/role/atlas.json: the committed atlas.json is not the original\'s divided by its factors')
+  })
+
+  it('runs the geometric rules on the original sheet', () => {
+    const { root, originals, dir } = displayRepo()
+    const clipped = goodSheet()
+    fill(clipped, [156, 140, 511, 440])
+    writeFileSync(join(originals, 'assets', 'role', 'idle.png'), encodePng(clipped))
+    expect(checkAtlasDir(dir, { root, originals }).errors).toContain('idle (original) frame 1 (f1): clipped at the right (margin 0 px < 4)')
+  })
+
+})
+
+describe('check-atlas on display-size folders and scene layers', () => {
+  it('refuses a small-cell sheet with no manifest entry', () => {
+    const { dir } = folder(['idle'])
+    rewriteAtlas(dir, (atlas) => {
+      atlas.cell = { width: 256, height: 256 }
+      atlas.actions.idle.frames = atlas.actions.idle.frames.map((f) => ({ ...f, x: f.x / 2, y: f.y / 2, width: 256, height: 256 }))
+    })
+    expect(checkAtlasDir(dir).errors).toEqual([`idle: a 256 px cell needs an entry in ${MANIFEST}`])
+  })
+
+  it('checks every committed display-size folder against its manifest entries', () => {
+    for (const role of ['magos', 'lexmechanic', 'inquisitor', 'servitor', 'techmarine']) {
+      expect(checkAtlasDir(join(ROOT, 'src', 'renderer', 'src', 'assets', 'antics', role), { role }).errors).toEqual([])
+    }
+  })
+
+  it('refuses a scene layer committed below its largest display size at 150 % DPI', () => {
+    const root = mkdtempSync(join(tmpdir(), 'check-scene-size-'))
+    dirs.push(root)
+    mkdirSync(join(root, 'scene'), { recursive: true })
+    const prop = canvas(40, 40)
+    fill(prop, [10, 10, 30, 30], [40, 30, 28, 255])
+    const buf = encodePng(prop, { c2pa: false })
+    writeFileSync(join(root, 'scene', 'crate.png'), buf)
+    const entry = (cssWidth) => ({
+      path: 'scene/crate.png', provenance: 'docs/x.md', factor: 2, display: { cssWidth, cssHeight: cssWidth },
+      original: { width: 80, height: 80 }, committed: { sha256: createHash('sha256').update(buf).digest('hex') }
+    })
+    mkdirSync(dirname(join(root, MANIFEST)), { recursive: true })
+    writeFileSync(join(root, MANIFEST), JSON.stringify({ files: [entry(26)], atlases: [] }))
+    expect(checkSceneDir(join(root, 'scene'), { root }).errors).toEqual([])
+    writeFileSync(join(root, MANIFEST), JSON.stringify({ files: [entry(30)], atlases: [] }))
+    expect(checkSceneDir(join(root, 'scene'), { root }).errors)
+      .toEqual(['crate.png: 40x40 is below its largest display size at 150 % DPI (45x45; 30x30 CSS px)'])
   })
 })
 
+describe('the blurred-display contrast rule (contrast.mjs)', () => {
+  const theme = paneTheme()
+  const dark = [40, 30, 28, 255]
+
+  /** A dark 64x64 prop layer with `paint` applied, drawn at its own size under the pane's 4 px blur. */
+  function layer(paint) {
+    const img = canvas(64, 64)
+    fill(img, [0, 0, 63, 63], dark)
+    paint(img)
+    return { name: 'layer', img, sigma: theme.blurPx }
+  }
+
+  it('reads the Antics pane tint and blur, and refuses a tint that is not a --bg tint', () => {
+    const css = (antics, blur = '4px') =>
+      `--bg: #151211; --ink: #ece6da; --muted: #9c9284; --glass-bg-pane-antics: ${antics}; --glass-blur-antics: ${blur};`
+    expect(paneTheme(css('rgba(21, 18, 17, 0.9)'))).toMatchObject({ pane: { a: 0.9 }, blurPx: 4 })
+    expect(() => paneTheme(css('rgba(33, 27, 24, 0.9)'))).toThrow('--glass-bg-pane-antics is no longer a --bg tint')
+    expect(() => paneTheme(css('rgba(21, 18, 17, 0.9)', '1em'))).toThrow('--glass-blur-antics is not a px length')
+    expect(() => paneTheme('--bg: #151211;')).toThrow('styles.css has no --glass-bg-pane-antics')
+    const styles = readFileSync(join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8')
+    const alpha = Number(/--glass-bg-pane-antics:\s*rgba\(21, 18, 17, ([\d.]+)\);/.exec(styles)?.[1])
+    expect(theme.pane).toEqual({ r: 21, g: 18, b: 17, a: alpha })
+    expect(theme.blurPx).toBeLessThanOrEqual(4)
+  })
+
+  it('passes a lone 1 px white dot at a lighter tint: the blur spreads it below the limit', () => {
+    const dot = layer((img) => fill(img, [32, 32, 32, 32], [255, 255, 255, 255]))
+    const result = blurredDisplay([dot], theme, { a: 0.7 })
+    expect(result.passes).toBe(true)
+    expect(result.lightestAlpha).toBeLessThan(0.7)
+    // Without the blur the same dot needs the old dark tint.
+    expect(blurredDisplay([{ ...dot, sigma: 0 }], theme, { a: 0.7 }).passes).toBe(false)
+  })
+
+  it('fails a solid white 20 px block at the lighter tint: only the dark limit passes', () => {
+    const block = layer((img) => fill(img, [20, 20, 39, 39], [255, 255, 255, 255]))
+    expect(blurredDisplay([block], theme, { a: 0.7 }).passes).toBe(false)
+    const { lightestAlpha } = blurredDisplay([block], theme)
+    expect(lightestAlpha).toBeGreaterThanOrEqual(0.88)
+    expect(blurredDisplay([block], theme, { a: lightestAlpha }).passes).toBe(true)
+    expect(blurredDisplay([block], theme, { a: lightestAlpha - 0.01 }).passes).toBe(false)
+  })
+
+})
+
+describe('the blurred-display contrast set', () => {
+  const theme = paneTheme()
+
+  it('composites a prop over the blurred backdrop\'s brightest colour, and counts the scrim and flat fills', () => {
+    const backdrop = canvas(32, 32)
+    fill(backdrop, [0, 0, 31, 31], [120, 90, 60, 255])
+    const clear = canvas(32, 32)
+    const result = blurredDisplay([{ name: 'backdrop', img: backdrop, sigma: 4, backdrop: true }, { name: 'clear', img: clear, sigma: 4 }], theme)
+    expect(result.ground).toEqual({ r: 120, g: 90, b: 60 })
+    expect(result.layers[1].brightest).toMatchObject({ r: 120, g: 90, b: 60 })
+    const white = [{ name: 'fill', colour: { r: 255, g: 255, b: 255 } }]
+    expect(blurredDisplay([], theme, { fills: white, a: 0.7 }).passes).toBe(false)
+    expect(blurredDisplay([], theme, { fills: white, a: 0.7, scrim: 0.8 }).passes).toBe(true)
+  })
+
+  it('holds the committed contrast set (scene, actors, bubble fill) to --glass-bg-pane-antics, the lightest tint that passes', () => {
+    const result = contrastSet({ theme })
+    expect(result.passes).toBe(true)
+    expect(result.lightestAlpha).toBe(theme.pane.a)
+    expect(result.layers.map((l) => l.name)).toContain('bubble fill --panel-3')
+  }, 60_000)
+})
+
 describe('check-atlas --scene', () => {
-  const limit = paneLimit()
+  const theme = paneTheme()
 
   function sceneDir(files) {
     const dir = mkdtempSync(join(tmpdir(), 'check-scene-'))
@@ -297,33 +476,30 @@ describe('check-atlas --scene', () => {
     const prop = canvas(64, 64)
     fill(prop, [10, 10, 50, 50], [60, 50, 40, 255])
     const dir = sceneDir({ 'backdrop.png': encodePng(backdrop, { colorType: 2 }), 'console.png': encodePng(prop) })
-    expect(checkSceneDir(dir, limit).errors).toEqual([])
+    expect(checkSceneDir(dir, { theme }).errors).toEqual([])
   })
 
-  it('rejects an opaque prop, a missing C2PA manifest and a pixel too bright for the glass pane', () => {
-    const halfPane = paneLimit('--bg: #151211; --muted: #9c9284; --glass-bg-pane-antics: rgba(21, 18, 17, 0.5);')
+  it('rejects an opaque prop, a missing C2PA manifest and a layer too bright for the glass pane', () => {
+    const halfPane = { ...theme, pane: { ...theme.pane, a: 0.5 } }
     const prop = canvas(64, 64)
     fill(prop, [0, 0, 63, 63], [40, 30, 28, 255])
     const bright = canvas(64, 64)
-    fill(bright, [20, 20, 21, 20], [255, 255, 255, 255])
+    fill(bright, [20, 20, 43, 43], [255, 255, 255, 255])
     const dir = sceneDir({ 'crate.png': encodePng(prop, { c2pa: false }), 'lamp.png': encodePng(bright) })
-    const { errors, brightest } = checkSceneDir(dir, halfPane)
+    const { errors } = checkSceneDir(dir, { theme: halfPane })
     expect(errors[0]).toBe('crate.png: no C2PA manifest (caBX chunk); only unedited ImageGen output is accepted')
     expect(errors[1]).toBe('crate.png: a prop needs true alpha (corner alpha 255 > 2)')
-    expect(errors[2]).toMatch(/^lamp\.png: 2 px too bright under the glass pane \(brightest at 20,20/)
-    const lamp = brightest.find((b) => b.file === 'lamp.png')
-    expect(lamp).toMatchObject({ x: 20, y: 20 })
-    expect(lamp?.luminance).toBeCloseTo(1, 6)
+    expect(errors[2]).toMatch(/^lamp\.png: too bright under the glass pane by the blurred-display rule \(lamp\.png: brightest blurred rgb\(255, 255, 255\)/)
   })
 
-  it('prints the brightest pixel with --max-luminance, which implies --scene', () => {
+  it('prints each layer\'s brightest blurred colour with --max-luminance, which implies --scene', () => {
     const prop = canvas(32, 32)
     fill(prop, [8, 8, 9, 9], [30, 30, 30, 255])
     const dir = sceneDir({ 'gear.png': encodePng(prop) })
     for (const cli of [run(dir, '--scene', '--max-luminance'), run('--max-luminance', dir)]) {
       expect(cli.code).toBe(0)
-      expect(cli.out).toMatch(/limit: composite luminance under --glass-bg-pane-antics <= 0\.0\d{3}/)
-      expect(cli.out).toMatch(/gear\.png: brightest 8,8 luminance 0\.0130, composite 0\.0\d{3}/)
+      expect(cli.out).toMatch(/blurred-display rule under --glass-bg-pane-antics/)
+      expect(cli.out).toMatch(/gear\.png: brightest blurred rgb\(\d+, \d+, \d+\), worst --muted \d+\.\d\d:1, lightest pane alpha 0/)
     }
     expect(run(dir, '--max-luminance', '--role', 'servitor').out).toContain('--role does not apply to --scene or --max-luminance')
   })

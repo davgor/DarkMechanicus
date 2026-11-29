@@ -88,3 +88,15 @@ clasp and belt pouch) at the canonical scale, and no frame is clipped. Measured 
 `node scripts/antics/check-atlas.mjs src/renderer/src/assets/antics/magos --role magos` passes (canvas, C2PA, corner
 alpha, margins, foot anchors and the seven required actions, including the two reused Cults sheets), and
 `src/renderer/src/antics/atlases.test.ts` checks the folder against the action table.
+
+## Display-size copies (DM-1174)
+
+The repository holds display-size copies of these sheets, written by `scripts/antics/downscale.mjs` (recipe `antics-box-premultiplied@1`, factor below) from the ImageGen originals. The originals, C2PA manifests intact, are archived in [`antics-art-originals-s6.zip`](https://github.com/davgor/DarkMechanicus/releases/download/antics-art-originals-s6/antics-art-originals-s6.zip) ([art-originals.md](art-originals.md)); the provenance sha256 values above are the originals'. The committed files carry no C2PA manifest; `node scripts/antics/check-atlas.mjs <folder> --originals <zip>` proves each one is the recipe applied to its archived original.
+
+| File | Factor | Original (ImageGen output, archived) sha256 | Committed (display size) sha256 | Size | Bytes (original → committed) |
+| --- | --- | --- | --- | --- | --- |
+| `climb.png` | 2× | `fe24380c2b880691b5144422b6d145dee12cec8f14856dce76f8e06cccd0e3f7` | `9e5f7f2a713390b82c64818e354e86dd07ed316cded839a801a3ecbf5f320747` | 1536×1024 → 768×512 | 2,333,646 → 611,127 |
+| `jump.png` | 2× | `4f80d1dd1c3e23090184b9424a4e120e65449da5bf5d68b62552fe76051e9c5e` | `2564fdc3759b26d2590e67d1076c569924d1514ebe3f1ffb47e2da939ceab2d4` | 1536×1024 → 768×512 | 2,327,880 → 561,159 |
+| `run.png` | 2× | `75b6310058925c4c06bba0fc9a6bbdb1911220ea551e421a98f43fcea47d02ef` | `2caedf8acd2cab1ef39dac224c122950b033c9f95db74f3758f847d0e016494b` | 1536×1024 → 768×512 | 2,414,744 → 577,615 |
+| `stumble.png` | 2× | `32d567d5a5a5ec427c9c8668bf8aa3f64ef981c2932fb08b8d48c56a07d8013f` | `aa1272087ae1e51f0d1bae740c7f65e28a5f9d65d4f50d7c981252e84d9aa7a5` | 1536×1024 → 768×512 | 2,331,563 → 438,777 |
+| `walk.png` | 2× | `3443c0ac8d21a728015435c0c2d3a672503673a8019d0032807a9bedca19b71a` | `edbf217a8e5db877bcea5d2125d221a446286cce46a1672bd084a00600c2abe4` | 1536×1024 → 768×512 | 2,380,923 → 478,439 |

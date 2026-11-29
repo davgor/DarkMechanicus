@@ -90,11 +90,11 @@ function useClock(): number {
 const TILE = 140
 const CELL_SIZE = 110
 
-function Animated({ clip, url, time, tone }: { clip: Clip; url: string; time: number; tone: string }): JSX.Element {
+function Animated({ clip, cell, url, time, tone }: { clip: Clip; cell: Atlas['cell']; url: string; time: number; tone: string }): JSX.Element {
   const cycle = clip.frames.length * 1000 / clip.fps + (clip.loop ? 0 : 600)
   const elapsed = clip.loop ? time : time % cycle
   const sheet: SpriteSheet<'clip'> = {
-    atlas: { cell: { width: 512, height: 512 }, actions: { clip } }, images: { clip: url }, cellSize: CELL_SIZE,
+    atlas: { cell, actions: { clip } }, images: { clip: url }, cellSize: CELL_SIZE,
     facing: artFacing(clip)
   }
   const pose = spritePlacement({ action: 'clip', elapsed, progress: (time % cycle) / cycle, facing: 'right',
@@ -104,10 +104,13 @@ function Animated({ clip, url, time, tone }: { clip: Clip; url: string; time: nu
   </div>
 }
 
-/** The whole sheet with each cell's outline, frame name and foot-anchor line, so every frame can be inspected. */
-function FrameGrid({ clip, url }: { clip: Clip; url: string }): JSX.Element {
-  const scale = 0.25
-  return <div className="antics-grid" style={{ width: 1536 * scale, height: 1024 * scale, backgroundImage: `url("${url}")` }}>
+/**
+ * The whole sheet with each cell's outline, frame name and foot-anchor line, so every frame can be inspected. A
+ * display-size sheet (docs/antics/art-originals.md) is shown at the same size as a full-size one.
+ */
+function FrameGrid({ clip, cell, url }: { clip: Clip; cell: Atlas['cell']; url: string }): JSX.Element {
+  const scale = 128 / (clip.cell ?? cell).width
+  return <div className="antics-grid" style={{ width: 384, height: 256, backgroundImage: `url("${url}")` }}>
     {clip.frames.map((frame) => {
       const anchor = frame.footAnchor ?? clip.footAnchor
       return <div key={frame.name} className="antics-cell"
@@ -133,8 +136,8 @@ function ActionRow({ folder, action, time }: { folder: Folder; action: string; t
       <span>{clip.loop ? 'loop' : 'once'} · {clip.fps} fps · art faces {artFacing(clip)}</span>
       <span>{clip.image}</span>
     </div>
-    {(['light', 'dark', 'backdrop'] as const).map((tone) => <Animated key={tone} clip={clip} url={url} time={time} tone={tone} />)}
-    <FrameGrid clip={clip} url={url} />
+    {(['light', 'dark', 'backdrop'] as const).map((tone) => <Animated key={tone} clip={clip} cell={folder.atlas.cell} url={url} time={time} tone={tone} />)}
+    <FrameGrid clip={clip} cell={folder.atlas.cell} url={url} />
   </div>
 }
 

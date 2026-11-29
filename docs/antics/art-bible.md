@@ -158,7 +158,8 @@ fallback, optional `renderScale`, and an `atlas.json` with the schema of `src/re
 `check-atlas.mjs <dir> [--role <role>]` enforces these numbers; they are fixed (revision 19) and are not loosened:
 
 - each sheet carries a C2PA manifest (`caBX` chunk). ImageGen writes it and an edited or re-encoded file loses it,
-  so "no hand-painted edits" is checkable;
+  so "no hand-painted edits" is checkable. For display-size art (below) the manifest is checked on the archived
+  original, not on the committed copy;
 - every cell's four corner pixels have alpha ≤ 2;
 - each frame's alpha > 16 bounds stay at least 4 px inside its cell on every side (the failure names the frame and
   the side);
@@ -167,6 +168,30 @@ fallback, optional `renderScale`, and an `atlas.json` with the schema of `src/re
 
 With these numbers all ten mascot atlases (the nine shipped before Antics, unchanged, and DM-1076's `wave`) and all
 seven Cults Magos atlases pass.
+
+### Display-size art and the originals archive (DM-1174)
+
+The person's decision of 2026-11-29: the repository holds **display-size copies** of the Antics art, and the
+**full-size ImageGen originals, with their C2PA manifests,** live in
+[`antics-art-originals-s6.zip`](https://github.com/davgor/DarkMechanicus/releases/download/antics-art-originals-s6/antics-art-originals-s6.zip)
+on the `antics-art-originals-s6` prerelease (never Latest). [art-originals.md](art-originals.md) records the archive
+(sha256 `bb09a9cd8cd56b292350c23afb920fe26875414b014607de7129c526cce18e38`), the scope, the recipe and the bytes.
+
+- **Scope:** every PNG under `src/renderer/src/assets/antics/**` and the mascot's `wave.png`. Out of scope by decision:
+  the mascot's other atlases and the Cults atlases under `assets/magos/` (already on `main`; shrinking them saves nothing
+  there and would rewrite shipped art), and the identity masters in `build/antics/`, which stay as committed.
+- **Recipe:** `scripts/antics/downscale.mjs`, `antics-box-premultiplied@1`: an integer box filter over premultiplied
+  alpha with fixed rounding and a fixed PNG encoder, so the original's sha256 plus the recipe reproduce the committed
+  sha256. Atlas cells, frames and foot anchors are divided exactly by the factor; `renderScale` is unchanged, so the
+  CSS size is too.
+- **Factors:** actors 2× (256 px cells: the largest dooder is 120 CSS px per cell at 1920×1080, 180 device px at
+  150 % DPI, so 4×'s 128 px cells would look soft); scene layers per layer, each kept at its largest display size at
+  150 % DPI (recorded in `src/renderer/src/assets/antics/downscale.json`).
+- **Checks:** `check-atlas.mjs <folder> --originals <zip>` verifies C2PA, the provenance sha256 and the recipe on every
+  original and runs the geometric rules above on the originals; without `--originals` it checks the committed sizes,
+  schema and manifest and says the originals were not checked.
+- **History:** the full-size blobs stay in the sprint branch's history; the sprint lands on `main` as one squash
+  commit, so `main` never receives them.
 
 **Recorded exemption: the mascot's `drill.png`.** Its six anchors were measured on the drill's faint contact edge
 (DM-487) and sit 3–5 px below the lowest alpha > 128 row (frames 1, 2, 4 and 6 are 4, 3, 4 and 5 px off). The art is
@@ -182,7 +207,7 @@ requested margins are not honoured exactly (60 px asked, 37 px got), so prompts 
 
 ## Scene style and luminance limit
 
-The scene (DM-1079, `src/renderer/src/assets/antics/scene/`, provenance in [sprites-scene.md](sprites-scene.md)) is a
+The scene (DM-1079, `src/renderer/src/assets/antics/scene/`, provenance in [sprites-scene.md](sprites-scene.md), originals in [art-originals.md](art-originals.md)) is a
 side-view Mechanicus workshop in the mascot's painted style, sitting behind the chat's glass: a `backdrop.png` far wall
 (opaque, 1536×1024, painted floor band from y 864, laid out with CSS `cover` anchored at the bottom; up to 1.5×
 upscaling is accepted, so it covers windows up to about 2300×1530) and separate true-alpha prop sprites the scene map
@@ -192,9 +217,10 @@ original and short ("PRAISE THE OMNISSIAH THEN FILE A TICKET", "NO NECRONS PAST 
 ON AGAIN? RITE 7") and poke at Necrons: a "LOST & FOUND" crate holding a sad ray-gun, a "DO NOT WAKE" sign on a
 sarcophagus-shaped tea urn, "NECRON TOMB TOURS - NOW 60 MILLION YEARS LATE". No characters in the scene art; dooders
 are sprites. `check-atlas.mjs <dir> --scene` (or `--max-luminance`, which implies `--scene`) checks a scene folder (no
-`atlas.json`): every PNG carries C2PA; a `backdrop*.png` may be opaque; every other PNG is a prop and needs true alpha
-(corner alpha ≤ 2); and every visible pixel (alpha > 16) obeys the limit below. `--max-luminance` prints each file's
-brightest pixel.
+`atlas.json`): every original carries C2PA (`--originals`); a `backdrop*.png` may be opaque; every other PNG is a prop
+and needs true alpha (corner alpha ≤ 2); every display-size layer holds its largest display size at 150 % DPI; and every
+layer passes the blurred-display rule below. `--max-luminance` prints each layer's brightest blurred colour and the
+lightest pane alpha it allows.
 
 **Stations the map needs.** The scene supplies at least three cogitators that allow `type` (and `inspect`), at least
 one cogitator that allows `repair` (`cogitator-c`, the broken console with its hatch open), and a reachable `carry`
@@ -204,25 +230,30 @@ is clamped): **every two stations are at least 80 px apart, and every station is
 surface**, at every window size the map supports. The engine fixture (`antics/engine/fixtureScene.ts`) follows this,
 and DM-1082's `sceneMap.test.ts` should hold `scene.json` to it.
 
-**Deriving the limit.** While Antics is on, the transcript pane is tinted `--glass-bg-pane-antics`,
-`rgba(21, 18, 17, a)`: `--bg` (`#151211`) at alpha `a`. A scene pixel `P` seen through it is the source-over blend in
-sRGB, as browsers composite: `C = a · --bg + (1 − a) · P`. Body text inside the pane keeps WCAG 4.5:1 when `--muted`
-(`#9c9284`, the quietest text, relative luminance 0.2929) holds 4.5:1 on `C`:
+**The blurred-display rule (revision 24).** While Antics is on, the transcript pane is tinted `--glass-bg-pane-antics`,
+`rgba(21, 18, 17, a)` (`--bg` at alpha `a`), and the panes blur what is under them by `--glass-blur-antics` (4 px, the
+revision 19 cap). Text in the pane must keep WCAG 4.5:1 for `--ink` and `--muted` (`#9c9284`, the quietest text) over
+what the pane actually shows. Each layer of the contrast set (every scene layer, every actor atlas in
+`downscale.json`, and the bubble fill) is judged as displayed:
 
-$$\frac{L(\text{--muted}) + 0.05}{L(C) + 0.05} \ge 4.5 \iff L(C) \le \frac{0.2929 + 0.05}{4.5} - 0.05 = 0.0262$$
+1. at its largest display size, so the 4 px CSS blur is `4 × image width / CSS width` image pixels;
+2. a prop or actor is first composited over the ground under it, the blurred backdrop's brightest colour;
+3. blurred with the CSS Gaussian (the Filter Effects three-box approximation);
+4. seen through the scrim (if the stage adds one) and the pane tint, `C = a · --bg + (1 − a) · P` in sRGB.
 
-So every scene pixel must satisfy `L(a · --bg + (1 − a) · P) ≤ 0.0262`. The checker reads the three tokens from
-`src/renderer/src/styles.css` each run, so the limit follows the theme; it refuses a pane tint that is not `--bg`.
+The bound is the **maximum** over every pixel of every layer (a worst case, never a percentile): for every blurred
+colour `P`, `(L(--ink) + 0.05) / (L(C) + 0.05) ≥ 4.5` and the same for `--muted`, which binds. The math is one
+function, `blurredDisplay` in `scripts/antics/contrast.mjs`; `check-atlas.mjs --scene` and `--contrast-set` use it and
+DM-1087's `sceneContrast.test.ts` imports it. The tokens are read from `src/renderer/src/styles.css` each run; a pane
+tint that is not `--bg` is refused.
 
-**Choosing `a`.** DM-1073 first derived the limit from the plain pane, `--glass-bg-pane` at 0.5, which allows only
-grey sRGB 71 or darker (Mechanicus red `#b51a1f` composites to 0.034, brass `#d69b4a` to 0.108): too strict for
-painted art. The Magos's decision was a separate Antics tint at the smallest alpha that keeps `--muted` at 4.5:1 over
-the real scene's brightest pixel. ImageGen paints pure-white specular dots even when the prompt asks for a dim,
-low-key scene (every DM-1079 prop peaks at sRGB 255 or near it; the backdrop alone peaks at `rgb(238, 198, 115)`,
-which needs 0.86). White needs `a = 0.89` (composite 0.0258; at 0.88 it is 0.0284), so `--glass-bg-pane-antics` is
-`rgba(21, 18, 17, 0.89)`, the lowest two-decimal alpha the scene passes at, and with it any sRGB pixel passes. The
-pane's backdrop blur only averages pixels, which never raises the brightest one. DM-1087 wires the token into Antics
-mode and proves `--ink` and `--muted` over the composited scene and actors.
+**Choosing `a`.** DM-1079 first took the brightest unblurred pixel: ImageGen paints pure-white specular dots on props
+and actors, and white needed `a = 0.89`. A lone dot is a few pixels; the pane's blur spreads it into its dark
+surroundings, so it no longer sets the tint, while a solid bright area wider than the blur still does
+(`check-atlas.test.mjs` holds both cases). Under the blurred-display rule the lightest two-decimal alpha the whole set
+passes is **0.86** (`node scripts/antics/check-atlas.mjs --contrast-set`; the binding layer is the Lexmechanic's `herd`
+at `--muted` 4.50:1, the scene alone would allow 0.81), so `--glass-bg-pane-antics` is `rgba(21, 18, 17, 0.86)`.
+`check-atlas.test.mjs` holds the token to the lightest passing alpha.
 
 ## Prompt templates
 
@@ -307,7 +338,9 @@ kept to the edges, a plain floor band along the bottom and no foreground objects
   and stood on the floor, a platform or the wall); `?state=scene-glass` adds a transcript-sized `.glass-strong` pane
   tinted `--glass-bg-pane-antics`. `node scripts/capture-agent-chat.mjs --page antics-scene --out <dir>` captures both
   at 1024×768 and 1440×900. It is a preview, not the scene map (DM-1082).
-- `node scripts/antics/check-atlas.mjs --max-luminance src/renderer/src/assets/antics/scene` checks the scene layers.
+- `node scripts/antics/check-atlas.mjs --max-luminance src/renderer/src/assets/antics/scene [--originals <zip>]` checks
+  the scene layers; `--contrast-set` runs the blurred-display rule over the whole contrast set.
+- `node scripts/antics/downscale.mjs --report` prints the bytes per file, per folder and in total.
 - `npx vitest run src/renderer/src/antics/atlases.test.ts` checks every `assets/antics/*` folder and the mascot folder
   against the table.
 

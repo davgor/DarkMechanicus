@@ -1,0 +1,1376 @@
+{
+  "$comment": "Display-size Antics art (DM-1174): scripts/antics/downscale.mjs writes each committed file from its ImageGen original (archived on the antics-art-originals-s6 release, docs/antics/art-originals.md); check-atlas.mjs --originals verifies it. display.cssWidth/cssHeight is a scene layer's largest CSS size at 1920x1080; the committed PNG must hold 1.5x that (150 % DPI).",
+  "recipe": {
+    "id": "antics-box-premultiplied",
+    "version": 1,
+    "deviceScale": 1.5,
+    "stage": {
+      "width": 1920,
+      "height": 1080
+    },
+    "actorCellCss": 120
+  },
+  "files": [
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/climb.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "e444f7fae95d89f3308ec23a8eaf97f16bcabb382bfa80089b34c62e9f7397dc",
+        "bytes": 1940949,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "7fde390a46988b0c2b24045b8cba0fe00c5dd0bc198b33122698015332370ca6",
+        "bytes": 324813,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/idle.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "95e6d9fb466f88586950f81c5b34bdfc81025b76bf3e441416d6820697e3d57b",
+        "bytes": 2108401,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "6f4c046de6b8d70618dc35f69bdeef5ea1cc111aa0c1c3ded3f0dc10b647d37f",
+        "bytes": 394566,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/inspect.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "2a3d2fbba043db566339a7f28641cd74de210a823caa9f4133f7ee9b0d8fc558",
+        "bytes": 2217166,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "95b798b52ffba714aa39deee49184d74c7a009621df7fccc6f5196b3c5b8089f",
+        "bytes": 503258,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/jump.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "ba16df022c2296dbd424c974acd5c574851a54fa18f33db7b27167e06f6bf621",
+        "bytes": 2104483,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "7d271aa8c0e98d0c6987fde9a4d7772077da99f9159b96a71921785c50cafbcc",
+        "bytes": 414471,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/run.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "faf5208db7df56a2ac54ed35da92f24738e88bc2872149768d77ab4ce679b5c7",
+        "bytes": 2235119,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "bd380bfc884f16e25c7058b3bfdd72a2502370631481e08b5d6b9e0cd8fb2440",
+        "bytes": 462566,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/stumble.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "84b13f25dd3076ed4f49c524c1eed405d9059e7409060cd8cd1a0aaba478f139",
+        "bytes": 2317611,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "c4c5be2519c7142987647ae11d1d6a57972f3f904bdf30d64f9cffc92952a7d0",
+        "bytes": 486244,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/type.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "54257247d5b4c92d65302af021ea5a79964b540e0a8908f553c19c4c200652cb",
+        "bytes": 2081736,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "41c2f8efe71411dd0e7a9409e82fab6c94a4372538eb6244537a59c48d7d93ea",
+        "bytes": 404567,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/walk.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "bc91b68a8083a0a3a999eee84b8eaa85fa0d28d34e1463916b8a9be8049a1f11",
+        "bytes": 2140033,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "7f8c04a1c3c3d18af82d1ad86ae90b6f94db98a6b1ae1258b9f1c14f213b13fd",
+        "bytes": 454448,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/wave.png",
+      "provenance": "docs/antics/sprites-inquisitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "326b9e1831150bdf4ef70aa3b55cfe64ac1cf4d2ff87efb63e980bdd3a3b5b47",
+        "bytes": 2380567,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "ed58c62f6f9ebe726ad4a0fd499758edabf0fca6e1be6364d9c3e47b424549a5",
+        "bytes": 665613,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/climb.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "eccd92fe34426c11c83377265e44124312547031cd472f29eea05f1f5a6e9f32",
+        "bytes": 2177629,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2fb3473cd8c1d3ef5a86f73df0c21029a802b1dc3d814b5e43d9f43d7e711cb1",
+        "bytes": 460303,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/herd.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "2efebd53b76608e521cc8012f634598cc170cb15a27e604b549eb21940ae94e6",
+        "bytes": 2324249,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "b2766f5004d3014e2c03e38836784d090958fd4e44468632eb56c95e4272164a",
+        "bytes": 454414,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/idle.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "b26e1bb0a9a8d4a437f988c9d9a9ca4eae19bb2822af794ea5d490b45e97d288",
+        "bytes": 2283781,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "5bb75636c6027895d8f0ae60671348b67c2cbf9372c0c78662109ce657f9f06a",
+        "bytes": 415301,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/jump.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "43d404186baab1b2bb03e247c6130ea45acf21004031d2c9ee72cb2bafb57f0b",
+        "bytes": 2186662,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "f79c965a94552bf4f58b6dcfbc7dedb8d819135e4ce7257af3d95a5898af02d2",
+        "bytes": 410084,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/run.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "d0f11c905c1231c0978f0b1ff87ca2b3a877a073d0c322577944acace43495cb",
+        "bytes": 2307511,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "a6030245880e3c804a762387aa2d9ba4527cfb61c41ae5a9cce40b11b34ee102",
+        "bytes": 478547,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/stumble.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "16a274398eaa611c5f21e80d8c5f313b0b7846b53b77bb7d155f81b6093c0f2a",
+        "bytes": 2468126,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "cadc84aedadabbc50213e7f6d946342ac8b2e5e5c03791b11e89d338949a55ff",
+        "bytes": 546294,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/walk.png",
+      "provenance": "docs/antics/sprites-lexmechanic.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "aed975a88f7f63281ed77798d419235420a58d22bd8979d430403a027cc9036b",
+        "bytes": 2227204,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "107e980dd4790e398fe334ea3cb21f35f403e77465265adeecba78e9b27fb0b3",
+        "bytes": 407883,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/climb.png",
+      "provenance": "docs/antics/sprites-magos.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "fe24380c2b880691b5144422b6d145dee12cec8f14856dce76f8e06cccd0e3f7",
+        "bytes": 2333646,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "9e5f7f2a713390b82c64818e354e86dd07ed316cded839a801a3ecbf5f320747",
+        "bytes": 611127,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/jump.png",
+      "provenance": "docs/antics/sprites-magos.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "4f80d1dd1c3e23090184b9424a4e120e65449da5bf5d68b62552fe76051e9c5e",
+        "bytes": 2327880,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2564fdc3759b26d2590e67d1076c569924d1514ebe3f1ffb47e2da939ceab2d4",
+        "bytes": 561159,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/run.png",
+      "provenance": "docs/antics/sprites-magos.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "75b6310058925c4c06bba0fc9a6bbdb1911220ea551e421a98f43fcea47d02ef",
+        "bytes": 2414744,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2caedf8acd2cab1ef39dac224c122950b033c9f95db74f3758f847d0e016494b",
+        "bytes": 577615,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/stumble.png",
+      "provenance": "docs/antics/sprites-magos.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "32d567d5a5a5ec427c9c8668bf8aa3f64ef981c2932fb08b8d48c56a07d8013f",
+        "bytes": 2331563,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "aa1272087ae1e51f0d1bae740c7f65e28a5f9d65d4f50d7c981252e84d9aa7a5",
+        "bytes": 438777,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/walk.png",
+      "provenance": "docs/antics/sprites-magos.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "3443c0ac8d21a728015435c0c2d3a672503673a8019d0032807a9bedca19b71a",
+        "bytes": 2380923,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "edbf217a8e5db877bcea5d2125d221a446286cce46a1672bd084a00600c2abe4",
+        "bytes": 478439,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/backdrop.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 1,
+      "display": {
+        "reason": "laid out with CSS cover: 1920x1280 CSS px on a 1920x1080 stage, 2880x1920 device px at 150 %, already above the 1536x1024 original",
+        "cssWidth": 1920,
+        "cssHeight": 1280
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "447707c50bb3718e3cdcdd6096ec754016fa2f0e6f2decd7c29f17bc08558cef",
+        "bytes": 1657130,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "447707c50bb3718e3cdcdd6096ec754016fa2f0e6f2decd7c29f17bc08558cef",
+        "bytes": 1657130,
+        "width": 1536,
+        "height": 1024
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/cargo-hopper.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 179,
+        "cssHeight": 179
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "ce67abace6d7401008392d5dd8cf33557e7b7ecb1d04257c69639cc1b8703131",
+        "bytes": 1921673,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "8d0f72f43dab40990c23ac89449db53e363d271da277c3fa3132a16148ea8623",
+        "bytes": 206448,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/cog-pile.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 6,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 92,
+        "cssHeight": 92
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "fb480688ffe755edc2c0527a0b67cde861104ddf0e33340a5070003199295368",
+        "bytes": 1506796,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "8c7105f4cd7b31404c7ba3c3e96b58244b6701c9106332d3fade5c76090ac12b",
+        "bytes": 53364,
+        "width": 209,
+        "height": 209
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/cogitator-a.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 251,
+        "cssHeight": 251
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "6cd973649514cac583b7c0ba1ca6ad3fda8676ec8973bfec66cdf974faa651ff",
+        "bytes": 1681459,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "91c9947a5f1fa9889726b0f5a028479d1ee697a8484d3c71343c99e2849a5047",
+        "bytes": 178491,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/cogitator-b.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 254,
+        "cssHeight": 254
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "bad0531eaa3eb7020c63f764cdef6cf453eb6199ce18622978041ca20827d1ea",
+        "bytes": 1408535,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "49ec9c814c973fe33550fe0321ae69733b0b12a9f806aa5b7b13263a72cb66e3",
+        "bytes": 151976,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/cogitator-c.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 217,
+        "cssHeight": 217
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "46ee2757cb8c2a79521d40b34320b52c92f0a519fa9f84513b638be4ca2622e8",
+        "bytes": 1748365,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "8a5212e72a83ca7017499dbd742a327184ecda6d3f737ce26d758f07ea938d26",
+        "bytes": 208600,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/crate-stack.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 195,
+        "cssHeight": 195
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "8899cffce445f3d15789949b11b3c1f71a80ae5168c31e80c05dde60bd7a1433",
+        "bytes": 1654717,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "f7841901f0a6c3e0cb4557ca3ca9dd0436898e17eb6cc6fe382f072dcb0daa79",
+        "bytes": 190300,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/door.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 2,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 273,
+        "cssHeight": 409
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "b2b02f4f5fc6da673cedb35b10104d84d7544ab4cb3784c3bd6ee9a7e5bcf9a7",
+        "bytes": 2390632,
+        "width": 1024,
+        "height": 1536
+      },
+      "committed": {
+        "sha256": "77c638bfdedacc58ae5aecd16c65bb47ee7cc82057dbf4b8e0006ef0cad7b220",
+        "bytes": 524491,
+        "width": 512,
+        "height": 768
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/incense-burner.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 6,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 135,
+        "cssHeight": 135
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "6e037e376da32fc500c530174250cffb68a623a39b8aa8dac6bef42971dbe50c",
+        "bytes": 986299,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "bcc7ac3004244287a4d10693c1e27ca7d1a12c897005fde2c3ba44a40e7ae5ef",
+        "bytes": 34491,
+        "width": 209,
+        "height": 209
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-do-not-wake.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 159,
+        "cssHeight": 159
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "81971823f89496180a1030cb6321bf3c36d69b10c22cb8b528009ecc6e0b940f",
+        "bytes": 1280324,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "328238df3553afae34eed0ebf419f2dff4cc92ced974748f869ca952f53358f6",
+        "bytes": 148582,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-file-a-ticket.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 2,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 264,
+        "cssHeight": 395
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "afb40c003c68ee4ea09119e8b0b114000b2bb921d55ce8f28adc92de965d853b",
+        "bytes": 2076960,
+        "width": 1024,
+        "height": 1536
+      },
+      "committed": {
+        "sha256": "fe19dabb5d464d6f5892c426d66385c1fa00691b98ce1412e3f35e7037f51749",
+        "bytes": 417062,
+        "width": 512,
+        "height": 768
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-lost-and-found.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 178,
+        "cssHeight": 178
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "eb015628fd0aa2716a4ec77bde60c88eae628093a7a93ce32abce937e3792ea7",
+        "bytes": 1729047,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "8689236b9698a029a6927e1e5159a4e54572f1ced18be855c5e465eee6c11c31",
+        "bytes": 191005,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-no-necrons.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 217,
+        "cssHeight": 217
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "4a36033fba11346fbd7821bf1997456f00f1d74f267ab548fe017c6507d998ea",
+        "bytes": 1428134,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "1c3cf243d9b6b7e14bfa4b88fc930514850347dfeaa551302eed5fd20b86d160",
+        "bytes": 159861,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-rite-7.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 3,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 165,
+        "cssHeight": 165
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "d69c645d141e6755db4412bd341596ba15797110fcf3e6179cb8e9d2bad3f7f3",
+        "bytes": 1751893,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "2c00a7f4c990aad0ac2a6241f37e50f576add2b292a0f8e5aa57fcfd135e89d4",
+        "bytes": 190266,
+        "width": 418,
+        "height": 418
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/joke-tomb-tours.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 2,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 308,
+        "cssHeight": 206
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "a5a7e50abd02365beb94c08ed91cf9e08eabc100092d36325032daf5cbf94f6f",
+        "bytes": 2080416,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "968d7b3a54264a46afdc6c42239b6ba6a00299b782ea8e08469abb93649795af",
+        "bytes": 430760,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/ladder.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 1,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 389,
+        "cssHeight": 583
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "e64065979a097728355857e318aa046b5e6c4d47a919b9e49fc2230411b81549",
+        "bytes": 1373805,
+        "width": 1024,
+        "height": 1536
+      },
+      "committed": {
+        "sha256": "e64065979a097728355857e318aa046b5e6c4d47a919b9e49fc2230411b81549",
+        "bytes": 1373805,
+        "width": 1024,
+        "height": 1536
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/platform-catwalk.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 1,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 541,
+        "cssHeight": 361
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "2cf8f86ef8deaef6260278bb99e87b3a8b0cf4d8e840320123f010f29aeaf7d7",
+        "bytes": 1162782,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2cf8f86ef8deaef6260278bb99e87b3a8b0cf4d8e840320123f010f29aeaf7d7",
+        "bytes": 1162782,
+        "width": 1536,
+        "height": 1024
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/platform-girder.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 2,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 461,
+        "cssHeight": 307
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "27ece549bf557707a252de9307db512861da4e96bdd8a0ea4889a66f7333256d",
+        "bytes": 1173735,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "b91f8f0ea67ce290d019ee46a97fd0d6e64df099398232879047bb5d295e7694",
+        "bytes": 158118,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/scene/servo-skull.png",
+      "provenance": "docs/antics/sprites-scene.md",
+      "factor": 6,
+      "display": {
+        "reason": "largest display size at 150 % on a 1920x1080 stage (scene units of 1.2 px), the larger of DM-1082 scene.json and preview/antics/scene.tsx",
+        "cssWidth": 121,
+        "cssHeight": 121
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "a124f7cc8e3a3ed0e007702999100aad4ad26ab13fa3df821cf7fc806f5d20e9",
+        "bytes": 1355356,
+        "width": 1254,
+        "height": 1254
+      },
+      "committed": {
+        "sha256": "2e14637c11b581f581540a7fcf81e2dfe56e90700677cfcc6556f8db5243cd7c",
+        "bytes": 47898,
+        "width": 209,
+        "height": 209
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/carry.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "231fe64657a07fe2d58c60fe14f0db1c3d0f345f861e820ca479761fdd7d57e2",
+        "bytes": 2334428,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "9d70dd0f5f3438ee399201185d4bc9316cdb86f901faad95432272e22be54bac",
+        "bytes": 444054,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/climb.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "79f28574a6c9f17ba1a97c44abcc87482810dd9b76dc71b9d01939c52e22602c",
+        "bytes": 2026336,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "3bb1caad88dada0b62bebf6a549343957257fbbed653b56d9f3167081eda35dc",
+        "bytes": 387728,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/idle.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "c7d32f6f545ac0b0f6691fd9c1f84926f28aae0bd741d9e484ee4b5e338651ca",
+        "bytes": 2268200,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2208ef0a1e03c724f8b584239833c2c916d34d2a8f98e1f6430c055fa3eecfe4",
+        "bytes": 431414,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/jump.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "6a3bf446eae49be19a0a43c126dc9091c570d938b1b0b286ee078ae4614aebaa",
+        "bytes": 2208502,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "1af1823697f237d72d4a8df75c945f37f04c0407a6945bfc51ed02e3ea182e93",
+        "bytes": 398170,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/run.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "91f9467e7658cc0db23908018cf9be57b62fe6194bcb5b2e3f6e45a4d08b6d69",
+        "bytes": 2228652,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "5edbcafbe4f56edb783a07130fe6636f4a270a2adb258256747a17efe8de5609",
+        "bytes": 405774,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/stumble.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "8ae4f56f6189e6ba421bae361f1e49e21159b7ed26e692823b392e3c4531e43d",
+        "bytes": 2414580,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "f570ad6aff232c874976fab8f249420c1d9fcb865efd900b02826b2198314cef",
+        "bytes": 538140,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/type.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "06dbc998cb46695615308ff2b734f3e8015ebb46b6d210243e568c138a101e8d",
+        "bytes": 2323043,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "5c8dd1d1c2dd36e4d4a38193dd08789d232ea5154576f4ca2ed04fa25980cccd",
+        "bytes": 452996,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/walk.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "79284e7c57e67682c3b4b1d1c62b47612cf230a369861ef7c3468448c4b0a65b",
+        "bytes": 2207839,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "af9a117faf68e6ab6bee853086d437d64a76ca4290717bbcfa5a97dd7bd3fd0d",
+        "bytes": 436531,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/wave.png",
+      "provenance": "docs/antics/sprites-servitor.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "b9ccf95279d777cb731bb0f8b48d7a85c2fe6acd8e1532bc2840eed57502fba2",
+        "bytes": 2262805,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "8bcc42fcbb0d7b26202b10f45e8253d5d1026d194bb835b8730893dc86b375ca",
+        "bytes": 527344,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/climb.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "b08baca5c29cc6f5661aa6e7914cbb184a5e77768f0cff251c80aadf63c509eb",
+        "bytes": 2087594,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "6e05fb0ad6aacd485db19a2f08795260e6d8016e882c08023d78fb59982fc6e1",
+        "bytes": 457613,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/herd.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "1b744a4e1a2839a35343ddba0d453816d10919c035f4b43a07aaa42506fa5f27",
+        "bytes": 2323197,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "fadb51129d8dfaa80b1d438246415ae7ed586f1412632c8923d7243cc5f1add5",
+        "bytes": 447588,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/idle.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "462b5059521ee9bd7db50a34d0daaf16f3d96f547148a06c6cc2dec41beb0c29",
+        "bytes": 2310908,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "e0fe2f36f27ca3989e202a9d184e74a92d6ac235663b336cd363aa6e8c09216a",
+        "bytes": 518272,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/jump.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "9157ff846a9f3b368fa3a041a0be50f220e11d61a0a7bfda62c0f4f29b08a87e",
+        "bytes": 2275230,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "152d261cf63b59e4579f59625724bda7279f17b287a3bb57244ab30b9da1224b",
+        "bytes": 464107,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/repair.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "64eb14e9da54b2a6f6756bfc188c5c6700eb61c91a21a8ff7f9d6ebc56ecc679",
+        "bytes": 2372820,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "fb73fb52dd1fe1a1538f650819f759a20580c1174376bb32e5303add2282aafd",
+        "bytes": 517654,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/run.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "cf66ab365458e468dede18428c99f85afe3846342952e52746003d3a1492ee1c",
+        "bytes": 2449895,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "760a1a343fc7f8bc4721bad497abf8e64dcee697199d005faca1e2116da7b06d",
+        "bytes": 541497,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/salute.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "53536b29d641ed5ddf27513e7aae05d9e8846f027a422e22c9d6d73244d4b6fc",
+        "bytes": 2208506,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2f2c175361009324e15108d9f272d1fb26da2f53e0eb32f50bb52337ed1c2bc1",
+        "bytes": 408005,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/stumble.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "cf1a54871c0574e7e40d2bcd1b20a6662b708b49860f099445e18c138e488664",
+        "bytes": 2416962,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "2347909442cd7c4030ad3c687d4daf566830acb128a516e6d394ed7e451f3483",
+        "bytes": 518847,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/walk.png",
+      "provenance": "docs/antics/sprites-techmarine.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "7586035fac1098cb51ff15077290ce3727471a59461e5186acacb49a9e88e082",
+        "bytes": 2394663,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "ba41f8e55ebc0491c412c28642f33e2a6395a13372056ffb2ed25e704e06af62",
+        "bytes": 523205,
+        "width": 768,
+        "height": 512
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/mascot/wave.png",
+      "provenance": "docs/mascot-sprites.md",
+      "factor": 2,
+      "display": {
+        "reason": "actor sheet: 512 px cells drawn at up to 120 CSS px (cellSize 100 x renderScale 1 x stage scale 1.2 at 1920x1080), 180 device px at 150 %; 2x keeps 256 px cells, the only factor of 512 at or above 180",
+        "cellCss": 120
+      },
+      "recipe": "antics-box-premultiplied@1",
+      "original": {
+        "sha256": "375c8b11f84036182a9d235aac9415165a6003f54170d52c1a8a5874b0a1ee9c",
+        "bytes": 2194793,
+        "width": 1536,
+        "height": 1024
+      },
+      "committed": {
+        "sha256": "c7401649824c72e384fbf7f0cb9d65510d8b5afb8b24cfc1f6dc859a1f8ba413",
+        "bytes": 404233,
+        "width": 768,
+        "height": 512
+      }
+    }
+  ],
+  "atlases": [
+    {
+      "path": "src/renderer/src/assets/antics/inquisitor/atlas.json",
+      "original": {
+        "sha256": "45794d91187ffa555c35adcb3188f7d5a6334cf28948b7b74efbedb2d2d8d49b",
+        "bytes": 14708
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/lexmechanic/atlas.json",
+      "original": {
+        "sha256": "cb343d999f3a7ad53190579a7855e87eac12ff64b224fb0f5c14d181e444184d",
+        "bytes": 11484
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/magos/atlas.json",
+      "original": {
+        "sha256": "cf5385bdd9a10125512b4499c9475dd8e4b6086e01b41395a2b0e6d950106838",
+        "bytes": 11590
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/servitor/atlas.json",
+      "original": {
+        "sha256": "0925a239ccf3b1f3724c6d32e60f41e9d186d4fd9b651277f5f6f6f55ef677ba",
+        "bytes": 14722
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/antics/techmarine/atlas.json",
+      "original": {
+        "sha256": "a96dff7e381c4de8fec820eb35a5de272436f5665e16fbc178b25b76ef96f004",
+        "bytes": 14741
+      }
+    },
+    {
+      "path": "src/renderer/src/assets/mascot/atlas.json",
+      "original": {
+        "sha256": "d246538935198dfca56d0526294e0f78ddfa7f4e585eb9191c51a64c8243b5ff",
+        "bytes": 13864
+      }
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "cell": {
-    "width": 512,
-    "height": 512,
+    "width": 256,
+    "height": 256,
     "padding": "transparent; characters remain inside each cell",
     "origin": "top-left"
   },
@@ -15,74 +15,74 @@
       "playback": "loop",
       "facing": "center",
       "footAnchor": {
-        "x": 256,
-        "y": 455
+        "x": 128,
+        "y": 227.5
       },
       "frames": [
         {
           "name": "rest",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 456
+            "x": 128,
+            "y": 228
           }
         },
         {
           "name": "head-tilt",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 455
+            "x": 128,
+            "y": 227.5
           }
         },
         {
           "name": "clamp-snap",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 455
+            "x": 128,
+            "y": 227.5
           }
         },
         {
           "name": "head-scratch",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 456
+            "x": 128,
+            "y": 228
           }
         },
         {
           "name": "toe-bounce",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 456
+            "x": 128,
+            "y": 228
           }
         },
         {
           "name": "settle",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 455
+            "x": 128,
+            "y": 227.5
           }
         }
       ],
@@ -95,74 +95,74 @@
       "playback": "loop",
       "facing": "right; mirror horizontally for left-facing playback",
       "footAnchor": {
-        "x": 256,
-        "y": 463
+        "x": 128,
+        "y": 231.5
       },
       "frames": [
         {
           "name": "right-contact",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 463
+            "x": 128,
+            "y": 231.5
           }
         },
         {
           "name": "right-down",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 463
+            "x": 128,
+            "y": 231.5
           }
         },
         {
           "name": "left-passing",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 463
+            "x": 128,
+            "y": 231.5
           }
         },
         {
           "name": "left-contact",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 463
+            "x": 128,
+            "y": 231.5
           }
         },
         {
           "name": "left-down",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 463
+            "x": 128,
+            "y": 231.5
           }
         },
         {
           "name": "right-passing",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 462
+            "x": 128,
+            "y": 231
           }
         }
       ],
@@ -175,74 +175,74 @@
       "playback": "loop",
       "facing": "right; mirror horizontally for left-facing playback",
       "footAnchor": {
-        "x": 256,
-        "y": 455
+        "x": 128,
+        "y": 227.5
       },
       "frames": [
         {
           "name": "left-push",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 456
+            "x": 128,
+            "y": 228
           }
         },
         {
           "name": "airborne-split",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 423
+            "x": 128,
+            "y": 211.5
           }
         },
         {
           "name": "right-land",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 456
+            "x": 128,
+            "y": 228
           }
         },
         {
           "name": "right-push",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 455
+            "x": 128,
+            "y": 227.5
           }
         },
         {
           "name": "airborne-split-2",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 421
+            "x": 128,
+            "y": 210.5
           }
         },
         {
           "name": "left-land",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 455
+            "x": 128,
+            "y": 227.5
           }
         }
       ],
@@ -255,74 +255,74 @@
       "playback": "once",
       "facing": "right; mirror horizontally for left-facing playback",
       "footAnchor": {
-        "x": 256,
-        "y": 432
+        "x": 128,
+        "y": 216
       },
       "frames": [
         {
           "name": "crouch",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 465
+            "x": 128,
+            "y": 232.5
           }
         },
         {
           "name": "takeoff",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 467
+            "x": 128,
+            "y": 233.5
           }
         },
         {
           "name": "rising-tuck",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 422
+            "x": 128,
+            "y": 211
           }
         },
         {
           "name": "peak",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 400
+            "x": 128,
+            "y": 200
           }
         },
         {
           "name": "descend",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 432
+            "x": 128,
+            "y": 216
           }
         },
         {
           "name": "landing",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 468
+            "x": 128,
+            "y": 234
           }
         }
       ],
@@ -335,74 +335,74 @@
       "playback": "loop",
       "facing": "center; back to the viewer",
       "footAnchor": {
-        "x": 256,
-        "y": 458
+        "x": 128,
+        "y": 229
       },
       "frames": [
         {
           "name": "right-reach",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 473
+            "x": 128,
+            "y": 236.5
           }
         },
         {
           "name": "right-pull",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 462
+            "x": 128,
+            "y": 231
           }
         },
         {
           "name": "left-reach",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 445
+            "x": 128,
+            "y": 222.5
           }
         },
         {
           "name": "left-pull",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 466
+            "x": 128,
+            "y": 233
           }
         },
         {
           "name": "two-hand-grip",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 458
+            "x": 128,
+            "y": 229
           }
         },
         {
           "name": "haul-up",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 442
+            "x": 128,
+            "y": 221
           }
         }
       ],
@@ -415,74 +415,74 @@
       "playback": "once",
       "facing": "center",
       "footAnchor": {
-        "x": 256,
-        "y": 468
+        "x": 128,
+        "y": 234
       },
       "frames": [
         {
           "name": "trip",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 470
+            "x": 128,
+            "y": 235
           }
         },
         {
           "name": "topple",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 484
+            "x": 128,
+            "y": 242
           }
         },
         {
           "name": "dazed-sit",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 476
+            "x": 128,
+            "y": 238
           }
         },
         {
           "name": "clamp-push",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 468
+            "x": 128,
+            "y": 234
           }
         },
         {
           "name": "rising",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 464
+            "x": 128,
+            "y": 232
           }
         },
         {
           "name": "thumbs-up",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 465
+            "x": 128,
+            "y": 232.5
           }
         }
       ],
@@ -495,74 +495,74 @@
       "playback": "loop",
       "facing": "right; mirror horizontally for left-facing playback",
       "footAnchor": {
-        "x": 256,
-        "y": 461
+        "x": 128,
+        "y": 230.5
       },
       "frames": [
         {
           "name": "poised",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 461
+            "x": 128,
+            "y": 230.5
           }
         },
         {
           "name": "hand-press",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 461
+            "x": 128,
+            "y": 230.5
           }
         },
         {
           "name": "clamp-tap",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 462
+            "x": 128,
+            "y": 231
           }
         },
         {
           "name": "hammer",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 460
+            "x": 128,
+            "y": 230
           }
         },
         {
           "name": "puzzled",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 461
+            "x": 128,
+            "y": 230.5
           }
         },
         {
           "name": "proud-jab",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 461
+            "x": 128,
+            "y": 230.5
           }
         }
       ],
@@ -575,74 +575,74 @@
       "playback": "once",
       "facing": "right; mirror horizontally for left-facing playback; plays reversed for a drop",
       "footAnchor": {
-        "x": 256,
-        "y": 471
+        "x": 128,
+        "y": 235.5
       },
       "frames": [
         {
           "name": "eye-crate",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 471
+            "x": 128,
+            "y": 235.5
           }
         },
         {
           "name": "squat-grip",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 470
+            "x": 128,
+            "y": 235
           }
         },
         {
           "name": "chest-lift",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 459
+            "x": 128,
+            "y": 229.5
           }
         },
         {
           "name": "overhead",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 475
+            "x": 128,
+            "y": 237.5
           }
         },
         {
           "name": "swing-onto-pack",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 475
+            "x": 128,
+            "y": 237.5
           }
         },
         {
           "name": "loaded",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 474
+            "x": 128,
+            "y": 237
           }
         }
       ],
@@ -655,74 +655,74 @@
       "playback": "loop",
       "facing": "center",
       "footAnchor": {
-        "x": 256,
-        "y": 454
+        "x": 128,
+        "y": 227
       },
       "frames": [
         {
           "name": "wave-left",
           "x": 0,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         },
         {
           "name": "wave-up",
-          "x": 512,
+          "x": 256,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         },
         {
           "name": "wave-right",
-          "x": 1024,
+          "x": 512,
           "y": 0,
-          "width": 512,
-          "height": 512,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         },
         {
           "name": "wave-up-2",
           "x": 0,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         },
         {
           "name": "wave-left-2",
-          "x": 512,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 256,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         },
         {
           "name": "wave-eager",
-          "x": 1024,
-          "y": 512,
-          "width": 512,
-          "height": 512,
+          "x": 512,
+          "y": 256,
+          "width": 256,
+          "height": 256,
           "footAnchor": {
-            "x": 256,
-            "y": 454
+            "x": 128,
+            "y": 227
           }
         }
       ],
