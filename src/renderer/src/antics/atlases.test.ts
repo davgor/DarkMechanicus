@@ -41,9 +41,8 @@ describe('the Acolyte atlases (the existing mascot)', () => {
     expect(checkAtlasDir(MASCOT).errors).toEqual([])
   })
 
-  it('hold every Acolyte action but wave, which DM-1076 generates from the mascot master', () => {
-    const missing = checkAtlasDir(MASCOT, { role: 'acolyte' }).errors
-    expect(missing.filter((error) => error !== 'acolyte: missing action "wave"')).toEqual([])
+  it('hold every Acolyte action, including the wave DM-1076 generated from the mascot master', () => {
+    expect(checkAtlasDir(MASCOT, { role: 'acolyte' }).errors).toEqual([])
   })
 })
 
