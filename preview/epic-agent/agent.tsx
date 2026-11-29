@@ -1575,7 +1575,8 @@ function techmarineObservations(): Record<string, unknown> | null {
     cardHeading: text($('.agent-prompt h3')),
     // techmarine-gui: the header's GUI switch and the user turns on the Agent stage.
     guiSwitch: buttonNamed('GUI', $('.preview-techmarine-main .chat-header') ?? document.createElement('div')) !== null,
-    turns: [...document.querySelectorAll<HTMLElement>('.preview-techmarine-main .chat-msg-user > article')].map(text)
+    turns: [...document.querySelectorAll<HTMLElement>('.preview-techmarine-main .chat-msg-user > article')]
+      .map((bubble) => [...bubble.children].filter((part) => !part.classList.contains('chat-msg-who')).map(text).join(' '))
   }
 }
 
