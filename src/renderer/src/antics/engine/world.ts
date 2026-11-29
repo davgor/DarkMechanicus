@@ -189,7 +189,8 @@ function applyInput(world: World, input: AnticsInput): AnticsEvent | null {
     ? null : { kind: 'unreachable', id: input.id, target: input.target }
 }
 
-interface Crossing { surface: WalkSurface; x: number }
+/** `atWall`: the feet met this top beyond a wall, so the landing is on the path clamped at the wall. */
+interface Crossing { surface: WalkSurface; x: number; atWall: boolean }
 
 interface Point { x: number; y: number }
 
@@ -207,9 +208,10 @@ function firstCrossed(surfaces: WalkSurface[], width: number, from: Point, path:
   let found: Crossing | undefined
   for (const surface of surfaces) {
     if (surface.y < from.y || surface.y > unclamped.y || (found && surface.y >= found.surface.y)) continue
-    let x = crossX(from, unclamped, surface.y)
-    if (x < 0 || x > width) x = crossX(from, clamped, surface.y)
-    if (x >= surface.x && x <= surface.x + surface.width) found = { surface, x }
+    const inside = crossX(from, unclamped, surface.y)
+    const atWall = inside < 0 || inside > width
+    const x = atWall ? crossX(from, clamped, surface.y) : inside
+    if (x >= surface.x && x <= surface.x + surface.width) found = { surface, x, atWall }
   }
   return found
 }
@@ -247,10 +249,13 @@ function fly(world: World, actor: Actor): void {
   actor.x += actor.vx * dt
   actor.y += actor.vy * dt
   const unclamped = { x: actor.x, y: actor.y }
+  const facing = actor.facing
   bounceOffWalls(world, actor)
   const crossing = actor.vy > 0
     ? firstCrossed(world.scene.surfaces, world.scene.width, from, { unclamped, clamped: actor }) : undefined
   if (crossing) {
+    // Landing before the feet reach the wall: the bounce never happened, so neither did its turn.
+    if (!crossing.atWall) actor.facing = facing
     actor.x = crossing.x
     land(world, actor, crossing.surface)
     return

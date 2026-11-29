@@ -48,6 +48,14 @@ function sendOff(antics: Antics, id: string, point: SurfacePoint): void {
   Object.assign(mindOf(antics, id)!, { phase: 'errand', stationId: null, errand: { kind: 'point', point } })
 }
 
+/** The first spot beside a lead: 56 px to its left, kept 8 px inside its surface, else to its right. */
+function besideSpot(lead: { surfaceId: string | null; x: number }): number {
+  const surface = FIXTURE_SCENE.surfaces.find((item) => item.id === lead.surfaceId)!
+  const onto = (x: number) => Math.min(surface.x + surface.width - 8, Math.max(surface.x + 8, x))
+  const left = onto(lead.x - 56)
+  return Math.abs(left - lead.x) < 28 ? onto(lead.x + 56) : left
+}
+
 describe('arrive', () => {
   it('comes in through its door onto the floor and stands there', () => {
     const antics = scene({ id: 'a1', role: 'acolyte', state: 'arrive', doorId: 'door-left' })
@@ -103,24 +111,27 @@ describe('working', () => {
     expect(atStation(antics, 'i1', home, 'inspect')).toBe(true)
   })
 
-  it('has a Servitor carry between a pick-up and a drop point, and type where there is no pair to carry between', () => {
-    const carryScene: AnticsScene = { ...FIXTURE_SCENE, stations: [...FIXTURE_SCENE.stations,
-      { id: 'pick-up', surfaceId: 'floor', x: 200, facing: 'left', allows: ['carry'] },
-      { id: 'drop', surfaceId: 'floor', x: 600, facing: 'right', allows: ['carry'] }] }
-    const antics = createAntics(carryScene, SEED)
-    addDooder(antics, { id: 's1', role: 'servitor', state: 'working', doorId: 'door-left' })
-    const carriedAt = new Set<string>()
-    until(antics, () => carriedAt.size === 2, 3000, () => {
-      const actor = actorOf(antics, 's1')!
-      if (actor.action === 'carry') carriedAt.add(`${actor.surfaceId}:${actor.x}`)
-    })
-    expect([...carriedAt].sort()).toEqual(['floor:200', 'floor:600'])
+  it('has a Servitor carry back and forth between a pick-up and a drop point, and type with no pair to carry between',
+    () => {
+      const carryScene: AnticsScene = { ...FIXTURE_SCENE, stations: [...FIXTURE_SCENE.stations,
+        { id: 'pick-up', surfaceId: 'floor', x: 200, facing: 'left', allows: ['carry'] },
+        { id: 'drop', surfaceId: 'floor', x: 600, facing: 'right', allows: ['carry'] }] }
+      const antics = createAntics(carryScene, SEED)
+      addDooder(antics, { id: 's1', role: 'servitor', state: 'working', doorId: 'door-left' })
+      // No detours, so every carry run is the swap between the two ends.
+      mindOf(antics, 's1')!.graceMs = Infinity
+      const visits: number[] = []
+      until(antics, () => visits.length === 4, 3000, () => {
+        const actor = actorOf(antics, 's1')!
+        if (actor.action === 'carry' && visits[visits.length - 1] !== actor.x) visits.push(actor.x)
+      })
+      expect(visits).toEqual([200, 600, 200, 600])
 
-    // The fixture's only crate sits on a shelf nothing climbs to.
-    const typing = scene({ id: 's1', role: 'servitor', state: 'working', doorId: 'door-left' })
-    until(typing, () => playing(typing, 's1', 'type'))
-    expect(atStation(typing, 's1', mindOf(typing, 's1')!.stationId!, 'type')).toBe(true)
-  })
+      // The fixture's only crate sits on a shelf nothing climbs to.
+      const typing = scene({ id: 's1', role: 'servitor', state: 'working', doorId: 'door-left' })
+      until(typing, () => playing(typing, 's1', 'type'))
+      expect(atStation(typing, 's1', mindOf(typing, 's1')!.stationId!, 'type')).toBe(true)
+    })
 })
 
 describe('working: detours and station contention', () => {
@@ -132,11 +143,19 @@ describe('working: detours and station contention', () => {
     const errands: SurfacePoint[] = []
     const backAtWork = new Set<string>()
     const detoured = new Set<string>()
+    /** Detours that end beside a station another dooder holds, on a surface the gremlin is not on (no wander can). */
+    let crowded = 0
     steps(antics, 9000, () => {
       for (const mind of antics.minds) {
         if (mind.phase === 'errand' && mind.errand?.kind === 'point' && !errands.includes(mind.errand.point)) {
-          errands.push(mind.errand.point)
+          const point = mind.errand.point
+          errands.push(point)
           detoured.add(mind.id)
+          if (point.surfaceId !== actorOf(antics, mind.id)!.surfaceId && FIXTURE_SCENE.stations.some((station) =>
+            station.surfaceId === point.surfaceId && Math.abs(station.x - point.x) >= 24 &&
+            Math.abs(station.x - point.x) <= 40 && antics.minds.some((other) => other.stationId === station.id))) {
+            crowded++
+          }
         }
         if (mind.phase === 'work' && detoured.has(mind.id)) backAtWork.add(mind.id)
       }
@@ -147,8 +166,7 @@ describe('working: detours and station contention', () => {
     expect(errands.some((point) => point.surfaceId === 'gantry' && point.x === ladder.x)).toBe(true)
     const jumpEnds = FIXTURE_SCENE.jumps.flatMap((jump) => [jump.a, jump.b])
     expect(errands.some((point) => jumpEnds.includes(point))).toBe(true)
-    expect(errands.some((point) => FIXTURE_SCENE.stations.some((station) => station.surfaceId === point.surfaceId &&
-      Math.abs(station.x - point.x) >= 24 && Math.abs(station.x - point.x) <= 40))).toBe(true)
+    expect(crowded).toBeGreaterThan(0)
     expect(errands.some((point) => !jumpEnds.includes(point) && point.x !== ladder.x)).toBe(true)
   })
 
@@ -212,14 +230,18 @@ describe('failed and leave', () => {
     setState(antics, 'a1', 'failed')
     const seen: AnticsAction[] = []
     let lastX = 0
+    let downSteps = 0
     until(antics, () => !actorOf(antics, 'a1'), 3000, () => {
       const actor = actorOf(antics, 'a1')
       if (!actor) return
       lastX = actor.x
       if (seen[seen.length - 1] !== actor.action) seen.push(actor.action)
+      if (seen.length === 2 && actor.action === 'idle') downSteps++
     })
     expect(seen[0]).toBe('stumble')
     expect(seen[1]).toBe('idle')
+    // Down for DOWN_MS (900 ms, 27 steps) after the stumble before it sets off.
+    expect(downSteps).toBeGreaterThanOrEqual(26)
     expect(seen).toContain('walk')
     expect(FIXTURE_SCENE.doors.some((door) => Math.abs(door.x - lastX) < 0.5)).toBe(true)
     stepAntics(antics)
@@ -368,18 +390,21 @@ describe('the Techmarine fixed, and leading its repair chat', () => {
     setState(antics, 't', 'fixed')
     let salutes = 0
     let facedLead = false
+    let offSpot = Infinity
     let previous: AnticsAction = 'repair'
     steps(antics, 2400, () => {
       const actor = actorOf(antics, 't')!, lead = actorOf(antics, 'm')!
       if (actor.action === 'salute' && previous !== 'salute') {
         salutes++
-        facedLead = actor.surfaceId === lead.surfaceId && Math.abs(actor.x - lead.x) <= 96 &&
-          actor.facing === (lead.x > actor.x ? 'right' : 'left')
+        facedLead = actor.surfaceId === lead.surfaceId && actor.facing === (lead.x > actor.x ? 'right' : 'left')
+        offSpot = Math.abs(actor.x - besideSpot(lead))
       }
       previous = actor.action
     })
     expect(salutes).toBe(1)
     expect(facedLead).toBe(true)
+    // It salutes from its spot beside the lead, not from anywhere near it.
+    expect(offSpot).toBeLessThanOrEqual(4)
     const station = stationOf('cogitator-repair')
     expect(actorOf(antics, 't')).toMatchObject({ surfaceId: 'gantry', x: station.x + 44, action: 'idle',
       facing: station.facing })
@@ -399,6 +424,66 @@ describe('the Techmarine fixed, and leading its repair chat', () => {
     until(antics, () => playing(antics, 'a1', 'type'), 2000)
     // Back to its own repair afterwards.
     until(antics, () => atStation(antics, 't', 'cogitator-repair', 'repair'), 2000)
+  })
+})
+
+describe('idle', () => {
+  it('frees its station: an idle dooder drops its claim and steps off the use-point for the next one', () => {
+    const single: AnticsScene = { ...FIXTURE_SCENE, stations: [stationOf('cogitator-1'), stationOf('drill-rig')] }
+    const antics = createAntics(single, SEED)
+    addDooder(antics, { id: 'a1', role: 'acolyte', state: 'working', doorId: 'door-left' })
+    addDooder(antics, { id: 'a2', role: 'acolyte', state: 'working', doorId: 'door-right' })
+    until(antics, () => atStation(antics, 'a1', 'cogitator-1', 'type') || atStation(antics, 'a2', 'cogitator-1', 'type'))
+    const typist = atStation(antics, 'a1', 'cogitator-1', 'type') ? 'a1' : 'a2'
+    const other = typist === 'a1' ? 'a2' : 'a1'
+    setState(antics, typist, 'idle')
+    expect(mindOf(antics, typist)!.stationId).toBeNull()
+    const cogitator = stationOf('cogitator-1')
+    let shared = 0
+    const countShared = () => {
+      const onPoint = antics.world.actors.filter((actor) => actor.surfaceId === cogitator.surfaceId &&
+        Math.abs(actor.x - cogitator.x) < 0.5)
+      if (onPoint.length > 1) shared++
+    }
+    until(antics, () => atStation(antics, other, 'cogitator-1', 'type'), 2000, countShared)
+    steps(antics, 300, countShared)
+    expect(shared).toBe(0)
+    const idler = actorOf(antics, typist)!
+    expect(idler).toMatchObject({ action: 'idle', surfaceId: cogitator.surfaceId })
+    expect(Math.abs(idler.x - cogitator.x)).toBeGreaterThanOrEqual(24)
+    expect(Math.abs(idler.x - cogitator.x)).toBeLessThanOrEqual(40)
+  })
+})
+
+describe('the lead: herded grace and its own waiting', () => {
+  it('lets a herded dooder make no detour during its grace, then detour again', () => {
+    const antics = strays()
+    // The lead herds a2 (furthest) first, then a1, whose cogitator is close by.
+    until(antics, () => mindOf(antics, 'a1')!.graceMs > 0, 3000)
+    const a1 = mindOf(antics, 'a1')!
+    let detoursInGrace = 0
+    let slotsEndedInGrace = 0
+    // Every work slot ends at once: without the grace a 45% detour chance per slot would show almost at once.
+    until(antics, () => a1.graceMs <= 0, 300, () => {
+      if (a1.phase === 'work') {
+        a1.timerMs = 0
+        slotsEndedInGrace++
+      }
+      if (a1.phase === 'errand') detoursInGrace++
+    })
+    expect(slotsEndedInGrace).toBeGreaterThan(100)
+    expect(detoursInGrace).toBe(0)
+    until(antics, () => a1.phase === 'errand', 300, () => { if (a1.phase === 'work') a1.timerMs = 0 })
+  })
+
+  it('does not herd while it is itself waiting, and waves at the herd spot instead', () => {
+    const antics = strays()
+    setState(antics, 'm', 'waiting')
+    let herds = 0
+    steps(antics, 900, () => { if (playing(antics, 'm', 'herd')) herds++ })
+    expect(herds).toBe(0)
+    expect(playing(antics, 'm', 'wave')).toBe(true)
+    expect(actorOf(antics, 'm')).toMatchObject({ surfaceId: FIXTURE_SCENE.herdSpot.surfaceId })
   })
 })
 

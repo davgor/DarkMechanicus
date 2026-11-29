@@ -319,7 +319,8 @@ describe('impulses: near-wall flights', () => {
       return actorOf(world, 'a1')
     }
     const landed = oneStepFrom(1520.5)
-    expect(landed).toMatchObject({ surfaceId: 'pin', y: 520 })
+    // Flung right and landed before the wall: it never bounced, so it still faces right.
+    expect(landed).toMatchObject({ surfaceId: 'pin', y: 520, facing: 'right' })
     expect(landed.x).toBeCloseTo(1520.5, 6)
     const missed = oneStepFrom(1531)
     expect(missed.surfaceId).toBeNull()

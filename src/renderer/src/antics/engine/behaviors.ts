@@ -55,6 +55,8 @@ const BESIDE_SLOT = 40
  */
 const REGROUP = 40
 const STAY = 80
+/** The Techmarine salutes only once it stands this close to its spot beside the lead. */
+const SALUTE_REACH = 4
 /** The Techmarine stands at ease this far behind a cogitator's use-point. */
 const AT_EASE_GAP = 44
 /** A dooder walks this far plus up to the spread into the scene from its door; some run, gremlins sometimes hop. */
@@ -244,7 +246,7 @@ const BEHAVIOURS: Record<DooderState, Behaviour> = {
   fixed,
   failed: (antics, mind, actor) => fail(antics.world, mind, actor),
   leave: (antics, mind, actor) => leave(antics.world, mind, actor),
-  idle: (antics, mind, actor) => mind.lead ? potter(antics.world, mind, actor) : idle(antics.world, actor)
+  idle: (antics, mind, actor) => mind.lead ? potter(antics.world, mind, actor) : standAside(antics.world, mind, actor)
 }
 
 function behave(antics: Antics, mind: Mind, actor: Actor): void {
@@ -253,6 +255,16 @@ function behave(antics: Antics, mind: Mind, actor: Actor): void {
 
 function idle(world: World, actor: Actor): void {
   if (actor.route.length === 0) show(world, actor, 'idle')
+}
+
+/** `idle`: a dooder left on a station's use-point steps to one side of it, freeing it for others, and stands there. */
+function standAside(world: World, mind: Mind, actor: Actor): void {
+  if (!mind.errand) {
+    const station = world.scene.stations.find((item) => standsAt(actor, item, ARRIVED))
+    if (station) mind.errand = { kind: 'point', point: besideStation(world, station) }
+  }
+  if (mind.errand && go(world, actor, mind.errand) === 'moving') return
+  idle(world, actor)
 }
 
 /** Walks (or runs, or hops) in from its door and stands there. */
@@ -479,14 +491,16 @@ function besideLead(antics: Antics, mind: Mind): { point: SurfacePoint; faceX: n
   return { point: { surfaceId: surface.id, x }, faceX: lead.x }
 }
 
-/** Heads beside the lead; true once it stands there, facing it. */
-function reachLead(antics: Antics, mind: Mind, actor: Actor): boolean {
+/**
+ * Heads beside the lead; true once it stands within `reach` of its spot (or cannot get there), facing the lead. A dooder
+ * already standing within `reach` stays put, so a lead pottering nearby does not tug it to and fro.
+ */
+function reachLead(antics: Antics, mind: Mind, actor: Actor, reach = STAY): boolean {
   const spot = besideLead(antics, mind)
   if (!spot) return false
-  const staying = standsAt(actor, spot.point, STAY)
-  if (!staying && go(antics.world, actor, { kind: 'point', point: spot.point }, { slack: REGROUP }) === 'moving') {
-    return false
-  }
+  const errand = standsAt(actor, spot.point, reach) ? 'there'
+    : go(antics.world, actor, { kind: 'point', point: spot.point }, { slack: Math.min(REGROUP, reach) })
+  if (errand === 'moving') return false
   faceTowards(actor, spot.faceX)
   return true
 }
@@ -504,7 +518,7 @@ function fixed(antics: Antics, mind: Mind, actor: Actor): void {
     return
   }
   if (!mind.saluted) {
-    if (!reachLead(antics, mind, actor)) return
+    if (!reachLead(antics, mind, actor, SALUTE_REACH)) return
     show(world, actor, 'salute')
     mind.saluted = true
     mind.phase = 'salute'
