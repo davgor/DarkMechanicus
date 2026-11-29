@@ -52,8 +52,8 @@ export interface MotionState {
 
 const finite = (value: number, fallback = 0): number => Number.isFinite(value) ? value : fallback
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value))
-const MIN_SIDE_JUMP_REACH = 120
-const TOP_JUMP_REACH = 120
+export const MIN_SIDE_JUMP_REACH = 120
+export const TOP_JUMP_REACH = 120
 
 function sideOf(ticket: MotionRect, x: number, half: number): MotionFacing | null {
   if (Math.abs(x - (ticket.x - half)) < 1) return 'right'
@@ -529,7 +529,7 @@ function approachTargetValid(state: MotionState, ticket: MotionRect, surfaces: M
 
 function smoothstep(t: number): number { return t * t * (3 - 2 * t) }
 
-const FALL_ACCELERATION = 1300
+export const FALL_ACCELERATION = 1300
 
 function startFall(state: MotionState, surfaces: MotionSurfaces): MotionState {
   const floor = dimensions(surfaces).floor
