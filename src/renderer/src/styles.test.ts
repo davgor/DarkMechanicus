@@ -264,6 +264,10 @@ describe('the Agent backdrop, glass contrast and placement', () => {
     expect({ ...crimson, a: 1 }).toEqual(parseColor(tokens['--primary']))
     expect(Math.max(brass.a, crimson.a)).toBeLessThanOrEqual(0.3)
   })
+})
+
+describe('the glass contrast over the backdrop, and the stage under the panes', () => {
+  const tokens = rootTokens(SHEETS[THEME_SHEET] ?? '')
 
   // --ink is the body text; --muted is the quietest text the rail and transcript keep at body contrast.
   it.each([
@@ -284,10 +288,17 @@ describe('the Agent backdrop, glass contrast and placement', () => {
     expect(contrastRatio(parseColor(glaring['--ink']), ground)).toBeLessThan(4.5)
   })
 
-  it('lays the backdrop under the Agent stage and glass on its rail, prompt cards, composer and transcript', () => {
+  it('lays the Antics stage under the Agent stage and glass on its rail, prompt cards, composer and transcript', () => {
     const rule = (sheet: string, selector: string): Record<string, string> | undefined => rulesOf(SHEETS[sheet] ?? '').get(selector)
-    expect(rule('./agentChat/agentChat.css', '.agent-chat')?.background).toBe('var(--agent-backdrop)')
-    expect(rule('./epic/epicAgentPanel.css', '.eap')?.background).toBe('var(--agent-backdrop)')
+    // The chat and the epic stage paint no backdrop of their own: each isolates a stacking context, and the Antics
+    // stage inside it fills it at z-index -1, over the surface and under every pane, and takes no pointer events.
+    for (const [sheet, selector] of [['./agentChat/agentChat.css', '.agent-chat'], ['./epic/epicAgentPanel.css', '.eap']] as const) {
+      expect(rule(sheet, selector), selector).toMatchObject({ position: 'relative', isolation: 'isolate' })
+      expect(rule(sheet, selector)?.background, selector).toBeUndefined()
+    }
+    expect(rule('./antics/anticsStage.css', '.antics-stage')).toMatchObject({
+      position: 'absolute', inset: '0', 'z-index': '-1', 'pointer-events': 'none', 'background-color': 'var(--bg)'
+    })
     // The glass classes bring their own surface; a component background or border here would cover them.
     for (const [sheet, selector] of [
       ['./components/rightRail.css', '.rr'],

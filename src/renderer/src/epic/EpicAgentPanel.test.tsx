@@ -19,6 +19,7 @@ import { epicDetail, folder, runView, transferView } from './__mocks__/fixtures'
 import { renderWorkspace } from './__mocks__/renderWorkspace'
 import { AgentPickerDialog } from './AgentPickerDialog'
 import { relayMessage } from './epicAgentsView'
+import { chatCast } from '../antics/cast'
 import { allowSlowRendering } from './__mocks__/testTiming'
 import type { WorkspaceHandle } from './useWorkspace'
 import type { WorkspaceData } from './workspaceState'
@@ -885,6 +886,39 @@ describe('EpicAgentPanel: the epic Magos’s Techmarine tab', () => {
     expect(await within(tabs).findByRole('tab', { name: 'Magos, 1 unread message' })).toBeTruthy()
     const snapshots = mail.calls.filter((call) => call.method === 'snapshot').map((call) => call.args[0])
     expect(new Set(snapshots)).toEqual(new Set([FOLDER, SOURCE]))
+  })
+})
+
+describe('EpicAgentPanel: the Antics stage follows the selected tab', () => {
+  it('draws one stage behind the tabs, chat and rail, cast from the selected chat: the Magos, then a Techmarine tab’s chat in the source folder', async () => {
+    const { backend } = repairBackend([repair])
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    await within(stage).findByRole('region', { name: 'Magos chat' })
+    expect(stage.querySelectorAll('.antics-stage')).toHaveLength(1)
+    const antics = stage.firstElementChild as HTMLElement
+    expect(antics.className).toBe('antics-stage')
+    expect(antics.getAttribute('aria-hidden')).toBe('true')
+    expect(antics.dataset).toMatchObject({ anticsLead: 'magos', anticsRoles: 'magos acolyte inquisitor servitor' })
+    expect(antics.dataset.anticsSeed).toBe(String(chatCast(FOLDER, 'chat_orch', orchestrator).seed))
+
+    await selectTechmarine(stage)
+    expect(stage.querySelectorAll('.antics-stage')).toHaveLength(1)
+    const repairStage = stage.firstElementChild as HTMLElement
+    expect(repairStage.dataset).toMatchObject({ anticsLead: 'techmarine', anticsRoles: 'techmarine acolyte inquisitor servitor' })
+    expect(repairStage.dataset.anticsSeed).toBe(String(chatCast(SOURCE, 'chat_tm', techmarine).seed))
+  })
+
+  it('reports the Techmarine repairing, then fixed once its fix is available', async () => {
+    const { backend, push } = repairBackend([repair])
+    window.appInfo = { getVersion: () => Promise.resolve('0.99.0') } as unknown as typeof window.appInfo
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    await selectTechmarine(stage)
+    const lead = (): string | undefined => stage.querySelector<HTMLElement>('.antics-stage')?.dataset.anticsStates?.split(' ')[0]
+    await waitFor(() => expect(lead()).toBe('repairing'))
+    act(() => push([{ ...repair, available: { version: '0.99.0' } }]))
+    await waitFor(() => expect(lead()).toBe('fixed'))
   })
 })
 

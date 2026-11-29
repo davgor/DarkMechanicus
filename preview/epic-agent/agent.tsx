@@ -441,6 +441,59 @@ function mailSnapshot(): AgentChatSnapshot {
   return { items, status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] }
 }
 
+/** The Antics stage's frame cost: the mean and worst time its animation-frame callbacks took over `FRAME_SAMPLES` frames. */
+const FRAME_SAMPLES = 120
+const frameCosts: number[] = []
+/**
+ * Wraps `requestAnimationFrame` so each callback's run time is recorded, from the page's first script on. The stage's
+ * loop is the page's only animation-frame user while an Antics state settles.
+ */
+function measureFrames(): void {
+  const request = window.requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = (callback) => request((time) => {
+    const start = performance.now()
+    callback(time)
+    frameCosts.push(performance.now() - start)
+  })
+}
+
+/** Waits for the stage in `surface` to draw every dooder and run `FRAME_SAMPLES` frames. */
+async function reachAnticsStage(surface: string): Promise<void> {
+  await until(() => {
+    const stage = $(`${surface} > .antics-stage`)
+    return stage !== null && Number(stage.dataset.anticsStep) > 0 && stage.dataset.anticsActors === String(stage.querySelectorAll('.antics-actor').length)
+  }, 'the Antics stage drawing its dooders')
+  frameCosts.length = 0
+  await until(() => frameCosts.length >= FRAME_SAMPLES, `${FRAME_SAMPLES} Antics frames`)
+  // Let the dooders walk in from the doors before the capture.
+  await until(() => Number($(`${surface} > .antics-stage`)?.dataset.anticsStep) >= 150, 'the dooders walking in')
+}
+
+/**
+ * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
+ * computed pointer-events and z-index, the actors drawn and the frame cost measured.
+ */
+function anticsObservations(): Record<string, unknown> | null {
+  const stage = $('.antics-stage')
+  if (stage === null) return null
+  const style = getComputedStyle(stage)
+  const costs = frameCosts.slice(0, FRAME_SAMPLES)
+  return {
+    surface: stage.parentElement?.matches('section.eap') ? 'epic' : stage.parentElement?.matches('section.agent-chat') ? 'folder' : null,
+    stages: document.querySelectorAll('.antics-stage').length,
+    firstChild: stage.parentElement?.firstElementChild === stage,
+    zIndex: style.zIndex, pointerEvents: style.pointerEvents, ariaHidden: stage.getAttribute('aria-hidden'),
+    surfaceIsolated: stage.parentElement === null ? null : getComputedStyle(stage.parentElement).isolation === 'isolate',
+    backdrop: style.backgroundImage,
+    props: stage.querySelectorAll('.antics-prop').length,
+    drawn: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => actor.style.display !== 'none').length,
+    lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,
+    actors: Number(stage.dataset.anticsActors), paused: stage.dataset.anticsPaused, step: Number(stage.dataset.anticsStep),
+    frames: costs.length,
+    frameMs: costs.length === 0 ? null : { mean: costs.reduce((sum, cost) => sum + cost, 0) / costs.length, max: Math.max(...costs) }
+  }
+}
+
 /** The agent-worked-for state's two ended turns: three tool calls and a note before each final reply, 28m 51s and 4m 05s long. */
 function workedForSnapshot(): AgentChatSnapshot {
   const start = Date.parse(AT)
@@ -645,6 +698,29 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await openAgentTab()
       await until(() => $('.agent-prompt .agent-prompt-arbitration'), 'the named approval card')
+    }
+  },
+  // The Antics stage behind a folder GUI chat (the Magos's, so the Magos leads the fixture horde), its Agents rail open.
+  'antics-stage-folder': {
+    mount: 'chat',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: glassChatSnapshot() } },
+    reach: async () => {
+      await reachChatGlass()
+      await reachAnticsStage('section.agent-chat')
+    }
+  },
+  // The epic Agent tab's one Antics stage behind its tabs, the Magos's chat and the rail.
+  'antics-stage-epic': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await reachAnticsStage('section.eap')
     }
   },
   // The folder chat over its own backdrop: frosted header, open Agents rail and transcript pane.
@@ -1398,8 +1474,9 @@ function formObservations(): Record<string, unknown> | null {
 }
 
 /**
- * The computed glass of the Agent stage (the epic's, else the folder chat's): the backdrop's image, whether the page
- * matches reduced transparency, and the header's, rail's, docked card's and transcript pane's surfaces with their alpha.
+ * The computed glass of the Agent stage (the epic's, else the folder chat's): the backdrop's image (the Antics stage's
+ * scene behind the panes), whether the page matches reduced transparency, and the header's, rail's, docked card's and
+ * transcript pane's surfaces with their alpha.
  */
 function glassObservations(): Record<string, unknown> | null {
   const stage = $('section.eap') ?? $('section.agent-chat')
@@ -1412,7 +1489,7 @@ function glassObservations(): Record<string, unknown> | null {
     return { background: style.backgroundColor, alpha, backdropFilter: style.backdropFilter }
   }
   return {
-    backdrop: getComputedStyle(stage).backgroundImage,
+    backdrop: getComputedStyle($(':scope > .antics-stage', stage) ?? stage).backgroundImage,
     reducedTransparency: window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
     header: surface($('.agent-chat-header')),
     rail: surface($('aside.rr')),
@@ -1926,7 +2003,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
-    browserPanel: browserObservations(),
+    browserPanel: browserObservations(), antics: anticsObservations(),
     errors: [...window.__errors]
   }
 }
@@ -2063,7 +2140,7 @@ const SIZED_STATES: Record<string, true> = {
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
-  'epic-techmarine-tab': true
+  'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
@@ -2075,6 +2152,7 @@ function definitionOf(state: string): StateDef | undefined {
 async function main(): Promise<void> {
   // One Electron profile serves every state: no rail, card or view memory may carry over from the previous one.
   window.localStorage.clear()
+  measureFrames()
   const state = new URLSearchParams(window.location.search).get('state') ?? ''
   const definition = definitionOf(state)
   if (definition === undefined) {

@@ -4,8 +4,7 @@ import '../../src/renderer/src/styles.css'
 import '../mascot/preview.css'
 import './antics.css'
 import mascotAtlas from '../../src/renderer/src/assets/mascot/atlas.json'
-import { spritePlacement, spriteStyle, type SpriteClip, type SpriteSheet } from '../../src/renderer/src/mascot/sprite'
-import type { MotionFacing } from '../../src/renderer/src/mascot/motion'
+import { clipFacing, spritePlacement, spriteStyle, type SpriteClip, type SpriteSheet } from '../../src/renderer/src/mascot/sprite'
 
 /**
  * Every Antics atlas for the art tickets (docs/antics/art-bible.md): each persona folder under
@@ -62,9 +61,6 @@ function sheetUrl(folder: string, image: string): string | undefined {
   return sheetImages[new URL(image, `http://preview${folder}/`).pathname]
 }
 
-/** The way a clip's art faces: `left` for the reused left-facing Cults atlases, else right (front-facing art too). */
-const artFacing = (clip: Clip): MotionFacing => clip.facing.startsWith('left') ? 'left' : 'right'
-
 const params = new URLSearchParams(window.location.search)
 const STATE = params.get('state') ?? 'actions'
 const VIEW = STATE.replace(/-(1024|1440)$/, '')
@@ -95,7 +91,8 @@ function Animated({ clip, cell, url, time, tone }: { clip: Clip; cell: Atlas['ce
   const elapsed = clip.loop ? time : time % cycle
   const sheet: SpriteSheet<'clip'> = {
     atlas: { cell, actions: { clip } }, images: { clip: url }, cellSize: CELL_SIZE,
-    facing: artFacing(clip)
+    // The clip's own `facing` decides mirroring (sprite.ts `clipFacing`): centre-facing art is never mirrored.
+    facing: 'right'
   }
   const pose = spritePlacement({ action: 'clip', elapsed, progress: (time % cycle) / cycle, facing: 'right',
     x: TILE / 2, y: TILE - 14 }, sheet)
@@ -133,7 +130,7 @@ function ActionRow({ folder, action, time }: { folder: Folder; action: string; t
   return <div className="antics-row" data-role={folder.role} data-action={action}>
     <div className="antics-meta">
       <strong>{action}</strong>
-      <span>{clip.loop ? 'loop' : 'once'} · {clip.fps} fps · art faces {artFacing(clip)}</span>
+      <span>{clip.loop ? 'loop' : 'once'} · {clip.fps} fps · art faces {clipFacing(clip, 'right')}</span>
       <span>{clip.image}</span>
     </div>
     {(['light', 'dark', 'backdrop'] as const).map((tone) => <Animated key={tone} clip={clip} cell={folder.atlas.cell} url={url} time={time} tone={tone} />)}

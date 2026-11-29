@@ -1,0 +1,21 @@
+/* The Antics stage fills its surface (a folder GUI chat, or the epic Agent tab's stage) behind every pane: the surface
+   isolates a stacking context, so z-index -1 paints the stage over the surface itself and under all its content. The
+   backdrop sits on the floor line the scene map lays out (`layoutScene`: cover, bottom-aligned). */
+.antics-stage {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background-color: var(--bg);
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.antics-prop,
+.antics-actor {
+  position: absolute;
+  background-repeat: no-repeat;
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import type { AgentChatAnswer, AgentChatApi } from '../../../shared/agents/agentChat'
 import type { BrowserApi } from '../../../shared/browser/browserApi'
@@ -7,6 +7,8 @@ import { OriginPromptCard } from '../browser/OriginPromptCard'
 import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
+import { AnticsStage } from '../antics/AnticsStage'
+import { chatCast } from '../antics/cast'
 import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
@@ -54,6 +56,11 @@ interface Props {
    * chips); called with null once the chat closes. The chat's own rail gets them from context without it.
    */
   shareImages?(images: ChatImagesHandle | null): void
+  /**
+   * Whether the chat draws its own Antics stage behind its panes (default). The epic Agent tab passes false: its one
+   * stage sits behind the tabs, the chat and the rail together.
+   */
+  backdrop?: boolean
 }
 
 /** Key local drafts and in-flight UI state to the chat, just like the model subscription. */
@@ -106,9 +113,16 @@ function useComposerImages(stage: StageImage, shareImages: Props['shareImages'])
   return images
 }
 
+/** The chat's own Antics stage behind its panes, cast from its record; none when `shown` is false (the epic Agent tab's chat). */
+function ChatStage({ folder, chatId, chat, shown }: { folder: string | null; chatId: string; chat: RailChat; shown: boolean | undefined }): JSX.Element | null {
+  const { role, runId, repairIncidentId } = chat
+  const stage = useMemo(() => chatCast(folder, chatId, { role, runId, repairIncidentId }), [folder, chatId, role, runId, repairIncidentId])
+  return shown === false ? null : <AnticsStage cast={stage.cast} seed={stage.seed} />
+}
+
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, skitarii, browser, shareImages
+  epic, skitarii, browser, shareImages, backdrop
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -121,9 +135,7 @@ function ChatView({
   const railId = useId()
   const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
-  function stop(): void {
-    if (busy) void command.run(interrupt)
-  }
+  const stop = (): void => { if (busy) void command.run(interrupt) }
   const showRail = rail === 'toggle' && agentsOpen
   return (
     <section className="agent-chat" aria-label={`${agentLabel} chat`} onKeyDown={(event) => {
@@ -132,6 +144,7 @@ function ChatView({
         stop()
       }
     }}>
+      <ChatStage folder={folder} chatId={chatId} chat={chat} shown={backdrop} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={() => { void command.run(() => setSurface('terminal')) }}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />

@@ -37,6 +37,7 @@ export const STATES = Object.freeze([
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
+  'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -158,7 +159,7 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -186,14 +187,34 @@ const solid = (surface) => alphaOf(surface?.background) === 1 && surface?.backdr
 const GLASS_PANES = [['header', 'the chat header'], ['rail', 'the agent rail'], ['transcript', 'the transcript pane']]
 /** A pane's surface carries the alpha the page read off its computed background. */
 const reportsAlpha = (surface) => typeof surface?.alpha === 'number' && surface.alpha === alphaOf(surface.background)
-/** The backdrop glows behind the glass, with transparency as the person left it. */
+/** The Antics scene behind the glass, with transparency as the person left it. */
 const GLASS_STAGE_CHECKS = [
-  ['the stage paints the brass and crimson radial glows', (o) => matches(o.glass?.backdrop, /radial-gradient.*radial-gradient/), (o) => o.glass?.backdrop],
+  ['the Antics stage paints the scene backdrop behind the panes', (o) => matches(o.glass?.backdrop, /^url\(".*backdrop[^"]*\.png"\)$/), (o) => o.glass?.backdrop],
   ['transparency is not reduced', (o) => o.glass?.reducedTransparency === false, (o) => JSON.stringify(o.glass?.reducedTransparency)],
   ['the rail is open at 280 px right of the chat', (o) => near(o.railWidth, 280) && o.railRightOfStage === true,
     (o) => JSON.stringify([o.railWidth, o.railRightOfStage])],
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
+]
+/**
+ * The Antics stage behind a surface: one stage, its first child, under every pane (z-index -1 in the isolated surface),
+ * decoration only (aria-hidden, no pointer events), the scene laid out and every fixture dooder drawn, the Magos
+ * leading, with the frame cost measured over 120 frames.
+ */
+const anticsStageChecks = (surface) => [
+  [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
+    && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
+  ['the stage sits under every pane: z-index -1 in an isolated surface', (o) => o.antics?.zIndex === '-1' && o.antics.surfaceIsolated === true,
+    (o) => JSON.stringify([o.antics?.zIndex, o.antics?.surfaceIsolated])],
+  ['the stage is decoration: aria-hidden and no pointer events', (o) => o.antics?.ariaHidden === 'true' && o.antics.pointerEvents === 'none',
+    (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
+  ['the scene backdrop and props are laid out', (o) => matches(o.antics?.backdrop, /backdrop[^"]*\.png/) && o.antics.props > 0,
+    (o) => JSON.stringify([o.antics?.backdrop, o.antics?.props])],
+  ['the Magos leads the fixture horde, all four drawn and running', (o) => o.antics?.lead === 'magos'
+    && o.antics.roles === 'magos acolyte inquisitor servitor' && o.antics.actors === 4 && o.antics.drawn === 4 && o.antics.paused === 'false',
+  (o) => JSON.stringify(o.antics)],
+  ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
+    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])]
 ]
 /** A role-picker state's cards as the page measured them; empty when it reported none. */
 const roleCards = (o) => Array.isArray(o.rolePicker?.cards) ? o.rolePicker.cards : []
@@ -466,6 +487,8 @@ const STATE_CHECKS = {
     ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
+  'antics-stage-folder': [...anticsStageChecks('folder'), ...GLASS_STAGE_CHECKS],
+  'antics-stage-epic': [...anticsStageChecks('epic'), ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
     ...GLASS_STAGE_CHECKS,

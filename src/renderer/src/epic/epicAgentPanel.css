@@ -1,13 +1,11 @@
+/* One Antics stage for the whole Agent tab (antics/anticsStage.css), behind the tabs, the chat and the rail; the chat
+   inside draws none of its own (`backdrop={false}`). */
 .eap {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex: 1;
   min-height: 0;
-  background: var(--agent-backdrop);
-}
-
-/* One backdrop for the whole stage: the chat inside lets it show through rather than painting its own. */
-.eap .agent-chat {
-  background: transparent;
 }
 
 .eap-centre {
