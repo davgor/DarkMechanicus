@@ -4,11 +4,12 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
+import { DomainError } from '../../core/errors'
 import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { RECOVERY_DATA_NOTE } from '../../../resources/skitarii/extension/contextDelivery'
-import { createChatStore } from './chatStore'
+import { createChatStore, type ChatStore } from './chatStore'
 import { createConversationDeliveries } from './conversationDeliveries'
 import { createAgentContextDelivery } from './agentContextDelivery'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from './toolingRecoveryDesktop'
@@ -33,14 +34,20 @@ function ompTranscript(userData: string) {
   }
 }
 
-/** The terminal start and the one GUI manager over one launch, which takes the chat's kickoff as its first input. */
-function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>) {
+/**
+ * The terminal start and the one GUI manager over one launch, which takes the chat's kickoff as its first input. Like
+ * the real manager (`chatFor`), `isLive` refuses `not_found` for a chat the store no longer has.
+ */
+function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>, store: Pick<ChatStore, 'getChat'>) {
   return {
     terminalStart: async (chat: ChatRecord, options: { kickoff: string }) => { await start(chat, options.kickoff); return { state: 'running' as const, pid: 123 } },
     agentChats: {
       start: vi.fn(async (chat: ChatRecord, options: { firstMessage?: string } = {}) => { await start(chat, options.firstMessage); return GUI_SNAPSHOT }),
       send: vi.fn(async (_chat: ChatRecord, _input: { text: string }) => {}),
-      isLive: (ref: { id: string }) => live.has(ref.id)
+      isLive: (ref: { folder: string | null; id: string }) => {
+        if (store.getChat(ref) === null) throw new DomainError('not_found', 'No such chat.')
+        return live.has(ref.id)
+      }
     }
   }
 }
@@ -66,7 +73,7 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
     if (kickoff !== undefined) { persist(chat, kickoff, 'user'); store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
     live.add(chat.id)
   })
-  const { terminalStart, agentChats } = launchers(start, live)
+  const { terminalStart, agentChats } = launchers(start, live, store)
   const sourceCheckout = { requireAvailable: vi.fn(() => ({ path: source.root, target: { kind: 'darkmechanicus_source' as const, projectId: sourceWs.ctx().projectId, projectName: 'Source fixture' } })) }
   const resolveFolder = vi.fn((folder: string) => folder === source.root || folder === customer.root ? folder : null)
   const paste = vi.fn()
@@ -146,6 +153,25 @@ it('advises only active peers once and exposes no project diagnostic or incident
   expect(read(peer)).toEqual({ messages: [] })
   expect(f.ledger.proof(f.source.root, peer.id, 'recovery', notice.id)?.state).toBe('delivered')
   await expect(f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: result.incidentId } }, context(peer))).rejects.toMatchObject({ code: 'unauthorized' })
+})
+
+it('keeps polling and recovery_context working once the Techmarine chat is deleted while its notice is pending', async () => {
+  const f = await recoveryFixture(false)
+  const peer = f.store.createChat({ folder: f.customer.root, agent: 'omp', model: null, role: 'worker', allowSave: false })
+  f.live.add(peer.id)
+  const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'deleted-repair', diagnostic } }, context(f.caller)) as { incidentId: string; repairChatId: string }
+  const notice = `repair_notice_${result.incidentId}`
+  expect(f.ledger.proof(f.customer.root, peer.id, 'recovery', notice)?.state).toBe('pending')
+  const repair = { folder: f.source.root, id: result.repairChatId }
+  f.live.delete(repair.id)
+  f.store.deleteChat(repair)
+  expect(() => f.agentChats.isLive(repair)).toThrow(expect.objectContaining({ code: 'not_found' }))
+  const message = { id: 'after-delete', text: 'Recovery fixture body for the caller' }
+  await f.delivery.queueRecovery(f.caller, message)
+  await expect(f.desktop.poll(f.customer.root)).resolves.toBeUndefined()
+  await expect(f.desktop.poll(f.customer.root)).resolves.toBeUndefined()
+  expect(f.desktop.dispatch({ op: 'recovery_context', args: { chatId: peer.id, generation: 'fixture-start' } }, context(peer))).toEqual({ messages: [] })
+  expect(f.ledger.proof(f.customer.root, f.caller.id, 'recovery', message.id)?.state).toBe('delivered')
 })
 
 it('isolates notice delivery failures and pastes a generic advisory once to a live projectless Claude peer', async () => {
