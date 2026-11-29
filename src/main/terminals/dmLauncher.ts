@@ -39,14 +39,22 @@ export function shellQuote(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`
 }
 
-/** The launcher's text for the chat's `dm` invocation, which must be pinned to `folder` (to none for null). */
-export function dmLauncherScript(cli: Pick<DarkMechanicusCli, 'command' | 'args'>, folder: string | null): string {
+/**
+ * The launcher's text for the chat's `dm` invocation, which must be pinned to `folder` (to none for null). When the
+ * calling process has no `DM_DESKTOP_PIPE` (a tool subprocess with a scrubbed environment), the launcher takes the
+ * live address from `desktopPipeFile`, read at each call, so it never holds an address a desktop restart made stale.
+ */
+export function dmLauncherScript(cli: Pick<DarkMechanicusCli, 'command' | 'args'>, folder: string | null, desktopPipeFile: string): string {
   const script = pinnedCliScript(cli, folder)
   return [
     '#!/bin/sh',
     '# The Dark Mechanicus dm command for one chat, written by the app at each start.',
     'ELECTRON_RUN_AS_NODE=1',
     'export ELECTRON_RUN_AS_NODE',
+    `if [ -z "\${DM_DESKTOP_PIPE-}" ] && [ -s ${shellQuote(desktopPipeFile)} ]; then`,
+    `  DM_DESKTOP_PIPE=$(cat ${shellQuote(desktopPipeFile)})`,
+    '  export DM_DESKTOP_PIPE',
+    'fi',
     `exec ${shellQuote(cli.command)} ${shellQuote(script)}${folder === null ? '' : ` --repo ${shellQuote(folder)}`} "$@"`,
     ''
   ].join('\n')

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RENAME_PAUSES_MS, type RenameRetryNote } from '../../core/repo/forgeManifest'
-import { refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
+import { pausesAsked, refuseRenames, refuseUntilLocked, releaseRenames, renamesAsked } from '../../test/busyRename'
 import { scratchDir } from '../../test/gitScratch'
 import { createForgeProvisioning, type ForgeProvisioningWork } from './forgeProvisioning'
 import { ForgeCreationRefused, type ForgePublishedRepository } from './forgePublish'
@@ -263,13 +263,12 @@ describe('a busy rename onto the creation journal', () => {
   it('asks again after one busy refusal and journals the creation within 300 ms', async () => {
     const f = fixture()
     const onRetry = vi.fn<RenameRetryNote>()
-    let firstCreate: number | undefined
-    f.change.beforeCreate = async () => { firstCreate ??= performance.now() }
     refuseRenames('EPERM')
-    const started = performance.now()
     const result = await f.start(onRetry).provision(createRequest, f.operation)
     expect(result).toMatchObject({ state: 'complete', phase: 'complete' })
-    expect((firstCreate ?? Infinity) - started).toBeLessThan(300)
+    // The writer's own pause before asking again, not the runner's wall time (DM-1151).
+    expect(pausesAsked()).toEqual([RENAME_PAUSES_MS[0]])
+    expect(RENAME_PAUSES_MS[0]).toBeLessThan(300)
     expect(onRetry.mock.calls).toEqual([['EPERM', f.file]])
     expect(renamesAsked()).toBeGreaterThan(2)
     expect(JSON.parse(readFileSync(f.file, 'utf8')).entries).toMatchObject([{ id: f.operation, state: 'complete' }])

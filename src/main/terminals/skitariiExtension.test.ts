@@ -301,8 +301,27 @@ function fakePi() {
   return { pi, handlers }
 }
 
-describe('the OMP entry', () => {
+describe('OMP provider requests', () => {
 
+  it('resumes at the latest compaction block and retains its tool exchange', () => {
+    const { pi, handlers } = fakePi()
+    attach(pi, null, fakeTimers())
+    const request = handlers.get('before_provider_request')!
+    const ctx = { ui: fakeUi(), hasUI: true, cwd: '/forge' }
+    const summary = { type: 'compaction', content: 'summary' }
+    const call = { type: 'tool_use', id: 'tool-1' }
+    const reply = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1' }] }
+    const compacted = { role: 'assistant', content: [summary, call] }
+    const payload = { model: 'claude', messages: [compacted, reply] }
+    const original = { ...payload, messages: [compacted, reply, { ...compacted, content: [{ type: 'text' }, summary, call] }, reply] }
+    expect(request({ payload: original }, ctx)).toEqual(payload)
+    expect(request({ payload }, ctx)).toBeUndefined()
+    expect(request({ payload: { messages: [reply] } }, ctx)).toBeUndefined()
+  })
+
+})
+
+describe('the OMP entry', () => {
   it('wires session start, work and shutdown to OMP events, only where OMP has a UI', () => {
     const timers = fakeTimers()
     const { pi, handlers } = fakePi()
@@ -325,7 +344,7 @@ describe('the OMP entry', () => {
   it("registers its handlers when OMP loads it, animating when OMP's settings cannot be read", async () => {
     const { pi, handlers } = fakePi()
     await skitariiExtension(pi)
-    expect([...handlers.keys()]).toEqual(['session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
+    expect([...handlers.keys()]).toEqual(['before_provider_request', 'session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
   })
 
   it("holds still when OMP's display.shimmer is disabled", () => {

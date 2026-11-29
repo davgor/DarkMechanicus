@@ -7,6 +7,7 @@
  * this one is composition only, so it has no unit tests of its own.
  */
 import { createControlPipe, type ControlPipe, type NamingDispatcher } from '../naming/controlPipe'
+import { recordDesktopPipe } from '../naming/desktopPipeFile'
 import { NamingControlError } from '../../shared/agents/chatNaming'
 import { isCultOperation } from '../../shared/cults/cultControl'
 import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
@@ -516,9 +517,16 @@ function pipeDispatcher(naming: NamingDispatcher, recovery: () => DesktopTooling
   }
 }
 
-/** Starts the control pipe; `listening` gets it once it listens. A failed start is logged at once and still rejects. */
+/**
+ * Starts the control pipe; `listening` gets it once it listens, and its address is recorded for chat launchers that
+ * run without `DM_DESKTOP_PIPE` (`desktopPipeFile.ts`). A failed start is logged at once and still rejects; a failed
+ * record is only logged, since every chat's own environment still carries the address.
+ */
 function listenControlPipe(grants: ChatGrants, dispatch: NamingDispatcher, listening: (pipe: ControlPipe) => void): Promise<void> {
-  const ready = createControlPipe({ authorize: token => grants.authorizeNaming(token), dispatch }).then(listening)
+  const ready = createControlPipe({ authorize: token => grants.authorizeNaming(token), dispatch }).then(pipe => {
+    listening(pipe)
+    void recordDesktopPipe(app.getPath('userData'), pipe.address).catch((error: unknown) => logger.error('Could not record the desktop pipe address:', error))
+  })
   // Observe startup failure immediately; each attempted chat launch still receives the real rejection.
   void ready.catch((error: unknown) => logger.error('Chat naming transport failed:', error))
   return ready

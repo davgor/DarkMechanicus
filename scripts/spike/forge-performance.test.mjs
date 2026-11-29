@@ -11,6 +11,7 @@ import { createGitAdapter } from '../../src/core/repo/git'
 import { IMPORTER_VERSION, trackedChanges } from '../../src/core/repo/gitChanges'
 import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import { cpuSink, holdSummary, latencyStats, outcomeCounts } from './forge-performance-sinks'
+import { TEST_STORAGE } from '../../src/test/workspaceHarness'
 
 it('shards at the portable bundle limit and cold-imports completed revisions, history and evidence', () => {
   let created
@@ -31,8 +32,10 @@ it('shards at the portable bundle limit and cold-imports completed revisions, hi
       expect(versions[0].bundle.tickets).toHaveLength(versions[1].bundle.tickets.length)
       expect(versions[1].bundle.tickets.length).toBeLessThanOrEqual(1000)
     }
+    // A correctness check of the cold import, not a timing: the thrown-away fixture opens with the test storage that
+    // skips forced syncs (src/test/workspaceHarness.ts), which took seconds per open on a loaded Windows runner (DM-1151).
     const workspace = openWorkspace({
-      repoRoot: project.root, role: 'desktop', label: 'Profiler fixture check', transport: 'desktop', homeDir: join(root, 'home')
+      repoRoot: project.root, role: 'desktop', label: 'Profiler fixture check', transport: 'desktop', homeDir: join(root, 'home'), ...TEST_STORAGE
     })
     try {
       const { db } = workspace.ctx()
@@ -130,21 +133,16 @@ it('cleans up its owned fixture when generation throws', () => {
   expect(existsSync(created)).toBe(false)
 })
 
-it('commits revamp fixtures so git scopes their reconciles; DM_REVAMP_COMMIT_FIXTURE=0 keeps the unborn-HEAD mode', () => {
+it.each([
+  ['unborn', { DM_REVAMP_COMMIT_FIXTURE: '0' }, { head: null }, { kind: 'full', reason: 'unborn_head' }],
+  ['committed', {}, { head: expect.stringMatching(/^[0-9a-f]{40}$/), branch: 'main', paths: [] }, { kind: 'targeted', epics: new Set() }]
+])('scopes reconciles for a %s revamp fixture', (mode, env, expectedStatus, expectedChanges) => {
   withFixture((root) => {
-    const changes = (project) => {
-      const status = createGitAdapter(project.root).statusPaths()
-      const marker = { baseCommit: status.head, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
-      return { status, changes: trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: true, diff: null }) }
-    }
-    // The defect: the generated fixtures were left uncommitted, so every reconcile that missed its fingerprint read
-    // the whole store, which a person's committed store does not.
-    const unborn = changes(revampFixture(join(root, 'unborn'), 3, { DM_REVAMP_COMMIT_FIXTURE: '0' }))
-    expect(unborn.status).toMatchObject({ ok: true, head: null })
-    expect(unborn.changes).toEqual({ kind: 'full', reason: 'unborn_head' })
-    const committed = changes(revampFixture(join(root, 'committed'), 3, {}))
-    expect(committed.status).toMatchObject({ ok: true, head: expect.stringMatching(/^[0-9a-f]{40}$/), branch: 'main', paths: [] })
-    expect(committed.changes).toMatchObject({ kind: 'targeted', epics: new Set() })
+    const project = revampFixture(join(root, mode), 3, env)
+    const status = createGitAdapter(project.root).statusPaths()
+    expect(status).toMatchObject({ ok: true, ...expectedStatus })
+    const marker = { baseCommit: status.head, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
+    expect(trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: true, diff: null })).toMatchObject(expectedChanges)
   })
 })
 

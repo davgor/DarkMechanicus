@@ -905,7 +905,7 @@ describe('Skitarii mail in the extension entry', () => {
     }
     const { pi, handlers } = fakePi({ tools: false })
     await skitariiExtension(pi as never)
-    expect([...handlers.keys()]).toEqual(['session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
+    expect([...handlers.keys()]).toEqual(['before_provider_request', 'session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
   })
 
   it('registers the tools and the watcher with the extension when OMP has them', async () => {

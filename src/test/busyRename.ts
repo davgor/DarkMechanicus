@@ -11,27 +11,39 @@ const state = { codes: [] as string[], calls: 0, armed: false }
 const unlinks = { pattern: null as RegExp | null, code: '' }
 const BUSY = ['EPERM', 'EACCES', 'EBUSY']
 const realWait = Atomics.wait
-
-/** The next renames throw `codes` in turn (an empty code renames for real), then rename for real; counts every rename asked from now on. */
-export function refuseRenames(...codes: string[]): void {
-  Object.assign(state, { codes, calls: 0, armed: true })
-}
+/** The blocking pauses the writer asked for since `refuseRenames`, in milliseconds, in order. */
+const pauses: number[] = []
 
 /**
- * Refuses each of a writer's `attempts` renames as busy (EPERM, EACCES, EBUSY in turn) and skips its blocking pauses
- * between them, so a test of the bound takes no wall time; returns the refused codes in order. `releaseRenames`
- * restores the pauses.
+ * The next renames throw `codes` in turn (an empty code renames for real), then rename for real; counts every rename
+ * asked from now on. A writer's blocking pause between refusals is recorded (`pausesAsked`) instead of waited out, so
+ * a test asserts the pause the retry logic chose, never the wall time a loaded runner happened to take (DM-1151).
+ * `releaseRenames` restores the pauses.
  */
+export function refuseRenames(...codes: string[]): void {
+  Object.assign(state, { codes, calls: 0, armed: true })
+  pauses.length = 0
+  Atomics.wait = ((_array: Int32Array, _index: number, _value: number, timeout?: number) => {
+    pauses.push(timeout ?? Infinity)
+    return 'timed-out'
+  }) as typeof Atomics.wait
+}
+
+/** Refuses each of a writer's `attempts` renames as busy (EPERM, EACCES, EBUSY in turn); returns the refused codes in order. */
 export function refuseUntilLocked(attempts: number): string[] {
   const codes = Array.from({ length: attempts }, (_, index) => BUSY[index % BUSY.length])
   refuseRenames(...codes)
-  Atomics.wait = () => 'timed-out'
   return codes
 }
 
 /** How many renames were asked since `refuseRenames`. */
 export function renamesAsked(): number {
   return state.calls
+}
+
+/** The blocking pauses, in milliseconds, the writer asked for between refused renames since `refuseRenames`. */
+export function pausesAsked(): number[] {
+  return [...pauses]
 }
 
 /** Every delete of a path matching `pattern` throws `code` until `releaseRenames`, as Windows refuses to delete a held file. */
@@ -42,6 +54,7 @@ export function refuseUnlinks(pattern: RegExp, code = 'EPERM'): void {
 /** Stops counting and refusing renames and deletes, and lets pauses block again. */
 export function releaseRenames(): void {
   Object.assign(state, { codes: [], calls: 0, armed: false })
+  pauses.length = 0
   Object.assign(unlinks, { pattern: null, code: '' })
   Atomics.wait = realWait
 }
