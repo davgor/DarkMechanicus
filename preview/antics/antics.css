@@ -23,3 +23,17 @@
 .antics-scene-layer { position: absolute; background-repeat: no-repeat; pointer-events: none; }
 .antics-scene-pane { --glass-bg-strong: var(--glass-bg-pane-antics); position: absolute; left: 22%; right: 22%; top: 8%; bottom: 4%; padding: 20px 24px; color: var(--ink); font: 14px/1.6 var(--font-sans); }
 .antics-scene-muted { color: var(--muted); }
+.antics-scene-sidebar { position: fixed; top: 0; bottom: 0; left: 0; background: var(--bg-canvas); border-right: 1px solid var(--line); }
+.antics-scene-overlay { position: absolute; inset: 0; pointer-events: none; font: 11px var(--font-mono); }
+.antics-overlay-box { fill: none; stroke: rgba(242, 215, 174, 0.55); stroke-dasharray: 4 3; }
+.antics-overlay-surface line { stroke: #48e05a; stroke-width: 3; }
+.antics-overlay-surface text { fill: #48e05a; }
+.antics-overlay-ladder line { stroke: #3cc8ff; stroke-width: 3; stroke-dasharray: 8 4; }
+.antics-overlay-ladder text { fill: #3cc8ff; }
+.antics-overlay-station circle { fill: #ffd23c; stroke: #151211; }
+.antics-overlay-gap { fill: rgba(255, 210, 60, 0.22); stroke: rgba(255, 210, 60, 0.7); }
+.antics-overlay-station text { fill: #ffd23c; text-anchor: middle; }
+.antics-overlay-door circle { fill: #ff5ad2; stroke: #151211; }
+.antics-overlay-door text, .antics-overlay-herd text { fill: #ff5ad2; text-anchor: middle; }
+.antics-overlay-herd circle { fill: none; stroke: #ff5ad2; stroke-width: 3; }
+.antics-overlay-legend { fill: var(--ink); paint-order: stroke; stroke: #151211; stroke-width: 3; }
