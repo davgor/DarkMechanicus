@@ -103,9 +103,9 @@ class DesktopRecovery implements DesktopToolingRecovery {
     return incident?.available === null && incident.repairChatId !== null && incident.sourceFolder !== null &&
       this.#running({ folder: incident.sourceFolder, id: incident.repairChatId })
   }
-  /** Whether the chat's agent runs, in its terminal or in the GUI. */
+  /** Whether the chat's agent runs, in its terminal or in the GUI; a deleted chat runs nowhere (the GUI manager throws `not_found` for it). */
   #running(ref: { folder: string | null; id: string }): boolean {
-    return this.deps.terminals.isRunning(ref.id) || this.deps.agentChats.isLive(ref)
+    return this.deps.terminals.isRunning(ref.id) || (this.deps.store.getChat(ref) !== null && this.deps.agentChats.isLive(ref))
   }
   async #resumePending(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
     const kind = this.deps.agents.get(chat.agent)?.kind
