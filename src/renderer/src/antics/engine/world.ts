@@ -237,13 +237,14 @@ function fly(world: World, actor: Actor): void {
   actor.vy += FALL_ACCELERATION * dt
   actor.x += actor.vx * dt
   actor.y += actor.vy * dt
+  // Clamp at a wall first, so a fall into a wall–surface corner tests the path that stays inside the scene.
+  bounceOffWalls(world, actor)
   const crossing = actor.vy > 0 ? firstCrossed(world.scene.surfaces, from, actor) : undefined
   if (crossing) {
     actor.x = crossing.x
     land(world, actor, crossing.surface)
     return
   }
-  bounceOffWalls(world, actor)
   if (actor.y > world.scene.height) land(world, actor, catchFall(world, actor))
 }
 

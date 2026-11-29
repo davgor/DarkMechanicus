@@ -276,6 +276,48 @@ describe('impulses: landing where the flight path crosses a surface top', () => 
   })
 })
 
+describe('impulses: wall corners', () => {
+  it('lands a fling into the right wall–floor corner on the floor, never dipping below it', () => {
+    const world = createWorld(FIXTURE_SCENE, 7)
+    step(world, [{ kind: 'spawn', id: 'a1', role: 'acolyte', doorId: 'door-right' }])
+    fling(world, 'a1', 100, -300)
+    const { path, surfaceId } = flight(world, 'a1')
+    expect(surfaceId).toBe('floor')
+    expect(Math.max(...path.map((point) => point.y))).toBeLessThanOrEqual(600)
+    expect(path[path.length - 1]!.y).toBe(600)
+    expect(path[path.length - 1]!.x).toBeCloseTo(1600, 6)
+  })
+
+  it('catches a fall into the corner on a platform that touches the wall', () => {
+    const scene: AnticsScene = { ...FIXTURE_SCENE, surfaces: [...FIXTURE_SCENE.surfaces,
+      { id: 'wall-shelf', kind: 'platform', x: 1450, y: 450, width: 150 }] }
+    const world = createWorld(scene, 7)
+    step(world, [{ kind: 'spawn', id: 'a1', role: 'acolyte', doorId: 'door-right' }])
+    fling(world, 'a1', 300, 300)
+    Object.assign(actorOf(world, 'a1'), { x: 1595, y: 440 })
+    step(world)
+    expect(actorOf(world, 'a1')).toMatchObject({ surfaceId: 'wall-shelf', y: 450 })
+    expect(actorOf(world, 'a1').x).toBeGreaterThan(1595)
+    expect(actorOf(world, 'a1').x).toBeLessThanOrEqual(1600)
+  })
+
+  it('never puts an airborne actor below the floor across a grid of flings from both doors', () => {
+    const speeds = Array.from({ length: 25 }, (_, i) => -3000 + i * 250)
+    const lifts = Array.from({ length: 13 }, (_, i) => -1200 + i * 100)
+    const grid = ['door-left', 'door-right'].flatMap((doorId) =>
+      speeds.flatMap((vx) => lifts.map((vy) => ({ doorId, vx, vy }))))
+    const dipped = grid.filter(({ doorId, vx, vy }) => {
+      const world = createWorld(FIXTURE_SCENE, 7)
+      step(world, [{ kind: 'spawn', id: 'a1', role: 'acolyte', doorId }])
+      fling(world, 'a1', vx, vy)
+      const { path, surfaceId } = flight(world, 'a1')
+      return !surfaceId || path.some((point) => point.y > 600)
+    })
+    expect(grid).toHaveLength(650)
+    expect(dipped).toEqual([])
+  })
+})
+
 describe('impulses: walls and pokes', () => {
   it('bounces off the scene walls and lands on the floor when nothing else is below', () => {
     const world = spawned()
