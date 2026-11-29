@@ -1,3 +1,4 @@
+import { DomainError } from '../../core/errors'
 import { COMMAND_SCHEMAS } from '../../core/commandSchemas'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
@@ -12,7 +13,7 @@ import type { AgentContextDelivery } from './agentContextDelivery'
 import { launchChatOnSurface } from './chatSurfaceStart'
 import type { ConversationDeliveries, ConversationDelivery } from './conversationDeliveries'
 import type { ChatStore } from './chatStore'
-import { createToolingRecovery } from './toolingRecovery'
+import { createToolingRecovery, type ToolingRecoveryBroker } from './toolingRecovery'
 import { createRecoveryStore, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
 
 interface DesktopRecoveryDeps {
@@ -32,14 +33,27 @@ interface DesktopRecoveryDeps {
   /** Same-chat activation on the stored surface (`resumeChatOnSurface`): null once the agent runs, else why not. */
   resume(chat: ChatRecord): Promise<string | null>
 }
-export interface DesktopToolingRecovery { dispatch: NamingDispatcher; poll(folder: string): Promise<void>; assertLaunch(chat: ChatRecord): Promise<string | undefined> }
+export interface DesktopToolingRecovery {
+  dispatch: NamingDispatcher
+  /** Closes the finished incidents of `folder`, then delivers its pending recovery messages. */
+  poll(folder: string): Promise<void>
+  /** A repair chat's launch authority: the live caller guard, else the persisted incident guard; refused once closed. */
+  assertLaunch(chat: ChatRecord): Promise<string | undefined>
+  /** The app start's sweep: closes every open incident whose card is done or gone or whose repair chat was removed. */
+  closeFinished(): Promise<void>
+  /** The open incidents whose repair chat was started. */
+  openRepairs(): string[]
+  /** Resumes one open incident's repair chat on its lane; see `ToolingRecoveryBroker.restart`. */
+  restartRepair(id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>): Promise<void>
+}
 const REPAIR_NOTICE_PREFIX = 'repair_notice_'
-const CALLER_REPLAY_REQUIRED = 'Repair restart needs a live caller handoff; replay the same incident, never create another repair.'
+const RECOVERY_UNAVAILABLE = 'Tooling recovery state is unavailable; no repair chat is launched.'
 type RecoveryDelivery = ConversationDelivery & { chatId: string; text: string }
 
 class DesktopRecovery implements DesktopToolingRecovery {
   readonly #launchGuards = new Map<string, () => Promise<string>>()
   #incidents?: RecoveryStore
+  #broker?: ToolingRecoveryBroker
   readonly dispatch: NamingDispatcher
 
   constructor(private readonly deps: DesktopRecoveryDeps) {
@@ -50,15 +64,26 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
   async assertLaunch(chat: ChatRecord): Promise<string | undefined> {
     if (chat.repairIncidentId === undefined) return
-    const guard = this.#launchGuards.get(chat.id)
-    if (guard === undefined) throw new Error(CALLER_REPLAY_REQUIRED)
-    return guard()
+    if (this.#broker === undefined) throw new Error(RECOVERY_UNAVAILABLE)
+    return this.#broker.assertLaunch(chat, this.#launchGuards.get(chat.id))
+  }
+  async closeFinished(): Promise<void> {
+    this.#throwFailures(await this.#closeFinished())
+  }
+  async #closeFinished(folder?: string): Promise<unknown[] | undefined> {
+    const failures = await this.#broker?.closeFinished(folder)
+    return failures === undefined || failures.length === 0 ? undefined : failures
+  }
+  openRepairs(): string[] { return this.#broker?.openStarted() ?? [] }
+  async restartRepair(id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>): Promise<void> {
+    await this.#broker?.restart(id, resume)
   }
   async poll(folder: string): Promise<void> {
+    const closing = folder === 'projectless' ? undefined : await this.#closeFinished(folder)
     const failures = await this.#reconcile(folder)
     const projectless = folder === 'projectless' ? undefined : await this.#reconcile('projectless')
-    if (failures !== undefined && projectless !== undefined) failures.push(...projectless)
-    this.#throwFailures(failures ?? projectless)
+    const all = [...closing ?? [], ...failures ?? [], ...projectless ?? []]
+    this.#throwFailures(all.length === 0 ? undefined : all)
   }
   async #reconcile(folder: string, chatId?: string): Promise<unknown[] | undefined> {
     if (folder !== 'projectless' && this.deps.resolveFolder(folder) !== folder) return
@@ -85,9 +110,8 @@ class DesktopRecovery implements DesktopToolingRecovery {
     const message = { id: entry.messageId, text: entry.text }
     if (this.deps.context.hasRecoveryMessage(chat, message)) { await this.deps.context.queueRecovery(chat, message); return }
     if (entry.messageId.startsWith(REPAIR_NOTICE_PREFIX)) return this.#deliverNotice(chat, entry)
-    const problem = this.#restartProblem(chat)
+    const problem = await this.#launchProblem(chat)
     if (problem !== null) { this.#recordRestartPending(entry, problem); return }
-    await this.assertLaunch(chat)
     await this.#resumePending(chat, entry, message.text)
   }
   async #deliverNotice(chat: ChatRecord, entry: RecoveryDelivery): Promise<void> {
@@ -135,11 +159,25 @@ class DesktopRecovery implements DesktopToolingRecovery {
     this.deps.deliveries.record({ ...current, inputUncertain: true, at: new Date().toISOString() })
     await this.deps.agentChats.send(chat, { text })
   }
-  #restartProblem(chat: ChatRecord): string | null {
-    return chat.repairIncidentId !== undefined && !this.#launchGuards.has(chat.id) ? CALLER_REPLAY_REQUIRED : null
+  /**
+   * Why a repair chat may not launch now, kept as a pending delivery's problem: its incident closed, or the persisted
+   * incident guard refuses after a restart. A live caller guard's own failure still throws, for the poll to surface.
+   */
+  async #launchProblem(chat: ChatRecord): Promise<string | null> {
+    if (chat.repairIncidentId === undefined) return null
+    const liveCaller = this.#launchGuards.has(chat.id) && this.#incidents?.get(chat.repairIncidentId)?.closed === null
+    if (liveCaller) { await this.assertLaunch(chat); return null }
+    try { await this.assertLaunch(chat); return null } catch (error) { return error instanceof Error ? error.message : String(error) }
   }
   #recordRestartPending(entry: ConversationDelivery, problem: string): void {
     if (entry.problem !== problem) this.deps.deliveries.record({ ...entry, problem, at: new Date().toISOString() })
+  }
+  async #card(folder: string, cardId: string): Promise<'open' | 'done' | 'removed'> {
+    try { return (await this.deps.workspace(folder).getKanbanCard({ cardId })).lane === 'done' ? 'done' : 'open' }
+    catch (error) {
+      if (error instanceof DomainError && error.code === 'not_found') return 'removed'
+      throw error
+    }
   }
   #transportProblem(chat: ChatRecord): string | null {
     const kind = this.deps.agents.get(chat.agent)?.kind
@@ -171,7 +209,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
   async #wake(chat: ChatRecord): Promise<string | null> {
     this.#throwFailures(await this.#reconcile(chat.folder ?? 'projectless', chat.id))
-    return this.#restartProblem(chat) ?? this.deps.resume(chat)
+    return await this.#launchProblem(chat) ?? this.deps.resume(chat)
   }
   #readContext(operation: Extract<NamingOperation, { op: 'recovery_context' }>, context: NamingOperationContext): { messages: { id: string; text: string }[] } {
     context.assertActive()
@@ -198,12 +236,13 @@ class DesktopRecovery implements DesktopToolingRecovery {
   #createDispatch(): NamingDispatcher {
     const incidents = createRecoveryStore({ userData: this.deps.userData })
     this.#incidents = incidents
-    const recovery = createToolingRecovery({
+    const recovery = this.#broker = createToolingRecovery({
       source: this.deps.source, store: this.deps.store, incidents, version: this.deps.version,
       transportProblem: chat => this.#transportProblem(chat),
       repairSurface: caller => GUI_PROTOCOL_KINDS.some(kind => kind === this.deps.agents.get(caller.agent)?.kind) ? 'gui' : 'terminal',
       createCard: (folder, input) => this.#createCard(folder, input),
       play: async (folder, cardId) => { await this.deps.workspace(folder).playKanbanCard({ cardId }) },
+      card: (folder, cardId) => this.#card(folder, cardId),
       notifyPeers: (caller, repair, incident) => this.#notifyPeers(caller, repair, incident),
       authorizeLaunch: (chat, guard) => { this.#launchGuards.set(chat.id, guard) },
       start: (chat, prompt, guard) => {

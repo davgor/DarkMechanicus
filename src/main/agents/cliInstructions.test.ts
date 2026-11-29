@@ -79,6 +79,13 @@ describe('cliInstructions', () => {
     expect(guidance).toContain('Only the Techmarine (the repair chat) can report available')
     expect(cliInstructions({ cli: CLI, role: 'worker', allowSave: false })).not.toContain('Techmarine')
   })
+
+  it.each(['planner', 'orchestrator'] as const)('tells a %s that resume closes the incident and the Techmarine resumes by itself after a restart', (role) => {
+    const guidance = cliInstructions({ cli: CLI, role, allowSave: false })
+    expect(guidance).toContain('then call recover_tooling {action:"resume",incidentId} before continuing the original task: that closes the incident')
+    expect(guidance).toContain('after every app start the desktop resumes its Techmarine on the same session by itself')
+    expect(guidance).toContain('Replay the identical incident only after a partial failure')
+  })
 })
 
 describe('cliInstructions: a project-less chat', () => {

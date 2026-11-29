@@ -458,55 +458,86 @@ async function twoIncidentRestart(receipted: boolean) {
   return { f, desktop, cold, active }
 }
 
-describe('independent pending recovery incidents after desktop restart', () => {
-  it.each([false, true])('delivers a valid live-incident message without an unrelated cold restart failure (receipted=%s)', async receipted => {
-    const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'live-answer', text: 'Live incident answer' } }, context(active.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
-    await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
-    expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_live-answer`)).toMatchObject({ state: 'delivered', problem: null })
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-  })
+it.each([false, true])('delivers a live-incident message and resumes the open cold incident through its incident guard, without a replay (receipted=%s)', async receipted => {
+  const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'live-answer', text: 'Live incident answer' } }, context(active.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  await expect(desktop.assertLaunch(cold.repair)).resolves.toBe(f.source.root)
+  // The first poll wakes the cold Techmarine, which reads the message; the next one acknowledges its host receipt.
+  for (let poll = 0; poll < 2; poll++) await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_live-answer`)).toMatchObject({ state: 'delivered', problem: null })
+  expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)).toMatchObject({ state: 'delivered', problem: null })
+  // Only an unreceipted message wakes the cold Techmarine; a receipted one is only acknowledged.
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(!receipted)
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
 
-  it.each([false, true])('reconciles actual receipts or retains an explicit pending cold incident without stopping later deliveries (receipted=%s)', async receipted => {
-    const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
-    const deliver = f.resume.getMockImplementation()!
-    f.resume.mockImplementation(async () => null)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'later-live-entry', text: 'Later live data' } }, context(active.repair))).resolves.toMatchObject({ messageDelivery: 'pending' })
-    f.resume.mockImplementation(deliver)
-    const pending = desktop.dispatch({ op: 'recovery_context', args: { chatId: active.caller.id, generation: 'fixture-start' } }, context(active.caller)) as { messages: { id: string; text: string }[] }
-    expect(pending.messages).toHaveLength(1)
-    expect(pending.messages[0]!.text).toContain('Later live data')
-    await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
-    const proof = f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)
-    expect(proof).toMatchObject({
-      messageId: `recovery_${cold.incidentId}_caller_cold-answer`,
-      chatId: cold.repair.id,
-      text: expect.stringContaining('Retained cold incident answer'),
-      state: receipted ? 'delivered' : 'pending',
-      problem: receipted ? null : expect.stringContaining('live caller handoff')
-    })
-    expect(f.delivery.hasRecoveryMessage(cold.repair, { id: proof!.messageId, text: proof!.text! })).toBe(receipted)
-    expect(f.delivery.hasRecoveryMessage(active.caller, pending.messages[0]!)).toBe(true)
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-  })
+it.each([false, true])('reconciles actual receipts of the cold incident without stopping later deliveries (receipted=%s)', async receipted => {
+  const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
+  const deliver = f.resume.getMockImplementation()!
+  f.resume.mockImplementation(async () => null)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'later-live-entry', text: 'Later live data' } }, context(active.repair))).resolves.toMatchObject({ messageDelivery: 'pending' })
+  f.resume.mockImplementation(deliver)
+  const pending = desktop.dispatch({ op: 'recovery_context', args: { chatId: active.caller.id, generation: 'fixture-start' } }, context(active.caller)) as { messages: { id: string; text: string }[] }
+  expect(pending.messages).toHaveLength(1)
+  expect(pending.messages[0]!.text).toContain('Later live data')
+  for (let poll = 0; poll < 2; poll++) await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  const proof = f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)
+  expect(proof).toMatchObject({ chatId: cold.repair.id, text: expect.stringContaining('Retained cold incident answer'), state: 'delivered', problem: null })
+  expect(f.delivery.hasRecoveryMessage(cold.repair, { id: proof!.messageId, text: proof!.text! })).toBe(true)
+  expect(f.delivery.hasRecoveryMessage(active.caller, pending.messages[0]!)).toBe(true)
+})
 
-  it('returns explicit pending state instead of starting an unreplayed repair', async () => {
-    const { f, desktop, cold } = await twoIncidentRestart(false)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'waiting-for-replay', text: 'Keep this diagnostic pending' } }, context(cold.caller))).resolves.toMatchObject({ messageDelivery: 'pending', problem: expect.stringContaining('live caller handoff') })
-    expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_waiting-for-replay`)).toMatchObject({ state: 'pending', problem: expect.stringContaining('live caller handoff') })
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-  })
+it('routes both ways to and from the open cold incident after a restart, with no replayed escalate', async () => {
+  const { f, desktop, cold } = await twoIncidentRestart(true)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'after-restart', text: 'Caller data after the restart' } }, context(cold.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'reply', text: 'Techmarine reply after the restart' } }, context(cold.repair))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  expect([...new Set(f.resume.mock.calls.map(([chat]) => chat.id))]).toEqual([cold.repair.id, cold.caller.id])
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
 
-  it('still surfaces an unexpected current-recipient source guard failure', async () => {
-    const { f, desktop, active } = await twoIncidentRestart(false)
-    f.sourceCheckout.requireAvailable.mockImplementation(() => { throw new Error('Source inspection failed') })
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'source-failure', text: 'Retain this pending diagnostic' } }, context(active.caller))).rejects.toThrow('Source inspection failed')
-    expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_source-failure`)).toMatchObject({ state: 'pending' })
-    expect(f.resume).not.toHaveBeenCalled()
-  })
+it.each(['closed', 'source identity', 'deleted caller'] as const)('keeps a pending cold message with the refusal as its problem and launches nothing for a %s incident', async change => {
+  const { f, desktop, cold } = await twoIncidentRestart(false)
+  let text = ''
+  if (change === 'closed') {
+    f.live.add(cold.repair.id)
+    await desktop.dispatch({ op: 'recover_tooling', args: { action: 'available', incidentId: cold.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' } }, context(cold.repair))
+    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'resume', incidentId: cold.incidentId } }, context(cold.caller))).resolves.toMatchObject({ closed: { reason: 'caller_resumed' } })
+    f.live.delete(cold.repair.id)
+    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'too-late', text: 'After close' } }, context(cold.caller))).rejects.toThrow('is closed (caller_resumed)')
+    text = 'is closed (caller_resumed)'
+  } else if (change === 'source identity') {
+    f.sourceCheckout.requireAvailable.mockReturnValue({ path: f.source.root, target: { kind: 'darkmechanicus_source', projectId: 'pj_replaced', projectName: 'Replaced fixture' } })
+    text = 'identity changed'
+  } else {
+    f.store.deleteChat(cold.caller)
+    text = 'caller chat no longer exists'
+  }
+  f.resume.mockClear()
+  await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)).toMatchObject({ state: 'pending', problem: expect.stringContaining(text) })
+  await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow(text)
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
+
+it('closes the incident on the poll once its card is deleted, and never launches its repair chat again', async () => {
+  const { f, desktop, cold } = await twoIncidentRestart(false)
+  const { cardId } = await desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: cold.incidentId } }, context(cold.caller)) as { cardId: string }
+  await f.sourceWs.deleteKanbanCard({ cardId })
+  f.resume.mockClear()
+  await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(await desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: cold.incidentId } }, context(cold.caller))).toMatchObject({ closed: { reason: 'card_removed' } })
+  expect(desktop.openRepairs()).not.toContain(cold.incidentId)
+  await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('is closed (card_removed)')
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
+})
+
+it('still surfaces an unexpected current-recipient source guard failure', async () => {
+  const { f, desktop, active } = await twoIncidentRestart(false)
+  f.sourceCheckout.requireAvailable.mockImplementation(() => { throw new Error('Source inspection failed') })
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'source-failure', text: 'Retain this pending diagnostic' } }, context(active.caller))).rejects.toThrow('Source inspection failed')
+  expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_source-failure`)).toMatchObject({ state: 'pending' })
+  expect(f.resume).not.toHaveBeenCalled()
 })
 
 async function installStaleCallerGuard(fixture: Awaited<ReturnType<typeof twoIncidentRestart>>, failure: Error) {
