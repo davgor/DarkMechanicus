@@ -538,6 +538,23 @@
         { "name": "return", "x": 1024, "y": 512, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 471 } }
       ],
       "renderScale": 1
+    },
+    "wave": {
+      "image": "wave.png",
+      "fps": 8,
+      "loop": true,
+      "playback": "loop",
+      "facing": "center",
+      "footAnchor": { "x": 256, "y": 464 },
+      "frames": [
+        { "name": "palm-up-hand-on-belly", "x": 0, "y": 0, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 463 } },
+        { "name": "palm-up-arm-out", "x": 512, "y": 0, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 463 } },
+        { "name": "palm-up-reach", "x": 1024, "y": 0, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 463 } },
+        { "name": "palm-up-sway", "x": 0, "y": 512, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 465 } },
+        { "name": "palm-up-clenched", "x": 512, "y": 512, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 465 } },
+        { "name": "palm-up-settle", "x": 1024, "y": 512, "width": 512, "height": 512, "footAnchor": { "x": 256, "y": 465 } }
+      ],
+      "renderScale": 1
     }
   }
 }
