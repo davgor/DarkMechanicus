@@ -14,6 +14,7 @@ import type { MotionFacing } from '../../src/renderer/src/mascot/motion'
  * its stand-in, and an action the stand-in cannot show stays an empty "not drawn yet" tile.
  *
  *   ?role=<role>     only that role's atlases
+ *   ?actions=a,b     only those actions of each shown role, in that order (e.g. `idle,type,wave` side by side)
  *   ?state=masters   the identity masters beside the mascot master, at full size and at 64 px
  *   ?state=actions   (default) the atlases; `-1024` / `-1440` suffixes are the capture script's sizes
  *
@@ -68,6 +69,7 @@ const params = new URLSearchParams(window.location.search)
 const STATE = params.get('state') ?? 'actions'
 const VIEW = STATE.replace(/-(1024|1440)$/, '')
 const ROLE = params.get('role')
+const ACTION_FILTER = params.get('actions')?.split(',').filter(Boolean) ?? null
 
 function useClock(): number {
   const [time, setTime] = useState(0)
@@ -142,9 +144,10 @@ function Actions(): JSX.Element {
   return <main className="preview antics">
     <h1>Antics atlases</h1>
     <p>Each role&apos;s row of the action table (docs/antics/art-bible.md). Tiles: light, dark, backdrop; then the six frames
-      with their foot-anchor lines. Filter with <code>?role=</code>.</p>
+      with their foot-anchor lines. Filter with <code>?role=</code> and <code>?actions=</code>.</p>
     {shown.map((folder) => {
-      const actions = ROLE_ROWS.find(([role]) => role === folder.role)![1]
+      const row = ROLE_ROWS.find(([role]) => role === folder.role)![1]
+      const actions = ACTION_FILTER === null ? row : ACTION_FILTER.filter((action) => row.includes(action))
       return <section key={folder.role} className="antics-role" aria-label={folder.role}>
         <h2>{folder.role}{folder.standIn ? ' — stand-in: the mascot (no atlas folder yet)' : ` — ${folder.folder}`}</h2>
         {actions.map((action) => <ActionRow key={action} folder={folder} action={action} time={time} />)}
@@ -204,6 +207,9 @@ async function decode(url: string): Promise<boolean> {
 async function main(): Promise<void> {
   if (VIEW !== 'actions' && VIEW !== 'masters') window.__errors.push(`Unknown state "${STATE}"`)
   if (ROLE !== null && !ROLE_ROWS.some(([role]) => role === ROLE)) window.__errors.push(`Unknown role "${ROLE}"`)
+  for (const action of ACTION_FILTER ?? []) {
+    if (!ROLE_ROWS.some(([, row]) => row.includes(action))) window.__errors.push(`Unknown action "${action}"`)
+  }
   createRoot(document.getElementById('root')!).render(VIEW === 'masters' ? <Masters /> : <Actions />)
   const urls = [...new Set(usedImages())]
   const loaded = await Promise.all(urls.map(decode))
