@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { put } from '../../test/gitScratch'
 import { expect, it, vi } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
 import { openWorkspace } from '../../core/workspace'
@@ -13,6 +14,8 @@ import { fakeAgentShim } from '../agentChat/__mocks__/fakeAgentShim'
 import { createChatStore } from '../agents/chatStore'
 import type * as ProcessTreeModule from '../agents/processTree'
 import { FakePtyHost, type FakePty } from '../terminals/__mocks__/fakePtyHost'
+import { claudeProjectName } from '../terminals/claudeSession'
+import type * as AgentProbeNode from './agentProbeNode'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture, type TestMessagePort } from './__mocks__/desktopBridgeFixture'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
@@ -103,16 +106,59 @@ async function saveTicket(f: BridgeFixture, folder: string) {
   return { epicId, ticketId: draft.refMap['asset']! }
 }
 
+function seedClaimedTerminal(userData: string): void {
+  const db = openAppDatabase(userData)
+  try { createAgentRegistry({ db }).upsert({ kind: 'claude', executablePath: process.execPath, version: null, connectedVia: 'found' }) }
+  finally { db.close() }
+}
+
+function offlineAuth(): void {
+  vi.doMock('./agentProbeNode', async original => ({
+    ...await original<typeof AgentProbeNode>(),
+    runProcess: (async ({ file, args }) => {
+      if (file !== process.execPath || args.join(' ') !== 'auth status') throw new Error('Unexpected credential probe')
+      return { kind: 'exited', exitCode: 0, output: '{"loggedIn":true}' }
+    }) satisfies typeof AgentProbeNode.runProcess
+  }))
+  cleanup(() => { vi.doUnmock('./agentProbeNode') })
+}
+
+async function renderReceipt(f: BridgeFixture, chat: ChatRecord, pty: FakePty, message: { id: string; body: string }): Promise<void> {
+  pty.emitData('\x1b[?2004hLocal terminal ready')
+  // Product waits 1 s after the screen is ready, then sends Enter 500 ms after the paste.
+  await vi.waitFor(() => expect(pty.written).toHaveLength(2), { timeout: 2_500 })
+  const [paste, enter] = pty.written
+  const start = '\x1b[200~'
+  const end = '\x1b[201~'
+  expect(enter).toBe('\r')
+  expect(paste?.startsWith(start) && paste.endsWith(end)).toBe(true)
+  const content = paste!.slice(start.length, -end.length).replaceAll('\r', '\n')
+  expect(content.startsWith(`[DarkMechanicus board delivery ${message.id}]\n[Board message from the person]`)).toBe(true)
+  expect(content.split('\n')[2]).toBe(message.body)
+  const stored = (await renderer(f)<ChatRecord[]>('chats:list', chat.folder)).find(candidate => candidate.id === chat.id)
+  const sessionId = stored?.sessionId
+  if (!chat.folder || !sessionId) throw new Error('Expected a bound terminal session')
+  // The fake process persists the bytes it actually received, as a native Claude session would.
+  put(f.root, join('offline-claude', 'projects', claudeProjectName(chat.folder), `${sessionId}.jsonl`),
+    JSON.stringify({ type: 'user', sessionId, uuid: 'fixture-receipt', message: { role: 'user', content } }) + '\n')
+}
+
 it('routes ticket messages to the session that claimed the ticket, not to a chat that merely exists', async () => {
   const host = installPty()
-  const f = await bridgeFixture({ seed: seedCustom })
+  offlineAuth()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const f = await bridgeFixture({ seed: seedClaimedTerminal })
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(f.root, 'offline-claude'))
   const invoke = renderer(f)
   const folder = await initialize(f, 'terminal-routing')
   const target = await saveTicket(f, folder)
-  const chat = await invoke<ChatRecord>('chats:create', { folder, agent: LOCAL_AGENT, role: 'orchestrator', title: 'Asset coordinator' })
+  const chat = createChatStore({ root: join(f.userData, 'agents', 'chats') }).createChat({
+    folder, agent: 'claude', role: 'orchestrator', model: null, allowSave: true, surface: 'terminal', title: 'Asset coordinator'
+  })
   const state = (messageIds: string[] = []) => invoke<ConversationStateResult>('chats:conversationState', { folder, target, messageIds })
   expect(await state()).toEqual({ chat: null, deliveries: {} })
   await attach(f, { folder, chatId: chat.id })
+  const pty = host.last()
   const agent = agentSession(f, host.last())
   const run = await agent.startRun({ epicId: target.epicId })
   expect(await invoke('chats:boundTerminal', { folder, runId: run.id })).toBe(chat.id)
@@ -130,12 +176,15 @@ it('routes ticket messages to the session that claimed the ticket, not to a chat
   expect(await f.command<CommentView[]>(folder, 'listComments', target)).toMatchObject([
     { id: sent.messageId, ticketId: target.ticketId, body, author: { role: 'desktop', label: 'Desktop' } }
   ])
+  await renderReceipt(f, chat, pty, { id: sent.messageId, body })
+  await vi.advanceTimersByTimeAsync(2_000)
+  await vi.waitFor(async () => expect((await state([sent.messageId])).deliveries[sent.messageId]?.state).toBe('delivered'))
 
   const title = 'Staging asset coordinator'
   desktop.send.mockClear()
   await invoke('chats:rename', { folder, chatId: chat.id, title })
   expect(await state([sent.messageId])).toEqual({ chat: { id: chat.id, title, via: 'attempt' }, deliveries: {
-    [sent.messageId]: { chatId: chat.id, chatExists: true, state: 'pending', problem: null }
+    [sent.messageId]: { chatId: chat.id, chatExists: true, state: 'delivered', problem: null }
   } })
   expect(desktop.send).toHaveBeenCalledWith(CHAT_EVENT_CHANNEL, { type: 'chats_changed', folder, chatId: chat.id })
   expect(desktop.closedWindowSend).not.toHaveBeenCalled()
@@ -249,6 +298,10 @@ it('wakes the recipient of durable peer mail and keeps renderer visibility separ
   const receiver = agentSession(f, host.last())
   expect(await receiver.getAgentIdentity({})).toMatchObject({ endpointId })
   expect(await invoke<ChatMailPage>('chatMail:read', to)).toMatchObject({ messages: [{ id: sent.messageId, body, acknowledgedAt: null }] })
+  expect((await receiver.readAgentInbox({ unacknowledgedOnly: true })).messages).toMatchObject([{ id: sent.messageId, body }])
+  await receiver.acknowledgeAgentMessages({ messageIds: [sent.messageId] })
+  expect((await receiver.readAgentInbox({ unacknowledgedOnly: true })).messages).toEqual([])
+  expect(await invoke<ChatMailState>('chatMail:state', to)).toMatchObject({ pendingCount: 0, unseenCount: 0 })
   expect(JSON.stringify(desktop.send.mock.calls.filter(([channel]) => channel === CHAT_MAIL_EVENT_CHANNEL))).not.toContain(body)
   expect(desktop.closedWindowSend).not.toHaveBeenCalled()
 })

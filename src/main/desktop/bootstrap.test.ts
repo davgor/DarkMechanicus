@@ -458,14 +458,15 @@ it('requires native consent to loosen approvals and persists only the confirmed 
   expect(desktop.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Loosen approval settings?', defaultId: 0 }))
 
   const window = { isDestroyed: () => false }
+  const approved = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: false }
   desktop.getFocusedWindow.mockReturnValue(window)
   desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
-  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', approved))).toEqual(approved)
   expect(desktop.showMessageBox).toHaveBeenLastCalledWith(window, expect.objectContaining({ title: 'Loosen approval settings?' }))
   await f.finish()
 
   const restarted = await bridgeFixture({ home: f.root })
-  expect(await data(restarted.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(await data(restarted.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(approved)
   expect(restarted.owners).toHaveLength(0)
 })
 
@@ -561,6 +562,7 @@ it('writes a live Magos restart marker and resumes its run into the GUI exactly 
   } })
   vi.stubEnv('FAKE_AGENT_SIGNED_OUT', '0')
   vi.stubEnv('FAKE_AGENT_LOG', undefined)
+  vi.stubEnv('FAKE_AGENT_SESSION_FILES', '1')
   const folder = await track(first, 'active-update')
   await first.command(folder.path, 'initializeRepository', { name: 'Update handoff' })
   const epic = await first.command<{ id: string }>(folder.path, 'createEpic', { title: 'Continue after updating' })
@@ -573,6 +575,10 @@ it('writes a live Magos restart marker and resumes its run into the GUI exactly 
   const chat = started.chat
   if (chat === null) throw new Error('Expected a live orchestrator')
   expect(first.bridge.chats.busy()).toBe(true)
+  const before = await expectUpdateSnapshot(first, folder.path, chat.id, 1)
+  const [initialReply] = before.items.filter(item => item.kind === 'assistant_text')
+  const sessionId = await storedSessionId(first, folder.path, chat.id)
+  expect(sessionId).toEqual(expect.any(String))
 
   const marker = join(first.userData, 'agents', 'restart-resume.json')
   const hook = desktop.setBeforeInstall.mock.lastCall?.[0]
@@ -585,18 +591,26 @@ it('writes a live Magos restart marker and resumes its run into the GUI exactly 
 
   const updated = await bridgeFixture({ home: first.root, version: '0.84.0' })
   expect(existsSync(marker)).toBe(false)
-  await expectRestoredUpdateTurn(updated, folder.path, chat.id)
+  const after = await expectUpdateSnapshot(updated, folder.path, chat.id, 2)
+  const message = '[App restarted after an update from v0.83.0 to v0.84.0: resume your run from get_run]'
+  expect(after.items.filter(item => item.kind === 'user_message' && item.text === message)).toHaveLength(1)
+  expect(after.items.filter(item => item.kind === 'assistant_text' && item.id !== initialReply?.id)).toHaveLength(1)
+  expect(await storedSessionId(updated, folder.path, chat.id)).toBe(sessionId)
   expect(host.spawns).toHaveLength(0)
   expect(updated.owners.flatMap(postedNames)).toContain('getRun')
 })
 
-async function expectRestoredUpdateTurn(f: BridgeFixture, folder: string, chatId: string): Promise<void> {
-  const message = '[App restarted after an update from v0.83.0 to v0.84.0: resume your run from get_run]'
-  await vi.waitFor(async () => {
+async function storedSessionId(f: BridgeFixture, folder: string, chatId: string): Promise<string | null | undefined> {
+  const chats = await data(f.invoke<CommandResult<ChatRecord[]>>('chats:list', folder))
+  return chats.find(chat => chat.id === chatId)?.sessionId
+}
+
+async function expectUpdateSnapshot(f: BridgeFixture, folder: string, chatId: string, replies: number): Promise<AgentChatSnapshot> {
+  return vi.waitFor(async () => {
     const snapshot = await data(f.invoke<CommandResult<AgentChatSnapshot>>(AGENT_CHAT_CHANNELS.snapshot, { folder, chatId }))
     expect(snapshot).toMatchObject({ status: 'idle', surface: 'gui' })
-    expect(snapshot.items.filter(item => item.kind === 'user_message' && item.text === message)).toHaveLength(1)
-    expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: 'assistant_text' }))
+    expect(snapshot.items.filter(item => item.kind === 'assistant_text')).toHaveLength(replies)
+    return snapshot
   }, { timeout: 3_000 })
 }
 

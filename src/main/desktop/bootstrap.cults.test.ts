@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
+import { openWorkspace } from '../../core/workspace'
 import type { CultInput, CultPetitionView, CultView } from '../../shared/cults/cult'
 import { CULT_EVENT_CHANNEL, type CultModelsView, type CultPipelinePage, type CultRunDetail } from '../../shared/cults/cultApi'
 import { SHRINE_HTML_CSP, SHRINE_SCHEME, shrineUrl } from '../../shared/cults/shrine'
@@ -185,7 +186,14 @@ it('exposes approved folder access only to its live Magos and revokes it on stop
   if (!granted.ok || !('folderAccess' in granted.data)) throw new Error('Expected live granted folders')
   expect(granted.data.folderAccess).toMatchObject([{ folder: library, tokenFile: expect.any(String) }])
   const tokenFile = granted.data.folderAccess[0]!.tokenFile
-  expect(readFileSync(tokenFile, 'utf8').length).toBeGreaterThan(0)
+  const grantToken = readFileSync(tokenFile, 'utf8').trim()
+  expect(grantToken.length).toBeGreaterThan(0)
+  const readLibrary = async () => {
+    const workspace = openWorkspace({ repoRoot: library, homeDir: join(f.root, 'state'), grantToken,
+      role: 'reader', transport: 'cli', label: 'Offline library caller', autoReconcile: false })
+    try { return await workspace.getProject() } finally { workspace.close() }
+  }
+  expect(await readLibrary()).toMatchObject({ name: 'Library' })
   const grants = () => f.command<GrantView[]>(library, 'listGrants')
   const libraryGrant = (await grants()).find(grant => grant.active)
   expect(libraryGrant).toMatchObject({ role: 'orchestrator', allowSave: false, active: true })
@@ -197,6 +205,7 @@ it('exposes approved folder access only to its live Magos and revokes it on stop
   await cultCall(f, 'killNow', launched.run.id)
   expect(await grants()).toContainEqual(expect.objectContaining({ id: libraryGrant?.id, active: false }))
   expect(existsSync(tokenFile)).toBe(false)
+  await expect(readLibrary()).rejects.toMatchObject({ code: 'unauthorized' })
   expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
 })
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { seedForgeFixture } from '../../test/forgeFixture'
@@ -12,20 +12,17 @@ const PROJECT_ID = 'pj_00000000000000000000000001'
 
 function initScratchRepo(path: string, origin: string): void {
   gitIn(path, 'init', '--initial-branch=main')
-  gitIn(path, 'config', 'user.name', 'Scratch Fixture')
-  gitIn(path, 'config', 'user.email', 'scratch@example.test')
-  gitIn(path, 'config', 'core.hooksPath', join(path, '.git', 'disabled-hooks'))
-  gitIn(path, 'config', 'core.autocrlf', 'false')
-  gitIn(path, 'config', 'commit.gpgsign', 'false')
+  gitIn(path, 'config', '--local', 'user.name', 'Scratch Fixture')
+  gitIn(path, 'config', '--local', 'user.email', 'scratch@example.test')
+  gitIn(path, 'config', '--local', 'core.hooksPath', join(path, '.git', 'disabled-hooks'))
+  gitIn(path, 'config', '--local', 'core.autocrlf', 'false')
+  gitIn(path, 'config', '--local', 'commit.gpgsign', 'false')
   gitIn(path, 'remote', 'add', 'origin', origin)
   gitIn(path, 'add', '.')
   gitIn(path, 'commit', '-m', 'Fixture baseline')
 }
 
 async function seedSourceHandoff(f: BridgeFixture): Promise<{ world: string; member: string; code: string }> {
-  vi.stubEnv('GIT_CONFIG_GLOBAL', join(f.root, 'unused-gitconfig'))
-  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
-  vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file')
   const { path: world } = await track(f, 'ticket-world')
   const member = join(world, 'DarkMechanicus')
   const code = join(f.root, 'local-code')
@@ -111,20 +108,21 @@ const supportsClaudeInstaller = ['darwin', 'win32'].includes(process.platform) &
 it.skipIf(!supportsClaudeInstaller)('honors native cancellation before downloading or running an installer', async () => {
   const fetchInstaller = vi.fn<typeof fetch>(() => { throw new Error('An offline fixture cannot download a vendor installer') })
   const shellInstaller = vi.fn<typeof InstallerNodeModule.runInstallerProcess>(() => { throw new Error('An offline fixture cannot run a vendor installer') })
+  const makeTempDir = vi.fn(() => { throw new Error('A declined install must not create a temporary folder') })
   vi.doMock('./agentInstallerNode', async (importOriginal) => {
     const native = await importOriginal<typeof InstallerNodeModule>()
-    return { ...native, createInstallerHttp: () => native.createInstallerHttp(fetchInstaller), runInstallerProcess: shellInstaller }
+    return {
+      ...native, createInstallerHttp: () => native.createInstallerHttp(fetchInstaller), runInstallerProcess: shellInstaller,
+      createInstallerFiles: () => ({ makeTempDir, removeDir: () => { throw new Error('Unexpected installer cleanup') } })
+    }
   })
   cleanup(() => { vi.doUnmock('./agentInstallerNode') })
   const f = await bridgeFixture()
-  const scratch = join(f.root, 'installer-temp')
-  mkdirSync(scratch)
-  for (const key of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(key, scratch)
   desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
 
   expect(await f.invoke('agents:download', 'claude')).toEqual({ outcome: 'cancelled' })
   expect(fetchInstaller).not.toHaveBeenCalled()
-  expect(readdirSync(scratch)).toEqual([])
+  expect(makeTempDir).not.toHaveBeenCalled()
   expect(await f.invoke('agents:list')).toEqual([])
   expect(desktop.send).toHaveBeenCalledWith('agents:downloadProgress', { kind: 'claude', phase: 'cancelled', percent: null })
 
@@ -136,7 +134,7 @@ it.skipIf(!supportsClaudeInstaller)('honors native cancellation before downloadi
   expect(shellInstaller).not.toHaveBeenCalled()
   expect(desktop.showMessageBox).toHaveBeenLastCalledWith(parent, expect.objectContaining({ title: expect.stringContaining('Download Claude') }))
   expect(desktop.closedWindowSend).not.toHaveBeenCalled()
-  expect(readdirSync(scratch)).toEqual([])
+  expect(makeTempDir).not.toHaveBeenCalled()
   await f.finish()
   const restarted = await bridgeFixture({ home: f.root })
   expect(await restarted.invoke('agents:list')).toEqual([])

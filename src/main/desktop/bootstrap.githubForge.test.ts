@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import type { ForgeProvisionRequest, ForgeSetupProjectView } from '../../shared/desktop/forgeSetup'
 import { GITHUB_ACCOUNT_CHANGED_CHANNEL } from '../../shared/github/api'
 import { seedForgeFixture } from '../../test/forgeFixture'
@@ -23,8 +23,6 @@ function seedAccount(userData: string) {
 
 async function signedInBridge() {
   desktop.encryption.mockReturnValue(true)
-  // Even accidental Git subprocesses cannot reach the synthetic HTTPS origins.
-  vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file')
   return bridgeFixture({ seed: seedAccount })
 }
 
@@ -81,7 +79,7 @@ it('keeps the displayed GitHub list cached until refresh and clears the persiste
   expect(await restarted.invoke('github:listRepositories')).toMatchObject(authRequired)
 })
 
-it('discovers a tracked Forge member’s pinned setup descriptors and persists the no-agent onboarding state', async () => {
+async function discoverForgeFixture() {
   const f = await signedInBridge()
   const world = join(f.root, 'tickets')
   const member = join(world, 'Software')
@@ -112,20 +110,33 @@ it('discovers a tracked Forge member’s pinned setup descriptors and persists t
   })
   desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [world] })
   expect(await f.invoke('dm:pickFolder', 'forge-world')).toMatchObject({ added: true, folder: { path: world } })
+  return { f, world, member, repository, commit }
+}
+
+it('discovers a tracked Forge member’s pinned setup descriptors and persists the no-agent onboarding state', async () => {
+  const { f, world, member, repository, commit } = await discoverForgeFixture()
   const project = () => f.invoke<ForgeSetupProjectView>('forgeSetup:project', member)
   expect(await project()).toMatchObject({ state: 'missing', value: null, onboarding: null })
   expect(await f.invoke('forgeSetup:prepare', member)).toMatchObject({
     state: 'needs-attention', chatId: null, message: expect.stringContaining('connected agent')
   })
-  expect(await project()).toMatchObject({
+  const detected = {
     member, repository, state: 'needs-discovery', onboarding: { state: 'needs-attention', chatId: null },
     value: { value: { revision: 1, detection: { status: 'detected', source: { repository, commit }, facts: [
       { kind: 'node', source: 'package.json', value: '>=24' },
       { kind: 'script', source: 'package.json', value: 'build' }
     ] } } }
-  })
-  await f.invoke('dm:untrackFolder', world)
-  await expect(project()).rejects.toThrow()
+  }
+  expect(await project()).toMatchObject(detected)
+  await f.finish()
+
+  const reopened = await bridgeFixture({ home: f.root })
+  await reopened.ready
+  desktop.fetch.mockClear()
+  expect(await reopened.invoke<ForgeSetupProjectView>('forgeSetup:project', member)).toMatchObject(detected)
+  expect(desktop.fetch).not.toHaveBeenCalled()
+  await reopened.invoke('dm:untrackFolder', world)
+  await expect(reopened.invoke('forgeSetup:project', member)).rejects.toThrow()
 })
 
 it('records a provisioning conflict for the owning GitHub account and refuses to resume under a different account identity', async () => {

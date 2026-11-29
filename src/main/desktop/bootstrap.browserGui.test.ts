@@ -137,7 +137,8 @@ it('routes saved ticket messages to a GUI conversation and uses actual run state
   const warning = 'A run of this epic is active under another session.'
 
   const send = async (body: string) => {
-    const sent = await invoke<SendConversationResult>('chats:sendConversationMessage', { folder, target, body })
+    const wireBody = `[echo] ${body}`
+    const sent = await invoke<SendConversationResult>('chats:sendConversationMessage', { folder, target, body: wireBody })
     expect(sent).toMatchObject({ chatId: expect.any(String), state: 'delivered', problem: null })
     if (sent.chatId === null) throw new Error('Expected a board conversation chat')
     const { chatId, messageId } = sent
@@ -146,17 +147,16 @@ it('routes saved ticket messages to a GUI conversation and uses actual run state
       deliveries: { [messageId]: { chatId, state: 'delivered', chatExists: true } }
     })
     const comments = await f.command<CommentView[]>(folder, 'listComments', { epicId })
-    expect(comments).toContainEqual(expect.objectContaining({ id: messageId, ticketId, body, author: expect.objectContaining({ role: 'desktop' }) }))
+    expect(comments).toContainEqual(expect.objectContaining({ id: messageId, ticketId, body: wireBody, author: expect.objectContaining({ role: 'desktop' }) }))
     // Wait for the offline CLI to finish the actual turn, not just for IPC to accept it.
     const state = await vi.waitFor(async () => {
       const current = await snapshot(chatId)
       expect(current).toMatchObject({ status: 'idle', surface: 'gui' })
-      expect(current.items).toContainEqual(expect.objectContaining({ kind: 'assistant_text' }))
+      expect(current.items).toContainEqual(expect.objectContaining({ kind: 'assistant_text', text: expect.stringContaining(body) }))
       return current
     }, { timeout: 3_000 })
-    const firstTurn = state.items.find(item => item.kind === 'user_message')
-    expect(firstTurn?.text).toContain(body)
-    return { chatId, kickoff: firstTurn?.text }
+    const reply = state.items.find(item => item.kind === 'assistant_text')
+    return { chatId, kickoff: reply?.text }
   }
 
   const first = await send('What should the preview show?')

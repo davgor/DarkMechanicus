@@ -1,12 +1,13 @@
 import type { IpcMain } from 'electron'
 import { EventEmitter } from 'node:events'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, vi } from 'vitest'
 import type { CommandResult, FolderPickResult, TrackedFolderView } from '../../../shared/desktop/api'
 import { scratchDir } from '../../../test/gitScratch'
 import type { GithubClient } from '../../github/client'
 import type { GithubSession } from '../../github/session'
+import type * as ForgeServiceModule from '../forgeService'
 import type { WorkspaceRequest, WorkspaceResponse } from '../workspaceClient'
 
 /** Keep the native boundaries hermetic. The bridge, authorization, disk and utility protocol remain real. */
@@ -42,6 +43,7 @@ const desktop = vi.hoisted(() => ({
 }))
 
 const desktopLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
+const forgeStartup = vi.hoisted(() => vi.fn<(ready: Promise<void>) => void>())
 
 export { desktop, desktopLogger }
 
@@ -114,6 +116,14 @@ vi.mock('electron', () => ({
 vi.mock('../../logger', () => ({ logger: desktopLogger }))
 vi.mock('../../autoUpdate', () => ({ setBeforeInstall: desktop.setBeforeInstall }))
 vi.mock('../../terminals/ptyHost', () => ({ createNodePtyHost: desktop.startPty }))
+vi.mock('../forgeService', async (original) => {
+  const actual = await original<typeof ForgeServiceModule>()
+  return { ...actual, startForge: (...args: Parameters<typeof actual.startForge>) => {
+    const service = actual.startForge(...args)
+    forgeStartup(service.ready)
+    return service
+  } }
+})
 
 // Warm the transform outside the test budget. Each simulated app start still re-evaluates its modules after reset.
 await import('../workspaceOwnerRuntime')
@@ -162,10 +172,38 @@ function bridgeHome(home?: string): string {
   return scratch.path
 }
 
+/** Keep Git executable discovery on Vitest's PATH; sandbox its configuration, repositories, helpers and transport. */
+function isolateGit(root: string): void {
+  for (const name of Object.keys(process.env)) {
+    if (name.toUpperCase().startsWith('GIT_')) vi.stubEnv(name, undefined)
+  }
+  const config = join(root, 'fixture-gitconfig')
+  writeFileSync(config, '', { flag: 'a' })
+  vi.stubEnv('GIT_CONFIG_GLOBAL', config)
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+  vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file')
+  vi.stubEnv('GIT_TERMINAL_PROMPT', '0')
+}
+
+function setUpBridgeHome(home?: string): string {
+  const root = bridgeHome(home)
+  isolateGit(root)
+  if (home === undefined) {
+    for (const name of Object.keys(process.env)) {
+      if (name.toUpperCase().startsWith('FAKE_AGENT_')) vi.stubEnv(name, undefined)
+    }
+  }
+  vi.stubEnv('DARKMECHANICUS_HOME', join(root, 'state'))
+  vi.stubEnv('PI_CODING_AGENT_DIR', join(root, 'offline-omp'))
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'offline-claude'))
+  return root
+}
+
 export interface BridgeFixture {
   root: string
   userData: string
   appPath: string
+  ready: Promise<void>
   owners: InProcessUtility[]
   bridge: {
     chats: { busy(): boolean; dispose(): Promise<void> }
@@ -197,21 +235,22 @@ async function installWorkspaceOwners(): Promise<InProcessUtility[]> {
 /** Start one isolated bridge. Call `finish` before starting another bridge with the same home. */
 export async function bridgeFixture(options: { home?: string; version?: string; seed?: (userData: string) => void } = {}): Promise<BridgeFixture> {
   vi.resetModules()
-  const root = bridgeHome(options.home)
+  const root = setUpBridgeHome(options.home)
   const userData = join(root, 'user-data')
   const appPath = join(root, 'app')
   options.seed?.(userData)
   Object.assign(desktop, { home: root, userData, appPath, version: options.version ?? '1.0.0-test' })
-  vi.stubEnv('DARKMECHANICUS_HOME', join(root, 'state'))
   const owners = await installWorkspaceOwners()
   const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>()
   const { startDesktopBridge } = await import('../bootstrap')
   const registered = desktop.registerProtocol.mock.calls.length
   const bridge = startDesktopBridge([], { handle: (channel, listener) => { handlers.set(channel, listener) } })
+  const ready = forgeStartup.mock.lastCall![0]
   const protocols = new Map(desktop.registerProtocol.mock.calls.slice(registered) as [string, (request: Request) => Promise<Response>][])
   let closed = false
   const finish = async () => {
     if (closed) return
+    await ready
     await bridge.chats.dispose()
     await bridge.close()
     closed = true
@@ -229,7 +268,7 @@ export async function bridgeFixture(options: { home?: string; version?: string; 
     return data(invoke<CommandResult<T>>('dm:command', folder, name, input))
   }
   return {
-    root, userData, appPath, owners, invokeFrom, invoke, bridge, finish, command,
+    root, userData, appPath, ready, owners, invokeFrom, invoke, bridge, finish, command,
     requestProtocol: async (scheme: string, request: Request) => {
       const handle = protocols.get(scheme)
       if (handle === undefined) throw new Error('Unregistered protocol ' + scheme)
