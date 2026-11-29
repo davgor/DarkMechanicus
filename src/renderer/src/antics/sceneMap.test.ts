@@ -28,6 +28,26 @@ function mapWith(edit: (map: SceneMap) => void): unknown {
 
 const surfaceY = (scene: AnticsScene, id: string): number => scene.surfaces.find((surface) => surface.id === id)!.y
 
+/** The stage the fitting tests lay out on. */
+const WIDE = { width: 1440, height: 900 }
+type JsonProp = Record<string, unknown>
+const propOf = (id: string): JsonProp => structuredClone(sceneJson.props.find((item) => item.id === id)!) as JsonProp
+const CATWALK = propOf('catwalk')
+const CATWALK_LADDER = propOf('ladder-catwalk')
+
+/** scene.json's art with only its door and `props` placed, for testing one fitting rule at a time. */
+function minimalMap(props: JsonProp[], herd: unknown = { on: 'floor', x: { anchor: 'center', offset: 0 } }): SceneMap {
+  return loadSceneMap({ ...sceneJson, props: [propOf('door'), ...props], herd })
+}
+
+/** A narrow (about 36 px wide at 900 px) sign standing at an anchored x, optionally with one station at its centre. */
+function narrow(id: string, on: string, anchor: string, offset: number, station: boolean): JsonProp {
+  return { kind: 'prop', id, image: 'joke-no-necrons', layer: on === 'floor' ? 'floor' : 'deck', on, x: { anchor, offset }, height: 50,
+    ...(station ? { stations: [{ id, at: 0.5, facing: 'left', allows: ['type'] }] } : {}) }
+}
+const cogs = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, anchor, offset, true)
+const decor = (id: string, on: string, anchor: string, offset: number): JsonProp => narrow(id, on, anchor, offset, false)
+
 /** Every unordered pair of `items`. */
 const pairs = <T>(items: T[]): Array<[T, T]> => items.flatMap((a, i) => items.slice(i + 1).map((b): [T, T] => [a, b]))
 
@@ -163,23 +183,52 @@ describe('layoutScene fitting', () => {
     expect(small.scene.stations).toHaveLength(5)
   })
 
-  it(`drops a station prop crowded within ${STATION_GAP} px of another, never squeezing it`, () => {
-    const crowded = loadSceneMap(mapWith((map) => {
-      map.props.find((item) => item.id === 'cargo-hopper')!.x = { anchor: 'center', offset: 40 }
-    }))
-    const layout = layoutScene(crowded, { width: 1440, height: 900 })
-    expect(layout.dropped).toEqual(['cargo-hopper'])
-    expect(layout.scene.stations.map((station) => station.id)).not.toContain('cargo-hopper')
-    expect(layout.props.map((prop) => prop.id)).not.toContain('cargo-hopper')
+  it(`drops a station prop within ${STATION_GAP} px of another use-point though their boxes are apart, never squeezing it`, () => {
+    const crowded = layoutScene(minimalMap([cogs('a', 'floor', 'center', 0), cogs('b', 'floor', 'center', 60), cogs('c', 'floor', 'center', -85)]), WIDE)
+    expect(crowded.dropped).toEqual(['b'])
+    expect(crowded.scene.stations.map((station) => station.id)).toEqual(['a', 'c'])
+    // The same prop without a station fits there: only the 80 px rule drops it.
+    const fits = layoutScene(minimalMap([cogs('a', 'floor', 'center', 0), decor('b', 'floor', 'center', 60)]), WIDE)
+    expect(fits.dropped).toEqual([])
   })
 
-  it(`drops a station within ${STATION_GAP} px of its surface's end with its prop`, () => {
-    const edge = loadSceneMap(mapWith((map) => {
-      map.props.find((item) => item.id === 'cogitator-b')!.x = { anchor: 'right', offset: 70 }
-    }))
-    const layout = layoutScene(edge, { width: 1440, height: 900 })
-    expect(layout.dropped).toContain('cogitator-b')
-    expect(layout.scene.stations.map((station) => station.id)).not.toContain('cogitator-b')
+  it(`drops a station within ${STATION_GAP} px of an end of the floor or of a deck, though its prop fits`, () => {
+    const layout = layoutScene(minimalMap([
+      CATWALK, CATWALK_LADDER,
+      cogs('floor-near', 'floor', 'right', 60), cogs('floor-ok', 'floor', 'right', 200),
+      cogs('deck-near', 'catwalk', 'right', 60), cogs('deck-ok', 'catwalk', 'right', 120)
+    ]), WIDE)
+    expect(layout.dropped).toEqual(['floor-near', 'deck-near'])
+    expect(layout.scene.stations.map((station) => station.id)).toEqual(['floor-ok', 'deck-ok'])
+  })
+
+  it('drops a prop that overlaps a placed one, or leaves the stage', () => {
+    const layout = layoutScene(minimalMap([
+      decor('first', 'floor', 'center', 0), decor('overlapping', 'floor', 'center', 4), decor('off-stage', 'floor', 'left', -2)
+    ]), WIDE)
+    expect(layout.dropped).toEqual(['overlapping', 'off-stage'])
+  })
+
+  it('drops a ladder centred off its deck and a prop hanging off its deck', () => {
+    const offDeck = { ...CATWALK_LADDER, id: 'ladder-off', x: { anchor: 'left', offset: -40 } }
+    const layout = layoutScene(minimalMap([CATWALK, CATWALK_LADDER, offDeck, decor('hanging', 'catwalk', 'right', -3)]), WIDE)
+    expect(layout.dropped).toEqual(['ladder-off', 'hanging'])
+    expect(buildGraph(layout.scene).rejected).toEqual([])
+  })
+
+  it("puts the floor on the backdrop's floor line and each deck its elevation above it, on the art's deck line", () => {
+    const layout = layoutScene(MAP, WIDE)
+    // cover: the 1536x1024 backdrop drawn 1440 wide is 960 tall, its floor line 0.84375 down, anchored at the bottom.
+    expect(layout.floorY).toBeCloseTo(900 - 960 * (1 - 0.84375), 6)
+    for (const item of MAP.props) {
+      if (item.kind !== 'platform') continue
+      const surface = layout.scene.surfaces.find((entry) => entry.id === item.id)!
+      const box = layout.props.find((prop) => prop.id === item.id)!.box
+      expect(surface.y).toBeCloseTo(layout.floorY - item.elevation * layout.unit, 6)
+      expect(box.y + item.deck.y * box.height).toBeCloseTo(surface.y, 6)
+      expect(surface.x).toBeCloseTo(box.x + item.deck.left * box.width, 6)
+      expect(surface.x + surface.width).toBeCloseTo(box.x + item.deck.right * box.width, 6)
+    }
   })
 
   it('drops a platform no door can reach with everything on it', () => {
@@ -189,6 +238,17 @@ describe('layoutScene fitting', () => {
     const layout = layoutScene(noLadder, { width: 1440, height: 900 })
     expect(layout.dropped).toEqual(expect.arrayContaining(['ladder-catwalk', 'catwalk', 'cogitator-b', 'joke-rite-7']))
     expect(layout.scene.surfaces.map((surface) => surface.id)).toEqual(['floor', 'girder'])
+  })
+
+  it('herds on its platform, and on the floor once that platform is dropped as unreachable', () => {
+    const herd = { on: 'catwalk', x: { anchor: 'center', offset: 0 } }
+    expect(layoutScene(minimalMap([CATWALK, CATWALK_LADDER], herd), WIDE).scene.herdSpot.surfaceId).toBe('catwalk')
+    // The catwalk's ladder is off the stage: the catwalk is placed, then dropped as unreachable.
+    const offStage = { ...CATWALK_LADDER, x: { anchor: 'left', offset: -2000 } }
+    const layout = layoutScene(minimalMap([CATWALK, offStage], herd), WIDE)
+    expect(layout.dropped).toEqual(['catwalk', 'ladder-catwalk'])
+    expect(layout.scene.herdSpot.surfaceId).toBe('floor')
+    expect(layout.scene.surfaces.map((surface) => surface.id)).toEqual(['floor'])
   })
 })
 
@@ -228,6 +288,9 @@ describe('loadSceneMap', () => {
       const door = map.props.find((item) => item.id === 'door')!
       if (door.kind === 'prop') delete door.door
     }))).toThrow(/the map has no door/)
+    expect(() => loadSceneMap(mapWith((map) => {
+      Object.assign(map.props.find((item) => item.id === 'joke-rite-7')!, { door: { id: 'deck-door', facing: 'left' } })
+    }))).toThrow(/props\[\d+\] "joke-rite-7": a door stands on the floor/)
   })
 
   it('refuses image pixels where fractions belong, and unknown fields', () => {

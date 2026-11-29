@@ -356,8 +356,11 @@ export function layoutScene(map: SceneMap, viewport: { width: number; height: nu
   const floorY = height - (1 - map.backdrop.floor) * backdropHeight
   const stage: Stage = { map, width, height, unit, floorY, placed: new Map(), stations: [] }
   for (const item of map.props) place(stage, item)
-  const herdGround = groundOf(stage, map.herd.on) ?? groundOf(stage, 'floor')!
-  const herdOf = (): SurfacePoint => ({ surfaceId: herdGround.surface!.id, x: anchoredX(map.herd.x, herdGround.from, herdGround.to, unit) })
+  // The herd spot's ground is read after each drop, so a herd on a dropped platform falls back to the floor.
+  const herdOf = (): SurfacePoint => {
+    const ground = groundOf(stage, map.herd.on) ?? groundOf(stage, 'floor')!
+    return { surfaceId: ground.surface!.id, x: anchoredX(map.herd.x, ground.from, ground.to, unit) }
+  }
   let scene = sceneOf(stage, herdOf())
   if (scene.doors.length === 0) throw new Error(`No door of the scene map fits a ${width}x${height} stage`)
   while (dropUnreachable(stage, scene)) scene = sceneOf(stage, herdOf())
