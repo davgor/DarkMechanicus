@@ -42,64 +42,59 @@ function alphaBox(img: { width: number; height: number; data: Uint8Array }): num
   return [x0 / img.width, y0 / img.height, x1 / img.width, y1 / img.height]
 }
 
-/** Every surface, station and the herd spot reached from every door through the engine's pathing. */
-function expectReachable(scene: AnticsScene): void {
+/** Why a door does not stand on the floor or cannot reach a surface, a station or the herd spot through the engine's pathing. */
+function unreachable(scene: AnticsScene): string[] {
   const graph = buildGraph(scene)
-  expect(graph.rejected).toEqual([])
-  expect(scene.doors.length).toBeGreaterThan(0)
   const goals = [
     ...scene.surfaces.map((surface) => ({ id: surface.id, surfaceId: surface.id, x: surface.x + surface.width / 2 })),
     ...scene.stations, { id: 'herd', ...scene.herdSpot }
   ]
-  for (const door of scene.doors) {
-    expect(scene.surfaces.find((surface) => surface.id === door.surfaceId)?.kind).toBe('floor')
-    for (const goal of goals) expect(findRoute(graph, door, goal, 'walk'), `${door.id} -> ${goal.id}`).not.toBeNull()
-  }
+  return [
+    ...graph.rejected.map((id) => `${id} joins nothing`),
+    ...scene.doors.flatMap((door) => [
+      ...(scene.surfaces.find((surface) => surface.id === door.surfaceId)?.kind === 'floor' ? [] : [`${door.id} is not on the floor`]),
+      ...goals.filter((goal) => !findRoute(graph, door, goal, 'walk')).map((goal) => `${door.id} -> ${goal.id}`)
+    ])
+  ]
 }
 
-/** Station use-points `STATION_GAP` from their surface's ends and from each other (between points, so a deck may be above). */
-function expectStationSpacing(scene: AnticsScene): void {
-  for (const station of scene.stations) {
+/** Station use-points nearer than `STATION_GAP` to their surface's ends or to each other (between points: a deck may be above). */
+function crowdedStations(scene: AnticsScene): string[] {
+  const ends = scene.stations.flatMap((station) => {
     const surface = scene.surfaces.find((item) => item.id === station.surfaceId)!
-    expect(station.x - surface.x, `${station.id} from ${surface.id}'s left end`).toBeGreaterThanOrEqual(STATION_GAP)
-    expect(surface.x + surface.width - station.x, `${station.id} from ${surface.id}'s right end`).toBeGreaterThanOrEqual(STATION_GAP)
-  }
-  for (const [a, b] of pairs(scene.stations)) {
+    const room = Math.min(station.x - surface.x, surface.x + surface.width - station.x)
+    return room < STATION_GAP ? [`${station.id} is ${room.toFixed(1)} px from an end of ${surface.id}`] : []
+  })
+  const pairsTooNear = pairs(scene.stations).flatMap(([a, b]) => {
     const apart = Math.hypot(a.x - b.x, surfaceY(scene, a.surfaceId) - surfaceY(scene, b.surfaceId))
-    expect(apart, `${a.id} to ${b.id}`).toBeGreaterThanOrEqual(STATION_GAP)
-  }
+    return apart < STATION_GAP ? [`${a.id} and ${b.id} are ${apart.toFixed(1)} px apart`] : []
+  })
+  return [...ends, ...pairsTooNear]
 }
 
-/** Every prop inside the stage, and no two station props overlapping. */
-function expectPropsFit(layout: SceneLayout): void {
-  for (const { id, box } of layout.props) {
-    expect(box.x, id).toBeGreaterThanOrEqual(0)
-    expect(box.y, id).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width, id).toBeLessThanOrEqual(layout.width)
-    expect(box.y + box.height, id).toBeLessThanOrEqual(layout.height)
-  }
+/** Props outside the stage, and station props that overlap. */
+function misfits(layout: SceneLayout): string[] {
+  const outside = layout.props.filter(({ box }) => box.x < 0 || box.y < 0 || box.x + box.width > layout.width ||
+    box.y + box.height > layout.height).map(({ id }) => `${id} leaves the stage`)
   const stationProps = layout.props.filter((prop) => layout.scene.stations.some((station) => station.id === prop.id))
-  for (const [{ id: aId, box: a }, { id: bId, box: b }] of pairs(stationProps)) {
-    const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
-    expect(apart, `${aId} and ${bId}`).toBe(true)
-  }
+  const overlapping = pairs(stationProps).filter(([{ box: a }, { box: b }]) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height)
+    .map(([a, b]) => `${a.id} overlaps ${b.id}`)
+  return [...outside, ...overlapping]
 }
 
-/** Every ladder drawn with the one ladder.png, its trimmed art stretched from the floor to above its deck. */
-function expectLadders(layout: SceneLayout): void {
-  const { ladders } = layout.scene
-  const drawn = layout.props.filter((prop) => ladders.some((ladder) => ladder.id === prop.id))
-  expect(drawn.length).toBe(ladders.length)
-  expect(new Set(ladders.map((ladder) => Math.round(ladder.bottom - ladder.top))).size, 'ladder heights').toBe(ladders.length)
+/** Ladders not drawn as the one ladder.png with its trimmed art stretched from the floor to above its deck. */
+function ladderProblems(layout: SceneLayout): string[] {
   const trim = MAP.art.ladder!.trim
-  for (const prop of drawn) {
-    const ladder = ladders.find((item) => item.id === prop.id)!
-    expect(prop.image).toBe('ladder')
-    expect(prop.box.y + prop.box.height).toBeCloseTo(ladder.bottom, 6)
-    expect(prop.box.y).toBeLessThan(ladder.top)
-    expect(prop.box.x + prop.box.width / 2).toBeCloseTo(ladder.x, 6)
-    expect(prop.imageRect.height * (trim[3] - trim[1])).toBeCloseTo(prop.box.height, 6)
-  }
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6
+  return layout.scene.ladders.flatMap((ladder) => {
+    const prop = layout.props.find((item) => item.id === ladder.id)
+    if (!prop) return [`${ladder.id} is not drawn`]
+    const { box, imageRect } = prop
+    const ok = prop.image === 'ladder' && near(box.y + box.height, ladder.bottom) && box.y < ladder.top &&
+      near(box.x + box.width / 2, ladder.x) && near(imageRect.height * (trim[3] - trim[1]), box.height)
+    return ok ? [] : [`${ladder.id} is not ladder.png stretched from the floor to its deck`]
+  })
 }
 
 describe('scene.json and the scene art', () => {
@@ -123,7 +118,8 @@ describe.each(STAGES)('layoutScene at $width x $height', (stage) => {
   const { scene } = layout
 
   it('reaches every surface, station and the herd spot from every door through the engine pathing, with doors on the floor', () => {
-    expectReachable(scene)
+    expect(scene.doors.length).toBeGreaterThan(0)
+    expect(unreachable(scene)).toEqual([])
   })
 
   it('keeps at least three cogitators, one of them allowing repair, and the carry pair', () => {
@@ -134,16 +130,18 @@ describe.each(STAGES)('layoutScene at $width x $height', (stage) => {
       .toEqual(['cargo-hopper', 'crate-stack'])
   })
 
-  it(`keeps stations ${STATION_GAP} px apart and ${STATION_GAP} px from their surface's ends`, () => {
-    expectStationSpacing(scene)
+  it('keeps stations 80 px apart and 80 px from their surface ends', () => {
+    expect(STATION_GAP).toBe(80)
+    expect(crowdedStations(scene)).toEqual([])
   })
 
   it('draws every prop inside the stage, and no two station props overlap', () => {
-    expectPropsFit(layout)
+    expect(misfits(layout)).toEqual([])
   })
 
   it('draws every ladder, of whatever height, with the one ladder.png stretched to the deck it climbs to', () => {
-    expectLadders(layout)
+    expect(new Set(scene.ladders.map((ladder) => Math.round(ladder.bottom - ladder.top))).size).toBe(scene.ladders.length)
+    expect(ladderProblems(layout)).toEqual([])
   })
 
   it('stands the stations on the surfaces their props are drawn on', () => {
