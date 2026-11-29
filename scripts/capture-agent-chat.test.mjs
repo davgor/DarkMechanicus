@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ANTICS_STATES,
   BUILD_LIMIT_MS,
   DEFAULT_VIEWPORT,
   MIN_COLORS,
@@ -10,6 +11,8 @@ import {
   S3_STATES,
   STATES,
   STATE_DEADLINE_MS,
+  anticsBuildConfig,
+  anticsFailures,
   electronEnv,
   mediaOf,
   parseArgs,
@@ -1372,5 +1375,49 @@ describe('capture-agent-chat: capture validator', () => {
       .toEqual(['graph: the page viewport was 1280x800, not 1024x768'])
     expect(validateCapture('graph', shot({ viewport: undefined })))
       .toEqual(['graph: the page viewport was undefinedxundefined, not 1280x800'])
+  })
+})
+
+describe('capture-agent-chat: the Antics preview', () => {
+  const antics = (state, patch = {}) => ({
+    state, ready: true, empty: false, bytes: MIN_PNG_BYTES, colors: MIN_COLORS, viewport: { ...viewportOf(state) },
+    observations: { state, rows: 9, masters: 12, images: { total: 9, failed: [] }, errors: [], ...patch }
+  })
+  const passingAntics = () => Object.fromEntries(ANTICS_STATES.map((state) => [state, antics(state)]))
+
+  it('takes --page antics and refuses an unknown page', () => {
+    expect(parseArgs(['--out', 'x']).page).toBe('epic-agent')
+    expect(parseArgs(['--out', 'x', '--page', 'antics']).page).toBe('antics')
+    expect(() => parseArgs(['--out', 'x', '--page', 'cults'])).toThrow(/--page takes epic-agent or antics; got cults/)
+  })
+
+  it('builds actions.html with the repository as the root, for its /src and /build globs', () => {
+    const repo = resolve(fileURLToPath(new URL('..', import.meta.url)))
+    const outDir = resolve('build-out')
+    expect(anticsBuildConfig(outDir)).toMatchObject({
+      configFile: join(repo, 'preview', 'antics', 'vite.config.ts'), root: repo,
+      build: { outDir, emptyOutDir: true, rollupOptions: { input: join(repo, 'preview', 'antics', 'actions.html') } }
+    })
+  })
+
+  it('captures the atlases and the masters at 1024x768 and 1440x900', () => {
+    expect(ANTICS_STATES).toEqual(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
+    expect(viewportOf('masters-1440')).toEqual({ width: 1440, height: 900 })
+    expect(anticsFailures(passingAntics())).toEqual([])
+  })
+
+  it('fails a page error, an undecoded image, an empty atlas list and missing masters', () => {
+    const records = passingAntics()
+    records['actions-1024'] = antics('actions-1024', { rows: 0, errors: ['Unknown role "necron"'] })
+    records['actions-1440'] = antics('actions-1440', { images: { total: 2, failed: ['/src/x.png'] } })
+    records['masters-1024'] = antics('masters-1024', { masters: 10 })
+    delete records['masters-1440']
+    expect(anticsFailures(records)).toEqual([
+      'actions-1024: page error: Unknown role "necron"',
+      'actions-1024: no atlas row',
+      'actions-1440: image did not decode: /src/x.png',
+      'masters-1024: expected six masters on two tiles; got 10 figures',
+      'masters-1440: Electron reported nothing for this state'
+    ])
   })
 })

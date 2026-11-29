@@ -5,6 +5,9 @@
  * launch failure, missed deadline, page error, missing observation or empty/small capture fails the run with its
  * reason; nothing is reported as skipped. The preview server, the Electron process tree, the build and the temporary
  * profile never outlive the run.
+ *
+ * `--page antics` captures `preview/antics/actions.html` the same way instead (built with the repository as Vite's root,
+ * since its globs start at `/src` and `/build`): ANTICS_STATES, each judged by its loaded images and page errors.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PREVIEW = join(REPO, 'preview', 'epic-agent')
+const ANTICS_PAGE = join(REPO, 'preview', 'antics', 'actions.html')
 const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
@@ -49,6 +53,9 @@ export const S3_STATES = Object.freeze([
   'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'mail-card',
   'model-picker', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440'
 ])
+
+/** The Antics preview's states: every atlas (with stand-ins) and the identity masters, at both capture sizes. */
+export const ANTICS_STATES = Object.freeze(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
 
 /** Per state, from loading its URL to `#observations[data-ready="1"]`. */
 export const STATE_DEADLINE_MS = 15_000
@@ -97,19 +104,29 @@ function parseViewport(value) {
   return { width: Number(match[1]), height: Number(match[2]) }
 }
 
+/** `--page <name>` (default `epic-agent`) and the arguments around it. */
+function pageArg(argv) {
+  const at = argv.indexOf('--page')
+  if (at === -1) return { page: 'epic-agent', rest: argv }
+  const page = argv[at + 1]
+  if (!(page in PAGES)) throw new Error(`--page takes ${Object.keys(PAGES).join(' or ')}; got ${page}`)
+  return { page, rest: [...argv.slice(0, at), ...argv.slice(at + 2)] }
+}
+
 export function parseArgs(argv) {
+  const { page, rest } = pageArg(argv)
   let out = null
   let viewport = DEFAULT_VIEWPORT
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index]
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index]
     if (arg.startsWith('--out=')) out = arg.slice('--out='.length)
-    else if (arg === '--out') out = argv[++index] ?? null
+    else if (arg === '--out') out = rest[++index] ?? null
     else if (arg.startsWith('--viewport=')) viewport = parseViewport(arg.slice('--viewport='.length))
-    else if (arg === '--viewport') viewport = parseViewport(argv[++index])
+    else if (arg === '--viewport') viewport = parseViewport(rest[++index])
     else throw new Error(`Unknown argument: ${arg}`)
   }
-  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir>')
-  return { out: resolve(out), viewport }
+  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir> [--page antics]')
+  return { out: resolve(out), viewport, page }
 }
 
 /** A copy of `env` without the variables that would redirect Electron or hand it the app's session. */
@@ -775,6 +792,29 @@ export function runFailures(records, viewport = DEFAULT_VIEWPORT) {
   })
 }
 
+/** What an Antics state's observations must show: no page error, every image decoded, and its atlases or masters. */
+function anticsProblems(state, o) {
+  const images = o.images ?? { total: 0, failed: [] }
+  return [
+    ...(o.errors ?? ['no errors list']).map((error) => `page error: ${error}`),
+    ...images.failed.map((url) => `image did not decode: ${url}`),
+    ...(images.total > 0 ? [] : ['the page showed no image']),
+    ...(state.startsWith('actions') && !(o.rows > 0) ? ['no atlas row'] : []),
+    ...(state.startsWith('masters') && o.masters !== 12 ? [`expected six masters on two tiles; got ${o.masters} figures`] : [])
+  ]
+}
+
+/** The reasons the Antics preview's states fail: a state never reported or never ready, its observations, its capture. */
+export function anticsFailures(records) {
+  return ANTICS_STATES.flatMap((state) => {
+    const record = records[state]
+    if (record === undefined) return [`${state}: Electron reported nothing for this state`]
+    if (record.ready !== true) return [`${state}: #observations[data-ready="1"] never appeared${record.error ? ` (${record.error})` : ''}`]
+    const problems = anticsProblems(state, record.observations ?? {})
+    return [...problems.map((problem) => `${state}: ${problem}`), ...validateCapture(state, record, viewportOf(state))]
+  })
+}
+
 function freePort() {
   const { promise, resolve: done, reject } = Promise.withResolvers()
   const server = createNetServer()
@@ -800,25 +840,39 @@ export function previewBuildConfig(outDir) {
   }
 }
 
-async function buildPreview(outDir) {
-  const { build } = await import('vite')
-  await build(previewBuildConfig(outDir))
+/** The Antics preview's Vite config: the repository is the root, as its `/src` and `/build` globs need. */
+export function anticsBuildConfig(outDir) {
+  return {
+    configFile: join(REPO, 'preview', 'antics', 'vite.config.ts'), root: REPO, logLevel: 'error', clearScreen: false,
+    build: { outDir, emptyOutDir: true, rollupOptions: { input: ANTICS_PAGE } }
+  }
 }
 
-async function servePreview(outDir) {
+/** Each capturable page: its states, its build, the built page's path and how its records are judged. */
+const PAGES = {
+  'epic-agent': { states: STATES, buildConfig: previewBuildConfig, path: '/agent.html', failures: runFailures },
+  antics: { states: ANTICS_STATES, buildConfig: anticsBuildConfig, path: '/preview/antics/actions.html', failures: anticsFailures }
+}
+
+async function buildPreview(page, outDir) {
+  const { build } = await import('vite')
+  await build(page.buildConfig(outDir))
+}
+
+async function servePreview(page, outDir) {
   const { preview } = await import('vite')
   const port = await freePort()
-  const server = await preview({ ...previewBuildConfig(outDir), preview: { host: '127.0.0.1', port, strictPort: true } })
-  return { server, base: `http://127.0.0.1:${port}/agent.html` }
+  const server = await preview({ ...page.buildConfig(outDir), preview: { host: '127.0.0.1', port, strictPort: true } })
+  return { server, base: `http://127.0.0.1:${port}${page.path}` }
 }
 
 /**
  * Runs the Electron entry over every state and resolves with its per-state records once it exits 0; rejects when it
  * cannot start, exits otherwise, or outlives the overall limit (its process tree is killed then).
  */
-function runElectron({ base, out, userData, session, viewport }) {
+function runElectron({ base, out, userData, session, viewport, states: names }) {
   const { promise, resolve: done, reject } = Promise.withResolvers()
-  const states = STATES.map((state) => ({ state, viewport: viewportOf(state, viewport), media: mediaOf(state) }))
+  const states = names.map((state) => ({ state, viewport: viewportOf(state, viewport), media: mediaOf(state) }))
   const config = Buffer.from(JSON.stringify({ base, states, out, deadlineMs: STATE_DEADLINE_MS })).toString('base64')
   const electron = createRequire(import.meta.url)('electron')
   const child = spawn(electron, [ELECTRON_ENTRY, `--user-data-dir=${userData}`, `--capture-config=${config}`],
@@ -854,13 +908,14 @@ function phaseLimit(session, ms, message) {
   return promise
 }
 
-function report(out, records, failures) {
-  const states = Object.fromEntries(STATES.map((state) => [state, records[state] ?? null]))
+function report(out, names, records, failures) {
+  const states = Object.fromEntries(names.map((state) => [state, records[state] ?? null]))
   writeFileSync(join(out, 'observations.json'), `${JSON.stringify({ states, failures }, null, 2)}\n`)
 }
 
 async function main() {
-  const { out, viewport } = parseArgs(process.argv.slice(2))
+  const { out, viewport, page: pageName } = parseArgs(process.argv.slice(2))
+  const page = PAGES[pageName]
   mkdirSync(out, { recursive: true })
   const userData = mkdtempSync(join(tmpdir(), 'dm-capture-agent-chat-'))
   const built = mkdtempSync(join(tmpdir(), 'dm-capture-agent-chat-build-'))
@@ -869,17 +924,17 @@ async function main() {
   let failures
   try {
     const buildStarted = Date.now()
-    await Promise.race([buildPreview(built),
+    await Promise.race([buildPreview(page, built),
       phaseLimit(session, BUILD_LIMIT_MS, `Building the preview exceeded its ${BUILD_LIMIT_MS / 1_000} s limit`)])
     console.log(`Built the preview in ${Date.now() - buildStarted} ms`)
     const capture = (async () => {
-      const served = await servePreview(built)
+      const served = await servePreview(page, built)
       session.server = served.server
-      return runElectron({ base: served.base, out, userData, session, viewport })
+      return runElectron({ base: served.base, out, userData, session, viewport, states: page.states })
     })()
     records = await Promise.race([capture,
       phaseLimit(session, OVERALL_LIMIT_MS, `The capture exceeded its ${OVERALL_LIMIT_MS / 1_000} s overall limit`)])
-    failures = runFailures(records, viewport)
+    failures = page.failures(records, viewport)
   } catch (error) {
     failures = [error instanceof Error ? error.message : String(error)]
   } finally {
@@ -889,12 +944,12 @@ async function main() {
     rmSync(userData, { recursive: true, force: true })
     rmSync(built, { recursive: true, force: true })
   }
-  report(out, records, failures)
+  report(out, page.states, records, failures)
   if (failures.length > 0) {
     console.error(`Capture failed (${failures.length}):\n${failures.map((line) => `- ${line}`).join('\n')}`)
     process.exit(1)
   }
-  console.log(`Captured ${STATES.length} states into ${out}`)
+  console.log(`Captured ${page.states.length} states into ${out}`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
