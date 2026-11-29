@@ -1,7 +1,8 @@
 /**
- * Antics engine step cost: 12 actors on the fixture scene running errands between stations, with pokes and flings,
- * timed per fixed step. Prints one JSON line. A baseline for the CPU budget (mean step under 0.5 ms); timing is never
- * asserted, so the exit code is 0 unless the run itself fails.
+ * Antics step cost on the fixture scene, timed per fixed step; prints one JSON line per bench. `antics-engine-step`:
+ * 12 actors running errands between stations, with pokes and flings. `antics-behaviours-step`: 12 dooders with a lead
+ * acting out changing states (behaviours plus the world step), with pokes, flings, failures and newcomers. A baseline for
+ * the CPU budget (mean step under 0.5 ms); timing is never asserted, so the exit code is 0 unless a run itself fails.
  *
  *   node scripts/antics/bench.mjs [steps=30000]
  */
@@ -19,6 +20,7 @@ const steps = Number(process.argv[2] ?? 30_000)
 if (!Number.isInteger(steps) || steps < 1) throw new Error('Pass a positive whole number of steps.')
 
 const ENTRY = `export * from './src/renderer/src/antics/engine/world'
+export * from './src/renderer/src/antics/engine/behaviors'
 export { FIXTURE_SCENE } from './src/renderer/src/antics/engine/fixtureScene'`
 
 async function loadEngine() {
@@ -66,8 +68,19 @@ function percentile(sorted, share) {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]
 }
 
-async function main() {
-  const engine = await loadEngine()
+function report(bench, actors, timings, extra) {
+  const sorted = Float64Array.from(timings).sort()
+  const meanMs = timings.reduce((sum, value) => sum + value, 0) / timings.length
+  console.log(JSON.stringify({
+    bench, actors, steps: timings.length, warmupSteps: WARMUP_STEPS,
+    meanMs: Number(meanMs.toFixed(5)), p95Ms: Number(percentile(sorted, 0.95).toFixed(5)),
+    maxMs: Number(sorted[sorted.length - 1].toFixed(5)), budgetMs: BUDGET_MS, underBudget: meanMs < BUDGET_MS,
+    node: process.version, platform: `${process.platform}-${process.arch}`, cpu: cpus()[0]?.model.trim() ?? 'unknown',
+    ...extra
+  }))
+}
+
+function engineBench(engine) {
   const world = engine.createWorld(engine.FIXTURE_SCENE, 0x5eed)
   const timings = new Float64Array(steps)
   let events = []
@@ -82,15 +95,48 @@ async function main() {
     events = engine.drainEvents(world)
     if (index >= WARMUP_STEPS) for (const event of events) counts[event.kind] = (counts[event.kind] ?? 0) + 1
   }
-  const sorted = Float64Array.from(timings).sort()
-  const meanMs = timings.reduce((sum, value) => sum + value, 0) / steps
-  console.log(JSON.stringify({
-    bench: 'antics-engine-step', actors: world.actors.length, steps, warmupSteps: WARMUP_STEPS,
-    meanMs: Number(meanMs.toFixed(5)), p95Ms: Number(percentile(sorted, 0.95).toFixed(5)),
-    maxMs: Number(sorted[sorted.length - 1].toFixed(5)), budgetMs: BUDGET_MS, underBudget: meanMs < BUDGET_MS,
-    node: process.version, platform: `${process.platform}-${process.arch}`, cpu: cpus()[0]?.model.trim() ?? 'unknown',
-    events: counts
-  }))
+  report('antics-engine-step', world.actors.length, timings, { events: counts })
+}
+
+const DOODER_ROLES = ['acolyte', 'acolyte', 'acolyte', 'inquisitor', 'servitor', 'techmarine', 'acolyte', 'servitor',
+  'acolyte', 'inquisitor', 'acolyte']
+const CHANGES = ['working', 'working', 'waiting', 'idle', 'failed', 'leave']
+
+/** Behaviours: a Magos lead and 11 dooders; every so often one changes state, and a dooder that left comes back. */
+function behavioursBench(engine) {
+  const antics = engine.createAntics(engine.FIXTURE_SCENE, 0x5eed)
+  engine.addDooder(antics, { id: 'lead', role: 'magos', state: 'working', lead: true, doorId: 'door-left' })
+  const timings = new Float64Array(steps)
+  /** Proof the timed steps did real work: steps each action was shown, over every dooder. */
+  const shown = {}
+  for (let index = 0; index < WARMUP_STEPS + steps; index++) {
+    DOODER_ROLES.forEach((role, i) => {
+      if (!antics.minds.some((mind) => mind.id === `d${i}`)) {
+        engine.addDooder(antics, { id: `d${i}`, role, state: role === 'techmarine' ? 'repairing' : 'working' })
+      }
+    })
+    if (index % 211 === 0) {
+      const id = `d${Math.floor(engine.random(antics.world) * DOODER_ROLES.length)}`
+      engine.setState(antics, id, CHANGES[Math.floor(engine.random(antics.world) * CHANGES.length)])
+    }
+    const inputs = []
+    if (index % 97 === 0) inputs.push({ kind: 'poke', id: `d${index % DOODER_ROLES.length}` })
+    if (index % 151 === 0) inputs.push({ kind: 'fling', id: `d${(index * 7) % DOODER_ROLES.length}`, vx: 380, vy: -360 })
+    const start = performance.now()
+    engine.stepAntics(antics, inputs)
+    const cost = performance.now() - start
+    engine.drainEvents(antics.world)
+    if (index < WARMUP_STEPS) continue
+    timings[index - WARMUP_STEPS] = cost
+    for (const actor of antics.world.actors) shown[actor.action] = (shown[actor.action] ?? 0) + 1
+  }
+  report('antics-behaviours-step', antics.world.actors.length, timings, { shown })
+}
+
+async function main() {
+  const engine = await loadEngine()
+  engineBench(engine)
+  behavioursBench(engine)
 }
 
 await main()
