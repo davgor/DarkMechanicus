@@ -905,4 +905,17 @@ describe('EpicAgentPanel: which repairs get a Techmarine tab', () => {
     expect(await within(stage).findByRole('region', { name: 'Magos chat' })).toBeTruthy()
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
   })
+
+  it('shows the tab once the binding backfill and the repair chat start push repairs_changed', async () => {
+    const { backend, push } = repairBackend([{ ...repair, callerBinding: null, repair: null }])
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    const tabs = within(stage).getByRole('tablist', { name: 'Agent tabs' })
+    await within(tabs).findByRole('tab', { name: /^Magos/ })
+    act(() => push([{ ...repair, repair: null }]))
+    act(() => push([{ ...repair, callerBinding: null }]))
+    expect(within(tabs).queryByRole('tab', { name: /^Techmarine/ })).toBeNull()
+    act(() => push([repair]))
+    expect(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ })).toBeTruthy()
+  })
 })

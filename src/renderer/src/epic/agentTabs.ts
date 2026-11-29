@@ -97,10 +97,21 @@ export function epicRepairs(open: readonly OpenRepair[], epicId: string): EpicRe
     item.repair !== null && item.callerBinding?.role === 'orchestrator' && item.callerBinding.epicId === epicId)
 }
 
-/** A repair's state: repairing until available, then verify when this app is the fixed version, else restart. */
+/** Whether version `a` is at or above `b`, comparing dotted numeric parts (0.100.0 is above 0.98.0); a pre-release tag is ignored. */
+function atLeast(a: string, b: string): boolean {
+  const parts = (version: string): number[] => version.split(/[-+]/)[0].split('.').map((part) => Number.parseInt(part, 10) || 0)
+  const [left, right] = [parts(a), parts(b)]
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference > 0
+  }
+  return true
+}
+
+/** A repair's state: repairing until available, then verify once this app is at or above the fixed version, else restart. */
 export function repairState(available: OpenRepair['available'], appVersion: string | null): RepairState {
   if (available === null) return 'repairing'
-  return available.version === appVersion ? 'available' : 'restart_pending'
+  return appVersion !== null && atLeast(appVersion, available.version) ? 'available' : 'restart_pending'
 }
 
 const NO_SIGNALS: AgentTabSignals = { live: false, busy: false, unread: 0 }
