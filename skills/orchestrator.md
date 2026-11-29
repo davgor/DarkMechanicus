@@ -41,7 +41,7 @@ At alarms inspect evidence, `worktree.stalled`, operation, next result and block
 3. Run the acceptance node; land the sprint on the epic branch as one squashed commit.
 4. Apply pinned standards: deploy, `submit_sprint_report` with retro, `get_checkpoint`; after human verification, `advance_sprint` or redraft, then claim its queued learning card before polling (not a gate), then verify declared delivery per topic `sprint-delivery`.
 
-When a ticket or sprint acceptance packet has `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
+For work or acceptance packets with `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
 
 ## Knowledge: pushed `context` and `get_context`
 
@@ -55,4 +55,4 @@ Topics, pulled only: `folders-of-repositories` (first, in a folder of repositori
 
 ## Kanban
 
-Follow `orchestrator.kanban-run` for claims and reporting. When a card packet has `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
+Follow `orchestrator.kanban-run` for claims and reporting. For card packets with `gamedev`, include `gamedev.instructions` verbatim in the worker's and reviewer's task text.
