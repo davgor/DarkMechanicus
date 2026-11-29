@@ -4,9 +4,11 @@ import { createDesktopClient, type DesktopClient } from './desktop/desktopClient
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { CommandApi, CommandName } from '../shared/domain/api'
+import { isGamedevActive } from '../shared/domain/gamedev'
 import type {
   DefinitionOfDoneCheck,
   FlushResultView,
+  GamedevProjectView,
   InitializeResultView,
   ReconcileResultView,
   SessionRole
@@ -27,13 +29,14 @@ import { forgeCodeCheckout, isForgeCodeMember } from './repo/forgeCheckout'
 import { findRepositoryRoot } from './repo/discovery'
 import { createFileHashCache } from './repo/fileHashes'
 import { type FlushMode, flushOutbox, type FlushScope } from './repo/finalizer'
+import { detectGameEngine } from './repo/gameDetection'
 import { createGitAdapter } from './repo/git'
 import { reconcileRepository } from './repo/importer'
 import { reconcileGate } from './repo/reconcileFingerprint'
 import { ensureMachineId, initializeRepository, type ProjectLayout, readProject } from './repo/initialize'
 import { resolveLayout } from './repo/layout'
 import { nodeFs } from './repo/nodeFs'
-import type { ProjectRecord } from './repo/portable'
+import type { ProjectRecord, RepositoryEntry } from './repo/portable'
 import { resolveHomeDir, resolveStorageMode, type StorageMode } from './repo/storageMode'
 import { createRecordStatusCache } from './repo/storage'
 import { assertStorageMigrationIdle, recoverStorageMigration, exportForgeDestination, switchStorage, type ForgeExportOptions } from './repo/storageMigration'
@@ -504,6 +507,13 @@ export class RepositoryWorkspace implements WorkspaceCore {
         return policyForStore(this.layout, db, current, this.fs)
       },
       definitionOfDone: () => this.definitionOfDone(),
+      gamedev: (repo) => {
+        const current = readProject(this.layout, this.fs)
+        const entry = repo === null ? undefined : current?.repositories?.find((candidate) => candidate.name === repo)
+        return current === null || (repo !== null && entry === undefined)
+          ? { setting: 'auto', detected: null, active: false }
+          : this.gamedevView(current, entry)
+      },
       repositories: () => readProject(this.layout, this.fs)?.repositories?.map((entry) => entry.name) ?? null,
       repositoryEntries: () => readProject(this.layout, this.fs)?.repositories ?? null
     }
@@ -563,6 +573,28 @@ export class RepositoryWorkspace implements WorkspaceCore {
     return readProject(this.layout, this.fs)?.definitionOfDone ?? []
   }
 
+  gamedevView(project: ProjectRecord, entry?: RepositoryEntry): GamedevProjectView {
+    const rootScope = entry === undefined && project.repositories === undefined
+    const setting = (rootScope ? project.gamedevSkills : entry?.gamedevSkills) ?? 'auto'
+    const root = this.gameSourceRoot(rootScope, entry)
+    const detected = root === undefined ? null : detectGameEngine(this.fs, root)
+    return { setting, detected, active: isGamedevActive(setting, detected) }
+  }
+
+  private gameSourceRoot(rootScope: boolean, entry?: RepositoryEntry): string | undefined {
+    try {
+      if (entry !== undefined) return this.childRepositoryPath(entry)
+      if (!rootScope) return undefined
+      // Forge member records are in the ticket repository, not the checkout whose files identify the engine.
+      return this.forgeCodeMember || isForgeCodeMember(this.fs, this.repoRoot)
+        ? forgeCodeCheckout(this.repoRoot, this.homeDir, this.boundCodeRoot).root
+        : this.repoRoot
+    } catch {
+      // A missing/unsafe child or disconnected Forge source has no files to fingerprint; keep its override.
+      return undefined
+    }
+  }
+
   checkout(): { branch: string | null; commit: string | null } {
     const head = this.git.head()
     return { branch: head?.branch ?? null, commit: head?.commit ?? null }
@@ -577,7 +609,11 @@ export class RepositoryWorkspace implements WorkspaceCore {
     if (repo === null) {
       return this.forgeCodeMember || isForgeCodeMember(this.fs, this.repoRoot) ? this.forgeVerificationGit() : this.git
     }
-    const path = this.childRepositoryPath(repo)
+    const entry = readProject(this.layout, this.fs)?.repositories?.find((candidate) => candidate.name === repo)
+    if (entry === undefined) {
+      fail('invalid_input', `${JSON.stringify(repo)} is not a repository of this project.`, { repository: repo })
+    }
+    const path = this.childRepositoryPath(entry)
     let git = this.childGits.get(repo)
     if (git === undefined) {
       git = this.options.gitAt?.(path) ?? createGitAdapter(path, { fs: this.fs })
@@ -606,24 +642,16 @@ export class RepositoryWorkspace implements WorkspaceCore {
     }
   }
 
-  /** Refuses `repo` unless `project.json`, as it is now (so a rescan behind this session applies), lists it present. */
-  private assertListedRepository(repo: string): void {
-    const entry = readProject(this.layout, this.fs)?.repositories?.find((candidate) => candidate.name === repo)
-    if (entry === undefined) {
-      fail('invalid_input', `${JSON.stringify(repo)} is not a repository of this project.`, { repository: repo })
-    }
-    if (entry.missing === true) {
-      fail('invalid_input', `Repository ${JSON.stringify(repo)} is missing from ${this.repoRoot}.`, { repository: repo })
-    }
-  }
-
   /**
    * The real path of child repository `repo`: listed and present, and `<root>/<repo>` a directory that is not a
    * link and whose real parent is the real project root, so nothing reaches outside the folder through `..`,
    * separators or links.
    */
-  private childRepositoryPath(repo: string): string {
-    this.assertListedRepository(repo)
+  private childRepositoryPath(entry: RepositoryEntry): string {
+    const repo = entry.name
+    if (entry.missing === true) {
+      fail('invalid_input', `Repository ${JSON.stringify(repo)} is missing from ${this.repoRoot}.`, { repository: repo })
+    }
     const shown = JSON.stringify(repo)
     const path = join(this.repoRoot, repo)
     if (this.fs.isSymlink(path)) {

@@ -47,6 +47,7 @@ const COMMAND_FLAGS: Record<CommandName, true> = {
   standardizeProjectWork: true,
   setDeliveryStandards: true,
   setDefinitionOfDone: true,
+  setGamedevSkills: true,
   rescanRepositories: true,
   initializeRepository: true,
   getStorageStatus: true,

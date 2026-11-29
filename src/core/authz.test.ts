@@ -12,7 +12,7 @@ import {
 import { DomainError } from './errors'
 
 /** What a planner holds that an orchestrator does not: the session that accepts work never redefines "done". */
-const PLANNER_ONLY: Capability[] = ['project.definition_of_done']
+const PLANNER_ONLY: Capability[] = ['project.definition_of_done', 'project.gamedev']
 
 const PLANNER_SHARED: Capability[] = [
   'tooling.recover',
@@ -108,6 +108,7 @@ const DESKTOP: Capability[] = [
   'plan.decide_save',
   'profile.write',
   'project.definition_of_done',
+  'project.gamedev',
   'project.repositories',
   'ticket.status',
   'ticket.retry_grant',

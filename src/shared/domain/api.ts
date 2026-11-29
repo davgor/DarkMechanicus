@@ -126,6 +126,7 @@ import type {
   GetMetricsSummaryInput,
   EventsPage,
   FlushResultView,
+  GamedevSetting,
   HostCatalog,
   HostCatalogView,
   InitializeResultView,
@@ -567,6 +568,8 @@ export interface CommandApi {
     checks: { name: string; command: string; description?: string }[]
     repo?: string
   }): Promise<ProjectView>
+  /** Planner or desktop: writes the project's override (or one child's, with `repo`). Auto removes the override. */
+  setGamedevSkills(input: { setting: GamedevSetting; repo?: string }): Promise<ProjectView>
   initializeRepository(input: {
     name?: string
     keyPrefix?: string

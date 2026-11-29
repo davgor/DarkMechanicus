@@ -37,6 +37,7 @@ import type {
   PlanView,
   ProfileView,
   ProjectView,
+  RepositoryView,
   RowCheckView,
   RowView,
   RunView,
@@ -468,8 +469,13 @@ export function projectView(patch: Partial<ProjectView> = {}): ProjectView {
       { name: 'Typecheck', command: 'npm run typecheck', description: 'No type errors in any project.' }
     ],
     repositories: null,
+    gamedev: { setting: 'auto', detected: null, active: false },
     ...patch
   }
+}
+
+export function repositoryView(name: string, patch: Partial<RepositoryView> = {}): RepositoryView {
+  return { name, missing: false, gamedev: { setting: 'auto', detected: null, active: false }, ...patch }
 }
 
 export function condition(id: GateCondition['id'], met: boolean, detail = ''): GateCondition {

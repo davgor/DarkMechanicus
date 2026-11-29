@@ -3,6 +3,7 @@ import type { DesktopClient } from '../desktop/desktopClient'
 import type { CommandApi, CommandName } from '../../shared/domain/api'
 import type {
   FlushResultView,
+  GamedevProjectView,
   InitializeResultView,
   ReconcileResultView,
   SessionRole
@@ -13,7 +14,7 @@ import type { Ctx } from '../context'
 import type { Db } from '../db/database'
 import type { FlushScope } from '../repo/finalizer'
 import type { ProjectLayout } from '../repo/initialize'
-import type { ProjectRecord } from '../repo/portable'
+import type { ProjectRecord, RepositoryEntry } from '../repo/portable'
 import type { StorageMode } from '../repo/storageMode'
 import type { RecordStatusCache } from '../repo/storage'
 import type { FsAdapter, GitAdapter, RepoLayout } from '../repo/types'
@@ -47,6 +48,7 @@ export interface WorkspaceCore {
   isInitialized(): boolean
   sessionId(): string | null
   project(): ProjectRecord
+  gamedevView(project: ProjectRecord, entry?: RepositoryEntry): GamedevProjectView
   db(): Db | null
   ctx(): Ctx
   initialize(input: { name?: string; keyPrefix?: string; mode?: StorageMode; layout?: ProjectLayout }): InitializeResultView

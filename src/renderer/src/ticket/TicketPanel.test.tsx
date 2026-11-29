@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { deferred } from '../__mocks__/deferred'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { FakeBackend, scenario } from '../epic/__mocks__/fakeBackend'
-import { NOW, attempt, bundle, execution, projectView, savedPlan, sprint, ticket, ticketDetail } from '../epic/__mocks__/fixtures'
+import { NOW, attempt, bundle, execution, projectView, repositoryView, savedPlan, sprint, ticket, ticketDetail } from '../epic/__mocks__/fixtures'
 import { allowSlowRendering } from '../epic/__mocks__/testTiming'
 import type { ReviewInput } from '../epic/workspaceActions'
 import { TicketPanel, type TicketPanelProps } from './TicketPanel'
@@ -509,8 +509,8 @@ describe('ticket panel of an acceptance node in a folder of repositories', () =>
     const check = { name: 'Unit tests', command: 'npm test', description: '' }
     const project = projectView({
       repositories: [
-        { name: 'api', missing: false, definitionOfDone: [check, { ...check, name: 'Lint', command: 'npm run lint' }] },
-        { name: 'web', missing: false }
+        repositoryView('api', { definitionOfDone: [check, { ...check, name: 'Lint', command: 'npm run lint' }] }),
+        repositoryView('web')
       ]
     })
     const evidence = attempt('DM-91', 1, 'submitted', {

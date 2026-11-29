@@ -107,7 +107,8 @@ export const repositoryName = z
 const repositoryEntry = z.strictObject({
   name: repositoryName,
   missing: z.literal(true).optional(),
-  definitionOfDone: definitionOfDoneChecks.optional()
+  definitionOfDone: definitionOfDoneChecks.optional(),
+  gamedevSkills: z.enum(['on', 'off']).optional()
 })
 export type RepositoryEntry = z.infer<typeof repositoryEntry>
 
@@ -141,6 +142,8 @@ export const projectRecord = z.strictObject({
   repoRoot: z.string().min(1).max(4096).optional(),
   // No default: a project record written before the Definition of Done existed must parse and re-serialize unchanged.
   definitionOfDone: definitionOfDoneChecks.optional(),
+  // No default: Auto is absence, preserving existing project records and their hashes.
+  gamedevSkills: z.enum(['on', 'off']).optional(),
   /**
    * The child repositories of a folder of repositories, in the order they were found. Present (even when every
    * one is missing) only for such a folder; no default, so a single-repository record re-serializes unchanged.

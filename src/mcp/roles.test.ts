@@ -108,7 +108,7 @@ const PLANNER_SHARED_TOOLS = [
 ]
 
 /** Only a planner (and the desktop) sets the Definition of Done: the orchestrator accepts work against it. */
-const PLANNER_ONLY_TOOLS = ['set_definition_of_done', 'set_delivery_standards', 'standardize_project_work']
+const PLANNER_ONLY_TOOLS = ['set_definition_of_done', 'set_gamedev_skills', 'set_delivery_standards', 'standardize_project_work']
 
 const PLANNER_TOOLS = [...PLANNER_SHARED_TOOLS, ...PLANNER_ONLY_TOOLS]
 
@@ -286,6 +286,16 @@ describe('set_definition_of_done', () => {
       expect(outcome.payload).toEqual({ ok: true, data: { marker: 'set' } })
       expect(api.calls.map((call) => call.name)).toEqual(['setDefinitionOfDone'])
     })
+  })
+})
+
+it('refuses set_gamedev_skills for a worker before invoking the command', async () => {
+  const api = createStubApi()
+  await withRig(serverFor('worker', false), api, async (rig) => {
+    const outcome = await callTool(rig, 'set_gamedev_skills', { setting: 'off' })
+    expect(outcome.isError).toBe(true)
+    expect(outcome.payload).toMatchObject({ ok: false, error: { code: 'unauthorized', details: { capability: 'project.gamedev' } } })
+    expect(api.calls).toEqual([])
   })
 })
 

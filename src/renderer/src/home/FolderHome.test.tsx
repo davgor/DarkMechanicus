@@ -5,7 +5,7 @@ import { FakeDm } from '../__mocks__/fakeDm'
 import { boardImport, boardOpenEpic, EPIC_A, epicDetail, epicSummary, folderView, storageStatus } from '../__mocks__/fixtures'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
-import { projectView } from '../epic/__mocks__/fixtures'
+import { projectView, repositoryView } from '../epic/__mocks__/fixtures'
 import type { CreateEpicInput } from '../../../shared/domain/api'
 import type { BoardImportView, EpicDetailView } from '../../../shared/domain/views'
 import { ToastProvider } from '../app/toasts'
@@ -185,8 +185,8 @@ describe('FolderHome repositories', () => {
   it('lists each repository with its path and tags the missing ones', async () => {
     dm.responses.getProject = projectView({
       repositories: [
-        { name: 'api', missing: false },
-        { name: 'web app', missing: true }
+        repositoryView('api'),
+        repositoryView('web app', { missing: true })
       ]
     })
     renderHome()
@@ -202,9 +202,9 @@ describe('FolderHome repositories', () => {
     const check = { name: 'test', command: 'npm test', description: '' }
     dm.responses.getProject = projectView({
       repositories: [
-        { name: 'api', missing: false, definitionOfDone: [check, { ...check, name: 'lint' }] },
-        { name: 'cli', missing: false, definitionOfDone: [check] },
-        { name: 'web', missing: false }
+        repositoryView('api', { definitionOfDone: [check, { ...check, name: 'lint' }] }),
+        repositoryView('cli', { definitionOfDone: [check] }),
+        repositoryView('web')
       ]
     })
     renderHome()
@@ -229,10 +229,10 @@ describe('FolderHome repositories', () => {
 
 describe('FolderHome repository rescan', () => {
   it('rescans, reports what was added and went missing, and shows the new list', async () => {
-    dm.responses.getProject = projectView({ repositories: [{ name: 'api', missing: false }] })
+    dm.responses.getProject = projectView({ repositories: [repositoryView('api')] })
     dm.responses.rescanRepositories = [
-      { name: 'api', missing: true },
-      { name: 'worker', missing: false }
+      repositoryView('api', { missing: true }),
+      repositoryView('worker')
     ]
     renderHome()
     await settle()
@@ -250,13 +250,13 @@ describe('FolderHome repository rescan messages', () => {
   it('says nothing changed when a rescan adds nothing and a missing repository stays missing', async () => {
     dm.responses.getProject = projectView({
       repositories: [
-        { name: 'api', missing: false },
-        { name: 'web', missing: true }
+        repositoryView('api'),
+        repositoryView('web', { missing: true })
       ]
     })
     dm.responses.rescanRepositories = [
-      { name: 'api', missing: false },
-      { name: 'web', missing: true }
+      repositoryView('api'),
+      repositoryView('web', { missing: true })
     ]
     renderHome()
     await settle()
@@ -266,8 +266,8 @@ describe('FolderHome repository rescan messages', () => {
   })
 
   it('reports only the newly missing repositories when nothing was added', async () => {
-    dm.responses.getProject = projectView({ repositories: [{ name: 'api', missing: false }] })
-    dm.responses.rescanRepositories = [{ name: 'api', missing: true }]
+    dm.responses.getProject = projectView({ repositories: [repositoryView('api')] })
+    dm.responses.rescanRepositories = [repositoryView('api', { missing: true })]
     renderHome()
     await settle()
     fireEvent.click(within(screen.getByRole('region', { name: 'Repositories' })).getByRole('button', { name: 'Rescan' }))
@@ -276,7 +276,7 @@ describe('FolderHome repository rescan messages', () => {
   })
 
   it('shows a failed rescan in the card and keeps the list', async () => {
-    dm.responses.getProject = projectView({ repositories: [{ name: 'api', missing: false }] })
+    dm.responses.getProject = projectView({ repositories: [repositoryView('api')] })
     dm.failures.rescanRepositories = { code: 'invalid_input', message: 'The folder is gone.' }
     renderHome()
     await settle()

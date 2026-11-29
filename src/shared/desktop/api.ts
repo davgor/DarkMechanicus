@@ -399,6 +399,7 @@ const DESKTOP_COMMANDS = [
   'standardizeProjectWork',
   'setDeliveryStandards',
   'setDefinitionOfDone',
+  'setGamedevSkills',
   'rescanRepositories',
   'initializeRepository',
   'getStorageStatus',
