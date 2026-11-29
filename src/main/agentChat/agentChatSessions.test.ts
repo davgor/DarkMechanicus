@@ -1974,9 +1974,13 @@ describe('Skitarii live requests: cancellation and deadline', () => {
     const timedOut = expect(request).rejects.toMatchObject({ code: 'timeout' })
     await vi.advanceTimersByTimeAsync(15_000)
     await timedOut
+    const transcript = structuredClone(r.store.readTranscript(chat))
+    const pushed = r.pushes.length
     const lateReply = await late.promise
     lateReply()
     await Promise.resolve()
+    expect(r.store.readTranscript(chat)).toEqual(transcript)
+    expect(r.pushes.slice(pushed)).toEqual([])
     expect(r.sessions.snapshot(chat)).toMatchObject({ status: 'idle' })
     expect(r.revoked).toEqual([])
   })

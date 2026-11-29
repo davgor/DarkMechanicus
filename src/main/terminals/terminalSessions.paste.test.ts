@@ -24,6 +24,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   rig.cleanup()
 })
 
@@ -136,9 +137,17 @@ it('cancels a paste waiting on the real timer when its PTY exits before the scre
   rig = terminalRig({ deps: () => ({ timers: undefined }) })
   const chat = rig.newChat()
   const { pty } = await startTerminal(rig, chat)
-  await rig.sessions.paste(chat, MESSAGE)
+  vi.spyOn(performance, 'now').mockReturnValue(1_000)
   await draw(pty, '> ')
+  const schedule = vi.spyOn(globalThis, 'setTimeout')
+  const clear = vi.spyOn(globalThis, 'clearTimeout')
+  await rig.sessions.paste(chat, MESSAGE)
+  const timers = schedule.mock.calls.flatMap(([, delay], index) => delay === SECOND ? [schedule.mock.results[index].value] : [])
+  expect(timers).toHaveLength(1)
+  const [pasteTimer] = timers
+  expect(clear).not.toHaveBeenCalledWith(pasteTimer)
   pty.exit()
+  expect(clear).toHaveBeenCalledWith(pasteTimer)
   await rig.sessions.dispose()
   expect(pty.written).toEqual([])
   expect(rig.revoked).toEqual(['gr_1'])

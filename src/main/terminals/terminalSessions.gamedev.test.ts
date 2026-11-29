@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { detectGameEngine } from '../../core/repo/gameDetection'
 import { nodeFs } from '../../core/repo/nodeFs'
@@ -8,7 +9,7 @@ import type { GamedevSetting, ProjectView } from '../../shared/domain/views'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { CUSTOM_AGENT, claudeSessionFile, eventually, gate, settle, startTerminal, terminalRig, type TerminalRig } from './__mocks__/terminalSessionsRig'
-import { terminalFilePaths } from './terminalFiles'
+import * as terminalFiles from './terminalFiles'
 
 const SECTION = '## Video game project'
 const CUSTOM_WITH_INSTRUCTIONS = { ...CUSTOM_AGENT, args: ['--prompt-file', '{instructions}'] }
@@ -18,6 +19,7 @@ let setting: GamedevSetting
 let pack: string
 let router: string
 const warn = vi.fn()
+const gamedevFor = vi.fn<(folder: string) => Promise<string | undefined>>()
 const getProject = vi.fn(async (folder: string): Promise<Pick<ProjectView, 'gamedev' | 'repositories'>> => {
   const detected = detectGameEngine(nodeFs, folder)
   return { gamedev: { setting, detected, active: isGamedevActive(setting, detected) }, repositories: null }
@@ -32,11 +34,15 @@ beforeEach(() => {
     deps: ({ root }) => {
       pack = join(root, 'pack')
       router = join(pack, 'router', 'SKILL.md')
-      return { gamedevFor: createChatGamedevGuidance({ packRoot: pack, getProject, warn }) }
+      gamedevFor.mockReset().mockImplementation(createChatGamedevGuidance({ packRoot: pack, getProject, warn }))
+      return { gamedevFor }
     }
   })
 })
-afterEach(() => rig.cleanup())
+afterEach(() => {
+  vi.restoreAllMocks()
+  rig.cleanup()
+})
 
 function unity() {
   mkdirSync(join(rig.repo, 'Assets'))
@@ -50,7 +56,7 @@ function installPack() {
 }
 
 function instructions(id: string) {
-  return readFileSync(terminalFilePaths(rig.userData, id, 'darwin').instructions, 'utf8')
+  return readFileSync(terminalFiles.terminalFilePaths(rig.userData, id, 'darwin').instructions, 'utf8')
 }
 
 it.each(kinds)('writes one Unity guidance section in a %s terminal chat', async (kind) => {
@@ -66,7 +72,7 @@ it.each(kinds)('writes one Unity guidance section in a %s terminal chat', async 
   expect(text).toContain(router)
   if (kind === 'autonomous') expect(pty.spec.args).toContain(text)
   if (kind === 'custom' || kind === 'claude' || kind === 'omp') {
-    expect(pty.spec.args).toContain(terminalFilePaths(rig.userData, chat.id, 'darwin').instructions)
+    expect(pty.spec.args).toContain(terminalFiles.terminalFilePaths(rig.userData, chat.id, 'darwin').instructions)
   }
   if (kind === 'codex' || kind === 'cursor') {
     pty.emitData('\x1b[?2004hready')
@@ -100,20 +106,26 @@ it('does not let a cancelled lookup overwrite a replacement terminal’s current
   unity()
   installPack()
   const chat = rig.newChat()
+  const writer = vi.spyOn(terminalFiles, 'writeTerminalFiles')
   const reading = gate<void>(), original = gate<Pick<ProjectView, 'gamedev' | 'repositories'>>()
   getProject.mockImplementationOnce(() => { reading.open(); return original.promise })
   const starting = rig.sessions.start(chat, { kickoff: 'Cancelled startup' })
   await reading.promise
+  const lateGuidance = gamedevFor.mock.results[0].value
   await rig.sessions.endChat(chat.id)
   expect(await starting).toMatchObject({ state: 'failed' })
   expect(rig.grantsAsked).toBe(0)
   expect(rig.host.spawns).toEqual([])
+  expect(writer).not.toHaveBeenCalled()
 
   setting = 'off'
   const replacement = await startTerminal(rig, chat)
   const current = instructions(chat.id)
   original.open({ gamedev: { setting: 'auto', detected: detectGameEngine(nodeFs, rig.repo), active: true }, repositories: null })
-  await settle()
+  expect(await lateGuidance).toContain(SECTION)
+  // Drain the cancelled start's promise continuations before checking the writer.
+  await nextTurn()
+  expect(writer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: chat.id, gamedev: undefined }))
   expect(current).not.toContain(SECTION)
   expect(instructions(chat.id)).toBe(current)
   expect(rig.grantsAsked).toBe(1)
