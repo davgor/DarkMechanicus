@@ -7,10 +7,20 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import type { SubmitKanbanCardInput } from '../../shared/domain/api'
 import type { KanbanPacket } from '../../shared/domain/kanban'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { kanbanCardRecord, kanbanEventRecord, parseRecord } from '../repo/portable'
 import { dbProjectDir } from '../repo/storageMode'
+import {
+  approveKanbanCard,
+  claimKanbanCard,
+  heartbeatKanbanCard,
+  kickBackKanbanCard,
+  playKanbanCard,
+  submitKanbanCard
+} from '../services/kanban/attempts'
+import { createKanbanCard, updateKanbanCard } from '../services/kanban/cards'
 import type { Workspace } from '../workspace'
 
 let harness: Harness
@@ -42,14 +52,14 @@ function tokenOf(packet: KanbanPacket): string {
 }
 
 /** The worker pastes the claim token into its report, as agents do; the stored report masks it. */
-async function submitWithToken(orchestrator: Workspace, packet: KanbanPacket, summary: string): Promise<void> {
+function reportOf(packet: KanbanPacket, summary: string): SubmitKanbanCardInput {
   const token = tokenOf(packet)
-  await orchestrator.submitKanbanCard({
+  return {
     attemptId: packet.attemptId,
     claimToken: token,
     outputs: { summary: `${summary} (claimed with ${token})`, commits: ['0123abc'] },
     evidence: { checks: [{ name: 'lint', status: 'passed', detail: `token ${token}` }], notes: token }
-  })
+  }
 }
 
 /** Create, Play, claim, submit and approve: returns the card id and the claim token. */
@@ -57,7 +67,7 @@ async function cardToDone(s: Sessions): Promise<{ cardId: string; token: string 
   const card = await s.desktop.createKanbanCard({ title: 'Fix the flaky upload test', acceptanceCriteria: ['It passes'] })
   await s.desktop.playKanbanCard({ cardId: card.id })
   const packet = await s.orchestrator.claimKanbanCard({ cardId: card.id })
-  await submitWithToken(s.orchestrator, packet, 'Made the upload test wait for the server.')
+  await s.orchestrator.submitKanbanCard(reportOf(packet, 'Made the upload test wait for the server.'))
   await s.desktop.approveKanbanCard({ cardId: card.id })
   return { cardId: card.id, token: tokenOf(packet) }
 }
@@ -117,32 +127,37 @@ describe('Kanban cards in db mode', () => {
   })
 })
 
-/** A card edited, kicked back once and approved, and a second card claimed and still open. */
-async function richBoard(s: Sessions): Promise<{ done: string; open: KanbanPacket }> {
-  const card = await s.desktop.createKanbanCard({ title: 'Ship the export', body: 'Write it.', priority: 'high' })
-  await s.desktop.updateKanbanCard({ cardId: card.id, expectedRevision: 1, body: 'Write it carefully.' })
-  await s.desktop.playKanbanCard({ cardId: card.id })
-  const first = await s.orchestrator.claimKanbanCard({ cardId: card.id, leaseSeconds: 600 })
+/** Stage the full history through the services. Replay needs only the final batch of portable records. */
+function richBoard(s: Sessions): { done: string; open: KanbanPacket } {
+  const desktop = s.desktop.ctx()
+  const orchestrator = s.orchestrator.ctx()
+  const card = createKanbanCard(desktop, { title: 'Ship the export', body: 'Write it.', priority: 'high' })
+  updateKanbanCard(desktop, { cardId: card.id, expectedRevision: 1, body: 'Write it carefully.' })
+  playKanbanCard(desktop, { cardId: card.id })
+  const first = claimKanbanCard(orchestrator, { cardId: card.id, leaseSeconds: 600 })
   harness.clock.advanceSeconds(30)
-  await s.orchestrator.heartbeatKanbanCard({ attemptId: first.attemptId, claimToken: tokenOf(first) })
-  await submitWithToken(s.orchestrator, first, 'First try.')
-  await s.desktop.kickBackKanbanCard({ cardId: card.id, comment: 'Cover the empty export too.' })
+  heartbeatKanbanCard(orchestrator, { attemptId: first.attemptId, claimToken: tokenOf(first) })
+  submitKanbanCard(orchestrator, reportOf(first, 'First try.'))
+  kickBackKanbanCard(desktop, { cardId: card.id, comment: 'Cover the empty export too.' })
   harness.clock.advanceSeconds(30)
-  const second = await s.orchestrator.claimKanbanCard({ cardId: card.id })
-  await submitWithToken(s.orchestrator, second, 'Covered the empty export.')
+  const second = claimKanbanCard(orchestrator, { cardId: card.id })
+  submitKanbanCard(orchestrator, reportOf(second, 'Covered the empty export.'))
   harness.clock.advanceSeconds(30)
-  await s.desktop.approveKanbanCard({ cardId: card.id })
-  const other = await s.desktop.createKanbanCard({ title: 'Still running' })
-  await s.desktop.playKanbanCard({ cardId: other.id })
-  const open = await s.orchestrator.claimKanbanCard({ cardId: other.id })
+  approveKanbanCard(desktop, { cardId: card.id })
+  const other = createKanbanCard(desktop, { title: 'Still running' })
+  playKanbanCard(desktop, { cardId: other.id })
+  const open = claimKanbanCard(orchestrator, { cardId: other.id })
   return { done: card.id, open }
 }
 
 describe('importing Kanban records into a fresh database', () => {
   it('rebuilds the same board and the same cards from the records', async () => {
     const s = await sessions('repo')
-    const { done, open } = await richBoard(s)
-    const clone = harness.open('desktop', { root: harness.cloneTracked() })
+    const { done, open } = richBoard(s)
+    expect(await s.desktop.flushPortableState()).toMatchObject({ failed: 0, errors: [] })
+    const cloneRoot = harness.cloneTracked()
+    expect(existsSync(join(recordsDir(cloneRoot), 'local'))).toBe(false)
+    const clone = harness.open('desktop', { root: cloneRoot })
     expect(await clone.listKanbanCards({})).toEqual(await s.desktop.listKanbanCards({}))
     for (const cardId of [done, open.cardId]) {
       expect(await clone.getKanbanCard({ cardId })).toEqual(await s.desktop.getKanbanCard({ cardId }))
@@ -168,7 +183,9 @@ describe('importing Kanban records into a fresh database', () => {
 
   it('keeps an open attempt from another computer, which this computer refuses to report on', async () => {
     const s = await sessions('repo')
-    const { open } = await richBoard(s)
+    const card = await s.desktop.createKanbanCard({ title: 'Still running' })
+    await s.desktop.playKanbanCard({ cardId: card.id })
+    const open = await s.orchestrator.claimKanbanCard({ cardId: card.id })
     const cloneRoot = harness.cloneTracked()
     const cloneAgent = harness.open('orchestrator', { root: cloneRoot })
     const original = await s.desktop.getKanbanCard({ cardId: open.cardId })
