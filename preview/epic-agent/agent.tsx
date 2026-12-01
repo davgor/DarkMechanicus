@@ -450,12 +450,14 @@ function anticsCastSnapshot(): AgentChatSnapshot {
   }
 }
 
-/** Waits until the stage in `surface` casts `roles` and has drawn every one of them. */
-async function untilCast(surface: string, roles: string): Promise<void> {
+/** Waits until the stage in `surface` casts `roles`, has drawn every one of them, and each `acting` role plays its action. */
+async function untilCast(surface: string, roles: string, acting: Record<string, string> = {}): Promise<void> {
   await until(() => {
     const stage = $(`${surface} > .antics-stage`)
-    return stage?.dataset.anticsRoles === roles && Number(stage.dataset.anticsActors) === roles.split(' ').length
-  }, `the cast ${roles}`)
+    if (stage?.dataset.anticsRoles !== roles || Number(stage.dataset.anticsActors) !== roles.split(' ').length) return false
+    const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+    return Object.entries(acting).every(([role, action]) => actors.some((actor) => actor.dataset.role === role && actor.dataset.action === action))
+  }, `the cast ${roles} ${JSON.stringify(acting)}`)
 }
 
 /** The mail-card state's Magos chat: the person's ask and the reply, with the Lexmechanic exchange between them. */
@@ -516,7 +518,8 @@ function dialogObservations(): Record<string, unknown> | null {
 
 /**
  * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
- * computed pointer-events and z-index, the actors drawn and the frame cost measured.
+ * computed pointer-events and z-index, the actors drawn (each one's role, action and feet point in the window) and the
+ * frame cost measured.
  */
 function anticsObservations(): Record<string, unknown> | null {
   const stage = $('.antics-stage')
@@ -532,6 +535,11 @@ function anticsObservations(): Record<string, unknown> | null {
     backdrop: style.backgroundImage,
     props: stage.querySelectorAll('.antics-prop').length,
     drawn: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => actor.style.display !== 'none').length,
+    cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => {
+      const box = actor.getBoundingClientRect()
+      return { role: actor.dataset.role, action: actor.dataset.action, left: Math.round(box.left), right: Math.round(box.right),
+        top: Math.round(box.top), feet: Math.round(box.bottom) }
+    }),
     lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,
     actors: Number(stage.dataset.anticsActors), paused: stage.dataset.anticsPaused, step: Number(stage.dataset.anticsStep),
     frames: costs.length,
@@ -776,7 +784,7 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await chatLoaded()
       await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor', { acolyte: 'type', inquisitor: 'wave' })
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
@@ -793,6 +801,8 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await reachAnticsStage('section.eap')
+      // Every dooder is cast and drawn; on a wide stage the walk to the repair cogitator can outlast the state's deadline,
+      // so no action is awaited here.
       await untilCast('section.eap', 'magos techmarine acolyte inquisitor servitor')
     }
   },
