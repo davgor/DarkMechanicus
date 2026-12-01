@@ -430,3 +430,23 @@ export function layoutScene(map: SceneMap, viewport: { width: number; height: nu
   return { x: region.x, width, height, unit, floorY, props, dropped: map.props.map((item) => item.id).filter((key) => !stage.placed.has(key)),
     scene }
 }
+
+/** Float slack when two layouts are compared for a pure vertical shift. */
+const SHIFT_SLACK = 1e-6
+
+/**
+ * The vertical offset (px) that takes layout `from` to layout `to` when `to` is `from` moved straight up or down: the
+ * same scene column and unit, the same props at the same x and size, every one moved by the floor line's own move.
+ * Null for any other change (a new unit, width or column, or a prop dropped or kept), which lays the scene out anew.
+ */
+export function layoutShift(from: SceneLayout, to: SceneLayout): number | null {
+  const dy = to.floorY - from.floorY
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= SHIFT_SLACK
+  if (!near(from.unit, to.unit) || !near(from.width, to.width) || !near(from.x, to.x) || from.props.length !== to.props.length) return null
+  const same = from.props.every((prop, index) => {
+    const other = to.props[index]!
+    return prop.id === other.id && near(prop.box.x, other.box.x) && near(prop.box.width, other.box.width)
+      && near(prop.box.y + dy, other.box.y) && (prop.id.startsWith('ladder') || near(prop.box.height, other.box.height))
+  })
+  return same ? dy : null
+}

@@ -104,6 +104,7 @@ describe('poking a dooder from empty backdrop space', () => {
     fireEvent.click(gutter, { clientX: feet.x - 20, clientY: feet.y - 10 })
     expect(down.defaultPrevented).toBe(true)
     expect(stage.dataset.anticsLastPoke).toBe('poke lead')
+    expect(stage.dataset.anticsPokeSeq).toBe('1')
     // The engine takes the poke on its next step: the lead hops off its feet line and stumbles.
     run(3016, 3100)
     expect(lead.dataset.action).toBe('stumble')
@@ -113,6 +114,15 @@ describe('poking a dooder from empty backdrop space', () => {
     expect(clicked).toHaveBeenCalledTimes(1)
     expect(clicked.mock.calls[0]![0]).toHaveProperty('defaultPrevented', false)
     expect(document.activeElement).toBe(focused)
+  })
+
+  it('counts each poke in data-antics-poke-seq, so a repeat poke of the same dooder shows', async () => {
+    const { stage, feet, gutter } = await mountChat()
+    expect(stage.dataset.anticsPokeSeq).toBe('0')
+    press(gutter, feet.x - 20, feet.y - 10)
+    press(gutter, feet.x - 20, feet.y - 10)
+    expect(stage.dataset.anticsLastPoke).toBe('poke lead')
+    expect(stage.dataset.anticsPokeSeq).toBe('2')
   })
 
   it('a drag from empty space flings the dooder with the pointer’s velocity, and it lands back on a surface', async () => {
@@ -166,6 +176,7 @@ describe('a press on the UI near a dooder reaches the UI unchanged', () => {
     await settle()
     expect(api.callsOf('send')).toEqual([[{ folder: '/work/dm', chatId: 'chat_1', text: 'Pat the servitor' }]])
     expect(stage.dataset.anticsLastPoke).toBe('none')
+    expect(stage.dataset.anticsPokeSeq).toBe('0')
   })
 
   it('a press on the transcript pane’s scrollbar never flings', async () => {

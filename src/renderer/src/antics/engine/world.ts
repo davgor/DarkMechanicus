@@ -165,6 +165,20 @@ function spawn(world: World, input: { id: string; role: AnticsRole; doorId: stri
   return null
 }
 
+/**
+ * Puts an actor down at once on surface `surfaceId`, at `x` clamped onto it (a relaid-out scene carrying a dooder
+ * over, `relayAntics`). False for an unknown surface, a known id or a full world.
+ */
+export function placeActor(world: World, input: { id: string; role: AnticsRole; surfaceId: string; x: number; facing: Actor['facing'] }): boolean {
+  const surface = world.graph.surfaces.get(input.surfaceId)
+  if (!surface || findActor(world, input.id) || world.actors.length >= MAX_ACTORS) return false
+  const x = Math.min(surface.x + surface.width, Math.max(surface.x, input.x))
+  world.actors.push({ id: input.id, role: input.role, x, y: surface.y, facing: input.facing, action: 'idle',
+    elapsed: 0, progress: 0, surfaceId: surface.id, route: [], legIndex: 0, legElapsed: 0, target: null,
+    pace: 'walk', vx: 0, vy: 0, stumbleMs: 0 })
+  return true
+}
+
 function despawn(world: World, id: string): AnticsEvent | null {
   const index = world.actors.findIndex((actor) => actor.id === id)
   if (index < 0) return { kind: 'rejected', id, reason: 'unknown-actor' }

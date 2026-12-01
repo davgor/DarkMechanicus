@@ -8,7 +8,7 @@ import { findRoute } from './graph'
 import type {
   Actor, AnticsInput, AnticsRole, AnticsScene, Pace, RouteTarget, StationAction, SurfacePoint, WalkSurface
 } from './types'
-import { createWorld, fling, perform, random, routeTo, step, STEP_MS, targetPoint, type World } from './world'
+import { createWorld, fling, perform, placeActor, random, routeTo, step, STEP_MS, targetPoint, type World } from './world'
 
 /** What a dooder's agent is doing; the chat sets it (`DooderSpec['state']`), the dooder acts it out. */
 type DooderState = 'arrive' | 'working' | 'waiting' | 'failed' | 'idle' | 'leave' | 'repairing' | 'fixed'
@@ -158,6 +158,33 @@ export function setState(antics: Antics, id: string, state: DooderState): boolea
   mind.errand = null
   mind.saluted = false
   return true
+}
+
+/**
+ * Carries a dooder over from an earlier layout of the scene (a relayout the stage could not just shift): it stands at
+ * once at `at` (x clamped onto that surface) and acts out `spec.state` from there. A failed dooder already past its
+ * stumble (`leaving`) heads straight for a door. False for a known id, a lead that cannot lead, or no room.
+ */
+export function carryDooder(antics: Antics, spec: DooderSpec, at: { surfaceId: string; x: number; facing: Actor['facing'] }, leaving = false): boolean {
+  const { world } = antics
+  if (antics.minds.some((mind) => mind.id === spec.id)) return false
+  if (spec.lead && (!LEAD_ROLES[spec.role] || antics.minds.some((mind) => mind.lead))) return false
+  if (!placeActor(world, { id: spec.id, role: spec.role, ...at })) return false
+  antics.minds.push({ id: spec.id, role: spec.role, lead: spec.lead === true, state: spec.state, phase: leaving ? 'errand' : 'start',
+    timerMs: 0, stationId: null, homeId: null, carryToId: null, errand: null, pace: 'walk', graceMs: 0,
+    saluted: false, skipUntil: new Map(), queuedAt: world.step })
+  return true
+}
+
+/** Whether dooder `id` is on its way out: leaving, or failed and past its stumble and rest. */
+export function isLeaving(antics: Antics, id: string): boolean {
+  const mind = antics.minds.find((item) => item.id === id)
+  return mind !== undefined && (mind.state === 'leave' || (mind.state === 'failed' && (mind.phase === 'errand' || mind.phase === 'gone')))
+}
+
+/** The dooders' specs as the engine holds them (role, state, lead), in order. */
+export function dooderSpecs(antics: Antics): DooderSpec[] {
+  return antics.minds.filter((mind) => mind.phase !== 'gone').map((mind) => ({ id: mind.id, role: mind.role, state: mind.state, lead: mind.lead }))
 }
 
 /**

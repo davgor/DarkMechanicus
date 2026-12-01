@@ -69,6 +69,7 @@ import {
   verdict,
   viewTarget,
   waitFor,
+  walkedOut,
   withNodeFirst,
   wrapperSource,
   writeShim,
@@ -470,6 +471,40 @@ describe('antics steps', () => {
     expect(actionsOf(log, 'techmarine')).toEqual([])
     expect(actionsOf(null, 'acolyte')).toEqual([])
   })
+})
+
+describe('antics walk-outs (walkedOut)', () => {
+  {
+    const doors = [120]
+    const trail = (...xs) => xs.map((x) => ({ x, epoch: 0 }))
+    const removal = (extra = {}) => ({ key: 'acolyte:a', x: 122, step: 50, epoch: 0, restart: false, leadDrawn: true, ...extra })
+
+    it('counts a lone removal at a door, moving toward it, with the lead drawn', () => {
+      const log = { removals: [removal()], trails: { 'acolyte:a': trail(300, 200, 122) } }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ door: 120, approach: [200, 122], step: 50 })
+    })
+
+    it('never counts a scene restart: a batch that removed the lead too, or one where the step went back', () => {
+      const trails = { 'acolyte:a': trail(300, 200, 122) }
+      expect(walkedOut({ removals: [removal({ restart: true })], trails }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal({ leadDrawn: false })], trails }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('never counts a removal away from a door, or one not moving toward it', () => {
+      expect(walkedOut({ removals: [removal({ x: 400 })], trails: { 'acolyte:a': trail(300, 400) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(120, 122) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(122) } }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('reads the approach only from the removed scene, and finds the walk-out after an earlier restart', () => {
+      const log = {
+        removals: [removal({ x: 500, restart: true }), removal({ epoch: 1 })],
+        trails: { 'acolyte:a': [{ x: 500, epoch: 0 }, { x: 160, epoch: 1 }, { x: 122, epoch: 1 }] }
+      }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ epoch: 1, approach: [160, 122] })
+      expect(walkedOut(log, 'servitor:b', doors)).toBeNull()
+    })
+  }
 })
 
 describe('replyAfter', () => {

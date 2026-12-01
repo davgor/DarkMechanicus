@@ -948,6 +948,7 @@ function installAnticsHelpers(h) {
     paused: element.dataset.anticsPaused, lead: element.dataset.anticsLead, roles: words(element.dataset.anticsRoles),
     states: words(element.dataset.anticsStates), step: Number(element.dataset.anticsStep ?? -1), actors: Number(element.dataset.anticsActors ?? 0),
     floor: element.dataset.anticsFloor, band: Number(element.dataset.anticsBand), lastPoke: element.dataset.anticsLastPoke,
+    pokeSeq: Number(element.dataset.anticsPokeSeq ?? -1),
     props: [...element.querySelectorAll('.antics-prop')].map((prop) => ({
       prop: prop.dataset.prop, centre: Math.round(parseFloat(prop.style.left) + parseFloat(prop.style.width) / 2)
     })),
@@ -973,9 +974,9 @@ function installAnticsHelpers(h) {
       const stage = surfaceOf(spec)?.querySelector(':scope > .antics-stage') ?? null
       if (stage === null) return false
       window.__e2e.anticsWatch?.disconnect()
-      const { log, record } = h.anticsRecorder(stage)
-      const observer = new MutationObserver((records) => records.forEach(record))
-      observer.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-action', 'data-antics-states', 'data-antics-roles'] })
+      const { log, batch } = h.anticsRecorder(stage)
+      const observer = new MutationObserver(batch)
+      observer.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-action', 'data-feet-x', 'data-antics-states', 'data-antics-roles', 'data-antics-step'] })
       Object.assign(window.__e2e, { anticsWatch: observer, anticsLog: log })
       return true
     }
@@ -984,29 +985,50 @@ function installAnticsHelpers(h) {
 }
 
 /**
- * The Antics stage recorder `h.watchAntics` starts (`h.anticsRecorder`): it logs every action each dooder is drawn in,
- * every cast the stage reports and each dooder removed; `record` takes one MutationObserver record.
+ * The Antics stage recorder `h.watchAntics` starts (`h.anticsRecorder`). It logs every action each dooder is drawn in,
+ * every cast the stage reports, each dooder's feet x as it moves (`trails`, a sample per 4 px, per scene `epoch`) and
+ * each removal (`removals`: the dooder, its last feet x, the stage step, the scene epoch, whether the same batch also
+ * removed the lead or the step went back, either of which is a scene restart, and whether the lead is still drawn).
+ * `batch` takes one MutationObserver callback's records, which one drawn frame produces together.
  */
 function installAnticsRecorder(_h) {
   window.__e2e.anticsRecorder = (stage) => {
-    const log = { actions: {}, states: [], gone: [] }
+    const log = { actions: {}, states: [], gone: [], removals: [], trails: {}, epoch: 0, step: Number(stage.dataset.anticsStep ?? 0) }
+    const keyOf = (actor) => `${actor.dataset.role}:${actor.dataset.id}`
     const seen = (actor) => {
-      const list = log.actions[`${actor.dataset.role}:${actor.dataset.id}`] ??= []
+      const list = log.actions[keyOf(actor)] ??= []
       if (actor.dataset.action && list.at(-1) !== actor.dataset.action) list.push(actor.dataset.action)
+      const trail = log.trails[keyOf(actor)] ??= []
+      const x = Number(actor.dataset.feetX)
+      const last = trail.at(-1)
+      if (Number.isFinite(x) && (last === undefined || last.epoch !== log.epoch || Math.abs(last.x - x) >= 4)) trail.push({ x, epoch: log.epoch })
     }
     const cast = () => {
       const states = `${stage.dataset.anticsRoles}|${stage.dataset.anticsStates}`
       if (log.states.at(-1) !== states) log.states.push(states)
+      const step = Number(stage.dataset.anticsStep ?? 0)
+      if (step < log.step) log.epoch += 1
+      log.step = step
     }
     const isActor = (node) => node.classList?.contains('antics-actor') === true
-    const record = ({ type, target, addedNodes, removedNodes }) => {
-      if (type === 'attributes') (target === stage ? cast : seen)(target)
-      for (const node of [...addedNodes].filter(isActor)) seen(node)
-      for (const node of [...removedNodes].filter(isActor)) log.gone.push(`${node.dataset.role}:${node.dataset.id}`)
+    const batch = (records) => {
+      const epoch = log.epoch
+      for (const { type, target, addedNodes } of records) {
+        if (type === 'attributes') (target === stage ? cast : seen)(target)
+        for (const node of [...addedNodes].filter(isActor)) seen(node)
+      }
+      const removed = records.flatMap((record) => [...record.removedNodes].filter(isActor))
+      const restart = log.epoch !== epoch || removed.some((node) => node.dataset.id === 'lead')
+      if (restart && log.epoch === epoch && removed.length > 0) log.epoch += 1
+      const leadDrawn = stage.querySelector('.antics-actor[data-id="lead"]') !== null
+      for (const node of removed) {
+        log.gone.push(keyOf(node))
+        log.removals.push({ key: keyOf(node), x: Number(node.dataset.feetX), step: log.step, epoch, restart, leadDrawn })
+      }
     }
     for (const actor of stage.querySelectorAll('.antics-actor')) seen(actor)
     cast()
-    return { log, record }
+    return { log, batch }
   }
   return { ok: true }
 }
@@ -4506,14 +4528,47 @@ async function anticsDone(session, signal) {
   return { cast: castStates(state.stage), casts: state.log.states, actions: state.log.actions, screenshot: await capture(session, 'e2e-antics-cast-done.png', WINDOW) }
 }
 
-/** Antics cast 5: every summoned dooder has walked out of the scene; only the lead is drawn. */
-async function anticsLeft(session, signal) {
-  const state = await anticsWhere(session, signal, chatSurface(session), (shown) => shown.stage !== null && shown.stage !== undefined
-    && shown.stage.drawn.length === 1 && shown.stage.drawn[0].role === 'lexmechanic' && shown.stage.actors === 1)
-  for (const role of ANTICS_SUMMONED) {
-    if (!state.log.gone.some((key) => key.startsWith(`${role}:`))) throw new Error(`The ${role} was never seen leaving: ${JSON.stringify(state.log.gone)}`)
+/** How near a door's centre (scene px) a dooder's last drawn feet must be for its removal to count as walking out. */
+export const DOOR_TOLERANCE = 12
+
+/**
+ * Whether dooder `key` walked out of the scene: a removal of it that was no scene restart (a batch that also removed
+ * the lead, or one in which the stage's step went back, removes every dooder), with the lead still drawn, its last
+ * feet within `tolerance` of a door's x, and its last two feet samples of that scene moving toward that door. Returns
+ * that removal with its door and approach, or null.
+ */
+export function walkedOut(log, key, doors, tolerance = DOOR_TOLERANCE) {
+  for (const removal of (log?.removals ?? []).filter((entry) => entry.key === key && !entry.restart && entry.leadDrawn)) {
+    const door = doors.find((x) => Math.abs(removal.x - x) <= tolerance)
+    if (door === undefined) continue
+    const samples = (log.trails[key] ?? []).filter((sample) => sample.epoch === removal.epoch).slice(-2)
+    if (samples.length < 2) continue
+    const [before, last] = samples
+    if (Math.abs(last.x - door) < Math.abs(before.x - door)) return { ...removal, door, approach: [before.x, last.x] }
   }
-  return { gone: state.log.gone, roles: state.stage.roles, screenshot: await capture(session, 'e2e-antics-cast-left.png', WINDOW) }
+  return null
+}
+
+/** The door x positions (scene px) of a stage, from its laid-out door props. */
+const doorsOf = (stage) => (stage?.props ?? []).filter((prop) => prop.prop === 'door').map((prop) => prop.centre)
+
+/** Each removal of `role`'s dooders, read with `walkedOut`: whether one of them walked out. */
+function walkOuts(state, roles) {
+  const keys = (role) => Object.keys(state.log?.trails ?? {}).filter((key) => key.startsWith(`${role}:`))
+  return Object.fromEntries(roles.map((role) => [role, keys(role).map((key) => walkedOut(state.log, key, doorsOf(state.stage))).find(Boolean) ?? null]))
+}
+
+/**
+ * Antics cast 5: each summoned dooder walks out: removed at a door, moving toward it, while the lead stays drawn, never
+ * by a scene restart; then only the lead is drawn.
+ */
+async function anticsLeft(session, signal) {
+  const state = await anticsWhere(session, signal, chatSurface(session), (shown) => shown.stage?.drawn.length === 1
+    && shown.stage.drawn[0].role === 'lexmechanic' && Object.values(walkOuts(shown, ANTICS_SUMMONED)).every(Boolean))
+  return {
+    walkedOut: walkOuts(state, ANTICS_SUMMONED), doors: doorsOf(state.stage), removals: state.log.removals, roles: state.stage.roles,
+    screenshot: await capture(session, 'e2e-antics-cast-left.png', WINDOW)
+  }
 }
 
 /**
@@ -4569,33 +4624,46 @@ function typeInComposer(h, chatId, text) {
 }
 
 /**
- * Antics poke: a real CDP click on empty backdrop space the scan found pokes that dooder (`data-antics-last-poke`); a
- * drag over transcript text selects it, a click on the composer focuses it and one on Send sends: none is a poke.
+ * Antics poke: a real CDP click on empty backdrop space the scan found pokes that dooder (`data-antics-last-poke`)
+ * and advances `data-antics-poke-seq` by exactly one; a drag over transcript text selects it, a click on the composer
+ * focuses it and one on Send sends, and after each the sequence has not moved: none is a poke.
  */
 async function anticsPoke(session, signal) {
   const { id: chatId } = anticsChat(session)
+  const spec = chatSurface(session)
+  const seq = async () => (await page(session, anticsState, spec)).stage?.pokeSeq
   const targets = await until(session, signal, pokeTargets, chatId)
   const { dooder } = targets
+  const before = await seq()
   await cdpClick(session, dooder)
-  const poked = await anticsWhere(session, signal, chatSurface(session), (state) => state.stage?.lastPoke === `poke ${dooder.id}`)
+  const poked = await anticsWhere(session, signal, spec, (state) => state.stage?.pokeSeq > before)
+  if (poked.stage.pokeSeq !== before + 1 || poked.stage.lastPoke !== `poke ${dooder.id}`) {
+    throw new Error(`The click did not poke ${dooder.id} once: seq ${before} -> ${poked.stage.pokeSeq}, last ${poked.stage.lastPoke}`)
+  }
   const screenshot = await capture(session, 'e2e-antics-poke.png', WINDOW)
+  const unchanged = async (press) => {
+    const now = await seq()
+    if (now !== poked.stage.pokeSeq) throw new Error(`The ${press} poked a dooder: seq ${poked.stage.pokeSeq} -> ${now}`)
+    return now
+  }
   if (targets.text === null || targets.composer === null) throw new Error(`The transcript text or the composer is not shown: ${JSON.stringify(targets)}`)
   await cdpClick(session, { x: targets.text.left, y: targets.text.y }, { x: targets.text.right, y: targets.text.y })
   const selected = await until(session, signal, pageFocus, chatId)
   if (selected.selection.length === 0) throw new Error('A drag over the transcript text selected nothing.')
+  const afterDrag = await unchanged('selection drag')
   await cdpClick(session, targets.composer)
   const focused = await until(session, signal, pageFocus, chatId)
   if (!focused.composerFocused) throw new Error('A click on the composer did not focus it.')
+  const afterComposer = await unchanged('composer click')
   const text = '[echo] after the poke'
   await until(session, signal, typeInComposer, chatId, text)
   await cdpClick(session, (await page(session, pokeTargets, chatId)).send)
   await until(session, signal, turnDone, session.folderPath, chatId, { text })
   await until(session, signal, guiShows, chatId, text, 'after the poke')
-  const after = await page(session, anticsState, chatSurface(session))
-  if (after.stage?.lastPoke !== poked.stage.lastPoke) throw new Error(`A UI click poked a dooder: ${after.stage?.lastPoke}`)
+  const afterSend = await unchanged('Send click')
   return {
-    dooder, lastPoke: poked.stage.lastPoke, selection: selected.selection.slice(0, 60), composerFocused: focused.composerFocused, sent: text,
-    lastPokeAfterUi: after.stage.lastPoke, screenshot
+    dooder, lastPoke: poked.stage.lastPoke, pokeSeq: { before, poked: poked.stage.pokeSeq, afterDrag, afterComposer, afterSend },
+    selection: selected.selection.slice(0, 60), composerFocused: focused.composerFocused, sent: text, screenshot
   }
 }
 
@@ -4765,15 +4833,20 @@ async function anticsFixed(session, signal) {
   return { available: available.data, cast: castStates(state.stage), actions: actionsOf(state.log, 'techmarine'), screenshot: await capture(session, 'e2e-antics-techmarine-fixed.png', WINDOW) }
 }
 
-/** Antics Techmarine 6: the Magos's resume closes the incident; the visitor is cast leaving and walks out of the scene. */
+/**
+ * Antics Techmarine 6: the Magos's resume closes the incident; the visitor is cast leaving and walks out of the scene
+ * (`walkedOut`: at a door, moving toward it, the Magos still drawn, never by a scene restart).
+ */
 async function anticsTechmarineLeft(session, signal) {
   const { magos, incidentId } = repairState(session)
   const resumed = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('resume', incidentId) })
   if (resumed.data.closed?.reason !== 'caller_resumed') throw new Error(`The resume did not close the incident: ${JSON.stringify(resumed.data)}`)
-  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => visitorOf(shown) === null
-    && shown.log.gone.some((key) => key.startsWith('techmarine:techmarine-'))
+  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => visitorOf(shown) === null && walkOuts(shown, ['techmarine']).techmarine !== null
     && shown.log.states.some((entry) => loggedCast(entry, 'magos').techmarine === 'leave'))
-  return { closed: resumed.data.closed, casts: state.log.states, gone: state.log.gone, screenshot: await capture(session, 'e2e-antics-techmarine-left.png', WINDOW) }
+  return {
+    closed: resumed.data.closed, casts: state.log.states, walkedOut: walkOuts(state, ['techmarine']).techmarine, removals: state.log.removals,
+    screenshot: await capture(session, 'e2e-antics-techmarine-left.png', WINDOW)
+  }
 }
 
 const STEPS = {
