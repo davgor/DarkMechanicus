@@ -616,22 +616,31 @@ function bubbleObservations(): Record<string, unknown> | null {
   if (layer === null || bubble === null || stage === null) return null
   const actor = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].find((element) => element.dataset.id === bubble.dataset.speaker)
   const box = bubble.getBoundingClientRect()
-  const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
-  const speaker = actor?.getBoundingClientRect()
-  const tail = box.left + Number.parseFloat(bubble.style.getPropertyValue('--antics-tail-x'))
   const style = getComputedStyle(layer)
-  const shown = bubble.style.visibility !== 'hidden'
-  const inside = box.left >= Math.max(0, scene.left) && box.right <= Math.min(innerWidth, scene.right) && box.top >= 0 && box.bottom <= innerHeight
-  const over = speaker !== undefined && tail >= speaker.left && tail <= speaker.right
   return {
     text: bubble.textContent, elements: bubble.children.length, placement: bubble.dataset.placement,
     layer: { zIndex: style.zIndex, pointerEvents: style.pointerEvents, ariaHidden: layer.getAttribute('aria-hidden'),
       afterStage: layer.parentElement === stage.parentElement && layer.previousElementSibling === stage },
     box: { left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), bottom: Math.round(box.bottom) },
-    speaker: actor === undefined || speaker === undefined ? null : { role: actor.dataset.role, inBand: inBand(actor, stage),
-      left: Math.round(speaker.left), right: Math.round(speaker.right), top: Math.round(speaker.top) },
-    placed: shown && inside && over && actor !== undefined && inBand(actor, stage)
+    speaker: actor === undefined ? null : speakerObservations(actor, stage),
+    placed: actor !== undefined && bubblePlaced(bubble, actor, stage)
   }
+}
+
+/** The bubble's speaker: its role, whether it stands in the floor band, and its box in the window. */
+function speakerObservations(actor: HTMLElement, stage: HTMLElement): Record<string, unknown> {
+  const box = actor.getBoundingClientRect()
+  return { role: actor.dataset.role, inBand: inBand(actor, stage), left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top) }
+}
+
+/** Whether the bubble is shown inside the window and the scene column, its tail over `actor`, who stands in the floor band. */
+function bubblePlaced(bubble: HTMLElement, actor: HTMLElement, stage: HTMLElement): boolean {
+  const box = bubble.getBoundingClientRect()
+  const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
+  const speaker = actor.getBoundingClientRect()
+  const tail = box.left + Number.parseFloat(bubble.style.getPropertyValue('--antics-tail-x'))
+  const inside = box.left >= Math.max(0, scene.left) && box.right <= Math.min(innerWidth, scene.right) && box.top >= 0 && box.bottom <= innerHeight
+  return bubble.style.visibility !== 'hidden' && inside && tail >= speaker.left && tail <= speaker.right && inBand(actor, stage)
 }
 
 /**
