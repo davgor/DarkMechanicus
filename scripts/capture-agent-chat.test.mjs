@@ -11,6 +11,7 @@ import {
   OVERALL_LIMIT_MS,
   S3_STATES,
   STATES,
+  VISIBLE_SHARE,
   STATE_DEADLINE_MS,
   anticsBuildConfig,
   anticsFailures,
@@ -358,23 +359,28 @@ function passingTechmarineStates() {
   }
 }
 
+/** One drawn dooder as the capture observes it, fully visible. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1 })
 /** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
-  backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte',
+  backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
   states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
+const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
 /** The antics-cast states' live casts: the Magos's Acolyte, waiting Inquisitor and Servitor, plus the visiting Techmarine in the epic one. */
-const CAST = { ...ANTICS, drawn: 4, actors: 4, roles: 'magos acolyte inquisitor servitor', states: 'working working waiting working' }
+const CAST = { ...ANTICS, drawn: 4, actors: 4, roles: 'magos acolyte inquisitor servitor', cast: castOf('magos acolyte inquisitor servitor'),
+  states: 'working working waiting working' }
 const CAST_TECHMARINE = { ...CAST, surface: 'epic', drawn: 5, actors: 5, roles: 'magos techmarine acolyte inquisitor servitor',
-  states: 'working repairing working waiting working' }
+  cast: castOf('magos techmarine acolyte inquisitor servitor'), states: 'working repairing working waiting working' }
 
 function passingAnticsStates() {
   const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
   const sized = (state, observations) => [`${state}-1024`, `${state}-1440`].map((name) => [name, ready(name, observations)])
   return Object.fromEntries([
     ...sized('antics-stage-folder', { ...chat, antics: ANTICS }),
-    ...sized('antics-stage-epic', { glass: GLASS, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', states: 'working' } }),
+    ...sized('antics-stage-epic', { glass: GLASS, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', cast: castOf('magos'),
+      states: 'working' } }),
     ...sized('antics-cast', { ...chat, antics: CAST }),
     ...sized('antics-cast-techmarine', { antics: CAST_TECHMARINE }),
     ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
@@ -864,6 +870,16 @@ describe('capture-agent-chat: antics-stage', () => {
     expect(patched('antics-cast-techmarine-1440', { roles: 'magos acolyte inquisitor servitor' })).toHaveLength(1)
     expect(patched('antics-stage-epic-1440', { frames: 40 })).toEqual([expect.stringMatching(/expected the frame cost was measured over 120 frames/)])
     expect(patched('antics-stage-epic-1440', { props: 0 })).toEqual([expect.stringMatching(/expected the scene backdrop and props are laid out/)])
+  })
+
+  it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
+    const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
+    expect(patched('antics-cast-1024', { cast })).toEqual([expect.stringMatching(/expected the lead and every sub-agent are at least 50% visible.*"inquisitor","visible":0\.49/)])
+    const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
+    expect(patched('antics-cast-1440', { cast: hiddenLead })).toHaveLength(1)
+    expect(patched('antics-cast-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
+    // An unmeasured dooder (no visible share) fails, as does a cast list short of the actors.
+    expect(patched('antics-cast-1440', { cast: CAST.cast.slice(1) })).toHaveLength(1)
   })
 
   it('fails the epic dialog state when the run bar paints over the open dialog’s backdrop', () => {

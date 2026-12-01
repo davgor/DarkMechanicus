@@ -516,16 +516,51 @@ function dialogObservations(): Record<string, unknown> | null {
   }
 }
 
+/** An element that hides what is under it: a pane or card painted with a background at least this opaque. */
+const OPAQUE_ALPHA = 0.85
+
+/** Whether `element`, or a box it sits in short of `stage`'s surface, paints an opaque background (a card, a pane). */
+function opaqueAt(element: Element, surface: Element): boolean {
+  for (let node: Element | null = element; node !== null && node !== surface; node = node.parentElement) {
+    const background = getComputedStyle(node).backgroundColor
+    const alpha = /rgba?\(([^)]+)\)/.exec(background)?.[1]?.split(',').map((part) => part.trim())
+    if (alpha !== undefined && (alpha.length === 3 ? 1 : Number(alpha[3])) >= OPAQUE_ALPHA) return true
+  }
+  return false
+}
+
+/**
+ * The fraction of `actor`'s box no opaque card or pane covers: a 7 x 7 grid of points over the box, each counted visible
+ * when nothing above the stage paints an opaque background there (`elementsFromPoint`, topmost first, down to the actor).
+ */
+function actorVisibility(actor: HTMLElement, surface: Element): number {
+  const box = actor.getBoundingClientRect()
+  const GRID = 7
+  let shown = 0
+  for (let row = 0; row < GRID; row++) {
+    for (let column = 0; column < GRID; column++) {
+      const x = box.left + (column + 0.5) * box.width / GRID
+      const y = box.top + (row + 0.5) * box.height / GRID
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
+      const stack = document.elementsFromPoint(x, y)
+      const above = stack.slice(0, Math.max(0, stack.findIndex((element) => element.closest('.antics-stage') !== null)))
+      if (!above.some((element) => opaqueAt(element, surface))) shown++
+    }
+  }
+  return Math.round(shown / (GRID * GRID) * 100) / 100
+}
+
 /**
  * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
- * computed pointer-events and z-index, the actors drawn (each one's role, action and feet point in the window) and the
- * frame cost measured.
+ * computed pointer-events and z-index, the actors drawn (each one's role, lead flag, action, feet point in the window and
+ * the fraction of it no opaque card or pane covers) and the frame cost measured.
  */
 function anticsObservations(): Record<string, unknown> | null {
   const stage = $('.antics-stage')
   if (stage === null) return null
   const style = getComputedStyle(stage)
   const costs = frameCosts.slice(0, FRAME_SAMPLES)
+  const leadRole = stage.dataset.anticsLead
   return {
     surface: stage.parentElement?.matches('section.eap') ? 'epic' : stage.parentElement?.matches('section.agent-chat') ? 'folder' : null,
     stages: document.querySelectorAll('.antics-stage').length,
@@ -535,10 +570,12 @@ function anticsObservations(): Record<string, unknown> | null {
     backdrop: style.backgroundImage,
     props: stage.querySelectorAll('.antics-prop').length,
     drawn: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => actor.style.display !== 'none').length,
-    cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => {
+    cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor, index) => {
       const box = actor.getBoundingClientRect()
-      return { role: actor.dataset.role, action: actor.dataset.action, left: Math.round(box.left), right: Math.round(box.right),
-        top: Math.round(box.top), feet: Math.round(box.bottom) }
+      // The lead is the cast's first dooder (`chatCast`), drawn first.
+      return { role: actor.dataset.role, lead: index === 0 && actor.dataset.role === leadRole, action: actor.dataset.action,
+        left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), feet: Math.round(box.bottom),
+        visible: actorVisibility(actor, stage.parentElement!) }
     }),
     lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,
     actors: Number(stage.dataset.anticsActors), paused: stage.dataset.anticsPaused, step: Number(stage.dataset.anticsStep),

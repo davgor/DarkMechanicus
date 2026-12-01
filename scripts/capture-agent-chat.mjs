@@ -197,6 +197,10 @@ const GLASS_STAGE_CHECKS = [
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
 ]
+/** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
+export const VISIBLE_SHARE = 0.5
+/** The cast's dooders covered past `VISIBLE_SHARE`: each one's role and visible share. */
+const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE)).map(({ role, visible }) => ({ role, visible }))
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
  * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
@@ -217,7 +221,10 @@ const anticsStageChecks = (surface, roles, states) => [
     && o.antics.drawn === o.antics.actors && o.antics.paused === 'false',
   (o) => JSON.stringify(o.antics)],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
-    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])]
+    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
+  [`the lead and every sub-agent are at least ${VISIBLE_SHARE * 100}% visible, not hidden under an opaque card or pane`,
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors && hiddenActors(o.antics.cast).length === 0,
+    (o) => JSON.stringify(hiddenActors(o.antics?.cast ?? []))]
 ]
 /** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
 const DIALOG_CHECKS = [
