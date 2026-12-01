@@ -38,6 +38,7 @@ export const STATES = Object.freeze([
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
+  'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -159,7 +160,7 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -199,9 +200,10 @@ const GLASS_STAGE_CHECKS = [
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
  * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
- * the scene laid out and every fixture dooder drawn, the Magos leading, with the frame cost measured over 120 frames.
+ * the scene laid out and the chat's live cast drawn (`roles`, the Magos leading, in `states` once every newcomer has
+ * arrived), with the frame cost measured over 120 frames.
  */
-const anticsStageChecks = (surface) => [
+const anticsStageChecks = (surface, roles, states) => [
   [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
     && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
   ['the stage sits under every pane: z-index 0 in a surface that isolates nothing', (o) => o.antics?.zIndex === '0' && o.antics.surfaceIsolated === false,
@@ -210,8 +212,9 @@ const anticsStageChecks = (surface) => [
     (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
   ['the scene backdrop and props are laid out', (o) => matches(o.antics?.backdrop, /backdrop[^"]*\.png/) && o.antics.props > 0,
     (o) => JSON.stringify([o.antics?.backdrop, o.antics?.props])],
-  ['the Magos leads the fixture horde, all four drawn and running', (o) => o.antics?.lead === 'magos'
-    && o.antics.roles === 'magos acolyte inquisitor servitor' && o.antics.actors === 4 && o.antics.drawn === 4 && o.antics.paused === 'false',
+  [`the Magos leads the chat's cast (${roles}) as ${states}, every one drawn and running`, (o) => o.antics?.lead === 'magos'
+    && o.antics.roles === roles && o.antics.states === states && o.antics.actors === roles.split(' ').length
+    && o.antics.drawn === o.antics.actors && o.antics.paused === 'false',
   (o) => JSON.stringify(o.antics)],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
     (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])]
@@ -492,8 +495,12 @@ const STATE_CHECKS = {
     ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
-  'antics-stage-folder': [...anticsStageChecks('folder'), ...GLASS_STAGE_CHECKS],
-  'antics-stage-epic': [...anticsStageChecks('epic'), ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  // The glass states' Magos chat runs one Acolyte; the epic states' Magos chat has no sub-agent, so the Magos leads alone.
+  'antics-stage-folder': [...anticsStageChecks('folder', 'magos acolyte', 'working working'), ...GLASS_STAGE_CHECKS],
+  'antics-stage-epic': [...anticsStageChecks('epic', 'magos', 'working'),
+    ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  'antics-cast': anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'),
+  'antics-cast-techmarine': anticsStageChecks('epic', 'magos techmarine acolyte inquisitor servitor', 'working repairing working waiting working'),
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [

@@ -429,6 +429,35 @@ async function reachChatGlass(): Promise<void> {
     'the glass header, the open glass rail and the transcript’s reply')
 }
 
+/** The antics-cast states' three sub-agents: an Acolyte at work, an Inquisitor whose approval waits, a Servitor fetching logs. */
+const CAST_INQUISITOR = 'th-cast-inquisitor'
+const castCallsign = (role: Callsign['role'], ticketKey: string | null): Callsign =>
+  ({ role, ticketKey, ordinal: ticketKey === null ? 1 : null, purpose: null, ticketVerified: ticketKey !== null })
+
+/** A Magos chat mid-run: its ask, its three running sub-agents and the Inquisitor's approval docked over the transcript. */
+function anticsCastSnapshot(): AgentChatSnapshot {
+  const [ask, reply] = transcriptSnapshot().items
+  const thread = (id: string, label: string, callsign: Callsign): ChatItem =>
+    ({ id, at: AT, kind: 'thread', parentItemId: null, label, state: 'running', callsign })
+  const prompt = scenarios.approval.snapshot.pending as Extract<PendingPrompt, { kind: 'approval' }>
+  return {
+    ...transcriptSnapshot(), status: 'busy',
+    items: [ask, thread('th-cast-acolyte', 'Acolyte:DM-1 Add retry banner', castCallsign('Acolyte', 'DM-1')),
+      thread(CAST_INQUISITOR, 'Inquisitor:DM-1 Review diff', castCallsign('Inquisitor', 'DM-1')),
+      thread('th-cast-servitor', 'Servitor-1 Fetch the logs', castCallsign('Servitor', null)), reply],
+    pending: { ...prompt, id: 'approval-cast', title: 'Read the diff?', detail: 'The Inquisitor reviews DM-1.', threadId: CAST_INQUISITOR,
+      callsign: castCallsign('Inquisitor', 'DM-1'), attributed: true }
+  }
+}
+
+/** Waits until the stage in `surface` casts `roles` and has drawn every one of them. */
+async function untilCast(surface: string, roles: string): Promise<void> {
+  await until(() => {
+    const stage = $(`${surface} > .antics-stage`)
+    return stage?.dataset.anticsRoles === roles && Number(stage.dataset.anticsActors) === roles.split(' ').length
+  }, `the cast ${roles}`)
+}
+
 /** The mail-card state's Magos chat: the person's ask and the reply, with the Lexmechanic exchange between them. */
 const MAIL_CHAT = 'fixture-magos'
 const after = (seconds: number): string => new Date(Date.parse(AT) + seconds * 1000).toISOString()
@@ -739,6 +768,34 @@ const agentStates: Record<string, StateDef> = {
       await reachAnticsStage('section.eap')
     }
   },
+  // DM-1084: a Magos folder chat's live cast: its running Acolyte, its Inquisitor waiting on the person (the docked
+  // approval names its thread) and its Servitor, each with its real atlas, the Magos herding them.
+  'antics-cast': {
+    mount: 'chat',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsCastSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+    }
+  },
+  // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
+  // beside the Magos's own horde.
+  'antics-cast-techmarine': {
+    mount: 'epic',
+    seed: (context) => {
+      seedEpicRepair(context, { ...anticsCastSnapshot(), pending: null })
+      context.backend.agentChat.attentionResult = { ok: true, data: [{ chatId: ORCHESTRATOR.id, promptId: 'p-cast', kind: 'approval',
+        threadId: CAST_INQUISITOR, callsign: castCallsign('Inquisitor', 'DM-1'), arbitration: 'off', title: 'Read the diff?', shown: true }] }
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await reachAnticsStage('section.eap')
+      await untilCast('section.eap', 'magos techmarine acolyte inquisitor servitor')
+    }
+  },
   // The tab strip's Stop dialog over the epic Agent tab: modal over the whole page, the run bar under its backdrop.
   'epic-agent-dialog': {
     mount: 'epic',
@@ -939,11 +996,11 @@ const REPAIR_TAB = 'Techmarine · DM-77'
 
 /**
  * The epic folder's one open repair, escalated by the run's Magos; its chat is listed in the source folder, its card
- * reads as DM-77, and the source folder's mail holds the Techmarine's unseen messages.
+ * reads as DM-77, and the source folder's mail holds the Techmarine's unseen messages. `magos` is the Magos's transcript.
  */
-function seedEpicRepair(context: Seeded): void {
+function seedEpicRepair(context: Seeded, magos: AgentChatSnapshot = { ...scenarios.empty.snapshot, items: conversation }): void {
   const transcripts: Record<string, AgentChatSnapshot> = {
-    [ORCHESTRATOR.id]: { ...scenarios.empty.snapshot, items: conversation },
+    [ORCHESTRATOR.id]: magos,
     [SOURCE_TECHMARINE.id]: techmarineConversation()
   }
   const api = context.backend.agentChat
@@ -2171,7 +2228,8 @@ const SIZED_STATES: Record<string, true> = {
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
-  'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true
+  'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true, 'antics-cast': true,
+  'antics-cast-techmarine': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

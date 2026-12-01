@@ -456,6 +456,40 @@ for (const scenario of ['subagent', 'subagent_tree']) {
   })
 }
 
+/** The `[antics]` golden's subagents by callsign role, with the status each one ends in. */
+function anticsEnds(protocol: Protocol, stdout: string): Record<string, string> {
+  const ends: Record<string, string> = {}
+  const roleOf = (description: string): string => /^(Acolyte|Inquisitor|Servitor)/.exec(description)?.[1] ?? 'unknown'
+  const frames = lines(stdout).map((line) => JSON.parse(line) as Record<string, any>)
+  if (protocol === 'omp') {
+    for (const frame of frames.filter((item) => item.type === 'subagent_lifecycle')) ends[roleOf(frame.payload.description)] = frame.payload.status
+    return ends
+  }
+  const spawned = new Map<string, string>()
+  for (const frame of frames.filter((item) => item.type === 'assistant')) {
+    for (const block of frame.message.content) if (block.name === 'Agent') spawned.set(block.id, roleOf(block.input.description))
+  }
+  for (const frame of frames.filter((item) => item.subtype === 'task_notification')) ends[spawned.get(frame.tool_use_id) ?? 'unknown'] = frame.status
+  return ends
+}
+
+for (const protocol of protocols) {
+  it(`${protocol} antics spawns an Acolyte, an Inquisitor and a Servitor, holds one approval, then fails the Servitor and finishes the rest`, async () => {
+    const harness = await initialize(protocol)
+    harness.send(prompt(protocol, '[antics] Spawn the horde'))
+    const request = lines(golden(protocol, 'antics')).find((line) => /"(control_request|extension_ui_request)"/.test(line))!
+    await harness.until(() => harness.stdout.includes(request))
+    // Held: all three are running and nothing has finished while the approval waits.
+    expect(completed(protocol, harness.stdout)).toBe(false)
+    expect(Object.keys(anticsEnds(protocol, harness.stdout)).sort()).toEqual(protocol === 'omp' ? ['Acolyte', 'Inquisitor', 'Servitor'] : [])
+    harness.send(lines(golden(protocol, 'antics', 'in'))[1])
+    await harness.until(() => completed(protocol, harness.stdout))
+    expect(await finish(harness)).toBe(0)
+    expect(harness.stdout).toBe(golden(protocol, 'antics'))
+    expect(anticsEnds(protocol, harness.stdout)).toEqual({ Acolyte: 'completed', Inquisitor: 'completed', Servitor: 'failed' })
+  })
+}
+
 for (const type of ['follow_up', 'steer']) {
   it(`OMP acknowledges actual ${type} admission during slow and replays its queued turn without a false prompt acknowledgement`, async () => {
     const harness = await initialize('omp')

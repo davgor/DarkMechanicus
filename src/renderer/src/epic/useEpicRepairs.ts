@@ -17,10 +17,14 @@ export interface EpicRepair extends RepairTabInput {
 
 const NONE: readonly OpenRepair[] = []
 
-/** The open repairs whose caller chat is in `folder`, read again on each change push for it; empty on a refusal. */
-function useOpenRepairs(folder: string): readonly OpenRepair[] {
-  const [open, setOpen] = useState<{ folder: string; repairs: readonly OpenRepair[] }>({ folder, repairs: NONE })
+/**
+ * The open repairs whose caller chat is in `folder`, read again on each change push for it; empty on a refusal and
+ * for no folder (a project-less chat escalates none). The Antics cast reads it too, for the Techmarines visiting a chat.
+ */
+export function useOpenRepairs(folder: string | null): readonly OpenRepair[] {
+  const [open, setOpen] = useState<{ folder: string | null; repairs: readonly OpenRepair[] }>({ folder, repairs: NONE })
   useEffect(() => {
+    if (folder === null) return undefined
     let live = true
     let asked = 0
     const read = (): void => {
@@ -115,14 +119,17 @@ function useFolderFacts(versionNeeded: boolean): { folderKeys: ReadonlyMap<strin
   return { folderKeys, version }
 }
 
-/** The epic Magos's open repairs whose repair chat is listed in its folder, in the order main answers them. */
-export function useEpicRepairs(folder: string, epicId: string): readonly EpicRepair[] {
+/**
+ * The epic Magos's open repairs whose repair chat is listed in its folder, in the order main answers them, and every
+ * open repair of the epic's folder as main answers it (the Antics stage's Techmarine visitors).
+ */
+export function useEpicRepairs(folder: string, epicId: string): { tabs: readonly EpicRepair[]; open: readonly OpenRepair[] } {
   const open = useOpenRepairs(folder)
   const repairs = useMemo(() => epicRepairs(open, epicId), [open, epicId])
   const lists = useFolderChats([...new Set(repairs.map((item) => item.repair.folder))])
   const keys = useCardKeys(repairs)
   const { folderKeys, version } = useFolderFacts(repairs.some((item) => item.available !== null))
-  return useMemo(() => repairs.flatMap((item): EpicRepair[] => {
+  const tabs = useMemo(() => repairs.flatMap((item): EpicRepair[] => {
     const chat = lists.get(item.repair.folder)?.find((entry) => entry.id === item.repair.chatId)
     if (chat === undefined) return []
     return [{
@@ -132,4 +139,5 @@ export function useEpicRepairs(folder: string, epicId: string): readonly EpicRep
       cardTitle: item.cardTitle, state: repairState(item.available, version)
     }]
   }), [repairs, lists, keys, folderKeys, version])
+  return { tabs, open }
 }

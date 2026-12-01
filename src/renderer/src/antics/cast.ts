@@ -1,21 +1,17 @@
 /**
- * Who a chat's Antics stage shows. The chat's lead comes from its record (`rootCallsignOf`): the Magos of an
- * orchestrator run chat, the Lexmechanic of a planner chat, the Techmarine of a tooling repair chat. Until the live
- * binding (`s6-binding`) casts the chat's own sub-agents, the horde is the fixture's three dooders.
+ * A chat's Antics lead and seed. The lead comes from the chat's record (`rootCallsignOf`): the Magos of an
+ * orchestrator run chat, the Lexmechanic of a planner chat, the Techmarine of a tooling repair chat; any other chat has
+ * none. The rest of the cast comes from the chat's live agent state (`useAnticsCast`).
  */
 import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { DooderSpec } from './engine/behaviors'
 import type { AnticsRole } from './engine/types'
 
-/** The fixture horde: one Acolyte, one Inquisitor and one Servitor, all at work. */
-export const FIXTURE_HORDE: readonly DooderSpec[] = [
-  { id: 'fixture-acolyte', role: 'acolyte', state: 'working' },
-  { id: 'fixture-inquisitor', role: 'inquisitor', state: 'working' },
-  { id: 'fixture-servitor', role: 'servitor', state: 'working' }
-]
-
 const LEADS: Readonly<Record<string, AnticsRole>> = { Magos: 'magos', Lexmechanic: 'lexmechanic', Techmarine: 'techmarine' }
+
+/** A Techmarine lead's repair: `fixed` once the repair's fix is available. */
+export type LeadRepair = 'repairing' | 'fixed'
 
 export interface StageCast {
   /** The dooders, the lead first. */
@@ -24,22 +20,20 @@ export interface StageCast {
   seed: number
 }
 
-/** FNV-1a over the text: a stable non-zero 32-bit seed. */
-function seedOf(text: string): number {
+/** FNV-1a over the chat's folder and id: a stable non-zero 32-bit seed. */
+export function stageSeed(folder: string | null, chatId: string): number {
+  const text = `${folder ?? ''}\n${chatId}`
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)
   return hash >>> 0 || 1
 }
 
 /**
- * A chat's stage in `folder`: its lead, if its record names one, then the horde. A Techmarine leads `repairing`, or
- * `fixed` once its repair's fix is available; any other lead is `working`.
+ * The chat's lead, if its record names one: a Techmarine leads `repairing`, or `fixed` once its repair's fix is
+ * available; any other lead is `working`. Its id is fixed (`lead`), one per stage.
  */
-export function chatCast(folder: string | null, chatId: string, chat: Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>,
-  repair: 'repairing' | 'fixed' = 'repairing'): StageCast {
+export function leadOf(chat: Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>, repair: LeadRepair = 'repairing'): DooderSpec | null {
   const callsign = rootCallsignOf(chat)?.role
   const role = callsign === undefined ? undefined : LEADS[callsign]
-  const lead: DooderSpec[] = role === undefined ? []
-    : [{ id: `lead-${chatId}`, role, state: role === 'techmarine' ? repair : 'working', lead: true }]
-  return { cast: [...lead, ...FIXTURE_HORDE], seed: seedOf(`${folder ?? ''}\n${chatId}`) }
+  return role === undefined ? null : { id: 'lead', role, state: role === 'techmarine' ? repair : 'working', lead: true }
 }

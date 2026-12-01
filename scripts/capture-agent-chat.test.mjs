@@ -358,21 +358,27 @@ function passingTechmarineStates() {
   }
 }
 
-/** The Antics stage as a capture observes it: the Magos and the fixture horde drawn over the laid-out scene. */
+/** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
-  backdrop: GLASS.backdrop, props: 18, drawn: 4, lead: 'magos', roles: 'magos acolyte inquisitor servitor',
-  states: 'working working working working', actors: 4, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
+  backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte',
+  states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
+/** The antics-cast states' live casts: the Magos's Acolyte, waiting Inquisitor and Servitor, plus the visiting Techmarine in the epic one. */
+const CAST = { ...ANTICS, drawn: 4, actors: 4, roles: 'magos acolyte inquisitor servitor', states: 'working working waiting working' }
+const CAST_TECHMARINE = { ...CAST, surface: 'epic', drawn: 5, actors: 5, roles: 'magos techmarine acolyte inquisitor servitor',
+  states: 'working repairing working waiting working' }
 
 function passingAnticsStates() {
   const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
-  return {
-    ...Object.fromEntries(['antics-stage-folder-1024', 'antics-stage-folder-1440'].map((state) => [state, ready(state, { ...chat, antics: ANTICS })])),
-    ...Object.fromEntries(['antics-stage-epic-1024', 'antics-stage-epic-1440']
-      .map((state) => [state, ready(state, { glass: GLASS, antics: { ...ANTICS, surface: 'epic' } })])),
-    'epic-agent-dialog-1024': ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })
-  }
+  const sized = (state, observations) => [`${state}-1024`, `${state}-1440`].map((name) => [name, ready(name, observations)])
+  return Object.fromEntries([
+    ...sized('antics-stage-folder', { ...chat, antics: ANTICS }),
+    ...sized('antics-stage-epic', { glass: GLASS, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', states: 'working' } }),
+    ...sized('antics-cast', { ...chat, antics: CAST }),
+    ...sized('antics-cast-techmarine', { antics: CAST_TECHMARINE }),
+    ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
+  ])
 }
 
 /** A passing record for every state, as a full capture of the preview would report it. */
@@ -524,7 +530,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 94 states once each, in capture order', () => {
+  it('lists the 98 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -537,6 +543,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
+      'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -546,7 +553,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([94, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([98, true])
   })
 })
 
@@ -568,9 +575,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1425 s overall bound: 94 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1485 s overall bound: 98 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_425_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_485_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -851,7 +858,10 @@ describe('capture-agent-chat: antics-stage', () => {
     expect(patched('antics-stage-folder-1024', { zIndex: 'auto' })).toEqual([expect.stringMatching(/expected the stage sits under every pane/)])
     expect(patched('antics-stage-epic-1024', { surface: 'folder' })).toEqual([expect.stringMatching(/expected one Antics stage, the first child of the epic surface/)])
     expect(patched('antics-stage-folder-1440', { pointerEvents: 'auto' })).toEqual([expect.stringMatching(/expected the stage is decoration/)])
-    expect(patched('antics-stage-folder-1440', { drawn: 3 })).toEqual([expect.stringMatching(/expected the Magos leads the fixture horde/)])
+    expect(patched('antics-stage-folder-1440', { drawn: 1 })).toEqual([expect.stringMatching(/expected the Magos leads the chat's cast \(magos acolyte\)/)])
+    expect(patched('antics-cast-1024', { states: 'working working working working' }))
+      .toEqual([expect.stringMatching(/expected the Magos leads the chat's cast \(magos acolyte inquisitor servitor\) as working working waiting working/)])
+    expect(patched('antics-cast-techmarine-1440', { roles: 'magos acolyte inquisitor servitor' })).toHaveLength(1)
     expect(patched('antics-stage-epic-1440', { frames: 40 })).toEqual([expect.stringMatching(/expected the frame cost was measured over 120 frames/)])
     expect(patched('antics-stage-epic-1440', { props: 0 })).toEqual([expect.stringMatching(/expected the scene backdrop and props are laid out/)])
   })

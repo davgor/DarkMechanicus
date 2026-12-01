@@ -9,10 +9,11 @@ import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { idleRecovery } from '../__mocks__/idleRecovery'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AnticsStage, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
-import { chatCast, FIXTURE_HORDE } from './cast'
+import { leadOf, stageSeed } from './cast'
 import type { DooderSpec } from './engine/behaviors'
 
 const RENDERER = join(__dirname, '..')
@@ -56,7 +57,12 @@ function run(from: number, to: number, every = 16): void {
 }
 
 const LEAD: DooderSpec = { id: 'lead', role: 'magos', state: 'working', lead: true }
-const CAST: DooderSpec[] = [LEAD, ...FIXTURE_HORDE]
+const HORDE: DooderSpec[] = [
+  { id: 'fixture-acolyte', role: 'acolyte', state: 'working' },
+  { id: 'fixture-inquisitor', role: 'inquisitor', state: 'working' },
+  { id: 'fixture-servitor', role: 'servitor', state: 'working' }
+]
+const CAST: DooderSpec[] = [LEAD, ...HORDE]
 
 function mount(cast: readonly DooderSpec[] = CAST, seed = 7) {
   const view = render(<AnticsStage cast={cast} seed={seed} />)
@@ -74,6 +80,8 @@ beforeEach(() => {
   requested = 0
   sightings.length = 0
   vi.stubGlobal('ResizeObserver', SizeObserver)
+  // An orchestrator chat reads the open repairs it escalated; none here.
+  vi.stubGlobal('dm', { recovery: idleRecovery() })
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     const id = nextFrame++
     requested += 1
@@ -286,33 +294,58 @@ describe('the observation surface', () => {
 
   it('reports a Techmarine lead repairing, then fixed, and no lead for a worker chat', () => {
     const techmarine = { role: 'orchestrator' as const, repairIncidentId: 'ti_1' }
-    const repairing = mount(chatCast('/src/dm', 'chat_tm', techmarine).cast).stage
+    const repairing = mount([leadOf(techmarine)!, ...HORDE]).stage
     run(0, 100)
     expect(repairing.dataset).toMatchObject({ anticsLead: 'techmarine', anticsRoles: 'techmarine acolyte inquisitor servitor' })
     expect(repairing.dataset.anticsStates!.split(' ')[0]).toBe('repairing')
     cleanup()
-    const fixed = mount(chatCast('/src/dm', 'chat_tm', techmarine, 'fixed').cast).stage
+    const fixed = mount([leadOf(techmarine, 'fixed')!, ...HORDE]).stage
     run(0, 100)
     expect(fixed.dataset.anticsStates!.split(' ')[0]).toBe('fixed')
     cleanup()
-    expect(mount(chatCast('/w', 'chat_w', { role: 'worker' }).cast).stage.dataset.anticsLead).toBe('none')
+    expect(mount(HORDE).stage.dataset.anticsLead).toBe('none')
   })
 })
 
-describe('chatCast', () => {
-  it('leads with the chat record’s root role, then the fixture horde', () => {
-    expect(chatCast('/w', 'c1', { role: 'orchestrator', runId: 'rn_1' }).cast[0]).toEqual({ id: 'lead-c1', role: 'magos', state: 'working', lead: true })
-    expect(chatCast('/w', 'c1', { role: 'planner' }).cast[0]).toMatchObject({ role: 'lexmechanic', lead: true })
-    expect(chatCast('/w', 'c1', { role: 'orchestrator', repairIncidentId: 'ti_1' }).cast[0]).toMatchObject({ role: 'techmarine', state: 'repairing' })
-    expect(chatCast('/w', 'c1', { role: 'reviewer' }).cast).toEqual(FIXTURE_HORDE)
+describe('the stage’s cast changes', () => {
+  it('adds, retasks and sends off dooders without restarting the scene', () => {
+    const view = mount([LEAD, HORDE[0]!])
+    run(0, 2000)
+    const step = Number(view.stage.dataset.anticsStep)
+    const x = parseFloat(view.actor('lead').style.left)
+    view.rerender(<AnticsStage cast={[LEAD, { ...HORDE[0]!, state: 'waiting' }, HORDE[1]!]} seed={7} />)
+    run(2016, 2100)
+    // The scene kept running: its step count went on, and the lead is a few steps on from where it was, not back at a door.
+    expect(Number(view.stage.dataset.anticsStep)).toBeGreaterThan(step)
+    expect(Math.abs(parseFloat(view.actor('lead').style.left) - x)).toBeLessThan(30)
+    expect(view.stage.dataset.anticsActors).toBe('3')
+    view.rerender(<AnticsStage cast={[LEAD, HORDE[1]!]} seed={7} />)
+    // The dropped Acolyte walks out to a door and is gone; its element goes with it.
+    run(2116, 40_000, 100)
+    expect(view.stage.dataset.anticsActors).toBe('2')
+    expect(view.actor('fixture-acolyte')).toBeNull()
+  })
+
+  it('never brings in a dooder first listed leaving or failed', () => {
+    const { stage } = mount([LEAD, { ...HORDE[0]!, state: 'leave' }, { ...HORDE[1]!, state: 'failed' }])
+    run(0, 500)
+    expect(stage.dataset.anticsActors).toBe('1')
+  })
+})
+
+describe('the chat’s lead and seed', () => {
+  it('leads with the chat record’s root role, the Techmarine first; other chats have none', () => {
+    expect(leadOf({ role: 'orchestrator', runId: 'rn_1' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
+    expect(leadOf({ role: 'planner' })).toMatchObject({ role: 'lexmechanic', lead: true })
+    expect(leadOf({ role: 'orchestrator', repairIncidentId: 'ti_1' })).toMatchObject({ role: 'techmarine', state: 'repairing' })
+    expect(leadOf({ role: 'reviewer' })).toBeNull()
   })
 
   it('seeds each chat in its folder alike every time, and two chats or folders apart', () => {
-    const seed = (folder: string | null, chatId: string): number => chatCast(folder, chatId, { role: 'worker' }).seed
-    expect(seed('/w', 'c1')).toBe(seed('/w', 'c1'))
-    expect(seed('/w', 'c1')).not.toBe(seed('/w', 'c2'))
-    expect(seed('/src', 'c1')).not.toBe(seed('/w', 'c1'))
-    expect(seed(null, 'c1')).toBeGreaterThan(0)
+    expect(stageSeed('/w', 'c1')).toBe(stageSeed('/w', 'c1'))
+    expect(stageSeed('/w', 'c1')).not.toBe(stageSeed('/w', 'c2'))
+    expect(stageSeed('/src', 'c1')).not.toBe(stageSeed('/w', 'c1'))
+    expect(stageSeed(null, 'c1')).toBeGreaterThan(0)
   })
 })
 

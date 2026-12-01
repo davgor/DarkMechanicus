@@ -3,7 +3,7 @@ import sceneJson from '../assets/antics/scene/scene.json'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
 import { ROLE_SHEETS, sceneArt } from './anticsArt'
-import { addDooder, createAntics, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
+import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
 import { layoutScene, loadSceneMap, type SceneLayout } from './sceneMap'
@@ -76,10 +76,35 @@ function sceneLayout(size: Size): SceneLayout | null {
   }
 }
 
-function createStage(layout: SceneLayout, cast: readonly DooderSpec[], seed: number): Antics {
-  const antics = createAntics(layout.scene, seed)
-  for (const spec of cast) addDooder(antics, spec)
-  return antics
+/** One laid-out scene's engine, the state each dooder was last told, and the cast its still frame (reduced motion) shows. */
+interface Scene {
+  antics: Antics
+  told: Map<string, DooderSpec['state']>
+  still: string | null
+}
+
+const EXITING: ReadonlySet<DooderSpec['state']> = new Set(['failed', 'leave'])
+
+/**
+ * Brings the engine's dooders in line with the cast without restarting the scene: a newcomer comes in through a door,
+ * a dooder whose state changed acts out the new one, and one dropped from the cast leaves. A dooder first listed
+ * already leaving or failed is never brought in; one that has gone out comes back in only for a new, live state.
+ */
+function syncCast(scene: Scene, cast: readonly DooderSpec[]): void {
+  const { antics, told } = scene
+  const listed = new Set<string>()
+  for (const spec of cast) {
+    listed.add(spec.id)
+    if (told.get(spec.id) === spec.state) continue
+    told.set(spec.id, spec.state)
+    if (antics.minds.some((mind) => mind.id === spec.id)) setState(antics, spec.id, spec.state)
+    else if (!EXITING.has(spec.state)) addDooder(antics, spec)
+  }
+  for (const [id, state] of told) {
+    if (listed.has(id) || state === 'leave') continue
+    told.set(id, 'leave')
+    setState(antics, id, 'leave')
+  }
 }
 
 /** Places one actor's element at its pose; a role without the action's atlas shows its idle. */
@@ -97,30 +122,47 @@ function drawActor(element: HTMLElement, actor: Actor, unit: number, still: bool
   element.dataset.action = action
 }
 
-/** Draws every dooder from the engine's state and writes the observation surface. */
+/** Draws every dooder from the engine's state, one element each in the actor layer, and writes the observation surface. */
 function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean): void {
   const { world } = antics
-  for (const element of stage.querySelectorAll<HTMLElement>('.antics-actor')) {
-    const actor = world.actors.find((item) => item.id === element.dataset.id)
-    if (actor === undefined) element.style.display = 'none'
-    else drawActor(element, actor, unit, still)
+  const layer = stage.querySelector<HTMLElement>('.antics-actors')!
+  const stale = new Map([...layer.querySelectorAll<HTMLElement>('.antics-actor')].map((element) => [element.dataset.id, element]))
+  for (const actor of world.actors) {
+    let element = stale.get(actor.id)
+    stale.delete(actor.id)
+    if (element === undefined) {
+      element = document.createElement('div')
+      element.className = 'antics-actor'
+      element.dataset.id = actor.id
+      element.dataset.role = actor.role
+      layer.append(element)
+    }
+    drawActor(element, actor, unit, still)
   }
+  for (const element of stale.values()) element.remove()
   stage.dataset.anticsActors = String(world.actors.length)
   stage.dataset.anticsStep = String(world.step)
 }
 
-/** The engine for this layout and cast, run by one animation loop while `active`, else drawn once (still under reduced motion). */
-function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, cast: Props, motion: { active: boolean; reduced: boolean }): void {
+/**
+ * The engine for this layout and seed, run by one animation loop while `active`, else drawn once (still under reduced
+ * motion). A new layout lays the scene out afresh; a cast change only adds, retasks and sends off dooders.
+ */
+function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean }): void {
+  // The cast is compared by value: a parent's new array with the same dooders changes nothing.
   const castKey = JSON.stringify(cast)
-  const antics = useMemo(() => layout === null ? null : createStage(layout, cast.cast, cast.seed),
-    // The cast is compared by value (`castKey`): a parent's new array with the same dooders keeps the scene playing.
-    [layout, castKey])
+  const scene = useMemo<Scene | null>(() => layout === null ? null : { antics: createAntics(layout.scene, seed), told: new Map(), still: null },
+    [layout, seed])
   const { active, reduced } = motion
   useEffect(() => {
     const element = stage.current!
-    if (antics === null || layout === null) return undefined
+    if (scene === null || layout === null) return undefined
+    const { antics } = scene
+    syncCast(scene, JSON.parse(castKey) as DooderSpec[])
     if (reduced) {
-      for (let index = antics.world.step; index < STILL_STEPS; index++) stepAntics(antics)
+      // One still frame per cast, a little after it changed, so the dooders stand about the scene, not in the doors.
+      if (scene.still !== castKey) for (let index = 0; index < STILL_STEPS; index++) stepAntics(antics)
+      scene.still = castKey
       draw(element, antics, layout.unit, true)
       return undefined
     }
@@ -136,7 +178,7 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
     }
     handle = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(handle)
-  }, [stage, antics, layout, active, reduced])
+  }, [stage, scene, layout, active, reduced, castKey])
 }
 
 export function AnticsStage({ cast, seed }: Props): JSX.Element {
@@ -160,7 +202,7 @@ export function AnticsStage({ cast, seed }: Props): JSX.Element {
         backgroundSize: `${prop.imageRect.width}px ${prop.imageRect.height}px`,
         backgroundPosition: `${prop.imageRect.x - prop.box.x}px ${prop.imageRect.y - prop.box.y}px`
       }} />)}
-      {cast.map((spec) => <div key={spec.id} className="antics-actor" data-id={spec.id} data-role={spec.role} style={{ display: 'none' }} />)}
+      <div className="antics-actors" />
     </div>
   )
 }
