@@ -37,7 +37,7 @@ import { repairTabName } from './agentTabs'
 import { useEpicRepairs, type EpicRepair } from './useEpicRepairs'
 import type { WorkspaceHandle } from './useWorkspace'
 import { useWatchedMailFolders } from '../agents/useAgentMail'
-import { AnticsStage } from '../antics/AnticsStage'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
 import type { StageCast } from '../antics/cast'
 import { useAnticsCast } from '../antics/useAnticsCast'
 import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
@@ -168,6 +168,7 @@ function ThreadView({ ws, place, owner, ownerName, threadId, name, items }: {
         {entries.length === 0 && <p className="agent-chat-empty">Nothing in this thread yet.</p>}
         <ChatTranscript folder={place.folder} agentName={name} entries={entries} />
       </div>
+      <AnticsBand />
       {owner.surface === 'gui'
         ? <RelayComposer folder={place.folder} context={ws.data.epic.title} ownerId={owner.id} ownerName={ownerName} threadId={threadId}
           name={name} />

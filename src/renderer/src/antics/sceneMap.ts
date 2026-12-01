@@ -369,13 +369,32 @@ function headroom(map: SceneMap): number {
   }))
 }
 
+/**
+ * The height of a `width`-wide stage whose backdrop floor line (CSS `cover`, bottom-aligned, as `layoutScene` lays it)
+ * lies `floorY` px down from its top: the floor plus the backdrop's depth below it.
+ */
+export function stageHeightFor(map: SceneMap, width: number, floorY: number): number {
+  const coverHeight = width / map.backdrop.aspect
+  // A stage no taller than the width-bound backdrop shows its bottom part; a taller one scales it to its own height.
+  const widthBound = floorY + (1 - map.backdrop.floor) * coverHeight
+  return widthBound <= coverHeight ? widthBound : floorY / map.backdrop.floor
+}
+
+/**
+ * Pixels per scene unit on a `width` x `height` stage: the stage height over `designHeight`, capped by the width over
+ * `minWidth` and, on a wide short stage whose backdrop raises the floor line, by the room above it for the platforms.
+ */
+export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }): number {
+  const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
+  return Math.min(height / map.designHeight, width / map.minWidth, floorY / headroom(map))
+}
+
 /** Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. */
 export function layoutScene(map: SceneMap, viewport: { width: number; height: number }): SceneLayout {
   const { width, height } = viewport
   const backdropHeight = Math.max(width / map.backdrop.aspect, height)
   const floorY = height - (1 - map.backdrop.floor) * backdropHeight
-  // A wide, short stage raises the backdrop's floor line: the platforms must still fit in the room above it.
-  const unit = Math.min(height / map.designHeight, width / map.minWidth, floorY / headroom(map))
+  const unit = sceneUnit(map, viewport)
   const spread = Math.max(unit, Math.min(1, width / map.minWidth))
   const stage: Stage = { map, width, height, unit, spread, floorY, placed: new Map(), stations: [] }
   for (const item of map.props) place(stage, item)

@@ -11,7 +11,7 @@ import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
 import { idleRecovery } from '../__mocks__/idleRecovery'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
-import { AnticsStage, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
+import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
 import { leadOf, stageSeed } from './cast'
 import type { DooderSpec } from './engine/behaviors'
@@ -273,77 +273,147 @@ describe('the Antics stage relayout on resize', () => {
   })
 })
 
-/** A chat surface with the stage and a composer whose top edge is `edge` px down the surface (jsdom lays out nothing). */
-function mountOnSurface(edge: { top: number }) {
-  const rect = (top: number): DOMRect => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) })
+/**
+ * A chat surface 800 tall at y = 40 (jsdom lays out nothing, so each box is mocked): the transcript pane from y = 100
+ * down to the floor band, the band (`--antics-band` tall) ending at the composer's top, `edge.top` px down the surface,
+ * or at a docked card's 300 px above it. A stage is mounted unless `stage` is false.
+ */
+function chatSurface(cast: readonly DooderSpec[], stage = true): JSX.Element {
+  return <section className="agent-chat">{stage && <AnticsStage cast={cast} seed={7} />}
+    <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand /><form className="chat-composer" /></div>
+    <aside className="rr"><section className="agent-prompt" /></aside></section>
+}
+
+const mockBox = (top: number, height = 0): DOMRect =>
+  ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) })
+
+/** The mocked box of `element` in a surface whose composer's top is `edge.top` px down (see `chatSurface`). */
+function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }): DOMRect {
+  const docked = surface?.querySelector('.agent-chat-main > .agent-prompt') != null
+  const under = 40 + edge.top - (docked ? 300 : 0)
+  const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
+  const boxes: Array<[string, DOMRect]> = [
+    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, 100)],
+    ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.antics-band', mockBox(under - band, band)],
+    ['.agent-chat-scroll', mockBox(100, under - band - 100)]
+  ]
+  // Anything else (the rail's card, beside the stage) never sets the edge.
+  return boxes.find(([selector]) => element.matches(selector))?.[1] ?? mockBox(0)
+}
+
+function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST) {
+  let surface: HTMLElement | null = null
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.matches('.agent-chat')) return rect(40)
-    if (this.matches('.chat-composer')) return rect(40 + edge.top)
-    if (this.matches('.agent-prompt[data-docked]')) return rect(40 + edge.top - 200)
-    // The rail's card is beside the stage: it never sets the edge.
-    return rect(0)
+    return surfaceBox(this, surface, edge)
   })
-  const view = render(<section className="agent-chat"><AnticsStage cast={CAST} seed={7} />
-    <div className="agent-chat-main"><form className="chat-composer" /></div>
-    <aside className="rr"><section className="agent-prompt" /></aside></section>)
-  const surface = view.container.querySelector<HTMLElement>('.agent-chat')!
+  const view = render(chatSurface(cast))
+  surface = view.container.querySelector<HTMLElement>('.agent-chat')!
+  // The first measure ran before the band existed in the mocked boxes; settle it.
+  act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
   return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
 }
 
-describe('the Antics stage above the composer', () => {
-  it('ends at the composer’s top edge, measured in its surface, and relays out when that edge moves, after RELAYOUT_MS', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const edge = { top: 600 }
-      const { stage, surface } = mountOnSurface(edge)
-      // The surface is 800 tall; the stage stops 200 px above its bottom, at the composer.
-      expect(stage.style.bottom).toBe('200px')
-      run(0, 1000)
-      const step = Number(stage.dataset.anticsStep)
-      const floor = Math.max(...[...stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop="door"]')]
-        .map((prop) => parseFloat(prop.style.top) + parseFloat(prop.style.height)))
-      expect(floor).toBeLessThanOrEqual(600)
-      // The composer grows (a long message): the edge rises 100 px; nothing moves until the burst has settled.
-      edge.top = 500
-      act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS - 1) })
-      expect(stage.style.bottom).toBe('200px')
-      act(() => { vi.advanceTimersByTime(1) })
-      expect(stage.style.bottom).toBe('300px')
-      tick(1016)
-      expect(Number(stage.dataset.anticsStep)).toBeLessThan(step)
-      // A prompt card docks above the composer: the edge moves to the card's top.
-      const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
-      card.setAttribute('data-docked', '')
-      await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
-      act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
-      expect(stage.style.bottom).toBe('500px')
-    } finally {
-      vi.useRealTimers()
-      vi.restoreAllMocks()
+/** The band's span down the surface (its top and bottom), from the mocked boxes. */
+function bandSpan(surface: HTMLElement): { top: number; bottom: number } {
+  const box = surface.querySelector('.antics-band')!.getBoundingClientRect()
+  return { top: box.top - 40, bottom: box.bottom - 40 }
+}
+
+/** Fake timers for the relayout debounce and the box mocks, per test. */
+function withSurfaceTimers(): void {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+}
+
+describe('the Antics floor band', () => {
+  withSurfaceTimers()
+
+  it('opens only while a stage is mounted, to the tallest dooder plus a margin, and is gone with the stage', () => {
+    const { surface, stage, rerender } = mountOnSurface({ top: 600 })
+    const band = Number(stage.dataset.anticsBand)
+    // Derived from the atlases at the scene's unit (about 0.8 here): over 70 px, under the 100 px a dooder stands at unit 1.
+    expect(band).toBeGreaterThan(70)
+    expect(band).toBeLessThan(110)
+    expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
+    rerender(chatSurface(CAST, false))
+    expect(surface.style.getPropertyValue('--antics-band')).toBe('')
+    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics.
+    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 0 var(--antics-band, 0px)', 'pointer-events': 'none' })
+    expect(surface.querySelector('.antics-band')!.getAttribute('aria-hidden')).toBe('true')
+    expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
+  })
+
+  it('lays the floor line out inside the band, 8 px above its bottom, and stands every station on or above it', () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    const floor = Number(stage.dataset.anticsFloor)
+    const span = bandSpan(surface)
+    expect(floor).toBe(span.bottom - FLOOR_GAP)
+    expect(floor).toBeGreaterThan(span.top)
+    run(0, 6000, 50)
+    // Every dooder's feet stand on the floor line in the band, or higher on a platform.
+    const feet = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => Number(actor.dataset.feet))
+    expect(feet).toHaveLength(4)
+    for (const y of feet) expect(y).toBeLessThanOrEqual(floor + 1)
+    expect(feet.filter((y) => y > span.top).length).toBeGreaterThan(0)
+    for (const prop of stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop^="cogitator"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')) {
+      expect(parseFloat(prop.style.top) + parseFloat(prop.style.height)).toBeLessThanOrEqual(floor + 1e-6)
     }
+  })
+
+  it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
+    const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 1) })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
+    act(() => { vi.advanceTimersByTime(1) })
+    // The card's top is 300 px down: a band would leave the pane under 240 px, so it stays shut and the floor stands
+    // just above the card.
+    expect(stage.dataset.anticsBand).toBe('0')
+    expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
+    await act(async () => { card.remove() })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
   })
 })
 
-describe('the Antics stage above an unmoved composer', () => {
-  it('keeps its layout when a resize leaves the edge where it was, and a cast change never restarts the scene', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const { stage, rerender } = mountOnSurface({ top: 600 })
-      run(0, 1000)
-      const step = Number(stage.dataset.anticsStep)
-      act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
-      rerender(<section className="agent-chat"><AnticsStage cast={[...CAST, { id: 'late', role: 'servitor', state: 'working' }]} seed={7} />
-        <div className="agent-chat-main"><form className="chat-composer" /></div>
-        <aside className="rr"><section className="agent-prompt" /></aside></section>)
-      run(1016, 1100)
-      expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
-      expect(stage.dataset.anticsActors).toBe('5')
-      expect(stage.style.bottom).toBe('200px')
-    } finally {
-      vi.useRealTimers()
-      vi.restoreAllMocks()
-    }
+describe('the Antics stage above the composer', () => {
+  withSurfaceTimers()
+
+  it('relays out after RELAYOUT_MS when the composer’s edge moves, and keeps the scene when it has not', () => {
+    const edge = { top: 600 }
+    const { stage } = mountOnSurface(edge)
+    run(0, 1000)
+    const step = Number(stage.dataset.anticsStep)
+    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(1016)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    // The composer grows (a long message): the edge rises 100 px; nothing moves until the burst has settled.
+    edge.top = 500
+    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS - 1) })
+    expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(Number(stage.dataset.anticsFloor)).toBe(500 - FLOOR_GAP)
+    tick(1032)
+    expect(Number(stage.dataset.anticsStep)).toBeLessThan(step)
   })
+
+  it('never restarts the scene for a cast change', () => {
+    const { stage, rerender } = mountOnSurface({ top: 600 })
+    run(0, 1000)
+    const step = Number(stage.dataset.anticsStep)
+    rerender(chatSurface([...CAST, { id: 'late', role: 'servitor', state: 'working' }]))
+    run(1016, 1100)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    expect(stage.dataset.anticsActors).toBe('5')
+  })
+})
+
+describe('the Antics stage art', () => {
 
   it('lays out the scene map’s props from their scene images', () => {
     const { stage } = mount()

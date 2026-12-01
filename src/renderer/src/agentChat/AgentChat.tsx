@@ -7,7 +7,7 @@ import { OriginPromptCard } from '../browser/OriginPromptCard'
 import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
-import { AnticsStage } from '../antics/AnticsStage'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
 import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
 import { useOpenRepairs } from '../epic/useEpicRepairs'
 import { useNeedsYou } from './useNeedsYou'
@@ -172,6 +172,7 @@ function ChatView({
           <RevealThreadContext.Provider value={reveal}><ChatEvidenceProvider value={evidence}>
             <Messages state={state} transcript={transcript} folder={folder} agentLabel={agentLabel} imageSrc={imageSrc} />
           </ChatEvidenceProvider></RevealThreadContext.Provider>
+          <AnticsBand />
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
           <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={answer} browser={browser} />
           <TodoCard chatId={chatId} state={state} />

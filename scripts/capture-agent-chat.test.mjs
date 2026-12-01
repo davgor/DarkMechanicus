@@ -365,6 +365,7 @@ const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100,
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
   backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
+  band: { height: 90, top: 300, bottom: 390 }, floorLine: 382,
   states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
 const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
@@ -874,12 +875,22 @@ describe('capture-agent-chat: antics-stage', () => {
 
   it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
     const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
-    expect(patched('antics-cast-1024', { cast })).toEqual([expect.stringMatching(/expected the lead and every sub-agent are at least 50% visible.*"inquisitor","visible":0\.49/)])
+    expect(patched('antics-cast-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent are at least 50% visible.*"inquisitor","visible":0\.49/)])
     const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
     expect(patched('antics-cast-1440', { cast: hiddenLead })).toHaveLength(1)
     expect(patched('antics-cast-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
     // An unmeasured dooder (no visible share) fails, as does a cast list short of the actors.
     expect(patched('antics-cast-1440', { cast: CAST.cast.slice(1) })).toHaveLength(1)
+  })
+
+  it('fails a floor line outside the band and a dooder behind the composer; a closed band records the dooders hidden', () => {
+    expect(patched('antics-cast-1024', { floorLine: 400 })).toEqual([expect.stringMatching(/expected the floor line lies inside the floor band/)])
+    expect(patched('antics-cast-1024', { floorLine: 290 })).toHaveLength(1)
+    const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
+    expect(patched('antics-cast-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands in the floor band.*"servitor","feet":420/)])
+    // Collapsed under the 240 px transcript rule: the band is 0, the floor on its edge, and hidden dooders pass.
+    const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0 }))
+    expect(patched('antics-cast-1024', { band: { height: 0, top: 390, bottom: 390 }, cast: hidden })).toEqual([])
   })
 
   it('fails the epic dialog state when the run bar paints over the open dialog’s backdrop', () => {

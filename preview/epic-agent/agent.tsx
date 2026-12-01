@@ -555,9 +555,24 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 }
 
 /**
+ * The floor band in the stage's surface: its height and its top and bottom edges in the window, and the stage's floor
+ * line in the window (null when the scene is not laid out).
+ */
+function bandObservations(stage: HTMLElement): Record<string, unknown> {
+  const band = [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
+  const box = band?.getBoundingClientRect()
+  const stageTop = stage.getBoundingClientRect().top
+  const floor = stage.dataset.anticsFloor
+  return {
+    band: band === undefined ? null : { height: Math.round(box!.height), top: Math.round(box!.top), bottom: Math.round(box!.bottom) },
+    floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor))
+  }
+}
+
+/**
  * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
- * computed pointer-events and z-index, the actors drawn (each one's role, lead flag, action, feet point in the window and
- * the fraction of it no opaque card or pane covers) and the frame cost measured.
+ * computed pointer-events and z-index, the floor band and floor line, the actors drawn (each one's role, lead flag,
+ * action, box and feet in the window, and the fraction of it no opaque card or pane covers) and the frame cost measured.
  */
 function anticsObservations(): Record<string, unknown> | null {
   const stage = $('.antics-stage')
@@ -565,6 +580,7 @@ function anticsObservations(): Record<string, unknown> | null {
   const style = getComputedStyle(stage)
   const costs = frameCosts.slice(0, FRAME_SAMPLES)
   const leadRole = stage.dataset.anticsLead
+  const stageTop = stage.getBoundingClientRect().top
   return {
     surface: stage.parentElement?.matches('section.eap') ? 'epic' : stage.parentElement?.matches('section.agent-chat') ? 'folder' : null,
     stages: document.querySelectorAll('.antics-stage').length,
@@ -573,12 +589,13 @@ function anticsObservations(): Record<string, unknown> | null {
     surfaceIsolated: stage.parentElement === null ? null : getComputedStyle(stage.parentElement).isolation === 'isolate',
     backdrop: style.backgroundImage,
     props: stage.querySelectorAll('.antics-prop').length,
+    ...bandObservations(stage),
     drawn: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => actor.style.display !== 'none').length,
     cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor, index) => {
       const box = actor.getBoundingClientRect()
       // The lead is the cast's first dooder (`chatCast`), drawn first.
       return { role: actor.dataset.role, lead: index === 0 && actor.dataset.role === leadRole, action: actor.dataset.action,
-        left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), feet: Math.round(box.bottom),
+        left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), feet: Math.round(stageTop + Number(actor.dataset.feet)),
         visible: actorVisibility(actor, stage.parentElement!) }
     }),
     lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,

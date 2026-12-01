@@ -27,3 +27,11 @@
   position: absolute;
   background-repeat: no-repeat;
 }
+
+/* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
+   the stage's floor and its dooders show in it. A mounted stage sets --antics-band on its surface (0 when the band would
+   leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. */
+.antics-band {
+  flex: 0 0 var(--antics-band, 0px);
+  pointer-events: none;
+}

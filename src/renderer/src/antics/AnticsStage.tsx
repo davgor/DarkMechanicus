@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
-import { ROLE_SHEETS, sceneArt } from './anticsArt'
+import { DOODER_RISE, ROLE_SHEETS, sceneArt } from './anticsArt'
 import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
-import { layoutScene, loadSceneMap, type SceneLayout } from './sceneMap'
+import { layoutScene, loadSceneMap, sceneUnit, stageHeightFor, type SceneLayout } from './sceneMap'
 import './anticsStage.css'
 
 /**
@@ -20,8 +20,11 @@ const MAP = loadSceneMap(sceneJson)
 /** Steps a reduced-motion stage runs before its one still frame, so the dooders stand about the scene, not in the doors. */
 export const STILL_STEPS = 240
 
-/** The laid-out stage: its width and height, and the strip of its surface below it (under the composer). */
-interface Size { width: number; height: number; below: number }
+/**
+ * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands just above
+ * the composer, the stage's lower part behind the composer glass) and `band` the floor band's height, 0 when closed.
+ */
+interface Size { width: number; height: number; band: number }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -32,33 +35,51 @@ interface Props {
 /** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
 export const RELAYOUT_MS = 150
 
-/** The composer and the cards docked above it (the pending prompt, a site prompt, the to-dos): the stage ends above them. */
-const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card'
+/**
+ * What stands under the floor band and so sets its bottom edge: the composer, the cards docked above it (the pending
+ * prompt, a site prompt, the to-dos) and the turn's activity line over them.
+ */
+const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card, .turn-activity'
 /** A rail's cards (the epic rail's Browser tab docks a site prompt) are beside the stage, not under it. */
 const RAILS = '.rr, .agent-chat-rail'
+/** The floor line's height above the band's bottom edge (or the composer's top, with no band). */
+export const FLOOR_GAP = 8
+/** Room in the band over the tallest dooder's head. */
+const HEAD_GAP = 8
+/** The least transcript pane height the floor band leaves; a band that would squeeze it lower stays closed. */
+export const MIN_TRANSCRIPT = 240
 
-/** The composer and docked cards in the surface's centre column. */
-function floorEdges(surface: HTMLElement): HTMLElement[] {
-  return [...surface.querySelectorAll<HTMLElement>(FLOOR_EDGES)].filter((element) => element.closest(RAILS) === null)
+/** The elements matching `selector` in the surface's centre column (not in a rail). */
+function centre(surface: HTMLElement, selector: string): HTMLElement[] {
+  return [...surface.querySelectorAll<HTMLElement>(selector)].filter((element) => element.closest(RAILS) === null)
 }
 
 /**
- * The stage on its surface: the surface's width, and its height down to the top edge of the composer or the highest card
- * docked above it (measured in the surface's own box), so the floor and its dooders stand clear of them. A surface with
- * no composer (a terminal chat) is the stage whole.
+ * The stage on its surface. With a composer (or a card docked above it) the scene's floor line lands `FLOOR_GAP` px
+ * above the floor band's bottom edge (the composer's top where the chat has no band), measured in the surface's own
+ * box, and the band opens to the tallest dooder at that scene's unit plus a little room, unless it would leave the
+ * transcript pane under `MIN_TRANSCRIPT` px. A surface with no composer (a terminal chat) is the stage whole, no band.
  */
 function measureStage(surface: HTMLElement): Size {
   const width = surface.clientWidth
-  const full = surface.clientHeight
-  const edges = floorEdges(surface)
-  if (edges.length === 0) return { width, height: full, below: 0 }
+  const whole = { width, height: surface.clientHeight, band: 0 }
+  const edges = centre(surface, FLOOR_EDGES)
+  if (edges.length === 0) return whole
   const top = surface.getBoundingClientRect().top + surface.clientTop
-  const edge = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top)
-  const height = Math.max(0, Math.min(full, edge))
-  return { width, height, below: full - height }
+  const band = centre(surface, '.antics-band')[0]
+  const bottom = band === undefined ? Math.min(...edges.map((element) => element.getBoundingClientRect().top)) : band.getBoundingClientRect().bottom
+  const floorY = Math.round(bottom - top) - FLOOR_GAP
+  if (floorY <= 0) return whole
+  const height = stageHeightFor(MAP, width, floorY)
+  const wanted = Math.ceil(DOODER_RISE * sceneUnit(MAP, { width, height })) + FLOOR_GAP + HEAD_GAP
+  // The pane gives the band its room: its height with the band shut, less the band wanted.
+  const pane = centre(surface, '.agent-chat-scroll')[0]
+  const room = band === undefined || pane === undefined ? -1
+    : pane.getBoundingClientRect().height + band.getBoundingClientRect().height - wanted
+  return { width, height, band: room >= MIN_TRANSCRIPT ? wanted : 0 }
 }
 
-const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.below === b.below
+const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
 
 /**
  * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
@@ -66,7 +87,7 @@ const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height 
  * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
  */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0, below: 0 })
+  const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0 })
   useEffect(() => {
     const surface = stage.current!.parentElement!
     const measure = (): void => {
@@ -82,12 +103,12 @@ function useStageSize(stage: RefObject<HTMLElement>): Size {
       timer = setTimeout(measure, RELAYOUT_MS)
     }
     const resizes = new ResizeObserver(later)
-    let edges = floorEdges(surface)
+    let edges = centre(surface, FLOOR_EDGES)
     for (const element of [surface, ...edges]) resizes.observe(element)
     // A card docking or leaving moves the edge without resizing anything observed; other changes (a streaming
     // transcript) leave the edges as they were and schedule nothing.
     const docking = new MutationObserver(() => {
-      const next = floorEdges(surface)
+      const next = centre(surface, FLOOR_EDGES)
       if (next.length === edges.length && next.every((element, index) => element === edges[index])) return
       for (const element of edges) if (!next.includes(element)) resizes.unobserve(element)
       for (const element of next) resizes.observe(element)
@@ -170,6 +191,8 @@ function drawActor(element: HTMLElement, actor: Actor, unit: number, still: bool
     transform: style.transform ?? ''
   })
   element.dataset.action = action
+  // The feet's y on the stage, for the observation surface (the drawn box runs a little below them).
+  element.dataset.feet = String(Math.round(actor.y))
 }
 
 /** Draws every dooder from the engine's state, one element each in the actor layer, and writes the observation surface. */
@@ -231,6 +254,25 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
   }, [stage, scene, layout, active, reduced, castKey])
 }
 
+/**
+ * Opens the floor band (`.antics-band`, sized by `--antics-band`) in the stage's surface while the stage is mounted;
+ * unmounted, the band is 0 and the surface's layout is as without Antics.
+ */
+function useFloorBand(stage: RefObject<HTMLElement>, band: number): void {
+  useEffect(() => {
+    const surface = stage.current!.parentElement!
+    surface.style.setProperty('--antics-band', `${band}px`)
+    return () => { surface.style.removeProperty('--antics-band') }
+  }, [stage, band])
+}
+
+/** The backdrop's CSS `cover`, bottom-aligned on the laid-out stage (which may run below the surface's box). */
+function backdropStyle(layout: SceneLayout | null): { backgroundSize?: string; backgroundPosition?: string } {
+  if (layout === null) return {}
+  const height = Math.max(layout.width / MAP.backdrop.aspect, layout.height)
+  return { backgroundSize: `${height * MAP.backdrop.aspect}px ${height}px`, backgroundPosition: `center ${layout.height - height}px` }
+}
+
 export function AnticsStage({ cast, seed }: Props): JSX.Element {
   const stage = useRef<HTMLDivElement>(null)
   const size = useStageSize(stage)
@@ -240,12 +282,14 @@ export function AnticsStage({ cast, seed }: Props): JSX.Element {
   const layout = useMemo(() => sceneLayout(size), [size])
   const active = visible && shown && !reduced && layout !== null
   useStageLoop(stage, layout, { cast, seed }, { active, reduced })
+  useFloorBand(stage, size.band)
   const backdrop = sceneArt('backdrop')
   return (
     <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
       data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
-      data-antics-states={cast.map((spec) => spec.state).join(' ')}
-      data-antics-last-poke="none" style={{ bottom: size.below, backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")` }}>
+      data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
+      data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
+      data-antics-last-poke="none" style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(layout) }}>
       {layout?.props.map((prop) => <div key={prop.id} className="antics-prop" data-prop={prop.image} style={{
         left: prop.box.x, top: prop.box.y, width: prop.box.width, height: prop.box.height,
         backgroundImage: `url("${sceneArt(prop.image)}")`,
@@ -255,4 +299,13 @@ export function AnticsStage({ cast, seed }: Props): JSX.Element {
       <div className="antics-actors" />
     </div>
   )
+}
+
+/**
+ * The floor band between a chat's transcript pane and its composer or docked cards: empty, aria-hidden, no pointer
+ * targets, so the Antics floor and its dooders show through it. `--antics-band` (set by a mounted stage) sizes it; it is
+ * 0 without one.
+ */
+export function AnticsBand(): JSX.Element {
+  return <div className="antics-band" aria-hidden="true" />
 }

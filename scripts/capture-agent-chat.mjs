@@ -201,6 +201,27 @@ const GLASS_STAGE_CHECKS = [
 export const VISIBLE_SHARE = 0.5
 /** The cast's dooders covered past `VISIBLE_SHARE`: each one's role and visible share. */
 const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE)).map(({ role, visible }) => ({ role, visible }))
+/** Whether the floor band is open (a closed one, under the 240 px transcript rule, leaves the dooders behind the glass). */
+const bandOpen = (antics) => (antics?.band?.height ?? 0) > 0
+/** Dooders whose feet are below the band's bottom edge, behind the composer or a docked card. */
+const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.band.bottom + 1))
+  .map(({ role, feet }) => ({ role, feet }))
+/**
+ * The floor band's checks: the floor line inside an open band (or on the composer's edge under a closed one), and every
+ * dooder standing in the band (or higher, on a platform) and at least `VISIBLE_SHARE` visible. A closed band passes the
+ * visibility check: the capture records it (`band.height` 0) and the state is named in the delivery evidence.
+ */
+const BAND_CHECKS = [
+  ['the floor line lies inside the floor band (on its bottom edge when the band is closed)', (o) => o.antics?.band != null
+    && typeof o.antics.floorLine === 'number' && o.antics.floorLine <= o.antics.band.bottom
+    && (!bandOpen(o.antics) || o.antics.floorLine > o.antics.band.top), (o) => JSON.stringify([o.antics?.band, o.antics?.floorLine])],
+  ['every dooder stands in the floor band or above it, none behind the composer', (o) => o.antics?.band != null
+    && Array.isArray(o.antics.cast) && sunkActors(o.antics).length === 0, (o) => JSON.stringify(sunkActors(o.antics ?? {}))],
+  [`with the band open, the lead and every sub-agent are at least ${VISIBLE_SHARE * 100}% visible, not hidden under an opaque card or pane`,
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
+      && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
+    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])]
+]
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
  * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
@@ -222,9 +243,7 @@ const anticsStageChecks = (surface, roles, states) => [
   (o) => JSON.stringify(o.antics)],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
     (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
-  [`the lead and every sub-agent are at least ${VISIBLE_SHARE * 100}% visible, not hidden under an opaque card or pane`,
-    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors && hiddenActors(o.antics.cast).length === 0,
-    (o) => JSON.stringify(hiddenActors(o.antics?.cast ?? []))]
+  ...BAND_CHECKS
 ]
 /** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
 const DIALOG_CHECKS = [

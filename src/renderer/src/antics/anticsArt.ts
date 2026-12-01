@@ -55,6 +55,16 @@ export const ROLE_SHEETS: Readonly<Record<AnticsRole, SpriteSheet<string>>> = Ob
   Object.entries(ROLE_FOLDERS).map(([role, folder]) => [role, roleSheet(folder, atlasOf(folder))])
 ) as Record<AnticsRole, SpriteSheet<string>>
 
+/**
+ * The tallest any dooder stands above its feet at a stage unit of 1 px: the highest foot anchor over every role's
+ * clips and frames, in CSS px (multiply by the stage's unit).
+ */
+export const DOODER_RISE = Math.max(...Object.values(ROLE_SHEETS).flatMap(({ atlas, cellSize }) =>
+  Object.values(atlas.actions).flatMap((clip) => {
+    const scale = cellSize / (clip.cell ?? atlas.cell).width * clip.renderScale
+    return clip.frames.map((frame) => (frame.footAnchor ?? clip.footAnchor).y * scale)
+  })))
+
 /** A scene layer's URL by its `scene.json` image name (`backdrop`, `ladder`, ...). */
 export function sceneArt(name: string): string | undefined {
   return ART.get(`/antics/scene/${name}.png`)
