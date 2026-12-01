@@ -25,6 +25,16 @@ const ANTICS_PAGE = join(REPO, 'preview', 'antics', 'actions.html')
 const ANTICS_SCENE_PAGE = join(REPO, 'preview', 'antics', 'scene.html')
 const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
+/**
+ * The Antics states, each captured at 1024x768 and 1440x900: the Magos's folder cast, the epic Agent tab, a planner's
+ * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (alone and under the open
+ * model menu), a poke, reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a
+ * visitor and saluting once its fix is available.
+ */
+export const ANTICS_CAPTURES = Object.freeze([
+  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
+  'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
+])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -37,9 +47,7 @@ export const STATES = Object.freeze([
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
-  'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
-  'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
-  'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440', 'antics-off-1024', 'antics-still-1440',
+  'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -162,8 +170,8 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu', 'antics-poke',
-  'antics-off', 'antics-still', 'settings-appearance'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
+  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -247,6 +255,8 @@ const REPAIR_CHECKS = [
     && techmarineOf(o).right > o.antics.repairStation?.left && techmarineOf(o).left < o.antics.repairStation?.right,
   (o) => JSON.stringify([techmarineOf(o), o.antics?.repairStation])]
 ]
+/** The least WCAG contrast of a bubble's text on its fill: AA for body text. */
+export const BUBBLE_CONTRAST = 4.5
 /**
  * The speech bubble state's checks (DM-1085): a bubble shown over a dooder standing in the floor band, in a layer above
  * the glass (the stage's next sibling at z-index 1) that is decoration only (aria-hidden, no pointer events), its line
@@ -259,7 +269,10 @@ const BUBBLE_CHECKS = [
   ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
     && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
   ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
-    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])]
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])],
+  [`the bubble text is legible above the glass: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and the bubble is the topmost element at its centre`,
+    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.topmost === true,
+    (o) => JSON.stringify(o.bubble?.legibility)]
 ]
 /**
  * The open-menu-over-bubble state's checks (DM-1085): the composer's model menu is open over a shown bubble, and a hit
@@ -309,29 +322,53 @@ const ANTICS_STILL_CHECKS = [
   ['the transcript pane wears the Antics glass: the 0.86 pane tint under a 4 px blur', (o) => o.glass?.transcript?.alpha === 0.86
     && matches(o.glass.transcript.backdropFilter, /^blur\(4px\)/), (o) => JSON.stringify(o.glass?.transcript)]
 ]
+/** Each drawn dooder's record: its role, action, box and feet in the window, visible share and whether it stands in the band. */
+const actorRecorded = (actor) => typeof actor?.role === 'string' && typeof actor.action === 'string' && typeof actor.visible === 'number'
+  && ['left', 'right', 'top', 'feet'].every((key) => typeof actor[key] === 'number') && typeof actor.inBand === 'boolean'
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
  * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
- * the scene laid out and the chat's live cast drawn (`roles`, the Magos leading, in `states` once every newcomer has
- * arrived), with the frame cost measured over 120 frames.
+ * the Antics backdrop setting, the scene laid out and the chat's live cast drawn (`roles`, `lead` leading as
+ * `data-antics-lead`, in `states` once every newcomer has arrived), each dooder's role, action and position recorded,
+ * with the frame cost measured over 120 frames.
  */
-const anticsStageChecks = (surface, roles, states) => [
+const anticsStageChecks = (surface, roles, states, lead = 'magos') => [
   [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
     && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
   ['the stage sits under every pane: z-index 0 in a surface that isolates nothing', (o) => o.antics?.zIndex === '0' && o.antics.surfaceIsolated === false,
     (o) => JSON.stringify([o.antics?.zIndex, o.antics?.surfaceIsolated])],
   ['the stage is decoration: aria-hidden and no pointer events', (o) => o.antics?.ariaHidden === 'true' && o.antics.pointerEvents === 'none',
     (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
+  ['the Appearance backdrop setting is Antics', (o) => o.backdrop?.setting === 'antics', (o) => JSON.stringify(o.backdrop?.setting)],
   ['the scene backdrop and props are laid out', (o) => matches(o.antics?.backdrop, /backdrop[^"]*\.png/) && o.antics.props > 0,
     (o) => JSON.stringify([o.antics?.backdrop, o.antics?.props])],
-  [`the Magos leads the chat's cast (${roles}) as ${states}, every one drawn and running`, (o) => o.antics?.lead === 'magos'
+  [`the ${lead} leads the chat's cast (${roles}) as ${states}, every one drawn and running`, (o) => o.antics?.lead === lead
     && o.antics.roles === roles && o.antics.states === states && o.antics.actors === roles.split(' ').length
     && o.antics.drawn === o.antics.actors && o.antics.paused === 'false',
   (o) => JSON.stringify(o.antics)],
+  ['each dooder’s role, action and position are recorded', (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length > 0
+    && o.antics.cast.every(actorRecorded), (o) => JSON.stringify(o.antics?.cast?.filter((actor) => !actorRecorded(actor)))],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
     (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
   ...BAND_CHECKS
 ]
+/** The action the first drawn dooder of `role` plays in the capture, or undefined. */
+const actionOf = (o, role) => (o.antics?.cast ?? []).find((actor) => actor.role === role)?.action
+/** A check that the first drawn dooder of `role` plays one of `actions` in the capture. */
+const playing = (role, ...actions) => [`the ${role} plays ${actions.join(' or ')}`, (o) => actions.includes(actionOf(o, role)),
+  (o) => JSON.stringify(actionOf(o, role))]
+/** The Techmarines' records: each one's state and action, and one in `state` (playing `action`, when one is named). */
+const techmarineChecks = (state, action) => [
+  [`each Techmarine's state and action are recorded, one ${state}${action === undefined ? '' : ` playing ${action}`}`,
+    (o) => Array.isArray(o.antics?.techmarines) && o.antics.techmarines.length > 0
+      && o.antics.techmarines.every((tm) => typeof tm.state === 'string' && typeof tm.action === 'string')
+      && o.antics.techmarines.some((tm) => tm.state === state && (action === undefined || tm.action === action)),
+    (o) => JSON.stringify(o.antics?.techmarines)]
+]
+/** The Magos's folder cast: its Acolyte, Inquisitor and Servitor. */
+const FOLDER_CAST = 'magos acolyte inquisitor servitor'
+/** The epic Magos's cast with the visiting Techmarine, the Inquisitor waiting in the needs-you list. */
+const VISIT_CAST = 'magos techmarine acolyte inquisitor servitor'
 /** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
 const DIALOG_CHECKS = [
   ['the Stop dialog is open', (o) => o.dialog?.title === 'Stop the Lexmechanic?', (o) => JSON.stringify(o.dialog)],
@@ -608,18 +645,28 @@ const STATE_CHECKS = {
     ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
-  // The glass states' Magos chat runs one Acolyte; the epic states' Magos chat has no sub-agent, so the Magos leads alone.
-  'antics-stage-folder': [...anticsStageChecks('folder', 'magos acolyte', 'working working'), ...GLASS_STAGE_CHECKS],
-  'antics-stage-epic': [...anticsStageChecks('epic', 'magos', 'working'),
+  // The Magos's folder chat runs an Acolyte, an Inquisitor and a Servitor; the epic Magos's chat has no sub-agent, so
+  // the Magos leads alone there.
+  'antics-folder': [...anticsStageChecks('folder', FOLDER_CAST, 'working working working working'), playing('magos', 'herd'),
+    playing('acolyte', 'type'), playing('inquisitor', 'inspect'), playing('servitor', 'carry')],
+  'antics-epic': [...anticsStageChecks('epic', 'magos', 'working'),
     ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
-  'antics-cast': anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'),
-  'antics-cast-techmarine': [...anticsStageChecks('epic', 'magos techmarine acolyte inquisitor servitor', 'working repairing working waiting working'),
-    ...REPAIR_CHECKS],
-  'antics-bubble': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...BUBBLE_CHECKS],
+  'antics-lexmechanic': anticsStageChecks('folder', 'lexmechanic servitor servitor', 'working working working', 'lexmechanic'),
+  'antics-wave': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), playing('inquisitor', 'wave')],
+  'antics-stumble': [...anticsStageChecks('folder', FOLDER_CAST, 'working failed working working'), playing('acolyte', 'stumble')],
+  'antics-bubble': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...BUBBLE_CHECKS],
   'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
-  'antics-poke': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...POKE_CHECKS],
+  'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
   'antics-off': ANTICS_OFF_CHECKS,
   'antics-still': ANTICS_STILL_CHECKS,
+  // The Techmarine holds the repair cogitator, so under the floor-first rule its Inquisitor inspects on the catwalk; the
+  // capture records its real action while it stands in the band.
+  'antics-techmarine-lead': [...anticsStageChecks('epic', 'techmarine acolyte inquisitor', 'repairing working working', 'techmarine'),
+    ...techmarineChecks('repairing'), playing('acolyte', 'type')],
+  'antics-techmarine-repairing': [...anticsStageChecks('epic', VISIT_CAST, 'working repairing working waiting working'), ...REPAIR_CHECKS,
+    ...techmarineChecks('repairing', 'repair')],
+  'antics-techmarine-fixed': [...anticsStageChecks('epic', VISIT_CAST, 'working fixed working waiting working'),
+    ...techmarineChecks('fixed', 'salute')],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
