@@ -947,7 +947,7 @@ function installAnticsHelpers(h) {
   const stageState = (element) => ({
     paused: element.dataset.anticsPaused, lead: element.dataset.anticsLead, roles: words(element.dataset.anticsRoles),
     states: words(element.dataset.anticsStates), step: Number(element.dataset.anticsStep ?? -1), actors: Number(element.dataset.anticsActors ?? 0),
-    floor: element.dataset.anticsFloor, band: Number(element.dataset.anticsBand), lastPoke: element.dataset.anticsLastPoke,
+    floor: element.dataset.anticsFloor, band: Number(element.dataset.anticsBand), lastPoke: element.dataset.anticsLastPoke, seed: element.dataset.anticsSeed,
     pokeSeq: Number(element.dataset.anticsPokeSeq ?? -1),
     props: [...element.querySelectorAll('.antics-prop')].map((prop) => ({
       prop: prop.dataset.prop, centre: Math.round(parseFloat(prop.style.left) + parseFloat(prop.style.width) / 2)
@@ -4757,37 +4757,79 @@ async function anticsBack(session, signal) {
   return { saved: saved.saved, band: first.bandHeight, steps: [first.stage.step, later.stage.step], screenshot: await capture(session, 'e2e-antics-toggle-antics.png', WINDOW) }
 }
 
-/** Renderer main-thread CPU over `CPU_WINDOW_MS`, in percent of one core (CDP `TaskDuration` over wall time). */
+/**
+ * Renderer main-thread CPU over `CPU_WINDOW_MS`, in percent of one core: CDP `ThreadTime` (the main thread's own CPU
+ * time, which a host that takes the core away does not inflate, unlike `TaskDuration`) over the wall time between the
+ * two reads (`Timestamp`).
+ */
 async function rendererCpu(session, signal) {
   const metrics = async () => Object.fromEntries((await cdp(session, 'Performance.getMetrics')).metrics.map(({ name, value }) => [name, value]))
   const start = await metrics()
+  if (typeof start.ThreadTime !== 'number') throw new Error('This renderer reports no ThreadTime metric.')
   await delay(CPU_WINDOW_MS, undefined, { signal })
   const end = await metrics()
-  return Math.round(((end.TaskDuration - start.TaskDuration) / (end.Timestamp - start.Timestamp)) * 1000) / 10
+  return Math.round(((end.ThreadTime - start.ThreadTime) / (end.Timestamp - start.Timestamp)) * 1000) / 10
+}
+
+/** How many alternating windows `antics-cpu` reads per backdrop. */
+const CPU_ROUNDS = 3
+
+/** The median and spread (max - min) of CPU samples, one decimal. */
+export function cpuSummary(samples) {
+  if (samples.length === 0) throw new Error('No CPU samples.')
+  const sorted = [...samples].sort((a, b) => a - b)
+  const middle = sorted.length >> 1
+  const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  const round = (value) => Math.round(value * 10) / 10
+  return { samples: [...samples], median: round(median), spread: round(sorted.at(-1) - sorted[0]) }
+}
+
+/** Antics over Gradient from their samples: the medians' difference, against `budget` points of one core. */
+export function cpuVerdict(antics, gradient, budget = CPU_BUDGET_POINTS) {
+  const a = cpuSummary(antics)
+  const g = cpuSummary(gradient)
+  const addedPoints = Math.round((a.median - g.median) * 10) / 10
+  return { antics: a, gradient: g, addedPoints, budget, ok: addedPoints <= budget }
 }
 
 /**
- * Antics CPU: at 1440x900 the renderer's CPU with the chat's stage running, against Gradient, each over
- * `CPU_WINDOW_MS`; Antics may add at most `CPU_BUDGET_POINTS` points of one core. Ends back on Antics at 1024x768.
+ * Switches the chat to `backdrop` and waits for it: on Antics a freshly mounted stage (the chat's own seed and its
+ * cast, the lead alone once antics-cast's horde has left) running from its first step, so every Antics window starts
+ * from the same scene; on Gradient no stage.
+ */
+async function showBackdrop(session, signal, backdrop) {
+  await until(session, signal, chooseBackdrop, backdrop === 'antics' ? 'Antics' : 'Gradient', backdrop)
+  await showAnticsChat(session, signal)
+  const state = await anticsWhere(session, signal, chatSurface(session), backdrop === 'antics' ? runningPast(0) : onGradient)
+  return backdrop === 'antics' ? { roles: state.stage.roles, states: state.stage.states, seed: state.stage.seed } : null
+}
+
+/**
+ * Antics CPU: at 1440x900, `CPU_ROUNDS` alternating `CPU_WINDOW_MS` windows (Antics, Gradient, ...), each Antics window
+ * on a fresh stage of the same cast and seed; Antics may add at most `CPU_BUDGET_POINTS` points of one core, median
+ * against median. Every sample and the spreads go to the verdict. Ends back on Antics at 1024x768.
  */
 async function anticsCpu(session, signal) {
   await resizeWindow(session, signal, WIDE_WINDOW)
   await cdp(session, 'Performance.enable', { timeDomain: 'timeTicks' })
-  await anticsWhere(session, signal, chatSurface(session), runningPast(0))
-  const antics = await rendererCpu(session, signal)
-  const screenshot = await capture(session, 'e2e-antics-cpu.png', WIDE_WINDOW)
-  await until(session, signal, chooseBackdrop, 'Gradient', 'gradient')
-  await showAnticsChat(session, signal)
-  await anticsWhere(session, signal, chatSurface(session), onGradient)
-  const gradient = await rendererCpu(session, signal)
+  const samples = { antics: [], gradient: [] }
+  const scenes = []
+  let screenshot = null
+  for (let round = 0; round < CPU_ROUNDS; round++) {
+    await showBackdrop(session, signal, 'gradient')
+    scenes.push(await showBackdrop(session, signal, 'antics'))
+    samples.antics.push(await rendererCpu(session, signal))
+    screenshot ??= await capture(session, 'e2e-antics-cpu.png', WIDE_WINDOW)
+    await showBackdrop(session, signal, 'gradient')
+    samples.gradient.push(await rendererCpu(session, signal))
+  }
   await cdp(session, 'Performance.disable')
-  await until(session, signal, chooseBackdrop, 'Antics', 'antics')
-  await showAnticsChat(session, signal)
-  await anticsWhere(session, signal, chatSurface(session), runningPast(0))
+  await showBackdrop(session, signal, 'antics')
   await resizeWindow(session, signal, WINDOW)
-  const added = Math.round((antics - gradient) * 10) / 10
-  if (added > CPU_BUDGET_POINTS) throw new Error(`Antics adds ${added} points of one core over Gradient (${antics}% against ${gradient}%), past ${CPU_BUDGET_POINTS}.`)
-  return { window: `${WIDE_WINDOW.width}x${WIDE_WINDOW.height}`, windowMs: CPU_WINDOW_MS, anticsPercent: antics, gradientPercent: gradient, addedPoints: added, budget: CPU_BUDGET_POINTS, screenshot }
+  if (new Set(scenes.map((scene) => JSON.stringify(scene))).size !== 1) throw new Error(`The Antics windows ran different scenes: ${JSON.stringify(scenes)}`)
+  const result = cpuVerdict(samples.antics, samples.gradient)
+  if (!result.ok) throw new Error(`Antics adds ${result.addedPoints} points of one core over Gradient (medians), past ${CPU_BUDGET_POINTS}: ${JSON.stringify(result)}`)
+  return { window: `${WIDE_WINDOW.width}x${WIDE_WINDOW.height}`, windowMs: CPU_WINDOW_MS, metric: 'ThreadTime', scene: scenes[0], ...result, screenshot }
 }
 
 /** The visiting Techmarine's dooder on a stage (`techmarine-<incidentId>`), as drawn; null when none is. */
@@ -4942,8 +4984,8 @@ const STEPS = {
       { name: 'antics-toggle antics', run: anticsBack }
     ]
   },
-  // Two fixed 10 s CPU windows and the switches between them.
-  'antics-cpu': { name: 'antics-cpu', run: anticsCpu, antics: true, deadlineMs: 40_000 },
+  // Six fixed 10 s CPU windows (three per backdrop, alternating) and the switches between them.
+  'antics-cpu': { name: 'antics-cpu', run: anticsCpu, antics: true, deadlineMs: 90_000 },
   'antics-techmarine': {
     antics: true, repair: true,
     phases: [

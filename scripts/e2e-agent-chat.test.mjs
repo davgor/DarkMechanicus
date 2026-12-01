@@ -25,6 +25,8 @@ import {
   countLines,
   coordLaunches,
   coordMailBody,
+  cpuSummary,
+  cpuVerdict,
   evidenceComment,
   failureScreenshotName,
   fakeAgentLog,
@@ -451,7 +453,7 @@ describe('antics steps', () => {
       ['antics-cast lead', undefined], ['antics-cast summoned', undefined], ['antics-cast waves', 20_000], ['antics-cast done', undefined],
       ['antics-cast left', 20_000], ['antics-poke', undefined], ['antics-hidden', undefined], ['antics-toggle gradient', undefined],
       ['antics-toggle quit', undefined], ['antics-toggle relaunch', 20_000], ['antics-toggle restarted', undefined], ['antics-toggle antics', undefined],
-      ['antics-cpu', 40_000], ['antics-techmarine run', undefined], ['antics-techmarine escalate', 30_000], ['antics-techmarine repairing', 20_000],
+      ['antics-cpu', 90_000], ['antics-techmarine run', undefined], ['antics-techmarine escalate', 30_000], ['antics-techmarine repairing', 20_000],
       ['antics-techmarine lead', undefined], ['antics-techmarine fixed', 20_000], ['antics-techmarine left', 20_000]
     ])
   })
@@ -470,6 +472,23 @@ describe('antics steps', () => {
     expect(actionsOf(log, 'servitor')).toEqual(['walk', 'stumble', 'idle'])
     expect(actionsOf(log, 'techmarine')).toEqual([])
     expect(actionsOf(null, 'acolyte')).toEqual([])
+  })
+})
+
+describe('antics-cpu medians and spreads', () => {
+  it('takes the median and the spread of the samples, one decimal, keeping every sample in order', () => {
+    expect(cpuSummary([4.6, 3.9, 4.3])).toEqual({ samples: [4.6, 3.9, 4.3], median: 4.3, spread: 0.7 })
+    expect(cpuSummary([1, 3, 2, 4])).toEqual({ samples: [1, 3, 2, 4], median: 2.5, spread: 3 })
+    expect(cpuSummary([0.1])).toEqual({ samples: [0.1], median: 0.1, spread: 0 })
+    expect(() => cpuSummary([])).toThrow('No CPU samples.')
+  })
+
+  it('judges Antics over Gradient by their medians: one outlying window never decides', () => {
+    const result = cpuVerdict([3.1, 9.4, 3.3], [0.1, 0.2, 0.1])
+    expect(result).toMatchObject({ addedPoints: 3.2, budget: 5, ok: true })
+    expect(result.antics).toEqual({ samples: [3.1, 9.4, 3.3], median: 3.3, spread: 6.3 })
+    expect(cpuVerdict([5.3, 5.2, 5.4], [0.1, 0.1, 0.2])).toMatchObject({ addedPoints: 5.2, ok: false })
+    expect(cpuVerdict([5.1, 5.1, 5.1], [0.1, 0.1, 0.1])).toMatchObject({ addedPoints: 5, ok: true })
   })
 })
 
