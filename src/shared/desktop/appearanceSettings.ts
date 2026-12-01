@@ -6,7 +6,7 @@
 import { z } from 'zod'
 
 /** `antics`: the Antics scene and its dooders (the default); `gradient`: the brass and crimson `--agent-backdrop` glow. */
-export const BACKDROPS = ['antics', 'gradient'] as const
+const BACKDROPS = ['antics', 'gradient'] as const
 
 export type Backdrop = (typeof BACKDROPS)[number]
 

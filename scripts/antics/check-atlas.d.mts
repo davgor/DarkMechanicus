@@ -12,6 +12,6 @@ export function checkAtlasDir(dir: string, options?: { role?: AnticsRole }): { e
  */
 export function contrastSet(options?: {
   root?: string
-  theme?: import('./contrast.mjs').PaneTheme
+  theme?: ReturnType<typeof import("./contrast.mjs").paneTheme>
   scrim?: number
 }): import('./contrast.mjs').BlurredDisplayResult
