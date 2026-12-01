@@ -139,3 +139,24 @@
   display: flex;
   gap: 8px;
 }
+
+.appearance-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 640px;
+}
+
+.appearance-settings .settings-check {
+  align-items: flex-start;
+}
+
+.appearance-settings .settings-check input {
+  margin-top: 2px;
+}
+
+/* A choice's one-line explanation under its label. */
+.settings-choice-help {
+  display: block;
+  font-size: 12px;
+}

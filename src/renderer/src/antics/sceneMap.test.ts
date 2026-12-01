@@ -5,13 +5,13 @@ import { decodePng } from '../../../../scripts/mascotFrames.mjs'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { buildGraph, findRoute } from './engine/graph'
 import type { AnticsScene } from './engine/types'
-import { layoutScene, loadSceneMap, SCENE_IMAGES, STATION_GAP, type SceneLayout, type SceneMap } from './sceneMap'
+import { layoutScene, loadSceneMap, MAX_STAGE_HEIGHT, SCENE_IMAGES, STATION_GAP, type SceneLayout, type SceneMap } from './sceneMap'
 
 const SCENE_DIR = join(__dirname, '..', 'assets', 'antics', 'scene')
 const MAP = loadSceneMap(sceneJson)
 /** The app's sidebar column (`styles.css`): the scene's stage is the window right of it. */
 const SIDEBAR = 272
-const WINDOWS = [{ width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]
+const WINDOWS = [{ width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 2560, height: 1440 }]
 /**
  * Each window as a whole (the epic Agent tab's stage is close to it) and as the folder chat's stage, the smallest stage,
  * and the short stages that end at the composer or docked prompt (DM-1084: 1024 and 744 wide at 447, 1160 at 607).
@@ -197,6 +197,20 @@ describe('layoutScene on short stages', () => {
       .flatMap((height) => layoutScene(MAP, { width, height }).dropped.filter((id) => ESSENTIAL.includes(id))
         .map((id) => `${id} at ${width}x${height}`)))
     expect(lost).toEqual([])
+  })
+
+  it(`never draws the scene above its committed size: one unit is at most ${MAX_STAGE_HEIGHT} / designHeight = 1.2 px on any stage`, () => {
+    expect(MAX_STAGE_HEIGHT / MAP.designHeight).toBe(1.2)
+    const widths = [540, 1024, 1440, 1920, 2560, 3840, ...Array.from({ length: 102 }, (_, i) => 540 + i * 20)]
+    const over = widths.flatMap((width) => Array.from({ length: 51 }, (_, i) => 440 + i * 40)
+      .map((height) => ({ width, height, unit: layoutScene(MAP, { width, height }).unit })).filter(({ unit }) => unit > 1.2 + 1e-9)
+      .map(({ width, height, unit }) => `${unit} at ${width}x${height}`))
+    expect(over).toEqual([])
+    // A 1920x1080 stage reaches the cap; a 2560x1440 one keeps it, its floor line still from its own height.
+    expect(layoutScene(MAP, { width: 1920, height: 1080 }).unit).toBeCloseTo(1.2, 9)
+    const tall = layoutScene(MAP, { width: 2560, height: 1440 })
+    expect(tall.unit).toBeCloseTo(1.2, 9)
+    expect(tall.floorY).toBeGreaterThan(layoutScene(MAP, { width: 1920, height: 1080 }).floorY)
   })
 
   it('lays the scene over a region of the stage: its own width, starting at the region, the floor from the whole stage', () => {

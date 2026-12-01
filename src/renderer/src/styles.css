@@ -472,6 +472,23 @@ code {
   background: var(--glass-bg-strong);
 }
 
+/* The Appearance backdrop of an Agent surface (a folder GUI chat, the epic Agent tab: `data-backdrop`, from
+   settings/appearance.tsx). Gradient paints the brass and crimson glow and mounts no stage. Antics draws the scene
+   behind the glass, so every text-bearing tint on the surface becomes the Antics pane tint and the blur drops to
+   --glass-blur-antics: the transcript pane (which sets --glass-bg-strong to --glass-bg-pane), the header, rail, tabs,
+   composer and docked cards (--glass-bg); menus keep the darker --glass-bg-strong. sceneContrast.test.ts proves --ink and
+   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so each stays a stacking
+   context (the bubble layer and the open-popup lift in anticsStage.css rely on it). */
+:where(.agent-chat, .eap)[data-backdrop='gradient'] {
+  background: var(--agent-backdrop);
+}
+
+:where(.agent-chat, .eap)[data-backdrop='antics'] {
+  --glass-bg: var(--glass-bg-pane-antics);
+  --glass-bg-pane: var(--glass-bg-pane-antics);
+  --glass-blur: var(--glass-blur-antics);
+}
+
 /* Without a blur, or when the person asks for less transparency, every glass surface is a solid panel. */
 @supports not (backdrop-filter: blur(1px)) {
   .glass,

@@ -27,7 +27,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from '../mascotFrames.mjs'
 import { blurredDisplay, paneTheme, PANE_TOKEN } from './contrast.mjs'
@@ -416,19 +416,39 @@ export function checkSceneDir(dir, { theme = paneTheme(), originals, root } = {}
   }
 }
 
-/** The whole contrast set (DM-1087's): every scene layer, every actor atlas in the manifest, the bubble fill. */
+/** Every role's atlas folder under the renderer's assets (src/renderer/src/antics/anticsArt.ts ROLE_FOLDERS). */
+const ROLE_ATLAS_FOLDERS = ['mascot', 'antics/magos', 'antics/lexmechanic', 'antics/inquisitor', 'antics/servitor', 'antics/techmarine']
+
+/**
+ * Every actor sheet a role's atlas.json names, as repository paths: the manifest's display-size sheets and the
+ * full-size sheets the atlases reuse unchanged (the mascot's own clips, the Cults Magos's idle and speak).
+ */
+function actorSheets(root) {
+  const assets = 'src/renderer/src/assets'
+  return [...new Set(ROLE_ATLAS_FOLDERS.flatMap((folder) => {
+    const atlas = JSON.parse(readFileSync(join(root, ...assets.split('/'), ...folder.split('/'), 'atlas.json'), 'utf8'))
+    return Object.values(atlas.actions).map((clip) => posix.normalize(`${assets}/${folder}/${clip.image}`))
+  }))]
+}
+
+/**
+ * The whole contrast set (DM-1087's): every scene layer in the manifest at its largest display size, every actor sheet
+ * any role's atlas names (in the manifest or not) with 120 CSS px cells (the recipe's `actorCellCss`, the largest an
+ * actor is drawn now that the scene unit stops at 1.2 px, sceneMap.ts `MAX_STAGE_HEIGHT`), and the bubble fill.
+ */
 export function contrastSet({ root = ROOT, theme = paneTheme(), scrim = 0 } = {}) {
   const ctx = context({ root })
-  const layers = ctx.manifest.files.map((entry) => {
-    const img = decodePng(readFileSync(join(root, ...entry.path.split('/'))))
-    const scene = entry.path.includes('/scene/')
-    const cssWidth = scene ? entry.display.cssWidth : entry.display.cellCss * COLUMNS
-    return { name: entry.path, img, backdrop: scene && basename(entry.path).startsWith('backdrop'), sigma: sigmaAt(theme.blurPx, img.width, cssWidth) }
-  })
+  const layer = (path, cssWidth, backdrop) => {
+    const img = decodePng(readFileSync(join(root, ...path.split('/'))))
+    return { name: path, img, backdrop, sigma: sigmaAt(theme.blurPx, img.width, cssWidth) }
+  }
+  const scene = ctx.manifest.files.filter((entry) => entry.path.includes('/scene/'))
+    .map((entry) => layer(entry.path, entry.display.cssWidth, basename(entry.path).startsWith('backdrop')))
+  const actors = actorSheets(root).map((path) => layer(path, ctx.manifest.recipe.actorCellCss * COLUMNS, false))
   const css = readFileSync(join(root, 'src', 'renderer', 'src', 'styles.css'), 'utf8')
   const fill = new RegExp(`(?<![\\w-])${BUBBLE_FILL_TOKEN}:\\s*#([0-9a-f]{6});`, 'i').exec(css)
   const n = parseInt(fill[1], 16)
-  return blurredDisplay(layers, theme, { scrim, fills: [{ name: `bubble fill ${BUBBLE_FILL_TOKEN}`, colour: { r: n >> 16, g: (n >> 8) & 255, b: n & 255 } }] })
+  return blurredDisplay([...scene, ...actors], theme, { scrim, fills: [{ name: `bubble fill ${BUBBLE_FILL_TOKEN}`, colour: { r: n >> 16, g: (n >> 8) & 255, b: n & 255 } }] })
 }
 
 /** Flags without a value, and what each sets. */

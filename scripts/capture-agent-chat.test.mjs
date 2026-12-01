@@ -385,6 +385,12 @@ const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', p
 const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
   { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
 lastPoke: 'fling fixture-acolyte', action: 'stumble', feetNow: 430, airborne: true }
+/** The antics-off state's surface (DM-1087): Gradient, the radial glow painted, no bubble layer or band, no frame run. */
+const GRADIENT = { setting: 'gradient', image: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%)',
+  bubbles: 0, band: 0, frames: 0, reducedMotion: false }
+/** The antics-still state's surface: Antics on under emulated reduced motion, the transcript at the Antics pane glass. */
+const STILL = { setting: 'antics', image: 'none', bubbles: 1, band: 90, frames: 0, reducedMotion: true }
+const ANTICS_PANE = { background: 'rgba(21, 18, 17, 0.86)', alpha: 0.86, backdropFilter: 'blur(4px) saturate(1.2)' }
 
 function passingAnticsStates() {
   const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
@@ -398,8 +404,23 @@ function passingAnticsStates() {
     ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
     ['antics-bubble-menu-1024', ready('antics-bubble-menu-1024', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } })],
     ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
-    ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
+    ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })],
+    ['antics-off-1024', ready('antics-off-1024', { ...chat, antics: null, backdrop: GRADIENT })],
+    ['antics-still-1440', ready('antics-still-1440', { ...chat, glass: { ...GLASS, card: null, transcript: ANTICS_PANE },
+      antics: { ...CAST, paused: 'true', frames: 0, frameMs: null }, backdrop: { ...STILL, reducedMotion: true } })]
   ])
+}
+
+/** Passing records for the Settings states: Notifications & approvals, and Appearance with Antics chosen. */
+function passingSettingsStates() {
+  return {
+    'settings-notifications': ready('settings-notifications', {
+      ...STANDALONE, settingsControls: ['An approval needs you', 'Let the Magos arbitrate', 'Save']
+    }),
+    'settings-appearance': ready('settings-appearance', {
+      ...STANDALONE, settingsControls: ['Antics', 'Gradient'], appearance: { choices: ['Antics', 'Gradient'], chosen: 'Antics' }
+    })
+  }
 }
 
 /** A passing record for every state, as a full capture of the preview would report it. */
@@ -408,7 +429,7 @@ function passing() {
     ...passingRailStates(),
     ...passingChatStates(),
     ...passingDeliveryStates(),
-    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(), ...passingAnticsStates(),
+    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(), ...passingAnticsStates(), ...passingSettingsStates(),
     graph: ready('graph', { planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null }),
     'header-long': ready('header-long', {
       planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null,
@@ -438,9 +459,6 @@ function passing() {
     'agent-needs-you': ready('agent-needs-you', { needsYouHeader: '4 needs you · 4 working', badgedRows: 4 }),
     'agent-planners': ready('agent-planners', {
       treeRows: [row('Magos'), ...Array.from({ length: 9 }, (_, index) => row(index === 0 ? 'Lexmechanic' : `Lexmechanic-${index + 1}`, index === 1))]
-    }),
-    'settings-notifications': ready('settings-notifications', {
-      ...STANDALONE, settingsControls: ['An approval needs you', 'Let the Magos arbitrate', 'Save']
     }),
     'agent-role-picker-1024': ready('agent-role-picker-1024', { ...STANDALONE, ...picked(ROLE_CARDS) }),
     'agent-role-picker-1440': ready('agent-role-picker-1440', { ...STANDALONE, ...picked(ROLE_CARDS) }),
@@ -551,7 +569,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 103 states once each, in capture order', () => {
+  it('lists the 106 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -565,9 +583,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
       'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
-      'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440',
+      'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440', 'antics-off-1024', 'antics-still-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
-      'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+      'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
       'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
@@ -575,7 +593,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([103, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([106, true])
   })
 })
 
@@ -597,9 +615,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1560 s overall bound: 103 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1605 s overall bound: 106 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_560_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_605_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1372,7 +1390,8 @@ describe('capture-agent-chat: folder chat glass states', () => {
     expect(viewportOf('agent-glass-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('epic-agent-glass-1440')).toEqual({ width: 1440, height: 900 })
     expect(mediaOf('agent-glass-solid')).toEqual([{ name: 'prefers-reduced-transparency', value: 'reduce' }])
-    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid'])
+    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid', 'antics-still-1440'])
+    expect(mediaOf('antics-still-1440')).toEqual([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   })
 
   it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {

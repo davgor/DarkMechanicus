@@ -1,8 +1,8 @@
 /**
  * `window.dm.settings` for renderer tests: starts at the defaults, keeps what was last set and records every value
- * passed to `setNotifications`. It confirms nothing (the native confirmation lives in main): queue a failure in
- * `failures` (`cancelled` for a declined confirmation, `invalid_input` for a refused shape) to have the next save
- * answer it and change nothing.
+ * passed to `setNotifications` and `setAppearance`. It confirms nothing (the native confirmation lives in main): queue
+ * a failure in `failures` (`cancelled` for a declined confirmation, `invalid_input` for a refused shape) to have the
+ * next save answer it and change nothing.
  */
 import type { CommandResult } from '../../../shared/desktop/api'
 import {
@@ -11,6 +11,7 @@ import {
   type SettingsApi
 } from '../../../shared/desktop/notificationSettings'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
+import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../../../shared/desktop/appearanceSettings'
 
 export class FakeSettings implements SettingsApi {
   notifications: NotificationSettings = structuredClone(DEFAULT_NOTIFICATION_SETTINGS)
@@ -29,5 +30,21 @@ export class FakeSettings implements SettingsApi {
     if (error !== undefined) return Promise.resolve({ ok: false, error })
     this.notifications = structuredClone(next)
     return this.getNotifications()
+  }
+
+  appearance: AppearanceSettings = { ...DEFAULT_APPEARANCE_SETTINGS }
+  /** Every value passed to `setAppearance`, oldest first, including refused ones. */
+  readonly savedAppearance: AppearanceSettings[] = []
+
+  getAppearance(): Promise<CommandResult<AppearanceSettings>> {
+    return Promise.resolve({ ok: true, data: { ...this.appearance } })
+  }
+
+  setAppearance(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>> {
+    this.savedAppearance.push({ ...next })
+    const error = this.failures.shift()
+    if (error !== undefined) return Promise.resolve({ ok: false, error })
+    this.appearance = { ...next }
+    return this.getAppearance()
   }
 }

@@ -243,10 +243,15 @@ updates its `art` entry; `sceneMap.test.ts` measures every PNG against it.
 **The blurred-display rule (revision 24).** While Antics is on, the transcript pane is tinted `--glass-bg-pane-antics`,
 `rgba(21, 18, 17, a)` (`--bg` at alpha `a`), and the panes blur what is under them by `--glass-blur-antics` (4 px, the
 revision 19 cap). Text in the pane must keep WCAG 4.5:1 for `--ink` and `--muted` (`#9c9284`, the quietest text) over
-what the pane actually shows. Each layer of the contrast set (every scene layer, every actor atlas in
-`downscale.json`, and the bubble fill) is judged as displayed:
+what the pane actually shows. Each layer of the contrast set (every scene layer, every actor sheet any role's
+`atlas.json` names, including the full-size mascot clips and the Cults Magos's `idle`/`speak` that `downscale.json`
+does not list, and the bubble fill) is judged as displayed:
 
-1. at its largest display size, so the 4 px CSS blur is `4 × image width / CSS width` image pixels;
+1. at its largest display size, so the 4 px CSS blur is `4 × image width / CSS width` image pixels. The largest size is
+   real because the scene unit stops at **1.2 px** (`MAX_STAGE_HEIGHT` 1080 / `designHeight` 900, `sceneMap.ts`, DM-1087):
+   a taller window keeps the 1920x1080 scene (actor cells 120 CSS px) instead of growing it, so no layer is drawn above
+   its committed size or with less relative blur than the proof covers. Without the cap a 2560x1440 window drew the
+   Lexmechanic's `herd` at `--muted` 4.41:1 under the 0.86 tint;
 2. a prop or actor is first composited over the ground under it, the blurred backdrop's brightest colour;
 3. blurred with the CSS Gaussian (the Filter Effects three-box approximation);
 4. seen through the scrim (if the stage adds one) and the pane tint, `C = a · --bg + (1 − a) · P` in sRGB.
@@ -263,7 +268,10 @@ surroundings, so it no longer sets the tint, while a solid bright area wider tha
 (`check-atlas.test.mjs` holds both cases). Under the blurred-display rule the lightest two-decimal alpha the whole set
 passes is **0.86** (`node scripts/antics/check-atlas.mjs --contrast-set`; the binding layer is the Lexmechanic's `herd`
 at `--muted` 4.50:1, the scene alone would allow 0.81), so `--glass-bg-pane-antics` is `rgba(21, 18, 17, 0.86)`.
-`check-atlas.test.mjs` holds the token to the lightest passing alpha.
+`check-atlas.test.mjs` holds the token to the lightest passing alpha; DM-1087's `sceneContrast.test.ts` proves every
+text-bearing glass tint an Antics surface paints (`styles.css` `[data-backdrop='antics']`: `--glass-bg` and
+`--glass-bg-pane` become this tint, `--glass-bg-strong` stays 0.9, the blur becomes `--glass-blur-antics`). The stage
+adds no dimming scrim (scrim alpha 0 in the proof).
 
 ## Prompt templates
 
