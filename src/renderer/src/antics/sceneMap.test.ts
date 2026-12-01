@@ -188,7 +188,9 @@ describe('layoutScene fitting', () => {
     for (const id of small.dropped) expect(decoration).toContain(id)
     expect(small.scene.stations).toHaveLength(5)
   })
+})
 
+describe('layoutScene on short stages', () => {
   it('drops no station, door, platform or ladder at any stage height from 440 to 1440 px', () => {
     const lost = [744, 1024, 1160, 1440, 1920].flatMap((width) => Array.from({ length: 1001 }, (_, i) => 440 + i)
       .flatMap((height) => layoutScene(MAP, { width, height }).dropped.filter((id) => ESSENTIAL.includes(id))
@@ -205,7 +207,9 @@ describe('layoutScene fitting', () => {
     expect(x(short, 'cogitator-c')).toBeCloseTo(x(tall, 'cogitator-c'), 0)
     expect(x(short, 'cogitator-a')).toBeCloseTo(x(tall, 'cogitator-a'), 0)
   })
+})
 
+describe('layoutScene fitting rules', () => {
   it(`drops a station prop within ${STATION_GAP} px of another use-point though their boxes are apart, never squeezing it`, () => {
     const crowded = layoutScene(minimalMap([cogs('a', 'floor', 'center', 0), cogs('b', 'floor', 'center', 60), cogs('c', 'floor', 'center', -85)]), WIDE)
     expect(crowded.dropped).toEqual(['b'])

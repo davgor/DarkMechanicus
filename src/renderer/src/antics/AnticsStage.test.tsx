@@ -271,24 +271,26 @@ describe('the Antics stage relayout on resize', () => {
     expect(stage.querySelectorAll('.antics-prop')).toHaveLength(0)
     expect(stage.dataset.anticsPaused).toBe('true')
   })
+})
 
-  /** A chat surface with the stage and a composer whose top edge is `edge` px down the surface (jsdom lays out nothing). */
-  function mountOnSurface(edge: { top: number }) {
-    const rect = (top: number): DOMRect => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) })
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.matches('.agent-chat')) return rect(40)
-      if (this.matches('.chat-composer')) return rect(40 + edge.top)
-      if (this.matches('.agent-prompt[data-docked]')) return rect(40 + edge.top - 200)
-      // The rail's card is beside the stage: it never sets the edge.
-      return rect(0)
-    })
-    const view = render(<section className="agent-chat"><AnticsStage cast={CAST} seed={7} />
-      <div className="agent-chat-main"><form className="chat-composer" /></div>
-      <aside className="rr"><section className="agent-prompt" /></aside></section>)
-    const surface = view.container.querySelector<HTMLElement>('.agent-chat')!
-    return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
-  }
+/** A chat surface with the stage and a composer whose top edge is `edge` px down the surface (jsdom lays out nothing). */
+function mountOnSurface(edge: { top: number }) {
+  const rect = (top: number): DOMRect => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.agent-chat')) return rect(40)
+    if (this.matches('.chat-composer')) return rect(40 + edge.top)
+    if (this.matches('.agent-prompt[data-docked]')) return rect(40 + edge.top - 200)
+    // The rail's card is beside the stage: it never sets the edge.
+    return rect(0)
+  })
+  const view = render(<section className="agent-chat"><AnticsStage cast={CAST} seed={7} />
+    <div className="agent-chat-main"><form className="chat-composer" /></div>
+    <aside className="rr"><section className="agent-prompt" /></aside></section>)
+  const surface = view.container.querySelector<HTMLElement>('.agent-chat')!
+  return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
+}
 
+describe('the Antics stage above the composer', () => {
   it('ends at the composer’s top edge, measured in its surface, and relays out when that edge moves, after RELAYOUT_MS', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -320,7 +322,9 @@ describe('the Antics stage relayout on resize', () => {
       vi.restoreAllMocks()
     }
   })
+})
 
+describe('the Antics stage above an unmoved composer', () => {
   it('keeps its layout when a resize leaves the edge where it was, and a cast change never restarts the scene', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
