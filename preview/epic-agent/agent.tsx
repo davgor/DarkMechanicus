@@ -450,14 +450,19 @@ function anticsCastSnapshot(): AgentChatSnapshot {
   }
 }
 
-/** Waits until the stage in `surface` casts `roles`, has drawn every one of them, and each `acting` role plays its action. */
+/**
+ * Waits until the stage in `surface` casts `roles`, has drawn every one of them, each `acting` role plays its action, and
+ * every dooder is at least half visible (`actorVisibility`): in the floor band, or up on a platform where no opaque
+ * transcript block covers it.
+ */
 async function untilCast(surface: string, roles: string, acting: Record<string, string> = {}): Promise<void> {
   await until(() => {
     const stage = $(`${surface} > .antics-stage`)
     if (stage?.dataset.anticsRoles !== roles || Number(stage.dataset.anticsActors) !== roles.split(' ').length) return false
     const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
     return Object.entries(acting).every(([role, action]) => actors.some((actor) => actor.dataset.role === role && actor.dataset.action === action))
-  }, `the cast ${roles} ${JSON.stringify(acting)}`)
+      && actors.every((actor) => actorVisibility(actor, stage.parentElement!) >= 0.5)
+  }, `the cast ${roles} ${JSON.stringify(acting)}, every dooder in sight`)
 }
 
 /** The mail-card state's Magos chat: the person's ask and the reply, with the Lexmechanic exchange between them. */
