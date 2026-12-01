@@ -2229,7 +2229,18 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
   </div>
 }
 
-function render(mount: Mount, context: Seeded, chatId = 'fixture-chat'): JSX.Element {
+/** The folder chat mount (`chat`, or `models` with its Skitarii models), under `chatId` (which also seeds its Antics scene). */
+function folderChat(context: Seeded, skitarii: boolean, chatId = 'fixture-chat'): JSX.Element {
+  const dm = new FakeDm()
+  dm.agentChat = context.chatApi
+  window.dm = dm
+  return <ClockContext.Provider value={context.clock}><div className="preview-chat">
+    <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
+      api={context.chatApi} rail="toggle" chat={{ role: 'orchestrator', runId: 'rn_fixture' }} skitarii={skitarii} />
+  </div></ClockContext.Provider>
+}
+
+function render(mount: Mount, context: Seeded, chatId?: string): JSX.Element {
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }
@@ -2239,15 +2250,7 @@ function render(mount: Mount, context: Seeded, chatId = 'fixture-chat'): JSX.Ele
     return <ToastProvider scheduler={browserScheduler}><div className="preview-settings"><NotificationSettings /></div></ToastProvider>
   }
   const clock: Clock = context.clock
-  if (mount === 'chat' || mount === 'models') {
-    const dm = new FakeDm()
-    dm.agentChat = context.chatApi
-    window.dm = dm
-    return <ClockContext.Provider value={clock}><div className="preview-chat">
-      <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
-        api={context.chatApi} rail="toggle" chat={{ role: 'orchestrator', runId: 'rn_fixture' }} skitarii={mount === 'models'} />
-    </div></ClockContext.Provider>
-  }
+  if (mount === 'chat' || mount === 'models') return folderChat(context, mount === 'models', chatId)
   if (mount === 'mail') return mailChat(context)
   if (mount === 'techmarine') return techmarinePage(context)
   if (mount === 'composer') {
