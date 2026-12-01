@@ -216,7 +216,7 @@ export function ChatTranscript({ agentName, folder, entries, imageSrc, status, p
       imageSrc={imageSrc} pendingId={pendingId} />
   )
   return (
-    <div className="chat-transcript" role="log" aria-label="Transcript" tabIndex={0} data-antics-empty="">
+    <div className="chat-transcript" role="log" aria-label="Transcript" tabIndex={0}>
       <ol className="chat-rows">
         {status === undefined
           ? rows.flatMap((row) => [...before(row), renderRow(row)])

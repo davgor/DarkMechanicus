@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import hostCatalog from '../../../main/agentChat/__fixtures__/omp/models.json'
+import { chatModelOptions } from '../../../shared/agents/models'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { idleRecovery } from '../__mocks__/idleRecovery'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -60,18 +62,21 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'elementFromPoint')
 })
 
-/** A Magos folder chat with a short conversation, its scene run until the lead stands on the stage. */
+/** A Magos folder chat with a short conversation and its model chip, its scene run until the lead stands on the stage. */
 async function mountChat() {
   const api = new FakeAgentChat()
-  api.snapshotResult = { ok: true, data: agentChatScenarios.images.snapshot }
+  api.snapshotResult = { ok: true, data: { ...agentChatScenarios.images.snapshot, model: 'anthropic/claude-opus-5-5', thinking: 'high' } }
+  api.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
   const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
-    chat={{ role: 'orchestrator', runId: 'rn_1' }} />)
+    chat={{ role: 'orchestrator', runId: 'rn_1' }} skitarii />)
   await settle()
   run(0, 3000)
   const stage = view.container.querySelector<HTMLElement>('.antics-stage')!
   const lead = stage.querySelector<HTMLElement>('.antics-actor[data-id="lead"]')!
   const feet = { x: Number(lead.dataset.feetX), y: Number(lead.dataset.feet) }
-  return { api, view, stage, lead, feet, calls: () => api.calls.length }
+  // The chat column's gutter beside the floor band, where the dooders stand (the band itself takes no pointer events).
+  const gutter = stage.parentElement!.querySelector('.agent-chat-main')!
+  return { api, view, stage, lead, feet, gutter, calls: () => api.calls.length }
 }
 
 /** A press at (x, y) on `target`, the element the hit test answers, released after `drag` px; returns the press. */
@@ -88,13 +93,12 @@ function press(target: Element, x: number, y: number, drag = { x: 0, y: 0 }): Po
 }
 
 describe('poking a dooder from empty backdrop space', () => {
-  it('a click on the transcript’s gutter 20 px from a dooder pokes it; no UI handler runs and focus stays', async () => {
-    const { stage, lead, feet, calls } = await mountChat()
+  it('a click on the chat’s gutter 20 px from a dooder pokes it; no UI handler runs and focus stays', async () => {
+    const { stage, lead, feet, gutter, calls } = await mountChat()
     const before = calls()
     const focused = document.activeElement
     const clicked = vi.fn()
     stage.parentElement!.addEventListener('click', clicked)
-    const gutter = stage.parentElement!.querySelector('.chat-transcript')!
     const down = press(gutter, feet.x - 20, feet.y - 10)
     fireEvent.click(gutter, { clientX: feet.x - 20, clientY: feet.y - 10 })
     expect(down.defaultPrevented).toBe(true)
@@ -111,8 +115,8 @@ describe('poking a dooder from empty backdrop space', () => {
   })
 
   it('a drag from empty space flings the dooder with the pointer’s velocity, and it lands back on a surface', async () => {
-    const { stage, lead, feet } = await mountChat()
-    press(stage.parentElement!.querySelector('.agent-chat-main')!, feet.x + 10, feet.y - 20, { x: 120, y: -80 })
+    const { stage, lead, feet, gutter } = await mountChat()
+    press(gutter, feet.x + 10, feet.y - 20, { x: 120, y: -80 })
     expect(stage.dataset.anticsLastPoke).toBe('fling lead')
     run(3016, 3200)
     expect(lead.dataset.action).toBe('stumble')
@@ -123,8 +127,8 @@ describe('poking a dooder from empty backdrop space', () => {
 
   it('takes nothing under reduced motion: the still scene is never flung', async () => {
     reduced = true
-    const { stage, feet } = await mountChat()
-    const down = press(stage.parentElement!.querySelector('.chat-transcript')!, feet.x - 20, feet.y - 10)
+    const { stage, feet, gutter } = await mountChat()
+    const down = press(gutter, feet.x - 20, feet.y - 10)
     expect(down.defaultPrevented).toBe(false)
     expect(stage.dataset.anticsLastPoke).toBe('none')
   })
@@ -132,7 +136,7 @@ describe('poking a dooder from empty backdrop space', () => {
 
 describe('a press on the UI near a dooder reaches the UI unchanged', () => {
   it('clicking transcript text still selects it; no poke', async () => {
-    const { stage, feet } = await mountChat()
+    const { stage, feet, gutter } = await mountChat()
     const text = screen.getByText('Check the chat view.')
     const down = press(text, feet.x - 20, feet.y - 10)
     expect(down.defaultPrevented).toBe(false)
@@ -144,7 +148,7 @@ describe('a press on the UI near a dooder reaches the UI unchanged', () => {
     document.getSelection()!.addRange(range)
     expect(document.getSelection()!.toString()).toBe('Check the chat view.')
     // With text selected, even a press on empty space is the UI's (it clears the selection).
-    expect(press(stage.parentElement!.querySelector('.chat-transcript')!, feet.x - 20, feet.y - 10).defaultPrevented).toBe(false)
+    expect(press(gutter, feet.x - 20, feet.y - 10).defaultPrevented).toBe(false)
     expect(stage.dataset.anticsLastPoke).toBe('none')
   })
 
@@ -170,5 +174,41 @@ describe('a press on the UI near a dooder reaches the UI unchanged', () => {
     const down = press(scroller, feet.x - 5, feet.y - 10, { x: 0, y: -200 })
     expect(down.defaultPrevented).toBe(false)
     expect(stage.dataset.anticsLastPoke).toBe('none')
+  })
+})
+
+describe('an open menu and a selection drag from the transcript margin stay the UI’s', () => {
+  it('a press beside a dooder while the model menu is open closes the menu, and is no poke', async () => {
+    const { stage, feet, gutter } = await mountChat()
+    fireEvent.click(screen.getByRole('button', { name: /^Model: / }))
+    await settle()
+    expect(screen.getByRole('menu', { name: 'Model and effort' })).toBeTruthy()
+    const down = press(gutter, feet.x - 20, feet.y - 10)
+    expect(down.defaultPrevented).toBe(false)
+    // The press was not taken, so the browser follows it with the mousedown the menu's dismiss handler listens for.
+    fireEvent.mouseDown(gutter, { clientX: feet.x - 20, clientY: feet.y - 10 })
+    await settle()
+    expect(screen.queryByRole('menu', { name: 'Model and effort' })).toBeNull()
+    expect(stage.dataset.anticsLastPoke).toBe('none')
+    // With the menu closed, the same press pokes.
+    expect(press(gutter, feet.x - 20, feet.y - 10).defaultPrevented).toBe(true)
+    expect(stage.dataset.anticsLastPoke).toBe('poke lead')
+  })
+
+  it('a selection drag from the transcript pane’s margin beside the last line is the UI’s; the blank room below the rows pokes', async () => {
+    const { stage, feet } = await mountChat()
+    const scroller = stage.parentElement!.querySelector<HTMLElement>('.agent-chat-scroll')!
+    const transcript = scroller.querySelector('.chat-transcript')!
+    // The pane's last row ends 20 px above the dooder's head; its left padding runs beside it.
+    const rowsBottom = feet.y - 60
+    vi.spyOn(scroller.firstElementChild!, 'getBoundingClientRect').mockReturnValue(new DOMRect(feet.x - 10, 0, 600, rowsBottom))
+    const margin = press(scroller, feet.x - 20, rowsBottom - 5)
+    expect(margin.defaultPrevented).toBe(false)
+    const selecting = new Event('selectstart', { bubbles: true, cancelable: true })
+    transcript.dispatchEvent(selecting)
+    expect(selecting.defaultPrevented).toBe(false)
+    expect(stage.dataset.anticsLastPoke).toBe('none')
+    expect(press(scroller, feet.x - 20, rowsBottom + 10).defaultPrevented).toBe(true)
+    expect(stage.dataset.anticsLastPoke).toBe('poke lead')
   })
 })

@@ -16,7 +16,7 @@ const SURFACES = `
   <div class="agent-chat-body">
     <div class="agent-chat-main">
       <div class="agent-chat-scroll glass-strong" tabindex="0" data-antics-empty="">
-        <div class="chat-transcript" role="log" tabindex="0" data-antics-empty="">
+        <div class="chat-transcript" role="log" tabindex="0">
           <ol class="chat-rows"><li class="chat-msg"><article><p class="text">The cogitator hums.</p>
             <a class="link" href="#doc">docs</a><pre class="code">npm test</pre></article></li></ol>
         </div>
@@ -25,7 +25,7 @@ const SURFACES = `
       <section class="agent-prompt card"><button class="approve" type="button">Approve</button></section>
       <section class="todo-card"><button class="todo-card-header" type="button">To-dos</button></section>
       <form class="chat-composer"><textarea class="draft" aria-label="Message Magos"></textarea>
-        <button class="model-picker-chip" type="button" aria-haspopup="menu" aria-expanded="true">Model</button>
+        <button class="model-picker-chip" type="button" aria-haspopup="menu" aria-expanded="false">Model</button>
         <div class="model-picker-menu" role="menu"><button role="menuitem" class="item" type="button">Opus</button></div>
         <input class="file" type="file" /><button class="send" type="submit">Send</button></form>
     </div>
@@ -54,33 +54,46 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'elementFromPoint')
 })
 
+/** Lays the transcript pane out at (100, 50), 600 x 400 inside its scrollbar, its rows' content ending at y = 300. */
+function layOutPane(): HTMLElement {
+  const scroller = $('.agent-chat-scroll')
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 600 })
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 612, 412))
+  vi.spyOn($('.chat-transcript'), 'getBoundingClientRect').mockReturnValue(new DOMRect(124, 70, 552, 230))
+  return scroller
+}
+
 describe('the empty-space hit test', () => {
-  it('accepts each named transparent container and the marked transcript and its pane', () => {
-    for (const selector of ['.agent-chat', '.agent-chat-body', '.agent-chat-main', '.eap', '.eap-centre', '.chat-transcript', '.agent-chat-scroll']) {
+  it('accepts each named transparent container', () => {
+    for (const selector of ['.agent-chat', '.agent-chat-body', '.agent-chat-main', '.eap', '.eap-centre']) {
       expect(isEmptySpace($(selector), 300, 200), selector).toBe(true)
     }
   })
 
   it('rejects text, links, code, buttons, inputs, the composer, menus, cards, tabs, the header and the rail', () => {
-    const ui = ['.chat-rows', '.chat-msg', 'article', '.text', '.link', '.code', '.agent-chat-header', 'h2', '.agent-chat-agents', '.approve',
-      '.agent-prompt', '.todo-card', '.todo-card-header', '.chat-composer', '.draft', '.model-picker-chip', '.model-picker-menu', '.item',
+    const ui = ['.chat-transcript', '.chat-rows', '.chat-msg', 'article', '.text', '.link', '.code', '.agent-chat-header', 'h2', '.agent-chat-agents',
+      '.approve', '.agent-prompt', '.todo-card', '.todo-card-header', '.chat-composer', '.draft', '.model-picker-chip', '.model-picker-menu', '.item',
       '.file', '.send', '.agent-chat-rail', '.rr', '.rr-tab', '.rr-body', '.ats', '.ats-tab', '.eap-rail', '.antics-band']
     for (const selector of ui) expect(isEmptySpace($(selector), 300, 200), selector).toBe(false)
     expect(isEmptySpace(null, 300, 200)).toBe(false)
   })
 
+  it('accepts the transcript pane only below its last row: never its padding or margins beside the rows', () => {
+    const scroller = layOutPane()
+    expect(isEmptySpace(scroller, 300, 320)).toBe(true)
+    expect(isEmptySpace(scroller, 300, 300)).toBe(true)
+    // The left padding beside the last line, and the top padding over the first.
+    expect(isEmptySpace(scroller, 110, 290)).toBe(false)
+    expect(isEmptySpace(scroller, 300, 60)).toBe(false)
+  })
+
   it('rejects the transcript pane’s scrollbar strip, right of its client box and below it', () => {
-    const scroller = $('.agent-chat-scroll')
-    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 600 })
-    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
-    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 612, 412))
-    expect(isEmptySpace(scroller, 699, 200)).toBe(true)
-    expect(isEmptySpace(scroller, 700, 200)).toBe(false)
-    expect(isEmptySpace(scroller, 705, 200)).toBe(false)
+    const scroller = layOutPane()
+    expect(isEmptySpace(scroller, 699, 350)).toBe(true)
+    expect(isEmptySpace(scroller, 700, 350)).toBe(false)
+    expect(isEmptySpace(scroller, 705, 350)).toBe(false)
     expect(isEmptySpace(scroller, 300, 450)).toBe(false)
-    // The transcript inside the pane: a point on the pane's strip is never empty, whatever the transcript's own box.
-    expect(isEmptySpace($('.chat-transcript'), 705, 200)).toBe(false)
-    expect(isEmptySpace($('.chat-transcript'), 699, 200)).toBe(true)
   })
 })
 
@@ -149,7 +162,7 @@ let seen: PointerEvent[]
 function listenOn(surface: string): void {
   sent.length = 0
   seen = []
-  hit = $('.chat-transcript')
+  hit = $('.agent-chat-main')
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => hit })
   stop = listenForPokes($(surface), { rise: 60, dooders: () => [LEAD], send: (input) => sent.push(input) })
   document.addEventListener('pointerdown', (event) => seen.push(event))
@@ -169,11 +182,18 @@ describe('the pointer listener on the folder chat: empty space', () => {
   afterEach(() => stop())
 
   it('pokes from empty space near a dooder, taking only that press, and lets it bubble on', () => {
-    const down = click($('.chat-transcript'))
+    const down = click($('.agent-chat-main'))
     expect(down.defaultPrevented).toBe(true)
     expect(seen).toContain(down)
     expect(sent).toEqual([{ kind: 'poke', id: 'lead' }])
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it('takes a press on the transcript pane’s blank room below its last row', () => {
+    const scroller = layOutPane()
+    // Below the rows' bottom (300), inside the pane's client box, 40 px over the dooder's head.
+    expect(click(scroller, 300, 400).defaultPrevented).toBe(true)
+    expect(sent).toEqual([{ kind: 'poke', id: 'lead' }])
   })
 
   it('flings with the drag’s velocity, and keeps text from being selected only during the drag', () => {
@@ -192,13 +212,21 @@ describe('the pointer listener on the folder chat: empty space', () => {
     expect(after.defaultPrevented).toBe(false)
   })
 
-  it('sends nothing for a cancelled press, and nothing once stopped', () => {
+  it('sends nothing for a cancelled press, and the next press pokes again without a restart', () => {
     hit = $('.agent-chat')
-    $('.agent-chat').dispatchEvent(pointer('pointerdown', { x: 280, y: 480, t: 0 }))
+    const cancelled = pointer('pointerdown', { x: 280, y: 480, t: 0 })
+    $('.agent-chat').dispatchEvent(cancelled)
+    expect(cancelled.defaultPrevented).toBe(true)
     window.dispatchEvent(pointer('pointercancel', { x: 280, y: 480, t: 20 }))
     window.dispatchEvent(pointer('pointerup', { x: 280, y: 480, t: 30 }))
+    expect(sent).toEqual([])
+    expect(click($('.agent-chat-main')).defaultPrevented).toBe(true)
+    expect(sent).toEqual([{ kind: 'poke', id: 'lead' }])
+  })
+
+  it('sends nothing once stopped', () => {
     stop()
-    expect(click($('.chat-transcript')).defaultPrevented).toBe(false)
+    expect(click($('.agent-chat-main')).defaultPrevented).toBe(false)
     expect(sent).toEqual([])
   })
 })
@@ -230,9 +258,9 @@ describe('the pointer listener on the folder chat: the UI’s presses', () => {
   })
 
   it('never takes a press far from every dooder, of another button, modified, from a second pointer or while text is selected', () => {
-    expect(click($('.chat-transcript'), 300 - HIT_RADIUS - 2, 480).defaultPrevented).toBe(false)
+    expect(click($('.agent-chat-main'), 300 - HIT_RADIUS - 2, 480).defaultPrevented).toBe(false)
     for (const init of [{ button: 2 }, { shiftKey: true }, { ctrlKey: true }, { isPrimary: false }]) {
-      hit = $('.chat-transcript')
+      hit = $('.agent-chat-main')
       const down = pointer('pointerdown', { x: 280, y: 480, t: 0 }, init)
       hit.dispatchEvent(down)
       window.dispatchEvent(pointer('pointerup', { x: 280, y: 480, t: 30 }, init))
@@ -241,7 +269,31 @@ describe('the pointer listener on the folder chat: the UI’s presses', () => {
     const range = document.createRange()
     range.selectNodeContents($('.text'))
     document.getSelection()!.addRange(range)
-    expect(click($('.chat-transcript')).defaultPrevented).toBe(false)
+    expect(click($('.agent-chat-main')).defaultPrevented).toBe(false)
+    expect(sent).toEqual([])
+  })
+})
+
+describe('the pointer listener on the folder chat: open popups and selection drags', () => {
+  beforeEach(() => listenOn('.agent-chat'))
+  afterEach(() => stop())
+
+  it('never takes a press while a menu is open in the surface (the press dismisses it), and pokes again once it closes', () => {
+    $('.model-picker-chip').setAttribute('aria-expanded', 'true')
+    expect(click($('.agent-chat-main')).defaultPrevented).toBe(false)
+    expect(sent).toEqual([])
+    $('.model-picker-chip').setAttribute('aria-expanded', 'false')
+    expect(click($('.agent-chat-main')).defaultPrevented).toBe(true)
+    expect(sent).toEqual([{ kind: 'poke', id: 'lead' }])
+  })
+
+  it('never takes a selection drag from the pane’s margin beside the last line', () => {
+    const scroller = layOutPane()
+    const down = click(scroller, 110, 290)
+    expect(down.defaultPrevented).toBe(false)
+    const selecting = new Event('selectstart', { bubbles: true, cancelable: true })
+    $('.text').dispatchEvent(selecting)
+    expect(selecting.defaultPrevented).toBe(false)
     expect(sent).toEqual([])
   })
 })
