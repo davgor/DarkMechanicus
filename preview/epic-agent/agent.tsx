@@ -644,6 +644,34 @@ function bubblePlaced(bubble: HTMLElement, actor: HTMLElement, stage: HTMLElemen
 }
 
 /**
+ * The open model menu over a shown speech bubble (DM-1085): whether the bubble's box overlaps the menu's, how many of
+ * the menu's visible items there are, and which of them a hit test at the item's centre finds covered by something
+ * else (the bubble, if it painted over the menu). The bubble layer takes no pointer events, so for this one synchronous
+ * test it takes them (nothing paints in between), then gives them up again. Null with no open menu or no bubble.
+ */
+function menuOverBubble(): { overlap: boolean; items: number; covered: string[] } | null {
+  const menu = $('.model-picker-menu')
+  const layer = $('.antics-bubbles')
+  const bubble = layer === null ? null : $('.antics-bubble', layer)
+  if (menu === null || layer === null || bubble === null || bubble.style.visibility === 'hidden') return null
+  const box = menu.getBoundingClientRect()
+  const shown = bubble.getBoundingClientRect()
+  const overlap = shown.left < box.right && shown.right > box.left && shown.top < box.bottom && shown.bottom > box.top
+  const centres = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].map((item) => {
+    const rect = item.getBoundingClientRect()
+    return { name: text(item) ?? '', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }).filter(({ x, y }) => x > box.left && x < box.right && y > box.top && y < box.bottom && x < innerWidth && y < innerHeight)
+  layer.style.pointerEvents = 'auto'
+  try {
+    const covered = centres.filter(({ x, y }) => !menu.contains(document.elementFromPoint(x, y)))
+      .map(({ name, x, y }) => `${name} -> ${document.elementFromPoint(x, y)?.className ?? 'nothing'}`)
+    return { overlap, items: centres.length, covered }
+  } finally {
+    layer.style.pointerEvents = ''
+  }
+}
+
+/**
  * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
  * computed pointer-events and z-index, the floor band and floor line, the actors drawn (each one's role, lead flag,
  * action, box and feet in the window, and the fraction of it no opaque card or pane covers) and the frame cost measured.
@@ -932,6 +960,25 @@ const agentStates: Record<string, StateDef> = {
       await reachAnticsStage('section.agent-chat')
       await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
       await until(() => bubbleObservations()?.placed, 'a speech bubble placed over a dooder in the floor band')
+    }
+  },
+  // DM-1085: a bubble over the floor band while the composer's model menu is open upward over it: the menu paints above
+  // the bubble layer (its glass pane is lifted while the popup is open). The cast is reached before the menu opens, since
+  // the open menu covers some dooders.
+  'antics-bubble-menu': {
+    mount: 'models',
+    chatId: 'fixture-cast',
+    seed: (context) => {
+      context.chatApi.snapshotResult = { ok: true, data: { ...anticsBubbleSnapshot(), model: 'anthropic/claude-opus-5-5', thinking: 'high' } }
+      context.chatApi.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    },
+    reach: async () => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await clickWhenPresent(() => $('.model-picker-chip'), 'the model chip')
+      await until(() => $('.model-picker-menu [role="group"][aria-label="Effort"]'), 'the open model menu')
+      await until(() => menuOverBubble()?.overlap, 'a speech bubble placed under the open model menu')
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
@@ -2250,7 +2297,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     ...deliveryObservations(),
     ...polishObservations(),
     browserPanel: browserObservations(), antics: anticsObservations(), bubble: bubbleObservations(), dialog: dialogObservations(),
-    errors: [...window.__errors]
+    menuOverBubble: menuOverBubble(), errors: [...window.__errors]
   }
 }
 
@@ -2390,7 +2437,7 @@ const SIZED_STATES: Record<string, true> = {
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true, 'antics-cast': true,
-  'antics-cast-techmarine': true, 'antics-bubble': true
+  'antics-cast-techmarine': true, 'antics-bubble': true, 'antics-bubble-menu': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

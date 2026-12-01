@@ -392,6 +392,7 @@ function passingAnticsStates() {
     ...sized('antics-cast', { ...chat, antics: CAST }),
     ...sized('antics-cast-techmarine', { railLeft: 744, antics: CAST_TECHMARINE }),
     ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
+    ['antics-bubble-menu-1024', ready('antics-bubble-menu-1024', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } })],
     ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
   ])
 }
@@ -545,7 +546,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 100 states once each, in capture order', () => {
+  it('lists the 101 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -559,6 +560,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
       'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
+      'antics-bubble-menu-1024',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -568,7 +570,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([100, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([101, true])
   })
 })
 
@@ -590,9 +592,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1515 s overall bound: 100 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1530 s overall bound: 101 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_515_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_530_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -967,6 +969,17 @@ describe('capture-agent-chat: antics-bubble', () => {
     expect(with_('antics-bubble-1440', { text: 'x'.repeat(59) + '🛠' })).toEqual([])
     expect(with_('antics-bubble-1024', { placed: false })).toEqual([expect.stringMatching(/expected the bubble is placed over a dooder standing in the floor band/)])
     expect(with_('antics-bubble-1024', { speaker: { ...BUBBLE.speaker, inBand: false } })).toHaveLength(1)
+  })
+
+  it('fails the open model menu over a bubble unless every visible item’s centre hits the menu', () => {
+    const record = records['antics-bubble-menu-1024']
+    const with_ = (menuOverBubble) => validateObservations('antics-bubble-menu-1024', { ...record, observations: { ...record.observations, menuOverBubble } })
+    expect(viewportOf('antics-bubble-menu-1024')).toEqual({ width: 1024, height: 768 })
+    expect(with_({ overlap: true, items: 6, covered: [] })).toEqual([])
+    expect(with_({ overlap: true, items: 6, covered: ['High -> antics-bubble'] }))
+      .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
+    expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
+    expect(with_(null)).toHaveLength(2)
   })
 })
 

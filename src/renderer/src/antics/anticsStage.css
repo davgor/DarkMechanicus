@@ -45,8 +45,10 @@
 }
 
 /* The speech bubble layer (DM-1085): the stage's sibling, over the whole surface like the stage but above the panes'
-   glass (z-index 1 beats every z-index auto pane; menus, popovers and dialogs stack higher still), so a line is never
-   blurred. Decoration like the stage: aria-hidden, no pointer events, nothing in it focusable. */
+   glass (z-index 1 beats every z-index auto pane), so a line is never blurred. Decoration like the stage: aria-hidden,
+   no pointer events, nothing in it focusable. A popup's own z-index does not reach it: a glass pane's backdrop-filter
+   makes the pane a stacking context, so a menu inside (the composer's model menu, the Browser rail's Sites and camera
+   popovers) stacks only within its pane, which sits at z-index auto. The rule below lifts that pane over the layer. */
 .antics-bubbles {
   position: absolute;
   inset: 0;
@@ -54,6 +56,14 @@
   overflow: hidden;
   pointer-events: none;
   user-select: none;
+}
+
+/* A glass pane on an Antics surface whose popup is open (its trigger: aria-haspopup with aria-expanded="true") paints
+   above the bubble layer, so a bubble never covers the open menu or popover. Dialogs render outside the panes and keep
+   their own stacking. */
+:where(.agent-chat, .eap) :is(.glass, .glass-strong):has([aria-haspopup][aria-expanded='true']) {
+  position: relative;
+  z-index: 2;
 }
 
 /* One line, placed over its speaker's head by AnticsBubble.tsx (`placeBubble`), its tail at --antics-tail-x. */
