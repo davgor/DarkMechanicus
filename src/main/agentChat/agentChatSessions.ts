@@ -25,7 +25,7 @@ import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './a
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
-import { maskAgentChatSecretsDeep as mask } from './secretMask'
+import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'

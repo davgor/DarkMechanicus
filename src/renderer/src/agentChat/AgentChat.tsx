@@ -8,6 +8,7 @@ import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
 import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import { bubbleLines } from '../antics/bubbles'
 import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
 import { useOpenRepairs } from '../epic/useEpicRepairs'
 import { useNeedsYou } from './useNeedsYou'
@@ -130,7 +131,8 @@ function LiveChatStage({ folder, chatId, chat, state, api }: { folder: string | 
   const repairs = useMemo(() => open.filter((repair) => repair.callerChatId === chatId), [open, chatId])
   const input = folderCastInput({ chat: { role, runId, repairIncidentId }, items: state.items, pending: state.pending, attention, repairs })
   const stage = useAnticsCast(folder, chatId, input)
-  return <AnticsStage cast={stage.cast} seed={stage.seed} />
+  const lines = useMemo(() => bubbleLines(state.items), [state.items])
+  return <AnticsStage cast={stage.cast} seed={stage.seed} lines={lines} />
 }
 
 /** The chat's own stage; none when `shown` is false (the epic Agent tab's chat, which sits on the tab's one stage). */

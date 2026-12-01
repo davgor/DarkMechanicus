@@ -484,7 +484,7 @@ describe('the blurred-display contrast set', () => {
     const result = contrastSet({ theme })
     expect(result.passes).toBe(true)
     expect(result.lightestAlpha).toBe(theme.pane.a)
-    expect(result.layers.map((l) => l.name)).toContain('bubble fill --panel-3')
+    expect(result.layers.map((l) => l.name)).toContain('bubble fill --antics-bubble')
   }, 60_000)
 })
 

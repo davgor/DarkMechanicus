@@ -13,7 +13,7 @@
  */
 import type { Debugger, NativeImage } from 'electron'
 import { BrowserControlError, type BrowserErrorCode, type BROWSER_KEYS } from '../../shared/browser/browserControl'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
 type BrowserKey = (typeof BROWSER_KEYS)[number]
 

@@ -43,3 +43,62 @@
   flex: 0 0 var(--antics-band, 0px);
   pointer-events: none;
 }
+
+/* The speech bubble layer (DM-1085): the stage's sibling, over the whole surface like the stage but above the panes'
+   glass (z-index 1 beats every z-index auto pane), so a line is never blurred. Decoration like the stage: aria-hidden,
+   no pointer events, nothing in it focusable. A popup's own z-index does not reach it: a glass pane's backdrop-filter
+   makes the pane a stacking context, so a menu inside (the composer's model menu, the Browser rail's Sites and camera
+   popovers) stacks only within its pane, which sits at z-index auto. The rule below lifts that pane over the layer. */
+.antics-bubbles {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* A glass pane on an Antics surface whose popup is open (its trigger: aria-haspopup with aria-expanded="true") paints
+   above the bubble layer, so a bubble never covers the open menu or popover. Dialogs render outside the panes and keep
+   their own stacking. */
+:where(.agent-chat, .eap) :is(.glass, .glass-strong):has([aria-haspopup][aria-expanded='true']) {
+  position: relative;
+  z-index: 2;
+}
+
+/* One line, placed over its speaker's head by AnticsBubble.tsx (`placeBubble`), its tail at --antics-tail-x. */
+.antics-bubble {
+  position: absolute;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--antics-bubble);
+  box-shadow: 0 4px 12px rgba(9, 7, 6, 0.45);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.antics-bubble::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--antics-tail-x, 50%) - 6px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--line-strong);
+  background: var(--antics-bubble);
+  transform: rotate(45deg);
+}
+
+.antics-bubble[data-placement='above']::after {
+  bottom: -6px;
+  border-width: 0 1px 1px 0;
+}
+
+.antics-bubble[data-placement='below']::after {
+  top: -6px;
+  border-width: 1px 0 0 1px;
+}

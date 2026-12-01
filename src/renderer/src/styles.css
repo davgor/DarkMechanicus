@@ -61,6 +61,10 @@
      holds it at 4.5:1 on --panel and on every glass tint over the brightest backdrop glow. */
   --role-techmarine: #f07a60;
 
+  /* Antics speech bubble (DM-1085): an opaque warm gunmetal a shade browner than --panel-3, so a bubble reads as the
+     scene's, not a menu. --ink on it is 12.22:1; it is the bubble fill in the Antics contrast set (check-atlas --contrast-set). */
+  --antics-bubble: #2e2419;
+
   /* Glass: frosted panels over a brass/crimson glow on the Agent surface. --glass-bg is a --panel tint for the chat
      header, rail, docked prompt cards and composer; --glass-bg-strong is a near-solid --bg tint for menus and cards that
      float over the transcript; --glass-bg-pane is the transcript pane's --bg tint, the lowest that keeps --muted at

@@ -38,7 +38,8 @@ export const STATES = Object.freeze([
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
-  'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440',
+  'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
+  'antics-bubble-menu-1024',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -160,7 +161,7 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -240,6 +241,31 @@ const REPAIR_CHECKS = [
   ['the Techmarine plays repair at the repair cogitator', (o) => techmarineOf(o)?.action === 'repair'
     && techmarineOf(o).right > o.antics.repairStation?.left && techmarineOf(o).left < o.antics.repairStation?.right,
   (o) => JSON.stringify([techmarineOf(o), o.antics?.repairStation])]
+]
+/**
+ * The speech bubble state's checks (DM-1085): a bubble shown over a dooder standing in the floor band, in a layer above
+ * the glass (the stage's next sibling at z-index 1) that is decoration only (aria-hidden, no pointer events), its line
+ * plain text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker.
+ */
+const BUBBLE_CHECKS = [
+  ['the bubble layer follows the stage above the glass: z-index 1, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
+    && o.bubble.layer.zIndex === '1' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
+  (o) => JSON.stringify(o.bubble?.layer)],
+  ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
+    && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
+  ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])]
+]
+/**
+ * The open-menu-over-bubble state's checks (DM-1085): the composer's model menu is open over a shown bubble, and a hit
+ * test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the glass pane owning
+ * an open popup is lifted above the bubble layer).
+ */
+const MENU_OVER_BUBBLE_CHECKS = [
+  ['the open model menu overlaps a shown speech bubble', (o) => o.menuOverBubble?.overlap === true && o.menuOverBubble.items > 0,
+    (o) => JSON.stringify(o.menuOverBubble)],
+  ['every visible menu item’s centre hits the menu, not the bubble', (o) => Array.isArray(o.menuOverBubble?.covered)
+    && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
 ]
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
@@ -547,6 +573,8 @@ const STATE_CHECKS = {
   'antics-cast': anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'),
   'antics-cast-techmarine': [...anticsStageChecks('epic', 'magos techmarine acolyte inquisitor servitor', 'working repairing working waiting working'),
     ...REPAIR_CHECKS],
+  'antics-bubble': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...BUBBLE_CHECKS],
+  'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [

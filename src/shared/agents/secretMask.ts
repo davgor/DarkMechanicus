@@ -1,5 +1,5 @@
 import { GRANT_TOKEN, GRANT_TOKEN_MASK } from '../../core/storedSecrets'
-import { maskClaimTokensDeep } from '../agents/claimTokenMask'
+import { maskClaimTokensDeep } from '../../core/claimTokenMask'
 
 function maskGrants(value: unknown): unknown {
   if (typeof value === 'string') return value.replace(GRANT_TOKEN, GRANT_TOKEN_MASK)
