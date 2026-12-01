@@ -290,15 +290,19 @@ describe('the glass contrast over the backdrop, and the stage under the panes', 
 
   it('lays the Antics stage under the Agent stage and glass on its rail, prompt cards, composer and transcript', () => {
     const rule = (sheet: string, selector: string): Record<string, string> | undefined => rulesOf(SHEETS[sheet] ?? '').get(selector)
-    // The chat and the epic stage paint no backdrop of their own: each isolates a stacking context, and the Antics
-    // stage inside it fills it at z-index -1, over the surface and under every pane, and takes no pointer events.
+    // The chat and the epic stage paint no backdrop of their own and make no stacking context (a dialog rendered inside
+    // must still stack against the page): the Antics stage fills each at z-index 0 and its other children paint after.
     for (const [sheet, selector] of [['./agentChat/agentChat.css', '.agent-chat'], ['./epic/epicAgentPanel.css', '.eap']] as const) {
-      expect(rule(sheet, selector), selector).toMatchObject({ position: 'relative', isolation: 'isolate' })
+      expect(rule(sheet, selector), selector).toMatchObject({ position: 'relative' })
+      expect(rule(sheet, selector), selector).not.toHaveProperty('isolation')
+      expect(rule(sheet, selector), selector).not.toHaveProperty('z-index')
       expect(rule(sheet, selector)?.background, selector).toBeUndefined()
     }
     expect(rule('./antics/anticsStage.css', '.antics-stage')).toMatchObject({
-      position: 'absolute', inset: '0', 'z-index': '-1', 'pointer-events': 'none', 'background-color': 'var(--bg)'
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none', 'background-color': 'var(--bg)'
     })
+    // Every other child of the surface is positioned (z-index auto), so it paints after the stage.
+    expect(SHEETS['./antics/anticsStage.css']).toMatch(/:where\(\.agent-chat, \.eap\) > :where\(:not\(\.antics-stage\)\) \{\s*position: relative;\s*\}/)
     // The glass classes bring their own surface; a component background or border here would cover them.
     for (const [sheet, selector] of [
       ['./components/rightRail.css', '.rr'],

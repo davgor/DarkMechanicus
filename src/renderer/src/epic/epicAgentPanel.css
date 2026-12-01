@@ -1,8 +1,7 @@
 /* One Antics stage for the whole Agent tab (antics/anticsStage.css), behind the tabs, the chat and the rail; the chat
-   inside draws none of its own (`backdrop={false}`). */
+   inside draws none of its own (`backdrop={false}`). No stacking context here: the tab strip's dialogs render inside. */
 .eap {
   position: relative;
-  isolation: isolate;
   display: flex;
   flex: 1;
   min-height: 0;

@@ -470,6 +470,22 @@ async function reachAnticsStage(surface: string): Promise<void> {
 }
 
 /**
+ * An open dialog's modality: what the page hits at the centre of the run bar's Pause run button, which a modal
+ * dialog's backdrop must cover (the tab strip's dialogs render inside the Agent stage, not in a portal).
+ */
+function dialogObservations(): Record<string, unknown> | null {
+  const dialog = $('.dialog-backdrop [role="dialog"]')
+  const pause = buttonNamed('Pause run')
+  if (dialog === null || pause === null) return null
+  const box = pause.getBoundingClientRect()
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  return {
+    title: text(dialog.querySelector('.dialog-title')),
+    pauseHit: hit === null ? null : hit.closest('.dialog-backdrop') !== null ? 'dialog-backdrop' : hit.closest('button') === pause ? 'pause-button' : hit.tagName.toLowerCase()
+  }
+}
+
+/**
  * The Antics stage: where it sits (the first child of its surface, under every pane), its observation surface, the
  * computed pointer-events and z-index, the actors drawn and the frame cost measured.
  */
@@ -721,6 +737,21 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await reachAnticsStage('section.eap')
+    }
+  },
+  // The tab strip's Stop dialog over the epic Agent tab: modal over the whole page, the run bar under its backdrop.
+  'epic-agent-dialog': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await chatLoaded()
+      await reachAnticsStage('section.eap')
+      await clickWhenPresent(() => buttonNamed('Stop Lexmechanic'), 'the Lexmechanic tab’s ✕')
+      await until(() => $('.dialog-backdrop [role="dialog"]'), 'the Stop dialog')
     }
   },
   // The folder chat over its own backdrop: frosted header, open Agents rail and transcript pane.
@@ -2003,7 +2034,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
-    browserPanel: browserObservations(), antics: anticsObservations(),
+    browserPanel: browserObservations(), antics: anticsObservations(), dialog: dialogObservations(),
     errors: [...window.__errors]
   }
 }
@@ -2140,7 +2171,7 @@ const SIZED_STATES: Record<string, true> = {
   'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
-  'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true
+  'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

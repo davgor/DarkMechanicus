@@ -28,6 +28,10 @@ interface Props {
   seed: number
 }
 
+/** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
+export const RELAYOUT_MS = 150
+
+/** The stage's size: measured at once on mount, then on the trailing edge of each burst of resizes (a dragged window edge). */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
   const [size, setSize] = useState<Size>({ width: 0, height: 0 })
   useEffect(() => {
@@ -36,9 +40,16 @@ function useStageSize(stage: RefObject<HTMLElement>): Size {
     measure()
     // An environment without the observer (a test DOM) keeps the first measure.
     if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(measure)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer)
+      timer = setTimeout(measure, RELAYOUT_MS)
+    })
     observer.observe(element)
-    return () => observer.disconnect()
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
   }, [stage])
   return size
 }

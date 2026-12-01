@@ -1,10 +1,13 @@
-/* The Antics stage fills its surface (a folder GUI chat, or the epic Agent tab's stage) behind every pane: the surface
-   isolates a stacking context, so z-index -1 paints the stage over the surface itself and under all its content. The
-   backdrop sits on the floor line the scene map lays out (`layoutScene`: cover, bottom-aligned). */
+/* The Antics stage fills its surface (a folder GUI chat, or the epic Agent tab's stage) behind every pane. The surface
+   is positioned but makes no stacking context of its own (no isolation, no z-index), so a dialog rendered inside it
+   (the tab strip's Stop and Start-or-reopen dialogs) still stacks against the whole page. The stage is the surface's
+   first child at z-index 0; every later child is positioned with z-index auto, so it paints after the stage, and any
+   z-index inside a pane (menus, popovers, docked cards) keeps its place in the page as before. The backdrop sits on the
+   floor line the scene map lays out (`layoutScene`: cover, bottom-aligned). */
 .antics-stage {
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   overflow: hidden;
   pointer-events: none;
   user-select: none;
@@ -12,6 +15,11 @@
   background-position: center bottom;
   background-repeat: no-repeat;
   background-size: cover;
+}
+
+/* Zero specificity: a pane that positions itself (absolute, sticky) keeps its own rule. */
+:where(.agent-chat, .eap) > :where(:not(.antics-stage)) {
+  position: relative;
 }
 
 .antics-prop,

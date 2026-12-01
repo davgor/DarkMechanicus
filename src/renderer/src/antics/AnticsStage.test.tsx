@@ -10,7 +10,7 @@ import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
-import { AnticsStage, STILL_STEPS } from './AnticsStage'
+import { AnticsStage, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
 import { chatCast, FIXTURE_HORDE } from './cast'
 import type { DooderSpec } from './engine/behaviors'
@@ -25,7 +25,12 @@ let nextFrame = 1
 let requested = 0
 const sightings: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = []
 
+let resized: () => void = () => undefined
+
 class SizeObserver {
+  constructor(callback: () => void) {
+    resized = callback
+  }
   observe(): void {}
   disconnect(): void {}
 }
@@ -101,7 +106,7 @@ function declarations(sheet: string, selector: string): Record<string, string> {
 }
 
 describe('the Antics stage behind a folder GUI chat', () => {
-  it('is the chat’s first child, under every pane: the chat isolates, the stage sits at z-index -1 and takes no pointer events', async () => {
+  it('is the chat’s first child, under every pane: no stacking context in the chat, the stage at z-index 0 without pointer events', async () => {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
     const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
@@ -113,9 +118,10 @@ describe('the Antics stage behind a folder GUI chat', () => {
     expect(chat.querySelector('.agent-chat-header')!.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
     expect(stage.dataset.anticsLead).toBe('magos')
-    expect(declarations('agentChat/agentChat.css', '.agent-chat')).toMatchObject({ position: 'relative', isolation: 'isolate' })
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).toMatchObject({ position: 'relative' })
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).not.toHaveProperty('isolation')
     expect(declarations('antics/anticsStage.css', '.antics-stage')).toMatchObject({
-      position: 'absolute', inset: '0', 'z-index': '-1', 'pointer-events': 'none'
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none'
     })
   })
 
@@ -217,6 +223,36 @@ describe('the Antics stage cleanup and layout', () => {
     expect(frames.size).toBe(1)
     view.unmount()
     expect(frames.size).toBe(0)
+  })
+})
+
+describe('the Antics stage relayout on resize', () => {
+  it('lays the scene out again only once a burst of resizes has settled for RELAYOUT_MS, keeping the scene until then', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { stage } = mount()
+      run(0, 1000)
+      const props = stage.querySelectorAll('.antics-prop').length
+      const step = Number(stage.dataset.anticsStep)
+      expect(step).toBeGreaterThan(0)
+      // A dragged window edge: a resize every 16 ms; the scene keeps running unchanged meanwhile.
+      for (let index = 0; index < 10; index++) {
+        size = { width: 1200 - index * 30, height: 800 }
+        act(() => { resized(); vi.advanceTimersByTime(16) })
+      }
+      expect(stage.querySelectorAll('.antics-prop')).toHaveLength(props)
+      tick(1016)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+      act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 17) })
+      tick(1032)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+      // Settled: one relayout at the final size restarts the scene from its doors.
+      act(() => { vi.advanceTimersByTime(1) })
+      tick(1048)
+      expect(Number(stage.dataset.anticsStep)).toBeLessThan(step)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('draws the scene but no dooder on a stage too flat for the map’s door, and runs no loop', () => {

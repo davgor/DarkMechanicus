@@ -37,7 +37,7 @@ export const STATES = Object.freeze([
   'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
-  'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440',
+  'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -197,14 +197,14 @@ const GLASS_STAGE_CHECKS = [
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
 ]
 /**
- * The Antics stage behind a surface: one stage, its first child, under every pane (z-index -1 in the isolated surface),
- * decoration only (aria-hidden, no pointer events), the scene laid out and every fixture dooder drawn, the Magos
- * leading, with the frame cost measured over 120 frames.
+ * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
+ * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
+ * the scene laid out and every fixture dooder drawn, the Magos leading, with the frame cost measured over 120 frames.
  */
 const anticsStageChecks = (surface) => [
   [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
     && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
-  ['the stage sits under every pane: z-index -1 in an isolated surface', (o) => o.antics?.zIndex === '-1' && o.antics.surfaceIsolated === true,
+  ['the stage sits under every pane: z-index 0 in a surface that isolates nothing', (o) => o.antics?.zIndex === '0' && o.antics.surfaceIsolated === false,
     (o) => JSON.stringify([o.antics?.zIndex, o.antics?.surfaceIsolated])],
   ['the stage is decoration: aria-hidden and no pointer events', (o) => o.antics?.ariaHidden === 'true' && o.antics.pointerEvents === 'none',
     (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
@@ -215,6 +215,11 @@ const anticsStageChecks = (surface) => [
   (o) => JSON.stringify(o.antics)],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
     (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])]
+]
+/** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
+const DIALOG_CHECKS = [
+  ['the Stop dialog is open', (o) => o.dialog?.title === 'Stop the Lexmechanic?', (o) => JSON.stringify(o.dialog)],
+  ['the run bar’s Pause run button lies under the dialog’s backdrop', (o) => o.dialog?.pauseHit === 'dialog-backdrop', (o) => JSON.stringify(o.dialog)]
 ]
 /** A role-picker state's cards as the page measured them; empty when it reported none. */
 const roleCards = (o) => Array.isArray(o.rolePicker?.cards) ? o.rolePicker.cards : []
@@ -489,6 +494,7 @@ const STATE_CHECKS = {
   ],
   'antics-stage-folder': [...anticsStageChecks('folder'), ...GLASS_STAGE_CHECKS],
   'antics-stage-epic': [...anticsStageChecks('epic'), ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
     ...GLASS_STAGE_CHECKS,
