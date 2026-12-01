@@ -350,13 +350,15 @@ function pushEvent(world: World, event: AnticsEvent | null): void {
 /**
  * Adds real elapsed time and runs the whole steps it covers, at most `MAX_STEPS_PER_ADVANCE`; the fraction of a step
  * left over carries to the next call. `inputs` apply at the next step that runs. Returns the steps run: a frame with
- * none has nothing new to draw.
+ * none has nothing new to draw. `run` is the step itself: the world's own by default, or the behaviours'
+ * (`stepAntics`), which steps the world and then lets every dooder decide.
  */
-export function advance(world: World, elapsedMs: number, inputs: readonly AnticsInput[] = []): number {
+export function advance(world: World, elapsedMs: number, inputs: readonly AnticsInput[] = [],
+  run: (world: World) => void = step): number {
   if (inputs.length > 0) world.pending.push(...inputs)
   world.accumulator += Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0
   const steps = Math.min(MAX_STEPS_PER_ADVANCE, Math.floor(world.accumulator / STEP_MS))
-  for (let i = 0; i < steps; i++) step(world)
+  for (let i = 0; i < steps; i++) run(world)
   world.accumulator -= steps * STEP_MS
   if (world.accumulator >= STEP_MS) world.accumulator %= STEP_MS
   return steps

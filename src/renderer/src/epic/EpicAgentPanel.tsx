@@ -37,6 +37,8 @@ import { repairTabName } from './agentTabs'
 import { useEpicRepairs, type EpicRepair } from './useEpicRepairs'
 import type { WorkspaceHandle } from './useWorkspace'
 import { useWatchedMailFolders } from '../agents/useAgentMail'
+import { AnticsStage } from '../antics/AnticsStage'
+import { chatCast, type StageCast } from '../antics/cast'
 
 /** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
 interface ChatPlace {
@@ -254,7 +256,7 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
     return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}
       agentChip={`${name} · ${agentName(chat.agent, ws.orchestration.agents)}`} context={ws.data.epic.title} epic={epic}
       skitarii={ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'} browser={window.dm.browser}
-      shareImages={shareImages} />
+      shareImages={shareImages} backdrop={false} />
   }
   return <TerminalChat ws={ws} place={place} chat={chat} name={name} />
 }
@@ -398,6 +400,15 @@ function useSelection(ws: WorkspaceHandle) {
   return { ...stageChats, chat, lead, watched, onLoaded, nodes, counts }
 }
 
+/**
+ * The epic stage's cast: the selected tab's chat in its own folder (a Techmarine tab's chat lives in the source folder),
+ * its Techmarine `fixed` once the repair's fix is available, else `repairing`.
+ */
+function selectedCast(folder: string, chat: ChatRecord, repairs: readonly EpicRepair[]): StageCast {
+  const state = repairs.find((item) => item.chat.id === chat.id)?.state
+  return chatCast(folder, chat.id, chat, state === undefined || state === 'repairing' ? 'repairing' : 'fixed')
+}
+
 export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const folder = ws.folder.path
   const { chats, repairs, stage, placeOf, chat, lead, watched, onLoaded, nodes, counts } = useSelection(ws)
@@ -407,9 +418,10 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   // thread, whose view has no composer that takes images.
   const [composerImages, setComposerImages] = useState<ChatImagesHandle | null>(null)
   if (chat === undefined) {
-    return <section aria-label="Agent chat" className="eap"><NoAgents ws={ws} /></section>
+    return <section aria-label="Agent chat" className="eap"><AnticsStage cast={[]} seed={1} /><NoAgents ws={ws} /></section>
   }
   const place = placeOf(chat.id)
+  const cast = selectedCast(place.folder, chat, repairs)
   const threadId = ws.state.agentChatId === chat.id ? ws.state.agentThreadId : null
   const onSelect = (id: string): void => {
     const owner = owningChatId(nodes, id)
@@ -420,6 +432,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const { names, waiting } = tabInputs(nodes, counts)
   return (
     <section aria-label="Agent chat" className="eap">
+      <AnticsStage cast={cast.cast} seed={cast.seed} />
       {lead !== null && <TranscriptFeed folder={folder} chatId={lead} onLoaded={onLoaded} />}
       {chat.id !== lead && <TranscriptFeed folder={place.folder} chatId={chat.id} onLoaded={onLoaded} />}
       <div className="eap-centre">

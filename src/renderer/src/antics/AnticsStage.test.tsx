@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { act, cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { ManualScheduler } from '../__mocks__/manualScheduler'
+import { settle } from '../__mocks__/settle'
+import { AgentChat } from '../agentChat/AgentChat'
+import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
+import { AnticsStage, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
+import { ROLE_SHEETS, sheetUrl } from './anticsArt'
+import { chatCast, FIXTURE_HORDE } from './cast'
+import type { DooderSpec } from './engine/behaviors'
+
+const RENDERER = join(__dirname, '..')
+let reduced = false
+let visible = true
+let size = { width: 1200, height: 800 }
+const mediaListeners = new Set<() => void>()
+const frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 1
+let requested = 0
+const sightings: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = []
+
+let resized: () => void = () => undefined
+
+class SizeObserver {
+  constructor(callback: () => void) {
+    resized = callback
+  }
+  observe(): void {}
+  disconnect(): void {}
+}
+
+class SightObserver {
+  constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+    sightings.push(callback)
+  }
+  observe(): void {}
+  disconnect(): void {}
+}
+
+/** Runs every pending animation frame at `time`. */
+function tick(time: number): void {
+  const pending = [...frames.values()]
+  frames.clear()
+  act(() => pending.forEach((frame) => frame(time)))
+}
+
+/** Runs frames from `from` up to `to`, one per `every` ms. */
+function run(from: number, to: number, every = 16): void {
+  for (let time = from; time <= to; time += every) tick(time)
+}
+
+const LEAD: DooderSpec = { id: 'lead', role: 'magos', state: 'working', lead: true }
+const CAST: DooderSpec[] = [LEAD, ...FIXTURE_HORDE]
+
+function mount(cast: readonly DooderSpec[] = CAST, seed = 7) {
+  const view = render(<AnticsStage cast={cast} seed={seed} />)
+  const stage = view.container.querySelector<HTMLElement>('.antics-stage')!
+  const actor = (id: string): HTMLElement => stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!
+  return { ...view, stage, actor }
+}
+
+beforeEach(() => {
+  reduced = false
+  visible = true
+  size = { width: 1200, height: 800 }
+  frames.clear()
+  nextFrame = 1
+  requested = 0
+  sightings.length = 0
+  vi.stubGlobal('ResizeObserver', SizeObserver)
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = nextFrame++
+    requested += 1
+    frames.set(id, callback)
+    return id
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return reduced },
+    addEventListener: (_name: string, callback: () => void) => mediaListeners.add(callback),
+    removeEventListener: (_name: string, callback: () => void) => mediaListeners.delete(callback)
+  }))
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => size.width })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => size.height })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  mediaListeners.clear()
+})
+
+/** A stylesheet's declarations for one selector, from the source file (jsdom applies no imported CSS). */
+function declarations(sheet: string, selector: string): Record<string, string> {
+  const css = readFileSync(join(RENDERER, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const block = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  return Object.fromEntries(block.split(';').map((line) => line.split(':').map((part) => part.trim())).filter(([name]) => name)
+    .map(([name, ...value]) => [name!, value.join(':')]))
+}
+
+describe('the Antics stage behind a folder GUI chat', () => {
+  it('is the chat’s first child, under every pane: no stacking context in the chat, the stage at z-index 0 without pointer events', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+    const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
+      chat={{ role: 'orchestrator', runId: 'rn_1' }} />)
+    await settle()
+    const chat = view.getByRole('region', { name: 'Magos chat' })
+    const stage = chat.firstElementChild as HTMLElement
+    expect(stage.className).toBe('antics-stage')
+    expect(chat.querySelector('.agent-chat-header')!.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    expect(stage.dataset.anticsLead).toBe('magos')
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).toMatchObject({ position: 'relative' })
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).not.toHaveProperty('isolation')
+    expect(declarations('antics/anticsStage.css', '.antics-stage')).toMatchObject({
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none'
+    })
+  })
+
+  it('draws no stage of its own with backdrop={false}, as inside the epic Agent tab', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+    const view = render(<AgentChat folder={null} chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()} backdrop={false} />)
+    await settle()
+    expect(view.container.querySelector('.antics-stage')).toBeNull()
+  })
+
+  it('is aria-hidden and holds nothing focusable', () => {
+    const { stage } = mount()
+    expect(stage.getAttribute('aria-hidden')).toBe('true')
+    expect(stage.querySelectorAll('a, button, input, [tabindex]')).toHaveLength(0)
+    expect(stage.hasAttribute('tabindex')).toBe(false)
+  })
+})
+
+describe('the Antics stage loop', () => {
+  it('advancing time moves the dooders, and a frame without a whole step draws nothing new', () => {
+    const { stage, actor } = mount()
+    expect(frames.size).toBe(1)
+    expect(stage.dataset.anticsPaused).toBe('false')
+    run(0, 200)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
+    expect(actor('fixture-acolyte').style.display).toBe('')
+    const left = actor('fixture-acolyte').style.left
+    run(216, 3000)
+    expect(actor('fixture-acolyte').style.left).not.toBe(left)
+    const step = stage.dataset.anticsStep
+    const drawn = actor('fixture-acolyte').getAttribute('style')
+    tick(3000) // no time passed since the last frame: no step runs
+    expect(stage.dataset.anticsStep).toBe(step)
+    expect(actor('fixture-acolyte').getAttribute('style')).toBe(drawn)
+  })
+
+  it('draws each dooder from its role’s atlas, at its pose', () => {
+    const { stage, actor } = mount()
+    run(0, 1500)
+    expect(stage.dataset.anticsActors).toBe('4')
+    for (const spec of CAST) {
+      const element = actor(spec.id)
+      const action = element.dataset.action!
+      expect(element.style.backgroundImage).toBe(`url("${ROLE_SHEETS[spec.role].images[action]}")`)
+      expect(parseFloat(element.style.width)).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('the Antics stage pausing and cleanup', () => {
+  it('runs no frame while the page is hidden, and resumes when it shows again', () => {
+    const { stage } = mount()
+    run(0, 100)
+    visible = false
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    const before = requested
+    const step = stage.dataset.anticsStep
+    run(116, 2000)
+    expect(requested).toBe(before)
+    expect(stage.dataset.anticsStep).toBe(step)
+    visible = true
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(frames.size).toBe(1)
+    expect(stage.dataset.anticsPaused).toBe('false')
+  })
+
+  it('runs no frame while the stage is mounted but not shown (a hidden view), and resumes once it is', () => {
+    vi.stubGlobal('IntersectionObserver', SightObserver)
+    const { stage } = mount()
+    expect(frames.size).toBe(1)
+    act(() => sightings.at(-1)!([{ isIntersecting: false }]))
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    act(() => sightings.at(-1)!([{ isIntersecting: true }]))
+    expect(frames.size).toBe(1)
+  })
+
+  it('under reduced motion schedules no frame and draws one still scene, every dooder at rest', () => {
+    reduced = true
+    const { stage, actor } = mount()
+    expect(requested).toBe(0)
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    expect(stage.dataset.anticsStep).toBe(String(STILL_STEPS))
+    for (const spec of CAST) {
+      expect(actor(spec.id).style.display).toBe('')
+      expect(actor(spec.id).dataset.action).toBe('idle')
+    }
+  })
+})
+
+describe('the Antics stage cleanup and layout', () => {
+  it('cancels its loop on unmount', () => {
+    const view = mount()
+    run(0, 100)
+    expect(frames.size).toBe(1)
+    view.unmount()
+    expect(frames.size).toBe(0)
+  })
+})
+
+describe('the Antics stage relayout on resize', () => {
+  it('lays the scene out again only once a burst of resizes has settled for RELAYOUT_MS, keeping the scene until then', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { stage } = mount()
+      run(0, 1000)
+      const props = stage.querySelectorAll('.antics-prop').length
+      const step = Number(stage.dataset.anticsStep)
+      expect(step).toBeGreaterThan(0)
+      // A dragged window edge: a resize every 16 ms; the scene keeps running unchanged meanwhile.
+      for (let index = 0; index < 10; index++) {
+        size = { width: 1200 - index * 30, height: 800 }
+        act(() => { resized(); vi.advanceTimersByTime(16) })
+      }
+      expect(stage.querySelectorAll('.antics-prop')).toHaveLength(props)
+      tick(1016)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+      act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 17) })
+      tick(1032)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+      // Settled: one relayout at the final size restarts the scene from its doors.
+      act(() => { vi.advanceTimersByTime(1) })
+      tick(1048)
+      expect(Number(stage.dataset.anticsStep)).toBeLessThan(step)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('draws the scene but no dooder on a stage too flat for the map’s door, and runs no loop', () => {
+    size = { width: 2000, height: 10 }
+    const { stage } = mount()
+    expect(frames.size).toBe(0)
+    expect(stage.querySelectorAll('.antics-prop')).toHaveLength(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+  })
+
+  it('lays out the scene map’s props from their scene images', () => {
+    const { stage } = mount()
+    const props = [...stage.querySelectorAll<HTMLElement>('.antics-prop')]
+    expect(props.length).toBeGreaterThan(5)
+    expect(props.map((prop) => prop.dataset.prop)).toContain('door')
+    for (const prop of props) expect(prop.style.backgroundImage).toMatch(/^url\(".+\.png"\)$/)
+    expect(stage.style.backgroundImage).toMatch(/backdrop.*\.png/)
+  })
+})
+
+describe('the observation surface', () => {
+  it('reports the actors, roles, states, lead, seed, step, pause and last poke', () => {
+    const { stage } = mount(CAST, 42)
+    run(0, 500)
+    expect(stage.dataset).toMatchObject({
+      anticsActors: '4', anticsRoles: 'magos acolyte inquisitor servitor', anticsStates: 'working working working working',
+      anticsLead: 'magos', anticsSeed: '42', anticsPaused: 'false', anticsLastPoke: 'none'
+    })
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
+  })
+
+  it('reports a Techmarine lead repairing, then fixed, and no lead for a worker chat', () => {
+    const techmarine = { role: 'orchestrator' as const, repairIncidentId: 'ti_1' }
+    const repairing = mount(chatCast('/src/dm', 'chat_tm', techmarine).cast).stage
+    run(0, 100)
+    expect(repairing.dataset).toMatchObject({ anticsLead: 'techmarine', anticsRoles: 'techmarine acolyte inquisitor servitor' })
+    expect(repairing.dataset.anticsStates!.split(' ')[0]).toBe('repairing')
+    cleanup()
+    const fixed = mount(chatCast('/src/dm', 'chat_tm', techmarine, 'fixed').cast).stage
+    run(0, 100)
+    expect(fixed.dataset.anticsStates!.split(' ')[0]).toBe('fixed')
+    cleanup()
+    expect(mount(chatCast('/w', 'chat_w', { role: 'worker' }).cast).stage.dataset.anticsLead).toBe('none')
+  })
+})
+
+describe('chatCast', () => {
+  it('leads with the chat record’s root role, then the fixture horde', () => {
+    expect(chatCast('/w', 'c1', { role: 'orchestrator', runId: 'rn_1' }).cast[0]).toEqual({ id: 'lead-c1', role: 'magos', state: 'working', lead: true })
+    expect(chatCast('/w', 'c1', { role: 'planner' }).cast[0]).toMatchObject({ role: 'lexmechanic', lead: true })
+    expect(chatCast('/w', 'c1', { role: 'orchestrator', repairIncidentId: 'ti_1' }).cast[0]).toMatchObject({ role: 'techmarine', state: 'repairing' })
+    expect(chatCast('/w', 'c1', { role: 'reviewer' }).cast).toEqual(FIXTURE_HORDE)
+  })
+
+  it('seeds each chat in its folder alike every time, and two chats or folders apart', () => {
+    const seed = (folder: string | null, chatId: string): number => chatCast(folder, chatId, { role: 'worker' }).seed
+    expect(seed('/w', 'c1')).toBe(seed('/w', 'c1'))
+    expect(seed('/w', 'c1')).not.toBe(seed('/w', 'c2'))
+    expect(seed('/src', 'c1')).not.toBe(seed('/w', 'c1'))
+    expect(seed(null, 'c1')).toBeGreaterThan(0)
+  })
+})
+
+describe('the Antics art', () => {
+  it('resolves every role’s atlas images, the Magos’s ../../magos/*.png included', () => {
+    for (const sheet of Object.values(ROLE_SHEETS)) {
+      for (const action of Object.keys(sheet.atlas.actions)) expect(sheet.images[action], action).toMatch(/\.png$/)
+    }
+    expect(ROLE_SHEETS.magos.images.idle).toMatch(/magos\/idle\.png$/)
+    expect(ROLE_SHEETS.magos.images.idle).not.toMatch(/antics\/magos/)
+    expect(ROLE_SHEETS.magos.images.herd).toMatch(/magos\/speak\.png$/)
+    expect(ROLE_SHEETS.acolyte.images.wave).toMatch(/mascot\/wave\.png$/)
+  })
+
+  it('refuses an atlas path that names no bundled image', () => {
+    const art = new Map([['/antics/magos/walk.png', 'walk-url'], ['/magos/idle.png', 'idle-url']])
+    expect(sheetUrl('antics/magos', 'walk.png', art)).toBe('walk-url')
+    expect(sheetUrl('antics/magos', '../../magos/idle.png', art)).toBe('idle-url')
+    expect(() => sheetUrl('antics/magos', '../magos/idle.png', art)).toThrow(/resolves to no bundled image/)
+  })
+})
+
+/**
+ * The packaged app's renderer build bundles only what the code imports, never an `atlas.json` path string, so a Vite
+ * build of the loader must emit every sheet each atlas names, the Magos's `../../magos/*.png` included (no 404). The
+ * build runs in its own Node process: Vite's esbuild refuses this file's jsdom globals.
+ */
+describe('a Vite build of the Antics art', () => {
+  it('emits every atlas.json image path of every role as the very sheet it names', () => {
+    const script = join(RENDERER, '..', '..', '..', 'scripts', 'antics', 'art-build.mjs')
+    const built = JSON.parse(execFileSync(process.execPath, [script], { encoding: 'utf8' })) as {
+      roles: Record<string, Record<string, { url: string; emitted: boolean; sha256: string | null }>>
+    }
+    const assets = join(RENDERER, 'assets')
+    const sha = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+    const folders: Record<string, string> = { acolyte: join(assets, 'mascot') }
+    for (const [role, sheet] of Object.entries(ROLE_SHEETS)) {
+      const folder = folders[role] ?? join(assets, 'antics', role)
+      const atlas = JSON.parse(readFileSync(join(folder, 'atlas.json'), 'utf8')) as { actions: Record<string, { image: string }> }
+      expect(Object.keys(built.roles[role as keyof typeof built.roles]).sort()).toEqual(Object.keys(sheet.atlas.actions).sort())
+      for (const [action, clip] of Object.entries(atlas.actions)) {
+        const image = built.roles[role as keyof typeof built.roles][action]!
+        expect(image.emitted, `${role} ${action}: ${image.url}`).toBe(true)
+        expect(image.sha256, `${role} ${action}: ${clip.image}`).toBe(sha(resolve(folder, clip.image)))
+      }
+    }
+    expect(built.roles.magos.idle!.sha256).toBe(sha(join(assets, 'magos', 'idle.png')))
+    expect(built.roles.magos.herd!.sha256).toBe(sha(join(assets, 'magos', 'speak.png')))
+  })
+})

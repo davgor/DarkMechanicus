@@ -30,7 +30,8 @@ beforeEach(() => {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => { stored.set(key, value) }
   })
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+  // The folder chat's Antics stage follows the reduced-motion query, so the stub takes its change listener too.
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })))
   vi.stubGlobal('ResizeObserver', class {
     constructor(notify: () => void) { resized = notify }
     observe() { /* the test calls `resized` itself */ }

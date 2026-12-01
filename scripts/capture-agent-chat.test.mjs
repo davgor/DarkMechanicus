@@ -51,10 +51,12 @@ const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
 const HELD = 'Sprint 1 delivery to main: the latest check failed'
 const PLAN = { agentChatRegion: false, railWidth: null, railRightOfStage: null }
 const FROSTED = { background: 'rgba(33, 27, 24, 0.7)', alpha: 0.7, backdropFilter: 'blur(16px) saturate(1.2)' }
-/** The glass states' computed glass, as Chromium reports the shipped tokens: --glass-bg panes, the --glass-bg-pane transcript. */
+/**
+ * The glass states' computed glass, as Chromium reports the shipped tokens: the Antics stage's scene backdrop behind
+ * --glass-bg panes and the --glass-bg-pane transcript.
+ */
 const GLASS = {
-  backdrop: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%), '
-    + 'radial-gradient(70% 85% at 0% 100%, rgba(181, 26, 31, 0.3), rgba(0, 0, 0, 0) 70%), none',
+  backdrop: 'url("http://127.0.0.1:5173/assets/backdrop-Dk3x9QzA.png")',
   reducedTransparency: false,
   header: FROSTED,
   rail: FROSTED,
@@ -356,13 +358,30 @@ function passingTechmarineStates() {
   }
 }
 
+/** The Antics stage as a capture observes it: the Magos and the fixture horde drawn over the laid-out scene. */
+const ANTICS = {
+  surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
+  backdrop: GLASS.backdrop, props: 18, drawn: 4, lead: 'magos', roles: 'magos acolyte inquisitor servitor',
+  states: 'working working working working', actors: 4, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
+}
+
+function passingAnticsStates() {
+  const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
+  return {
+    ...Object.fromEntries(['antics-stage-folder-1024', 'antics-stage-folder-1440'].map((state) => [state, ready(state, { ...chat, antics: ANTICS })])),
+    ...Object.fromEntries(['antics-stage-epic-1024', 'antics-stage-epic-1440']
+      .map((state) => [state, ready(state, { glass: GLASS, antics: { ...ANTICS, surface: 'epic' } })])),
+    'epic-agent-dialog-1024': ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })
+  }
+}
+
 /** A passing record for every state, as a full capture of the preview would report it. */
 function passing() {
   return {
     ...passingRailStates(),
     ...passingChatStates(),
     ...passingDeliveryStates(),
-    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(),
+    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(), ...passingAnticsStates(),
     graph: ready('graph', { planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null }),
     'header-long': ready('header-long', {
       planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null,
@@ -505,7 +524,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 89 states once each, in capture order', () => {
+  it('lists the 94 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -517,6 +536,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
+      'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -526,7 +546,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([89, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([94, true])
   })
 })
 
@@ -548,9 +568,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1350 s overall bound: 89 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1425 s overall bound: 94 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_350_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_425_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -813,6 +833,35 @@ describe('capture-agent-chat: techmarine-gui', () => {
     expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: [...TECHMARINE_GUI.turns].reverse() }))).toHaveLength(1)
     expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, guiSwitch: false }))).toHaveLength(1)
     expect(validateObservations('techmarine-gui-1440', ready('techmarine-gui-1440'))).toHaveLength(3)
+  })
+})
+
+describe('capture-agent-chat: antics-stage', () => {
+  const records = passingAnticsStates()
+  const patched = (state, antics) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, antics: { ...records[state].observations.antics, ...antics } } })
+
+  it('captures the folder and epic stages at 1024x768 and 1440x900 and passes them', () => {
+    expect(viewportOf('antics-stage-folder-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-stage-epic-1440')).toEqual({ width: 1440, height: 900 })
+    for (const [state, record] of Object.entries(records)) expect(validateObservations(state, record)).toEqual([])
+  })
+
+  it('fails a stage over its panes, on the wrong surface, taking pointer events, missing dooders or unmeasured', () => {
+    expect(patched('antics-stage-folder-1024', { zIndex: 'auto' })).toEqual([expect.stringMatching(/expected the stage sits under every pane/)])
+    expect(patched('antics-stage-epic-1024', { surface: 'folder' })).toEqual([expect.stringMatching(/expected one Antics stage, the first child of the epic surface/)])
+    expect(patched('antics-stage-folder-1440', { pointerEvents: 'auto' })).toEqual([expect.stringMatching(/expected the stage is decoration/)])
+    expect(patched('antics-stage-folder-1440', { drawn: 3 })).toEqual([expect.stringMatching(/expected the Magos leads the fixture horde/)])
+    expect(patched('antics-stage-epic-1440', { frames: 40 })).toEqual([expect.stringMatching(/expected the frame cost was measured over 120 frames/)])
+    expect(patched('antics-stage-epic-1440', { props: 0 })).toEqual([expect.stringMatching(/expected the scene backdrop and props are laid out/)])
+  })
+
+  it('fails the epic dialog state when the run bar paints over the open dialog’s backdrop', () => {
+    const record = records['epic-agent-dialog-1024']
+    const hit = (pauseHit) => validateObservations('epic-agent-dialog-1024', { ...record,
+      observations: { ...record.observations, dialog: { ...record.observations.dialog, pauseHit } } })
+    expect(hit('pause-button')).toEqual([expect.stringMatching(/expected the run bar’s Pause run button lies under the dialog’s backdrop/)])
+    expect(validateObservations('epic-agent-dialog-1024', { ...record, observations: { ...record.observations, dialog: null } })).toHaveLength(2)
   })
 })
 
@@ -1179,14 +1228,14 @@ describe('capture-agent-chat: folder chat glass states', () => {
     expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid'])
   })
 
-  it('passes a frosted header, rail and transcript pane over the glows in the folder chat and the epic Agent tab', () => {
+  it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
     for (const state of ['agent-glass-1024', 'agent-glass-1440']) expect(chatGlass(state)).toEqual([])
     for (const state of ['epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
     expect(solidGlass()).toEqual([])
   })
 
-  it('fails a glass state for missing glows, reduced transparency, a closed rail, or a pane that is solid, too opaque or reports no alpha', () => {
-    expect(chatGlass('agent-glass-1024', { backdrop: 'none' })).toEqual(['agent-glass-1024: expected the stage paints the brass and crimson radial glows; got none'])
+  it('fails a glass state for a missing scene backdrop, reduced transparency, a closed rail, or a pane that is solid, too opaque or reports no alpha', () => {
+    expect(chatGlass('agent-glass-1024', { backdrop: 'none' })).toEqual(['agent-glass-1024: expected the Antics stage paints the scene backdrop behind the panes; got none'])
     expect(chatGlass('agent-glass-1024', { reducedTransparency: true })).toEqual(['agent-glass-1024: expected transparency is not reduced; got true'])
     expect(chatGlass('agent-glass-1440', {}, { railWidth: null, railRightOfStage: null }))
       .toEqual(['agent-glass-1440: expected the rail is open at 280 px right of the chat; got [null,null]'])
