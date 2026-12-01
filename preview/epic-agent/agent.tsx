@@ -452,6 +452,13 @@ function anticsCastSnapshot(): AgentChatSnapshot {
   }
 }
 
+/** The antics-bubble state's chat: the cast's, with a line of the Acolyte's own thread for its bubble. */
+function anticsBubbleSnapshot(): AgentChatSnapshot {
+  const cast = anticsCastSnapshot()
+  return { ...cast, items: [...cast.items,
+    { id: 'cast-acolyte-said', at: AT, kind: 'assistant_text', threadId: 'th-cast-acolyte', text: 'Retry banner wired. Running the rite of tests now.' }] }
+}
+
 /** The floor band in the stage's surface (not in a rail), or undefined. */
 const floorBand = (stage: HTMLElement): HTMLElement | undefined =>
   [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
@@ -594,6 +601,36 @@ function bandObservations(stage: HTMLElement): Record<string, unknown> {
     // The station props laid out (the three cogitators and the carry pair), by image.
     stations: [...stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop^="cogitator"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')]
       .map((prop) => prop.dataset.prop).sort()
+  }
+}
+
+/**
+ * The shown speech bubble (DM-1085): its layer's place above the glass (a sibling of the stage at z-index 1, aria-hidden,
+ * no pointer events), its line, its box and placement, and its speaker's role, box and whether it stands in the floor
+ * band. `placed`: shown, inside the window and the scene column, its tail over its speaker. Null with no bubble shown.
+ */
+function bubbleObservations(): Record<string, unknown> | null {
+  const layer = $('.antics-bubbles')
+  const bubble = layer === null ? null : $('.antics-bubble', layer)
+  const stage = $('.antics-stage')
+  if (layer === null || bubble === null || stage === null) return null
+  const actor = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].find((element) => element.dataset.id === bubble.dataset.speaker)
+  const box = bubble.getBoundingClientRect()
+  const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
+  const speaker = actor?.getBoundingClientRect()
+  const tail = box.left + Number.parseFloat(bubble.style.getPropertyValue('--antics-tail-x'))
+  const style = getComputedStyle(layer)
+  const shown = bubble.style.visibility !== 'hidden'
+  const inside = box.left >= Math.max(0, scene.left) && box.right <= Math.min(innerWidth, scene.right) && box.top >= 0 && box.bottom <= innerHeight
+  const over = speaker !== undefined && tail >= speaker.left && tail <= speaker.right
+  return {
+    text: bubble.textContent, elements: bubble.children.length, placement: bubble.dataset.placement,
+    layer: { zIndex: style.zIndex, pointerEvents: style.pointerEvents, ariaHidden: layer.getAttribute('aria-hidden'),
+      afterStage: layer.parentElement === stage.parentElement && layer.previousElementSibling === stage },
+    box: { left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), bottom: Math.round(box.bottom) },
+    speaker: actor === undefined || speaker === undefined ? null : { role: actor.dataset.role, inBand: inBand(actor, stage),
+      left: Math.round(speaker.left), right: Math.round(speaker.right), top: Math.round(speaker.top) },
+    placed: shown && inside && over && actor !== undefined && inBand(actor, stage)
   }
 }
 
@@ -874,6 +911,18 @@ const agentStates: Record<string, StateDef> = {
       await chatLoaded()
       await reachAnticsStage('section.agent-chat')
       await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor', { acolyte: 'type', inquisitor: 'wave' })
+    }
+  },
+  // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, above the glass.
+  'antics-bubble': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsBubbleSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await until(() => bubbleObservations()?.placed, 'a speech bubble placed over a dooder in the floor band')
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
@@ -2191,7 +2240,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
-    browserPanel: browserObservations(), antics: anticsObservations(), dialog: dialogObservations(),
+    browserPanel: browserObservations(), antics: anticsObservations(), bubble: bubbleObservations(), dialog: dialogObservations(),
     errors: [...window.__errors]
   }
 }
@@ -2332,7 +2381,7 @@ const SIZED_STATES: Record<string, true> = {
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true, 'antics-cast': true,
-  'antics-cast-techmarine': true
+  'antics-cast-techmarine': true, 'antics-bubble': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

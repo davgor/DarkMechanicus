@@ -5,7 +5,7 @@
  *
  * Electron's `Notification` and windows arrive as dependencies, so tests drive the whole lifecycle with fakes.
  */
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import type { ChatWindow } from '../agents/chatIpc'
 import type { NotificationSettings } from '../../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NavigateTarget } from '../../shared/desktop/notifications'

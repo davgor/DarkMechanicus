@@ -51,10 +51,10 @@ const ANCHOR_TOLERANCE = 2
 /** The device scale every display size is checked at (150 % DPI). */
 const DEVICE_SCALE = 1.5
 /**
- * The fill of an Antics speech bubble in the contrast set: `--panel-3`, the chat bubble fill (agents/chatView.css),
- * until the bubble ticket (DM-1086) names its own.
+ * The fill of an Antics speech bubble in the contrast set: `--antics-bubble`, the `.antics-bubble` fill
+ * (src/renderer/src/antics/anticsStage.css).
  */
-const BUBBLE_FILL_TOKEN = '--panel-3'
+const BUBBLE_FILL_TOKEN = '--antics-bubble'
 
 const MOTIONS = ['idle', 'walk', 'run', 'jump', 'climb', 'stumble']
 

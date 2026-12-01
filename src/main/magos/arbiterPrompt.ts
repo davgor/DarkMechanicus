@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { PendingPrompt } from '../../shared/agents/agentChat'
 import { formatCallsign, type Callsign } from '../../shared/agents/callsign'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
 /** Fixed instructions only: request data is sent separately on stdin, never interpolated here. */
 export const ARBITER_SYSTEM_PROMPT = `You are the Magos's arbiter for one pending tool permission in a Dark Mechanicus epic run.

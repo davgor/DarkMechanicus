@@ -33,7 +33,7 @@ import type { ChatMailConversation, ChatMailPage, ChatMailParty, ChatMailPushEve
 import type { CommandResult } from '../../shared/desktop/api'
 import type { AgentMailMessageView } from '../../shared/domain/agentMail'
 import type { FolderRegistry } from '../desktop/folderRegistry'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { answer, chatFolder, folderSchema } from './chatHandlers'
 import { hasMailbox } from './chatMailboxes'
 import type { ChatStore } from './chatStore'

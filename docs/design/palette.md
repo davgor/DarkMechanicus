@@ -211,6 +211,14 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 
 `rgba(236, 230, 218, 0.04)` (the sidebar row hover wash, `--ink` at 4%) is not a hex literal. `--ink` keeps its value, so it can stay as it is.
 
+### Antics speech bubble (DM-1085)
+
+The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn above the panes' glass with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--antics-bubble` (new) | — | `#2e2419` | Antics speech bubble fill |
+
 ### Cult chamber (DM-664)
 
 The cult chamber's run-state theatrics (`cults/chamber/chamber.css`): the sparks Kill now throws, the shade that dims and blacks out the room, and the STASIS plate shown while a run is paused. They are scene lighting, not text on a surface, so section 5 holds no pair for them.

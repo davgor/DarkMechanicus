@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
+import { AnticsBubbles, placeBubble, useBubble } from './AnticsBubble'
 import { DOODER_RISE, ROLE_SHEETS, sceneArt } from './anticsArt'
+import { NO_LINES, type Bubble, type BubbleLines } from './bubbles'
 import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
@@ -32,6 +34,8 @@ interface Props {
   /** The dooders, the lead first (`chatCast`). */
   cast: readonly DooderSpec[]
   seed: number
+  /** What each dooder may say in a bubble (`bubbleLines` of the chat's items); none: only the joke bank. */
+  lines?: BubbleLines
 }
 
 /** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
@@ -213,7 +217,10 @@ function drawActor(element: HTMLElement, actor: Actor, unit: number, still: bool
   element.dataset.feet = String(Math.round(actor.y))
 }
 
-/** Draws every dooder from the engine's state, one element each in the actor layer, and writes the observation surface. */
+/**
+ * Draws every dooder from the engine's state, one element each in the actor layer, writes the observation surface and
+ * keeps the shown bubble over its speaker's head.
+ */
 function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean): void {
   const { world } = antics
   const layer = stage.querySelector<HTMLElement>('.antics-actors')!
@@ -233,6 +240,7 @@ function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean):
   for (const element of stale.values()) element.remove()
   stage.dataset.anticsActors = String(world.actors.length)
   stage.dataset.anticsStep = String(world.step)
+  placeBubble(stage)
 }
 
 /**
@@ -309,7 +317,18 @@ function AnticsScene({ layout }: { layout: SceneLayout | null }): JSX.Element {
   )
 }
 
-export function AnticsStage({ cast, seed }: Props): JSX.Element {
+/**
+ * The stage's speech bubble (`AnticsBubble.tsx`), placed over its speaker as it appears and on each drawn frame. Bubbles
+ * keep coming under reduced motion, over the still frame; never while the stage is out of sight or not laid out.
+ */
+function useStageBubble(stage: RefObject<HTMLElement>, { cast, seed, lines = NO_LINES }: Props, layout: SceneLayout | null, running: boolean): Bubble | null {
+  const bubble = useBubble(cast, lines, seed, running && layout !== null)
+  useLayoutEffect(() => placeBubble(stage.current!), [stage, bubble, layout])
+  return bubble
+}
+
+export function AnticsStage(props: Props): JSX.Element {
+  const { cast, seed } = props
   const stage = useRef<HTMLDivElement>(null)
   const size = useStageSize(stage)
   const shown = useStageShown(stage)
@@ -319,15 +338,19 @@ export function AnticsStage({ cast, seed }: Props): JSX.Element {
   const active = visible && shown && !reduced && layout !== null
   useStageLoop(stage, layout, { cast, seed }, { active, reduced })
   useFloorBand(stage, size.band)
+  const bubble = useStageBubble(stage, props, layout, visible && shown)
   const backdrop = sceneArt('backdrop')
   return (
-    <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
-      data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
-      data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
-      data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
-      data-antics-last-poke="none" style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
-      <AnticsScene layout={layout} />
-    </div>
+    <>
+      <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
+        data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
+        data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
+        data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
+        data-antics-last-poke="none" style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
+        <AnticsScene layout={layout} />
+      </div>
+      <AnticsBubbles bubble={bubble} />
+    </>
   )
 }
 

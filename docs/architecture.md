@@ -519,7 +519,7 @@ A `gui` chat runs the agent's CLI in its own structured mode, with no vendor SDK
 | `agentChatLaunch.ts` | The shell-free argv launch per protocol, the session (`--session-id`/`--resume` for Claude, the OMP session directory) and the first message, never on argv |
 | `agentProcess.ts`, `windowsAgentJob.ts` | One child per chat with bounded line framing (8 MiB lines, 64 KiB stderr); on Windows the tree is held in a job object |
 | `claudeProtocol.ts`, `ompProtocol.ts`, `ompReducer.ts`, `ompFraming.ts`, `ompPrompts.ts` | Pure translators from each CLI's wire frames to `ChatItem`s, stream deltas, threads, to-dos and pending prompts. `translatorEvents.ts`: the internal `thread_claim` event, built from a subagent's raw spawn prompt before masking, never stored or pushed |
-| `secretMask.ts` | Masks claim tokens and secrets in everything stored or pushed |
+| `src/shared/agents/secretMask.ts` | `maskAgentChatSecretsDeep`: masks claim and grant tokens in everything stored or pushed; shared, so the renderer's Antics speech bubbles mask an agent's text with the same implementation |
 | `pendingPrompts.ts` | Holds each chat's pending prompts in main, the only authority for an answer: a stale or replaced prompt's answer is refused |
 | `promptArbitration.ts` | The Magos gate (`createPromptArbitration`): which prompts go to the arbiter, one job per prompt (60 s, `ARBITER_TIMEOUT_MS`), the attention events, and cancel-all within 4 s on quit |
 | `todoLists.ts` | To-do lists per thread from Claude `TodoWrite` (whole list) or `TaskCreate`/`TaskUpdate`, and Skitarii `todo` phases; an input is kept only until its successful result. Held in memory: not stored, so a Claude list is gone after a restart until the agent updates it again |

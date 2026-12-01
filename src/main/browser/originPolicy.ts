@@ -11,7 +11,7 @@
  * These rules see only the literal host. A DNS name that resolves into a refused class passes here; the browser
  * session resolves names and checks the connected address (`classifyHost` on each) to close that gap.
  */
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { isAppUrl } from '../desktop/navigation'
 
 /** Why a target was refused. `secret_refused` matches the browser control error of the same name. */

@@ -38,6 +38,7 @@ import { useEpicRepairs, type EpicRepair } from './useEpicRepairs'
 import type { WorkspaceHandle } from './useWorkspace'
 import { useWatchedMailFolders } from '../agents/useAgentMail'
 import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import { bubbleLines } from '../antics/bubbles'
 import type { StageCast } from '../antics/cast'
 import { useAnticsCast } from '../antics/useAnticsCast'
 import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
@@ -426,10 +427,13 @@ function useSelectedCast(place: ChatPlace, chat: ChatRecord, { repairs, open, no
   })
 }
 
-/** The epic Agent tab's one stage, behind its tabs, the selected chat and the rail. */
-function EpicStage(props: { place: ChatPlace; chat: ChatRecord; repairs: readonly EpicRepair[]; open: readonly OpenRepair[]; nodes: readonly AgentTreeNodeInput[] }): JSX.Element {
+const NO_ITEMS: readonly ChatItem[] = []
+
+/** The epic Agent tab's one stage, behind its tabs, the selected chat and the rail; its dooders speak from `items`. */
+function EpicStage(props: { place: ChatPlace; chat: ChatRecord; repairs: readonly EpicRepair[]; open: readonly OpenRepair[]; nodes: readonly AgentTreeNodeInput[]; items: readonly ChatItem[] }): JSX.Element {
   const cast = useSelectedCast(props.place, props.chat, props)
-  return <AnticsStage cast={cast.cast} seed={cast.seed} />
+  const lines = useMemo(() => bubbleLines(props.items), [props.items])
+  return <AnticsStage cast={cast.cast} seed={cast.seed} lines={lines} />
 }
 
 export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
@@ -454,7 +458,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const { names, waiting } = tabInputs(nodes, counts)
   return (
     <section aria-label="Agent chat" className="eap">
-      <EpicStage place={place} chat={chat} repairs={repairs} open={open} nodes={nodes} />
+      <EpicStage place={place} chat={chat} repairs={repairs} open={open} nodes={nodes} items={watched.get(chat.id)?.items ?? NO_ITEMS} />
       {lead !== null && <TranscriptFeed folder={folder} chatId={lead} onLoaded={onLoaded} />}
       {chat.id !== lead && <TranscriptFeed folder={place.folder} chatId={chat.id} onLoaded={onLoaded} />}
       <div className="eap-centre">
