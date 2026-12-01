@@ -381,6 +381,10 @@ const CAST_TECHMARINE = { ...CAST, surface: 'epic', drawn: 5, actors: 5, roles: 
 const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', placed: true,
   layer: { zIndex: '1', pointerEvents: 'none', ariaHidden: 'true', afterStage: true },
   box: { left: 300, right: 440, top: 250, bottom: 280 }, speaker: { role: 'acolyte', inBand: true, left: 330, right: 410, top: 286 } }
+/** The antics-poke state's run: the Acolyte flung from the transcript gutter 20 px away, the composer and Send left alone. */
+const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
+  { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
+lastPoke: 'fling fixture-acolyte', action: 'stumble', feetNow: 430, airborne: true }
 
 function passingAnticsStates() {
   const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
@@ -393,6 +397,7 @@ function passingAnticsStates() {
     ...sized('antics-cast-techmarine', { railLeft: 744, antics: CAST_TECHMARINE }),
     ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
     ['antics-bubble-menu-1024', ready('antics-bubble-menu-1024', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } })],
+    ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
     ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
   ])
 }
@@ -546,7 +551,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 101 states once each, in capture order', () => {
+  it('lists the 103 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -560,7 +565,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
       'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
-      'antics-bubble-menu-1024',
+      'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -570,7 +575,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([101, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([103, true])
   })
 })
 
@@ -592,9 +597,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1530 s overall bound: 101 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1560 s overall bound: 103 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_530_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_560_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -980,6 +985,30 @@ describe('capture-agent-chat: antics-bubble', () => {
       .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
     expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
     expect(with_(null)).toHaveLength(2)
+  })
+})
+
+describe('capture-agent-chat: antics-poke', () => {
+  const records = passingAnticsStates()
+  const with_ = (state, poke) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, poke: poke === null ? null : { ...POKE, ...poke } } })
+
+  it('passes a dooder flung from empty space within reach, captured mid-fling at 1024x768 and 1440x900', () => {
+    expect(viewportOf('antics-poke-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-poke-1440')).toEqual({ width: 1440, height: 900 })
+    expect(with_('antics-poke-1024', {})).toEqual([])
+    expect(with_('antics-poke-1440', {})).toEqual([])
+  })
+
+  it('fails an untaken or out-of-reach press, a landed dooder, and a UI press the stage took', () => {
+    expect(with_('antics-poke-1024', null)).toHaveLength(3)
+    expect(with_('antics-poke-1024', { taken: false })).toEqual([expect.stringMatching(/expected a press on empty backdrop space within 48 px/)])
+    expect(with_('antics-poke-1024', { distance: 49 })).toHaveLength(1)
+    expect(with_('antics-poke-1024', { lastPoke: 'poke fixture-acolyte' })).toHaveLength(1)
+    expect(with_('antics-poke-1440', { airborne: false })).toEqual([expect.stringMatching(/expected the flung dooder is captured mid-fling/)])
+    expect(with_('antics-poke-1440', { ui: [POKE.ui[0], { ...POKE.ui[1], taken: true }] }))
+      .toEqual([expect.stringMatching(/expected presses on the composer and its Send or Stop button beside the dooder reached the UI untouched/)])
+    expect(with_('antics-poke-1440', { ui: [POKE.ui[0]] })).toHaveLength(1)
   })
 })
 

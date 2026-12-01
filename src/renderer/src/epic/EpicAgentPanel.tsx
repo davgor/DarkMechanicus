@@ -165,7 +165,7 @@ function ThreadView({ ws, place, owner, ownerName, threadId, name, items }: {
   return (
     <section className="agent-chat" aria-label={`${name} thread`}>
       <header className="agent-chat-header glass"><h2>{name}</h2></header>
-      <div className="agent-chat-scroll glass-strong">
+      <div className="agent-chat-scroll glass-strong" data-antics-empty="">
         {entries.length === 0 && <p className="agent-chat-empty">Nothing in this thread yet.</p>}
         <ChatTranscript folder={place.folder} agentName={name} entries={entries} />
       </div>
