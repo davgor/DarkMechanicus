@@ -904,6 +904,18 @@ describe('capture-agent-chat: antics-stage', () => {
 describe('capture-agent-chat: antics-cast-techmarine and the epic dialog', () => {
   const records = passingAnticsStates()
 
+  it('fails a Browser-rail state at 1024 whose stage lost the repair cogitator or any station; a state without a stage passes', async () => {
+    const { SCENE_STATIONS } = await import('./capture-agent-chat.mjs')
+    const base = passing()['browser-agent-1024']
+    const at = (antics) => validateObservations('browser-agent-1024', { ...base, observations: { ...base.observations, antics } })
+    expect(at(null)).toEqual([])
+    const stage = { ...ANTICS, stations: SCENE_STATIONS, repairStation: { left: 480, right: 540 } }
+    expect(at(stage)).toEqual([])
+    expect(at({ ...stage, repairStation: null, stations: SCENE_STATIONS.filter((name) => name !== 'cogitator-c') }))
+      .toEqual([expect.stringMatching(/expected with the Browser rail open, the stage keeps all five stations/)])
+    expect(at({ ...stage, stations: SCENE_STATIONS.filter((name) => name !== 'cargo-hopper') })).toHaveLength(1)
+  })
+
   it('fails the Techmarine state unless the band is open and the Techmarine repairs at a cogitator clear of the rail', () => {
     const record = records['antics-cast-techmarine-1440']
     const with_ = (antics, extra = {}) => validateObservations('antics-cast-techmarine-1440', { ...record,

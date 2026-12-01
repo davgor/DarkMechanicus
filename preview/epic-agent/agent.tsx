@@ -590,7 +590,10 @@ function bandObservations(stage: HTMLElement): Record<string, unknown> {
     band: box === undefined ? null : { height: Math.round(box.height), top: Math.round(box.top), bottom: Math.round(box.bottom) },
     floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor)),
     scene: { left: Math.round(scene.left), right: Math.round(scene.right) },
-    repairStation: repair === undefined ? null : { left: Math.round(repair.left), right: Math.round(repair.right) }
+    repairStation: repair === undefined ? null : { left: Math.round(repair.left), right: Math.round(repair.right) },
+    // The station props laid out (the three cogitators and the carry pair), by image.
+    stations: [...stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop^="cogitator"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')]
+      .map((prop) => prop.dataset.prop).sort()
   }
 }
 

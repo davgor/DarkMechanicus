@@ -191,8 +191,8 @@ describe('layoutScene fitting', () => {
 })
 
 describe('layoutScene on short stages', () => {
-  it('drops no station, door, platform or ladder on any stage from 700 to 2560 px wide and 440 to 1440 px high', () => {
-    const widths = [744, 1024, 1160, 1440, 1920, 1940, 2560, ...Array.from({ length: 94 }, (_, i) => 700 + i * 20)]
+  it('drops no station, door, platform or ladder on any scene span from 540 to 2560 px wide and 440 to 1440 px high', () => {
+    const widths = [540, 563, 600, 640, 744, 1024, 1160, 1440, 1920, 1940, 2560, ...Array.from({ length: 102 }, (_, i) => 540 + i * 20)]
     const lost = widths.flatMap((width) => Array.from({ length: 501 }, (_, i) => 440 + i * 2)
       .flatMap((height) => layoutScene(MAP, { width, height }).dropped.filter((id) => ESSENTIAL.includes(id))
         .map((id) => `${id} at ${width}x${height}`)))

@@ -861,9 +861,22 @@ const EPIC_CHECKS = [
   ['the rail right of the stage', (state) => AGENT_STATES.has(state), (o) => o.railRightOfStage !== false]
 ]
 
+/** The five station props every laid-out scene keeps, sorted by image. */
+export const SCENE_STATIONS = ['cargo-hopper', 'cogitator-a', 'cogitator-b', 'cogitator-c', 'crate-stack']
+/**
+ * The Browser rail's narrowest centre column (1024 wide, the rail at 45%): a state with an Antics stage still lays out
+ * every station, the repair cogitator among them.
+ */
+const NARROW_STAGE_CHECKS = [
+  ['with the Browser rail open, the stage keeps all five stations and the repair cogitator', (o) => o.antics == null
+    || (o.antics.repairStation != null && JSON.stringify(o.antics.stations) === JSON.stringify(SCENE_STATIONS)),
+  (o) => JSON.stringify([o.antics?.stations, o.antics?.repairStation])]
+]
+
 function stateChecks(state) {
   const epic = EPIC_STATES.has(state) ? EPIC_CHECKS.filter(([, applies]) => applies(state)) : []
-  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? []]
+  const narrow = /^browser-.*-1024$/.test(state) ? NARROW_STAGE_CHECKS : []
+  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? [], ...narrow]
 }
 
 const failure = (o) => ([description, , observed]) => observed ? `expected ${description}; got ${observed(o)}` : `expected ${description}`
