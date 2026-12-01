@@ -7,9 +7,9 @@
 import { MAX_STEPS_PER_ADVANCE, STEP_MS } from '../engine/world'
 
 /** One simulated frame: a hair over a full batch of engine steps, so every frame after the first runs exactly that batch. */
-export const SEEK_FRAME_MS = MAX_STEPS_PER_ADVANCE * STEP_MS + 0.01
+const SEEK_FRAME_MS = MAX_STEPS_PER_ADVANCE * STEP_MS + 0.01
 
-export interface Seek {
+interface Seek {
   /** The frame callbacks waiting to run, by request id; each frame takes them all, and the ones they request queue again. */
   pending: Map<number, FrameRequestCallback>
   /** The simulated clock handed to the callbacks. */

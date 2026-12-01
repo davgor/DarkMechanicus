@@ -40,7 +40,7 @@ import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
 import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
-import { createSeek, seekFrames, type Seek } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
+import { createSeek, seekFrames } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
 
 /**
  * The epic Agent tab's states for `scripts/capture-agent-chat.mjs`: the real `EpicWorkspace` (or a standalone
@@ -571,7 +571,7 @@ let frozen = false
  * waits here instead of running, so the Antics engine stays at step 0 until `seekScene` runs its frames on a simulated
  * clock. Null for every other state, whose frames run as the browser paints.
  */
-let parked: Seek | null = null
+let parked: ReturnType<typeof createSeek> | null = null
 /** Ids of parked frame requests, far above any the browser hands out. */
 let parkedIds = 1_000_000_000
 /**
