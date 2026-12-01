@@ -64,8 +64,18 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      # The pinned NSIS comes from GitHub release assets, whose signed download links have failed mid-run (HTTP 618
+      # jwt:expired); one cached copy per electron-builder lockfile keeps the shards off that network fetch.
+      - name: Restore the electron-builder toolchain cache
+        if: matrix.config == 'vitest.config.ts'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/electron-builder-cache
+          key: electron-builder-nsis-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Prepare native installer test compiler
         if: matrix.config == 'vitest.config.ts'
+        env:
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
         run: node scripts/prepareInstallerTests.mjs
       - name: Run disjoint Vitest shard
         if: matrix.suite != 'app'
