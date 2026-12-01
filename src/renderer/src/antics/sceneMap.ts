@@ -185,6 +185,8 @@ interface PlacedProp {
 }
 
 export interface SceneLayout {
+  /** The scene's left edge on the stage: every x in the layout and its engine scene is from here. */
+  x: number
   width: number
   height: number
   /** Pixels per scene unit. */
@@ -381,20 +383,27 @@ export function stageHeightFor(map: SceneMap, width: number, floorY: number): nu
 }
 
 /**
- * Pixels per scene unit on a `width` x `height` stage: the stage height over `designHeight`, capped by the width over
- * `minWidth` and, on a wide short stage whose backdrop raises the floor line, by the room above it for the platforms.
+ * Pixels per scene unit on a `width` x `height` stage whose scene spans `span` px of it: the stage height over
+ * `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop raises the floor line, by
+ * the room above it for the platforms.
  */
-export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }): number {
+export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
   const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
-  return Math.min(height / map.designHeight, width / map.minWidth, floorY / headroom(map))
+  return Math.min(height / map.designHeight, span / map.minWidth, floorY / headroom(map))
 }
 
-/** Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. */
-export function layoutScene(map: SceneMap, viewport: { width: number; height: number }): SceneLayout {
-  const { width, height } = viewport
-  const backdropHeight = Math.max(width / map.backdrop.aspect, height)
+/**
+ * Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. The backdrop covers
+ * the whole stage and sets the floor line; the scene itself spans `region` (the whole stage by default), and its
+ * coordinates start at the region's left edge (`SceneLayout.x` on the stage).
+ */
+export function layoutScene(map: SceneMap, viewport: { width: number; height: number },
+  region: { x: number; width: number } = { x: 0, width: viewport.width }): SceneLayout {
+  const { height } = viewport
+  const width = region.width
+  const backdropHeight = Math.max(viewport.width / map.backdrop.aspect, height)
   const floorY = height - (1 - map.backdrop.floor) * backdropHeight
-  const unit = sceneUnit(map, viewport)
+  const unit = sceneUnit(map, viewport, width)
   const spread = Math.max(unit, Math.min(1, width / map.minWidth))
   const stage: Stage = { map, width, height, unit, spread, floorY, placed: new Map(), stations: [] }
   for (const item of map.props) place(stage, item)
@@ -409,5 +418,6 @@ export function layoutScene(map: SceneMap, viewport: { width: number; height: nu
   const props = [...stage.placed.values()]
     .map(({ item, box, imageRect }) => ({ id: item.id, image: item.image, layer: item.layer, box, imageRect }))
     .sort((a, b) => LAYERS[a.layer] - LAYERS[b.layer])
-  return { width, height, unit, floorY, props, dropped: map.props.map((item) => item.id).filter((key) => !stage.placed.has(key)), scene }
+  return { x: region.x, width, height, unit, floorY, props, dropped: map.props.map((item) => item.id).filter((key) => !stage.placed.has(key)),
+    scene }
 }

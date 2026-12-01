@@ -22,6 +22,14 @@
   position: relative;
 }
 
+/* The scene's column on the stage (DM-1084): the epic Agent tab's centre column, the whole stage elsewhere. Props and
+   dooders are laid out from its left edge; it never clips them. */
+.antics-scene {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
 .antics-prop,
 .antics-actor {
   position: absolute;

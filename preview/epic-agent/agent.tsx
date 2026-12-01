@@ -452,10 +452,24 @@ function anticsCastSnapshot(): AgentChatSnapshot {
   }
 }
 
+/** The floor band in the stage's surface (not in a rail), or undefined. */
+const floorBand = (stage: HTMLElement): HTMLElement | undefined =>
+  [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
+
+/**
+ * Whether `actor` stands in an open floor band: its feet (`data-feet`, on the stage) inside the band's box. A dooder
+ * behind the transcript glass, on a platform or under a closed band is not in the band, however little covers it.
+ */
+function inBand(actor: HTMLElement, stage: HTMLElement): boolean {
+  const box = floorBand(stage)?.getBoundingClientRect()
+  if (box === undefined || box.height < 1) return false
+  const feet = stage.getBoundingClientRect().top + Number(actor.dataset.feet)
+  return feet > box.top && feet <= box.bottom + 1
+}
+
 /**
  * Waits until the stage in `surface` casts `roles`, has drawn every one of them, each `acting` role plays its action, and
- * every dooder is at least half visible (`actorVisibility`): in the floor band, or up on a platform where no opaque
- * transcript block covers it.
+ * every dooder stands in the open floor band and is at least half visible there (`actorVisibility`).
  */
 async function untilCast(surface: string, roles: string, acting: Record<string, string> = {}): Promise<void> {
   await until(() => {
@@ -463,8 +477,8 @@ async function untilCast(surface: string, roles: string, acting: Record<string, 
     if (stage?.dataset.anticsRoles !== roles || Number(stage.dataset.anticsActors) !== roles.split(' ').length) return false
     const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
     return Object.entries(acting).every(([role, action]) => actors.some((actor) => actor.dataset.role === role && actor.dataset.action === action))
-      && actors.every((actor) => actorVisibility(actor, stage.parentElement!) >= 0.5)
-  }, `the cast ${roles} ${JSON.stringify(acting)}, every dooder in sight`)
+      && actors.every((actor) => inBand(actor, stage) && actorVisibility(actor, stage.parentElement!) >= 0.5)
+  }, `the cast ${roles} ${JSON.stringify(acting)}, every dooder in the floor band and in sight`)
 }
 
 /** The mail-card state's Magos chat: the person's ask and the reply, with the Lexmechanic exchange between them. */
@@ -562,17 +576,21 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 }
 
 /**
- * The floor band in the stage's surface: its height and its top and bottom edges in the window, and the stage's floor
- * line in the window (null when the scene is not laid out).
+ * The floor band in the stage's surface: its height and its top and bottom edges in the window, the stage's floor line
+ * in the window (null when the scene is not laid out), the scene column's left and right edges in the window, and the
+ * repair cogitator's box there (null when it is not laid out).
  */
 function bandObservations(stage: HTMLElement): Record<string, unknown> {
-  const band = [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
-  const box = band?.getBoundingClientRect()
+  const box = floorBand(stage)?.getBoundingClientRect()
   const stageTop = stage.getBoundingClientRect().top
   const floor = stage.dataset.anticsFloor
+  const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
+  const repair = stage.querySelector('.antics-prop[data-prop="cogitator-c"]')?.getBoundingClientRect()
   return {
-    band: band === undefined ? null : { height: Math.round(box!.height), top: Math.round(box!.top), bottom: Math.round(box!.bottom) },
-    floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor))
+    band: box === undefined ? null : { height: Math.round(box.height), top: Math.round(box.top), bottom: Math.round(box.bottom) },
+    floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor)),
+    scene: { left: Math.round(scene.left), right: Math.round(scene.right) },
+    repairStation: repair === undefined ? null : { left: Math.round(repair.left), right: Math.round(repair.right) }
   }
 }
 
@@ -603,7 +621,7 @@ function anticsObservations(): Record<string, unknown> | null {
       // The lead is the cast's first dooder (`chatCast`), drawn first.
       return { role: actor.dataset.role, lead: index === 0 && actor.dataset.role === leadRole, action: actor.dataset.action,
         left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), feet: Math.round(stageTop + Number(actor.dataset.feet)),
-        visible: actorVisibility(actor, stage.parentElement!) }
+        visible: actorVisibility(actor, stage.parentElement!), inBand: inBand(actor, stage) }
     }),
     lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,
     actors: Number(stage.dataset.anticsActors), paused: stage.dataset.anticsPaused, step: Number(stage.dataset.anticsStep),
@@ -856,11 +874,12 @@ const agentStates: Record<string, StateDef> = {
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
-  // beside the Magos's own horde.
+  // beside the Magos's own horde. The Magos's own turn is over (no activity line), so at 1024 x 768 the transcript keeps
+  // 240 px with the floor band open; the collapsed band is covered by the capture checks' and stage's own tests.
   'antics-cast-techmarine': {
     mount: 'epic',
     seed: (context) => {
-      seedEpicRepair(context, { ...anticsCastSnapshot(), pending: null })
+      seedEpicRepair(context, { ...anticsCastSnapshot(), status: 'idle', pending: null })
       context.backend.agentChat.attentionResult = { ok: true, data: [{ chatId: ORCHESTRATOR.id, promptId: 'p-cast', kind: 'approval',
         threadId: CAST_INQUISITOR, callsign: castCallsign('Inquisitor', 'DM-1'), arbitration: 'off', title: 'Read the diff?', shown: true }] }
     },
@@ -869,9 +888,8 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await reachAnticsStage('section.eap')
-      // Every dooder is cast and drawn; on a wide stage the walk to the repair cogitator can outlast the state's deadline,
-      // so no action is awaited here.
-      await untilCast('section.eap', 'magos techmarine acolyte inquisitor servitor')
+      // The scene lies over the centre column (never under the rail), so the Techmarine reaches the repair cogitator in time.
+      await untilCast('section.eap', 'magos techmarine acolyte inquisitor servitor', { techmarine: 'repair' })
     }
   },
   // The tab strip's Stop dialog over the epic Agent tab: modal over the whole page, the run bar under its backdrop.
@@ -1469,12 +1487,13 @@ function accessibleName(element: HTMLElement): string {
   return element.getAttribute('aria-label') ?? (byId || null) ?? (label ? text(label) : null) ?? text(element) ?? ''
 }
 
-function railObservations(): { railWidth: number | null; railRightOfStage: boolean | null } {
+function railObservations(): { railWidth: number | null; railRightOfStage: boolean | null; railLeft: number | null } {
   const rail = $('aside[aria-label="Epic agents"], aside[aria-label="Chat agents"]')
   const stage = $('.eap-centre') ?? $('.agent-chat-main')
-  if (rail === null) return { railWidth: null, railRightOfStage: null }
+  if (rail === null) return { railWidth: null, railRightOfStage: null, railLeft: null }
   const box = rail.getBoundingClientRect()
-  return { railWidth: box.width, railRightOfStage: stage === null ? false : box.left >= stage.getBoundingClientRect().right - 1 }
+  return { railWidth: box.width, railRightOfStage: stage === null ? false : box.left >= stage.getBoundingClientRect().right - 1,
+    railLeft: Math.round(box.left) }
 }
 
 function todoObservations(): Record<string, unknown> {

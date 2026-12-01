@@ -273,6 +273,29 @@ describe('the Antics stage relayout on resize', () => {
   })
 })
 
+describe('the Antics stage on the epic Agent tab', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('lays the scene over the centre column, never under the rail: every station left of the rail, the backdrop over all', () => {
+    size = { width: 1024, height: 700 }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? 1024 : 0
+      return { top: 0, bottom: 0, height: 0, left: 0, right: width, width, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    const view = render(<section className="eap"><AnticsStage cast={CAST} seed={7} /><div className="eap-centre" />
+      <aside className="rr" /></section>)
+    const stage = view.container.querySelector<HTMLElement>('.antics-stage')!
+    const scene = stage.querySelector<HTMLElement>('.antics-scene')!
+    expect(scene.style.left).toBe('0px')
+    expect(scene.style.width).toBe('744px')
+    const props = [...scene.querySelectorAll<HTMLElement>('.antics-prop')]
+    expect(props.map((prop) => prop.dataset.prop)).toEqual(expect.arrayContaining(['cogitator-a', 'cogitator-b', 'cogitator-c', 'door']))
+    for (const prop of props) expect(parseFloat(prop.style.left) + parseFloat(prop.style.width)).toBeLessThanOrEqual(744)
+    // The backdrop still covers the whole stage (1024 wide, a 1.5 aspect): it is sized from the stage, not the column.
+    expect(parseFloat(stage.style.backgroundSize)).toBeGreaterThanOrEqual(1024)
+  })
+})
+
 /**
  * A chat surface 800 tall at y = 40 (jsdom lays out nothing, so each box is mocked): the transcript pane from y = 100
  * down to the floor band, the band (`--antics-band` tall) ending at the composer's top, `edge.top` px down the surface,

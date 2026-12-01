@@ -191,11 +191,24 @@ describe('layoutScene fitting', () => {
 })
 
 describe('layoutScene on short stages', () => {
-  it('drops no station, door, platform or ladder at any stage height from 440 to 1440 px', () => {
-    const lost = [744, 1024, 1160, 1440, 1920].flatMap((width) => Array.from({ length: 1001 }, (_, i) => 440 + i)
+  it('drops no station, door, platform or ladder on any stage from 700 to 2560 px wide and 440 to 1440 px high', () => {
+    const widths = [744, 1024, 1160, 1440, 1920, 1940, 2560, ...Array.from({ length: 94 }, (_, i) => 700 + i * 20)]
+    const lost = widths.flatMap((width) => Array.from({ length: 501 }, (_, i) => 440 + i * 2)
       .flatMap((height) => layoutScene(MAP, { width, height }).dropped.filter((id) => ESSENTIAL.includes(id))
         .map((id) => `${id} at ${width}x${height}`)))
     expect(lost).toEqual([])
+  })
+
+  it('lays the scene over a region of the stage: its own width, starting at the region, the floor from the whole stage', () => {
+    const whole = layoutScene(MAP, { width: 1440, height: 640 })
+    const column = layoutScene(MAP, { width: 1440, height: 640 }, { x: 0, width: 1160 })
+    expect(column.x).toBe(0)
+    expect(column.width).toBe(1160)
+    expect(column.floorY).toBe(whole.floorY)
+    expect(column.dropped.filter((id) => ESSENTIAL.includes(id))).toEqual([])
+    const repair = column.scene.stations.find((station) => station.allows.includes('repair'))!
+    expect(repair.x).toBeLessThan(1160)
+    expect(layoutScene(MAP, { width: 1440, height: 640 }, { x: 40, width: 1160 }).x).toBe(40)
   })
 
   it('keeps the stations apart on a short stage by spreading floor offsets over its width, not its shrunken unit', () => {
