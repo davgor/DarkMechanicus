@@ -8,6 +8,7 @@ import { NO_LINES, type Bubble, type BubbleLines } from './bubbles'
 import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
+import { flingCap, listenForPokes } from './poke'
 import { layoutScene, loadSceneMap, sceneUnit, stageHeightFor, type SceneLayout } from './sceneMap'
 import './anticsStage.css'
 
@@ -213,7 +214,8 @@ function drawActor(element: HTMLElement, actor: Actor, unit: number, still: bool
     transform: style.transform ?? ''
   })
   element.dataset.action = action
-  // The feet's y on the stage, for the observation surface (the drawn box runs a little below them).
+  // The feet on the stage, for the observation surface (the drawn box runs a little below them).
+  element.dataset.feetX = String(Math.round(actor.x))
   element.dataset.feet = String(Math.round(actor.y))
 }
 
@@ -247,7 +249,7 @@ function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean):
  * The engine for this layout and seed, run by one animation loop while `active`, else drawn once (still under reduced
  * motion). A new layout lays the scene out afresh; a cast change only adds, retasks and sends off dooders.
  */
-function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean }): void {
+function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean }): Scene | null {
   // The cast is compared by value: a parent's new array with the same dooders changes nothing.
   const castKey = JSON.stringify(cast)
   const scene = useMemo<Scene | null>(() => layout === null ? null : { antics: createAntics(layout.scene, seed), told: new Map(), still: null },
@@ -278,6 +280,35 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
     handle = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(handle)
   }, [stage, scene, layout, active, reduced, castKey])
+  return scene
+}
+
+/**
+ * Lets the person poke and fling the running scene's dooders from empty backdrop space on the stage's surface
+ * (`poke.ts`); the impulse goes to the engine's next step, and the stage reports it as `data-antics-last-poke`
+ * (`poke <id>` or `fling <id>`). Never while the scene is still (reduced motion) or out of sight: a still frame shows no
+ * fling.
+ */
+function usePokes(stage: RefObject<HTMLElement>, scene: Scene | null, layout: SceneLayout | null, active: boolean): string {
+  const [last, setLast] = useState('none')
+  useEffect(() => {
+    const element = stage.current!
+    if (!active || scene === null || layout === null) return undefined
+    const rise = DOODER_RISE * layout.unit
+    return listenForPokes(element.parentElement!, {
+      rise,
+      dooders: () => {
+        const origin = element.querySelector('.antics-scene')!.getBoundingClientRect()
+        return scene.antics.world.actors.map((actor) => ({ id: actor.id, x: origin.left + actor.x, y: origin.top + actor.y,
+          cap: flingCap(actor.y, rise) }))
+      },
+      send: (input) => {
+        scene.antics.world.pending.push(input)
+        setLast(`${input.kind} ${input.id}`)
+      }
+    })
+  }, [stage, scene, layout, active])
+  return last
 }
 
 /**
@@ -336,7 +367,8 @@ export function AnticsStage(props: Props): JSX.Element {
   const reduced = useMotionPreference()
   const layout = useMemo(() => sceneLayout(size), [size])
   const active = visible && shown && !reduced && layout !== null
-  useStageLoop(stage, layout, { cast, seed }, { active, reduced })
+  const scene = useStageLoop(stage, layout, { cast, seed }, { active, reduced })
+  const lastPoke = usePokes(stage, scene, layout, active)
   useFloorBand(stage, size.band)
   const bubble = useStageBubble(stage, props, layout, visible && shown)
   const backdrop = sceneArt('backdrop')
@@ -346,7 +378,7 @@ export function AnticsStage(props: Props): JSX.Element {
         data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
         data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
         data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
-        data-antics-last-poke="none" style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
+        data-antics-last-poke={lastPoke} style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
         <AnticsScene layout={layout} />
       </div>
       <AnticsBubbles bubble={bubble} />

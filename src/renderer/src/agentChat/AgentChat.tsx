@@ -289,7 +289,8 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
     return () => observer.disconnect()
   }, [transcript, state.streaming])
   return (
-    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" onScroll={(event) => {
+    // The pane's blank room (under a short transcript, its padding) is Antics play space (`antics/poke.ts`).
+    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
       const node = event.currentTarget
       pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 32
     }}>

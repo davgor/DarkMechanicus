@@ -39,7 +39,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
   'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
-  'antics-bubble-menu-1024',
+  'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -161,7 +161,7 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu', 'antics-poke'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -266,6 +266,20 @@ const MENU_OVER_BUBBLE_CHECKS = [
     (o) => JSON.stringify(o.menuOverBubble)],
   ['every visible menu item’s centre hits the menu, not the bubble', (o) => Array.isArray(o.menuOverBubble?.covered)
     && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
+]
+/**
+ * The poke state's checks (DM-1086): the stage's own listener took a press on empty backdrop space it found by a scan
+ * within 48 px of a dooder (never a fixed point), flung it, and the dooder is captured in the air above where it stood;
+ * presses on the composer's text box and its Send (or, while busy, Stop) button beside it were left to the UI.
+ */
+const POKE_CHECKS = [
+  ['a press on empty backdrop space within 48 px of a dooder was taken and flung it', (o) => o.poke?.taken === true
+    && typeof o.poke.distance === 'number' && o.poke.distance <= 48 && o.poke.lastPoke === `fling ${o.poke.id}`,
+  (o) => JSON.stringify(o.poke)],
+  ['the flung dooder is captured mid-fling, above where it stood', (o) => o.poke?.airborne === true, (o) => JSON.stringify(o.poke)],
+  ['presses on the composer and its Send or Stop button beside the dooder reached the UI untouched', (o) => Array.isArray(o.poke?.ui)
+    && o.poke.ui.length === 2 && o.poke.ui.every((press) => press.taken === false && press.distance >= 0),
+  (o) => JSON.stringify(o.poke?.ui)]
 ]
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
@@ -575,6 +589,7 @@ const STATE_CHECKS = {
     ...REPAIR_CHECKS],
   'antics-bubble': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...BUBBLE_CHECKS],
   'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
+  'antics-poke': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...POKE_CHECKS],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [

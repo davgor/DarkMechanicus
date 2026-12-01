@@ -34,6 +34,7 @@ import { fakeOrchestration } from '../../src/renderer/src/epic/__mocks__/fakeOrc
 import { bundle, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
 import { NotificationSettings } from '../../src/renderer/src/settings/NotificationSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
+import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 
 /**
  * The epic Agent tab's states for `scripts/capture-agent-chat.mjs`: the real `EpicWorkspace` (or a standalone
@@ -503,6 +504,14 @@ function mailSnapshot(): AgentChatSnapshot {
 /** The Antics stage's frame cost: the mean and worst time its animation-frame callbacks took over `FRAME_SAMPLES` frames. */
 const FRAME_SAMPLES = 120
 const frameCosts: number[] = []
+/** How far over where it stood a flung dooder's feet must be to count as in the air (px; inside the floor band). */
+const AIRBORNE_GAP = 32
+/**
+ * Once this answers true after a frame, the page's animation frames stop (no callback runs again), so the capture shows
+ * that frame: the antics-poke state freezes its dooder mid-fling.
+ */
+let freezeWhen: (() => boolean) | null = null
+let frozen = false
 /**
  * Wraps `requestAnimationFrame` so each callback's run time is recorded, from the page's first script on. The stage's
  * loop is the page's only animation-frame user while an Antics state settles.
@@ -510,9 +519,11 @@ const frameCosts: number[] = []
 function measureFrames(): void {
   const request = window.requestAnimationFrame.bind(window)
   window.requestAnimationFrame = (callback) => request((time) => {
+    if (frozen) return
     const start = performance.now()
     callback(time)
     frameCosts.push(performance.now() - start)
+    frozen = freezeWhen?.() ?? false
   })
 }
 
@@ -669,6 +680,101 @@ function menuOverBubble(): { overlap: boolean; items: number; covered: string[] 
   } finally {
     layer.style.pointerEvents = ''
   }
+}
+
+/** What the antics-poke state did: the press it took on empty space and the ones on the UI it left alone. */
+interface PokeRun {
+  /** The flung dooder's id and role, the topmost element's classes at the press, and its distance from the feet (px). */
+  id: string
+  role: string
+  hit: string
+  distance: number
+  /** Whether the stage's listener took the press (its default prevented). */
+  taken: boolean
+  /** The dooder's feet on the stage before the press. */
+  feet: number
+  /** Presses on the composer's text box and its Send (or Stop) button at their points nearest the dooder: never taken. */
+  ui: Array<{ name: string; distance: number; taken: boolean }>
+}
+let pokeRun: PokeRun | null = null
+
+/** A dooder's feet in the window (`data-feet-x`/`data-feet`, on the scene column). */
+function feetOf(actor: HTMLElement, stage: HTMLElement): { x: number; y: number } {
+  const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
+  return { x: scene.left + Number(actor.dataset.feetX), y: scene.top + Number(actor.dataset.feet) }
+}
+
+/**
+ * The first point within 40 px of `feet` (so inside `HIT_RADIUS` of the dooder's body), scanned over a 4 px grid from
+ * the feet outward, whose topmost element in `surface` is empty backdrop space; never a fixed coordinate.
+ */
+function emptyPointNear(feet: { x: number; y: number }, surface: HTMLElement): { x: number; y: number; hit: Element } | null {
+  const points: Array<{ x: number; y: number; d: number }> = []
+  for (let dy = -40; dy <= 40; dy += 4) {
+    for (let dx = -40; dx <= 40; dx += 4) points.push({ x: feet.x + dx, y: feet.y + dy, d: Math.hypot(dx, dy) })
+  }
+  for (const { x, y, d } of points.sort((left, right) => left.d - right.d)) {
+    const hit = d <= 40 ? document.elementFromPoint(x, y) : null
+    if (hit !== null && surface.contains(hit) && isEmptySpace(hit, x, y)) return { x, y, hit }
+  }
+  return null
+}
+
+/** A pointer event of the primary mouse button at (x, y). */
+const pointerAt = (type: string, x: number, y: number): PointerEvent =>
+  new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 })
+
+/** Presses `element` at its point nearest `feet` and releases there; whether the stage's listener took the press. */
+function pressUi(name: string, element: HTMLElement | null, feet: { x: number; y: number }): { name: string; distance: number; taken: boolean } {
+  if (element === null) return { name, distance: -1, taken: true }
+  const box = element.getBoundingClientRect()
+  const x = Math.min(box.right - 2, Math.max(box.left + 2, feet.x))
+  const y = Math.min(box.bottom - 2, Math.max(box.top + 2, feet.y))
+  const down = pointerAt('pointerdown', x, y)
+  element.dispatchEvent(down)
+  window.dispatchEvent(pointerAt('pointerup', x, y))
+  return { name, distance: Math.round(Math.hypot(x - feet.x, y - feet.y)), taken: down.defaultPrevented }
+}
+
+/**
+ * DM-1086: finds a dooder with empty backdrop space within reach, presses the UI beside it (the composer's text box and
+ * its Send or Stop button, which must pass untouched), then presses the empty point and drags up and away over five real frames, so the
+ * stage's own listener flings the dooder; resolves once it is in the air.
+ */
+async function flingADooder(surface: string): Promise<void> {
+  const stage = $(`${surface} > .antics-stage`)!
+  const host = stage.parentElement!
+  const found = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => {
+    const feet = feetOf(actor, stage)
+    return { actor, feet, point: emptyPointNear(feet, host) }
+  }).find((candidate) => candidate.point !== null)
+  if (found === undefined) throw new Error('no empty backdrop point within reach of any dooder')
+  const { actor, feet, point } = found
+  // The cast's chat is busy, so its composer shows Stop where Send stands.
+  const ui = [pressUi('composer', $(`${surface} form.chat-composer textarea`), feet),
+    pressUi('button', $(`${surface} :is(.chat-composer-send, .chat-composer-stop)`), feet)]
+  const before = Number(actor.dataset.feet)
+  // The first frame with its feet a clear gap over where it stood is held for the capture, low enough that the dooder
+  // still shows in the floor band rather than behind the transcript glass.
+  freezeWhen = () => actor.dataset.action === 'stumble' && Number(actor.dataset.feet) <= before - AIRBORNE_GAP
+  const down = pointerAt('pointerdown', point!.x, point!.y)
+  point!.hit.dispatchEvent(down)
+  for (let frame = 1; frame <= 5; frame++) {
+    await sleep(16)
+    window.dispatchEvent(pointerAt('pointermove', point!.x + frame * 24, point!.y - frame * 8))
+  }
+  window.dispatchEvent(pointerAt('pointerup', point!.x + 120, point!.y - 40))
+  pokeRun = { id: actor.dataset.id!, role: actor.dataset.role!, hit: point!.hit.className,
+    distance: Math.round(Math.hypot(point!.x - feet.x, point!.y - feet.y)), taken: down.defaultPrevented, feet: before, ui }
+  await until(() => frozen, 'the flung dooder in the air')
+}
+
+/** The antics-poke state's run and, at capture, whether the flung dooder is in the air above where it stood. */
+function pokeObservations(): Record<string, unknown> | null {
+  const actor = pokeRun === null ? null : $(`.antics-actor[data-id="${CSS.escape(pokeRun.id)}"]`)
+  if (pokeRun === null || actor === null) return null
+  return { ...pokeRun, lastPoke: actor.closest<HTMLElement>('.antics-stage')!.dataset.anticsLastPoke, action: actor.dataset.action,
+    feetNow: Number(actor.dataset.feet), airborne: actor.dataset.action === 'stumble' && Number(actor.dataset.feet) <= pokeRun.feet - AIRBORNE_GAP }
 }
 
 /**
@@ -979,6 +1085,19 @@ const agentStates: Record<string, StateDef> = {
       await clickWhenPresent(() => $('.model-picker-chip'), 'the model chip')
       await until(() => $('.model-picker-menu [role="group"][aria-label="Effort"]'), 'the open model menu')
       await until(() => menuOverBubble()?.overlap, 'a speech bubble placed under the open model menu')
+    }
+  },
+  // DM-1086: the cast's scene with one dooder mid-fling: a press on empty backdrop space within reach of it (found by a
+  // scan, never a fixed point), dragged up and away, while presses on the composer and its button beside it pass untouched.
+  'antics-poke': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsCastSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await flingADooder('section.agent-chat')
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
@@ -2297,7 +2416,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     ...deliveryObservations(),
     ...polishObservations(),
     browserPanel: browserObservations(), antics: anticsObservations(), bubble: bubbleObservations(), dialog: dialogObservations(),
-    menuOverBubble: menuOverBubble(), errors: [...window.__errors]
+    menuOverBubble: menuOverBubble(), poke: pokeObservations(), errors: [...window.__errors]
   }
 }
 
@@ -2437,7 +2556,7 @@ const SIZED_STATES: Record<string, true> = {
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true, 'antics-cast': true,
-  'antics-cast-techmarine': true, 'antics-bubble': true, 'antics-bubble-menu': true
+  'antics-cast-techmarine': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
