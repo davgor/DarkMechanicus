@@ -37,8 +37,10 @@ import { repairTabName } from './agentTabs'
 import { useEpicRepairs, type EpicRepair } from './useEpicRepairs'
 import type { WorkspaceHandle } from './useWorkspace'
 import { useWatchedMailFolders } from '../agents/useAgentMail'
-import { AnticsStage } from '../antics/AnticsStage'
-import { chatCast, type StageCast } from '../antics/cast'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import type { StageCast } from '../antics/cast'
+import { useAnticsCast } from '../antics/useAnticsCast'
+import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
 
 /** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
 interface ChatPlace {
@@ -166,6 +168,7 @@ function ThreadView({ ws, place, owner, ownerName, threadId, name, items }: {
         {entries.length === 0 && <p className="agent-chat-empty">Nothing in this thread yet.</p>}
         <ChatTranscript folder={place.folder} agentName={name} entries={entries} />
       </div>
+      <AnticsBand />
       {owner.surface === 'gui'
         ? <RelayComposer folder={place.folder} context={ws.data.epic.title} ownerId={owner.id} ownerName={ownerName} threadId={threadId}
           name={name} />
@@ -363,12 +366,13 @@ function needsYouControls(ws: WorkspaceHandle, nodes: readonly AgentTreeNodeInpu
 function useStageChats(ws: WorkspaceHandle): {
   chats: readonly ChatRecord[]
   repairs: readonly EpicRepair[]
+  open: readonly OpenRepair[]
   stage: readonly ChatRecord[]
   placeOf(chatId: string): ChatPlace
 } {
   const run = ws.data.run
   const chats = useMemo(() => epicChats(ws.orchestration.chats, run, ws.epicId), [ws.orchestration.chats, run, ws.epicId])
-  const repairs = useEpicRepairs(ws.folder.path, ws.epicId)
+  const { tabs: repairs, open } = useEpicRepairs(ws.folder.path, ws.epicId)
   useWatchedMailFolders(useMemo(() => [...new Set(repairs.map((repair) => repair.folder))], [repairs]))
   const stage = useMemo(() => {
     const own = new Set(chats.map((chat) => chat.id))
@@ -379,7 +383,7 @@ function useStageChats(ws: WorkspaceHandle): {
     const repair = repairs.find((item) => item.chat.id === chatId)
     return repair === undefined ? home : { folder: repair.folder, folderKey: repair.folderKey, name: repairTabName(repair.label) }
   }
-  return { chats, repairs, stage, placeOf }
+  return { chats, repairs, open, stage, placeOf }
 }
 
 /** The selected root (the request, else the default), the watched transcripts and the tree nodes with attention. */
@@ -401,17 +405,36 @@ function useSelection(ws: WorkspaceHandle) {
 }
 
 /**
- * The epic stage's cast: the selected tab's chat in its own folder (a Techmarine tab's chat lives in the source folder),
- * its Techmarine `fixed` once the repair's fix is available, else `repairing`.
+ * The epic stage's cast, from the selected tab's chat in its own folder (a Techmarine tab's chat lives in the source
+ * folder): its lead (a Techmarine `fixed` once the repair's fix is available, else `repairing`; waving while the chat's
+ * own prompt waits), its sub-agents from the tree with their needs-you status, and a Techmarine visiting for each open
+ * repair it escalated.
  */
-function selectedCast(folder: string, chat: ChatRecord, repairs: readonly EpicRepair[]): StageCast {
+function useSelectedCast(place: ChatPlace, chat: ChatRecord, { repairs, open, nodes }: {
+  repairs: readonly EpicRepair[]
+  open: readonly OpenRepair[]
+  nodes: readonly AgentTreeNodeInput[]
+}): StageCast {
   const state = repairs.find((item) => item.chat.id === chat.id)?.state
-  return chatCast(folder, chat.id, chat, state === undefined || state === 'repairing' ? 'repairing' : 'fixed')
+  const agents = nodes.filter((node) => node.id !== chat.id && owningChatId(nodes, node.id) === chat.id)
+  return useAnticsCast(place.folder, chat.id, {
+    chat: { role: chat.role, runId: chat.runId, repairIncidentId: chat.repairIncidentId },
+    leadRepair: state === undefined || state === 'repairing' ? 'repairing' : 'fixed',
+    leadWaiting: nodes.find((node) => node.id === chat.id)?.status === 'needs_you',
+    agents: agents.map(({ id, chip, status }) => ({ id, chip, status })),
+    repairs: open.filter((repair) => repair.callerChatId === chat.id)
+  })
+}
+
+/** The epic Agent tab's one stage, behind its tabs, the selected chat and the rail. */
+function EpicStage(props: { place: ChatPlace; chat: ChatRecord; repairs: readonly EpicRepair[]; open: readonly OpenRepair[]; nodes: readonly AgentTreeNodeInput[] }): JSX.Element {
+  const cast = useSelectedCast(props.place, props.chat, props)
+  return <AnticsStage cast={cast.cast} seed={cast.seed} />
 }
 
 export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const folder = ws.folder.path
-  const { chats, repairs, stage, placeOf, chat, lead, watched, onLoaded, nodes, counts } = useSelection(ws)
+  const { chats, repairs, open, stage, placeOf, chat, lead, watched, onLoaded, nodes, counts } = useSelection(ws)
   const reveal = useRailReveal(ws)
   const epic = useChatEpic(ws)
   // The selected GUI chat's composer images, which the rail's camera adds captures to; none for a terminal chat or a
@@ -421,7 +444,6 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
     return <section aria-label="Agent chat" className="eap"><AnticsStage cast={[]} seed={1} /><NoAgents ws={ws} /></section>
   }
   const place = placeOf(chat.id)
-  const cast = selectedCast(place.folder, chat, repairs)
   const threadId = ws.state.agentChatId === chat.id ? ws.state.agentThreadId : null
   const onSelect = (id: string): void => {
     const owner = owningChatId(nodes, id)
@@ -432,7 +454,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const { names, waiting } = tabInputs(nodes, counts)
   return (
     <section aria-label="Agent chat" className="eap">
-      <AnticsStage cast={cast.cast} seed={cast.seed} />
+      <EpicStage place={place} chat={chat} repairs={repairs} open={open} nodes={nodes} />
       {lead !== null && <TranscriptFeed folder={folder} chatId={lead} onLoaded={onLoaded} />}
       {chat.id !== lead && <TranscriptFeed folder={place.folder} chatId={chat.id} onLoaded={onLoaded} />}
       <div className="eap-centre">

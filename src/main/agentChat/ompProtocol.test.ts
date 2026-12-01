@@ -129,7 +129,7 @@ function expectCommittedDeltas(events: OmpEvent[]): void {
 describe('OMP golden protocol', () => {
   it('enumerates every golden pair, including both startup variants', () => {
     // The ask tool goldens (`ask_multi_q*`, OMP 18.20.2) are replayed by ompPrompts.test.ts, which answers their form.
-    expect(readdirSync(root).filter(name => name.endsWith('.out.jsonl')).map(name => name.replace('.out.jsonl', '')).sort()).toEqual([...Object.keys(scenarios), 'init', 'init_resume', 'worker_claim', 'image_in', 'image_result', 'ask_multi_q', 'ask_multi_q_changed'].sort())
+    expect(readdirSync(root).filter(name => name.endsWith('.out.jsonl')).map(name => name.replace('.out.jsonl', '')).sort()).toEqual([...Object.keys(scenarios), 'init', 'init_resume', 'worker_claim', 'antics', 'image_in', 'image_result', 'ask_multi_q', 'ask_multi_q_changed'].sort())
   })
   for (const name of ['init', 'init_resume']) it(`bootstraps ${name} once with exact commands and todos`, () => {
     const h = harness(); const output = lines(name, 'out')

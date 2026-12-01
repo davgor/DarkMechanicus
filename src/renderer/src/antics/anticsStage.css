@@ -22,8 +22,24 @@
   position: relative;
 }
 
+/* The scene's column on the stage (DM-1084): the epic Agent tab's centre column, the whole stage elsewhere. Props and
+   dooders are laid out from its left edge; it never clips them. */
+.antics-scene {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
 .antics-prop,
 .antics-actor {
   position: absolute;
   background-repeat: no-repeat;
+}
+
+/* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
+   the stage's floor and its dooders show in it. A mounted stage sets --antics-band on its surface (0 when the band would
+   leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. */
+.antics-band {
+  flex: 0 0 var(--antics-band, 0px);
+  pointer-events: none;
 }

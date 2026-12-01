@@ -12,12 +12,18 @@ const MAP = loadSceneMap(sceneJson)
 /** The app's sidebar column (`styles.css`): the scene's stage is the window right of it. */
 const SIDEBAR = 272
 const WINDOWS = [{ width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]
-/** Each window as a whole (the epic Agent tab's stage is close to it) and as the folder chat's stage, plus the smallest stage. */
+/**
+ * Each window as a whole (the epic Agent tab's stage is close to it) and as the folder chat's stage, the smallest stage,
+ * and the short stages that end at the composer or docked prompt (DM-1084: 1024 and 744 wide at 447, 1160 at 607).
+ */
 const STAGES = [
   ...WINDOWS,
   ...WINDOWS.map(({ width, height }) => ({ width: width - SIDEBAR, height })),
-  { width: 1024 - SIDEBAR, height: 680 }
+  { width: 1024 - SIDEBAR, height: 680 },
+  { width: 1024, height: 447 }, { width: 744, height: 447 }, { width: 1160, height: 607 }
 ]
+/** The ids of every station, door, platform and ladder: what a stage may never drop (only decoration may). */
+const ESSENTIAL = MAP.props.filter((item) => item.kind !== 'prop' || item.stations || item.door).map((item) => item.id)
 
 /** A deep copy of scene.json with `edit` applied, for invalid and crowded maps. */
 function mapWith(edit: (map: SceneMap) => void): unknown {
@@ -182,7 +188,41 @@ describe('layoutScene fitting', () => {
     for (const id of small.dropped) expect(decoration).toContain(id)
     expect(small.scene.stations).toHaveLength(5)
   })
+})
 
+describe('layoutScene on short stages', () => {
+  it('drops no station, door, platform or ladder on any scene span from 540 to 2560 px wide and 440 to 1440 px high', () => {
+    const widths = [540, 563, 600, 640, 744, 1024, 1160, 1440, 1920, 1940, 2560, ...Array.from({ length: 102 }, (_, i) => 540 + i * 20)]
+    const lost = widths.flatMap((width) => Array.from({ length: 501 }, (_, i) => 440 + i * 2)
+      .flatMap((height) => layoutScene(MAP, { width, height }).dropped.filter((id) => ESSENTIAL.includes(id))
+        .map((id) => `${id} at ${width}x${height}`)))
+    expect(lost).toEqual([])
+  })
+
+  it('lays the scene over a region of the stage: its own width, starting at the region, the floor from the whole stage', () => {
+    const whole = layoutScene(MAP, { width: 1440, height: 640 })
+    const column = layoutScene(MAP, { width: 1440, height: 640 }, { x: 0, width: 1160 })
+    expect(column.x).toBe(0)
+    expect(column.width).toBe(1160)
+    expect(column.floorY).toBe(whole.floorY)
+    expect(column.dropped.filter((id) => ESSENTIAL.includes(id))).toEqual([])
+    const repair = column.scene.stations.find((station) => station.allows.includes('repair'))!
+    expect(repair.x).toBeLessThan(1160)
+    expect(layoutScene(MAP, { width: 1440, height: 640 }, { x: 40, width: 1160 }).x).toBe(40)
+  })
+
+  it('keeps the stations apart on a short stage by spreading floor offsets over its width, not its shrunken unit', () => {
+    const short = layoutScene(MAP, { width: 1024, height: 447 })
+    const tall = layoutScene(MAP, { width: 1024, height: 900 })
+    expect(short.unit).toBeLessThan(tall.unit)
+    const x = (layout: SceneLayout, id: string): number => layout.scene.stations.find((station) => station.id === id)!.x
+    // Floor stations anchored to the stage keep their place across its width though the props shrink.
+    expect(x(short, 'cogitator-c')).toBeCloseTo(x(tall, 'cogitator-c'), 0)
+    expect(x(short, 'cogitator-a')).toBeCloseTo(x(tall, 'cogitator-a'), 0)
+  })
+})
+
+describe('layoutScene fitting rules', () => {
   it(`drops a station prop within ${STATION_GAP} px of another use-point though their boxes are apart, never squeezing it`, () => {
     const crowded = layoutScene(minimalMap([cogs('a', 'floor', 'center', 0), cogs('b', 'floor', 'center', 60), cogs('c', 'floor', 'center', -85)]), WIDE)
     expect(crowded.dropped).toEqual(['b'])

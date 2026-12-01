@@ -38,6 +38,7 @@ export const STATES = Object.freeze([
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
+  'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -159,7 +160,7 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -196,12 +197,57 @@ const GLASS_STAGE_CHECKS = [
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
 ]
+/** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
+export const VISIBLE_SHARE = 0.5
+/**
+ * The cast's dooders not seen in the open floor band: under `VISIBLE_SHARE` visible, or with their feet outside it (behind
+ * the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
+ */
+const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE && actor.inBand === true))
+  .map(({ role, visible, inBand }) => ({ role, visible, inBand }))
+/** Whether the floor band is open (a closed one, under the 240 px transcript rule, leaves the dooders behind the glass). */
+const bandOpen = (antics) => (antics?.band?.height ?? 0) > 0
+/** Dooders whose feet are below the band's bottom edge, behind the composer or a docked card. */
+const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.band.bottom + 1))
+  .map(({ role, feet }) => ({ role, feet }))
+/**
+ * The floor band's checks: the floor line inside an open band (or on the composer's edge under a closed one), no dooder
+ * behind the composer, and, with the band open, every dooder's feet in it and at least `VISIBLE_SHARE` of it visible. A
+ * closed band skips that last check: the capture records it (`band.height` 0, each dooder `inBand: false`).
+ */
+const BAND_CHECKS = [
+  ['the floor line lies inside the floor band (on its bottom edge when the band is closed)', (o) => o.antics?.band != null
+    && typeof o.antics.floorLine === 'number' && o.antics.floorLine <= o.antics.band.bottom
+    && (!bandOpen(o.antics) || o.antics.floorLine > o.antics.band.top), (o) => JSON.stringify([o.antics?.band, o.antics?.floorLine])],
+  ['every dooder stands in the floor band or above it, none behind the composer', (o) => o.antics?.band != null
+    && Array.isArray(o.antics.cast) && sunkActors(o.antics).length === 0, (o) => JSON.stringify(sunkActors(o.antics ?? {}))],
+  [`with the band open, the lead and every sub-agent stand in it, each at least ${VISIBLE_SHARE * 100}% visible`,
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
+      && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
+    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])]
+]
+/** The Techmarine in the capture, or undefined. */
+const techmarineOf = (o) => (o.antics?.cast ?? []).find((actor) => actor.role === 'techmarine')
+/**
+ * The epic Techmarine state's checks: the band open, the scene laid over the centre column (clear of the rail), and the
+ * Techmarine playing `repair` at the repair cogitator, its box overlapping the cogitator's.
+ */
+const REPAIR_CHECKS = [
+  ['the floor band is open', (o) => bandOpen(o.antics), (o) => JSON.stringify(o.antics?.band)],
+  ['the repair cogitator stands in the scene column, clear of the rail', (o) => o.antics?.repairStation != null
+    && o.antics.repairStation.left >= o.antics.scene.left && o.antics.repairStation.right <= o.antics.scene.right
+    && (o.railRightOfStage !== true || o.antics.scene.right <= o.railLeft), (o) => JSON.stringify([o.antics?.scene, o.antics?.repairStation])],
+  ['the Techmarine plays repair at the repair cogitator', (o) => techmarineOf(o)?.action === 'repair'
+    && techmarineOf(o).right > o.antics.repairStation?.left && techmarineOf(o).left < o.antics.repairStation?.right,
+  (o) => JSON.stringify([techmarineOf(o), o.antics?.repairStation])]
+]
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
  * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
- * the scene laid out and every fixture dooder drawn, the Magos leading, with the frame cost measured over 120 frames.
+ * the scene laid out and the chat's live cast drawn (`roles`, the Magos leading, in `states` once every newcomer has
+ * arrived), with the frame cost measured over 120 frames.
  */
-const anticsStageChecks = (surface) => [
+const anticsStageChecks = (surface, roles, states) => [
   [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
     && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
   ['the stage sits under every pane: z-index 0 in a surface that isolates nothing', (o) => o.antics?.zIndex === '0' && o.antics.surfaceIsolated === false,
@@ -210,11 +256,13 @@ const anticsStageChecks = (surface) => [
     (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
   ['the scene backdrop and props are laid out', (o) => matches(o.antics?.backdrop, /backdrop[^"]*\.png/) && o.antics.props > 0,
     (o) => JSON.stringify([o.antics?.backdrop, o.antics?.props])],
-  ['the Magos leads the fixture horde, all four drawn and running', (o) => o.antics?.lead === 'magos'
-    && o.antics.roles === 'magos acolyte inquisitor servitor' && o.antics.actors === 4 && o.antics.drawn === 4 && o.antics.paused === 'false',
+  [`the Magos leads the chat's cast (${roles}) as ${states}, every one drawn and running`, (o) => o.antics?.lead === 'magos'
+    && o.antics.roles === roles && o.antics.states === states && o.antics.actors === roles.split(' ').length
+    && o.antics.drawn === o.antics.actors && o.antics.paused === 'false',
   (o) => JSON.stringify(o.antics)],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
-    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])]
+    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
+  ...BAND_CHECKS
 ]
 /** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
 const DIALOG_CHECKS = [
@@ -492,8 +540,13 @@ const STATE_CHECKS = {
     ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
-  'antics-stage-folder': [...anticsStageChecks('folder'), ...GLASS_STAGE_CHECKS],
-  'antics-stage-epic': [...anticsStageChecks('epic'), ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  // The glass states' Magos chat runs one Acolyte; the epic states' Magos chat has no sub-agent, so the Magos leads alone.
+  'antics-stage-folder': [...anticsStageChecks('folder', 'magos acolyte', 'working working'), ...GLASS_STAGE_CHECKS],
+  'antics-stage-epic': [...anticsStageChecks('epic', 'magos', 'working'),
+    ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  'antics-cast': anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'),
+  'antics-cast-techmarine': [...anticsStageChecks('epic', 'magos techmarine acolyte inquisitor servitor', 'working repairing working waiting working'),
+    ...REPAIR_CHECKS],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
@@ -808,9 +861,22 @@ const EPIC_CHECKS = [
   ['the rail right of the stage', (state) => AGENT_STATES.has(state), (o) => o.railRightOfStage !== false]
 ]
 
+/** The five station props every laid-out scene keeps, sorted by image. */
+export const SCENE_STATIONS = ['cargo-hopper', 'cogitator-a', 'cogitator-b', 'cogitator-c', 'crate-stack']
+/**
+ * The Browser rail's narrowest centre column (1024 wide, the rail at 45%): a state with an Antics stage still lays out
+ * every station, the repair cogitator among them.
+ */
+const NARROW_STAGE_CHECKS = [
+  ['with the Browser rail open, the stage keeps all five stations and the repair cogitator', (o) => o.antics == null
+    || (o.antics.repairStation != null && JSON.stringify(o.antics.stations) === JSON.stringify(SCENE_STATIONS)),
+  (o) => JSON.stringify([o.antics?.stations, o.antics?.repairStation])]
+]
+
 function stateChecks(state) {
   const epic = EPIC_STATES.has(state) ? EPIC_CHECKS.filter(([, applies]) => applies(state)) : []
-  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? []]
+  const narrow = /^browser-.*-1024$/.test(state) ? NARROW_STAGE_CHECKS : []
+  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? [], ...narrow]
 }
 
 const failure = (o) => ([description, , observed]) => observed ? `expected ${description}; got ${observed(o)}` : `expected ${description}`

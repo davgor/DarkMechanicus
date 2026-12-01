@@ -11,6 +11,7 @@ import {
   OVERALL_LIMIT_MS,
   S3_STATES,
   STATES,
+  VISIBLE_SHARE,
   STATE_DEADLINE_MS,
   anticsBuildConfig,
   anticsFailures,
@@ -358,21 +359,36 @@ function passingTechmarineStates() {
   }
 }
 
-/** The Antics stage as a capture observes it: the Magos and the fixture horde drawn over the laid-out scene. */
+/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true })
+/** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
-  backdrop: GLASS.backdrop, props: 18, drawn: 4, lead: 'magos', roles: 'magos acolyte inquisitor servitor',
-  states: 'working working working working', actors: 4, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
+  backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
+  band: { height: 90, top: 300, bottom: 390 }, floorLine: 382,
+  states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
+const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
+/** The antics-cast states' live casts: the Magos's Acolyte, waiting Inquisitor and Servitor, plus the visiting Techmarine in the epic one. */
+const CAST = { ...ANTICS, drawn: 4, actors: 4, roles: 'magos acolyte inquisitor servitor', cast: castOf('magos acolyte inquisitor servitor'),
+  states: 'working working waiting working' }
+/** The epic Techmarine state: the scene over the centre column (left of the rail at 744), the Techmarine repairing at cogitator-c. */
+const CAST_TECHMARINE = { ...CAST, surface: 'epic', drawn: 5, actors: 5, roles: 'magos techmarine acolyte inquisitor servitor',
+  cast: castOf('magos techmarine acolyte inquisitor servitor').map((actor) => actor.role === 'techmarine'
+    ? { ...actor, action: 'repair', left: 600, right: 660 } : actor),
+  states: 'working repairing working waiting working', scene: { left: 0, right: 744 }, repairStation: { left: 620, right: 700 } }
 
 function passingAnticsStates() {
   const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null } }
-  return {
-    ...Object.fromEntries(['antics-stage-folder-1024', 'antics-stage-folder-1440'].map((state) => [state, ready(state, { ...chat, antics: ANTICS })])),
-    ...Object.fromEntries(['antics-stage-epic-1024', 'antics-stage-epic-1440']
-      .map((state) => [state, ready(state, { glass: GLASS, antics: { ...ANTICS, surface: 'epic' } })])),
-    'epic-agent-dialog-1024': ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })
-  }
+  const sized = (state, observations) => [`${state}-1024`, `${state}-1440`].map((name) => [name, ready(name, observations)])
+  return Object.fromEntries([
+    ...sized('antics-stage-folder', { ...chat, antics: ANTICS }),
+    ...sized('antics-stage-epic', { glass: GLASS, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', cast: castOf('magos'),
+      states: 'working' } }),
+    ...sized('antics-cast', { ...chat, antics: CAST }),
+    ...sized('antics-cast-techmarine', { railLeft: 744, antics: CAST_TECHMARINE }),
+    ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })]
+  ])
 }
 
 /** A passing record for every state, as a full capture of the preview would report it. */
@@ -524,7 +540,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 94 states once each, in capture order', () => {
+  it('lists the 98 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -537,6 +553,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
+      'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -546,7 +563,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([94, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([98, true])
   })
 })
 
@@ -568,9 +585,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1425 s overall bound: 94 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1485 s overall bound: 98 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_425_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_485_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -851,9 +868,68 @@ describe('capture-agent-chat: antics-stage', () => {
     expect(patched('antics-stage-folder-1024', { zIndex: 'auto' })).toEqual([expect.stringMatching(/expected the stage sits under every pane/)])
     expect(patched('antics-stage-epic-1024', { surface: 'folder' })).toEqual([expect.stringMatching(/expected one Antics stage, the first child of the epic surface/)])
     expect(patched('antics-stage-folder-1440', { pointerEvents: 'auto' })).toEqual([expect.stringMatching(/expected the stage is decoration/)])
-    expect(patched('antics-stage-folder-1440', { drawn: 3 })).toEqual([expect.stringMatching(/expected the Magos leads the fixture horde/)])
+    expect(patched('antics-stage-folder-1440', { drawn: 1 })).toEqual([expect.stringMatching(/expected the Magos leads the chat's cast \(magos acolyte\)/)])
+    expect(patched('antics-cast-1024', { states: 'working working working working' }))
+      .toEqual([expect.stringMatching(/expected the Magos leads the chat's cast \(magos acolyte inquisitor servitor\) as working working waiting working/)])
+    expect(patched('antics-cast-techmarine-1440', { roles: 'magos acolyte inquisitor servitor' })).toHaveLength(1)
     expect(patched('antics-stage-epic-1440', { frames: 40 })).toEqual([expect.stringMatching(/expected the frame cost was measured over 120 frames/)])
     expect(patched('antics-stage-epic-1440', { props: 0 })).toEqual([expect.stringMatching(/expected the scene backdrop and props are laid out/)])
+  })
+
+  it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
+    const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
+    expect(patched('antics-cast-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand in it, each at least 50% visible.*"inquisitor","visible":0\.49/)])
+    const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
+    expect(patched('antics-cast-1440', { cast: hiddenLead })).toHaveLength(1)
+    expect(patched('antics-cast-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
+    // An unmeasured dooder (no visible share) fails, as does a cast list short of the actors.
+    expect(patched('antics-cast-1440', { cast: CAST.cast.slice(1) })).toHaveLength(1)
+    // Behind the translucent transcript glass a dooder reads fully visible; with its feet out of the band it still fails.
+    const behindGlass = CAST.cast.map((actor) => actor.role === 'acolyte' ? { ...actor, inBand: false } : actor)
+    expect(patched('antics-cast-1024', { cast: behindGlass })).toEqual([expect.stringMatching(/"acolyte","visible":1,"inBand":false/)])
+  })
+
+  it('fails a floor line outside the band and a dooder behind the composer; a closed band records the dooders hidden', () => {
+    expect(patched('antics-cast-1024', { floorLine: 400 })).toEqual([expect.stringMatching(/expected the floor line lies inside the floor band/)])
+    expect(patched('antics-cast-1024', { floorLine: 290 })).toHaveLength(1)
+    const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
+    expect(patched('antics-cast-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands in the floor band.*"servitor","feet":420/)])
+    // Collapsed under the 240 px transcript rule: the band is 0, the floor on its edge, and dooders out of any band pass
+    // (recorded `inBand: false`); the Techmarine state alone requires its band open.
+    const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0, inBand: false }))
+    expect(patched('antics-cast-1024', { band: { height: 0, top: 390, bottom: 390 }, cast: hidden })).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: antics-cast-techmarine and the epic dialog', () => {
+  const records = passingAnticsStates()
+
+  it('fails a Browser-rail state at 1024 whose stage lost the repair cogitator or any station; a state without a stage passes', async () => {
+    const { SCENE_STATIONS } = await import('./capture-agent-chat.mjs')
+    const base = passing()['browser-agent-1024']
+    const at = (antics) => validateObservations('browser-agent-1024', { ...base, observations: { ...base.observations, antics } })
+    expect(at(null)).toEqual([])
+    const stage = { ...ANTICS, stations: SCENE_STATIONS, repairStation: { left: 480, right: 540 } }
+    expect(at(stage)).toEqual([])
+    expect(at({ ...stage, repairStation: null, stations: SCENE_STATIONS.filter((name) => name !== 'cogitator-c') }))
+      .toEqual([expect.stringMatching(/expected with the Browser rail open, the stage keeps all five stations/)])
+    expect(at({ ...stage, stations: SCENE_STATIONS.filter((name) => name !== 'cargo-hopper') })).toHaveLength(1)
+  })
+
+  it('fails the Techmarine state unless the band is open and the Techmarine repairs at a cogitator clear of the rail', () => {
+    const record = records['antics-cast-techmarine-1440']
+    const with_ = (antics, extra = {}) => validateObservations('antics-cast-techmarine-1440', { ...record,
+      observations: { ...record.observations, ...extra, antics: { ...record.observations.antics, ...antics } } })
+    expect(with_({})).toEqual([])
+    expect(with_({ band: { height: 0, top: 390, bottom: 390 }, floorLine: 382 })).toEqual([expect.stringMatching(/expected the floor band is open/)])
+    const walking = CAST_TECHMARINE.cast.map((actor) => actor.role === 'techmarine' ? { ...actor, action: 'walk' } : actor)
+    expect(with_({ cast: walking })).toEqual([expect.stringMatching(/expected the Techmarine plays repair at the repair cogitator/)])
+    const away = CAST_TECHMARINE.cast.map((actor) => actor.role === 'techmarine' ? { ...actor, left: 100, right: 160 } : actor)
+    expect(with_({ cast: away })).toEqual([expect.stringMatching(/expected the Techmarine plays repair at the repair cogitator/)])
+    expect(with_({ repairStation: { left: 760, right: 840 } }, { railLeft: 744 }))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/expected the repair cogitator stands in the scene column, clear of the rail/)]))
+    expect(with_({ scene: { left: 0, right: 1024 }, repairStation: { left: 889, right: 960 } }, { railLeft: 744 }))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/clear of the rail/)]))
   })
 
   it('fails the epic dialog state when the run bar paints over the open dialog’s backdrop', () => {

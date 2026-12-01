@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
-import type { AgentChatAnswer, AgentChatApi } from '../../../shared/agents/agentChat'
+import type { AgentChatAnswer, AgentChatApi, AttentionItem } from '../../../shared/agents/agentChat'
 import type { BrowserApi } from '../../../shared/browser/browserApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { OriginPromptCard } from '../browser/OriginPromptCard'
 import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
-import { AnticsStage } from '../antics/AnticsStage'
-import { chatCast } from '../antics/cast'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
+import { useOpenRepairs } from '../epic/useEpicRepairs'
+import { useNeedsYou } from './useNeedsYou'
 import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
@@ -113,11 +115,27 @@ function useComposerImages(stage: StageImage, shareImages: Props['shareImages'])
   return images
 }
 
-/** The chat's own Antics stage behind its panes, cast from its record; none when `shown` is false (the epic Agent tab's chat). */
-function ChatStage({ folder, chatId, chat, shown }: { folder: string | null; chatId: string; chat: RailChat; shown: boolean | undefined }): JSX.Element | null {
+/** Only a planner's or an orchestrator's chat can escalate a tooling repair, so only theirs reads the open repairs. */
+const CALLER_ROLES: Partial<Record<RailChat['role'], true>> = { planner: true, orchestrator: true }
+const NO_ATTENTION: readonly AttentionItem[] = []
+
+/**
+ * The chat's own Antics stage behind its panes, cast from its record and live agent state: its sub-agents, the prompts
+ * waiting on the person (its pending card and the folder's needs-you list) and the repairs it escalated.
+ */
+function LiveChatStage({ folder, chatId, chat, state, api }: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined }): JSX.Element {
   const { role, runId, repairIncidentId } = chat
-  const stage = useMemo(() => chatCast(folder, chatId, { role, runId, repairIncidentId }), [folder, chatId, role, runId, repairIncidentId])
-  return shown === false ? null : <AnticsStage cast={stage.cast} seed={stage.seed} />
+  const attention = useNeedsYou(folder, api).get(chatId) ?? NO_ATTENTION
+  const open = useOpenRepairs(CALLER_ROLES[role] ? folder : null)
+  const repairs = useMemo(() => open.filter((repair) => repair.callerChatId === chatId), [open, chatId])
+  const input = folderCastInput({ chat: { role, runId, repairIncidentId }, items: state.items, pending: state.pending, attention, repairs })
+  const stage = useAnticsCast(folder, chatId, input)
+  return <AnticsStage cast={stage.cast} seed={stage.seed} />
+}
+
+/** The chat's own stage; none when `shown` is false (the epic Agent tab's chat, which sits on the tab's one stage). */
+function ChatStage(props: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined; shown: boolean | undefined }): JSX.Element | null {
+  return props.shown === false ? null : <LiveChatStage {...props} />
 }
 
 function ChatView({
@@ -144,7 +162,7 @@ function ChatView({
         stop()
       }
     }}>
-      <ChatStage folder={folder} chatId={chatId} chat={chat} shown={backdrop} />
+      <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} shown={backdrop} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={() => { void command.run(() => setSurface('terminal')) }}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
@@ -154,6 +172,7 @@ function ChatView({
           <RevealThreadContext.Provider value={reveal}><ChatEvidenceProvider value={evidence}>
             <Messages state={state} transcript={transcript} folder={folder} agentLabel={agentLabel} imageSrc={imageSrc} />
           </ChatEvidenceProvider></RevealThreadContext.Provider>
+          <AnticsBand />
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
           <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={answer} browser={browser} />
           <TodoCard chatId={chatId} state={state} />
