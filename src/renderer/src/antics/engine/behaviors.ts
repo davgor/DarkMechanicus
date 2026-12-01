@@ -300,17 +300,19 @@ function actionAt(mind: Mind, stationId: string, world: World): StationAction | 
 }
 
 /**
- * Claims the nearest free station offering the role's best available action and sets off for it. A Servitor takes a
- * carry station only when a second, reachable one is free to carry to.
+ * Claims a station offering the role's best available action: a free floor station first, then the nearest. A Servitor
+ * takes a carry station only when a second, reachable one is free to carry to.
  */
 function claimStation(antics: Antics, mind: Mind, actor: Actor): boolean {
   const { world } = antics
   const actions = mind.state === 'repairing' ? ['repair' as const] : WORK_ACTIONS[mind.role]
   const free = world.scene.stations.filter((station) => !heldByOther(antics, mind, station.id))
   const rank = (stationId: string) => actions.indexOf(actionAt(mind, stationId, world)!)
+  // A free floor station before a platform one for the same action, so dooders work in sight in the floor band.
+  const tier = (station: SurfacePoint) => surfaceOf(world, station).kind === 'floor' ? 0 : 1
   const distance = (point: SurfacePoint) => Math.abs(point.x - actor.x) + Math.abs(surfaceOf(world, point).y - actor.y)
   const candidates = free.filter((station) => actionAt(mind, station.id, world))
-    .sort((left, right) => rank(left.id) - rank(right.id) || distance(left) - distance(right))
+    .sort((left, right) => rank(left.id) - rank(right.id) || tier(left) - tier(right) || distance(left) - distance(right))
   for (const station of candidates) {
     const carryTo = actionAt(mind, station.id, world) === 'carry'
       ? candidates.find((other) => other !== station && actionAt(mind, other.id, world) === 'carry' &&

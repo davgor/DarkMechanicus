@@ -15,6 +15,8 @@ import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, STILL_
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
 import { leadOf, stageSeed } from './cast'
 import type { DooderSpec } from './engine/behaviors'
+import { createSeek, seekFrames } from './__mocks__/anticsSeek'
+import { MAX_STEPS_PER_ADVANCE } from './engine/world'
 
 const RENDERER = join(__dirname, '..')
 let reduced = false
@@ -178,6 +180,32 @@ describe('the Antics stage loop', () => {
       expect(element.style.backgroundImage).toBe(`url("${ROLE_SHEETS[spec.role].images[action]}")`)
       expect(parseFloat(element.style.width)).toBeGreaterThan(0)
     }
+  })
+
+})
+
+describe('the Antics stage under a capture seek', () => {
+  it('a capture seek on the simulated clock reaches its frame in the same engine steps every time for a seed', () => {
+    const seekTyping = (seed: number): { frames: number; step: string | undefined } => {
+      const { stage, actor, unmount } = mount(CAST, seed)
+      const seek = createSeek()
+      const parked = (): void => { for (const [id, frame] of frames) seek.pending.set(id, frame) }
+      parked()
+      frames.clear()
+      const reached = seekFrames(seek, () => {
+        parked()
+        frames.clear()
+        return actor('fixture-acolyte')?.dataset.action === 'type'
+      }, 6000, () => undefined)
+      const result = { frames: reached ? seek.frames : -1, step: stage.dataset.anticsStep }
+      unmount()
+      return result
+    }
+    const first = seekTyping(7)
+    expect(first.frames).toBeGreaterThan(0)
+    // The first frame only starts the stage's clock; every later one runs a full batch of engine steps.
+    expect(Number(first.step)).toBe((first.frames - 1) * MAX_STEPS_PER_ADVANCE)
+    expect(seekTyping(7)).toEqual(first)
   })
 })
 

@@ -200,6 +200,40 @@ describe('working: station contention', () => {
   })
 })
 
+describe('working: floor stations first', () => {
+  /** Two floor cogitators and one on the gantry, all allowing type and inspect. */
+  const tiered: AnticsScene = {
+    ...FIXTURE_SCENE,
+    stations: [
+      { id: 'cog-a', surfaceId: 'floor', x: 200, facing: 'right', allows: ['type', 'inspect'] },
+      { id: 'cog-b', surfaceId: 'gantry', x: 550, facing: 'left', allows: ['type', 'inspect'] },
+      { id: 'cog-c', surfaceId: 'floor', x: 1300, facing: 'left', allows: ['type', 'inspect'] }
+    ]
+  }
+  const claimOf = (antics: Antics, id: string): string | null | undefined => {
+    until(antics, () => mindOf(antics, id)?.stationId != null, 400)
+    return mindOf(antics, id)!.stationId
+  }
+
+  it('takes a free floor station over a nearer platform one allowing the same action', () => {
+    const antics = createAntics(tiered, SEED)
+    addDooder(antics, { id: 'a1', role: 'acolyte', state: 'working', doorId: 'door-left' })
+    until(antics, () => mindOf(antics, 'a1')?.stationId === 'cog-a' && playing(antics, 'a1', 'type'))
+    addDooder(antics, { id: 'i1', role: 'inquisitor', state: 'working', doorId: 'door-left' })
+    expect(claimOf(antics, 'i1')).toBe('cog-c')
+  })
+
+  it('uses the platform station once every floor station for the action is taken', () => {
+    const antics = createAntics(tiered, SEED)
+    addDooder(antics, { id: 'a1', role: 'acolyte', state: 'working', doorId: 'door-left' })
+    addDooder(antics, { id: 'a2', role: 'acolyte', state: 'working', doorId: 'door-right' })
+    until(antics, () => ['a1', 'a2'].every((id) => playing(antics, id, 'type')
+      && ['cog-a', 'cog-c'].includes(mindOf(antics, id)!.stationId ?? '')))
+    addDooder(antics, { id: 'i1', role: 'inquisitor', state: 'working', doorId: 'door-left' })
+    expect(claimOf(antics, 'i1')).toBe('cog-b')
+  })
+})
+
 describe('waiting', () => {
   it('walks a waiting Inquisitor to stand beside the lead, facing it and playing wave', () => {
     const antics = scene({ id: 'm', role: 'magos', state: 'idle', lead: true, doorId: 'door-left' },
