@@ -8,6 +8,7 @@ import { idleRecovery } from '../__mocks__/idleRecovery'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { Menu } from '../components/Menu'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 
 /**
@@ -191,6 +192,27 @@ describe('an open menu and a selection drag from the transcript margin stay the 
     expect(screen.queryByRole('menu', { name: 'Model and effort' })).toBeNull()
     expect(stage.dataset.anticsLastPoke).toBe('none')
     // With the menu closed, the same press pokes.
+    expect(press(gutter, feet.x - 20, feet.y - 10).defaultPrevented).toBe(true)
+    expect(stage.dataset.anticsLastPoke).toBe('poke lead')
+  })
+})
+
+describe('a popup open outside the chat stays dismissable', () => {
+  it('a press beside a dooder while a sidebar row menu is open outside the chat closes it, and is no poke', async () => {
+    const { stage, feet, gutter } = await mountChat()
+    // The sidebar beside the chat (App.tsx), its row's Actions menu open, as ChatRow and FolderRow render it.
+    const sidebar = document.body.appendChild(document.createElement('nav'))
+    const onOpenChange = vi.fn()
+    const row = render(<Menu label="Actions for dm" open items={[{ id: 'rename', label: 'Rename', onSelect: () => undefined }]}
+      onOpenChange={onOpenChange} />, { container: sidebar })
+    expect(stage.parentElement!.contains(sidebar)).toBe(false)
+    const down = press(gutter, feet.x - 20, feet.y - 10)
+    expect(down.defaultPrevented).toBe(false)
+    // Not taken, so the browser's follow-on mousedown reaches the menu's dismiss handler.
+    fireEvent.mouseDown(gutter, { clientX: feet.x - 20, clientY: feet.y - 10 })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(stage.dataset.anticsLastPoke).toBe('none')
+    row.rerender(<Menu label="Actions for dm" open={false} items={[]} onOpenChange={onOpenChange} />)
     expect(press(gutter, feet.x - 20, feet.y - 10).defaultPrevented).toBe(true)
     expect(stage.dataset.anticsLastPoke).toBe('poke lead')
   })

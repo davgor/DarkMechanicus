@@ -27,7 +27,8 @@ const MIN_VELOCITY_SPAN_MS = 16
 const EMPTY_SPACE = '.agent-chat, .agent-chat-body, .agent-chat-main, .eap, .eap-centre, [data-antics-empty]'
 /** The transcript pane: it scrolls, so a press on its scrollbar is the UI's. */
 const SCROLLER = '.agent-chat-scroll'
-/** An open menu or popover's trigger: while one is open in the surface, a press is the UI's (it dismisses the popup). */
+/** An open menu or popover's trigger: while one is open anywhere on the page (the chat, its rail, the sidebar beside
+ * it), a press is the UI's: it dismisses the popup. */
 const OPEN_POPUP = "[aria-haspopup][aria-expanded='true']"
 
 /** Whether (x, y) lies right of or below `element`'s client box: on its vertical or horizontal scrollbar (or border). */
@@ -129,12 +130,12 @@ function plainPress(event: PointerEvent, document: Document): boolean {
 
 /**
  * The dooder a press pokes: the nearest within `HIT_RADIUS` of a plain press on empty backdrop space inside `surface`;
- * null for every press that is the UI's. While a menu or popover is open in the surface, every press is the UI's: taking
- * one would suppress the `mousedown` its dismiss handler waits for.
+ * null for every press that is the UI's. While a menu or popover is open anywhere on the page, every press is the UI's:
+ * taking one would suppress the `mousedown` its dismiss handler waits for.
  */
 function pokedDooder(surface: HTMLElement, target: PokeTarget, event: PointerEvent): DooderPoint | null {
   const document = surface.ownerDocument
-  if (!plainPress(event, document) || surface.querySelector(OPEN_POPUP) !== null) return null
+  if (!plainPress(event, document) || document.querySelector(OPEN_POPUP) !== null) return null
   const hit = document.elementFromPoint(event.clientX, event.clientY)
   if (hit === null || !surface.contains(hit) || !isEmptySpace(hit, event.clientX, event.clientY)) return null
   const dooders = target.dooders()
