@@ -182,9 +182,12 @@ const alphaOf = (color) => {
   const match = /^rgba?\([^,]+,[^,]+,[^,)]+(?:,\s*([\d.]+))?\)$/.exec(typeof color === 'string' ? color : '')
   return match === null ? null : match[1] === undefined ? 1 : Number(match[1])
 }
-/** A frosted surface: a translucent background (at most 0.72 alpha) under a backdrop blur. */
+/**
+ * A frosted surface: a translucent background under a backdrop blur, at most 0.72 alpha, or on an Antics surface the
+ * Antics glass (DM-1087): `--glass-bg-pane-antics` (0.86, proven by sceneContrast.test.ts) under the 4 px Antics blur.
+ */
 const frosted = (surface) => matches(surface?.backdropFilter, /blur\(\d+px\)/) && alphaOf(surface?.background) > 0
-  && alphaOf(surface?.background) <= 0.72
+  && (alphaOf(surface?.background) <= 0.72 || (alphaOf(surface.background) === 0.86 && matches(surface.backdropFilter, /^blur\(4px\)/)))
 /** A solid surface, as the glass fallbacks paint it: an opaque background and no backdrop filter. */
 const solid = (surface) => alphaOf(surface?.background) === 1 && surface?.backdropFilter === 'none'
 /** The panes every glass state measures, by their key in the glass observations. */
