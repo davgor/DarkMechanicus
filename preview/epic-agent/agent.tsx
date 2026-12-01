@@ -516,22 +516,27 @@ function dialogObservations(): Record<string, unknown> | null {
   }
 }
 
-/** An element that hides what is under it: a pane or card painted with a background at least this opaque. */
-const OPAQUE_ALPHA = 0.85
+/**
+ * A background more opaque than the Antics pane tint (`--glass-bg-pane-antics`, 0.86: the transcript glass the scene is
+ * designed to read through) hides what is under it: a code block, a docked card, a solid pane.
+ */
+const OPAQUE_ALPHA = 0.86
 
-/** Whether `element`, or a box it sits in short of `stage`'s surface, paints an opaque background (a card, a pane). */
+/** Whether `element`, or a box it sits in short of the stage's surface, paints an opaque background (a card, a pane). */
 function opaqueAt(element: Element, surface: Element): boolean {
   for (let node: Element | null = element; node !== null && node !== surface; node = node.parentElement) {
     const background = getComputedStyle(node).backgroundColor
     const alpha = /rgba?\(([^)]+)\)/.exec(background)?.[1]?.split(',').map((part) => part.trim())
-    if (alpha !== undefined && (alpha.length === 3 ? 1 : Number(alpha[3])) >= OPAQUE_ALPHA) return true
+    if (alpha !== undefined && (alpha.length === 3 ? 1 : Number(alpha[3])) > OPAQUE_ALPHA) return true
   }
   return false
 }
 
 /**
- * The fraction of `actor`'s box no opaque card or pane covers: a 7 x 7 grid of points over the box, each counted visible
- * when nothing above the stage paints an opaque background there (`elementsFromPoint`, topmost first, down to the actor).
+ * The fraction of `actor`'s box no opaque card or pane covers: a 7 x 7 grid of points over the box (a point outside the
+ * window counts hidden), each visible when no element of the surface hit there (`elementsFromPoint`) paints an opaque
+ * background. The stage takes no pointer events, so it never appears in the hits; it is the surface's first child at
+ * z-index 0, so every hit inside the surface paints above it.
  */
 function actorVisibility(actor: HTMLElement, surface: Element): number {
   const box = actor.getBoundingClientRect()
@@ -542,8 +547,7 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
       const x = box.left + (column + 0.5) * box.width / GRID
       const y = box.top + (row + 0.5) * box.height / GRID
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue
-      const stack = document.elementsFromPoint(x, y)
-      const above = stack.slice(0, Math.max(0, stack.findIndex((element) => element.closest('.antics-stage') !== null)))
+      const above = document.elementsFromPoint(x, y).filter((element) => element !== surface && surface.contains(element))
       if (!above.some((element) => opaqueAt(element, surface))) shown++
     }
   }
