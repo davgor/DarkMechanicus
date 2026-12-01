@@ -33,6 +33,7 @@ class SizeObserver {
     resized = callback
   }
   observe(): void {}
+  unobserve(): void {}
   disconnect(): void {}
 }
 
@@ -269,6 +270,75 @@ describe('the Antics stage relayout on resize', () => {
     expect(frames.size).toBe(0)
     expect(stage.querySelectorAll('.antics-prop')).toHaveLength(0)
     expect(stage.dataset.anticsPaused).toBe('true')
+  })
+
+  /** A chat surface with the stage and a composer whose top edge is `edge` px down the surface (jsdom lays out nothing). */
+  function mountOnSurface(edge: { top: number }) {
+    const rect = (top: number): DOMRect => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('.agent-chat')) return rect(40)
+      if (this.matches('.chat-composer')) return rect(40 + edge.top)
+      if (this.matches('.agent-prompt[data-docked]')) return rect(40 + edge.top - 200)
+      // The rail's card is beside the stage: it never sets the edge.
+      return rect(0)
+    })
+    const view = render(<section className="agent-chat"><AnticsStage cast={CAST} seed={7} />
+      <div className="agent-chat-main"><form className="chat-composer" /></div>
+      <aside className="rr"><section className="agent-prompt" /></aside></section>)
+    const surface = view.container.querySelector<HTMLElement>('.agent-chat')!
+    return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
+  }
+
+  it('ends at the composer’s top edge, measured in its surface, and relays out when that edge moves, after RELAYOUT_MS', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const edge = { top: 600 }
+      const { stage, surface } = mountOnSurface(edge)
+      // The surface is 800 tall; the stage stops 200 px above its bottom, at the composer.
+      expect(stage.style.bottom).toBe('200px')
+      run(0, 1000)
+      const step = Number(stage.dataset.anticsStep)
+      const floor = Math.max(...[...stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop="door"]')]
+        .map((prop) => parseFloat(prop.style.top) + parseFloat(prop.style.height)))
+      expect(floor).toBeLessThanOrEqual(600)
+      // The composer grows (a long message): the edge rises 100 px; nothing moves until the burst has settled.
+      edge.top = 500
+      act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS - 1) })
+      expect(stage.style.bottom).toBe('200px')
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(stage.style.bottom).toBe('300px')
+      tick(1016)
+      expect(Number(stage.dataset.anticsStep)).toBeLessThan(step)
+      // A prompt card docks above the composer: the edge moves to the card's top.
+      const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+      card.setAttribute('data-docked', '')
+      await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+      act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+      expect(stage.style.bottom).toBe('500px')
+    } finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('keeps its layout when a resize leaves the edge where it was, and a cast change never restarts the scene', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { stage, rerender } = mountOnSurface({ top: 600 })
+      run(0, 1000)
+      const step = Number(stage.dataset.anticsStep)
+      act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+      rerender(<section className="agent-chat"><AnticsStage cast={[...CAST, { id: 'late', role: 'servitor', state: 'working' }]} seed={7} />
+        <div className="agent-chat-main"><form className="chat-composer" /></div>
+        <aside className="rr"><section className="agent-prompt" /></aside></section>)
+      run(1016, 1100)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+      expect(stage.dataset.anticsActors).toBe('5')
+      expect(stage.style.bottom).toBe('200px')
+    } finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
   })
 
   it('lays out the scene map’s props from their scene images', () => {

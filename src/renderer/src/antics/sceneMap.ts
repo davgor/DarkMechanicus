@@ -7,7 +7,10 @@
  * Units. Nothing in `scene.json` is an image pixel, so a downscale of the art leaves it valid: `art` gives each image's
  * aspect ratio and its alpha > 16 box as fractions of its own size; lengths are scene units, one unit being
  * `min(stage height / designHeight, stage width / minWidth)` pixels, so a narrow stage shrinks the scene rather than
- * losing it; a deck line or a use-point is a fraction of its prop's trimmed box.
+ * losing it; a deck line or a use-point is a fraction of its prop's trimmed box. An `x` offset from the stage's own
+ * anchor (a platform, or a prop on the floor or wall) is in the stage's spread, `max(unit, min(1, stage width /
+ * minWidth))` px: a short stage shrinks the props but keeps their spacing across its unchanged width, so the fixed
+ * `STATION_GAP` still holds between floor stations. An offset on a deck shrinks with the deck, in units.
  *
  * Fitting. Props are placed in file order. A prop is dropped, never squeezed, when it would leave the stage, overlap a
  * placed prop it does not stand on or climb to, stand on a dropped platform or off its deck, or put a station nearer
@@ -38,7 +41,7 @@ const image = z.enum(SCENE_IMAGES, { error: (issue) => `unknown prop "${String(i
 const action = z.enum(STATION_ACTIONS, { error: (issue) => `unknown action "${String(issue.input)}"` })
 const facing = z.enum(['left', 'right'])
 
-/** A horizontal position: the trimmed box's centre, `offset` units in from the stage's (or, on a platform, the deck's) anchor. */
+/** A horizontal position: the trimmed box's centre, `offset` in from the stage's (spread) or a platform deck's (units) anchor. */
 const anchorX = z.strictObject({ anchor: z.enum(['left', 'center', 'right']), offset: z.number() })
 /** Draw order, back to front: wall signs, floor props and ladders, platforms, props standing on platforms. */
 const layer = z.enum(['wall', 'floor', 'platform', 'deck'])
@@ -201,6 +204,8 @@ interface Stage {
   width: number
   height: number
   unit: number
+  /** Pixels per unit of an offset from the stage's own anchors (see the file header). */
+  spread: number
   floorY: number
   placed: Map<string, Placed>
   stations: Array<{ x: number; surface: WalkSurface }>
@@ -208,10 +213,10 @@ interface Stage {
 
 const LAYERS: Record<PlacedProp['layer'], number> = { wall: 0, floor: 1, platform: 2, deck: 3 }
 
-function anchoredX(x: SceneMap['herd']['x'], from: number, to: number, unit: number): number {
-  if (x.anchor === 'left') return from + x.offset * unit
-  if (x.anchor === 'right') return to - x.offset * unit
-  return (from + to) / 2 + x.offset * unit
+function anchoredX(x: SceneMap['herd']['x'], from: number, to: number, scale: number): number {
+  if (x.anchor === 'left') return from + x.offset * scale
+  if (x.anchor === 'right') return to - x.offset * scale
+  return (from + to) / 2 + x.offset * scale
 }
 
 /** The whole image's box for a trimmed box `box` (`scaleY` differs from the width's only for a stretched ladder). */
@@ -224,16 +229,22 @@ function imageBox(box: Rect, trim: readonly [number, number, number, number]): R
 const overlaps = (a: Rect, b: Rect): boolean =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-const insideStage = (stage: Stage, box: Rect): boolean =>
-  box.x >= 0 && box.y >= 0 && box.x + box.width <= stage.width && box.y + box.height <= stage.height
+/** Float slack for a box laid exactly on a stage edge (the headroom cap puts the highest platform's top at y = 0). */
+const EDGE_SLACK = 1e-6
 
-/** The surface a prop stands on and the span it is anchored in: the floor, a placed platform's deck, or the wall. */
-function groundOf(stage: Stage, on: string): { surface?: WalkSurface; from: number; to: number; y: number } | null {
+const insideStage = (stage: Stage, box: Rect): boolean => box.x >= -EDGE_SLACK && box.y >= -EDGE_SLACK &&
+  box.x + box.width <= stage.width + EDGE_SLACK && box.y + box.height <= stage.height + EDGE_SLACK
+
+/**
+ * The surface a prop stands on, the span it is anchored in and the px per unit of its offset: the floor or the wall
+ * (the stage, in its spread) or a placed platform's deck (in units).
+ */
+function groundOf(stage: Stage, on: string): { surface?: WalkSurface; from: number; to: number; y: number; scale: number } | null {
   if (on === 'floor' || on === 'wall') {
-    return { surface: on === 'floor' ? floorSurface(stage) : undefined, from: 0, to: stage.width, y: stage.floorY }
+    return { surface: on === 'floor' ? floorSurface(stage) : undefined, from: 0, to: stage.width, y: stage.floorY, scale: stage.spread }
   }
   const surface = stage.placed.get(on)?.surface
-  return surface ? { surface, from: surface.x, to: surface.x + surface.width, y: surface.y } : null
+  return surface ? { surface, from: surface.x, to: surface.x + surface.width, y: surface.y, scale: stage.unit } : null
 }
 
 const floorSurface = (stage: Stage): WalkSurface => ({ id: 'floor', kind: 'floor', x: 0, y: stage.floorY, width: stage.width })
@@ -244,7 +255,7 @@ function placePlatform(stage: Stage, item: PlatformProp): Placed {
   // The trimmed box's height follows from its width and the image's own aspect ratio.
   const height = width / aspect * (trim[3] - trim[1]) / (trim[2] - trim[0])
   const deckY = stage.floorY - item.elevation * stage.unit
-  const centre = anchoredX(item.x, 0, stage.width, stage.unit)
+  const centre = anchoredX(item.x, 0, stage.width, stage.spread)
   const box = { x: centre - width / 2, y: deckY - item.deck.y * height, width, height }
   const left = box.x + item.deck.left * width
   const surface: WalkSurface = { id: item.id, kind: 'platform', x: left, y: deckY, width: (item.deck.right - item.deck.left) * width }
@@ -268,7 +279,7 @@ function placeProp(stage: Stage, item: StandingProp): Placed | null {
   const { trim, aspect } = stage.map.art[item.image]!
   const height = item.height * stage.unit
   const width = height * aspect * (trim[2] - trim[0]) / (trim[3] - trim[1])
-  const centre = anchoredX(item.x, ground.from, ground.to, stage.unit)
+  const centre = anchoredX(item.x, ground.from, ground.to, ground.scale)
   const bottom = ground.y - (item.elevation ?? 0) * stage.unit
   const box = { x: centre - width / 2, y: bottom - height, width, height }
   if (ground.surface && ground.surface.kind === 'platform' && (box.x < ground.from || box.x + width > ground.to)) return null
@@ -348,18 +359,30 @@ function dropUnreachable(stage: Stage, scene: AnticsScene): boolean {
   return unreachable.length > 0
 }
 
+/** The scene's height above the floor, in units: the top of its highest platform's art. */
+function headroom(map: SceneMap): number {
+  return Math.max(0, ...map.props.flatMap((item) => {
+    if (item.kind !== 'platform') return []
+    const { trim, aspect } = map.art[item.image]!
+    const height = item.width / aspect * (trim[3] - trim[1]) / (trim[2] - trim[0])
+    return [item.elevation + item.deck.y * height]
+  }))
+}
+
 /** Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. */
 export function layoutScene(map: SceneMap, viewport: { width: number; height: number }): SceneLayout {
   const { width, height } = viewport
-  const unit = Math.min(height / map.designHeight, width / map.minWidth)
   const backdropHeight = Math.max(width / map.backdrop.aspect, height)
   const floorY = height - (1 - map.backdrop.floor) * backdropHeight
-  const stage: Stage = { map, width, height, unit, floorY, placed: new Map(), stations: [] }
+  // A wide, short stage raises the backdrop's floor line: the platforms must still fit in the room above it.
+  const unit = Math.min(height / map.designHeight, width / map.minWidth, floorY / headroom(map))
+  const spread = Math.max(unit, Math.min(1, width / map.minWidth))
+  const stage: Stage = { map, width, height, unit, spread, floorY, placed: new Map(), stations: [] }
   for (const item of map.props) place(stage, item)
   // The herd spot's ground is read after each drop, so a herd on a dropped platform falls back to the floor.
   const herdOf = (): SurfacePoint => {
     const ground = groundOf(stage, map.herd.on) ?? groundOf(stage, 'floor')!
-    return { surfaceId: ground.surface!.id, x: anchoredX(map.herd.x, ground.from, ground.to, unit) }
+    return { surfaceId: ground.surface!.id, x: anchoredX(map.herd.x, ground.from, ground.to, ground.scale) }
   }
   let scene = sceneOf(stage, herdOf())
   if (scene.doors.length === 0) throw new Error(`No door of the scene map fits a ${width}x${height} stage`)

@@ -20,7 +20,8 @@ const MAP = loadSceneMap(sceneJson)
 /** Steps a reduced-motion stage runs before its one still frame, so the dooders stand about the scene, not in the doors. */
 export const STILL_STEPS = 240
 
-interface Size { width: number; height: number }
+/** The laid-out stage: its width and height, and the strip of its surface below it (under the composer). */
+interface Size { width: number; height: number; below: number }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -31,24 +32,73 @@ interface Props {
 /** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
 export const RELAYOUT_MS = 150
 
-/** The stage's size: measured at once on mount, then on the trailing edge of each burst of resizes (a dragged window edge). */
+/** The composer and the cards docked above it (the pending prompt, a site prompt, the to-dos): the stage ends above them. */
+const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card'
+/** A rail's cards (the epic rail's Browser tab docks a site prompt) are beside the stage, not under it. */
+const RAILS = '.rr, .agent-chat-rail'
+
+/** The composer and docked cards in the surface's centre column. */
+function floorEdges(surface: HTMLElement): HTMLElement[] {
+  return [...surface.querySelectorAll<HTMLElement>(FLOOR_EDGES)].filter((element) => element.closest(RAILS) === null)
+}
+
+/**
+ * The stage on its surface: the surface's width, and its height down to the top edge of the composer or the highest card
+ * docked above it (measured in the surface's own box), so the floor and its dooders stand clear of them. A surface with
+ * no composer (a terminal chat) is the stage whole.
+ */
+function measureStage(surface: HTMLElement): Size {
+  const width = surface.clientWidth
+  const full = surface.clientHeight
+  const edges = floorEdges(surface)
+  if (edges.length === 0) return { width, height: full, below: 0 }
+  const top = surface.getBoundingClientRect().top + surface.clientTop
+  const edge = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top)
+  const height = Math.max(0, Math.min(full, edge))
+  return { width, height, below: full - height }
+}
+
+const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.below === b.below
+
+/**
+ * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
+ * surface, the composer or a docked card (a dragged window edge, a growing message), or a card docking or leaving.
+ * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
+ */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+  const [size, setSize] = useState<Size>({ width: 0, height: 0, below: 0 })
   useEffect(() => {
-    const element = stage.current!
-    const measure = (): void => setSize({ width: element.clientWidth, height: element.clientHeight })
+    const surface = stage.current!.parentElement!
+    const measure = (): void => {
+      const next = measureStage(surface)
+      setSize((old) => sameSize(old, next) ? old : next)
+    }
     measure()
-    // An environment without the observer (a test DOM) keeps the first measure.
+    // An environment without the observer keeps the first measure.
     if (typeof ResizeObserver === 'undefined') return undefined
     let timer: ReturnType<typeof setTimeout> | undefined
-    const observer = new ResizeObserver(() => {
+    const later = (): void => {
       clearTimeout(timer)
       timer = setTimeout(measure, RELAYOUT_MS)
+    }
+    const resizes = new ResizeObserver(later)
+    let edges = floorEdges(surface)
+    for (const element of [surface, ...edges]) resizes.observe(element)
+    // A card docking or leaving moves the edge without resizing anything observed; other changes (a streaming
+    // transcript) leave the edges as they were and schedule nothing.
+    const docking = new MutationObserver(() => {
+      const next = floorEdges(surface)
+      if (next.length === edges.length && next.every((element, index) => element === edges[index])) return
+      for (const element of edges) if (!next.includes(element)) resizes.unobserve(element)
+      for (const element of next) resizes.observe(element)
+      edges = next
+      later()
     })
-    observer.observe(element)
+    docking.observe(surface, { childList: true, subtree: true })
     return () => {
       clearTimeout(timer)
-      observer.disconnect()
+      resizes.disconnect()
+      docking.disconnect()
     }
   }, [stage])
   return size
@@ -195,7 +245,7 @@ export function AnticsStage({ cast, seed }: Props): JSX.Element {
     <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
       data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
       data-antics-states={cast.map((spec) => spec.state).join(' ')}
-      data-antics-last-poke="none" style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")` }}>
+      data-antics-last-poke="none" style={{ bottom: size.below, backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")` }}>
       {layout?.props.map((prop) => <div key={prop.id} className="antics-prop" data-prop={prop.image} style={{
         left: prop.box.x, top: prop.box.y, width: prop.box.width, height: prop.box.height,
         backgroundImage: `url("${sceneArt(prop.image)}")`,
