@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { AppearanceSettings } from './AppearanceSettings'
 import { NotificationSettings } from './NotificationSettings'
 import './settings.css'
 
@@ -11,6 +12,7 @@ interface SettingsSection {
 
 /** The sections, in screen order; each one reads and writes its settings through validated IPC. */
 const sections: readonly SettingsSection[] = [
+  { id: 'appearance', title: 'Appearance', Component: AppearanceSettings },
   { id: 'notifications', title: 'Notifications & approvals', Component: NotificationSettings }
 ]
 

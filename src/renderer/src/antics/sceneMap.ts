@@ -6,8 +6,9 @@
  *
  * Units. Nothing in `scene.json` is an image pixel, so a downscale of the art leaves it valid: `art` gives each image's
  * aspect ratio and its alpha > 16 box as fractions of its own size; lengths are scene units, one unit being
- * `min(stage height / designHeight, stage width / minWidth)` pixels, so a narrow stage shrinks the scene rather than
- * losing it; a deck line or a use-point is a fraction of its prop's trimmed box. An `x` offset from the stage's own
+ * `min(min(stage height, MAX_STAGE_HEIGHT) / designHeight, stage width / minWidth)` pixels, so a narrow stage shrinks
+ * the scene rather than losing it and a tall one never draws the art above its committed size; a deck line or a
+ * use-point is a fraction of its prop's trimmed box. An `x` offset from the stage's own
  * anchor (a platform, or a prop on the floor or wall) is in the stage's spread, `max(unit, min(1, stage width /
  * minWidth))` px: a short stage shrinks the props but keeps their spacing across its unchanged width, so the fixed
  * `STATION_GAP` still holds between floor stations. An offset on a deck shrinks with the deck, in units.
@@ -383,13 +384,21 @@ export function stageHeightFor(map: SceneMap, width: number, floorY: number): nu
 }
 
 /**
- * Pixels per scene unit on a `width` x `height` stage whose scene spans `span` px of it: the stage height over
- * `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop raises the floor line, by
- * the room above it for the platforms.
+ * The tallest stage the scene grows with, in CSS px: the display size the committed art is cut for (DM-1174's
+ * downscale recipe, a 1920x1080 stage) and that the Antics contrast proof judges it at. A taller stage keeps the scene
+ * at this size (one unit is at most `MAX_STAGE_HEIGHT / designHeight` px, 1.2), so no layer is ever drawn above its
+ * committed size or larger, and so less blurred, than the proof covers.
+ */
+export const MAX_STAGE_HEIGHT = 1080
+
+/**
+ * Pixels per scene unit on a `width` x `height` stage whose scene spans `span` px of it: the stage height (at most
+ * `MAX_STAGE_HEIGHT`) over `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop
+ * raises the floor line, by the room above it for the platforms.
  */
 export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
   const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
-  return Math.min(height / map.designHeight, span / map.minWidth, floorY / headroom(map))
+  return Math.min(Math.min(height, MAX_STAGE_HEIGHT) / map.designHeight, span / map.minWidth, floorY / headroom(map))
 }
 
 /**

@@ -33,6 +33,9 @@ import { FakeBackend, deliveryScenario, scenario } from '../../src/renderer/src/
 import { fakeOrchestration } from '../../src/renderer/src/epic/__mocks__/fakeOrchestration'
 import { bundle, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
 import { NotificationSettings } from '../../src/renderer/src/settings/NotificationSettings'
+import { AppearanceSettings } from '../../src/renderer/src/settings/AppearanceSettings'
+import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
+import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 
@@ -46,7 +49,7 @@ declare global {
   interface Window { __errors: string[] }
 }
 
-type Mount = 'epic' | 'chat' | 'models' | 'composer' | 'settings' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
+type Mount = 'epic' | 'chat' | 'models' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
 interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
@@ -78,6 +81,8 @@ interface Seeded {
   landing: EpicLanding | null
   /** The techmarine mount: whether its folder chat header offers the GUI switch, as it does for a terminal repair chat. */
   techmarineSwitch: boolean
+  /** The Appearance backdrop the chat and settings mounts read (`antics` unless a state sets it). */
+  backdrop: Backdrop
 }
 
 const STEP_MS = 12_000
@@ -1087,6 +1092,32 @@ const agentStates: Record<string, StateDef> = {
       await until(() => menuOverBubble()?.overlap, 'a speech bubble placed under the open model menu')
     }
   },
+  // DM-1087: the same folder chat with the Appearance backdrop set to Gradient: the brass and crimson glow, no stage.
+  'antics-off': {
+    mount: 'chat',
+    seed: (context) => {
+      context.chatApi.snapshotResult = { ok: true, data: glassChatSnapshot() }
+      context.backdrop = 'gradient'
+    },
+    reach: async () => {
+      await reachChatGlass()
+      await until(() => $('section.agent-chat[data-backdrop="gradient"]') && !$('.antics-stage'), 'the Gradient backdrop with no stage')
+    }
+  },
+  // DM-1087: the cast's folder chat with Antics on under emulated reduced motion: one still frame, no animation loop.
+  'antics-still': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsCastSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await until(() => {
+        const stage = $('section.agent-chat > .antics-stage')
+        return stage !== null && stage.dataset.anticsPaused === 'true' && Number(stage.dataset.anticsStep) > 0
+          && stage.dataset.anticsActors === String(stage.querySelectorAll('.antics-actor').length)
+      }, 'the still Antics scene')
+    }
+  },
   // DM-1086: the cast's scene with one dooder mid-fling: a press on empty backdrop space within reach of it (found by a
   // scan, never a fixed point), dragged up and away, while presses on the composer and its button beside it pass untouched.
   'antics-poke': {
@@ -1653,6 +1684,13 @@ const STATES: Record<string, StateDef> = {
     mount: 'settings',
     reach: async () => { await until(() => $('[role="switch"]'), 'the notification settings form') }
   },
+  // DM-1087: Settings → Appearance with Antics, the default, chosen.
+  'settings-appearance': {
+    mount: 'appearance',
+    reach: async () => {
+      await until(() => document.querySelector<HTMLInputElement>('.preview-settings input[type="radio"]:checked'), 'the Appearance backdrop choice')
+    }
+  },
   'agent-role-picker': {
     mount: 'roles',
     reach: async () => {
@@ -1883,6 +1921,30 @@ function formObservations(): Record<string, unknown> | null {
     radioChecklists: fields.filter((field) => kind(field) === 'radio' && field.querySelector('.agent-prompt-checklist') !== null).length,
     ...questionLayout(form, checkedRows)
   }
+}
+
+/**
+ * The surface's Appearance backdrop (DM-1087): the setting it shows (`data-backdrop`), its painted background image,
+ * the bubble layers and the floor band's height in it, the animation frames run so far, and whether reduced motion is
+ * matched. Null without an Agent surface.
+ */
+function backdropObservations(): Record<string, unknown> | null {
+  const surface = $('section.eap') ?? $('section.agent-chat')
+  if (surface === null) return null
+  const band = $('.antics-band', surface)
+  return {
+    setting: surface.dataset.backdrop ?? null, image: getComputedStyle(surface).backgroundImage,
+    bubbles: surface.querySelectorAll('.antics-bubbles').length, band: band === null ? null : Math.round(band.getBoundingClientRect().height),
+    frames: frameCosts.length, reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  }
+}
+
+/** The Settings → Appearance form: its backdrop choices by label and the one chosen. Null when it is not shown. */
+function appearanceObservations(): Record<string, unknown> | null {
+  const radios = [...document.querySelectorAll<HTMLInputElement>('.appearance-settings input[type="radio"]')]
+  if (radios.length === 0) return null
+  const label = (radio: HTMLInputElement): string => (radio.labels?.[0]?.querySelector('span')?.firstChild?.textContent ?? '').trim()
+  return { choices: radios.map(label), chosen: radios.filter((radio) => radio.checked).map(label).join(' ') }
 }
 
 /**
@@ -2416,7 +2478,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     ...deliveryObservations(),
     ...polishObservations(),
     browserPanel: browserObservations(), antics: anticsObservations(), bubble: bubbleObservations(), dialog: dialogObservations(),
-    menuOverBubble: menuOverBubble(), poke: pokeObservations(), errors: [...window.__errors]
+    menuOverBubble: menuOverBubble(), poke: pokeObservations(), backdrop: backdropObservations(), appearance: appearanceObservations(), errors: [...window.__errors]
   }
 }
 
@@ -2445,7 +2507,7 @@ function seeded(): Seeded {
   return {
     backend, chatApi, busyChatApi: new FakeAgentChat(), chatMail: new FakeChatMail(), epicMail: false,
     clock: createManualClock(agentChatScenarioClockStart), chats: [ORCHESTRATOR], agents: [], statuses: {},
-    folder: FOLDER, finishedExpandedAtStart: null, landing: null, techmarineSwitch: false
+    folder: FOLDER, finishedExpandedAtStart: null, landing: null, techmarineSwitch: false, backdrop: 'antics'
   }
 }
 
@@ -2475,15 +2537,29 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
   </div>
 }
 
-/** The folder chat mount (`chat`, or `models` with its Skitarii models), under `chatId` (which also seeds its Antics scene). */
+/**
+ * The folder chat mount (`chat`, or `models` with its Skitarii models), under `chatId` (which also seeds its Antics
+ * scene), inside the app's Appearance provider with the state's backdrop (`antics` unless it sets one).
+ */
 function folderChat(context: Seeded, skitarii: boolean, chatId = 'fixture-chat'): JSX.Element {
   const dm = new FakeDm()
   dm.agentChat = context.chatApi
+  dm.settings.appearance = { version: 1, backdrop: context.backdrop }
   window.dm = dm
-  return <ClockContext.Provider value={context.clock}><div className="preview-chat">
+  return <ClockContext.Provider value={context.clock}><AppearanceProvider><div className="preview-chat">
     <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
       api={context.chatApi} rail="toggle" chat={{ role: 'orchestrator', runId: 'rn_fixture' }} skitarii={skitarii} />
-  </div></ClockContext.Provider>
+  </div></AppearanceProvider></ClockContext.Provider>
+}
+
+/** The Settings mounts: Notifications & approvals (`settings`), or Appearance (`appearance`) with the state's backdrop. */
+function settingsPage(mount: 'settings' | 'appearance', context: Seeded): JSX.Element {
+  const dm = new FakeDm()
+  dm.settings.appearance = { version: 1, backdrop: context.backdrop }
+  window.dm = dm
+  return <ToastProvider scheduler={browserScheduler}><AppearanceProvider><div className="preview-settings">
+    {mount === 'settings' ? <NotificationSettings /> : <AppearanceSettings />}
+  </div></AppearanceProvider></ToastProvider>
 }
 
 function render(mount: Mount, context: Seeded, chatId?: string): JSX.Element {
@@ -2491,14 +2567,10 @@ function render(mount: Mount, context: Seeded, chatId?: string): JSX.Element {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }
   if (mount === 'newChat' || mount === 'newChatModel') return newChatDialog(mount, context)
-  if (mount === 'settings') {
-    window.dm = new FakeDm()
-    return <ToastProvider scheduler={browserScheduler}><div className="preview-settings"><NotificationSettings /></div></ToastProvider>
-  }
+  if (mount === 'settings' || mount === 'appearance') return settingsPage(mount, context)
   const clock: Clock = context.clock
-  if (mount === 'chat' || mount === 'models') return folderChat(context, mount === 'models', chatId)
-  if (mount === 'mail') return mailChat(context)
-  if (mount === 'techmarine') return techmarinePage(context)
+  const page = { chat: folderChat, models: folderChat, mail: mailChat, techmarine: techmarinePage }[mount as string]
+  if (page !== undefined) return page(context, mount === 'models', chatId)
   if (mount === 'composer') {
     const dm = new FakeDm()
     dm.agentChat = context.chatApi
@@ -2556,7 +2628,7 @@ const SIZED_STATES: Record<string, true> = {
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-stage-folder': true, 'antics-stage-epic': true, 'epic-agent-dialog': true, 'antics-cast': true,
-  'antics-cast-techmarine': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true
+  'antics-cast-techmarine': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-off': true, 'antics-still': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

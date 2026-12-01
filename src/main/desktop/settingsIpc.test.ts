@@ -1,8 +1,8 @@
 /**
- * The `settings:*Notifications` channels: exactly two, both registered through the sender guard, each forwarding only
- * its payload to the real settings store on a temp app database and answering `{ ok, data }` or `{ ok: false, error }`,
- * so a declined confirmation reaches the renderer as `cancelled` and a refused shape as `invalid_input`. An untrusted
- * sender never reaches the store.
+ * The `settings:*` channels: exactly four (`*Notifications`, `*Appearance`), all registered through the sender guard,
+ * each forwarding only its payload to the real settings store on a temp app database and answering `{ ok, data }` or
+ * `{ ok: false, error }`, so a declined confirmation reaches the renderer as `cancelled` and a refused shape as
+ * `invalid_input`. An untrusted sender never reaches the store.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Db } from '../../core/db/database'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
+import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
 import { guardIpc } from '../ipcGuard'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
@@ -22,7 +23,7 @@ const APP_URL = 'http://localhost:5173'
 const frame = (url: string, parent: object | null = null) => ({ url, parent, detached: false, isDestroyed: () => false })
 const TRUSTED = { sender: {}, senderFrame: frame(`${APP_URL}/`) } as unknown as IpcMainInvokeEvent
 const FOREIGN = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
-const CHANNELS = ['settings:getNotifications', 'settings:setNotifications']
+const CHANNELS = ['settings:getAppearance', 'settings:getNotifications', 'settings:setAppearance', 'settings:setNotifications']
 
 /** Arbitration off with one always-ask entry, so turning it on or removing the entry is a loosening change. */
 const RESTRICTIVE: NotificationSettings = {
@@ -72,20 +73,24 @@ function rig(options: { confirm?: boolean; settings?: AppSettings } = {}) {
 }
 
 describe('settings IPC registration', () => {
-  it('registers exactly the two settings channels, each once, through the guard', () => {
+  it('registers exactly the four settings channels, each once, through the guard', () => {
     const { listeners, unguarded } = rig()
     expect([...listeners.keys()].sort()).toEqual(CHANNELS)
     expect(unguarded.sort()).toEqual(CHANNELS)
   })
 
-  it('refuses an untrusted sender on both channels before the settings are reached', async () => {
+  it('refuses an untrusted sender on every channel before the settings are reached', async () => {
     const { settings, confirm, invoke, refused } = rig({ confirm: true })
     const read = vi.spyOn(settings, 'notifications')
+    const readAppearance = vi.spyOn(settings, 'appearance')
+    const saveAppearance = vi.spyOn(settings, 'setAppearance')
     for (const channel of CHANNELS) {
       expect(await invoke(channel, FOREIGN, DEFAULT_NOTIFICATION_SETTINGS)).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
     }
     expect(refused).toEqual(CHANNELS)
     expect(read).not.toHaveBeenCalled()
+    expect(readAppearance).not.toHaveBeenCalled()
+    expect(saveAppearance).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
   })
 })
@@ -127,11 +132,35 @@ describe('settings IPC answers', () => {
     const broken: AppSettings = {
       notifications: () => { throw failure },
       setNotifications: async () => { throw failure },
-      onChange: () => () => {}
+      onChange: () => () => {},
+      appearance: () => { throw failure },
+      setAppearance: () => { throw failure }
     }
     const { invoke, onUnexpectedError } = rig({ settings: broken })
     expect(await invoke('settings:getNotifications', TRUSTED)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
     expect(await invoke('settings:setNotifications', TRUSTED, RESTRICTIVE)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
-    expect(onUnexpectedError.mock.calls).toEqual([[failure], [failure]])
+    expect(await invoke('settings:getAppearance', TRUSTED)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
+    expect(await invoke('settings:setAppearance', TRUSTED, DEFAULT_APPEARANCE_SETTINGS)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
+    expect(onUnexpectedError.mock.calls).toEqual([[failure], [failure], [failure], [failure]])
+  })
+})
+
+describe('settings IPC appearance', () => {
+  it('reads Antics on by default, saves a valid choice and answers it, never asking to confirm', async () => {
+    const { settings, confirm, invoke } = rig()
+    expect(await invoke('settings:getAppearance', TRUSTED, { version: 1, backdrop: 'gradient' })).toEqual({ ok: true, data: DEFAULT_APPEARANCE_SETTINGS })
+    const gradient = { version: 1, backdrop: 'gradient' }
+    expect(await invoke('settings:setAppearance', TRUSTED, gradient, DEFAULT_APPEARANCE_SETTINGS)).toEqual({ ok: true, data: gradient })
+    expect(settings.appearance()).toEqual(gradient)
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('refuses an invalid shape as invalid_input and keeps the setting', async () => {
+    const { settings, invoke, onUnexpectedError } = rig()
+    for (const next of [{ version: 1, backdrop: 'video' }, { version: 1, backdrop: 'gradient', extra: true }, { backdrop: 'gradient' }, 'gradient']) {
+      expect(await invoke('settings:setAppearance', TRUSTED, next)).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+    }
+    expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+    expect(onUnexpectedError).not.toHaveBeenCalled()
   })
 })

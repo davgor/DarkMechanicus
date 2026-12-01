@@ -39,10 +39,10 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'antics-stage-folder-1024', 'antics-stage-folder-1440', 'antics-stage-epic-1024', 'antics-stage-epic-1440', 'epic-agent-dialog-1024',
   'antics-cast-1024', 'antics-cast-1440', 'antics-cast-techmarine-1024', 'antics-cast-techmarine-1440', 'antics-bubble-1024', 'antics-bubble-1440',
-  'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440',
+  'antics-bubble-menu-1024', 'antics-poke-1024', 'antics-poke-1440', 'antics-off-1024', 'antics-still-1440',
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
-  'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+  'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
   'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
   'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
@@ -101,10 +101,11 @@ export function viewportOf(state, viewport = DEFAULT_VIEWPORT) {
 
 /**
  * The CSS media features a state is captured under, for CDP `Emulation.setEmulatedMedia`: a `-solid` state emulates
- * reduced transparency, every other none.
+ * reduced transparency, an `antics-still` state reduced motion (never the person's own Windows setting), every other none.
  */
 export function mediaOf(state) {
-  return state.endsWith('-solid') ? [{ name: 'prefers-reduced-transparency', value: 'reduce' }] : []
+  if (state.endsWith('-solid')) return [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
+  return baseState(state) === 'antics-still' ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []
 }
 
 /** Inherited variables that would change how Electron starts: `ELECTRON_RUN_AS_NODE=1` alone runs it as plain Node. */
@@ -161,7 +162,8 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu', 'antics-poke'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-stage-folder', 'antics-cast', 'antics-bubble', 'antics-bubble-menu', 'antics-poke',
+  'antics-off', 'antics-still', 'settings-appearance'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -280,6 +282,29 @@ const POKE_CHECKS = [
   ['presses on the composer and its Send or Stop button beside the dooder reached the UI untouched', (o) => Array.isArray(o.poke?.ui)
     && o.poke.ui.length === 2 && o.poke.ui.every((press) => press.taken === false && press.distance >= 0),
   (o) => JSON.stringify(o.poke?.ui)]
+]
+/**
+ * The Gradient backdrop's checks (DM-1087): the folder chat paints the brass and crimson `--agent-backdrop` glow, mounts
+ * no stage (so no loop and no scene art), opens no floor band, and runs no animation frame while it settles.
+ */
+const ANTICS_OFF_CHECKS = [
+  ['the chat paints the Gradient backdrop, a radial glow', (o) => o.backdrop?.setting === 'gradient' && matches(o.backdrop.image, /radial-gradient/),
+    (o) => JSON.stringify(o.backdrop)],
+  ['no Antics stage, bubble layer or floor band', (o) => o.antics === null && o.backdrop?.bubbles === 0 && o.backdrop.band === 0,
+    (o) => JSON.stringify([o.antics, o.backdrop])],
+  ['no animation frame ran', (o) => o.backdrop?.frames === 0, (o) => JSON.stringify(o.backdrop?.frames)]
+]
+/**
+ * The reduced-motion scene's checks (DM-1087): with Antics on and reduced motion emulated, the stage draws one still
+ * frame of the cast with no animation loop, under the Antics glass (blur 4 px).
+ */
+const ANTICS_STILL_CHECKS = [
+  ['the page matches reduced motion', (o) => o.backdrop?.reducedMotion === true, (o) => JSON.stringify(o.backdrop?.reducedMotion)],
+  ['one still Antics stage: paused, the cast drawn, no animation frame', (o) => o.backdrop?.setting === 'antics' && o.antics?.stages === 1
+    && o.antics.paused === 'true' && o.antics.drawn === o.antics.actors && o.antics.actors > 0 && o.antics.frames === 0,
+  (o) => JSON.stringify([o.backdrop?.setting, o.antics?.stages, o.antics?.paused, o.antics?.drawn, o.antics?.actors, o.antics?.frames])],
+  ['the transcript pane wears the Antics glass: the 0.86 pane tint under a 4 px blur', (o) => o.glass?.transcript?.alpha === 0.86
+    && matches(o.glass.transcript.backdropFilter, /^blur\(4px\)/), (o) => JSON.stringify(o.glass?.transcript)]
 ]
 /**
  * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
@@ -590,6 +615,8 @@ const STATE_CHECKS = {
   'antics-bubble': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...BUBBLE_CHECKS],
   'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
   'antics-poke': [...anticsStageChecks('folder', 'magos acolyte inquisitor servitor', 'working working waiting working'), ...POKE_CHECKS],
+  'antics-off': ANTICS_OFF_CHECKS,
+  'antics-still': ANTICS_STILL_CHECKS,
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
@@ -827,6 +854,12 @@ const STATE_CHECKS = {
     ['the tree names the Magos and nine planners apart, Lexmechanic-2 selected', (o) => rowNamed(o, 'Magos')
       && rowNamed(o, 'Lexmechanic') && rowNamed(o, 'Lexmechanic-2')?.selected === true && rowNamed(o, 'Lexmechanic-9')
       && new Set(o.treeRows.map((row) => row.name)).size === o.treeRows.length]
+  ],
+  'settings-appearance': [
+    ['the Backdrop choice offers Antics and Gradient, Antics chosen', (o) => JSON.stringify(o.appearance?.choices) === '["Antics","Gradient"]'
+      && o.appearance.chosen === 'Antics', (o) => JSON.stringify(o.appearance)],
+    ['the controls have accessible names', (o) => Array.isArray(o.settingsControls) && o.settingsControls.length > 0
+      && o.settingsControls.every((name) => typeof name === 'string' && name.trim() !== ''), (o) => JSON.stringify(o.settingsControls)]
   ],
   'settings-notifications': [['the controls have accessible names', (o) => Array.isArray(o.settingsControls)
     && o.settingsControls.length > 0 && o.settingsControls.every((name) => typeof name === 'string' && name.trim() !== '')]],

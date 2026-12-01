@@ -11,6 +11,8 @@ import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
 import { bubbleLines } from '../antics/bubbles'
 import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
 import { useOpenRepairs } from '../epic/useEpicRepairs'
+import { useBackdrop } from '../settings/appearance'
+import type { Backdrop } from '../../../shared/desktop/appearanceSettings'
 import { useNeedsYou } from './useNeedsYou'
 import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
@@ -135,9 +137,23 @@ function LiveChatStage({ folder, chatId, chat, state, api }: { folder: string | 
   return <AnticsStage cast={stage.cast} seed={stage.seed} lines={lines} />
 }
 
-/** The chat's own stage; none when `shown` is false (the epic Agent tab's chat, which sits on the tab's one stage). */
-function ChatStage(props: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined; shown: boolean | undefined }): JSX.Element | null {
-  return props.shown === false ? null : <LiveChatStage {...props} />
+/** A chat surface's `data-backdrop`: the Appearance backdrop, `pending` while it is read, undefined with no stage of its own. */
+type SurfaceBackdrop = Backdrop | 'pending' | undefined
+
+/**
+ * The chat surface's backdrop: undefined when it draws none of its own (`own` false: the epic Agent tab's chat, which
+ * sits on the tab's one stage), else the Appearance backdrop, `pending` while it is being read.
+ */
+function useChatBackdrop(own: boolean | undefined): SurfaceBackdrop {
+  const backdrop = useBackdrop()
+  if (own === false) return undefined
+  return backdrop ?? 'pending'
+}
+
+/** The chat's own stage, only on an Antics surface: Gradient, pending or none mounts no loop, no art and no floor band. */
+function ChatStage(props: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined; backdrop: SurfaceBackdrop }): JSX.Element | null {
+  const { backdrop, ...stage } = props
+  return backdrop === 'antics' ? <LiveChatStage {...stage} /> : null
 }
 
 function ChatView({
@@ -156,15 +172,15 @@ function ChatView({
   const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
   const stop = (): void => { if (busy) void command.run(interrupt) }
-  const showRail = rail === 'toggle' && agentsOpen
+  const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
-    <section className="agent-chat" aria-label={`${agentLabel} chat`} onKeyDown={(event) => {
+    <section className="agent-chat" aria-label={`${agentLabel} chat`} data-backdrop={surface} onKeyDown={(event) => {
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
         stop()
       }
     }}>
-      <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} shown={backdrop} />
+      <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={() => { void command.run(() => setSurface('terminal')) }}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />

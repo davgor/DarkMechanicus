@@ -8,6 +8,7 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   type NotificationSettings
 } from '../../shared/desktop/notificationSettings'
+import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings } from './appSettings'
 
@@ -334,5 +335,73 @@ describe('app settings: saves run one at a time', () => {
     // The second save still turns arbitration on relative to the unchanged value, so it asks again.
     await expect(second).resolves.toEqual({ ...loosened, sound: true })
     expect(confirm).toHaveBeenCalledTimes(2)
+  })
+})
+
+/** A rig whose app database holds `stored` under the appearance key (nothing when undefined). */
+function appearanceRig(stored?: string, dir?: string) {
+  const base = rig({ dir })
+  if (stored !== undefined) base.db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'appearanceSettings', stored)
+  const settings = createAppSettings({ db: base.db, confirm: base.confirm, logger: base.logger })
+  const storedAppearance = () => base.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'appearanceSettings')?.value
+  return { ...base, settings, storedAppearance }
+}
+
+describe('app settings: reading the appearance (the Antics backdrop)', () => {
+  it('defaults to Antics when nothing is stored (a profile from before the setting), without a warning', () => {
+    const { settings, logger } = appearanceRig()
+    expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'antics' })
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('reads Antics for an older stored value with no backdrop key, and for an invalid backdrop or unreadable text, logged once', () => {
+    for (const stored of ['{"version":1}', '{"version":1,"backdrop":"video"}', '{"version":2,"backdrop":7}', '{"backdrop":', 'null', '[1]']) {
+      const { settings, logger } = appearanceRig(stored)
+      expect(settings.appearance(), stored).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+      expect(settings.appearance(), stored).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+      expect(logger.warn, stored).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('keeps a valid backdrop next to an unknown key from a later version', () => {
+    const { settings, logger } = appearanceRig('{"version":1,"backdrop":"gradient","sky":"blue"}')
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('app settings: saving the appearance', () => {
+  it('round-trips a save, keeps it after the database is reopened and never asks to confirm', () => {
+    const { dir, settings, confirm, storedAppearance, db } = appearanceRig()
+    expect(settings.setAppearance({ version: 1, backdrop: 'gradient' })).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(Object.isFrozen(settings.appearance())).toBe(true)
+    expect(JSON.parse(storedAppearance()!)).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(confirm).not.toHaveBeenCalled()
+    db.close()
+    openDbs.splice(openDbs.indexOf(db), 1)
+    expect(appearanceRig(undefined, dir).settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+  })
+
+  it('refuses an invalid shape strictly as invalid_input and changes nothing', () => {
+    const { settings, storedAppearance } = appearanceRig()
+    for (const next of [{ version: 1, backdrop: 'video' }, { version: 1, backdrop: 'antics', extra: 1 }, { backdrop: 'antics' }, null]) {
+      expect(() => settings.setAppearance(next), JSON.stringify(next)).toThrow(DomainError)
+      try {
+        settings.setAppearance(next)
+      } catch (error) {
+        expect((error as DomainError).code).toBe('invalid_input')
+      }
+    }
+    expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+    expect(storedAppearance()).toBeUndefined()
+  })
+
+  it('keeps the notification settings apart from the appearance settings', () => {
+    const { settings, stored } = appearanceRig()
+    settings.setAppearance({ version: 1, backdrop: 'gradient' })
+    expect(stored()).toBeUndefined()
+    expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
   })
 })

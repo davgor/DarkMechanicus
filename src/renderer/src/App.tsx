@@ -55,6 +55,7 @@ import type { FolderTab } from './app/folderTabs'
 import { Sidebar } from './sidebar/Sidebar'
 import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
+import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
@@ -620,7 +621,9 @@ export function App({ scheduler = browserScheduler, EpicView = EpicWorkspace, te
       <LiveTerminalsContext.Provider value={liveTerminals}>
         <GithubAccountProvider>
           <ViewMemoryContext.Provider value={viewMemory}>
-            <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+            <AppearanceProvider>
+              <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+            </AppearanceProvider>
           </ViewMemoryContext.Provider>
         </GithubAccountProvider>
       </LiveTerminalsContext.Provider>

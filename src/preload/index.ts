@@ -211,10 +211,14 @@ const crossRepoCorrections: CrossRepoCorrectionsApi = {
   collectResults: (folder, key) => ipcRenderer.invoke('corrections:collectCrossRepo', folder, key)
 }
 
-/** The notification and approval settings: main validates `next` and asks the person to confirm a loosening change. */
+/**
+ * The app-wide settings: main validates every `next`, and asks the person to confirm a loosening notification change.
+ */
 const settings: SettingsApi = {
   getNotifications: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getNotifications),
-  setNotifications: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setNotifications, next)
+  setNotifications: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setNotifications, next),
+  getAppearance: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getAppearance),
+  setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
 }
 
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */

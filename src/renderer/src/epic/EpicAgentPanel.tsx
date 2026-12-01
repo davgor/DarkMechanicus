@@ -41,6 +41,7 @@ import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
 import { bubbleLines } from '../antics/bubbles'
 import type { StageCast } from '../antics/cast'
 import { useAnticsCast } from '../antics/useAnticsCast'
+import { useBackdrop } from '../settings/appearance'
 import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
 
 /** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
@@ -436,6 +437,20 @@ function EpicStage(props: { place: ChatPlace; chat: ChatRecord; repairs: readonl
   return <AnticsStage cast={cast.cast} seed={cast.seed} lines={lines} />
 }
 
+/**
+ * The Agent tab's surface with its Appearance backdrop (`data-backdrop`): Antics draws `stage`, the tab's one stage;
+ * Gradient, or a backdrop not yet read, draws none, so no loop, no art and no floor band.
+ */
+function EpicSurface({ stage, children }: { stage: ReactNode; children: ReactNode }): JSX.Element {
+  const backdrop = useBackdrop()
+  return (
+    <section aria-label="Agent chat" className="eap" data-backdrop={backdrop ?? 'pending'}>
+      {backdrop === 'antics' && stage}
+      {children}
+    </section>
+  )
+}
+
 export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const folder = ws.folder.path
   const { chats, repairs, open, stage, placeOf, chat, lead, watched, onLoaded, nodes, counts } = useSelection(ws)
@@ -445,7 +460,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   // thread, whose view has no composer that takes images.
   const [composerImages, setComposerImages] = useState<ChatImagesHandle | null>(null)
   if (chat === undefined) {
-    return <section aria-label="Agent chat" className="eap"><AnticsStage cast={[]} seed={1} /><NoAgents ws={ws} /></section>
+    return <EpicSurface stage={<AnticsStage cast={[]} seed={1} />}><NoAgents ws={ws} /></EpicSurface>
   }
   const place = placeOf(chat.id)
   const threadId = ws.state.agentChatId === chat.id ? ws.state.agentThreadId : null
@@ -457,8 +472,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   const progress = rowTodos(placeOf, stage, nodes, watched)
   const { names, waiting } = tabInputs(nodes, counts)
   return (
-    <section aria-label="Agent chat" className="eap">
-      <EpicStage place={place} chat={chat} repairs={repairs} open={open} nodes={nodes} items={watched.get(chat.id)?.items ?? NO_ITEMS} />
+    <EpicSurface stage={<EpicStage place={place} chat={chat} repairs={repairs} open={open} nodes={nodes} items={watched.get(chat.id)?.items ?? NO_ITEMS} />}>
       {lead !== null && <TranscriptFeed folder={folder} chatId={lead} onLoaded={onLoaded} />}
       {chat.id !== lead && <TranscriptFeed folder={place.folder} chatId={chat.id} onLoaded={onLoaded} />}
       <div className="eap-centre">
@@ -474,6 +488,6 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
               onOpenSourceFile={ws.orchestration.onOpenSourceFile} />
           })} />
       </BrowserEpicContext.Provider></ChatImagesContext.Provider>
-    </section>
+    </EpicSurface>
   )
 }

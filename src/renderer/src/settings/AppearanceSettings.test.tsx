@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeDm } from '../__mocks__/fakeDm'
+import { ManualScheduler } from '../__mocks__/manualScheduler'
+import { settle } from '../__mocks__/settle'
+import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
+import { AgentChat } from '../agentChat/AgentChat'
+import { ToastProvider } from '../app/toasts'
+import { AppearanceProvider } from './appearance'
+import { SettingsView } from './SettingsView'
+
+let dm: FakeDm
+let reduced = false
+let requested = 0
+const frames = new Map<number, FrameRequestCallback>()
+
+class Observer {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+beforeEach(() => {
+  dm = new FakeDm()
+  dm.agentChat.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+  window.dm = dm
+  reduced = false
+  requested = 0
+  frames.clear()
+  vi.stubGlobal('ResizeObserver', Observer)
+  vi.stubGlobal('IntersectionObserver', Observer)
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    requested += 1
+    frames.set(requested, callback)
+    return requested
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  vi.stubGlobal('matchMedia', () => ({ get matches() { return reduced }, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1200 })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+/** The Settings screen and an open folder GUI chat, side by side under the app's one Appearance provider. */
+async function mount(): Promise<HTMLElement> {
+  render(
+    <ToastProvider scheduler={new ManualScheduler()}>
+      <AppearanceProvider>
+        <SettingsView />
+        <AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={dm.agentChat} scheduler={new ManualScheduler()} />
+      </AppearanceProvider>
+    </ToastProvider>
+  )
+  await settle()
+  return screen.getByRole('region', { name: 'Magos chat' })
+}
+
+const radio = (name: RegExp): HTMLInputElement => screen.getByRole('radio', { name }) as HTMLInputElement
+
+describe('Settings → Appearance: the backdrop choice', () => {
+  it('shows the Appearance section first, with Antics chosen by default on a fresh profile', async () => {
+    const chat = await mount()
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
+    expect(headings.slice(0, 2)).toEqual(['Appearance', 'Notifications & approvals'])
+    expect(screen.getByRole('radiogroup', { name: 'Backdrop behind agent chats' })).toBeTruthy()
+    expect(radio(/^Antics/).checked).toBe(true)
+    expect(radio(/^Gradient/).checked).toBe(false)
+    // The open chat shows the Antics scene, running.
+    expect(chat.dataset.backdrop).toBe('antics')
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    expect(requested).toBeGreaterThan(0)
+  })
+
+  it('saves Gradient through the settings IPC and switches the open chat live: no stage, no floor band, no animation frame', async () => {
+    const chat = await mount()
+    expect(chat.style.getPropertyValue('--antics-band')).not.toBe('')
+    await act(async () => {
+      fireEvent.click(radio(/^Gradient/))
+    })
+    await settle()
+    expect(dm.settings.savedAppearance).toEqual([{ version: 1, backdrop: 'gradient' }])
+    expect(dm.settings.appearance).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(radio(/^Gradient/).checked).toBe(true)
+    expect(chat.dataset.backdrop).toBe('gradient')
+    expect(chat.querySelector('.antics-stage')).toBeNull()
+    expect(chat.querySelector('.antics-bubbles')).toBeNull()
+    expect(frames.size).toBe(0)
+    // The unmounted stage took its floor band with it: the band is 0 and the chat lays out as before Antics.
+    expect(chat.style.getPropertyValue('--antics-band')).toBe('')
+    const before = requested
+    await act(async () => {
+      fireEvent.click(radio(/^Antics/))
+    })
+    await settle()
+    expect(dm.settings.savedAppearance.at(-1)).toEqual({ version: 1, backdrop: 'antics' })
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    expect(requested).toBeGreaterThan(before)
+  })
+})
+
+describe('Settings → Appearance: a stored choice, reduced motion and failures', () => {
+  it('mounts no stage, and loads no scene art, for a stored Gradient choice from the first frame', async () => {
+    dm.settings.appearance = { version: 1, backdrop: 'gradient' }
+    const chat = await mount()
+    expect(radio(/^Gradient/).checked).toBe(true)
+    expect(chat.dataset.backdrop).toBe('gradient')
+    expect(chat.querySelector('.antics-stage')).toBeNull()
+    expect(document.querySelector('[style*="antics"]')).toBeNull()
+    expect(requested).toBe(0)
+  })
+
+  it('keeps a still scene under reduced motion with Antics on: the stage mounts, no frame runs', async () => {
+    reduced = true
+    const chat = await mount()
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    expect(chat.querySelector<HTMLElement>('.antics-stage')!.dataset.anticsPaused).toBe('true')
+    expect(requested).toBe(0)
+  })
+
+  it('keeps the saved choice and reports the error when main refuses the save', async () => {
+    await mount()
+    dm.settings.failures.push({ code: 'invalid_input', message: 'The appearance settings are invalid.' })
+    await act(async () => {
+      fireEvent.click(radio(/^Gradient/))
+    })
+    await settle()
+    expect(radio(/^Antics/).checked).toBe(true)
+    expect(dm.settings.appearance.backdrop).toBe('antics')
+    expect(screen.getByText('The appearance settings are invalid.')).toBeTruthy()
+  })
+
+  it('offers Retry when main cannot be read, and the chat keeps the default Antics scene', async () => {
+    const read = vi.spyOn(dm.settings, 'getAppearance').mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'disk gone' } })
+    const chat = await mount()
+    expect(screen.getByRole('alert').textContent).toContain('Could not load the appearance settings. disk gone')
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    })
+    await settle()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(radio(/^Antics/).checked).toBe(true)
+  })
+})
