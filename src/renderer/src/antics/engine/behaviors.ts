@@ -160,26 +160,40 @@ export function setState(antics: Antics, id: string, state: DooderState): boolea
   return true
 }
 
+/** What a carried dooder has already done in its state: on its way out, saluted (fixed), stumbled (failed). */
+interface CarriedFlags { leaving: boolean; saluted: boolean; stumbled: boolean }
+
+/** The phase a carried dooder resumes in: out the door, resting after its stumble, or starting its state afresh. */
+function carriedPhase({ leaving, stumbled }: CarriedFlags): Phase {
+  if (leaving) return 'errand'
+  return stumbled ? 'rest' : 'start'
+}
+
 /**
  * Carries a dooder over from an earlier layout of the scene (a relayout the stage could not just shift): it stands at
- * once at `at` (x clamped onto that surface) and acts out `spec.state` from there. A failed dooder already past its
- * stumble (`leaving`) heads straight for a door. False for a known id, a lead that cannot lead, or no room.
+ * once at `at` (x clamped onto that surface) and acts out `spec.state` from there, keeping what it already did once in
+ * that state (`carriedFlagsOf`): a leaver heads straight for a door, a fixed Techmarine that saluted never salutes
+ * again, and a failed dooder past its stumble only rests and leaves. False for a known id, a lead that cannot lead,
+ * or no room.
  */
-export function carryDooder(antics: Antics, spec: DooderSpec, at: { surfaceId: string; x: number; facing: Actor['facing'] }, leaving = false): boolean {
+export function carryDooder(antics: Antics, spec: DooderSpec, at: { surfaceId: string; x: number; facing: Actor['facing'] },
+  flags: CarriedFlags = { leaving: false, saluted: false, stumbled: false }): boolean {
   const { world } = antics
   if (antics.minds.some((mind) => mind.id === spec.id)) return false
   if (spec.lead && (!LEAD_ROLES[spec.role] || antics.minds.some((mind) => mind.lead))) return false
   if (!placeActor(world, { id: spec.id, role: spec.role, ...at })) return false
-  antics.minds.push({ id: spec.id, role: spec.role, lead: spec.lead === true, state: spec.state, phase: leaving ? 'errand' : 'start',
+  antics.minds.push({ id: spec.id, role: spec.role, lead: spec.lead === true, state: spec.state, phase: carriedPhase(flags),
     timerMs: 0, stationId: null, homeId: null, carryToId: null, errand: null, pace: 'walk', graceMs: 0,
-    saluted: false, skipUntil: new Map(), queuedAt: world.step })
+    saluted: flags.saluted, skipUntil: new Map(), queuedAt: world.step })
   return true
 }
 
-/** Whether dooder `id` is on its way out: leaving, or failed and past its stumble and rest. */
-export function isLeaving(antics: Antics, id: string): boolean {
+/** What dooder `id` already did in its state, for `carryDooder`: leaving (or failed past its rest), saluted, stumbled. */
+export function carriedFlagsOf(antics: Antics, id: string): CarriedFlags {
   const mind = antics.minds.find((item) => item.id === id)
-  return mind !== undefined && (mind.state === 'leave' || (mind.state === 'failed' && (mind.phase === 'errand' || mind.phase === 'gone')))
+  if (mind === undefined) return { leaving: false, saluted: false, stumbled: false }
+  const failedOut = mind.state === 'failed' && (mind.phase === 'errand' || mind.phase === 'gone')
+  return { leaving: mind.state === 'leave' || failedOut, saluted: mind.saluted, stumbled: mind.state === 'failed' && mind.phase !== 'start' }
 }
 
 /** The dooders' specs as the engine holds them (role, state, lead), in order. */

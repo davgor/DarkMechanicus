@@ -488,6 +488,45 @@ describe('the Antics stage carrying dooders over a relayout', () => {
     expect(Math.abs(last - doorCentre)).toBeLessThan(12)
     expect(stage.dataset.anticsActors).toBe('3')
   })
+})
+
+describe('the Antics stage fling cap over a moved floor', () => {
+  withSurfaceTimers()
+
+  it('caps a straight-up fling at the moved floor: with a card docked the flung head never passes the stage top', async () => {
+    // 600 px wide with the floor 892 px down, then 592 with the card: the unit is held by the width (0.6) both times,
+    // so the docked card only shifts the floor (dy = -300) and keeps the engine.
+    size = { width: 600, height: 1100 }
+    const { surface, stage } = mountOnSurface({ top: 900 }, [LEAD])
+    run(0, 3000, 50)
+    const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(3050)
+    const lead = stage.querySelector<HTMLElement>('.antics-actor[data-id="lead"]')!
+    const feet = { x: Number(lead.dataset.feetX), y: Number(lead.dataset.feet) }
+    const rise = parseFloat(lead.style.height) * 0.8
+    const gutter = surface.querySelector('.agent-chat-main')!
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => gutter })
+    try {
+      const at = (type: string, y: number, timeStamp: number): PointerEvent => Object.defineProperty(
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX: feet.x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }), 'timeStamp', { value: timeStamp })
+      gutter.dispatchEvent(at('pointerdown', feet.y - 10, 1000))
+      window.dispatchEvent(at('pointermove', feet.y - 400, 1010))
+      act(() => { window.dispatchEvent(at('pointerup', feet.y - 800, 1020)) })
+      expect(stage.dataset.anticsLastPoke).toBe('fling lead')
+      let highest = feet.y
+      for (let time = 3100; time <= 6000; time += 16) {
+        tick(time)
+        highest = Math.min(highest, Number(lead.dataset.feet))
+      }
+      expect(Number(stage.dataset.anticsFloor)).toBe(900 - 300 - FLOOR_GAP)
+      expect(highest).toBeLessThan(feet.y - 50)
+      expect(highest - rise).toBeGreaterThanOrEqual(-1)
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
 
   it('never restarts the scene for a cast change', () => {
     const { stage, rerender } = mountOnSurface({ top: 600 })

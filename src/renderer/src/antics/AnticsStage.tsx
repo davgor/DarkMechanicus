@@ -5,7 +5,7 @@ import { spritePlacement, spriteStyle } from '../mascot/sprite'
 import { AnticsBubbles, placeBubble, useBubble } from './AnticsBubble'
 import { DOODER_RISE, ROLE_SHEETS, sceneArt } from './anticsArt'
 import { NO_LINES, type Bubble, type BubbleLines } from './bubbles'
-import { addDooder, carryDooder, createAntics, dooderSpecs, isLeaving, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
+import { addDooder, carriedFlagsOf, carryDooder, createAntics, dooderSpecs, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
 import { flingCap, listenForPokes } from './poke'
@@ -207,7 +207,7 @@ function carriedScene(previous: Scene, layout: SceneLayout, seed: number): Scene
   for (const spec of dooderSpecs(old)) {
     const actor = old.world.actors.find((item) => item.id === spec.id)
     if (actor === undefined) addDooder(antics, spec)
-    else carryDooder(antics, spec, { ...carriedPoint(previous.base, layout, actor.surfaceId, actor.x), facing: actor.facing }, isLeaving(old, spec.id))
+    else carryDooder(antics, spec, { ...carriedPoint(previous.base, layout, actor.surfaceId, actor.x), facing: actor.facing }, carriedFlagsOf(old, spec.id))
   }
   return { antics, told: new Map(previous.told), still: null, base: layout, dy: 0 }
 }
@@ -352,7 +352,7 @@ function usePokes(stage: RefObject<HTMLElement>, scene: Scene | null, active: bo
       dooders: () => {
         const origin = element.querySelector('.antics-scene')!.getBoundingClientRect()
         return scene.antics.world.actors.map((actor) => ({ id: actor.id, x: origin.left + actor.x, y: origin.top + actor.y + scene.dy,
-          cap: flingCap(actor.y, rise) }))
+          cap: flingCap(actor.y + scene.dy, rise) }))
       },
       send: (input) => {
         scene.antics.world.pending.push(input)
