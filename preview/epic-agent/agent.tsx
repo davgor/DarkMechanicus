@@ -50,6 +50,8 @@ interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
   seed?(context: Seeded): void
+  /** The `chat` mount's chat id, which also seeds its Antics scene; `fixture-chat` when unset. */
+  chatId?: string
   /** Real DOM clicks (and fake pushes) after mount; resolves once the target state's DOM is present. */
   reach(context: Seeded): Promise<void>
 }
@@ -843,6 +845,9 @@ const agentStates: Record<string, StateDef> = {
   // approval names its thread) and its Servitor, each with its real atlas, the Magos herding them.
   'antics-cast': {
     mount: 'chat',
+    // The Antics engine is deterministic per chat id; this seed brings the whole cast onto the floor band within the
+    // capture budget at both widths, where `fixture-chat` keeps the Acolyte at the catwalk cogitator.
+    chatId: 'fixture-cast',
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsCastSnapshot() } },
     reach: async () => {
       await chatLoaded()
@@ -2224,7 +2229,7 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
   </div>
 }
 
-function render(mount: Mount, context: Seeded): JSX.Element {
+function render(mount: Mount, context: Seeded, chatId = 'fixture-chat'): JSX.Element {
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }
@@ -2239,7 +2244,7 @@ function render(mount: Mount, context: Seeded): JSX.Element {
     dm.agentChat = context.chatApi
     window.dm = dm
     return <ClockContext.Provider value={clock}><div className="preview-chat">
-      <AgentChat folder={null} chatId="fixture-chat" agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
+      <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
         api={context.chatApi} rail="toggle" chat={{ role: 'orchestrator', runId: 'rn_fixture' }} skitarii={mount === 'models'} />
     </div></ClockContext.Provider>
   }
@@ -2324,7 +2329,7 @@ async function main(): Promise<void> {
   }
   const context = seeded()
   definition.seed?.(context)
-  createRoot(document.getElementById('root')!).render(render(definition.mount, context))
+  createRoot(document.getElementById('root')!).render(render(definition.mount, context, definition.chatId))
   try {
     await definition.reach(context)
     await sleep(300)
