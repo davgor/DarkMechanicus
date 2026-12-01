@@ -9,6 +9,7 @@ import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
   RESTART_SEED_SOURCE,
   SEED_SOURCE,
+  actionsOf,
   addedView,
   assertEscalated,
   assertHandoffOrder,
@@ -16,6 +17,7 @@ import {
   assertToggleLaunches,
   browserToolCalls,
   canAskToQuit,
+  castStates,
   chatLaunches,
   checklistProblems,
   claudeSessionPath,
@@ -35,6 +37,7 @@ import {
   loopEnd,
   mark,
   newChatLaunch,
+  loggedCast,
   newerVersion,
   newTargets,
   parseArgs,
@@ -400,6 +403,17 @@ describe('wrapperSource', () => {
     listeners.disconnect()
     expect(app.quits).toBe(2)
   })
+
+  it('minimizes and restores the app window on the harness\'s messages (antics-hidden)', () => {
+    const listeners = {}
+    const window = { calls: [], minimize() { this.calls.push('minimize') }, restore() { this.calls.push('restore') } }
+    const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
+    const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [window] } } : {})
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    listeners.message('minimize')
+    listeners.message('restore')
+    expect(window.calls).toEqual(['minimize', 'restore'])
+  })
 })
 
 describe('turnEnded', () => {
@@ -419,6 +433,42 @@ describe('turnEnded', () => {
     expect(turnEnded(snapshot(kickoff), 'Plan this Dark Mechanicus epic', true).ok).toBe(true)
     expect(turnEnded({ ...snapshot(kickoff), pending: { kind: 'approval' } }, 'Plan', true)).toMatchObject({ ok: false, pending: 'approval' })
     expect(turnEnded({ ...snapshot(kickoff), queued: 1 }, 'Plan', true).ok).toBe(false)
+  })
+})
+
+describe('antics steps', () => {
+  const named = ['antics-cast', 'antics-poke', 'antics-hidden', 'antics-toggle', 'antics-cpu', 'antics-techmarine']
+
+  it('run only when named, after ready, on the claude default; never with --agent omp', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('antics-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--steps', named.join(',')])).toMatchObject({ agent: 'claude', keys: ['ready', ...named] })
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'antics-cast'])).toThrow('antics-cast drive the claude fake.')
+  })
+
+  it('split into phases that each assert one transition under a fixed deadline, with no retries', () => {
+    expect(stepPhases(named).map((phase) => [phase.name, phase.deadlineMs])).toEqual([
+      ['antics-cast lead', undefined], ['antics-cast summoned', undefined], ['antics-cast waves', 20_000], ['antics-cast done', undefined],
+      ['antics-cast left', 20_000], ['antics-poke', undefined], ['antics-hidden', undefined], ['antics-toggle gradient', undefined],
+      ['antics-toggle quit', undefined], ['antics-toggle relaunch', 20_000], ['antics-toggle restarted', undefined], ['antics-toggle antics', undefined],
+      ['antics-cpu', 40_000], ['antics-techmarine run', undefined], ['antics-techmarine escalate', 30_000], ['antics-techmarine repairing', 20_000],
+      ['antics-techmarine lead', undefined], ['antics-techmarine fixed', 20_000], ['antics-techmarine left', 20_000]
+    ])
+  })
+
+  it('reads a stage\'s cast by role, the lead left out, and a logged cast the same way', () => {
+    const stage = { lead: 'lexmechanic', roles: ['lexmechanic', 'acolyte', 'servitor'], states: ['working', 'waiting', 'failed'] }
+    expect(castStates(stage)).toEqual({ acolyte: 'waiting', servitor: 'failed' })
+    expect(castStates({ lead: 'none', roles: ['acolyte'], states: ['working'] })).toEqual({ acolyte: 'working' })
+    expect(castStates(null)).toEqual({})
+    expect(loggedCast('magos techmarine|working leave', 'magos')).toEqual({ techmarine: 'leave' })
+    expect(loggedCast('|', 'none')).toEqual({})
+  })
+
+  it('collects the actions every dooder of a role was drawn in', () => {
+    const log = { actions: { 'servitor:thread:a': ['walk', 'stumble'], 'servitor:thread:b': ['idle'], 'acolyte:thread:c': ['wave'] } }
+    expect(actionsOf(log, 'servitor')).toEqual(['walk', 'stumble', 'idle'])
+    expect(actionsOf(log, 'techmarine')).toEqual([])
+    expect(actionsOf(null, 'acolyte')).toEqual([])
   })
 })
 
