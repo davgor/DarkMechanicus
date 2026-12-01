@@ -300,8 +300,8 @@ function actionAt(mind: Mind, stationId: string, world: World): StationAction | 
 }
 
 /**
- * Claims the nearest free station offering the role's best available action and sets off for it. A Servitor takes a
- * carry station only when a second, reachable one is free to carry to.
+ * Claims a station offering the role's best available action: a free floor station first, then the nearest. A Servitor
+ * takes a carry station only when a second, reachable one is free to carry to.
  */
 function claimStation(antics: Antics, mind: Mind, actor: Actor): boolean {
   const { world } = antics

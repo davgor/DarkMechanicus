@@ -40,7 +40,7 @@ import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
 import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
-import { MAX_STEPS_PER_ADVANCE, STEP_MS as ANTICS_STEP_MS } from '../../src/renderer/src/antics/engine/world'
+import { createSeek, seekFrames, type Seek } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
 
 /**
  * The epic Agent tab's states for `scripts/capture-agent-chat.mjs`: the real `EpicWorkspace` (or a standalone
@@ -61,6 +61,11 @@ interface StateDef {
   chatId?: string
   /** The `chat` mount's chat record (its role names the Antics lead); a run's orchestrator (the Magos) when unset. */
   chat?: RailChat
+  /**
+   * Whether the state seeks its Antics scene (`seekScene`): its animation frames are parked from the first script on and
+   * run only on the simulated clock, so the frame it captures depends on the seed, never on the host.
+   */
+  seek?: true
   /** Real DOM clicks (and fake pushes) after mount; resolves once the target state's DOM is present. */
   reach(context: Seeded): Promise<void>
 }
@@ -562,38 +567,41 @@ const AIRBORNE_GAP = 32
 let freezeWhen: (() => boolean) | null = null
 let frozen = false
 /**
- * Engine steps still to fast-forward (`fastForward`), and the steps fast-forwarded so far: while steps remain, each
- * animation frame hands the stage a clock `MAX_STEPS_PER_ADVANCE` engine steps on from the previous frame's, so the
- * engine runs its full per-frame batch with the same fixed step and seed; the scene only gets there sooner.
+ * A seeking state's parked animation frames (`StateDef.seek`): from the page's first script on, every frame request
+ * waits here instead of running, so the Antics engine stays at step 0 until `seekScene` runs its frames on a simulated
+ * clock. Null for every other state, whose frames run as the browser paints.
  */
-let fastSteps = 0
-let fastForwarded = 0
-let clockShift = 0
-let lastFrame: number | null = null
+let parked: Seek | null = null
+/** Ids of parked frame requests, far above any the browser hands out. */
+let parkedIds = 1_000_000_000
 /**
- * Wraps `requestAnimationFrame` so each callback's run time is recorded, from the page's first script on, and the
- * clock it hands the callback can run ahead while fast-forwarding. The stage's loop is the page's only
- * animation-frame user while an Antics state settles.
+ * Wraps `requestAnimationFrame` so each callback's run time is recorded, from the page's first script on, and parks
+ * every request while a seeking state holds its frames. The stage's loop is the page's only animation-frame user while
+ * an Antics state settles.
  */
 function measureFrames(): void {
   const request = window.requestAnimationFrame.bind(window)
-  window.requestAnimationFrame = (callback) => request((time) => {
-    if (frozen) return
-    if (lastFrame !== null && time !== lastFrame && fastSteps > 0) {
-      clockShift += MAX_STEPS_PER_ADVANCE * ANTICS_STEP_MS + 1 - (time - lastFrame)
-      fastSteps -= MAX_STEPS_PER_ADVANCE
-      fastForwarded += MAX_STEPS_PER_ADVANCE
+  const cancel = window.cancelAnimationFrame.bind(window)
+  window.requestAnimationFrame = (callback) => {
+    if (parked !== null) {
+      parked.pending.set(++parkedIds, callback)
+      return parkedIds
     }
-    lastFrame = time
-    const start = performance.now()
-    callback(time + clockShift)
-    frameCosts.push(performance.now() - start)
-    frozen = freezeWhen?.() ?? false
-  })
+    return request((time) => {
+      if (frozen) return
+      const start = performance.now()
+      callback(time)
+      frameCosts.push(performance.now() - start)
+      frozen = freezeWhen?.() ?? false
+    })
+  }
+  window.cancelAnimationFrame = (id) => {
+    if (parked?.pending.delete(id) !== true) cancel(id)
+  }
 }
 
-/** The most simulated time a hold fast-forwards through while it looks for its scene. */
-const HOLD_FAST_FORWARD_S = 120
+/** The most engine steps one `seekScene` runs before it gives up. */
+const SEEK_CAP_STEPS = 6000
 
 /** Waits for the stage in `surface` to draw every dooder, then starts measuring its frame cost afresh. */
 async function anticsStageDrawn(surface: string): Promise<void> {
@@ -617,34 +625,38 @@ const actorsOf = (stage: HTMLElement, role: string): HTMLElement[] =>
   [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => actor.dataset.role === role)
 
 /**
- * Holds the scene in `surface` on the first frame, once `FRAME_SAMPLES` frames were measured and no newcomer is still
- * arriving, after which `scene(stage)` answers true and every dooder stands in the floor band, at least half in sight;
- * no animation frame runs again, so the capture shows that frame. While it looks, the engine is fast-forwarded (up to
- * `HOLD_FAST_FORWARD_S` of simulated time, the same fixed step and seed, `MAX_STEPS_PER_ADVANCE` steps a frame), so a
- * scene that takes the horde a while to reach is captured within the state's deadline. A scene never reached reports
- * each dooder's role, action and place on the last frame.
+ * With a seeking state's frames parked (the engine at step 0), waits until the stage in `surface` casts `roles`, every
+ * newcomer has arrived (the cast no longer changes on its own) and the scene is laid out.
  */
-async function holdWhen(surface: string, label: string, scene: (stage: HTMLElement) => boolean): Promise<void> {
+async function settledCast(surface: string, roles: string): Promise<void> {
+  await until(() => {
+    const stage = $(`${surface} > .antics-stage`)
+    return stage !== null && stage.dataset.anticsRoles === roles && stage.dataset.anticsFloor !== 'none'
+      && !stage.dataset.anticsStates!.split(' ').includes('arrive')
+  }, `the cast ${roles} settled`)
+  frameCosts.length = 0
+}
+
+/**
+ * Runs the parked frames of the stage in `surface` on the simulated clock (`seekFrames`) until, after one, at least
+ * `FRAME_SAMPLES` frames were measured, `scene(stage)` answers true and every dooder stands in the floor band, at least
+ * half in sight; the frames stay parked after, so the capture shows that frame. The engine steps it took depend only on
+ * the scene, its seed and its cast, never on the host. A scene not reached within `SEEK_CAP_STEPS` engine steps fails
+ * with each dooder's role, action and place on the last frame.
+ */
+function seekScene(surface: string, label: string, scene: (stage: HTMLElement) => boolean): void {
   const shown = (stage: HTMLElement, actor: HTMLElement): string =>
     `${actor.dataset.role}:${actor.dataset.action}${inBand(actor, stage) ? '' : ' (out of band)'}@${actorVisibility(actor, stage.parentElement!)}`
   let last = ''
-  freezeWhen = () => {
+  const reached = (): boolean => {
     const stage = $(`${surface} > .antics-stage`)
-    if (stage === null || frameCosts.length < FRAME_SAMPLES || stage.dataset.anticsStates?.split(' ').includes('arrive')) return false
+    if (stage === null || frameCosts.length < FRAME_SAMPLES) return false
     const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
     last = `${stage.dataset.anticsStates}: ${actors.map((actor) => shown(stage, actor)).join(', ')}`
-    const held = scene(stage) && actors.every((actor) => inBand(actor, stage) && actorVisibility(actor, stage.parentElement!) >= 0.5)
-    if (held) fastSteps = 0
-    return held
+    return actors.length > 0 && scene(stage) && actors.every((actor) => inBand(actor, stage) && actorVisibility(actor, stage.parentElement!) >= 0.5)
   }
-  fastSteps = Math.round(HOLD_FAST_FORWARD_S * 1000 / ANTICS_STEP_MS)
-  try {
-    await until(() => frozen || fastSteps <= 0, label)
-    if (!frozen) throw new Error(`${label} not reached within ${HOLD_FAST_FORWARD_S} s of simulated time`)
-  } catch (cause) {
-    throw new Error(`${cause instanceof Error ? cause.message : String(cause)}; last frame: ${last}`)
-  } finally {
-    fastSteps = 0
+  if (!seekFrames(parked!, reached, SEEK_CAP_STEPS, (ms) => frameCosts.push(ms))) {
+    throw new Error(`${label} not reached within ${SEEK_CAP_STEPS} engine steps; last frame: ${last}`)
   }
 }
 
@@ -957,8 +969,8 @@ function anticsObservations(): Record<string, unknown> | null {
       : [{ state: stage.dataset.anticsStates?.split(' ')[index] ?? null, action: actor.dataset.action }]),
     actors: Number(stage.dataset.anticsActors), paused: stage.dataset.anticsPaused, step: Number(stage.dataset.anticsStep),
     frames: costs.length,
-    // Engine steps the harness fast-forwarded before the capture (`fastForward`), with the stage's seed.
-    fastForwarded, seed: Number(stage.dataset.anticsSeed),
+    // The stage's seed; a seeking state's engine steps are `step` (see `seekFrames` in the observations).
+    seed: Number(stage.dataset.anticsSeed),
     frameMs: costs.length === 0 ? null : { mean: costs.reduce((sum, cost) => sum + cost, 0) / costs.length, max: Math.max(...costs) }
   }
 }
@@ -1174,15 +1186,14 @@ const agentStates: Record<string, StateDef> = {
   // Servitor carries, all in the floor band.
   'antics-folder': {
     mount: 'chat',
-    // The Antics engine is deterministic per chat id; this seed brings the whole cast onto the floor band within the
-    // capture budget at both widths.
+    // The Antics engine is deterministic per chat id (its seed); the scene is sought on the simulated clock.
     chatId: 'fixture-cast',
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
     reach: async () => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
-      await holdWhen('section.agent-chat', 'the Magos herding, the Acolyte typing, the Inquisitor inspecting and the Servitor carrying',
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      seekScene('section.agent-chat', 'the Magos herding, the Acolyte typing, the Inquisitor inspecting and the Servitor carrying',
         (stage) => [['magos', 'herd'], ['acolyte', 'type'], ['inquisitor', 'inspect'], ['servitor', 'carry']]
           .every(([role, action]) => actorsOf(stage, role)[0]?.dataset.action === action))
     }
@@ -1206,12 +1217,12 @@ const agentStates: Record<string, StateDef> = {
     mount: 'chat',
     chatId: 'fixture-cast',
     chat: { role: 'planner' },
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsLexmechanicSnapshot() } },
     reach: async () => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'lexmechanic servitor servitor')
-      await holdWhen('section.agent-chat', 'the Lexmechanic’s cast in the floor band', () => true)
+      await settledCast('section.agent-chat', 'lexmechanic servitor servitor')
+      seekScene('section.agent-chat', 'the Lexmechanic’s cast in the floor band', () => true)
     }
   },
   // The Magos's cast with the Inquisitor's approval waiting on the person (the docked card names its thread): the
@@ -1219,26 +1230,28 @@ const agentStates: Record<string, StateDef> = {
   'antics-wave': {
     mount: 'chat',
     chatId: 'fixture-cast',
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsCastSnapshot() } },
     reach: async () => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
-      await holdWhen('section.agent-chat', 'the Inquisitor waving', (stage) => actorsOf(stage, 'inquisitor')[0]?.dataset.action === 'wave')
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      seekScene('section.agent-chat', 'the Inquisitor waving', (stage) => actorsOf(stage, 'inquisitor')[0]?.dataset.action === 'wave')
     }
   },
-  // The Magos's cast once the Acolyte's sub-agent fails (a pushed thread update): the Acolyte stumbles where it stood.
+  // The Magos's cast once the Acolyte's sub-agent fails (a pushed thread update) while it types: it stumbles where it stood.
   'antics-stumble': {
     mount: 'chat',
     chatId: 'fixture-cast',
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
     reach: async (context) => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      seekScene('section.agent-chat', 'the Acolyte typing', (stage) => actorsOf(stage, 'acolyte')[0]?.dataset.action === 'type')
       context.chatApi.emit({ folder: null, chatId: 'fixture-cast', type: 'item',
         item: castThread(CAST_ACOLYTE, 'Acolyte:DM-1 Add retry banner', castCallsign('Acolyte', 'DM-1'), 'failed') })
-      await holdWhen('section.agent-chat', 'the failed Acolyte stumbling', (stage) => actorsOf(stage, 'acolyte')[0]?.dataset.action === 'stumble')
+      await until(() => $('section.agent-chat > .antics-stage')?.dataset.anticsStates?.split(' ')[1] === 'failed', 'the Acolyte failed')
+      seekScene('section.agent-chat', 'the failed Acolyte stumbling', (stage) => actorsOf(stage, 'acolyte')[0]?.dataset.action === 'stumble')
     }
   },
   // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, above the glass.
@@ -1316,40 +1329,42 @@ const agentStates: Record<string, StateDef> = {
   // 240 px with the floor band open; the collapsed band is covered by the capture checks' and stage's own tests.
   'antics-techmarine-repairing': {
     mount: 'epic',
+    seek: true,
     seed: seedTechmarineVisit,
     reach: async () => {
       await reachTechmarineVisit()
-      await holdWhen('section.eap', 'the Techmarine repairing', (stage) => actorsOf(stage, 'techmarine')[0]?.dataset.action === 'repair')
+      seekScene('section.eap', 'the Techmarine repairing', (stage) => actorsOf(stage, 'techmarine')[0]?.dataset.action === 'repair')
     }
   },
-  // The same scene once main reports the repair's fix available (a pushed repairs change): the Techmarine, done
-  // repairing, salutes the Magos.
+  // The same scene once main reports the repair's fix available (a pushed repairs change) while the Techmarine repairs:
+  // done repairing, it salutes the Magos.
   'antics-techmarine-fixed': {
     mount: 'epic',
+    seek: true,
     seed: seedTechmarineVisit,
     reach: async (context) => {
       await reachTechmarineVisit()
+      seekScene('section.eap', 'the Techmarine repairing', (stage) => actorsOf(stage, 'techmarine')[0]?.dataset.action === 'repair')
       context.fixRepair()
       await until(() => $('section.eap > .antics-stage')?.dataset.anticsStates?.split(' ')[1] === 'fixed', 'the Techmarine visitor fixed')
-      await holdWhen('section.eap', 'the Techmarine saluting', (stage) => actorsOf(stage, 'techmarine')[0]?.dataset.action === 'salute')
+      seekScene('section.eap', 'the Techmarine saluting', (stage) => actorsOf(stage, 'techmarine')[0]?.dataset.action === 'salute')
     }
   },
   // DM-1114's epic Techmarine tab: the repair chat's own stage, the Techmarine leading while its Acolyte types and its
   // Inquisitor works.
   'antics-techmarine-lead': {
     mount: 'epic',
+    seek: true,
     seed: (context) => seedEpicRepair(context, undefined, techmarineCrewSnapshot()),
     reach: async () => {
       await openAgentTab()
       await clickWhenPresent(() => $('.ats-tab[data-role="Techmarine"] [role="tab"]'), 'the Techmarine tab')
       await until(() => $('.ats-tab.is-active[data-role="Techmarine"]'), 'the selected Techmarine tab')
       await chatLoaded()
-      await reachAnticsStage('section.eap')
-      // Its Inquisitor spends long spells on the catwalk, so the hold (fast-forwarding) looks for a frame with all three in the band.
-      await until(() => $('section.eap > .antics-stage')?.dataset.anticsRoles === 'techmarine acolyte inquisitor', 'the Techmarine’s crew cast')
-      // The Techmarine holds the repair cogitator, the only floor station for repair, so its Inquisitor inspects at the
-      // catwalk cogitator (behind the glass) under the floor-first rule; it is held while it walks or stands in the band.
-      await holdWhen('section.eap', 'the Acolyte typing with the Techmarine and the Inquisitor in the band', (stage) =>
+      await settledCast('section.eap', 'techmarine acolyte inquisitor')
+      // The floor stations allowing inspect are cogitator-a and -c, held by the Acolyte and the Techmarine, so the
+      // Inquisitor is left the catwalk's cogitator-b (behind the glass); the seek holds a frame with it in the band.
+      seekScene('section.eap', 'the Acolyte typing with the Techmarine and the Inquisitor in the band', (stage) =>
         actorsOf(stage, 'acolyte')[0]?.dataset.action === 'type')
     }
   },
@@ -1605,14 +1620,12 @@ function seedTechmarineVisit(context: Seeded): void {
     threadId: CAST_INQUISITOR, callsign: castCallsign('Inquisitor', 'DM-1'), arbitration: 'off', title: 'Read the diff?', shown: true }] }
 }
 
-/** The Magos's tab of the epic Agent tab, its stage casting the Magos's horde and the visiting Techmarine, all in the band. */
+/** The Magos's tab of the epic Agent tab, its stage casting the Magos's horde and the visiting Techmarine (frames parked). */
 async function reachTechmarineVisit(): Promise<void> {
   await openAgentTab()
   await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
   await chatLoaded()
-  await reachAnticsStage('section.eap')
-  // The scene lies over the centre column (never under the rail), so the Techmarine reaches the repair cogitator in time.
-  await untilCast('section.eap', 'magos techmarine acolyte inquisitor servitor', { techmarine: 'repair' })
+  await settledCast('section.eap', 'magos techmarine acolyte inquisitor servitor')
 }
 
 async function reachGraph(): Promise<void> {
@@ -2667,6 +2680,15 @@ function siteCardObservations(card: HTMLElement | null, next: HTMLElement | null
   }
 }
 
+/**
+ * The Antics observations: the stage, the bubble, the open menu over it, the poke, the backdrop, and a seeking state's
+ * frames run on the simulated clock (null for a state whose frames run as the browser paints).
+ */
+function anticsSurfaceObservations(): Record<string, unknown> {
+  return { antics: anticsObservations(), bubble: bubbleObservations(), menuOverBubble: menuOverBubble(), poke: pokeObservations(),
+    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames }
+}
+
 function observe(state: string, context: Seeded | null): Record<string, unknown> {
   const view = $('[role="group"][aria-label="View"]')
   const agentLabel = $('.ew-toggle-agent strong')
@@ -2713,8 +2735,8 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
-    browserPanel: browserObservations(), antics: anticsObservations(), bubble: bubbleObservations(), dialog: dialogObservations(),
-    menuOverBubble: menuOverBubble(), poke: pokeObservations(), backdrop: backdropObservations(), appearance: appearanceObservations(), errors: [...window.__errors]
+    browserPanel: browserObservations(), dialog: dialogObservations(), appearance: appearanceObservations(),
+    ...anticsSurfaceObservations(), errors: [...window.__errors]
   }
 }
 
@@ -2888,6 +2910,7 @@ async function main(): Promise<void> {
   }
   const context = seeded()
   definition.seed?.(context)
+  if (definition.seek) parked = createSeek()
   createRoot(document.getElementById('root')!).render(render(definition.mount, context, definition))
   try {
     await definition.reach(context)

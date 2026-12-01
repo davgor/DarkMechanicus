@@ -659,8 +659,8 @@ const STATE_CHECKS = {
   'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
   'antics-off': ANTICS_OFF_CHECKS,
   'antics-still': ANTICS_STILL_CHECKS,
-  // The Techmarine holds the repair cogitator, so under the floor-first rule its Inquisitor inspects on the catwalk; the
-  // capture records its real action while it stands in the band.
+  // The floor stations allowing inspect (cogitator-a and -c) are held by the Acolyte and the Techmarine, so only the
+  // catwalk's cogitator-b is left to the Inquisitor; the capture records its real action while it stands in the band.
   'antics-techmarine-lead': [...anticsStageChecks('epic', 'techmarine acolyte inquisitor', 'repairing working working', 'techmarine'),
     ...techmarineChecks('repairing'), playing('acolyte', 'type')],
   'antics-techmarine-repairing': [...anticsStageChecks('epic', VISIT_CAST, 'working repairing working waiting working'), ...REPAIR_CHECKS,
