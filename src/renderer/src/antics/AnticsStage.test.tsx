@@ -372,37 +372,43 @@ describe('the Antics stage on the epic Agent tab', () => {
 /**
  * A chat surface 800 tall at y = 40 (jsdom lays out nothing, so each box is mocked): the transcript pane from y = 100
  * down to the floor band, the band (`--antics-band` tall) ending at the composer's top, `edge.top` px down the surface,
- * or at a docked card's 300 px above it. A stage is mounted unless `stage` is false.
+ * or at a docked card's 300 px above it; with `activity`, the turn's 32 px activity line stands between the band and
+ * them. A stage is mounted unless `stage` is false.
  */
-function chatSurface(cast: readonly DooderSpec[], stage = true): JSX.Element {
+function chatSurface(cast: readonly DooderSpec[], stage = true, activity = false): JSX.Element {
   return <section className="agent-chat">{stage && <AnticsStage cast={cast} seed={7} />}
-    <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand /><form className="chat-composer" /></div>
+    <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand />{activity && <div className="turn-activity" />}
+      <form className="chat-composer" /></div>
     <aside className="rr"><section className="agent-prompt" /></aside></section>
 }
 
 const mockBox = (top: number, height = 0): DOMRect =>
   ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) })
 
+/** The turn activity line's height in the mocked surface. */
+const ACTIVITY = 32
+
 /** The mocked box of `element` in a surface whose composer's top is `edge.top` px down (see `chatSurface`). */
 function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }): DOMRect {
   const docked = surface?.querySelector('.agent-chat-main > .agent-prompt') != null
   const under = 40 + edge.top - (docked ? 300 : 0)
+  const activity = surface?.querySelector('.agent-chat-main > .turn-activity') != null ? ACTIVITY : 0
   const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
   const boxes: Array<[string, DOMRect]> = [
     ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, 100)],
-    ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.antics-band', mockBox(under - band, band)],
-    ['.agent-chat-scroll', mockBox(100, under - band - 100)]
+    ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.turn-activity', mockBox(under - activity, activity)],
+    ['.antics-band', mockBox(under - activity - band, band)], ['.agent-chat-scroll', mockBox(100, under - activity - band - 100)]
   ]
   // Anything else (the rail's card, beside the stage) never sets the edge.
   return boxes.find(([selector]) => element.matches(selector))?.[1] ?? mockBox(0)
 }
 
-function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST) {
+function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false) {
   let surface: HTMLElement | null = null
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     return surfaceBox(this, surface, edge)
   })
-  const view = render(chatSurface(cast))
+  const view = render(chatSurface(cast, true, activity))
   surface = view.container.querySelector<HTMLElement>('.agent-chat')!
   // The first measure ran before the band existed in the mocked boxes; settle it.
   act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
@@ -427,12 +433,12 @@ function withSurfaceTimers(): void {
 describe('the Antics floor band', () => {
   withSurfaceTimers()
 
-  it('opens only while a stage is mounted, to the tallest dooder plus a margin, and is gone with the stage', () => {
+  it('opens only while a stage is mounted, from the composer up past the scene’s tallest floor prop, and is gone with the stage', () => {
     const { surface, stage, rerender } = mountOnSurface({ top: 600 })
     const band = Number(stage.dataset.anticsBand)
-    // Derived from the atlases at the scene's unit (about 0.8 here): over 70 px, under the 100 px a dooder stands at unit 1.
-    expect(band).toBeGreaterThan(70)
-    expect(band).toBeLessThan(110)
+    // The ladder up to the girder (350 units over the floor at a unit of about 0.7) stands tallest: the band opens to it.
+    expect(band).toBeGreaterThan(250)
+    expect(band).toBeLessThan(320)
     expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
     rerender(chatSurface(CAST, false))
     expect(surface.style.getPropertyValue('--antics-band')).toBe('')
@@ -442,21 +448,57 @@ describe('the Antics floor band', () => {
     expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
   })
 
-  it('lays the floor line out inside the band, 8 px above its bottom, and stands every station on or above it', () => {
+  it('rests the floor line on the composer, ends the transcript pane above every floor prop and dooder, and stands every station on the floor', () => {
     const { surface, stage } = mountOnSurface({ top: 600 })
     const floor = Number(stage.dataset.anticsFloor)
-    const span = bandSpan(surface)
-    expect(floor).toBe(span.bottom - FLOOR_GAP)
-    expect(floor).toBeGreaterThan(span.top)
+    expect(floor).toBe(600 - FLOOR_GAP)
+    expect(FLOOR_GAP).toBeLessThanOrEqual(8)
+    const paneBottom = surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40
+    expect(paneBottom).toBe(bandSpan(surface).top)
     run(0, 6000, 50)
-    // Every dooder's feet stand on the floor line in the band, or higher on a platform.
-    const feet = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => Number(actor.dataset.feet))
-    expect(feet).toHaveLength(4)
-    for (const y of feet) expect(y).toBeLessThanOrEqual(floor + 1)
-    expect(feet.filter((y) => y > span.top).length).toBeGreaterThan(0)
-    for (const prop of stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop^="cogitator"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')) {
-      expect(parseFloat(prop.style.top) + parseFloat(prop.style.height)).toBeLessThanOrEqual(floor + 1e-6)
+    for (const prop of stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop="door"], .antics-prop[data-prop^="cogitator-"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')) {
+      if (prop.dataset.prop === 'cogitator-b') continue // on the catwalk, not the floor
+      expect(parseFloat(prop.style.top) + parseFloat(prop.style.height)).toBeCloseTo(floor, 6)
     }
+    // Every floor prop (the ladders reach highest) stands below the pane, the tallest 8 px clear of it.
+    const floorProps = [...stage.querySelectorAll<HTMLElement>('.antics-prop')].filter((prop) =>
+      Math.abs(parseFloat(prop.style.top) + parseFloat(prop.style.height) - floor) < 1e-6)
+    const tallest = Math.min(...floorProps.map((prop) => parseFloat(prop.style.top)))
+    expect(floorProps.some((prop) => prop.dataset.prop === 'ladder' && parseFloat(prop.style.top) === tallest)).toBe(true)
+    expect(tallest - paneBottom).toBeGreaterThanOrEqual(8)
+    expect(tallest - paneBottom).toBeLessThan(9)
+    // Every dooder's feet stand on the floor line or higher on a platform; each one on the floor has its head below the pane.
+    const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+    expect(actors).toHaveLength(4)
+    for (const actor of actors) expect(Number(actor.dataset.feet)).toBeLessThanOrEqual(floor + 1)
+    const onFloor = actors.filter((actor) => Math.abs(Number(actor.dataset.feet) - floor) <= 1)
+    expect(onFloor.length).toBeGreaterThan(0)
+    // The drawn box's top (the cell's top, above the head) lies at or below the pane's bottom.
+    for (const actor of onFloor) expect(Number(actor.dataset.top)).toBeGreaterThanOrEqual(paneBottom)
+  })
+})
+
+describe('the Antics floor band under the transcript rule', () => {
+  withSurfaceTimers()
+
+  it('keeps the turn’s activity line where it stands, over the scene: the floor stays on the composer under it', () => {
+    const { surface, stage } = mountOnSurface({ top: 600 }, CAST, true)
+    expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
+    const line = surface.querySelector('.turn-activity')!.getBoundingClientRect()
+    expect(line.top - 40).toBeLessThan(600 - FLOOR_GAP)
+    // The band ends on the line's top; the pane still ends where it did without the line.
+    const paneBottom = surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40
+    expect(bandSpan(surface).bottom).toBe(line.top - 40)
+    const without = mountOnSurface({ top: 600 })
+    expect(without.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40).toBe(paneBottom)
+  })
+
+  it(`stays closed when it would leave the transcript under ${MIN_TRANSCRIPT} px (a short window), the pane keeping its height`, () => {
+    // The composer 450 px down: the pane would end above the door at about 100 px tall, so the band stays shut.
+    const { surface, stage } = mountOnSurface({ top: 450 })
+    expect(stage.dataset.anticsBand).toBe('0')
+    expect(Number(stage.dataset.anticsFloor)).toBe(450 - FLOOR_GAP)
+    expect(surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().height).toBeGreaterThanOrEqual(MIN_TRANSCRIPT)
   })
 
   it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {
@@ -467,8 +509,8 @@ describe('the Antics floor band', () => {
     act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 1) })
     expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
     act(() => { vi.advanceTimersByTime(1) })
-    // The card's top is 300 px down: a band would leave the pane under 240 px, so it stays shut and the floor stands
-    // just above the card.
+    // The card's top is 300 px down: a band would leave the pane under 240 px, so it stays shut and the floor rests
+    // on the card.
     expect(stage.dataset.anticsBand).toBe('0')
     expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
     await act(async () => { card.remove() })

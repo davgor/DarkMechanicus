@@ -248,3 +248,14 @@
 .turn-activity-stalled {
   color: var(--accent);
 }
+
+/* With Antics on, the activity line stands over the scene (its floor rests on the composer just below), so its text
+   sits on a plate of the surface's own glass: the Antics tint and blur that sceneContrast.test.ts proves keeps --ink and
+   --muted at 4.5:1 under the blurred-display rule. The negative margin keeps the text where it is. Gradient: no plate. */
+:where(.agent-chat, .eap)[data-backdrop='antics'] .turn-activity > span {
+  margin: -2px -8px;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+}

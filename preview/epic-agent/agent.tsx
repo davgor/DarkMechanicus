@@ -512,15 +512,23 @@ function anticsBubbleSnapshot(): AgentChatSnapshot {
 const floorBand = (stage: HTMLElement): HTMLElement | undefined =>
   [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
 
+/** The stage's floor line in the window, or null when the scene is not laid out. */
+function floorLineOf(stage: HTMLElement): number | null {
+  const floor = stage.dataset.anticsFloor
+  return floor === undefined || floor === 'none' ? null : stage.getBoundingClientRect().top + Number(floor)
+}
+
 /**
- * Whether `actor` stands in an open floor band: its feet (`data-feet`, on the stage) inside the band's box. A dooder
- * behind the transcript glass, on a platform or under a closed band is not in the band, however little covers it.
+ * Whether `actor` stands in the open floor space: its feet (`data-feet`, on the stage) below an open floor band's top
+ * (the transcript pane's bottom) and on or above the floor line, which rests on the composer. A dooder behind the
+ * transcript glass, on a platform or under a closed band is not in it, however little covers it.
  */
 function inBand(actor: HTMLElement, stage: HTMLElement): boolean {
   const box = floorBand(stage)?.getBoundingClientRect()
-  if (box === undefined || box.height < 1) return false
+  const floor = floorLineOf(stage)
+  if (box === undefined || box.height < 1 || floor === null) return false
   const feet = stage.getBoundingClientRect().top + Number(actor.dataset.feet)
-  return feet > box.top && feet <= box.bottom + 1
+  return feet > box.top && feet <= floor + 1
 }
 
 /**
@@ -715,19 +723,45 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 }
 
 /**
+ * DM-1176's floor anchor on the stage's surface: `floorEdge`, the top of what the floor rests on (the composer or the
+ * highest card docked above it, outside a rail), `paneBottom`, the transcript pane's bottom edge, and `overlap`, how far
+ * that pane reaches down over the top of the tallest floor prop (one standing on the floor line) or floor dooder's drawn
+ * box (its feet on the floor line), 0 when it ends above them all; with the count of each.
+ */
+function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
+  const surface = stage.parentElement!
+  const outsideRail = (element: Element): boolean => element.closest('.rr, .agent-chat-rail') === null
+  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt, .todo-card')].filter(outsideRail)
+  const pane = [...surface.querySelectorAll('.agent-chat-scroll')].find(outsideRail)?.getBoundingClientRect()
+  const onFloor = (bottom: number): boolean => floorLine !== null && Math.abs(bottom - floorLine) <= 1
+  const propTops = [...stage.querySelectorAll('.antics-prop')].map((prop) => prop.getBoundingClientRect())
+    .filter((prop) => onFloor(prop.bottom)).map((prop) => prop.top)
+  const stageTop = stage.getBoundingClientRect().top
+  const dooderTops = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => onFloor(stageTop + Number(actor.dataset.feet)))
+    .map((actor) => actor.getBoundingClientRect().top)
+  const tallest = Math.min(...propTops, ...dooderTops)
+  return {
+    floorEdge: edges.length === 0 ? null : Math.round(Math.min(...edges.map((edge) => edge.getBoundingClientRect().top))),
+    paneBottom: pane === undefined ? null : Math.round(pane.bottom),
+    overlap: pane === undefined || !Number.isFinite(tallest) ? null : Math.max(0, Math.ceil(pane.bottom - tallest)),
+    floorProps: propTops.length, floorDooders: dooderTops.length
+  }
+}
+
+/**
  * The floor band in the stage's surface: its height and its top and bottom edges in the window, the stage's floor line
- * in the window (null when the scene is not laid out), the scene column's left and right edges in the window, and the
- * repair cogitator's box there (null when it is not laid out).
+ * in the window (null when the scene is not laid out) and its anchor (`floorAnchorObservations`), the scene column's
+ * left and right edges in the window, and the repair cogitator's box there (null when it is not laid out).
  */
 function bandObservations(stage: HTMLElement): Record<string, unknown> {
   const box = floorBand(stage)?.getBoundingClientRect()
-  const stageTop = stage.getBoundingClientRect().top
-  const floor = stage.dataset.anticsFloor
+  const floorLine = floorLineOf(stage)
   const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
   const repair = stage.querySelector('.antics-prop[data-prop="cogitator-c"]')?.getBoundingClientRect()
   return {
     band: box === undefined ? null : { height: Math.round(box.height), top: Math.round(box.top), bottom: Math.round(box.bottom) },
-    floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor)),
+    floorLine: floorLine === null ? null : Math.round(floorLine),
+    ...floorAnchorObservations(stage, floorLine),
     scene: { left: Math.round(scene.left), right: Math.round(scene.right) },
     repairStation: repair === undefined ? null : { left: Math.round(repair.left), right: Math.round(repair.right) },
     // The station props laid out (the three cogitators and the carry pair), by image.
@@ -932,6 +966,28 @@ function pokeObservations(): Record<string, unknown> | null {
   if (pokeRun === null || actor === null) return null
   return { ...pokeRun, lastPoke: actor.closest<HTMLElement>('.antics-stage')!.dataset.anticsLastPoke, action: actor.dataset.action,
     feetNow: Number(actor.dataset.feet), airborne: actor.dataset.action === 'stumble' && Number(actor.dataset.feet) <= pokeRun.feet - AIRBORNE_GAP }
+}
+
+/** What docking a card above the composer did to a running stage (DM-1176), or null for any other state. */
+let anchorDock: { docked: boolean; sameActors: boolean; stepBefore: number; stepAfter: number; floorBefore: number; floorAfter: number } | null = null
+
+/**
+ * Docks a card above the composer of `surface` (`dock` pushes the pending prompt) while its stage runs, then waits
+ * until the floor has moved up onto the card and the scene has carried on: records the floor lines and step counts
+ * before and after and whether the very same dooder elements are drawn (a restart would rebuild them from the doors).
+ */
+async function dockOnStage(surface: string, dock: () => void): Promise<void> {
+  const stage = $(`${surface} > .antics-stage`)!
+  const actors = (): HTMLElement[] => [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+  const before = actors()
+  const floorBefore = Number(stage.dataset.anticsFloor)
+  const stepBefore = Number(stage.dataset.anticsStep)
+  dock()
+  await until(() => $(`${surface} .agent-prompt`) !== null && Number(stage.dataset.anticsFloor) < floorBefore, 'the floor on the docked card')
+  await until(() => Number(stage.dataset.anticsStep) > stepBefore + 30, 'the scene carrying on')
+  const after = actors()
+  anchorDock = { docked: true, sameActors: after.length === before.length && before.every((actor) => after.includes(actor)),
+    stepBefore, stepAfter: Number(stage.dataset.anticsStep), floorBefore, floorAfter: Number(stage.dataset.anticsFloor) }
 }
 
 /**
@@ -1327,6 +1383,62 @@ const agentStates: Record<string, StateDef> = {
       await reachAnticsStage('section.agent-chat')
       await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
       await flingADooder('section.agent-chat')
+    }
+  },
+  // DM-1176: the floor rests on the composer and the transcript pane ends above the scene's tallest floor prop and
+  // dooder, in a folder chat mid-turn (its activity line drawn over the scene) and on the epic Agent tab.
+  'antics-floor-anchor': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seek: true,
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      seekScene('section.agent-chat', 'the cast on the floor under the transcript pane', () => true)
+    }
+  },
+  'antics-floor-anchor-epic': {
+    mount: 'epic',
+    seek: true,
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, status: 'busy', items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await settledCast('section.eap', 'magos')
+      seekScene('section.eap', 'the Magos on the floor under the transcript pane', () => true)
+    }
+  },
+  // DM-1176: a pending prompt docks above the composer while the scene runs: the floor moves onto the card's top and
+  // the scene carries on (`anchorDock`).
+  'antics-floor-anchor-docked': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
+    reach: async (context) => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await dockOnStage('section.agent-chat', () => context.chatApi.emit({ folder: null, chatId: 'fixture-cast', type: 'pending',
+        prompt: anticsCastSnapshot().pending }))
+    }
+  },
+  'antics-floor-anchor-docked-epic': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, status: 'busy', items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async (context) => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await reachAnticsStage('section.eap')
+      await dockOnStage('section.eap', () => context.backend.agentChat.emit(relay({ folder: null, chatId: '', type: 'pending',
+        prompt: scenarios.approval.snapshot.pending })))
     }
   },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
@@ -2691,7 +2803,7 @@ function siteCardObservations(card: HTMLElement | null, next: HTMLElement | null
  */
 function anticsSurfaceObservations(): Record<string, unknown> {
   return { antics: anticsObservations(), bubble: bubbleObservations(), menuOverBubble: menuOverBubble(), poke: pokeObservations(),
-    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames }
+    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames, anchorDock }
 }
 
 function observe(state: string, context: Seeded | null): Record<string, unknown> {

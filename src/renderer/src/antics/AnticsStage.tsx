@@ -9,7 +9,7 @@ import { addDooder, carriedFlagsOf, carryDooder, createAntics, dooderSpecs, setS
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
 import { flingCap, listenForPokes } from './poke'
-import { layoutScene, layoutShift, loadSceneMap, sceneUnit, stageHeightFor, type SceneLayout } from './sceneMap'
+import { layoutScene, layoutShift, loadSceneMap, stageHeightFor, type SceneLayout } from './sceneMap'
 import './anticsStage.css'
 
 /**
@@ -24,10 +24,10 @@ const MAP = loadSceneMap(sceneJson)
 export const STILL_STEPS = 240
 
 /**
- * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands just above
- * the composer, the stage's lower part behind the composer glass), `band` the floor band's height, 0 when closed, and
- * `x`/`span` the visible column the scene is laid out over (the epic Agent tab's centre column, never under its rail;
- * the whole stage elsewhere).
+ * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands on the
+ * composer or the card docked above it, the stage's lower part behind them), `band` the floor band's height, 0 when
+ * closed, and `x`/`span` the visible column the scene is laid out over (the epic Agent tab's centre column, never under
+ * its rail; the whole stage elsewhere).
  */
 interface Size { width: number; height: number; band: number; x: number; span: number }
 
@@ -43,18 +43,29 @@ interface Props {
 export const RELAYOUT_MS = 150
 
 /**
- * What stands under the floor band and so sets its bottom edge: the composer, the cards docked above it (the pending
- * prompt, a site prompt, the to-dos) and the turn's activity line over them.
+ * What the floor stands on: the composer and the cards docked above it (the pending prompt, a site prompt, the to-dos).
+ * The turn's activity line above them is not one: it stays where it is, drawn over the scene on its own glass plate.
  */
-const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card, .turn-activity'
+const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card'
+/** What moves the floor band's bottom edge when it docks or leaves: the floor edges and the turn's activity line. */
+const BAND_EDGES = `${FLOOR_EDGES}, .turn-activity`
 /** A rail's cards (the epic rail's Browser tab docks a site prompt) are beside the stage, not under it. */
 const RAILS = '.rr, .agent-chat-rail'
-/** The floor line's height above the band's bottom edge (or the composer's top, with no band). */
-export const FLOOR_GAP = 8
-/** Room in the band over the tallest dooder's head. */
+/** The floor line's height above the composer's top (or the top of the card docked above it). */
+export const FLOOR_GAP = 4
+/** Room between the transcript pane's bottom and the top of the tallest floor prop or dooder. */
 const HEAD_GAP = 8
 /** The least transcript pane height the floor band leaves; a band that would squeeze it lower stays closed. */
 export const MIN_TRANSCRIPT = 240
+
+/**
+ * How far the scene rises above its floor line, in px: the top of its tallest floor prop as laid out (the door, a
+ * cogitator, a ladder's top) or the tallest dooder at the scene's unit (`DOODER_RISE`), whichever is higher.
+ */
+export function floorRise(layout: SceneLayout): number {
+  const props = layout.props.filter((prop) => prop.layer === 'floor').map((prop) => layout.floorY - prop.box.y)
+  return Math.max(DOODER_RISE * layout.unit, ...props)
+}
 
 /** The elements matching `selector` in the surface's centre column (not in a rail). */
 function centre(surface: HTMLElement, selector: string): HTMLElement[] {
@@ -75,9 +86,10 @@ function sceneColumn(surface: HTMLElement): { x: number; span: number } {
 
 /**
  * The stage on its surface. With a composer (or a card docked above it) the scene's floor line lands `FLOOR_GAP` px
- * above the floor band's bottom edge (the composer's top where the chat has no band), measured in the surface's own
- * box, and the band opens to the tallest dooder at that scene's unit plus a little room, unless it would leave the
- * transcript pane under `MIN_TRANSCRIPT` px. A surface with no composer (a terminal chat) is the stage whole, no band.
+ * above the highest of their tops, measured in the surface's own box, and the floor band opens until the transcript
+ * pane ends `HEAD_GAP` px above the scene's tallest floor prop or dooder (`floorRise`), unless that would leave the pane
+ * under `MIN_TRANSCRIPT` px. Whatever stands between the band and the floor (the turn's activity line) is drawn over
+ * the scene. A surface with no composer (a terminal chat) is the stage whole, no band.
  */
 function measureStage(surface: HTMLElement): Size {
   const width = surface.clientWidth
@@ -86,17 +98,18 @@ function measureStage(surface: HTMLElement): Size {
   const edges = centre(surface, FLOOR_EDGES)
   if (edges.length === 0) return whole
   const top = surface.getBoundingClientRect().top + surface.clientTop
-  const band = centre(surface, '.antics-band')[0]
-  const bottom = band === undefined ? Math.min(...edges.map((element) => element.getBoundingClientRect().top)) : band.getBoundingClientRect().bottom
-  const floorY = Math.round(bottom - top) - FLOOR_GAP
+  const floorY = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top) - FLOOR_GAP
   if (floorY <= 0) return whole
-  const height = stageHeightFor(MAP, width, floorY)
-  const wanted = Math.ceil(DOODER_RISE * sceneUnit(MAP, { width, height }, span)) + FLOOR_GAP + HEAD_GAP
-  // The pane gives the band its room: its height with the band shut, less the band wanted.
+  const shut = { width, height: stageHeightFor(MAP, width, floorY), band: 0, x, span }
+  const band = centre(surface, '.antics-band')[0]
   const pane = centre(surface, '.agent-chat-scroll')[0]
-  const room = band === undefined || pane === undefined ? -1
-    : pane.getBoundingClientRect().height + band.getBoundingClientRect().height - wanted
-  return { width, height, band: room >= MIN_TRANSCRIPT ? wanted : 0, x, span }
+  const layout = band === undefined || pane === undefined ? null : sceneLayout(shut)
+  if (layout === null) return shut
+  // The band's bottom stays put as it opens (the pane above it gives the room), so it opens to the scene's top.
+  const box = band!.getBoundingClientRect()
+  const wanted = Math.max(0, Math.ceil(box.bottom - top - (layout.floorY - floorRise(layout) - HEAD_GAP)))
+  const room = pane!.getBoundingClientRect().height + box.height - wanted
+  return { ...shut, band: room >= MIN_TRANSCRIPT ? wanted : 0 }
 }
 
 const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
@@ -124,14 +137,14 @@ function useStageSize(stage: RefObject<HTMLElement>): Size {
       timer = setTimeout(measure, RELAYOUT_MS)
     }
     const resizes = new ResizeObserver(later)
-    let edges = centre(surface, FLOOR_EDGES)
+    let edges = centre(surface, BAND_EDGES)
     // The epic centre column narrows when its rail opens without the surface resizing.
     const column = surface.querySelector<HTMLElement>(':scope > .eap-centre')
     for (const element of [surface, ...(column === null ? [] : [column]), ...edges]) resizes.observe(element)
-    // A card docking or leaving moves the edge without resizing anything observed; other changes (a streaming
-    // transcript) leave the edges as they were and schedule nothing.
+    // A card docking or leaving (or the turn's activity line showing or going) moves an edge without resizing anything
+    // observed; other changes (a streaming transcript) leave the edges as they were and schedule nothing.
     const docking = new MutationObserver(() => {
-      const next = centre(surface, FLOOR_EDGES)
+      const next = centre(surface, BAND_EDGES)
       if (next.length === edges.length && next.every((element, index) => element === edges[index])) return
       for (const element of edges) if (!next.includes(element)) resizes.unobserve(element)
       for (const element of next) resizes.observe(element)

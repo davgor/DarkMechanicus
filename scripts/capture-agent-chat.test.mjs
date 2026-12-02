@@ -7,6 +7,7 @@ import {
   ANTICS_STATES,
   BUILD_LIMIT_MS,
   DEFAULT_VIEWPORT,
+  FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
   MIN_PNG_BYTES,
   OVERALL_LIMIT_MS,
@@ -360,14 +361,17 @@ function passingTechmarineStates() {
   }
 }
 
-/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band, on whole device pixels. */
-const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true,
+/** One drawn dooder as the capture observes it, fully visible, its feet on the floor under the pane, on whole device pixels. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 384, visible: 1, inBand: true,
   device: [150, 450], snapped: true })
-/** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
+/**
+ * The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene,
+ * the floor line 4 px over the composer's top and the transcript pane ending above the tallest floor prop (DM-1176).
+ */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
   backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
-  band: { height: 90, top: 300, bottom: 390 }, floorLine: 382,
+  band: { height: 200, top: 180, bottom: 380 }, floorLine: 384, floorEdge: 388, paneBottom: 180, overlap: 0, floorProps: 6, floorDooders: 2,
   states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
 const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
@@ -410,10 +414,14 @@ lastPoke: 'fling fixture-acolyte', action: 'stumble', feetNow: 430, airborne: tr
 const GRADIENT = { setting: 'gradient', image: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%)',
   bubbles: 0, band: 0, frames: 0, reducedMotion: false }
 /** An Antics surface's backdrop: the setting on Antics, the bubble layer and the open band, frames running. */
-const ANTICS_ON = { setting: 'antics', image: 'none', bubbles: 1, band: 90, frames: 160, reducedMotion: false }
+const ANTICS_ON = { setting: 'antics', image: 'none', bubbles: 1, band: 200, frames: 160, reducedMotion: false }
 /** The antics-still state's surface: Antics on under emulated reduced motion, the transcript at the Antics pane glass. */
 const STILL = { ...ANTICS_ON, frames: 0, reducedMotion: true }
 const ANTICS_PANE = { background: 'rgba(21, 18, 17, 0.86)', alpha: 0.86, backdropFilter: 'blur(4px) saturate(1.2)' }
+/** The epic Agent tab's Magos alone on its stage. */
+const EPIC_MAGOS = { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', cast: castOf('magos'), states: 'working' }
+/** A pending prompt docked while the scene ran (DM-1176): the floor moved up onto the card, the same dooders carried on. */
+const DOCKED = { docked: true, sameActors: true, stepBefore: 200, stepAfter: 260, floorBefore: 588, floorAfter: 420 }
 
 /** Passing records for every Antics state at both sizes, and the epic dialog over the Antics stage. */
 function passingAnticsStates() {
@@ -422,8 +430,7 @@ function passingAnticsStates() {
   return Object.fromEntries([
     ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })],
     ...sized('antics-folder', { ...chat, antics: FOLDER_CAST }),
-    ...sized('antics-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos',
-      cast: castOf('magos'), states: 'working' } }),
+    ...sized('antics-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS }),
     ...sized('antics-lexmechanic', { ...chat, antics: LEXMECHANIC }),
     ...sized('antics-wave', { ...chat, antics: CAST }),
     ...sized('antics-stumble', { ...chat, antics: STUMBLE }),
@@ -435,7 +442,12 @@ function passingAnticsStates() {
     ...sized('antics-off', { ...chat, antics: null, backdrop: GRADIENT }),
     ...sized('antics-techmarine-lead', { backdrop: ANTICS_ON, antics: TECHMARINE_LEAD }),
     ...sized('antics-techmarine-repairing', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_TECHMARINE }),
-    ...sized('antics-techmarine-fixed', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_FIXED })
+    ...sized('antics-techmarine-fixed', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_FIXED }),
+    ...sized('antics-floor-anchor', { ...chat, antics: FOLDER_CAST }),
+    ...sized('antics-floor-anchor-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS }),
+    ...sized('antics-floor-anchor-docked', { ...chat, antics: CAST, cardHeading: 'Inquisitor:DM-1 wants to: Read the diff?', anchorDock: DOCKED }),
+    ...sized('antics-floor-anchor-docked-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: { ...EPIC_MAGOS, states: 'waiting' },
+      cardHeading: 'Run tests?', anchorDock: DOCKED })
   ])
 }
 
@@ -597,7 +609,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 117 states once each, in capture order', () => {
+  it('lists the 125 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -614,6 +626,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
       'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
       'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
+      'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
+      'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
+      'antics-floor-anchor-docked-epic-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -623,15 +638,18 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([117, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([125, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
     expect(ANTICS_CAPTURES).toEqual(['antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
       'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing',
       'antics-techmarine-fixed'])
-    expect(STATES.filter((state) => state.startsWith('antics-'))).toEqual(ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
-    for (const state of ANTICS_CAPTURES) {
+    expect(FLOOR_ANCHOR_CAPTURES).toEqual(['antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked',
+      'antics-floor-anchor-docked-epic'])
+    expect(STATES.filter((state) => state.startsWith('antics-')))
+      .toEqual([...ANTICS_CAPTURES, ...FLOOR_ANCHOR_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of [...ANTICS_CAPTURES, ...FLOOR_ANCHOR_CAPTURES]) {
       expect(viewportOf(`${state}-1024`)).toEqual({ width: 1024, height: 768 })
       expect(viewportOf(`${state}-1440`)).toEqual({ width: 1440, height: 900 })
     }
@@ -658,9 +676,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1770 s overall bound: 117 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1890 s overall bound: 125 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_770_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_890_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -985,7 +1003,7 @@ describe('capture-agent-chat: antics stage visibility and band', () => {
 
   it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
     const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
-    expect(patched('antics-wave-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand in it, each at least 50% visible.*"inquisitor","visible":0\.49/)])
+    expect(patched('antics-wave-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand under the transcript pane, each at least 50% visible.*"inquisitor","visible":0\.49/)])
     const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
     expect(patched('antics-wave-1440', { cast: hiddenLead })).toHaveLength(1)
     expect(patched('antics-wave-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
@@ -996,15 +1014,49 @@ describe('capture-agent-chat: antics stage visibility and band', () => {
     expect(patched('antics-wave-1024', { cast: behindGlass })).toEqual([expect.stringMatching(/"acolyte","visible":1,"inBand":false/)])
   })
 
-  it('fails a floor line outside the band and a dooder behind the composer; a closed band records the dooders hidden', () => {
-    expect(patched('antics-wave-1024', { floorLine: 400 })).toEqual([expect.stringMatching(/expected the floor line lies inside the floor band/)])
-    expect(patched('antics-wave-1024', { floorLine: 290 })).toHaveLength(1)
+  it('fails a floor line off the composer and a dooder behind it, or a pane over the scene; a closed band records the dooders hidden', () => {
+    // The floor line more than 8 px above the composer's top (the old band 100 px up), or below it, fails.
+    expect(patched('antics-wave-1024', { floorLine: 379 })).toEqual([expect.stringMatching(/expected the floor line rests on the composer or the card docked above it, at most 8 px above its top; got \[379,388\]/)])
+    expect(patched('antics-wave-1024', { floorLine: 380 })).toEqual([])
+    expect(patched('antics-wave-1024', { floorLine: 390 })).toHaveLength(1)
+    expect(patched('antics-wave-1024', { floorEdge: null })).toHaveLength(2)
     const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
-    expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands in the floor band.*"servitor","feet":420/)])
-    // Collapsed under the 240 px transcript rule: the band is 0, the floor on its edge, and dooders out of any band pass
-    // (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
+    expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands on the floor or above it.*"servitor","feet":420/)])
+    // With the band open, a pane reaching 1 px over the tallest floor prop or dooder fails.
+    expect(patched('antics-wave-1440', { overlap: 1 })).toEqual([expect.stringMatching(/expected with the band open, the transcript pane ends above the tallest floor prop and floor dooder: 0 px overlap/)])
+    // Collapsed under the 240 px transcript rule: the band is 0, the floor still on the composer, the pane over the scene,
+    // and dooders out of any band pass (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
     const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0, inBand: false }))
-    expect(patched('antics-wave-1024', { band: { height: 0, top: 390, bottom: 390 }, cast: hidden })).toEqual([])
+    expect(patched('antics-wave-1024', { band: { height: 0, top: 380, bottom: 380 }, overlap: 120, cast: hidden })).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: antics floor anchor (DM-1176)', () => {
+  const records = passingAnticsStates()
+  const patched = (state, antics) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, antics: { ...records[state].observations.antics, ...antics } } })
+
+  it('fails a floor anchor state whose band is shut or whose pane overlaps the scene, on either surface at either size', () => {
+    for (const state of ['antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440']) {
+      expect(patched(state, {})).toEqual([])
+      expect(patched(state, { overlap: 3 })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the transcript pane overlaps no floor prop and no floor dooder: 0 px/)]))
+      expect(patched(state, { band: { height: 0, top: 380, bottom: 380 } })).toEqual([expect.stringMatching(/expected the floor band is open with nothing docked/)])
+      expect(patched(state, { floorLine: 370 })).toEqual([expect.stringMatching(/expected the floor line rests on the composer/)])
+    }
+  })
+
+  it('fails a docked floor anchor state with no card, a floor that stayed put, or a restarted scene', () => {
+    for (const state of ['antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-epic-1440']) {
+      const record = records[state]
+      const docked = (anchorDock, extra = {}) => validateObservations(state, { ...record, observations: { ...record.observations, ...extra,
+        anchorDock: anchorDock === null ? null : { ...record.observations.anchorDock, ...anchorDock } } })
+      expect(docked({})).toEqual([])
+      expect(docked({}, { cardHeading: null })).toEqual([expect.stringMatching(/expected a pending prompt card is docked above the composer/)])
+      expect(docked(null)).toHaveLength(2)
+      expect(docked({ sameActors: false })).toEqual([expect.stringMatching(/expected the floor moved up onto the docked card without restarting the scene/)])
+      expect(docked({ stepAfter: 100 })).toHaveLength(1)
+      expect(docked({ floorAfter: 588 })).toHaveLength(1)
+    }
   })
 })
 

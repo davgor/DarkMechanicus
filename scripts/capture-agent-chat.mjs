@@ -35,6 +35,14 @@ export const ANTICS_CAPTURES = Object.freeze([
   'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
   'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
 ])
+/**
+ * DM-1176's floor anchor states, each captured at 1024x768 and 1440x900: the floor on the composer with the transcript
+ * pane clear of the scene, in a folder chat and on the epic Agent tab, and again with a pending prompt docked over the
+ * composer while the scene runs.
+ */
+export const FLOOR_ANCHOR_CAPTURES = Object.freeze([
+  'antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked', 'antics-floor-anchor-docked-epic'
+])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -48,6 +56,7 @@ export const STATES = Object.freeze([
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -171,7 +180,7 @@ const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance'
+  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -214,31 +223,58 @@ const GLASS_STAGE_CHECKS = [
 /** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
 export const VISIBLE_SHARE = 0.5
 /**
- * The cast's dooders not seen in the open floor band: under `VISIBLE_SHARE` visible, or with their feet outside it (behind
- * the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
+ * The cast's dooders not seen in the open floor space: under `VISIBLE_SHARE` visible, or with their feet outside it
+ * (behind the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
  */
 const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE && actor.inBand === true))
   .map(({ role, visible, inBand }) => ({ role, visible, inBand }))
 /** Whether the floor band is open (a closed one, under the 240 px transcript rule, leaves the dooders behind the glass). */
 const bandOpen = (antics) => (antics?.band?.height ?? 0) > 0
-/** Dooders whose feet are below the band's bottom edge, behind the composer or a docked card. */
-const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.band.bottom + 1))
+/** The most the floor line may lie above what it rests on (the composer's top or a docked card's), in px (DM-1176). */
+export const FLOOR_ANCHOR_PX = 8
+/** Dooders whose feet are below the top of the composer or the card docked above it, behind them. */
+const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.floorEdge + 1))
   .map(({ role, feet }) => ({ role, feet }))
 /**
- * The floor band's checks: the floor line inside an open band (or on the composer's edge under a closed one), no dooder
- * behind the composer, and, with the band open, every dooder's feet in it and at least `VISIBLE_SHARE` of it visible. A
- * closed band skips that last check: the capture records it (`band.height` 0, each dooder `inBand: false`).
+ * The floor's checks (DM-1176): the floor line rests on the composer or the card docked above it (at most
+ * `FLOOR_ANCHOR_PX` above its top), no dooder behind them, and, with the band open, every dooder's feet in the open
+ * floor space under the transcript pane and at least `VISIBLE_SHARE` of it visible. A closed band skips that last check:
+ * the capture records it (`band.height` 0, each dooder `inBand: false`).
  */
 const BAND_CHECKS = [
-  ['the floor line lies inside the floor band (on its bottom edge when the band is closed)', (o) => o.antics?.band != null
-    && typeof o.antics.floorLine === 'number' && o.antics.floorLine <= o.antics.band.bottom
-    && (!bandOpen(o.antics) || o.antics.floorLine > o.antics.band.top), (o) => JSON.stringify([o.antics?.band, o.antics?.floorLine])],
-  ['every dooder stands in the floor band or above it, none behind the composer', (o) => o.antics?.band != null
+  [`the floor line rests on the composer or the card docked above it, at most ${FLOOR_ANCHOR_PX} px above its top`, (o) =>
+    typeof o.antics?.floorLine === 'number' && typeof o.antics.floorEdge === 'number'
+    && o.antics.floorLine <= o.antics.floorEdge && o.antics.floorEdge - o.antics.floorLine <= FLOOR_ANCHOR_PX,
+  (o) => JSON.stringify([o.antics?.floorLine, o.antics?.floorEdge])],
+  ['every dooder stands on the floor or above it, none behind the composer or a docked card', (o) => typeof o.antics?.floorEdge === 'number'
     && Array.isArray(o.antics.cast) && sunkActors(o.antics).length === 0, (o) => JSON.stringify(sunkActors(o.antics ?? {}))],
-  [`with the band open, the lead and every sub-agent stand in it, each at least ${VISIBLE_SHARE * 100}% visible`,
+  [`with the band open, the lead and every sub-agent stand under the transcript pane, each at least ${VISIBLE_SHARE * 100}% visible`,
     (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
       && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
-    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])]
+    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])],
+  ['with the band open, the transcript pane ends above the tallest floor prop and floor dooder: 0 px overlap', (o) =>
+    !bandOpen(o.antics) || o.antics?.overlap === 0, (o) => JSON.stringify([o.antics?.band, o.antics?.paneBottom, o.antics?.overlap])]
+]
+/**
+ * The floor anchor states' checks (DM-1176), over `BAND_CHECKS`: the band open and the pane clear of the scene (0 px
+ * overlap) with nothing docked, at both sizes on both surfaces.
+ */
+const FLOOR_ANCHOR_CHECKS = [
+  ['the floor band is open with nothing docked', (o) => bandOpen(o.antics), (o) => JSON.stringify(o.antics?.band)],
+  ['the transcript pane overlaps no floor prop and no floor dooder: 0 px', (o) => o.antics?.overlap === 0 && o.antics.floorProps > 0,
+    (o) => JSON.stringify([o.antics?.paneBottom, o.antics?.overlap, o.antics?.floorProps, o.antics?.floorDooders])]
+]
+/**
+ * The docked floor anchor states' checks (DM-1176): a pending prompt card docks above the composer while the stage
+ * runs, and the floor moves onto the card's top without restarting the scene: the same dooder elements, the step
+ * counter carried on, the floor line higher than before.
+ */
+const FLOOR_DOCKED_CHECKS = [
+  ['a pending prompt card is docked above the composer', (o) => matches(o.cardHeading, /\S/) && o.anchorDock?.docked === true,
+    (o) => JSON.stringify([o.cardHeading, o.anchorDock])],
+  ['the floor moved up onto the docked card without restarting the scene: the same dooders, the step carried on', (o) =>
+    o.anchorDock?.sameActors === true && o.anchorDock.stepAfter > o.anchorDock.stepBefore
+    && o.anchorDock.floorAfter < o.anchorDock.floorBefore, (o) => JSON.stringify(o.anchorDock)]
 ]
 /** The Techmarine in the capture, or undefined. */
 const techmarineOf = (o) => (o.antics?.cast ?? []).find((actor) => actor.role === 'techmarine')
@@ -670,6 +706,11 @@ const STATE_CHECKS = {
     ...techmarineChecks('repairing', 'repair')],
   'antics-techmarine-fixed': [...anticsStageChecks('epic', VISIT_CAST, 'working fixed working waiting working'),
     ...techmarineChecks('fixed', 'salute')],
+  // DM-1176: the floor on the composer (or a docked card) and the transcript pane clear of the scene, on both surfaces.
+  'antics-floor-anchor': [...anticsStageChecks('folder', FOLDER_CAST, 'working working working working'), ...FLOOR_ANCHOR_CHECKS],
+  'antics-floor-anchor-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...FLOOR_ANCHOR_CHECKS],
+  'antics-floor-anchor-docked': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...FLOOR_DOCKED_CHECKS],
+  'antics-floor-anchor-docked-epic': [...anticsStageChecks('epic', 'magos', 'waiting'), ...FLOOR_DOCKED_CHECKS],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
