@@ -1,24 +1,28 @@
 /**
  * The comms pane at the Cult page's right: tabs for the Magos's interactive terminal (the default), the run's Pipeline
- * (`PipelinePanel`, live) and one closable, watch-only terminal per acolyte opened from the inspector. A
+ * (`PipelinePanel`, live), a Job hunt cult's Jobs board (`JobBoard`, each group's count in the tab label) and one
+ * closable, watch-only terminal per acolyte opened from the inspector. A
  * member's chat is read in its run's work folder, a tracked folder or a project-less cult's sanctum, which main resolves
  * for both, and its terminal is attached there through the same terminal IPC every chat uses.
  */
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import type { CultMemberDetail, CultRunDetail } from '../../../shared/cults/cultApi'
 import type { Scheduler } from '../app/scheduler'
 import { TerminalPane } from '../agents/TerminalPane'
 import type { TerminalKit } from '../agents/terminalView'
 import { Button } from '../components/Button'
 import { classNames } from '../components/classNames'
+import { JobBoard, JobsTabLabel } from './JobBoard'
 import { PipelinePanel } from './PipelinePanel'
 import { useMemberChat } from './useCultPage'
 
-/** The comms tab shown: the Magos's, the Pipeline, or a watched acolyte's by its chat id. */
-export type CommsTab = { kind: 'magos' } | { kind: 'pipeline' } | { kind: 'watch'; chatId: string }
+/** The comms tab shown: the Magos's, the Pipeline, a Job hunt's Jobs board, or a watched acolyte's by its chat id. */
+export type CommsTab = { kind: 'magos' } | { kind: 'pipeline' } | { kind: 'jobs' } | { kind: 'watch'; chatId: string }
 
 interface CommsProps {
   run: CultRunDetail | null
+  /** A Job hunt cult: the Jobs tab follows the Pipeline. */
+  jobHunt: boolean
   /** The acolytes whose watch tabs are open, in the order opened. */
   watched: readonly CultMemberDetail[]
   tab: CommsTab
@@ -42,11 +46,12 @@ function arrowTo(event: KeyboardEvent<HTMLElement>): void {
   next?.click()
 }
 
-export function CultComms({ run, watched, tab, onTab, onCloseWatch, agentName, kit, scheduler }: CommsProps): JSX.Element {
+export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, agentName, kit, scheduler }: CommsProps): JSX.Element {
   const magos = run?.members.find((member) => member.role === 'magos' && member.leftAt === null) ?? null
-  const tabs: { tab: CommsTab; label: string; member?: CultMemberDetail }[] = [
+  const tabs: { tab: CommsTab; label: ReactNode; member?: CultMemberDetail }[] = [
     { tab: { kind: 'magos' }, label: magos?.displayName ?? 'Magos' },
     { tab: { kind: 'pipeline' }, label: 'Pipeline' },
+    ...(jobHunt ? [{ tab: { kind: 'jobs' as const }, label: <JobsTabLabel jobs={run?.jobs ?? []} /> }] : []),
     ...watched.map((member) => ({ tab: { kind: 'watch' as const, chatId: member.chatId }, label: member.displayName, member }))
   ]
   const shown = tabKey(tab)
@@ -63,7 +68,7 @@ export function CultComms({ run, watched, tab, onTab, onCloseWatch, agentName, k
                 {entry.member === undefined ? null : <span className="badge cult-watch">watch only</span>}
               </button>
               {entry.member === undefined ? null : (
-                <Button size="sm" variant="ghost" icon="close" aria-label={`Close ${entry.label}`} onClick={() => onCloseWatch(entry.member!.chatId)} />
+                <Button size="sm" variant="ghost" icon="close" aria-label={`Close ${entry.member.displayName}`} onClick={() => onCloseWatch(entry.member!.chatId)} />
               )}
             </span>
           )
@@ -87,9 +92,11 @@ interface BodyProps {
 
 function CommsBody({ run, magos, tab, agentName, kit, scheduler }: BodyProps): JSX.Element {
   if (run === null) {
-    return <p className="cult-empty-note">{tab.kind === 'pipeline' ? 'Start the cult to see its pipeline.' : 'Start the cult to talk to its Magos.'}</p>
+    const what = tab.kind === 'pipeline' ? 'see its pipeline' : tab.kind === 'jobs' ? 'see its job board' : 'talk to its Magos'
+    return <p className="cult-empty-note">{`Start the cult to ${what}.`}</p>
   }
   if (tab.kind === 'pipeline') return <div className="cult-pipeline-slot" data-slot="pipeline"><PipelinePanel run={run} live={scheduler} /></div>
+  if (tab.kind === 'jobs') return <div className="cult-jobs-slot"><JobBoard key={run.run.id} runId={run.run.id} jobs={run.jobs} /></div>
   const chatId = tab.kind === 'watch' ? tab.chatId : magos?.chatId
   if (chatId === undefined) return <p className="cult-empty-note">The Magos has not joined yet.</p>
   return <MemberTerminal key={chatId} folder={run.run.workDir} chatId={chatId} watchOnly={tab.kind === 'watch'} agentName={agentName} kit={kit} scheduler={scheduler} />

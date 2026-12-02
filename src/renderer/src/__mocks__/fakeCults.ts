@@ -4,7 +4,7 @@
  * `cults:event` as main would.
  */
 import { ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
-import type { CultDefinitionInput, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
+import type { CultDefinitionInput, CultJobBoardEntry, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
 import type { CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { idleCults } from './idleCults'
@@ -180,6 +180,14 @@ export class FakeCults implements CultsApi {
     const after = (this.pipelines[runId] ?? []).filter((entry) => entry.seq > (request.afterSeq ?? 0))
     const entries = after.slice(0, request.limit)
     return ok<CultPipelinePage>({ entries, nextAfterSeq: entries.at(-1)?.seq ?? request.afterSeq ?? 0, hasMore: after.length > entries.length })
+  }
+  /** Each run's Job hunt board as `cults:jobs` answers it; a run not listed has none. */
+  boards: Record<string, CultJobBoardEntry[]> = {}
+  /** Every board request, by run id, oldest first. */
+  jobsCalls: string[] = []
+  jobs = (runId: string) => {
+    this.jobsCalls.push(runId)
+    return ok(this.boards[runId] ?? [])
   }
   /** What each pick answers, oldest first; once spent, a pick is refused as in a test that is not about cults. */
   documentPicks: CommandResult<StagedDocumentView[]>[] = []
