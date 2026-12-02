@@ -3,7 +3,8 @@
  * handlers validate it and drive the real supervisor, store and launcher, and every run change reaches the windows as a
  * `cults:event` snapshot. Magos commands go through the real control pipe, as a member's `dm` sends them.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
@@ -28,7 +29,7 @@ import { parseOmpModels } from './ompModels'
 const MODELS = parseOmpModels(readFileSync(new URL('./__fixtures__/omp-models.json', import.meta.url), 'utf8'), ['anthropic'])!
 const BASE = Date.parse('2026-11-26T09:00:00.000Z')
 const CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline']
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'pickDocuments', 'pickPortfolioFolder']
 
 interface Fixture {
   h: CultHarness
@@ -113,7 +114,7 @@ beforeEach(async () => {
     readInbox: (run, endpointId, window) => h.pool.get(run.workDir).call('cultMailRead', endpointId, window)
   })
   const services = {
-    cults: h.cults, supervisor, launcher: h.launcher, pipeline,
+    cults: h.cults, supervisor, launcher: h.launcher, pipeline, documents: h.documents,
     models: { list: async () => ({ options: MODELS, reason: null }), refresh: async () => ({ options: MODELS.slice(0, 1), reason: null }) },
     // The Folders registry alone: never a sanctum.
     folders: { resolve: (path: string) => (h.rig.tracked.has(path) ? path : null) },
@@ -231,7 +232,11 @@ describe('cults IPC: channels and validation (c1)', () => {
     ['a refresh that is not a boolean', 'models', ['yes']],
     ['a pipeline page with no limit', 'pipeline', ['cr_1', {}]],
     ['a pipeline page over 200 entries', 'pipeline', ['cr_1', { limit: 201 }]],
-    ['a pipeline page with an unknown key', 'pipeline', ['cr_1', { limit: 50, endpointId: 'me_1' }]]
+    ['a pipeline page with an unknown key', 'pipeline', ['cr_1', { limit: 50, endpointId: 'me_1' }]],
+    ['a document given as a path', 'create', [{ ...SHAPE, documents: ['/etc/passwd'] }]],
+    ['a document with its bytes', 'create', [{ ...SHAPE, documentBytes: 'JVBERi0=' }]],
+    ['21 portfolio folders', 'create', [{ ...SHAPE, portfolioFolders: Array.from({ length: 21 }, (_, index) => `/p/${index}`) }]],
+    ['a held count that is not a number', 'pickDocuments', ['many']]
   ])('refuses %s with invalid_input', async (_label, method, args) => {
     expect(await invoke(method, ...args)).toMatchObject(refused('invalid_input'))
     expect(f.h.cults.listCults()).toEqual([])
@@ -258,6 +263,28 @@ describe('cults IPC: channels and validation (c1)', () => {
     const page = await data(invoke<CultPipelinePage>('pipeline', run.id, { limit: 50 }))
     expect(page.entries.map((entry) => [entry.kind, entry.eventKind, entry.sender?.displayName])).toEqual([['event', 'summoned', magos.displayName]])
     expect(await invoke('pipeline', 'cr_unknown', { limit: 50 })).toMatchObject(refused('not_found'))
+  })
+
+  it('accepts staged documents and portfolio folders, keeps them through get, and refuses a folder inside user data (DM-1124)', async () => {
+    const resume = join(f.h.rig.root, 'resume.txt')
+    writeFileSync(resume, 'Ten years of brass polishing.')
+    f.h.picks.next = { canceled: false, filePaths: [resume] }
+    const [staged] = await data(invoke<{ stagedId: string; name: string; mime: string; bytes: number }[]>('pickDocuments', 0))
+    expect(staged).toMatchObject({ name: 'resume.txt', mime: 'text/plain', bytes: 29 })
+    expect(staged).not.toHaveProperty('path')
+    const portfolio = mkdtempSync(join(tmpdir(), 'dm-portfolio-'))
+    f.h.picks.next = { canceled: false, filePaths: [portfolio] }
+    const folder = await data(invoke<string>('pickPortfolioFolder', 0))
+    expect(folder).toBe(realpathSync.native(portfolio))
+    const cult = await createdCult({ documents: [staged!.stagedId], portfolioFolders: [folder] })
+    expect(cult).toMatchObject({ documents: [{ id: staged!.stagedId, name: 'resume.txt', mime: 'text/plain', bytes: 29 }], portfolioFolders: [folder] })
+    expect(await data(invoke<CultView>('get', cult.id))).toEqual(cult)
+    f.h.picks.next = { canceled: false, filePaths: [f.h.rig.userData] }
+    expect(await invoke('pickPortfolioFolder', 0)).toMatchObject(refused('portfolio_refused'))
+    f.h.picks.next = { canceled: true, filePaths: [] }
+    expect(await data(invoke('pickDocuments'))).toEqual([])
+    expect(await data(invoke('pickPortfolioFolder'))).toBeNull()
+    rmSync(portfolio, { recursive: true, force: true })
   })
 })
 

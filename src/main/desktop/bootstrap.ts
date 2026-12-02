@@ -119,6 +119,7 @@ import { previewBoardRemoval, removeBoardFiles } from './boardRemovalFiles'
 import { createCrossRepoCorrectionHandlers, registerCrossRepoCorrectionIpc } from './crossRepoCorrections'
 import { createFolderAgentDefaults, type FolderAgentDefaults } from './folderAgentDefaults'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../cults/sanctumRegistry'
+import { createCultDocuments } from '../cults/cultDocuments'
 import { createCultStore, type CultStore } from '../cults/cultStore'
 import { createCultPipeline, type CultPipeline } from '../cults/cultPipeline'
 import { createCultControl } from '../cults/cultControl'
@@ -1310,7 +1311,7 @@ interface CultServiceDeps {
 }
 
 /** The `cults:*` channels over the supervisor, the store and the launcher, and the `cults:event` push of every run change. */
-function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline'>): void {
+function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline' | 'documents'>): void {
   const handlers = createCultHandlers({
     ...services,
     folders: deps.registry,
@@ -1327,7 +1328,15 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
  */
 function startCults(deps: CultServiceDeps): CultSupervisor {
   const userData = app.getPath('userData')
-  const cults = createCultStore({ db: deps.appDb })
+  // Founding documents live outside every sanctum; unclaimed staged files from an earlier start are pruned here.
+  const documents = createCultDocuments({
+    userData,
+    dialog: (options) => {
+      const parent = BrowserWindow.getFocusedWindow()
+      return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
+    }
+  })
+  const cults = createCultStore({ db: deps.appDb, documents })
   const { chats, store, terminals, grants } = deps.processes
   const control = createCultControl({ userData, epochOf: (chatId) => terminals.generationOf(chatId) })
   const models = createOmpModelCatalog({
@@ -1368,9 +1377,8 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
       grant.runId === runId && grant.chatId === chatId && grant.kind === 'folder_access' && grant.tokenFile !== null ? [{ folder: grant.folder, tokenFile: grant.tokenFile }] : []),
-    onError: (error) => logger.error('Cult member conclusion failed:', error)
   }), supervisor))
-  serveCults(deps, { cults, supervisor, launcher, models, pipeline })
+  serveCults(deps, { cults, supervisor, launcher, models, pipeline, documents })
   // Quitting ends every run (which stops its Shrine watch), then closes what is left.
   return { ...supervisor, dispose: async () => { await supervisor.dispose(); shrines.dispose() } }
 }

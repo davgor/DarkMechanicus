@@ -27,6 +27,8 @@ export function cultView(patch: Partial<CultView> = {}): CultView {
     acolyteGraceMs: 3 * 60_000,
     magosWindowMs: 2 * 60_000,
     slots: ARCHETYPE_INFO.general.preset.map((slot) => ({ ...slot })),
+    documents: [],
+    portfolioFolders: [],
     createdAt: '2026-11-20T10:00:00.000Z',
     updatedAt: '2026-11-20T10:00:00.000Z',
     ...patch
@@ -117,13 +119,17 @@ export class FakeCults implements CultsApi {
   }
   create = (input: CultDefinitionInput) => {
     this.created.push(input)
-    const cult = cultView({ ...input, id: `cult_${this.cults.length + 1}`, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? [] })
+    const { documents: _documents, portfolioFolders, ...rest } = input
+    const cult = cultView({ ...rest, id: `cult_${this.cults.length + 1}`, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? [], portfolioFolders: portfolioFolders ?? [] })
     this.cults.push(cult)
     return ok(cult)
   }
   update = (cultId: string, input: CultDefinitionInput) => {
     this.updated.push([cultId, input])
-    this.cults = this.cults.map((cult) => (cult.id === cultId ? { ...cult, ...input, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? cult.slots } : cult))
+    const { documents: _documents, portfolioFolders, ...rest } = input
+    this.cults = this.cults.map((cult) => (cult.id === cultId
+      ? { ...cult, ...rest, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? cult.slots, portfolioFolders: portfolioFolders ?? cult.portfolioFolders }
+      : cult))
     return this.get(cultId)
   }
   delete = (cultId: string) => {
@@ -174,6 +180,8 @@ export class FakeCults implements CultsApi {
     const entries = after.slice(0, request.limit)
     return ok<CultPipelinePage>({ entries, nextAfterSeq: entries.at(-1)?.seq ?? request.afterSeq ?? 0, hasMore: after.length > entries.length })
   }
+  pickDocuments = this.idle.pickDocuments
+  pickPortfolioFolder = this.idle.pickPortfolioFolder
   runs = (cultId: string) => ok(this.runsByCult[cultId] ?? [])
   onEvent = (listener: (event: CultPushEvent) => void) => {
     this.listeners.add(listener)

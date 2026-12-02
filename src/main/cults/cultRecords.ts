@@ -8,6 +8,7 @@ import { fail } from '../../core/errors'
 import { newUlid } from '../../core/ids'
 import type { CultArchetype, RosterSlot, RunWorkerType, WorkerType } from '../../shared/cults/archetypes'
 import type {
+  CultDocumentView,
   CultEventKind,
   CultEventView,
   CultOrderData,
@@ -20,15 +21,18 @@ import type {
   MemberState,
   PetitionKind
 } from '../../shared/cults/cult'
+import type { CultDocuments } from './cultDocuments'
 import { type EndReason, type PetitionState, type RunClock, type RunState } from '../../shared/cults/runState'
 
 /** What every store operation needs: the app database and an ISO clock. */
 export interface StoreContext {
   db: Db
   now: () => string
+  /** Founding documents' staged and stored files; absent where no cult keeps any (a cult listing documents is refused). */
+  documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult'>
 }
 
-export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co'): string => `${prefix}_${newUlid()}`
+export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co' | 'cd'): string => `${prefix}_${newUlid()}`
 
 /** Validates input at the store boundary; a refusal is `invalid_input` carrying zod's issues. */
 export function parseInput<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
@@ -81,6 +85,12 @@ export function cultSlots(db: Db, cultId: string): RosterSlot[] {
     }))
 }
 
+/** The cult's founding documents in order, as the renderer sees them. */
+export function cultDocuments(db: Db, cultId: string): CultDocumentView[] {
+  return db.all<CultDocumentView>('SELECT id, name, mime, bytes FROM cult_documents WHERE cult_id = ? ORDER BY position', cultId)
+    .map((row) => ({ id: row.id, name: row.name, mime: row.mime, bytes: row.bytes }))
+}
+
 export function findCult(db: Db, cultId: string): CultView | null {
   const row = db.get<CultRow>('SELECT * FROM cults WHERE id = ?', cultId)
   if (row === undefined) return null
@@ -99,6 +109,10 @@ export function findCult(db: Db, cultId: string): CultView | null {
     acolyteGraceMs: row.acolyte_grace_ms,
     magosWindowMs: row.magos_window_ms,
     slots: cultSlots(db, row.id),
+    documents: cultDocuments(db, row.id),
+    portfolioFolders: db
+      .all<{ path: string }>('SELECT path FROM cult_portfolio_folders WHERE cult_id = ? ORDER BY position', row.id)
+      .map((folder) => folder.path),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
