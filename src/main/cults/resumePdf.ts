@@ -12,7 +12,7 @@ import { parseMarkdown, type Block, type Inline, type ListItem } from '../../ren
 
 /** The in-memory partition the print window uses; never `persist:`, so nothing outlives the process. */
 export const RESUME_PDF_PARTITION = 'dm-resume-pdf'
-export const RESUME_PDF_TIMEOUT_MS = 20_000
+const RESUME_PDF_TIMEOUT_MS = 20_000
 
 /** One request the print partition saw, and whether it cancelled it. */
 export interface ResumePdfRequest {
