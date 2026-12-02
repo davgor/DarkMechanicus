@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
+import { codexMode, codexPersona, codexRun } from './fakeCodex.mjs'
 import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
 const argv = process.argv.slice(2)
@@ -16,25 +17,20 @@ const option = (name) => argv[argv.indexOf(name) + 1]
 const outputFormat = argv.includes('--output-format') ? option('--output-format') : ''
 const arbiter = argv.includes('-p') && (outputFormat === 'json' || argv.includes('--no-tools'))
 const protocol = outputFormat === 'json' || outputFormat === 'stream-json' ? 'claude' : 'omp'
-/** Codex options that take a value (`-c key=value` and its long forms), skipped when reading Codex's subcommand. */
-const CODEX_VALUE_OPTIONS = new Set(['-c', '--config', '--enable', '--disable'])
-/** The words of a Codex command line that are not options: `app-server`, `login status`, `resume <id>`. */
-const codexWords = argv.filter((arg, index) => !arg.startsWith('-') && !CODEX_VALUE_OPTIONS.has(argv[index - 1]))
-const mode = argv.includes('--version') ? 'version'
-  : (argv[0] === 'auth' && argv[1] === 'status') || (argv[0] === 'usage' && argv.includes('--json')) || (codexWords[0] === 'login' && codexWords[1] === 'status') ? 'auth'
+let mode = argv.includes('--version') ? 'version'
+  : (argv[0] === 'auth' && argv[1] === 'status') || (argv[0] === 'usage' && argv.includes('--json')) ? 'auth'
     : argv[0] === 'models' && argv.includes('--json') ? 'models'
-    : codexWords[0] === 'app-server' ? 'codex'
     : arbiter ? 'arbiter'
       : argv.includes('--mode') && ['rpc-ui', 'rpc'].includes(option('--mode')) ? 'omp'
         : argv.includes('-p') && outputFormat === 'stream-json' ? 'claude' : 'tui'
+/** A Codex subcommand runs as its own mode (`fakeCodex.mjs`), `login status` as `auth`; every other line as above. */
+mode = codexMode(argv) ?? mode
 /**
  * The CLI this run plays: OMP for an rpc-ui (or rpc) run, for OMP's own auth probe (`usage --json`) and model list
  * (`models --json`), and for any run of a `fake-omp` shim, which sets FAKE_AGENT_PERSONA so `--version` names OMP;
- * Codex for an `app-server` run, Codex's own `login status` and `resume <id>`, and any run of a `fake-codex` shim;
- * Claude Code otherwise.
+ * Claude Code otherwise. A Codex run (`codexPersona`) never reads it: the launch log records its persona as `codex`.
  */
-const persona = mode === 'codex' || ['login', 'resume'].includes(codexWords[0]) || process.env.FAKE_AGENT_PERSONA === 'codex' ? 'codex'
-  : mode === 'omp' || argv[0] === 'usage' || mode === 'models' || process.env.FAKE_AGENT_PERSONA === 'omp' ? 'omp' : 'claude'
+const persona = mode === 'omp' || argv[0] === 'usage' || mode === 'models' || process.env.FAKE_AGENT_PERSONA === 'omp' ? 'omp' : 'claude'
 const root = dirname(fileURLToPath(import.meta.url))
 /** The `[slow]` scenario's pause between lines; a test raises it to hold a busy turn silent while it advances fake time. */
 const slowMs = Number(process.env.FAKE_AGENT_SLOW_MS) || 200
@@ -47,7 +43,7 @@ const log = (extra = {}) => {
   if (process.env.FAKE_AGENT_LOG) {
     const token = process.env.DM_SESSION_TOKEN
     appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify({
-      mode, persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
+      mode, persona: codexPersona(argv, process.env) ?? persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
       env: { DM_SESSION_TOKEN: token === undefined ? 'absent' : 'present' },
       grantHash: token === undefined ? null : createHash('sha256').update(token.trim()).digest('hex'), ...extra,
     })}\n`)
@@ -102,9 +98,7 @@ function recordedTurns(file) {
 }
 
 function runInteractive() {
-  // Codex's terminal resumes its thread as `resume --no-daemon <id>`, beside any `-c` overrides.
-  const sessionId = persona === 'codex' && codexWords[0] === 'resume' && codexWords[1] ? codexWords[1]
-    : argv.includes('--session-id') ? option('--session-id') : argv.includes('--resume') ? option('--resume') : 'session_T1'
+  const sessionId = argv.includes('--session-id') ? option('--session-id') : argv.includes('--resume') ? option('--resume') : 'session_T1'
   persistSessionIdentity()
   if (argv.includes('--session-id')) {
     const file = claudeSessionFile(sessionId)
@@ -192,13 +186,11 @@ function requestId(frame) {
 
 /**
  * `[image]` replays the image tool result; an image turn without a scenario keyword replays `image_in`. OMP
- * `[ask-multi-q]` replays the recorded OMP 18.20.2 ask tool form (`ask_multi_q`), one request at a time. A Codex turn
- * replays the golden its keyword names in CODEX_SCENARIOS, else `turn_text`.
+ * `[ask-multi-q]` replays the recorded OMP 18.20.2 ask tool form (`ask_multi_q`), one request at a time.
  */
 function scenario(prompt, hasImages) {
   const aliases = { image: 'image_result', 'ask-multi-q': 'ask_multi_q' }
   const keywords = [...(prompt ?? '').matchAll(/\[([a-z_]+|ask-multi-q)\]/g)].map((match) => Object.hasOwn(aliases, match[1]) ? aliases[match[1]] : match[1])
-  if (mode === 'codex') return CODEX_SCENARIOS[keywords.find((key) => Object.hasOwn(CODEX_SCENARIOS, key))] ?? 'turn_text'
   if (mode === 'omp' && keywords.includes('tasks')) return 'todo'
   if (mode === 'claude' && keywords.includes('todo_clear')) return 'text'
   return keywords.find((key) => ['slow', 'hung', 'leak', 'multiselect', 'echo', 'markdown', 'mail'].includes(key) || existsSync(join(root, mode, `${key}.out.jsonl`))) ?? (hasImages ? 'image_in' : 'text')
@@ -957,236 +949,6 @@ class ProtocolReplay {
     appendFileSync(this.sessionFile, `${JSON.stringify({ type: 'user', sessionId: sessionIdentity, uuid, message: message.message })}\n`)
   }
 }
-
-/** `codex --version` of the Codex Desktop CLI the goldens were recorded with (docs/reports/codex-app-server.md). */
-const CODEX_VERSION = 'codex-cli 0.171.0-alpha.13.2'
-/**
- * Each Codex turn keyword and the golden it replays: `[approval]` a command approval (declined, it goes on as
- * `approval_decline`), `[approval_file]` a file change approval, `[question]` a request_user_input form, `[interrupt]`
- * a reply that holds until `turn/interrupt`, `[steer]` one that holds until `turn/steer`, `[plan]` the partly synthetic
- * plan and diff turn.
- */
-const CODEX_SCENARIOS = {
-  approval: 'approval_command', approval_file: 'approval_file', question: 'question', interrupt: 'interrupt', steer: 'steer', plan: 'plan_diff.synthetic'
-}
-/** The bundled plugins a Dark Mechanicus launch disables (docs/reports/codex-app-server.md, final containment list). */
-const CODEX_BUNDLED_PLUGINS = ['computer-use@openai-bundled', 'unified-computer-use@openai-bundled', 'browser@openai-bundled', 'chrome@openai-bundled']
-
-/**
- * With FAKE_AGENT_CONTROL_LOG, one line per frame a Codex app-server run receives, exactly as the client sent it, so an
- * e2e can assert the accept, decline and interrupt frames that reached the CLI.
- */
-function logCodexFrame(frame) {
-  if (process.env.FAKE_AGENT_CONTROL_LOG) appendFileSync(process.env.FAKE_AGENT_CONTROL_LOG, `${JSON.stringify({ pid: process.pid, at: Date.now(), frame })}\n`)
-}
-
-/**
- * This run's `-c key.path=value` overrides as one object, as Codex reads them: a dotted path (a quoted key keeps its
- * quotes, as codex-cli 0.171 does) and a TOML value, read here as JSON or else a bare string.
- */
-function codexSessionFlags() {
-  const flags = {}
-  argv.forEach((arg, index) => {
-    const at = arg.indexOf('=')
-    if (!['-c', '--config'].includes(argv[index - 1]) || at === -1) return
-    const path = arg.slice(0, at).split('.')
-    let value = arg.slice(at + 1)
-    try { value = JSON.parse(value) } catch { /* a bare string */ }
-    let node = flags
-    for (const key of path.slice(0, -1)) node = node[key] ??= {}
-    node[path.at(-1)] = value
-  })
-  return flags
-}
-
-/** A golden's frames as JSON lines, with the request ids of its `.in.jsonl` and the methods they named. */
-function codexGolden(name) {
-  const requests = new Map(readFileSync(join(root, 'codex', `${name.replace(/\.synthetic$/, '')}.in.jsonl`), 'utf8').trimEnd().split('\n')
-    .map((line) => JSON.parse(line)).filter((frame) => frame.method !== undefined && frame.id !== undefined).map((frame) => [frame.id, frame.method]))
-  return { lines: fixture(name), requests }
-}
-
-/**
- * One turn of a golden: from the response to its `turn/start` through `turn/completed`, with the thread and turn ids
- * it was recorded with. A golden without that response (the synthetic plan one) answers with its `turn/started` turn.
- */
-function codexTurn(name) {
-  const { lines, requests } = codexGolden(name)
-  const frames = lines.map((line) => JSON.parse(line))
-  const started = frames.findIndex((frame) => frame.method === 'turn/started')
-  const response = frames.findIndex((frame) => frame.method === undefined && requests.get(frame.id) === 'turn/start')
-  const completed = frames.findIndex((frame) => frame.method === 'turn/completed')
-  const turnStartId = [...requests].find(([, method]) => method === 'turn/start')[0]
-  const head = response === -1 ? [JSON.stringify({ id: turnStartId, result: { turn: frames[started].params.turn } })] : []
-  return { name, lines: [...head, ...lines.slice(response === -1 ? started : response, completed + 1)], requests, threadId: frames[started].params.threadId, turnId: frames[started].params.turn.id }
-}
-
-/** The lines of `turn` after its first frame matching `at`, recorded under `like`'s thread and turn ids. */
-function codexTail(turn, at, like) {
-  const from = turn.lines.findIndex((line) => at(JSON.parse(line), turn.requests)) + 1
-  return turn.lines.slice(from).map((line) => line.replaceAll(turn.threadId, like.threadId).replaceAll(turn.turnId, like.turnId))
-}
-
-/** A golden line of `turn` as the frame this run sends: on the live thread and turn, emitted now. */
-function codexFrame(line, turn, live) {
-  const frame = JSON.parse(line.replaceAll(turn.threadId, live.threadId).replaceAll(turn.turnId, live.turnId))
-  if (frame.emittedAtMs !== undefined) frame.emittedAtMs = Date.now()
-  return frame
-}
-
-const codexError = (id, message) => ({ error: { code: -32600, message }, id })
-
-/**
- * The fake `codex app-server` (codex-cli 0.171.0-alpha.13.2): newline-delimited JSON both ways, no `jsonrpc` member,
- * notifications with `emittedAtMs` and the server's own request ids from 0 (docs/reports/codex-app-server.md
- * observation 1). Every response carries the id of the request it answers, never the recorded one. `thread/start`
- * makes a fresh thread id and `thread/resume` keeps the requested one; a turn on any other thread is refused, so a
- * "same thread" check can fail. A `turn/start` replays the golden its text names (`scenario`), on its own thread and
- * a fresh turn id, holding at each server request until the client answers it, and at a recorded `turn/interrupt`
- * or `turn/steer` until the client sends one. A declined `[approval]` goes on as `approval_decline` did.
- */
-class CodexAppServer {
-  threads = new Set()
-  nextRequestId = 0
-  active = null
-  flags = codexSessionFlags()
-
-  constructor(input) {
-    input.on('line', (line) => { if (line.trim()) this.receive(JSON.parse(line)) })
-  }
-
-  receive(frame) {
-    logCodexFrame(frame)
-    if (frame.method === undefined) this.answered(frame)
-    else if (frame.id !== undefined) this.request(frame)
-  }
-
-  /** The answer to each client request this fake knows: a `result` and any `notice` after it, or undefined once the handler has replied. */
-  handlers = {
-    initialize: () => {
-      const [response, status] = fixture('turn_text')
-      return { result: JSON.parse(response).result, notice: { ...JSON.parse(status), emittedAtMs: Date.now() } }
-    },
-    'thread/start': () => this.openThread(randomUUID(), 'turn_text', 2),
-    'thread/resume': (params) => this.openThread(params.threadId, 'resume', 6),
-    'model/list': () => ({ result: JSON.parse(fixture('models')[2]).result }),
-    'config/read': (params) => ({ result: { config: this.flags, origins: {}, layers: params.includeLayers ? [{ name: { type: 'sessionFlags' }, version: 'fake', config: this.flags, disabledReason: null }] : null } }),
-    'plugin/list': () => ({ result: { marketplaces: [{ name: 'openai-bundled', path: null, interface: null, plugins: CODEX_BUNDLED_PLUGINS.map((plugin) => this.plugin(plugin)) }], marketplaceLoadErrors: [], featuredPluginIds: [] } }),
-    'mcpServerStatus/list': () => {
-      const server = (name, pluginId, on) => ({ name, pluginId, authStatus: 'unsupported', runtimeStatus: on ? 'connected' : 'disabled', tools: {}, resources: [], resourceTemplates: [], toolsError: null })
-      const cua = this.pluginEnabled('unified-computer-use@openai-bundled') ? [server('cua_repl', 'unified-computer-use@openai-bundled', true)] : []
-      return { result: { data: [server('node_repl', null, this.flags.mcp_servers?.node_repl?.enabled !== false), ...cua], nextCursor: null } }
-    },
-    'turn/start': (params, id) => this.startTurn(id, params),
-    'turn/interrupt': (_params, id) => this.control(id, 'turn/interrupt'),
-    'turn/steer': (_params, id) => this.control(id, 'turn/steer'),
-  }
-
-  request({ id, method, params = {} }) {
-    if (!Object.hasOwn(this.handlers, method)) return emit({ error: { code: -32601, message: `unknown method: ${method}` }, id })
-    const answer = this.handlers[method](params, id)
-    if (answer === undefined) return
-    emit({ id, result: answer.result })
-    if (answer.notice) emit(answer.notice)
-  }
-
-  /** Opens thread `threadId` with golden `name`'s `thread/start` or `thread/resume` result at line `index`; a start also announces it. */
-  openThread(threadId, name, index) {
-    const lines = fixture(name)
-    const recorded = JSON.parse(lines[index]).result.thread.id
-    this.threads.add(threadId)
-    const started = lines.find((line) => line.includes('"method":"thread/started"'))
-    return { result: JSON.parse(lines[index].replaceAll(recorded, threadId)).result, notice: started && { ...JSON.parse(started.replaceAll(recorded, threadId)), emittedAtMs: Date.now() } }
-  }
-
-  pluginEnabled(id) {
-    return this.flags.plugins?.[id]?.enabled !== false
-  }
-
-  plugin(id) {
-    const name = id.split('@')[0]
-    return { id, name, enabled: this.pluginEnabled(id), installed: true, installPolicy: 'INSTALLED_BY_DEFAULT', authPolicy: 'ON_USE', source: { type: 'local', path: join(root, 'codex', 'plugins', name) }, keywords: [], interface: null }
-  }
-
-  startTurn(id, params) {
-    if (!this.threads.has(params.threadId)) return emit(codexError(id, `thread not found: ${params.threadId}`))
-    if (this.active) return emit(codexError(id, 'a turn is already running on this thread'))
-    const text = (params.input ?? []).filter((item) => item?.type === 'text').map((item) => item.text).join('\n')
-    const turn = codexTurn(scenario(text, false))
-    this.active = { turn, lines: turn.lines, index: 0, requestId: id, threadId: params.threadId, turnId: randomUUID(), waiting: null, serverIds: new Map() }
-    this.pump()
-  }
-
-  /** Replays the active turn until it ends or holds. */
-  pump() {
-    const active = this.active
-    while (this.active === active && !active.waiting && active.index < active.lines.length) {
-      const frame = this.liveFrame(active)
-      if (frame === null) return
-      active.index++
-      emit(frame)
-    }
-    if (this.active === active && active.index === active.lines.length) this.active = null
-  }
-
-  /**
-   * The active turn's next frame as sent: the `turn/start` response under its request id, a server request under this
-   * run's next id (holding the turn for its answer) and `serverRequest/resolved` naming it; null to hold the turn for
-   * the recorded `turn/interrupt` or `turn/steer` it answers next.
-   */
-  liveFrame(active) {
-    const frame = codexFrame(active.lines[active.index], active.turn, active)
-    if (frame.method === undefined) {
-      const method = active.turn.requests.get(frame.id)
-      if (method !== 'turn/start') { active.waiting = { method }; return null }
-      frame.id = active.requestId
-    } else if (frame.id !== undefined) {
-      const id = this.nextRequestId++
-      active.serverIds.set(frame.id, id)
-      active.waiting = { response: id, method: frame.method }
-      frame.id = id
-    } else if (frame.method === 'serverRequest/resolved') {
-      frame.params.requestId = active.serverIds.get(frame.params.requestId) ?? frame.params.requestId
-    }
-    return frame
-  }
-
-  /** The client's answer to a server request: the held turn goes on, on the declined path when it declined a command. */
-  answered(frame) {
-    const active = this.active
-    if (active?.waiting?.response !== frame.id) return
-    const decision = frame.result?.decision
-    if (active.waiting.method === 'item/commandExecution/requestApproval' && (decision === 'decline' || decision === 'cancel') && active.turn.name !== 'approval_decline') {
-      const declined = codexTail(codexTurn('approval_decline'), (line) => line.method === 'item/commandExecution/requestApproval', active.turn)
-      active.lines = [...active.lines.slice(0, active.index), ...declined]
-    }
-    active.waiting = null
-    this.pump()
-  }
-
-  /**
-   * `turn/interrupt` or `turn/steer`: a turn held for it goes on; any other running turn is interrupted as the
-   * `interrupt` golden ended, or steered without a change; with no running turn an interrupt is a no-op.
-   */
-  control(id, method) {
-    const active = this.active
-    if (active?.waiting?.method === method) {
-      emit({ ...codexFrame(active.lines[active.index], active.turn, active), id })
-      active.index++
-      active.waiting = null
-      return this.pump()
-    }
-    if (method === 'turn/steer') return emit(active ? { id, result: { turnId: active.turnId } } : codexError(id, 'no active turn to steer'))
-    emit({ id, result: {} })
-    if (!active) return
-    this.active = null
-    const interrupt = codexTurn('interrupt')
-    for (const line of codexTail(interrupt, (frame, requests) => frame.method === undefined && requests.get(frame.id) === 'turn/interrupt', interrupt)) {
-      emit(codexFrame(line, interrupt, active))
-    }
-  }
-}
-
 if (mode === 'arbiter') {
   let stdin = ''
   process.stdin.setEncoding('utf8')
@@ -1209,21 +971,21 @@ if (mode === 'arbiter') {
   }
 } else {
   log()
+  const io = { input: process.stdin, write: emit, stderr: (text) => process.stderr.write(text), exit: (code) => { process.exitCode = code } }
+  ;(codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
+}
+
+/** Every run but the arbiter's and Codex's (`fakeCodex.mjs`). */
+function runCli() {
   const loggedIn = process.env.FAKE_AGENT_SIGNED_OUT !== '1'
   if (mode === 'version') {
-    emit(persona === 'omp' ? 'omp/18.16.0' : persona === 'codex' ? CODEX_VERSION : '2.1.329 (Claude Code)')
+    emit(persona === 'omp' ? 'omp/18.16.0' : '2.1.329 (Claude Code)')
   } else if (mode === 'auth' && persona === 'omp') {
     // OMP's `usage --json` (docs/reports/omp-cli.md section 5): signed in lists an account, signed out every list is empty; both exit 0.
     emit({ reports: loggedIn ? [{ provider: 'fixture', accounts: 1 }] : [], accountsWithoutUsage: [], disabledCredentials: [] })
-  } else if (mode === 'auth' && persona === 'codex') {
-    // Codex's `login status` writes to stderr (agentAuth.ts): signed in exits 0, signed out exits 1.
-    process.stderr.write(loggedIn ? 'Logged in using ChatGPT\n' : 'Not logged in\n')
-    process.exitCode = loggedIn ? 0 : 1
   } else if (mode === 'auth') {
     emit({ loggedIn })
     process.exitCode = loggedIn ? 0 : 1
-  } else if (mode === 'codex') {
-    new CodexAppServer(createInterface({ input: process.stdin, crlfDelay: Infinity }))
   } else if (mode === 'models') {
     emit(modelCatalog(true))
   } else {
