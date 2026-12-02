@@ -26,7 +26,17 @@ Before you start, OMP must be installed and signed in: every member runs on a si
    - **Acolyte cap**: 1 to 24 (6 to 24 for a Plan Forge), default 6. The most acolytes that may serve at once.
    - **Advanced timings**: **Acolyte grace** (default 3m) and **Magos window** (default 2m), each 30s to 60m. The dialog
      shows the backstop: a run still going grace + window + 1 minute after shutdown starts is killed.
+   - **Documents**: founding files every member may read, picked in a file dialog: PDF, DOCX, TXT, Markdown, PNG or
+     JPEG, at most 10 MiB each and 20 per cult. The type is judged by the file's bytes, not only its name
+     (`document_type`, `document_too_large`, `document_limit`, `document_unreadable` otherwise). A Job hunt cult needs at
+     least one: your resume (`resume_required`).
+   - **Portfolio folders**: up to 20 existing folders members may **read** without a petition; they never write there.
+     A folder inside the app's own data is refused (`portfolio_refused`).
 3. Save. The cult appears under **Cults**; open it to see its page.
+
+The app keeps its own copy of each document, outside the cult's workspace, so no member can change it; a run reads the
+list as it was when the run started. Documents and portfolio folders cannot change while a run is active (`run_active`):
+end the run first. Members read documents through their model, so their contents reach your model provider.
 
 ## Start a run and talk to the Magos
 
@@ -117,7 +127,10 @@ never marks anything read for the agents.
 
 Any member can publish what the run makes as the run's **Shrine** with `cult_shrine` and one file in the run's own work
 folder: `png`, `jpg`, `jpeg`, `svg` or `html`, at most 10 MiB, no symlink out of the folder. Editing the file updates
-the Shrine live. It shows on the room's viewscreen; **Enlarge** opens it large with the file, publisher and update time.
+the Shrine live. It shows on the room's viewscreen, which takes most of the room: its window is at least half the room's
+width in a room up to 1.9 times as wide as it is tall, and in a wider room at least 0.45 of the height down to the floor.
+It never covers a prop, and petition banners sit top-left beside it or below it. **Enlarge** opens it large with the
+file, publisher and update time.
 
 The content is untrusted: images and SVG are shown as images (SVG scripts never run); HTML runs in a sandboxed frame
 with no network and no access to the app.
@@ -157,6 +170,7 @@ tickets to agents).
 | **Delivery** | Architecture/team lead, Implementation engineering, Quality, Delivery/Scrum | defaults you may edit |
 | **Audit / Red Team** | Security, Quality, Architecture/team lead, Implementation engineering, each analysis-only | defaults you may edit |
 | **Research / Creative** | UI/UX, Implementation engineering, Quality | defaults you may edit |
+| **Job hunt** | Job hunter, Disgruntled Recruiter, Outsourcing recruiter (required), Fact Checker (on demand) | **enforced**: cannot be edited; needs a resume |
 | **Custom** | the slots you write | you supply them |
 
 A roster's slot ids, labels and missions must be unique and the cap at least the number of required slots. Required
@@ -222,6 +236,51 @@ Rules:
 - **Creation cap**: at most 24 created types per run, **counting retired ones** (`worker_type_limit`). Names that collide
   with a built-in type or one already in the run are refused (`worker_type_name_taken`).
 
+## Job hunt, end to end
+
+A Job hunt cult finds jobs that fit you, has them vetted, targets your resume to each one it keeps, and fact-checks
+every targeted resume against what you supplied. **Agents never apply for a job, log in to any site, scrape behind a
+login, or contact anyone** (employers, recruiters or references). Applying is yours, after Export to epic.
+
+1. **Found it.** Choose **Job hunt**, with or without a folder. Add your resume under **Documents** (required) and any
+   portfolio folders. The charter starts from a template: target salary, location and remote rules, roles, seniority,
+   industries, exclusions, the number of ready jobs you want, links or files to consider, and portfolio notes. Fill it in.
+2. **The four roles** (fixed; you cannot edit them):
+   - **Job hunter** finds postings and records each one (`cult_record_job`) with company, title, link, location,
+     remote kind, salary, source, why it matches and evidence. A link is recorded once per run (`job_duplicate`).
+   - **Disgruntled Recruiter** keeps or rejects every job (`cult_record_verdict`). **A reject is final**: no later
+     verdict changes it (`job_rejected`), and a job is kept only once (`verdict_exists`).
+   - **Outsourcing recruiter** writes a targeted resume for each kept job, one `.md` file in the run's folder of at
+     most 256 KiB (`cult_record_resume`; `job_not_kept`, `resume_refused`). The app keeps an unchangeable copy of each
+     revision.
+   - **Fact Checker** (on demand, not required to report) verifies or refutes the latest resume revision against your
+     documents and portfolio (`cult_record_fact_check`); a check of an older revision is `resume_stale`.
+3. **What Ready means.** A job is **ready** when the recruiter kept it, it has a targeted resume, and the Fact Checker
+   verified that resume's latest revision. A new revision sends it back to waiting for a fact check. Other states:
+   `candidate`, `resume_pending`, `fact_check_pending`, `refuted`, `rejected`, `withdrawn` (the Magos withdrew it with
+   `cult_withdraw_job`).
+4. **The Jobs tab.** In the comms pane, after Pipeline, the Jobs tab groups the run's jobs by state with each group's
+   count in the tab label.
+5. **Conclusion.** The Magos may conclude only when the three required roles have reported and every job is ready,
+   rejected or withdrawn. Otherwise it is refused with `reports_missing` or `jobs_unsettled` (listing up to 20 unsettled
+   jobs and their states), and the run keeps running. Stop and the time limit end the run regardless.
+
+## Export to epic
+
+From the Jobs tab, **Export to epic** turns ready jobs into an epic you work through yourself.
+
+1. Tick the ready jobs, choose a **tracked folder** and optionally a title (default `Job applications - <cult> - <date>`).
+2. In a **repo**-mode folder the dialog warns: "Resumes are written into this folder's Git repository and pushed with
+   it. Use a private or database-mode folder for personal data." The warning does not block.
+3. The app creates and saves a new epic. Sprint 1 holds one ticket per job, titled `Apply: <title> at <company>`, with
+   the posting link as a reference; its body gives the job's details, why it was kept, the verified fact check and what
+   the resume changed; the targeted resume is attached as both PDF (`application/pdf`) and Markdown. Its acceptance
+   criteria are that the application was submitted through the posting link and the confirmation recorded as a ticket
+   comment; the sprint's acceptance node covers every job.
+4. **Re-export.** A job already in a saved export is refused (`already_exported`, naming that epic). If an export
+   failed after its epic was created, the error names the epic, and exporting again rebuilds that epic instead of
+   creating a second one.
+
 ## What happens on quit
 
 Quitting the app while a run is live ends it: every member is ended at once and the run ends `interrupted`. If the app
@@ -239,3 +298,5 @@ right a petition granted. A run cannot be resumed after quit; start a new run.
 - **The Magos is quiet while paused**: a paused run does not wake members; press **Resume**.
 - **A Shrine does not appear**: the file must be one `png`, `jpg`, `jpeg`, `svg` or `html` file of at most 10 MiB inside
   the run's work folder (`shrine_refused` otherwise).
+- **A document is refused**: it must be a PDF, DOCX, TXT, Markdown, PNG or JPEG file of at most 10 MiB, and a cult
+  keeps at most 20. **Documents cannot be changed**: end the active run first (`run_active`).

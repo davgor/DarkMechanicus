@@ -41,9 +41,11 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Job hunt council | `jobHuntCouncil.ts` | The gate a Job hunt run passes before its Magos may conclude: required reports and a settled board. |
 | Run worker types | `dynamicWorkerTypes.ts`, `src/shared/cults/archetypes.ts` | Worker types a Magos creates for one run. |
 | Sanctum | `sanctumRegistry.ts` | App-owned workspaces of project-less cults. |
+| Founding documents | `cultDocuments.ts`, `src/shared/cults/cult.ts` | A cult's documents and read-only portfolio folders (app database v9), below. |
+| Job board and export | `cultJobs.ts`, `cultResumeFile.ts`, `cultJobExport.ts`, `resumePdf.ts`, `src/shared/cults/jobs.ts` | The Job hunt board (app database v10), resume copies, and Export to epic (v11). |
 | Models | `ompModels.ts` | The signed-in chat models from `omp models --json`, cheapest first, with their cost tier. |
-| IPC | `cultHandlers.ts`, `src/shared/cults/cultApi.ts` | `cults:<method>` channels (`list`, `get`, `create`, `update`, `delete`, `models`, `archetypes`, `start`, `pause`, `resume`, `stop`, `killNow`, `raiseCap`, `decidePetition`, `dismissAcolyte`, `runs`, `pipeline`) and the `cults:event` push. Every argument is parsed by a strict zod schema. |
-| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog, and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (Magos terminal, Pipeline, watch-only acolyte terminals), Shrine and Past runs. |
+| IPC | `cultHandlers.ts`, `src/shared/cults/cultApi.ts` | `cults:<method>` channels (`list`, `get`, `create`, `update`, `delete`, `models`, `archetypes`, `start`, `pause`, `resume`, `stop`, `killNow`, `raiseCap`, `decidePetition`, `dismissAcolyte`, `runs`, `pipeline`, `jobs`, `pickDocuments`, `pickPortfolioFolder`, `exportJobs`, `exports`) and the `cults:event` push. Every argument is parsed by a strict zod schema. |
+| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog (with Documents and Portfolio folders, `FoundingFiles.tsx`), and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (Magos terminal, Pipeline, a Job hunt's Jobs board with Export to epic, watch-only acolyte terminals), Shrine and Past runs. |
 
 **Workspace.** A folder cult works in a tracked folder of the Folders registry, checked again at every launch. A
 project-less cult works in its **sanctum**, `realpath(userData)/cults/<cultId>`, registered in
@@ -86,6 +88,7 @@ engineering), `delivery_scrum` (Delivery/Scrum), `security` (Security), `quality
 | Delivery (`delivery`) | architecture/team lead, implementation engineering, quality, delivery/Scrum | editable defaults |
 | Audit / Red Team (`audit_red_team`) | security, quality, architecture/team lead, implementation engineering, each "Analysis only" | editable defaults |
 | Research / Creative (`research_creative`) | UI/UX, implementation engineering, quality | editable defaults |
+| Job hunt (`job_hunt`) | `job_hunter`, `disgruntled_recruiter`, `outsourcing_recruiter` (required), `fact_checker` (optional, on demand) | **enforced**; at least one founding document (`resume_required`) |
 | Custom (`custom`) | slots the person supplies | supplied |
 
 Every roster is validated (`validateRoster`): ids, labels and missions non-blank and unique; known worker types; and the
@@ -253,6 +256,66 @@ the job's next `revision` with that sha256; a later edit of the work-dir file ne
 the sha256 it checked and is `resume_stale` unless that is the job's latest revision, and `jobState` counts a check
 only for the revision it names, so a new revision returns a ready job to `fact_check_pending`.
 
+Errors for the board and export, all in `src/shared/domain/errors.ts`: `job_duplicate`, `job_rejected`,
+`verdict_exists`, `job_not_kept`, `resume_refused`, `resume_stale`, `jobs_unsettled` (member operations) and
+`already_exported` (the person's export).
+
+## Founding documents
+
+`cultDocuments.ts` (DM-1124). The person picks files in a native dialog (`cults:pickDocuments`); the renderer gets a
+staged id (`cd_<ulid>`) with name, type and size, never a path. Each file is read once (no symlink, a regular file, at
+most `MAX_DOCUMENT_BYTES` = 10 MiB) and its type sniffed from its bytes and checked against its extension: PDF, DOCX,
+UTF-8 text without NUL (Markdown for `.md`/`.markdown`), PNG or JPEG. At most `MAX_CULT_DOCUMENTS` = 20 documents and
+`MAX_PORTFOLIO_FOLDERS` = 20 portfolio folders per cult. Refusals: `document_type`, `document_too_large`,
+`document_limit`, `document_unreadable`, `portfolio_refused` (a missing path, not a folder, or one that holds or lies
+inside user data). A Job hunt cult without a document is `resume_required`; changing documents or folders while a run
+is active is `run_active`.
+
+Staged files sit under `realpath(userData)/cult-documents/staging` (unclaimed ones are pruned when main starts). Once
+the cult's transaction commits, each moves to `realpath(userData)/cult-documents/<cultId>/<sha256>.<ext>` (directory
+0700, file 0600, content-addressed, never rewritten): **outside the sanctum** (`userData/cults/<cultId>`), so no member
+can overwrite it. A portfolio folder is kept as its realpath.
+
+**App database v9**: `cult_documents` (id, cult, name, mime, bytes, sha256, position), `cult_portfolio_folders` (cult,
+path, position) and `cult_runs.documents_json`. At start a run **freezes** the list in `documents_json`; the cult rules
+name each document's absolute path (or say it is missing) and each portfolio folder as read-only. Reading a portfolio
+folder needs no petition; writing there does.
+
+## Export to epic
+
+`cultJobExport.ts` (DM-1141), IPC `cults:exportJobs` and `cults:exports`. The person exports a run's ready jobs to a
+new saved epic of a tracked folder, as the person: every write goes through the folder's desktop workspace
+(`uploadAttachment`, `createEpic`, `getPlan`, `updatePlanDraft`, `savePlan`), never its database.
+
+- **Refusals.** The folder must be tracked (`folder_not_tracked`); every job must be `ready` (`invalid_state`); a job
+  a saved export already holds is `already_exported`, with that export's epic id.
+- **Documents.** Each job's resume is read from main's immutable copy (sha256 checked again), printed to PDF by
+  `renderResumePdf` (`resumePdf.ts`) and uploaded with the Markdown as `reference` attachments (`application/pdf`,
+  `text/markdown`).
+- **Plan.** Sprint 1 holds one micro work ticket per job, `Apply: <title> at <company>`, with its posting as a `url`
+  reference and both attachments; the sprint's acceptance node covers each one. The plan is then saved.
+- **App database v11**: `cult_job_exports` (run, folder, epic id, job ids, `saved_at`). Once the epic exists the row is
+  written with `saved_at` NULL and its epic id rides on any later error, so a retry rebuilds that epic's draft instead
+  of creating a second epic.
+- **PII.** The dialog warns, without blocking, when the folder is in repo mode: resumes are written into its Git
+  repository.
+
+**Resume PDF rendering.** The Markdown goes through the renderer's pure parser (never HTML) and `resumeHtml`, which
+escapes every text node and writes no loading attribute. A hidden, sandboxed `BrowserWindow` with JavaScript off, on
+the in-memory partition `dm-resume-pdf` (`RESUME_PDF_PARTITION`), prints it; the partition cancels every request that
+is not `data:`, so the network is blocked; a print times out after 20 s.
+
+## App database versions
+
+| Version | Tables | Ticket |
+| --- | --- | --- |
+| v9 | `cult_documents`, `cult_portfolio_folders`, `cult_runs.documents_json` | DM-1124 |
+| v10 | `cults` rebuilt to admit the `job_hunt` archetype; `cult_jobs`, `cult_job_verdicts`, `cult_job_resumes` | Job hunt board |
+| v11 | `cult_job_exports` | DM-1141 |
+
+The project database's attachments rebuild for documents shipped as core schema **v42** (not v40 as planned, since v40
+and v41 already existed); see [decision 0006](../decisions/0006-image-attachments.md#superseded-in-part-documents-dm-1137-2026-12-02).
+
 ## Petitions and grant upgrades
 
 Only the Magos petitions (`cult_petition`), with a reason. Kinds (`PETITION_KINDS`):
@@ -315,6 +378,12 @@ petition banners, the comms pane on the right, and the Past runs drawer.
 - **Layout.** A side-view room (`chamber/layout.ts`, measured art in `src/renderer/src/assets/chamber/props.json`):
   backdrop, viewscreen (the compact Shrine), props, a teleport pad, a door, and the **helm**, where the Magos stands. Each
   acolyte is the mascot sprite (`MascotSprite`), tinted with its roster colour and name-plated.
+- **Viewscreen box.** The viewscreen is sized independently of the prop scale: as large as fits with its opaque frame at
+  most `VIEWSCREEN_SHARE` (0.9) of the room width, clear of the door, consoles, pad and helm, nearest the centre, hung
+  from the ceiling (raised past it, frame top cropped, only as far as clearing the props needs). Its window is at least
+  0.5 of the room width when W/H ≤ 1.9, otherwise at least 0.45·floorY tall (`layout.test.ts`), and overlaps no prop.
+  Petition banners sit top-left beside the window when at least `BANNER_MIN_WIDTH` (260 px) fits there, otherwise
+  below it, left-aligned, at most `BANNER_MAX_WIDTH` (520 px) wide.
 - **Animations.** The Magos (never tinted) plays its action at the helm. Acolytes join through the teleport pad (beam),
   wander, work and leave. Effects (`effects.ts`): **packets** fly for an order, a report or peer mail; an `order_all`
   sweeps a **ring** from the helm across the room; **beam** and **sparks** mark arrivals.
@@ -359,6 +428,13 @@ preload or top window). Images and SVG are shown as `<img>` (an SVG's scripts ne
 - **The sanctum bypass** is one predicate over app-created paths; its limit is that a sanctum never joins Folders, reach
   grants or forge membership, and nothing from IPC creates one.
 - **The Shrine** is served through `dm-shrine:` with CSP and sandbox as above.
+- **Founding documents reach the model provider.** They sit outside the sanctum, 0600 and content-addressed, so no
+  member can change them, but any member that reads one sends its text to its model's provider. Portfolio folders are
+  read-only by rule; writing there still needs `folder_access`.
+- **Resume PDFs** are printed by a hidden sandboxed window, JavaScript off, whose partition cancels every non-`data:`
+  request; the HTML builder escapes every text node.
+- **Agents never apply, log in or contact anyone**: the Job hunt rules forbid logging in, scraping behind a login,
+  applying or contacting employers, recruiters or references. Applying is the person's, through an exported epic.
 - **Acolyte terminals** in the comms pane are **watch-only**: no input subscription, `disableStdin`, no focus, no PTY
   resize. Only the Magos's terminal takes input.
 - **Inert text.** Names, missions, worker type contracts and rationales are JSON-quoted in the rules; pipeline bodies,
