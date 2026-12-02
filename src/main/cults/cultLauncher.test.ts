@@ -3,7 +3,7 @@
  * folder that is not a Git repository), real chat grants with mailbox binding, the cult store on a real app database,
  * the sanctum registry on disk, and the terminal session manager on the fake PTY host (`terminalSessionsRig`).
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -18,6 +18,7 @@ import type { FakePty } from '../terminals/__mocks__/fakePtyHost'
 import { CHARTER, CHEAPEST, cultHarness, disposeCultHarness, folderCultInput, MAGOS_MODEL, ptyOf as ptyIn, type CultHarness } from './__mocks__/cultRig'
 import { cultControlPath } from './cultControl'
 import { createCultLauncher, EXIT_KEYS_AFTER_MS, GRACEFUL_EXIT_MS, type CultLauncher } from './cultLauncher'
+import { readCultRules } from './cultRules'
 
 let h: CultHarness
 
@@ -292,6 +293,74 @@ function endRun(runId: string): void {
   h.cults.transitionRun(runId, { type: 'shutdown', reason: 'stopped' })
   h.cults.transitionRun(runId, { type: 'finish' })
 }
+
+/** A folder cult with one stored resume.pdf and one portfolio folder; `path` is the stored file's absolute path. */
+async function withDocuments() {
+  const source = mkdtempSync(join(tmpdir(), 'dm1126-src-'))
+  writeFileSync(join(source, 'resume.pdf'), '%PDF-1.4\n% resume\n')
+  const [staged] = await h.documents.stage([join(source, 'resume.pdf')])
+  const portfolio = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm1126-portfolio-')))
+  const cult = h.cults.createCult(folderCult({ documents: [staged!.stagedId], portfolioFolders: [portfolio] }))
+  const stored = join(realpathSync.native(h.rig.userData), 'cult-documents', cult.id)
+  const [file] = readdirSync(stored)
+  return { cult, portfolio, path: join(stored, file!), cleanup: () => Promise.all([removeScratch(source), removeScratch(portfolio)]) }
+}
+
+describe('cult launcher: founding documents (DM-1126)', () => {
+  it('freezes the documents and folders into the run, and gives the Magos and an acolyte both paths read-only', async () => {
+    const d = await withDocuments()
+    const { run, magos } = await h.launcher.launch(d.cult.id)
+    const acolyte = await h.launcher.startAcolyte(run, { name: 'Acolyte Tests', mission: 'Read the resume.' })
+
+    const frozen = { documents: [{ name: 'resume.pdf', mime: 'application/pdf', path: d.path }], folders: [d.portfolio] }
+    expect(JSON.parse(h.appDb.get<{ documents_json: string }>('SELECT documents_json FROM cult_runs WHERE id = ?', run.id)!.documents_json)).toEqual(frozen)
+    for (const chat of [magos.chat, acolyte.chat]) {
+      const rules = await readCultRules(h.rig.userData, chat.id)
+      expect(rules).toContain(`- "resume.pdf" (application/pdf), path ${JSON.stringify(d.path)}`)
+      expect(rules).toContain(`- ${JSON.stringify(d.portfolio)} (read-only)`)
+      expect(rules).toContain('They are read-only: never modify, move or')
+    }
+    await d.cleanup()
+  })
+
+  it('keeps a running run\'s rules when the cult\'s documents change after it started', async () => {
+    const d = await withDocuments()
+    const { run } = await h.launcher.launch(d.cult.id)
+    expect(() => h.cults.updateCult(d.cult.id, folderCult({ documents: [], portfolioFolders: [] }))).toThrow(expect.objectContaining({ code: 'run_active' }))
+    h.appDb.run("UPDATE cult_documents SET name = 'renamed.pdf' WHERE cult_id = ?", d.cult.id)
+    h.appDb.run('DELETE FROM cult_portfolio_folders WHERE cult_id = ?', d.cult.id)
+    const acolyte = await h.launcher.startAcolyte(run, { name: 'Acolyte Late', mission: 'Read the resume.' })
+
+    const rules = await readCultRules(h.rig.userData, acolyte.chat.id)
+    expect(rules).toContain('- "resume.pdf" (application/pdf)')
+    expect(rules).not.toContain('renamed.pdf')
+    expect(rules).toContain(`- ${JSON.stringify(d.portfolio)} (read-only)`)
+    expect(h.cults.runFounding(run.id).documents[0]!.name).toBe('resume.pdf')
+    await d.cleanup()
+  })
+
+  it('starts the run when a listed document\'s file is missing, marking it missing in the rules', async () => {
+    const d = await withDocuments()
+    rmSync(d.path)
+    const { run, magos } = await h.launcher.launch(d.cult.id)
+
+    expect(run.state).toBe('running')
+    expect(h.cults.runFounding(run.id).documents).toEqual([{ name: 'resume.pdf', mime: 'application/pdf', path: null }])
+    expect(await readCultRules(h.rig.userData, magos.chat.id)).toContain('- "resume.pdf" (application/pdf), its file is missing and cannot be read')
+    await d.cleanup()
+  })
+
+  it('gives a cult without documents or folders no founding section, and an older run with nothing frozen none', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const { run, magos } = await h.launcher.launch(cult.id)
+    h.appDb.run('UPDATE cult_runs SET documents_json = NULL WHERE id = ?', run.id)
+    const acolyte = await h.launcher.startAcolyte(run, { name: 'Acolyte Tests', mission: 'Write tests.' })
+
+    expect(await readCultRules(h.rig.userData, magos.chat.id)).not.toContain('Founding documents')
+    expect(await readCultRules(h.rig.userData, acolyte.chat.id)).not.toContain('Founding documents')
+    expect(h.cults.runFounding(run.id)).toEqual({ documents: [], folders: [] })
+  })
+})
 
 describe('cult launcher: refusals', () => {
   it('refuses an unknown cult, and a folder cult that has no folder, starting nothing', async () => {

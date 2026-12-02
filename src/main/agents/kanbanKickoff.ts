@@ -81,7 +81,7 @@ export function kanbanGuidance(cardId: string): string {
       'If this conversation has lost track of the card, start from step 1: claim_kanban_card returns its packet again.',
     '',
     '1. Call get_capabilities first and confirm your role is orchestrator.',
-    `2. Call claim_kanban_card with cardId ${card}. It returns the card's packet: its content, the branch, every earlier kick-back comment and a claim token. If the packet's card lists attachments, they are the card's reference images or mockups: fetch each with get_attachment and give the worker what they show.`,
+    `2. Call claim_kanban_card with cardId ${card}. It returns the card's packet: its content, the branch, every earlier kick-back comment and a claim token. If the packet's card lists attachments, they are the card's reference images, mockups or documents: fetch each with get_attachment and give the worker what they show.`,
     '3. Start one worker subagent with three things written into the message you give it: the whole packet, the worker guidance below, and this rule: do not call submit_kanban_card or fail_kanban_card, report back to the orchestrator instead. ' +
       'The 5-minute check and 10-minute alarm are supervisory, not a worker deadline: productive workers continue on the same assignment and claim. Report progress/evidence, current operation, expected next result and blockers; investigate suspected stalled workers from evidence. A single card must not wait on an unsolicited epic or its Save. ' +
       'The claim token is a secret: give it only to the worker, and never put it in a commit, comment, report or note.',

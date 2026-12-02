@@ -10,7 +10,8 @@ export const CULT_ARCHETYPES = [
   'delivery',
   'audit_red_team',
   'research_creative',
-  'custom'
+  'custom',
+  'job_hunt'
 ] as const
 export type CultArchetype = (typeof CULT_ARCHETYPES)[number]
 
@@ -107,6 +108,10 @@ const standardSlot = (workerType: StandardWorkerType, charter = ''): RosterSlot 
 
 const ANALYSIS_ONLY = ' Analysis only: report findings and do not implement changes.'
 
+/** A Job hunt seat: a custom role whose label and mission carry the meaning (the full role text is in the run rules). */
+const jobHuntSlot = (id: string, label: string, mission: string, required = true): RosterSlot =>
+  Object.freeze({ id, workerType: CUSTOM_WORKER_TYPE, label, mission, required })
+
 export const ARCHETYPE_INFO: Readonly<Record<CultArchetype, ArchetypeInfo>> = {
   general: {
     displayName: 'General',
@@ -162,11 +167,39 @@ export const ARCHETYPE_INFO: Readonly<Record<CultArchetype, ArchetypeInfo>> = {
     reviewContract: 'The person names required worker slots and their missions; each reviews against its mission.',
     presetKind: 'supplied',
     preset: Object.freeze([])
+  },
+  job_hunt: {
+    displayName: 'Job hunt',
+    description: 'Find, vet and target jobs for the person from their founding resume and portfolio.',
+    reviewContract:
+      'Two recruiters vet every job the Job hunter finds; a Fact Checker verifies each targeted resume against the founding documents.',
+    presetKind: 'fixed',
+    preset: Object.freeze([
+      jobHuntSlot('job_hunter', 'Job hunter', 'Find jobs that match the charter and record each with its evidence.'),
+      jobHuntSlot('disgruntled_recruiter', 'Disgruntled Recruiter', 'Challenge every job and reject the ones that do not fit.'),
+      jobHuntSlot('outsourcing_recruiter', 'Outsourcing recruiter', 'Target the resume to each kept job.'),
+      jobHuntSlot('fact_checker', 'Fact Checker (on demand)', 'Verify each targeted resume against the founding documents.', false)
+    ])
   }
 }
 
+/** The charter a Job hunt cult starts from: the search the Job hunter works to. */
+export const JOB_HUNT_CHARTER_TEMPLATE = [
+  '## Job search',
+  '',
+  '- Target salary (minimum and currency): ',
+  '- Location and remote rules: ',
+  '- Roles and titles: ',
+  '- Seniority: ',
+  '- Industries to prefer or avoid: ',
+  '- Exclusions (companies, sponsorship, travel): ',
+  '- Target number of ready jobs: ',
+  '- Job links or files to consider: ',
+  '- Portfolio notes: '
+].join('\n')
+
 interface MaterializeRosterInput {
-  /** Replaces the defaults for Delivery, Audit and Research; the whole roster for Custom. Ignored by Plan Forge and General. */
+  /** Replaces the defaults for Delivery, Audit and Research; the whole roster for Custom. Ignored by Plan Forge, Job hunt and General. */
   slots?: readonly RosterSlot[]
 }
 

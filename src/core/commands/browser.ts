@@ -141,7 +141,7 @@ export const browserCommands = {
         assertShotFile(file)
         const roots = resolveAllowedRootsForMachine(core.repoRoot, await core.git.listWorktrees())
         // The agent's answer is the attachment; the copy's path never leaves this command.
-        return stageAttachmentFile(ctx, { path: file, roots, label: input.label ?? 'Browser screenshot', purpose: 'evidence' })
+        return stageAttachmentFile(ctx, { path: file, roots, label: input.label ?? 'Browser screenshot', purpose: 'evidence', imagesOnly: true })
       } finally {
         // Best effort: main sweeps copies nobody collected.
         try { rmSync(directory, { recursive: true, force: true }) } catch { /* swept by main */ }

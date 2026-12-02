@@ -107,6 +107,11 @@ const cults: CultsApi = {
   dismissAcolyte: (runId, chatId) => ipcRenderer.invoke('cults:dismissAcolyte', runId, chatId),
   runs: (cultId) => ipcRenderer.invoke('cults:runs', cultId),
   pipeline: (runId, request) => ipcRenderer.invoke('cults:pipeline', runId, request),
+  jobs: (runId) => ipcRenderer.invoke('cults:jobs', runId),
+  pickDocuments: (held) => ipcRenderer.invoke('cults:pickDocuments', held),
+  pickPortfolioFolder: (held) => ipcRenderer.invoke('cults:pickPortfolioFolder', held),
+  exportJobs: (input) => ipcRenderer.invoke('cults:exportJobs', input),
+  exports: (runId) => ipcRenderer.invoke('cults:exports', runId),
   onEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: CultPushEvent): void => {
       listener(event)
@@ -297,6 +302,7 @@ const dm: DmApi = {
   yolo: (folder, grantId, action) => ipcRenderer.invoke('dm:yolo', folder, grantId, action),
   copyText: (text) => ipcRenderer.invoke('dm:copyText', text),
   openExternal: (url) => ipcRenderer.invoke('dm:openExternal', url),
+  openAttachment: (folderKey, attachmentId) => ipcRenderer.invoke('attachments:openExternal', folderKey, attachmentId),
   listAgents: () => ipcRenderer.invoke('agents:list'),
   findAgent: (kind) => ipcRenderer.invoke('agents:find', kind),
   removeAgent: (id) => ipcRenderer.invoke('agents:remove', id),

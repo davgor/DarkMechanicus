@@ -119,6 +119,9 @@ import { previewBoardRemoval, removeBoardFiles } from './boardRemovalFiles'
 import { createCrossRepoCorrectionHandlers, registerCrossRepoCorrectionIpc } from './crossRepoCorrections'
 import { createFolderAgentDefaults, type FolderAgentDefaults } from './folderAgentDefaults'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../cults/sanctumRegistry'
+import { createCultDocuments, type CultDocuments } from '../cults/cultDocuments'
+import { createJobExporter } from '../cults/cultJobExport'
+import { renderResumePdf } from '../cults/resumePdf'
 import { createCultStore, type CultStore } from '../cults/cultStore'
 import { createCultPipeline, type CultPipeline } from '../cults/cultPipeline'
 import { createCultControl } from '../cults/cultControl'
@@ -144,6 +147,7 @@ import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from './ipc
 import { createYoloHandlers } from './yoloHandlers'
 import { createKnowledgeHandlers } from './knowledgeHandlers'
 import { createAttachmentLookup, registerAttachmentProtocol } from './attachmentProtocol'
+import { createAttachmentOpenHandlers, registerAttachmentOpenIpc } from './attachmentOpenIpc'
 import { createChatImages, type ChatImages } from '../agentChat/chatImages'
 import { createChatImageLookup, registerChatImageProtocol } from '../agentChat/chatImageProtocol'
 import { createBrowserPush } from '../browser/browserIpc'
@@ -1156,15 +1160,17 @@ function startGithub(ipc: Pick<IpcMain, 'handle'>): GithubBridge {
   registerGithubIpc(ipc, handlers)
   return { getAccount: session.getAccount, getToken: session.getToken, client }
 }
-/** Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace. */
-function startAttachmentProtocol(registry: FolderRegistry, pool: WorkspacePool): void {
-  registerAttachmentProtocol(
-    protocol,
-    createAttachmentLookup({
-      pathForKey: (key) => registry.pathForKey(key),
-      read: (path, id) => pool.get(path).call('attachment', id)
-    })
-  )
+/**
+ * Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace, and opens stored
+ * documents in the system viewer over the same lookup (`attachments:openExternal`, DM-1139).
+ */
+function startAttachmentProtocol(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool): void {
+  const lookup = createAttachmentLookup({
+    pathForKey: (key) => registry.pathForKey(key),
+    read: (path, id) => pool.get(path).call('attachment', id)
+  })
+  registerAttachmentProtocol(protocol, lookup)
+  registerAttachmentOpenIpc(ipc, createAttachmentOpenHandlers({ lookup, openPath: (path) => shell.openPath(path) }))
 }
 
 /**
@@ -1310,11 +1316,16 @@ interface CultServiceDeps {
 }
 
 /** The `cults:*` channels over the supervisor, the store and the launcher, and the `cults:event` push of every run change. */
-function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline'>): void {
+function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline' | 'documents'>): void {
   const handlers = createCultHandlers({
     ...services,
     folders: deps.registry,
     epicIn: (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId }),
+    // The person's own export, through the tracked folder's desktop commands; a sanctum is never a target.
+    jobExports: createJobExporter({
+      db: deps.appDb, cults: services.cults, folders: deps.registry, renderPdf: (markdown) => renderResumePdf(markdown),
+      workspaceFor: (folder) => desktopWorkspace(deps.registry, deps.pool, folder)
+    }),
     onUnexpectedError: (error) => logger.error('Cult request failed:', error)
   })
   registerCultIpc(deps.ipc, handlers)
@@ -1327,7 +1338,8 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
  */
 function startCults(deps: CultServiceDeps): CultSupervisor {
   const userData = app.getPath('userData')
-  const cults = createCultStore({ db: deps.appDb })
+  const documents = foundingDocuments(userData)
+  const cults = createCultStore({ db: deps.appDb, documents })
   const { chats, store, terminals, grants } = deps.processes
   const control = createCultControl({ userData, epochOf: (chatId) => terminals.generationOf(chatId) })
   const models = createOmpModelCatalog({
@@ -1368,11 +1380,24 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
       grant.runId === runId && grant.chatId === chatId && grant.kind === 'folder_access' && grant.tokenFile !== null ? [{ folder: grant.folder, tokenFile: grant.tokenFile }] : []),
-    onError: (error) => logger.error('Cult member conclusion failed:', error)
   }), supervisor))
-  serveCults(deps, { cults, supervisor, launcher, models, pipeline })
+  serveCults(deps, { cults, supervisor, launcher, models, pipeline, documents })
   // Quitting ends every run (which stops its Shrine watch), then closes what is left.
   return { ...supervisor, dispose: async () => { await supervisor.dispose(); shrines.dispose() } }
+}
+
+/**
+ * Founding documents live outside every sanctum; unclaimed staged files from an earlier start are pruned here. The
+ * native dialog opens over the focused window when there is one.
+ */
+function foundingDocuments(userData: string): CultDocuments {
+  return createCultDocuments({
+    userData,
+    dialog: (options) => {
+      const parent = BrowserWindow.getFocusedWindow()
+      return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
+    }
+  })
 }
 
 /** The run pipeline: member inboxes read through the human read path in the run's work folder, merged with its events. */
@@ -1619,7 +1644,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmYolo }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
-  startAttachmentProtocol(registry, pool)
+  startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)

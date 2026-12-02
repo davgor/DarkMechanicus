@@ -121,12 +121,61 @@ describe('cult tool arguments', () => {
   })
 })
 
+describe('the Job hunt board tool arguments (DM-1130 c4)', () => {
+  const JOB = { company: 'Acme', title: 'Engineer', url: 'https://acme.example/j/1', location: 'Remote', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Posted.' }
+
+  function acolyte() {
+    const runs: { command: string; input: unknown }[] = []
+    const client = { run: async (command: string, input: unknown) => (runs.push({ command, input }), { ok: true, data: { jobId: 'cj_1' } }) } as DmClient
+    const tools = cultTools(client, fakeType, 'acolyte')
+    return { runs, call: (name: string, params: unknown) => tools.find((tool) => tool.name === name)!.execute('c', params) }
+  }
+
+  it('passes a job, a verdict and a state filter on to their core commands unchanged', async () => {
+    const a = acolyte()
+    const job = { ...JOB, salaryMin: 1, salaryMax: 2, currency: 'USD' }
+    for (const [name, params] of [['cult_record_job', job], ['cult_record_verdict', { jobId: 'cj_1', verdict: 'reject', reason: 'No.' }], ['cult_list_jobs', { state: 'ready' }], ['cult_list_jobs', {}]] as const)
+      expect((await a.call(name, params)).isError, name).toBeUndefined()
+    expect(a.runs.map((run) => run.command)).toEqual(['cult_record_job', 'cult_record_verdict', 'cult_list_jobs', 'cult_list_jobs'])
+    expect(a.runs[0]!.input).toEqual(job)
+    expect((await magos().call('cult_withdraw_job', { jobId: 'cj_1', reason: 'Closed.' })).isError).toBeUndefined()
+  })
+
+  it.each([
+    ['an http URL', 'cult_record_job', { ...JOB, url: 'http://acme.example/j/1' }, 'url'],
+    ['an unknown remote kind', 'cult_record_job', { ...JOB, remote: 'mars' }, 'remote'],
+    ['an overlong salary text', 'cult_record_job', { ...JOB, salaryText: 'x'.repeat(201) }, 'salaryText'],
+    ['a negative salary', 'cult_record_job', { ...JOB, salaryMin: -1 }, 'salaryMin'],
+    ['a lowercase currency', 'cult_record_job', { ...JOB, currency: 'usd' }, 'currency'],
+    ['a fact-check verdict', 'cult_record_verdict', { jobId: 'cj_1', verdict: 'verified', reason: 'Yes.' }, 'verdict'],
+    ['an unknown state', 'cult_list_jobs', { state: 'kept' }, 'state']
+  ])('refuses %s, running nothing', async (_name, tool, params, key) => {
+    const a = acolyte()
+    expect(textOf(await a.call(tool, params))).toBe(`${tool} refused the call: Argument "${key}" is missing or not valid. Nothing was run.`)
+    expect(a.runs).toEqual([])
+  })
+})
+
 describe('the cult role of a launch', () => {
-  it('gives an acolyte its three tools and any other chat none', () => {
+  it('gives an acolyte its own tools and the Job hunt board tools, and any other chat none', () => {
     const client = {} as DmClient
 
-    expect(cultTools(client, fakeType, 'acolyte').map((tool) => tool.name)).toEqual(['cult_status', 'cult_conclude_service', 'cult_shrine'])
+    expect(cultTools(client, fakeType, 'acolyte').map((tool) => tool.name)).toEqual([
+      'cult_status', 'cult_conclude_service', 'cult_shrine', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check',
+      'cult_list_jobs'
+    ])
     expect(cultTools(client, fakeType, undefined)).toEqual([])
+  })
+
+  it('registers the Job hunt board tools by role: withdraw for the Magos only, list for both (DM-1130 c4)', () => {
+    const names = (role: 'magos' | 'acolyte') => cultTools({} as DmClient, fakeType, role).map((tool) => tool.name)
+    expect(names('magos')).toEqual(expect.arrayContaining(['cult_withdraw_job', 'cult_list_jobs']))
+    expect(names('magos')).not.toContain('cult_record_job')
+    expect(names('magos')).not.toContain('cult_record_verdict')
+    expect(names('acolyte')).not.toContain('cult_withdraw_job')
+    const tools = cultTools({} as DmClient, fakeType, 'acolyte')
+    expect(tools.find((tool) => tool.name === 'cult_list_jobs')).toMatchObject({ approval: 'read', label: 'Cult: list jobs' })
+    expect(tools.find((tool) => tool.name === 'cult_record_job')!.parameters).toMatchObject({ type: 'object', additionalProperties: false })
   })
 
   it('reads the role from the descriptor main wrote', async () => {

@@ -17,8 +17,10 @@ function mainSources(): [string, string][] {
 describe('app windows', () => {
   it('creates the main window only: a chat’s terminal is shown in it, never in a window of its own', () => {
     const sources = mainSources()
-    expect(sources.filter(([, text]) => NEW_WINDOW.test(text)).map(([path]) => path)).toEqual(['index.ts'])
+    // resumePdf.ts prints a resume through a hidden, sandboxed offscreen print window that is never shown (DM-1140).
+    expect(sources.filter(([, text]) => NEW_WINDOW.test(text)).map(([path]) => path)).toEqual(['cults/resumePdf.ts', 'index.ts'])
     expect(sources.find(([path]) => path === 'index.ts')?.[1].match(new RegExp(NEW_WINDOW, 'g'))).toHaveLength(1)
+    expect(sources.find(([path]) => path === 'cults/resumePdf.ts')?.[1].match(new RegExp(NEW_WINDOW, 'g'))).toHaveLength(1)
     expect(sources.filter(([path, text]) => path.startsWith('terminals/') && text.includes('BrowserWindow')).map(([path]) => path)).toEqual([])
   })
 })

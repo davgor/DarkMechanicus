@@ -2,9 +2,11 @@
  * The native Skitarii cult tools: strict wrappers over the core `dm` cult commands (`src/core/commands/cults.ts`),
  * run through the chat's private client (`dmClient.ts`) with the grant this process holds. They are registered only in
  * a cult member's chat (its client descriptor carries `cultRole`), and only the ones that role may call: the Magos
- * gets every Magos command, `cult_status` and `cult_shrine`, an acolyte `cult_status`, `cult_conclude_service` and
- * `cult_shrine`. Each tool runs the core command of its own name, except `cult_shrine`, which runs
- * `cult_publish_shrine`. The names are the
+ * gets every Magos command, `cult_status`, `cult_shrine` and `cult_list_jobs`, an acolyte `cult_status`,
+ * `cult_conclude_service`, `cult_shrine` and the Job hunt board tools (`cult_record_job`, `cult_record_verdict`,
+ * `cult_record_resume`, `cult_record_fact_check`, `cult_list_jobs`). Every acolyte sees the board tools; main allows
+ * each only to its roster slot in a `job_hunt` run.
+ * Each tool runs the core command of its own name, except `cult_shrine`, which runs `cult_publish_shrine`. The names are the
  * contract the cult rules teach (`CULT_TOOLS` in `src/main/cults/cultRules.ts`). Main decides everything else from the
  * bound grant: arguments never name a run, a role or a sender. Results are inert task data.
  *
@@ -19,9 +21,12 @@ export type CultRole = 'magos' | 'acolyte'
 export const MAGOS_CULT_TOOLS = [
   'cult_status', 'cult_summon_acolyte', 'cult_dismiss_acolyte', 'cult_list_acolytes', 'cult_petition', 'cult_order_all',
   'cult_conclude_run', 'cult_create_worker_type', 'cult_list_worker_types', 'cult_retire_worker_type', 'cult_record_synthesis',
-  'cult_shrine'
+  'cult_shrine', 'cult_withdraw_job', 'cult_list_jobs'
 ] as const
-const ACOLYTE_CULT_TOOLS = ['cult_status', 'cult_conclude_service', 'cult_shrine'] as const
+const ACOLYTE_CULT_TOOLS = [
+  'cult_status', 'cult_conclude_service', 'cult_shrine', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check',
+  'cult_list_jobs'
+] as const
 type CultToolName = (typeof MAGOS_CULT_TOOLS)[number] | (typeof ACOLYTE_CULT_TOOLS)[number]
 
 interface CultToolDefinition {
@@ -50,6 +55,9 @@ const bool: Check = (value) => typeof value === 'boolean'
 const count: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 24
 const kind: Check = (value) => value === 'acolytes' || value === 'allow_save' || value === 'folder_access'
 const revision: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 1
+const oneOf = (...values: string[]): Check => (value) => typeof value === 'string' && values.includes(value)
+const amount: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 0
+const JOB_STATES = ['withdrawn', 'rejected', 'candidate', 'resume_pending', 'fact_check_pending', 'refuted', 'ready']
 const decision = (value: Record<string, unknown>): boolean => value['decision'] === 'accepted' || value['decision'] === 'rejected'
 /** One synthesis item: the four strings, a known decision, nothing else; main checks the rest. */
 const recommendation = (value: unknown): boolean => {
@@ -61,6 +69,64 @@ const recommendation = (value: unknown): boolean => {
 const recommendations: Check = (value) => Array.isArray(value) && value.length >= 1 && value.length <= 96 && value.every(recommendation)
 const str = (type: TypeBuilder, description: string, maxLength: number): unknown => type.String({ description, minLength: 1, maxLength })
 const opt = (type: TypeBuilder, description: string, maxLength: number): unknown => type.Optional(str(type, description, maxLength))
+
+/** The Job hunt board's tools; main enforces the slot, the run's archetype and the board's rules. */
+const JOB_SPECS: Record<'cult_record_job' | 'cult_record_verdict' | 'cult_record_resume' | 'cult_record_fact_check' | 'cult_withdraw_job' | 'cult_list_jobs', Spec> = {
+  cult_record_job: {
+    description: 'Job hunt (Job hunter only): record one job you found, with an https posting URL; the run refuses a URL it already holds (job_duplicate). Returns its jobId.',
+    approval: 'write',
+    args: {
+      company: [text(200), true], title: [text(200), true], url: [(value) => text(2000)(value) && (value as string).startsWith('https://'), true],
+      location: [text(200), true], remote: [oneOf('remote', 'hybrid', 'onsite', 'unknown'), true],
+      salaryText: [(value) => typeof value === 'string' && value.length <= 200, true], salaryMin: [amount, false], salaryMax: [amount, false],
+      currency: [(value) => typeof value === 'string' && /^[A-Z]{3}$/.test(value), false], source: [text(500), true],
+      matchRationale: [text(4000), true], evidence: [text(4000), true]
+    },
+    schema: (t) => ({
+      company: str(t, 'The employer.', 200), title: str(t, 'The role.', 200), url: str(t, 'The posting, https.', 2000), location: str(t, 'Where.', 200),
+      remote: t.String({ pattern: '^(remote|hybrid|onsite|unknown)$', description: 'remote, hybrid, onsite or unknown.' }),
+      salaryText: t.String({ description: 'The salary as posted; empty when none.', maxLength: 200 }),
+      salaryMin: t.Optional(t.Integer({ description: 'Lowest salary, whole units.', minimum: 0 })),
+      salaryMax: t.Optional(t.Integer({ description: 'Highest salary, whole units.', minimum: 0 })),
+      currency: t.Optional(t.String({ pattern: '^[A-Z]{3}$', description: 'ISO 4217, such as USD.' })), source: str(t, 'Where you found it.', 500),
+      matchRationale: str(t, 'Why it fits the charter.', 4000), evidence: str(t, 'What the posting says that shows it.', 4000)
+    })
+  },
+  cult_record_verdict: {
+    description: 'Job hunt (Disgruntled Recruiter only): keep or reject a job, with a reason. A reject is final (job_rejected); a second keep is verdict_exists.',
+    approval: 'write',
+    args: { jobId: [text(80), true], verdict: [oneOf('keep', 'reject'), true], reason: [text(2000), true] },
+    schema: (t) => ({ jobId: str(t, 'The job (cj_<id>).', 80), verdict: t.String({ pattern: '^(keep|reject)$', description: 'keep or reject.' }), reason: str(t, 'Why.', 2000) })
+  },
+  cult_record_resume: {
+    description: 'Job hunt (Outsourcing recruiter only): record the targeted resume for a kept job: one UTF-8 .md file of at most 256 KiB in the run\'s work dir. Main keeps an immutable copy; edit the file later and you must record it again. Returns its revision and sha256. A job without a keep is job_not_kept; any other file is resume_refused.',
+    approval: 'write',
+    args: { jobId: [text(80), true], path: [text(4096), true], changeSummary: [text(4000), true] },
+    schema: (t) => ({
+      jobId: str(t, 'The job (cj_<id>).', 80), path: str(t, 'The .md file, relative to the run\'s work dir.', 4096),
+      changeSummary: str(t, 'What changed from the founding resume.', 4000)
+    })
+  },
+  cult_record_fact_check: {
+    description: 'Job hunt (Fact Checker only): verify or refute the job\'s latest resume revision against the founding documents, naming the sha256 you checked (cult_list_jobs shows it). Any other sha256 is resume_stale.',
+    approval: 'write',
+    args: { jobId: [text(80), true], resumeSha256: [(value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value), true], verdict: [oneOf('verified', 'refuted'), true], findings: [text(8000), true] },
+    schema: (t) => ({
+      jobId: str(t, 'The job (cj_<id>).', 80), resumeSha256: t.String({ pattern: '^[0-9a-f]{64}$', description: 'The sha256 of the revision you checked.' }),
+      verdict: t.String({ pattern: '^(verified|refuted)$', description: 'verified or refuted.' }), findings: str(t, 'What you checked and found.', 8000)
+    })
+  },
+  cult_withdraw_job: {
+    description: 'Job hunt: take a job off the board, with a reason.', approval: 'write',
+    args: { jobId: [text(80), true], reason: [text(2000), true] },
+    schema: (t) => ({ jobId: str(t, 'The job (cj_<id>).', 80), reason: str(t, 'Why it leaves the board.', 2000) })
+  },
+  cult_list_jobs: {
+    description: 'Job hunt: the run\'s job board, oldest first: each job\'s state, its latest recruiter verdict, latest resume revision (revision, sha256) and latest fact check; optionally only one state.',
+    approval: 'read', args: { state: [oneOf(...JOB_STATES), false] },
+    schema: (t) => ({ state: t.Optional(t.String({ pattern: `^(${JOB_STATES.join('|')})$`, description: 'Only jobs in this state.' })) })
+  }
+}
 
 const SPECS: Record<CultToolName, Spec> = {
   cult_status: {
@@ -131,7 +197,8 @@ const SPECS: Record<CultToolName, Spec> = {
     approval: 'write',
     args: { path: [text(4096), true] },
     schema: (t) => ({ path: str(t, 'The file, relative to the run\'s work dir.', 4096) })
-  }
+  },
+  ...JOB_SPECS
 }
 
 function refusal(name: string, message: string): ToolResult {

@@ -25,6 +25,7 @@ import { cliFor, terminalRig, type TerminalRig } from '../../terminals/__mocks__
 import { ompFilePaths, removeOmpFolder } from '../../terminals/ompSession'
 import { endingTerminals } from '../../terminals/terminalSessions'
 import { createCultControl, type CultControl } from '../cultControl'
+import { createCultDocuments, type CultDocuments } from '../cultDocuments'
 import { createCultLauncher, type CultLauncher } from '../cultLauncher'
 import { createCultStore, type CultStore } from '../cultStore'
 import { cheapest, parseOmpModels } from '../ompModels'
@@ -52,6 +53,10 @@ export interface CultHarness {
   council: PlanForgeCouncil
   /** The cult store's app database (`app-*` under the scratch folder); the harness closes it before removing the folder. */
   appDb: Db
+  /** Founding documents under the rig's user data, through a scripted native dialog (`picks`). */
+  documents: CultDocuments
+  /** What the documents' native dialog answers next. */
+  picks: { next: { canceled: boolean; filePaths: string[] } }
 }
 
 interface CultHarnessOptions {
@@ -146,7 +151,10 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
     rig.sessions
   )
   const appDb = openAppDatabase(mkdtempSync(join(rig.root, 'app-')))
-  const cults = createCultStore({ db: appDb, ...(options.now === undefined ? {} : { now: options.now }) })
+  // Picked files: what the native dialog answers next, set by a test (cancelled by default).
+  const picks: CultHarness['picks'] = { next: { canceled: true, filePaths: [] } }
+  const documents = createCultDocuments({ userData: rig.userData, dialog: async () => picks.next })
+  const cults = createCultStore({ db: appDb, documents, ...(options.now === undefined ? {} : { now: options.now }) })
   const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => rig.sessions.generationOf(chatId) })
   const workspaceFor = (folder: string) => {
     if (gates.resolve(folder) !== folder) throw new DomainError('unauthorized', 'That folder is not tracked by Dark Mechanicus.')
@@ -167,7 +175,7 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
     dmHome,
     bindTarget: (run) => council.bind(run)
   })
-  return { rig, pool, cults, sanctums, gates, records, grants, control, launcher, handlers: handlersOver(gates, records), dmHome, council, appDb }
+  return { rig, pool, cults, sanctums, gates, records, grants, control, launcher, handlers: handlersOver(gates, records), dmHome, council, appDb, documents, picks }
 }
 
 /**

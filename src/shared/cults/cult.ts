@@ -66,7 +66,16 @@ const CULT_EVENT_KINDS = [
   'worker_type_retired',
   'worker_type_assigned',
   /** One order the Magos sent every live acolyte (`cult_order_all`), with its mailbox message ids. */
-  'order_all'
+  'order_all',
+  /** The Job hunt board (`src/main/cults/cultJobs.ts`): a job recorded, a recruiter keep or reject, a withdrawal. */
+  'job_recorded',
+  'job_kept',
+  'job_rejected',
+  'job_withdrawn',
+  /** A targeted resume revision recorded for a kept job, and a Fact Checker's verdict on the latest one. */
+  'resume_recorded',
+  'fact_check_verified',
+  'fact_check_refuted'
 ] as const
 export type CultEventKind = (typeof CULT_EVENT_KINDS)[number]
 
@@ -90,6 +99,37 @@ const rosterSlotSchema = z.object({
   required: z.boolean()
 })
 
+/** A founding document id (`cd_<ulid>`), the staged id main handed out before the cult kept it. */
+const CULT_DOCUMENT_ID = /^cd_[0-9a-z]{26}$/
+/** A cult keeps at most 20 documents and 20 portfolio folders. */
+export const MAX_CULT_DOCUMENTS = 20
+export const MAX_PORTFOLIO_FOLDERS = 20
+
+/** The types a founding document may be, sniffed from its bytes. */
+const CULT_DOCUMENT_MIMES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain',
+  'text/markdown',
+  'image/png',
+  'image/jpeg'
+] as const
+export type CultDocumentMime = (typeof CULT_DOCUMENT_MIMES)[number]
+
+/** A founding document as the renderer sees it: never its path. */
+export interface CultDocumentView {
+  id: string
+  name: string
+  mime: CultDocumentMime
+  bytes: number
+}
+
+/**
+ * A Job hunt cult works from the person's resume, so its definition always lists at least one founding document (an
+ * edit too). The store answers this refusal with the `resume_required` code rather than `invalid_input`.
+ */
+export const RESUME_REQUIRED = 'A Job hunt cult needs at least one founding document: your resume.'
+
 /** Founding or editing a cult. `slots` replaces an editable archetype's defaults, or is a Custom cult's council. */
 export const cultInputSchema = z
   .object({
@@ -105,7 +145,11 @@ export const cultInputSchema = z
     defaultCap: capSchema.default(DEFAULT_CAP),
     acolyteGraceMs: timingSchema.default(DEFAULT_ACOLYTE_GRACE_MS),
     magosWindowMs: timingSchema.default(DEFAULT_MAGOS_WINDOW_MS),
-    slots: z.array(rosterSlotSchema).max(MAX_CAP).optional()
+    slots: z.array(rosterSlotSchema).max(MAX_CAP).optional(),
+    /** Ids of the cult's kept or newly staged documents, in order; omitted keeps them on an edit. */
+    documents: z.array(z.string().regex(CULT_DOCUMENT_ID)).max(MAX_CULT_DOCUMENTS).optional(),
+    /** Portfolio folders, in order; main keeps each as its realpath. Omitted keeps them on an edit. */
+    portfolioFolders: z.array(z.string().min(1).max(4096)).max(MAX_PORTFOLIO_FOLDERS).optional()
   })
   .superRefine((cult, ctx) => {
     if ((cult.scope === 'folder') !== (cult.folderPath !== null))
@@ -114,6 +158,8 @@ export const cultInputSchema = z
       ctx.addIssue({ code: 'custom', path: ['scope'], message: 'A Plan Forge cult works in a folder.' })
     if (cult.archetype === 'plan_forge' && cult.targetEpicId === null)
       ctx.addIssue({ code: 'custom', path: ['targetEpicId'], message: 'A Plan Forge cult needs a target epic.' })
+    if (cult.archetype === 'job_hunt' && (cult.documents ?? []).length === 0)
+      ctx.addIssue({ code: 'custom', path: ['documents'], message: RESUME_REQUIRED, params: { code: 'resume_required' } })
   })
 export type CultInput = z.input<typeof cultInputSchema>
 /** A cult definition after validation and defaults. */
@@ -222,6 +268,10 @@ export interface CultView {
   magosWindowMs: number
   /** The materialized roster, in order. */
   slots: RosterSlot[]
+  /** Founding documents, in order. */
+  documents: CultDocumentView[]
+  /** Portfolio folders (realpaths), in order. */
+  portfolioFolders: string[]
   createdAt: string
   updatedAt: string
 }
