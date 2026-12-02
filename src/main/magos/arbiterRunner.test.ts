@@ -1,5 +1,5 @@
 import { ChildProcess, type spawn as Spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, watch } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, watch } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import type * as FsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -32,7 +32,8 @@ let dirs: string[]
 let runs: { result: Promise<unknown>; cancel(): void }[]
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'dm-arbiter-test-'))
+  // The real path, so the directory the runner creates under it matches the cwd its child reports (macOS /private/var).
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-arbiter-test-')))
   dirs = []
   runs = []
   vi.clearAllMocks()
