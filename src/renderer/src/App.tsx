@@ -309,7 +309,7 @@ function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
   if (view.kind === 'settings') return <SettingsView />
   if (view.kind === 'cult') {
-    return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} kit={props.terminalKit} scheduler={props.scheduler}
+    return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
   }
   if ((view.kind === 'epic' || view.kind === 'kanban' || view.kind === 'metrics' || view.kind === 'learnings') && view.folder.forgeParent) {

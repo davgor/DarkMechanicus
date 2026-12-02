@@ -71,6 +71,8 @@ interface Props {
    * prompt answers, only a Watch only badge. The Agents rail stays available.
    */
   watchOnly?: boolean
+  /** Whether the header offers the Terminal button (default). A cult member's chat passes false: it cannot switch surface. */
+  terminal?: boolean
 }
 
 /** Key local drafts and in-flight UI state to the chat, just like the model subscription. */
@@ -163,7 +165,7 @@ function ChatStage(props: { folder: string | null; chatId: string; chat: RailCha
 
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, skitarii, browser, shareImages, backdrop, watchOnly
+  epic, skitarii, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -176,7 +178,7 @@ function ChatView({
   const railId = useId()
   const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
-  const controls = chatControls(watchOnly, busy, command, { interrupt, setSurface, answer })
+  const controls = chatControls({ watchOnly, terminal }, busy, command, { interrupt, setSurface, answer })
   const { stop } = controls
   const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
@@ -184,7 +186,7 @@ function ChatView({
       onKeyDown={(event) => escapeStops(event, stop)}>
       <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
-        terminal={controls.terminal}
+        terminal={controls.terminal} watchOnly={controls.watchOnly === true}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">
         <div className="agent-chat-main">
@@ -225,14 +227,15 @@ interface Steering {
 
 /**
  * The chat's steering controls: Stop, Terminal and prompt answers. A watch-only chat gets none of them, so it can never
- * interrupt, switch surface or answer (and, with no Stop, mounts no Composer to send from).
+ * interrupt, switch surface or answer (and, with no Stop, mounts no Composer to send from); `terminal: false` drops only
+ * the Terminal switch.
  */
-function chatControls(watchOnly: boolean | undefined, busy: boolean, command: ChatCommand, steering: Steering) {
+function chatControls({ watchOnly, terminal }: Pick<Props, 'watchOnly' | 'terminal'>, busy: boolean, command: ChatCommand, steering: Steering) {
   if (watchOnly) return { watchOnly: true, stop: undefined, terminal: null, answer: undefined }
   return {
     watchOnly: undefined,
     stop: (): void => { if (busy) void command.run(steering.interrupt) },
-    terminal: (): void => { void command.run(() => steering.setSurface('terminal')) },
+    terminal: terminal === false ? null : (): void => { void command.run(() => steering.setSurface('terminal')) },
     answer: steering.answer
   }
 }
@@ -295,9 +298,9 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
   )
 }
 
-/** The chat's header; `terminal` null is a watch-only chat: a Watch only badge in place of the Terminal button. */
-function ChatHeader({ state, agentLabel, acting, terminal, agents }: {
-  state: ChatState; agentLabel: string; acting: boolean; terminal: (() => void) | null
+/** The chat's header: the Terminal button when `terminal` is given, or a Watch only badge for a watch-only chat. */
+function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, agents }: {
+  state: ChatState; agentLabel: string; acting: boolean; terminal: (() => void) | null; watchOnly: boolean
   agents: { open: boolean; toggle(): void; controls: string } | null
 }): JSX.Element {
   const disabled = state.status !== 'idle' || state.pending !== null || acting
@@ -313,7 +316,8 @@ function ChatHeader({ state, agentLabel, acting, terminal, agents }: {
       </button>}
       {terminal ? <span title={disabled ? 'Terminal is available when the agent is idle with no pending prompt or command.' : 'Continue this session in Terminal'}>
         <button className="btn btn-sm" type="button" disabled={disabled} onClick={terminal}>Terminal</button>
-      </span> : <span className="chat-chip agent-chat-watch-only">Watch only</span>}
+      </span> : null}
+      {watchOnly ? <span className="chat-chip agent-chat-watch-only">Watch only</span> : null}
     </header>
   )
 }

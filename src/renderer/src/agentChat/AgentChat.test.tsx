@@ -196,6 +196,18 @@ it('consumes the approval scenario and disables Terminal even when the agent is 
   expect(terminal).toHaveProperty('disabled', false)
 })
 
+it('offers no Terminal button to a chat that cannot switch surface, yet stays interactive with no Watch only badge', async () => {
+  const api = new FakeAgentChat()
+  render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} terminal={false} />)
+  await settle()
+  expect(screen.queryByRole('button', { name: 'Terminal' })).toBe(null)
+  expect(screen.queryByText('Watch only')).toBe(null)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message Magos' }), { target: { value: 'hi' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await settle()
+  expect(api.callsOf('send')).toEqual([[{ ...ref, text: 'hi' }]])
+})
+
 const FOLDER_KEY = '00000000000000000000000000000001'
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const staged = agentChatScenarios.images.staged ?? []
