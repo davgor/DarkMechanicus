@@ -7,6 +7,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createActivityBindings } from '../agents/activityBindings'
 import { createChatStore, type ChatRef } from '../agents/chatStore'
 import { agentChatRig, filesUnder } from './__mocks__/agentChatRig'
+import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
 import { createAgentChatSessions, type AgentChatSessionsDeps } from './agentChatSessions'
 import { folderStoreId } from './folderStoreId'
 import { DomainError } from '../../core/errors'
@@ -35,7 +36,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
-function rig(kind: 'claude' | 'omp' = 'claude', overrides: Parameters<typeof agentChatRig>[1] = {}, fixture?: string) {
+function rig(kind: 'claude' | 'omp' | 'codex' = 'claude', overrides: Parameters<typeof agentChatRig>[1] = {}, fixture?: string) {
   const value = agentChatRig(kind, overrides, fixture)
   cleanups.push(value.cleanup)
   return value
@@ -2049,5 +2050,258 @@ describe('omp GUI launch: its descriptor across the launch lifecycle (DM-1118)',
     expect(r.specs).toHaveLength(1)
     expect(existsSync(path)).toBe(true)
     expect(r.files(chat)).toEqual([`${r.bindings[0]!.generation}.json`])
+  })
+})
+
+/** The Codex app-server frames main wrote, parsed, in order. */
+const codexFrames = (r: Rig) => r.writes.map(line => JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown })
+const sentCodex = (r: Rig, method: string) => codexFrames(r).filter(frame => frame.method === method)
+const codexKinds = (r: Rig, chat: ChatRef) => r.store.readTranscript(chat)!.items.map(item => item.kind)
+/** A Codex chat over the fake codex (`fakeCodex.mjs`), connected by its `fake-codex` shim's path. */
+function codexChat(r: Rig, firstPrompt?: string, patch: Partial<ChatRecord> = {}): ChatRecord {
+  const chat = r.newChat(firstPrompt)
+  return Object.keys(patch).length ? r.store.updateChat(chat, patch as Parameters<Rig['store']['updateChat']>[1]) : chat
+}
+
+describe('codex native GUI start and stream', () => {
+  it('is admitted only after the thread/start response, stores its thread id, and streams the kickoff as the first turn/start', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[text] hello')
+    const snapshot = await r.sessions.start(chat)
+    // The start returns once the thread exists: initialize, initialized and thread/start went first, in that order.
+    expect(codexFrames(r).slice(0, 3).map(frame => frame.method)).toEqual(['initialize', 'initialized', 'thread/start'])
+    expect(snapshot).toMatchObject({ surface: 'gui' })
+    const threadId = r.store.getChat(chat)!.sessionId
+    expect(threadId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(r.store.getChat(chat)).toMatchObject({ sessionStarted: true, kickoffSent: true, firstPromptDelivery: 'submitted' })
+    const [turnStart] = sentCodex(r, 'turn/start')
+    expect(turnStart.params).toMatchObject({ threadId, input: [{ type: 'text', text: '[text] hello' }], approvalsReviewer: 'user',
+      disabledPluginIds: expect.arrayContaining(['computer-use@openai-bundled', 'browser@openai-bundled']) })
+    expect(sentCodex(r, 'thread/start')[0].params).not.toHaveProperty('disabledPluginIds')
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && codexKinds(r, chat).includes('assistant_text'))
+    expect(r.store.readTranscript(chat)!.items.find(item => item.kind === 'assistant_text')).toMatchObject({ text: 'pong' })
+    expect(r.pushes.some(event => event.type === 'delta')).toBe(true)
+    // Codex gets no settings or Skitarii files: only the instructions file, whose text goes over the protocol.
+    expect(existsSync(join(r.userData, 'agents', 'settings', `${chat.id}.json`))).toBe(false)
+    expect(existsSync(join(r.userData, 'agents', 'omp', chat.id))).toBe(false)
+    expect(sentCodex(r, 'thread/start')[0].params).toMatchObject({ developerInstructions: expect.stringContaining('Dark Mechanicus') })
+    expect(sentCodex(r, 'plugin/list')).toEqual([])
+    expect(r.children[0]!.pid).toBeDefined()
+  })
+
+  it('answers a codex start for a custom-free, codex-only person instead of refusing it as no GUI-capable agent', async () => {
+    const r = rig('codex'), chat = codexChat(r)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    expect(r.steps).toEqual(['auth', 'issue', 'spawn', 'bind'])
+  })
+})
+
+describe('codex native GUI prompts', () => {
+  it('holds a command approval, never asks the arbiter, and writes the answer as the request reply', async () => {
+    const r = rig('codex'), m = magos(r, { verdict: { decision: 'allow_once', reason: 'never asked' } })
+    const chat = r.store.createChat({ folder: r.repo, agent: 'codex', role: 'orchestrator', runId: RUN, allowSave: false, model: null, surface: 'gui', firstPrompt: '[approval]' })
+    await r.sessions.start(chat)
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    const pending = r.sessions.snapshot(chat).pending!
+    expect(pending).toMatchObject({ kind: 'approval', arbitration: { state: 'off', reason: null } })
+    expect(m.startArbiter).not.toHaveBeenCalled()
+    // Replayed on attach: a fresh snapshot holds the same prompt.
+    expect(r.sessions.snapshot(chat).pending).toEqual(pending)
+    await r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })
+    expect(codexFrames(r)).toContainEqual({ id: 0, result: { decision: 'accept' } })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'approval_request' || item.kind === 'approval_decision')).toEqual([
+      expect.objectContaining({ kind: 'approval_request', requestId: pending.id, category: 'command' }),
+      expect.objectContaining({ kind: 'approval_decision', requestId: pending.id, decision: 'allow_once', decidedBy: 'person' })
+    ])
+    expect(r.sessions.snapshot(chat).pending).toBeNull()
+  })
+
+  it('answers a question with the chosen option, and refuses an answer it does not offer', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[question]')
+    await r.sessions.start(chat)
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    const pending = r.sessions.snapshot(chat).pending!
+    expect(pending).toMatchObject({ kind: 'question', title: 'Which colour do you prefer?' })
+    expect(() => r.sessions.answer(chat, { promptId: pending.id, optionId: 'option_9' })).rejects.toMatchObject({ code: 'invalid_input' })
+    await r.sessions.answer(chat, { promptId: pending.id, optionId: 'option_0' })
+    expect(codexFrames(r)).toContainEqual({ id: 0, result: { answers: { colour: { answers: ['Red (Recommended)'] } } } })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(r.store.readTranscript(chat)!.items.find(item => item.kind === 'user_message' && item.text === 'Red (Recommended)')).toBeDefined()
+  })
+})
+
+describe('codex native GUI steer and Stop', () => {
+  it('steers a running turn with turn/steer and its expectedTurnId', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[steer] count'), lines = heldLines(r)
+    await r.sessions.start(chat)
+    // The fake holds this turn mid-reply until turn/steer; turn/started has given its id.
+    await eventually(() => lines.seen.some(raw => raw.includes('"method":"turn/started"')))
+    await r.sessions.send(chat, { text: 'Stop counting' })
+    const [turnStart] = sentCodex(r, 'turn/start'), [steer] = sentCodex(r, 'turn/steer')
+    expect(steer.params).toMatchObject({ threadId: turnStart.params!.threadId, expectedTurnId: expect.any(String), input: [{ type: 'text', text: 'Stop counting' }] })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(sentCodex(r, 'turn/start')).toHaveLength(1)
+    expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'user_message').map(item => item.text)).toEqual(['[steer] count', 'Stop counting'])
+  })
+
+  it('Stop sends turn/interrupt with the active turn id, stores turn_stopped and goes idle', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[interrupt] essay'), lines = heldLines(r)
+    await r.sessions.start(chat)
+    // The fake holds this turn mid-reply until turn/interrupt; turn/started has given its id.
+    await eventually(() => lines.seen.some(raw => raw.includes('"method":"turn/started"')))
+    await r.sessions.interrupt(chat)
+    const [interrupt] = sentCodex(r, 'turn/interrupt')
+    expect(interrupt.params).toEqual({ threadId: r.store.getChat(chat)!.sessionId, turnId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(codexKinds(r, chat)).toContain('turn_stopped')
+    expect(r.children[0]!.pid !== undefined && alive(r.children[0]!.pid)).toBe(true)
+  })
+  it('a Stop before the turn id is known is sent once it arrives; with no turn Stop sends nothing', async () => {
+    const r = rig('codex'), chat = codexChat(r), gate = heldLines(r)
+    await r.sessions.start(chat)
+    await r.sessions.interrupt(chat)
+    expect(sentCodex(r, 'turn/interrupt')).toEqual([])
+    // The turn/start response and turn/started, which carry the turn id, are held until after Stop.
+    gate.hold = true
+    await r.sessions.send(chat, { text: '[interrupt] essay' })
+    await r.sessions.interrupt(chat)
+    expect(sentCodex(r, 'turn/interrupt')).toEqual([])
+    await eventually(() => gate.held.length > 0)
+    gate.release()
+    await eventually(() => sentCodex(r, 'turn/interrupt').length === 1)
+    expect(sentCodex(r, 'turn/interrupt')[0].params).toEqual({ threadId: r.store.getChat(chat)!.sessionId, turnId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(codexKinds(r, chat)).toContain('turn_stopped')
+  })
+})
+
+/** Records every stdout line (`seen`), holding them while `hold` is set; `release` delivers the held ones in order. */
+function heldLines(r: Rig) {
+  const start = r.deps.startProcess!
+  const gate = { hold: false, seen: [] as string[], held: [] as string[], deliver: (_raw: string): void => undefined,
+    release: () => { gate.hold = false; for (const raw of gate.held.splice(0)) gate.deliver(raw) } }
+  r.deps.startProcess = spec => {
+    const child = start(spec)
+    return { ...child, onLine: listener => {
+      gate.deliver = listener
+      return child.onLine(raw => { gate.seen.push(raw); if (gate.hold) gate.held.push(raw); else listener(raw) })
+    } }
+  }
+  return gate
+}
+
+/** Replaces the response to the latest `thread/resume` main sent with `error` (the codes and texts `resume_errors` recorded). */
+function refuseResume(r: Rig, message: string) {
+  const start = r.deps.startProcess!
+  r.deps.startProcess = spec => {
+    const child = start(spec)
+    return { ...child, onLine: listener => child.onLine(raw => {
+      const frame = JSON.parse(raw) as { id?: unknown; method?: string }
+      const resume = sentCodex(r, 'thread/resume').at(-1)
+      if (frame.method === undefined && resume !== undefined && frame.id === resume.id && !refused.has(resume.id!)) {
+        refused.add(resume.id!)
+        listener(JSON.stringify({ error: { code: -32600, message }, id: frame.id }))
+      } else listener(raw)
+    }) }
+  }
+  const refused = new Set<number>()
+}
+
+describe('codex native GUI resume', () => {
+  it('resumes the stored thread with excludeTurns on the next start, keeping its id', async () => {
+    const r = rig('codex'), chat = codexChat(r)
+    await r.sessions.start(chat)
+    const threadId = r.store.getChat(chat)!.sessionId
+    await r.sessions.stop(chat)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    expect(sentCodex(r, 'thread/resume').map(frame => frame.params)).toEqual([expect.objectContaining({ threadId, excludeTurns: true, approvalsReviewer: 'user' })])
+    expect(r.store.getChat(chat)!.sessionId).toBe(threadId)
+  })
+
+  it('starts a new thread only on the pinned not-found error, recording it, and stores the new id', async () => {
+    const r = rig('codex'), stale = '00000000-0000-7000-8000-000000000000'
+    const chat = codexChat(r, undefined, { sessionId: stale, sessionStarted: true })
+    refuseResume(r, `no rollout found for thread id ${stale}`)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    expect(sentCodex(r, 'thread/resume')).toHaveLength(1)
+    expect(sentCodex(r, 'thread/start')).toHaveLength(1)
+    expect(r.store.readTranscript(chat)!.items).toContainEqual(expect.objectContaining({ kind: 'error', message: 'Previous Codex thread not found; started a new one.' }))
+    expect(r.store.getChat(chat)!.sessionId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(r.store.getChat(chat)!.sessionId).not.toBe(stale)
+  })
+
+  it('fails the start on any other resume error and keeps the stored id', async () => {
+    const r = rig('codex'), stored = '01a237c7-a863-7f73-9160-82ca45e22707'
+    const chat = codexChat(r, undefined, { sessionId: stored, sessionStarted: true })
+    refuseResume(r, `thread ${stored} already has an active writer`)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(sentCodex(r, 'thread/start')).toEqual([])
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: expect.stringContaining('already has an active writer') }))
+    expect(r.store.getChat(chat)!.sessionId).toBe(stored)
+    expect(r.sessions.isLive(chat)).toBe(false)
+  })
+})
+
+describe('codex legacy terminal chat switching to the GUI', () => {
+  /** A Codex chat its terminal started: `sessionStarted` with no thread id, which `codexLaunch` never learns. */
+  const legacy = (r: Rig) => codexChat(r, undefined, { surface: 'terminal', sessionStarted: true })
+
+  it('asks first, changes nothing without a yes, then starts a new Codex thread', async () => {
+    const r = rig('codex'), chat = legacy(r)
+    await expect(r.sessions.setSurface(chat, 'gui')).rejects.toMatchObject({ code: 'busy' })
+    const refuse = vi.fn(async () => false)
+    await expect(r.sessions.setSurface(chat, 'gui', refuse)).rejects.toMatchObject({ code: 'cancelled' })
+    expect([refuse.mock.calls.length, r.store.getChat(chat)!.surface]).toEqual([1, 'terminal'])
+    const confirm = vi.fn(async () => true)
+    expect(await r.sessions.setSurface(chat, 'gui', confirm)).toMatchObject({ surface: 'gui' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: chat.id }))
+    await r.sessions.start(chat)
+    expect([sentCodex(r, 'thread/resume'), sentCodex(r, 'thread/start').length]).toEqual([[], 1])
+    expect(r.store.getChat(chat)!.sessionId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('a Codex chat that already has a thread id switches without asking', async () => {
+    const r = rig('codex'), chat = codexChat(r, undefined, { surface: 'terminal', sessionStarted: true, sessionId: '01a237c7-a863-7f73-9160-82ca45e22707' })
+    expect(await r.sessions.setSurface(chat, 'gui')).toMatchObject({ surface: 'gui' })
+  })
+})
+
+describe('codex native GUI disposal ends the process tree', () => {
+  /**
+   * A Codex app-server that ignores stdin EOF, with a child of its own (the probe saw one that did not exit): quit,
+   * untrack and agent removal end both through the process-tree kill.
+   */
+  function lingeringRig() {
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm codex tree ')))
+    const { fixture, log } = lingeringCodex(directory)
+    const r = rig('codex', {}, fixture)
+    cleanups.push(async () => { removeScratch(directory) })
+    return { r, log }
+  }
+  const treeAlive = (log: string) => codexTreePids(log).map(alive)
+
+  it('on quit (dispose)', async () => {
+    const { r, log } = lingeringRig(), chat = codexChat(r)
+    await r.sessions.start(chat)
+    expect(treeAlive(log)).toEqual([true, true])
+    await r.sessions.dispose()
+    expect(treeAlive(log)).toEqual([false, false])
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+
+  it('on untrack (releaseFolder)', async () => {
+    const { r, log } = lingeringRig(), chat = codexChat(r)
+    await r.sessions.start(chat)
+    const seen: boolean[][] = []
+    await r.sessions.releaseFolder(r.repo, async () => { seen.push(treeAlive(log)) })
+    expect(seen).toEqual([[false, false]])
+    expect(r.sessions.isLive(chat)).toBe(false)
+  })
+
+  it('on agent removal (endAgent)', async () => {
+    const { r, log } = lingeringRig(), chat = codexChat(r)
+    await r.sessions.start(chat)
+    await r.sessions.endAgent('codex')
+    expect([treeAlive(log), r.revoked, r.sessions.isLive(chat)]).toEqual([[false, false], ['grant-1'], false])
   })
 })

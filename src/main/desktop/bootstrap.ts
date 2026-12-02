@@ -733,6 +733,7 @@ function createGuiChats(
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     platform: process.platform,
     env: process.env,
+    appVersion: app.getVersion(),
     push: createAgentChatPush(() => BrowserWindow.getAllWindows())
   })
 }
@@ -755,11 +756,12 @@ function startAgentChats(
   ipc: Pick<IpcMain, 'handle'>,
   registry: Pick<FolderRegistry, 'resolve'>,
   sessions: AgentChatSessions,
-  { models, store, workspaces, chatImages }: {
+  { models, store, workspaces, chatImages, agents }: {
     models: OmpModels
     store: Pick<ChatStore, 'getChat'>
     workspaces: Pick<WorkspacePool, 'get' | 'background'>
     chatImages: Pick<ChatImages, 'read'>
+    agents: Pick<AgentRegistry, 'get'>
   }
 ): void {
   const confirmTerminalStop = nativeTerminalStopConfirmation<WebContents, BrowserWindow>({
@@ -767,7 +769,8 @@ function startAgentChats(
       const window = BrowserWindow.fromWebContents(sender)
       return window === null || window.isDestroyed() ? null : window
     },
-    showMessageBox: (window, options) => dialog.showMessageBox(window, options)
+    showMessageBox: (window, options) => dialog.showMessageBox(window, options),
+    agentKind: chat => agents.get(chat.agent)?.kind
   })
   const handlers = createAgentChatHandlers({
     registry, sessions, confirmTerminalStop, models,
@@ -1640,7 +1643,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const ompModels = skitariiModels(agentChats, agents, store)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
+  startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages, agents })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, terminals, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
