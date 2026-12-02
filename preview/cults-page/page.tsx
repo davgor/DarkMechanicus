@@ -210,6 +210,24 @@ async function driveChamber(): Promise<void> {
   if (state === 'live' || state.startsWith('order-all') || state === 'sprite-inspector') await tick(state === 'live' ? 700 : 450)
 }
 
+/** The Found a cult dialog's Documents section: two staged documents, then (for the error state) a refused third. */
+async function driveFound(): Promise<void> {
+  // Each state spelled `state === '<name>'`, so the capture script finds it in this source.
+  if (!(state === 'found-documents' || state === 'found-documents-error')) return
+  cults.documentPicks = [{ ok: true, data: [
+    { stagedId: 'cd_01m8resume00000000000000000', name: 'David Gorden resume.pdf', mime: 'application/pdf', bytes: 184_320 },
+    { stagedId: 'cd_01m8cover000000000000000000', name: 'cover-letter.md', mime: 'text/markdown', bytes: 3_412 }
+  ] }]
+  if (state === 'found-documents-error') cults.documentPicks.push({ ok: false, error: { code: 'document_too_large', message: 'portfolio-reel.pdf is over 10 MiB.' } })
+  click(byLabel('Found a cult'))
+  await tick()
+  click(buttonNamed('Add documents…'))
+  await tick()
+  if (state === 'found-documents-error') click(buttonNamed('Add documents…'))
+  await tick()
+  document.querySelector('.cult-founding-files')?.scrollIntoView({ block: 'start' })
+}
+
 /** Real DOM clicks to reach the state. */
 async function drive(): Promise<void> {
   await tick(600)
@@ -223,6 +241,7 @@ async function drive(): Promise<void> {
   // The chamber's walk-ins settle before the capture.
   await tick(4000)
   await driveChamber()
+  await driveFound()
   document.getElementById('root')?.setAttribute('data-ready', state)
 }
 

@@ -30,9 +30,9 @@ afterEach(cleanup)
 
 type Scope = BoundFunctions<typeof queries>
 
-async function open(cult?: Parameters<typeof FoundCultDialog>[0]['cult']): Promise<Scope> {
+async function open(cult?: Parameters<typeof FoundCultDialog>[0]['cult'], locked = false): Promise<Scope> {
   render(
-    <FoundCultDialog folders={[alpha, beta]} cult={cult}
+    <FoundCultDialog folders={[alpha, beta]} cult={cult} pickers={cults} locked={locked}
       onSubmit={(input) => { submitted.push(input); return Promise.resolve(null) }}
       onClose={() => { closed += 1 }} />
   )
@@ -84,7 +84,7 @@ describe('FoundCultDialog defaults', () => {
     expect(submitted).toEqual([{
       scope: 'folder', folderPath: alpha.path, name: 'Shrine Builders', charter: 'Build the Gerry Shrine.', archetype: 'general',
       targetEpicId: null, magosName: 'Magos Cawl', magosModelId: 'anthropic/claude-haiku', defaultTimeLimitMs: 30 * 60_000,
-      defaultCap: 6, acolyteGraceMs: 3 * 60_000, magosWindowMs: 2 * 60_000
+      defaultCap: 6, acolyteGraceMs: 3 * 60_000, magosWindowMs: 2 * 60_000, documents: [], portfolioFolders: []
     }])
     expect(closed).toBe(1)
   })
@@ -348,7 +348,7 @@ describe('FoundCultDialog Custom roster', () => {
 
 describe('FoundCultDialog refusal', () => {
   it('keeps the dialog open with the reason main gave', async () => {
-    render(<FoundCultDialog folders={[alpha]} onSubmit={() => Promise.resolve('The folder is no longer tracked.')} onClose={() => { closed += 1 }} />)
+    render(<FoundCultDialog folders={[alpha]} pickers={cults} onSubmit={() => Promise.resolve('The folder is no longer tracked.')} onClose={() => { closed += 1 }} />)
     await settle()
     const dialog = within(screen.getByRole('dialog'))
     await fillRequired(dialog)
@@ -392,7 +392,7 @@ describe('FoundCultDialog plan and model refusals', () => {
 
 describe('FoundCultDialog without folders and with custom labels', () => {
   it('defaults to No folder when no folder is tracked, and saves a sanctum cult', async () => {
-    render(<FoundCultDialog folders={[]} onSubmit={(value) => { submitted.push(value); return Promise.resolve(null) }} onClose={() => { closed += 1 }} />)
+    render(<FoundCultDialog folders={[]} pickers={cults} onSubmit={(value) => { submitted.push(value); return Promise.resolve(null) }} onClose={() => { closed += 1 }} />)
     await settle()
     const dialog = within(screen.getByRole('dialog'))
     expect((dialog.getByLabelText('Workspace') as HTMLSelectElement).value).toBe('')
@@ -407,5 +407,92 @@ describe('FoundCultDialog without folders and with custom labels', () => {
     const items = within(dialog.getByRole('region', { name: 'Roster' })).getAllByRole('listitem')
     expect(items[0]!.querySelector('.cult-slot-label')?.textContent).toBe('Interface warden')
     expect(items[1]!.querySelector('.cult-slot-label')).toBeNull()
+  })
+})
+
+const RESUME = { stagedId: 'cd_01m8resume00000000000000000', name: 'resume.pdf', mime: 'application/pdf' as const, bytes: 184_320 }
+const COVER = { stagedId: 'cd_01m8cover000000000000000000', name: 'cover.md', mime: 'text/markdown' as const, bytes: 3_412 }
+const KEPT = { id: 'cd_01m8kept0000000000000000000', name: 'portfolio.png', mime: 'image/png' as const, bytes: 512 }
+
+const section = (dialog: Scope, name: string): Scope => within(dialog.getByRole('region', { name }))
+const rowsOf = (scope: Scope): string[] => scope.queryAllByRole('listitem').map((item) => item.textContent ?? '')
+
+async function press(scope: Scope, name: string): Promise<void> {
+  fireEvent.click(scope.getByRole('button', { name }))
+  await settle()
+}
+
+describe('FoundCultDialog documents and portfolio folders', () => {
+  it('adds two documents and a folder, then saves their ids and the folder in order', async () => {
+    cults.documentPicks = [{ ok: true, data: [RESUME, COVER] }]
+    cults.folderPicks = [{ ok: true, data: '/home/u/portfolio' }]
+    const dialog = await open()
+    const documents = section(dialog, 'Documents')
+    expect(documents.getByText('0 / 20')).toBeTruthy()
+    await press(documents, 'Add documents…')
+    expect(rowsOf(documents)).toEqual(['resume.pdfPDF180.0 KBRemove', 'cover.mdMarkdown3.3 KBRemove'])
+    expect(documents.getByText('2 / 20')).toBeTruthy()
+    await press(section(dialog, 'Portfolio folders'), 'Add folder…')
+    expect(section(dialog, 'Portfolio folders').getByText('Read-only: members may read these folders, never change them.')).toBeTruthy()
+    await fillRequired(dialog)
+    await save(dialog)
+    expect(cults.pickCalls).toEqual([['pickDocuments', 0], ['pickPortfolioFolder', 0]])
+    expect(submitted).toEqual([expect.objectContaining({ documents: [RESUME.stagedId, COVER.stagedId], portfolioFolders: ['/home/u/portfolio'] })])
+  })
+
+  it('removes a document and a folder, and ignores a cancelled pick or a folder already listed', async () => {
+    cults.folderPicks = [{ ok: true, data: null }, { ok: true, data: '/home/u/work' }]
+    const dialog = await open(cultView({ documents: [KEPT, { ...KEPT, id: 'cd_01m8two00000000000000000000', name: 'two.txt', mime: 'text/plain', bytes: 2 * 1024 * 1024 }], portfolioFolders: ['/home/u/work', '/home/u/old'] }))
+    const documents = section(dialog, 'Documents')
+    expect(rowsOf(documents)).toEqual(['portfolio.pngPNG512 BRemove', 'two.txtText2.0 MBRemove'])
+    await press(documents, 'Remove portfolio.png')
+    const folders = section(dialog, 'Portfolio folders')
+    await press(folders, 'Add folder…')
+    await press(folders, 'Add folder…')
+    await press(folders, 'Remove /home/u/old')
+    expect(rowsOf(folders)).toEqual(['/home/u/workRemove'])
+    await save(dialog)
+    expect(cults.pickCalls).toEqual([['pickPortfolioFolder', 2], ['pickPortfolioFolder', 2]])
+    expect(submitted).toEqual([expect.objectContaining({ documents: ['cd_01m8two00000000000000000000'], portfolioFolders: ['/home/u/work'] })])
+  })
+
+  it('shows a refused file inline, lists nothing for it, and clears the message on the next pick', async () => {
+    cults.documentPicks = [{ ok: true, data: [RESUME] }, { ok: false, error: { code: 'document_too_large', message: 'reel.pdf is over 10 MiB.' } }, { ok: true, data: [] }]
+    const dialog = await open()
+    const documents = section(dialog, 'Documents')
+    await press(documents, 'Add documents…')
+    await press(documents, 'Add documents…')
+    expect(documents.getByRole('alert').textContent).toBe('reel.pdf is over 10 MiB.')
+    expect(rowsOf(documents)).toEqual(['resume.pdfPDF180.0 KBRemove'])
+    expect(cults.pickCalls).toEqual([['pickDocuments', 0], ['pickDocuments', 1]])
+    await press(documents, 'Add documents…')
+    expect(documents.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('FoundCultDialog documents and portfolio folders refused or locked', () => {
+  it('shows a refused folder inline', async () => {
+    cults.folderPicks = [{ ok: false, error: { code: 'portfolio_refused', message: 'A portfolio folder cannot hold or lie inside Dark Mechanicus user data.' } }]
+    const dialog = await open()
+    const folders = section(dialog, 'Portfolio folders')
+    await press(folders, 'Add folder…')
+    expect(folders.getByRole('alert').textContent).toBe('A portfolio folder cannot hold or lie inside Dark Mechanicus user data.')
+    expect(rowsOf(folders)).toEqual([])
+  })
+
+  it('disables both sections with the stop-the-run note while the cult has an active run', async () => {
+    const dialog = await open(cultView({ documents: [KEPT], portfolioFolders: ['/home/u/work'] }), true)
+    expect(dialog.getByRole('note').textContent).toBe('Stop the run to change documents.')
+    for (const name of ['Add documents…', 'Remove portfolio.png', 'Add folder…', 'Remove /home/u/work'])
+      expect((dialog.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('offers no Add once a section holds 20', async () => {
+    const documents = Array.from({ length: 20 }, (_, index) => ({ ...KEPT, id: `cd_${String(index).padStart(26, '0')}`, name: `d${index}.png` }))
+    const portfolioFolders = Array.from({ length: 20 }, (_, index) => `/home/u/f${index}`)
+    const dialog = await open(cultView({ documents, portfolioFolders }))
+    expect(section(dialog, 'Documents').getByText('20 / 20')).toBeTruthy()
+    expect((dialog.getByRole('button', { name: 'Add documents…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((dialog.getByRole('button', { name: 'Add folder…' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

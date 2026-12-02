@@ -11,7 +11,9 @@ import { runCommand } from '../api/dm'
 import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
 import { RosterEditor } from './RosterEditor'
+import { FoundingFiles } from './FoundingFiles'
 import { checkDraft, chooseArchetype, draftOf, newDraft, type DraftCheck, type FoundCultDraft } from './foundCultForm'
+import type { CultPickers } from './useCults'
 import './cults.css'
 
 type Models = { status: 'loading' } | { status: 'ready'; view: CultModelsView }
@@ -24,6 +26,10 @@ interface FoundCultDialogProps {
   folders: readonly TrackedFolderView[]
   /** The cult being edited; absent to found a new one. */
   cult?: CultView
+  /** Main's native pickers for the Documents and Portfolio folders sections. */
+  pickers: CultPickers
+  /** The edited cult has an active run, so its documents and folders cannot change. */
+  locked?: boolean
   /** Resolves with null once saved (the dialog then closes), or the reason it was refused. */
   onSubmit(input: CultDefinitionInput): Promise<string | null>
   onClose(): void
@@ -257,6 +263,7 @@ export function FoundCultDialog(props: FoundCultDialogProps): JSX.Element {
         <FormRow label="Charter" error={errors.charter}>
           {(id, describedBy) => <textarea id={id} className="input" rows={4} value={draft.charter} maxLength={32_000} aria-describedby={describedBy} onChange={(event) => change({ charter: event.target.value })} />}
         </FormRow>
+        <FoundingFiles draft={draft} change={change} pickers={props.pickers} locked={props.locked === true} />
         <PlaceFields draft={draft} folders={props.folders} change={change} errors={errors} />
         <MagosFields draft={draft} change={change} errors={errors} />
         <LimitFields draft={draft} change={change} errors={errors} />

@@ -262,3 +262,65 @@ button.cult-member:hover {
 .cult-advanced .field + .field {
   margin-top: 10px;
 }
+
+.cult-founding-files {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cult-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.cult-files .field-hint,
+.cult-files .form-error {
+  margin: 0;
+}
+
+.cult-files-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cult-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cult-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.cult-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cult-file-size {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cult-files-locked {
+  margin: 0;
+}

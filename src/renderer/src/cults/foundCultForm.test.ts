@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkDraft, chooseArchetype, moveSlot, newDraft, type FoundCultDraft } from './foundCultForm'
+import { cultView } from '../__mocks__/fakeCults'
+import { checkDraft, chooseArchetype, draftOf, moveSlot, newDraft, type FoundCultDraft } from './foundCultForm'
 
 const ready = (patch: Partial<FoundCultDraft> = {}): FoundCultDraft => ({ ...newDraft('Magos Cawl', null), name: 'Shrine Builders', charter: 'Build it.', ...patch })
 
@@ -32,5 +33,25 @@ describe('checkDraft refusals', () => {
 
   it('saves the parsed timings once nothing is refused', () => {
     expect(checkDraft(ready({ acolyteGrace: '45s', magosWindow: '10m' })).input).toMatchObject({ acolyteGraceMs: 45_000, magosWindowMs: 600_000 })
+  })
+})
+
+describe('checkDraft documents and portfolio folders', () => {
+  const kept = { id: 'cd_01m8kept0000000000000000000', name: 'resume.pdf', mime: 'application/pdf' as const, bytes: 1024 }
+
+  it('starts a new cult with none, and sends them through the definition in order', () => {
+    expect(checkDraft(ready()).input).toMatchObject({ documents: [], portfolioFolders: [] })
+    const second = { ...kept, id: 'cd_01m8second000000000000000' }
+    expect(checkDraft(ready({ documents: [kept, second], portfolioFolders: ['/b', '/a'] })).input)
+      .toMatchObject({ documents: [kept.id, second.id], portfolioFolders: ['/b', '/a'] })
+  })
+
+  it('loads an edited cult’s documents and folders as copies, and omits a removed document', () => {
+    const cult = cultView({ documents: [kept], portfolioFolders: ['/home/u/work'] })
+    const draft = draftOf(cult)
+    expect(draft.documents).toEqual([kept])
+    expect(draft.documents[0]).not.toBe(cult.documents[0])
+    expect(draft.portfolioFolders).not.toBe(cult.portfolioFolders)
+    expect(checkDraft({ ...draft, documents: [] }).input).toMatchObject({ documents: [], portfolioFolders: ['/home/u/work'] })
   })
 })
