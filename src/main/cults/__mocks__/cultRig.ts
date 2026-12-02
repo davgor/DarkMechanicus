@@ -145,7 +145,8 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
     createChatRecords({ store: rig.store, agentFor: connectedAgents([builtInAgent('omp')]), removeOmpFolder: (id) => removeOmpFolder(rig.userData, id) }),
     rig.sessions
   )
-  const appDb = openAppDatabase(mkdtempSync(join(rig.root, 'app-')))
+  // Thrown away with the scratch folder, like the workspaces' TEST_STORAGE: no WAL sync per commit.
+  const appDb = openAppDatabase(mkdtempSync(join(rig.root, 'app-')), { synchronous: 'off' })
   const cults = createCultStore({ db: appDb, ...(options.now === undefined ? {} : { now: options.now }) })
   const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => rig.sessions.generationOf(chatId) })
   const workspaceFor = (folder: string) => {
