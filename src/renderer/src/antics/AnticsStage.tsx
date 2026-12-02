@@ -284,8 +284,9 @@ export function snappedTransform({ left, top, width, mirrored }: { left: number;
 
 /**
  * Places one actor's element at its pose, the scene's `dy` below its engine position; a role without the action's atlas
- * shows its idle. The box moves by `transform` on the actor's own compositor layer (no layout, no repaint of the stage),
- * snapped to whole device pixels (`snappedTransform`); its drawn left and top are reported as `data-left`/`data-top`.
+ * shows its idle. The box moves by a 2D `transform` (no layout per frame), painted into the stage with no compositor
+ * layer of its own, its offset snapped to whole device pixels (`snappedTransform`) so the pixel art stays sharp; its
+ * drawn left and top are reported as `data-left`/`data-top`.
  */
 function drawActor(element: HTMLElement, actor: Actor, { base, dy }: Scene, still: boolean): void {
   const sheet = ROLE_SHEETS[actor.role]
