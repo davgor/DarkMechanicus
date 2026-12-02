@@ -90,14 +90,14 @@ describe('the Antics glass: tint and blur while Antics is on', () => {
     expect(rgba(resolve(antics['--glass-bg']))).toEqual(theme.pane)
     // The Stop button (a transparent .btn) shows --ink on that plate; the line's text is --muted or, stalled, --accent.
     expect(rule(STYLES, '.btn').color).toBe('var(--ink)')
-    const stop = contrastSet({ root: ROOT, theme: { ...theme, muted: theme.ink }, scrim: 0 })
-    expect(stop.passes).toBe(true)
-    expect(stop.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    // One pass judges both: the set always judges --ink, and --accent stands in for --muted. Decoding and blurring every
+    // sheet is the slow part (two passes took 47 s to 71 s on CI against a 60 s bound), so it runs once.
     const accent = /--accent:\s*#([0-9a-f]{6});/.exec(STYLES)![1]!
     const colour = { r: parseInt(accent.slice(0, 2), 16), g: parseInt(accent.slice(2, 4), 16), b: parseInt(accent.slice(4, 6), 16), a: 1 }
-    const stalled = contrastSet({ root: ROOT, theme: { ...theme, muted: colour }, scrim: 0 })
-    expect(stalled.passes).toBe(true)
-    expect(stalled.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    const plated = contrastSet({ root: ROOT, theme: { ...theme, muted: colour }, scrim: 0 })
+    expect(plated.passes).toBe(true)
+    expect(plated.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    expect(['--ink', '--muted']).toContain(plated.worst.text)
   }, 60_000)
 })
 
