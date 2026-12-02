@@ -1071,3 +1071,238 @@ for (const argv of [[], argsFor('claude'), argsFor('omp')]) {
     expect(claudeSessionExists({ env: { CLAUDE_CONFIG_DIR: join(scratch, 'config') }, platform: process.platform, folder: scratch, sessionId })).toBe(true)
   })
 }
+
+// The Codex persona (`codex app-server`, codex-cli 0.171.0-alpha.13.2): goldens in __fixtures__/codex.
+interface CodexTurn { id: string; status: string }
+/** The results these tests read; each test reads only the fields of the method it called. */
+interface CodexResult {
+  turn: CodexTurn; turnId: string; thread: { id: string; sessionId: string }
+  data: { name?: string; runtimeStatus?: string }[]; marketplaces: { plugins: { id: string; enabled: boolean }[] }[]
+}
+interface CodexFrame {
+  id?: number; method?: string; result?: CodexResult; error?: { code: number; message: string }; emittedAtMs?: number
+  params?: { threadId?: string; delta?: string; command?: string; requestId?: number; thread?: { id: string }; turn?: CodexTurn }
+}
+const CODEX_VERSION = 'codex-cli 0.171.0-alpha.13.2'
+const CODEX_CONTAINMENT = ['-c', 'plugins.computer-use@openai-bundled.enabled=false', '-c', 'plugins.unified-computer-use@openai-bundled.enabled=false', '-c', 'plugins.browser@openai-bundled.enabled=false',
+  '-c', 'plugins.chrome@openai-bundled.enabled=false', '-c', 'mcp_servers.node_repl.enabled=false', '-c', 'computer_use.default_app_access="deny"', '-c', 'notify=[]']
+const codexGolden = (name: string, direction = 'out'): CodexFrame[] => lines(readFileSync(join(fixtures, 'codex', `${name}.${direction}.jsonl`), 'utf8')).map((line) => JSON.parse(line) as CodexFrame)
+const codexFrames = (harness: Harness): CodexFrame[] => harness.stdout.split('\n').slice(0, -1).map((line) => JSON.parse(line) as CodexFrame)
+const codexText = (text: string): object[] => [{ type: 'text', text }]
+
+async function codexFrame(harness: Harness, predicate: (frame: CodexFrame) => boolean): Promise<CodexFrame> {
+  await harness.until(() => codexFrames(harness).some(predicate))
+  return codexFrames(harness).find(predicate)!
+}
+
+/** Sends one client request and answers the response that carries its id. */
+async function codexCall(harness: Harness, id: number, method: string, params: object = {}): Promise<CodexFrame> {
+  harness.send({ id, method, params })
+  return codexFrame(harness, (frame) => frame.method === undefined && frame.id === id)
+}
+
+async function codexServer(extra: string[] = []): Promise<{ harness: Harness; controls: string }> {
+  const controls = join(scratch, 'codex-controls.jsonl')
+  const harness = launch([...extra, 'app-server'], { FAKE_AGENT_CONTROL_LOG: controls })
+  expect((await codexCall(harness, 101, 'initialize', { clientInfo: { name: 'dark_mechanicus', version: '0.0.0' }, capabilities: { experimentalApi: true } })).result).toEqual(codexGolden('turn_text')[0].result)
+  harness.send({ method: 'initialized' })
+  return { harness, controls }
+}
+
+async function codexThread(harness: Harness, id: number): Promise<string> {
+  return (await codexCall(harness, id, 'thread/start', { cwd: scratch, approvalPolicy: 'on-request', sandbox: 'workspace-write' })).result!.thread.id
+}
+
+/** Waits for the turn that `turn/start` request `id` began to complete, and answers its frames from the response on. */
+async function codexTurnFrames(harness: Harness, id: number): Promise<CodexFrame[]> {
+  await harness.until(() => codexFrames(harness).some((frame) => frame.method === 'turn/completed'))
+  const frames = codexFrames(harness)
+  return frames.slice(frames.findIndex((frame) => frame.id === id && frame.method === undefined))
+}
+
+const controlFrames = (controls: string): CodexFrame[] => lines(readFileSync(controls, 'utf8')).map((line) => (JSON.parse(line) as { frame: CodexFrame }).frame)
+
+for (const [argv, env, mode, stderr, code] of [
+  [['--version'], { FAKE_AGENT_PERSONA: 'codex' }, 'version', '', 0],
+  [['login', 'status'], {}, 'auth', 'Logged in using ChatGPT\n', 0],
+  [['-c', 'notify=[]', 'login', 'status'], { FAKE_AGENT_PERSONA: 'codex' }, 'auth', 'Logged in using ChatGPT\n', 0],
+  [['login', 'status'], { FAKE_AGENT_SIGNED_OUT: '1' }, 'auth', 'Not logged in\n', 1],
+] as const) {
+  it(`codex ${argv.join(' ')} answers as Codex does (exit ${code}) and logs first`, async () => {
+    const harness = launch([...argv], { ...env, DM_SESSION_TOKEN: grant })
+    expect(await harness.closed).toBe(code)
+    expect(harness.stdout).toBe(mode === 'version' ? `${CODEX_VERSION}\n` : '')
+    expect(harness.stderr).toBe(stderr)
+    assertLog(harness, mode, true)
+    expect(JSON.parse(readFileSync(harness.logPath, 'utf8')).persona).toBe('codex')
+  })
+}
+
+it('codex app-server answers each request with the id it was sent, never the recorded one', async () => {
+  const { harness } = await codexServer(CODEX_CONTAINMENT)
+  expect(await codexFrame(harness, (frame) => frame.method === 'remoteControl/status/changed')).toMatchObject({ params: { status: 'disabled' } })
+  const models = await codexCall(harness, 42, 'model/list', {})
+  expect(models).toEqual({ id: 42, result: codexGolden('models')[2].result })
+  expect(models.result!.data.length).toBeGreaterThan(0)
+  const config = await codexCall(harness, 43, 'config/read', { includeLayers: true })
+  const sessionFlags = {
+    plugins: Object.fromEntries(['computer-use', 'unified-computer-use', 'browser', 'chrome'].map((name) => [`${name}@openai-bundled`, { enabled: false }])),
+    mcp_servers: { node_repl: { enabled: false } }, computer_use: { default_app_access: 'deny' }, notify: []
+  }
+  expect(config.result).toMatchObject({ config: sessionFlags, layers: [{ name: { type: 'sessionFlags' }, config: sessionFlags }] })
+  const plugins = await codexCall(harness, 44, 'plugin/list', { cwds: [scratch], marketplaceKinds: ['local'] })
+  expect(plugins.result!.marketplaces[0].plugins.map((plugin) => [plugin.id, plugin.enabled])).toEqual(Object.keys(sessionFlags.plugins).map((id) => [id, false]))
+  const servers = await codexCall(harness, 45, 'mcpServerStatus/list', {})
+  expect(servers.result!.data).toEqual([expect.objectContaining({ name: 'node_repl', runtimeStatus: 'disabled' })])
+  expect(await codexCall(harness, 46, 'thread/list', {})).toEqual({ id: 46, error: { code: -32601, message: 'unknown method: thread/list' } })
+  expect(await finish(harness)).toBe(0)
+  assertLog(harness, 'codex')
+})
+
+it('codex app-server without the containment overrides reports the bundled plugins and computer-use server on', async () => {
+  const { harness } = await codexServer()
+  expect((await codexCall(harness, 2, 'config/read', {})).result).toEqual({ config: {}, origins: {}, layers: null })
+  const plugins = await codexCall(harness, 3, 'plugin/list', { marketplaceKinds: ['local'] })
+  expect(plugins.result!.marketplaces[0].plugins.every((plugin) => plugin.enabled)).toBe(true)
+  const servers = await codexCall(harness, 4, 'mcpServerStatus/list', {})
+  expect(servers.result!.data.map((server) => [server.name, server.runtimeStatus])).toEqual([['node_repl', 'connected'], ['cua_repl', 'connected']])
+  expect(await finish(harness)).toBe(0)
+})
+
+it('codex app-server makes a fresh thread id per thread/start, echoes the id on thread/resume and refuses a turn on any other thread', async () => {
+  const { harness } = await codexServer()
+  const recorded = codexGolden('turn_text')[2].result!.thread.id
+  const first = await codexThread(harness, 2)
+  const second = await codexThread(harness, 3)
+  for (const thread of [first, second]) expect(thread).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  expect(new Set([first, second, recorded]).size).toBe(3)
+  // thread/started follows its response in a separate write, so wait for it rather than read it with the response.
+  await codexFrame(harness, (frame) => frame.method === 'thread/started' && frame.params?.thread?.id === second)
+  expect(codexFrames(harness).filter((frame) => frame.method === 'thread/started').map((frame) => frame.params?.thread?.id)).toEqual([first, second])
+  const resumed = '01a2ffff-0000-7000-8000-000000000042'
+  const resume = await codexCall(harness, 4, 'thread/resume', { threadId: resumed, cwd: scratch })
+  expect(resume.result!.thread).toMatchObject({ id: resumed, sessionId: resumed })
+  const stranger = await codexCall(harness, 5, 'turn/start', { threadId: '01a2ffff-0000-7000-8000-000000000099', input: codexText('hello') })
+  expect(stranger).toEqual({ id: 5, error: { code: -32600, message: 'thread not found: 01a2ffff-0000-7000-8000-000000000099' } })
+  harness.send({ id: 6, method: 'turn/start', params: { threadId: resumed, input: codexText('hello') } })
+  expect((await codexTurnFrames(harness, 6)).every((frame) => frame.params?.threadId === undefined || frame.params.threadId === resumed)).toBe(true)
+  expect(await finish(harness)).toBe(0)
+})
+
+it('codex app-server streams turn_text frame for frame on the live thread, a fresh turn id and the request id', async () => {
+  const { harness } = await codexServer()
+  const thread = await codexThread(harness, 2)
+  harness.send({ id: 55, method: 'turn/start', params: { threadId: thread, input: codexText('Reply with exactly the word: pong') } })
+  const frames = await codexTurnFrames(harness, 55)
+  const turn = frames[0].result!.turn.id
+  const golden = codexGolden('turn_text')
+  const recordedTurn = golden[6].result!.turn.id
+  expect(turn).not.toBe(recordedTurn)
+  const live = (frame: CodexFrame): CodexFrame => {
+    const { emittedAtMs: _at, ...rest } = JSON.parse(JSON.stringify(frame).replaceAll(golden[2].result!.thread.id, thread).replaceAll(recordedTurn, turn)) as CodexFrame
+    return rest
+  }
+  expect(frames.map(live)).toEqual(golden.slice(6).map((frame) => ({ ...live(frame), ...(frame.id === 3 ? { id: 55 } : {}) })))
+  expect(frames.filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params?.delta)).toEqual(['pong'])
+  expect(frames.filter((frame) => frame.emittedAtMs !== undefined).every((frame) => frame.emittedAtMs! >= Date.now() - 60_000)).toBe(true)
+  expect(await finish(harness)).toBe(0)
+})
+
+it('codex app-server blocks on a command approval until the client answers, then completes the turn; a decline goes on declined', async () => {
+  const { harness, controls } = await codexServer()
+  const thread = await codexThread(harness, 2)
+  const approval = (id: number): (frame: CodexFrame) => boolean => (frame) => frame.method === 'item/commandExecution/requestApproval' && frame.id === id
+  harness.send({ id: 3, method: 'turn/start', params: { threadId: thread, input: codexText('[approval] run the command') } })
+  const request = await codexFrame(harness, approval(0))
+  expect(request.params).toMatchObject({ threadId: thread, command: codexGolden('approval_command')[25].params?.command })
+  // Output is in order: had the turn not held at the request, turn/completed would precede this model/list answer.
+  await codexCall(harness, 4, 'model/list')
+  expect(codexFrames(harness).some((frame) => frame.method === 'turn/completed')).toBe(false)
+  expect(codexFrames(harness).at(-2)).toEqual(request)
+  const accept = { id: 0, result: { decision: 'accept' } }
+  harness.send(accept)
+  const accepted = await codexTurnFrames(harness, 3)
+  expect(accepted.find((frame) => frame.method === 'serverRequest/resolved')?.params).toEqual({ threadId: thread, requestId: 0 })
+  expect(accepted.filter((frame) => frame.method === 'item/commandExecution/outputDelta').map((frame) => frame.params?.delta).join('')).toBe('set\r\n')
+  expect(accepted.at(-1)?.params?.turn).toMatchObject({ status: 'completed' })
+  harness.stdout = ''
+  harness.send({ id: 5, method: 'turn/start', params: { threadId: thread, input: codexText('[approval] once more') } })
+  await codexFrame(harness, approval(1))
+  const decline = { id: 1, result: { decision: 'decline' } }
+  harness.send(decline)
+  const declined = await codexTurnFrames(harness, 5)
+  expect(declined.find((frame) => frame.method === 'serverRequest/resolved')?.params).toEqual({ threadId: thread, requestId: 1 })
+  expect(declined.some((frame) => frame.method === 'item/commandExecution/outputDelta')).toBe(false)
+  expect(declined.filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params?.delta).join('')).toContain('declined')
+  expect(declined.at(-1)?.params?.turn).toMatchObject({ status: 'completed' })
+  expect(controlFrames(controls).filter((frame) => frame.method === undefined)).toEqual([accept, decline])
+  expect(await finish(harness)).toBe(0)
+})
+
+it('codex app-server holds an [interrupt] turn until turn/interrupt, answers it with its id and ends the turn interrupted', async () => {
+  const { harness, controls } = await codexServer()
+  const thread = await codexThread(harness, 2)
+  harness.send({ id: 3, method: 'turn/start', params: { threadId: thread, input: codexText('[interrupt] write an essay') } })
+  await codexFrame(harness, (frame) => frame.method === 'item/agentMessage/delta')
+  const turn = codexFrames(harness).find((frame) => frame.id === 3)!.result!.turn.id
+  await codexCall(harness, 4, 'model/list')
+  expect(codexFrames(harness).some((frame) => frame.method === 'turn/completed')).toBe(false)
+  const interrupt = { id: 9, method: 'turn/interrupt', params: { threadId: thread, turnId: turn } }
+  harness.send(interrupt)
+  const frames = await codexTurnFrames(harness, 3)
+  expect(frames.find((frame) => frame.id === 9)).toEqual({ id: 9, result: {} })
+  expect(frames.at(-1)?.params).toMatchObject({ threadId: thread, turn: { id: turn, status: 'interrupted' } })
+  expect(controlFrames(controls)).toContainEqual(interrupt)
+  expect(await finish(harness)).toBe(0)
+})
+
+it('codex app-server interrupts a turn held at an approval, and steers an [steer] turn on with the live turn id', async () => {
+  const { harness } = await codexServer()
+  const thread = await codexThread(harness, 2)
+  harness.send({ id: 3, method: 'turn/start', params: { threadId: thread, input: codexText('[approval] run it') } })
+  await codexFrame(harness, (frame) => frame.method === 'item/commandExecution/requestApproval')
+  harness.send({ id: 4, method: 'turn/interrupt', params: { threadId: thread } })
+  expect((await codexTurnFrames(harness, 3)).at(-1)?.params?.turn).toMatchObject({ status: 'interrupted' })
+  harness.stdout = ''
+  harness.send({ id: 5, method: 'turn/start', params: { threadId: thread, input: codexText('[steer] count') } })
+  await codexFrame(harness, (frame) => frame.method === 'item/agentMessage/delta')
+  const turn = codexFrames(harness).find((frame) => frame.id === 5)!.result!.turn.id
+  harness.send({ id: 6, method: 'turn/steer', params: { threadId: thread, input: codexText('Stop counting'), expectedTurnId: turn } })
+  const frames = await codexTurnFrames(harness, 5)
+  expect(frames.find((frame) => frame.id === 6)).toEqual({ id: 6, result: { turnId: turn } })
+  expect(frames.filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params?.delta).join('')).toContain('STEERED')
+  expect(frames.at(-1)?.params?.turn).toMatchObject({ id: turn, status: 'completed' })
+  expect(await finish(harness)).toBe(0)
+})
+
+for (const [keyword, name] of [['question', 'question'], ['approval_file', 'approval_file'], ['plan', 'plan_diff.synthetic']] as const) {
+  it(`codex app-server replays [${keyword}] to completion, answering its server requests with the golden responses`, async () => {
+    const { harness } = await codexServer()
+    const thread = await codexThread(harness, 2)
+    harness.send({ id: 3, method: 'turn/start', params: { threadId: thread, input: codexText(`[${keyword}]`) } })
+    const responses = codexGolden(name.replace('.synthetic', ''), 'in').filter((frame) => frame.method === undefined)
+    for (const request of codexGolden(name).filter((frame) => frame.method !== undefined && frame.id !== undefined)) {
+      await codexFrame(harness, (frame) => frame.method === request.method && frame.id === request.id)
+      harness.send(responses.find((response) => response.id === request.id)!)
+    }
+    const frames = await codexTurnFrames(harness, 3)
+    expect(frames[0]).toMatchObject({ id: 3, result: { turn: { status: 'inProgress' } } })
+    expect(frames.at(-1)?.params).toMatchObject({ threadId: thread, turn: { id: frames[0].result!.turn.id, status: 'completed' } })
+    expect(await finish(harness)).toBe(0)
+  })
+}
+
+it('codex terminal mode resumes the thread `resume --no-daemon <id>` names, beside -c overrides', async () => {
+  const thread = '01a2ffff-0000-7000-8000-000000000042'
+  const harness = launch(['-c', 'notify=[]', 'resume', '--no-daemon', thread, '-c', 'computer_use.default_app_access="deny"'], { FAKE_AGENT_PERSONA: 'codex' })
+  await harness.until(() => harness.stdout.includes('fake-tui ready'))
+  harness.child.stdin.end('hello\n')
+  expect(await harness.closed).toBe(0)
+  expect(harness.stdout).toBe(`fake-tui ready ${thread}\nhello\n`)
+  expect(harness.stderr).toBe('')
+  expect(JSON.parse(readFileSync(harness.logPath, 'utf8'))).toMatchObject({ mode: 'tui', persona: 'codex' })
+})
+
+it('codex app-server exits 0 on immediate stdin EOF', async () => {
+  expect(await finish(launch(['app-server']))).toBe(0)
+})
