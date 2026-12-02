@@ -229,7 +229,7 @@ A session lists only the tools its role may call. Each tool adapts one command, 
 | Scorecards and metrics (12, read-only): `get_ticket_grade`, `get_sprint_grade`, `get_run_grade`, `get_epic_grade`, `get_report_scorecard`, `reassess_report_scorecard`, `get_space_signals`, `get_ticket_performance`, `get_escaped_defects`, `get_run_efficiency`, `get_run_timing`, `get_metrics_summary` | yes | yes | yes | yes |
 | Required answers from a human away from the conversation via Telegram: `ask_human`, `get_human_answer` | yes | yes | yes | yes |
 | Comments, Kanban messages, images and chat names: `add_comment`, `add_kanban_message`, `add_attachment`, `name_chat` | yes | yes | yes | yes |
-| Connected tooling repair (`tooling.recover`): `recover_tooling` | yes | yes | | |
+| Connected tooling repair, the Techmarine (`tooling.recover`): `recover_tooling` | yes | yes | | |
 | Profiles: `save_profile` | yes | yes | | |
 | Definition of Done: `set_definition_of_done` | yes | | | |
 | Delivery standards: `set_delivery_standards` | yes | | | |
@@ -263,7 +263,7 @@ An `orchestrator` lists `save_plan` and the narrow permission decision tool with
 
 The six agent mail tools are listed to every hosted role, but a mailbox belongs to a `dm` CLI grant the desktop bound to a chat, which no MCP session has (not even one that inherited `DM_SESSION_TOKEN`): every call over MCP answers `unauthorized` and changes nothing. Native Skitarii chats use them through the `dm` CLI; see [Agent mail between Skitarii chats](cli.md#agent-mail-between-skitarii-chats).
 
-`recover_tooling` lets a live desktop-bound planner or orchestrator file a tooling diagnostic and start a card-bound repair in the associated initialized source checkout. It leaves tool permissions and run state under their ordinary controls. OMP and Claude support incident-scoped context and advisories to active peers. Other hosts retain the diagnostic with a transport-unavailable result. Standalone MCP sessions need a live authenticated desktop binding to start recovery. The desktop checks the existing grant and live chat generation and sends private incident messages only to the original and repair chats.
+`recover_tooling` lets a live desktop-bound planner or orchestrator file a tooling diagnostic and start a card-bound repair chat, the **Techmarine**, in the associated initialized source checkout: a GUI chat when the caller's agent has a GUI protocol (Claude Code, Skitarii), else a terminal one. It leaves tool permissions and run state under their ordinary controls. OMP and Claude support incident-scoped context and advisories to active peers. Other hosts retain the diagnostic with a transport-unavailable result. Standalone MCP sessions need a live authenticated desktop binding to start recovery. The desktop checks the existing grant and live chat generation and sends private incident messages only to the original chat and the Techmarine. The wire names stay as they were: `repairChatId`, `repairAddress` and `recover_tooling:<id>:repair`.
 
 ### Scorecards and project metrics
 

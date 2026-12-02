@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ChatRole } from './chat'
 
-const CALLSIGN_ROLES = ['Magos', 'Lexmechanic', 'Acolyte', 'Inquisitor', 'Servitor'] as const
+const CALLSIGN_ROLES = ['Magos', 'Lexmechanic', 'Techmarine', 'Acolyte', 'Inquisitor', 'Servitor'] as const
 export const callsignSchema = z.strictObject({
   role: z.enum(CALLSIGN_ROLES),
   ticketKey: z.string().regex(/^[A-Za-z0-9]{1,12}-\d{1,9}$/).nullable(),
@@ -11,7 +11,10 @@ export const callsignSchema = z.strictObject({
 })
 export type Callsign = z.infer<typeof callsignSchema>
 
-type CallsignChat = { role: ChatRole; runId?: string }
+type CallsignChat = { role: ChatRole; runId?: string; repairIncidentId?: string }
+
+/** The roles only a chat record grants: a model label never names one. */
+const isRootRole = (role: Callsign['role']): boolean => role === 'Magos' || role === 'Lexmechanic' || role === 'Techmarine'
 type ParsedCallsignLabel = {
   role: 'Acolyte' | 'Inquisitor' | 'Servitor'
   ticketKey: string | null
@@ -38,11 +41,16 @@ export function parseCallsignLabel(label: string): ParsedCallsignLabel | null {
   return servitor ? { role: 'Servitor', ticketKey: null, purpose: servitor[2]?.slice(0, 80) ?? null } : null
 }
 
-/** The renderer may derive only a root identity; subagent identities are stamped by main. */
+/**
+ * The renderer may derive only a root identity; subagent identities are stamped by main. A tooling repair chat (one
+ * `recover_tooling` started, so its record holds the incident) is the Techmarine before any other role it carries.
+ */
 export function rootCallsignOf(chat: CallsignChat): Callsign | null {
-  const role = chat.role === 'orchestrator' && chat.runId
-    ? 'Magos'
-    : chat.role === 'planner' ? 'Lexmechanic' : null
+  const role = chat.repairIncidentId !== undefined
+    ? 'Techmarine'
+    : chat.role === 'orchestrator' && chat.runId
+      ? 'Magos'
+      : chat.role === 'planner' ? 'Lexmechanic' : null
   return role === null ? null : { role, ticketKey: null, ordinal: null, purpose: null, ticketVerified: false }
 }
 
@@ -82,7 +90,7 @@ export function resolveCallsign({
 
 /** A thread's stamp when it names a subagent; `null` for a thread stored before callsigns or forged with a root role. */
 export function subagentCallsign(callsign: Callsign | undefined): Callsign | null {
-  return callsign === undefined || callsign.role === 'Magos' || callsign.role === 'Lexmechanic' ? null : callsign
+  return callsign === undefined || isRootRole(callsign.role) ? null : callsign
 }
 
 /**
@@ -119,7 +127,7 @@ export function nextServitorOrdinal(ordinals: ReadonlyMap<string, number>): numb
 
 /** Labels are display-only; main resolves identity and verification separately. A numbered root shows its ordinal. */
 export function formatCallsign(c: Callsign): string {
-  if (c.role === 'Magos' || c.role === 'Lexmechanic') return c.ordinal === null ? c.role : `${c.role}-${c.ordinal}`
+  if (isRootRole(c.role)) return c.ordinal === null ? c.role : `${c.role}-${c.ordinal}`
   if (c.ticketKey !== null) return `${c.role}:${c.ticketKey}`
   if (c.role === 'Servitor' && c.ordinal !== null) return `Servitor-${c.ordinal}`
   return c.role

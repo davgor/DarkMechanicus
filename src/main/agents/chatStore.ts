@@ -27,7 +27,7 @@ import { DomainError } from '../../core/errors'
 import { chatItemSchema, chatRecordSchema, type ChatItem, type ChatRecord } from '../../shared/agents/chat'
 import { canonicalPath } from '../desktop/folderRegistry'
 import { maskClaimTokensDeep } from './claimTokenMask'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import type { ChatImages } from '../agentChat/chatImages'
 import type { BrowserHost } from '../browser/browserHost'
 

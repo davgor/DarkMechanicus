@@ -2,7 +2,9 @@ import { useRef, useState, type ReactNode } from 'react'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { canSavePlans } from '../../../shared/agents/chat'
 import { GUI_PROTOCOL_KINDS } from '../../../shared/agents/agentChat'
+import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { AgentView } from '../../../shared/desktop/api'
+import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { ROLE_LABELS } from './chatList'
 
 interface ChatHeaderProps {
@@ -22,9 +24,15 @@ interface ChatHeaderProps {
 
 const saveText = (chat: ChatRecord): string => (chat.allowSave && canSavePlans(chat.role) ? 'Allowed to save plans' : 'Does not save plans')
 
-/** Forge setup, tooling repair and Forge World merge resolver chats run only in the terminal (main refuses their switch); other chats need a GUI protocol. */
+/** Forge setup and Forge World merge resolver chats run only in the terminal (main refuses their switch); other chats, tooling repair included, need a GUI protocol. */
 const canSwitchToGui = (chat: ChatRecord, agentKind: AgentView['kind'] | undefined): boolean =>
-  chat.forgeSetup === undefined && chat.repairIncidentId === undefined && chat.forgeResolver === undefined && GUI_PROTOCOL_KINDS.some(kind => kind === agentKind)
+  chat.forgeSetup === undefined && chat.forgeResolver === undefined && GUI_PROTOCOL_KINDS.some(kind => kind === agentKind)
+
+/** The role chip: the Techmarine, with its icon, for a tooling repair chat; else the chat role's label. */
+function RoleChip({ chat }: { chat: ChatRecord }): JSX.Element {
+  if (rootCallsignOf(chat)?.role !== 'Techmarine') return <span className="chat-chip">{ROLE_LABELS[chat.role]}</span>
+  return <span className="chat-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
+}
 
 /**
  * What the chat is: title, agent, the fact the view puts after it (the terminal's state), role. The agent
@@ -68,7 +76,7 @@ export function ChatHeader({ chat, agentName, fact, terminalTitle, mascot, actio
         {mascot === undefined ? <li>{agentName}</li> : null}
         <li className="chat-model">{fact}</li>
         <li>
-          <span className="chat-chip">{ROLE_LABELS[chat.role]}</span>
+          <RoleChip chat={chat} />
         </li>
         <li>{saveText(chat)}</li>
       </ul>

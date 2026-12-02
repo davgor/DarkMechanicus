@@ -14,6 +14,7 @@ import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
 import { announcingDispatcher, createCultHandlers, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
+import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
 import { existsSync, realpathSync } from 'node:fs'
 import {
   app,
@@ -92,6 +93,7 @@ import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } fr
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
+import { resumeOpenRepairs } from '../agents/repairResume'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
 import { getAgentAuthStatus } from './agentAuth'
@@ -402,6 +404,8 @@ interface ChatProcesses {
   /** The standing cult wake the mail monitor offers undelivered mail to, once the cult supervisor has started. */
   setCultWake(wake: CultWake): void
   deliveries: ConversationDeliveries
+  /** The tooling-recovery broker of the control pipe: repair chats' launch authority and their resume at each start. */
+  recovery: DesktopToolingRecovery
   contextDelivery: AgentContextDelivery
   resumeChat: (chat: ChatRecord) => Promise<string | null>
 }
@@ -599,12 +603,10 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
-  recovery = createDesktopToolingRecovery({
-    userData: app.getPath('userData'), version: () => app.getVersion(),
-    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals,
+  recovery = startToolingRecovery(ipc, folders, {
+    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
-    context: contextDelivery, deliveries, resume: resumeChat,
-    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    context: contextDelivery, deliveries, resume: resumeChat
   })
   let cults: NamingDispatcher | null = null
   namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), () => recovery, () => cults), pipe => { namingPipe = pipe })
@@ -613,9 +615,26 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   let cultWake: CultWake | null = null
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
-  return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat,
+  return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
+}
+
+type RecoveryOptions = Omit<Parameters<typeof createDesktopToolingRecovery>[0], 'userData' | 'version' | 'onNoticeError' | 'onRepairsChanged'>
+
+/**
+ * The tooling-recovery broker of the control pipe, with its read-only `recovery:openRepairs` channel and the
+ * `recovery:event` push of every incident write (DM-1113): the channel lists a caller folder's open repairs from the
+ * incident store and adds no grant, capability or launch path.
+ */
+function startToolingRecovery(ipc: Pick<IpcMain, 'handle'>, folders: Pick<FolderRegistry, 'resolve'>, options: RecoveryOptions): DesktopToolingRecovery {
+  const push = createRecoveryPush(() => BrowserWindow.getAllWindows())
+  const recovery = createDesktopToolingRecovery({ ...options, userData: app.getPath('userData'), version: () => app.getVersion(),
+    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    onRepairsChanged: folder => push({ type: 'repairs_changed', folder })
+  })
+  registerRecoveryIpc(ipc, createRecoveryIpcHandlers({ registry: folders, repairs: recovery, onUnexpectedError: error => logger.error('Open repairs failed:', error) }))
+  return recovery
 }
 
 /** What owns a chat's live process (`wireAgentChats`): the terminals with their context delivery, and the GUI manager. */
@@ -638,7 +657,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, reachFolders: options.reachFolders, agents: options.agents }, owned, { ...gui.claims, chatImages: gui.chatImages }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention
@@ -676,10 +695,10 @@ function startNotifications(
 /** How GUI chats verify a worker's claim token; the bindings and ticket-key lookup come with the Magos wiring. */
 type GuiClaimDeps = Pick<AgentChatSessionsDeps, 'verifyAttemptClaim'>
 
-/** The one GUI session manager over the same store, grants and agents as the terminals, and the terminals' ownership. */
+/** The one GUI session manager over the same store, grants, agents and repair launch guard as the terminals, and the terminals' ownership. */
 function createGuiChats(
   store: ChatStore,
-  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'reachFolders' | 'agents'>,
+  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks and the one chat image store (`startDesktopBridge`). */
   gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages'>
@@ -691,6 +710,7 @@ function createGuiChats(
     ...gui,
     store,
     agentFor: (id) => deps.agents.get(id),
+    assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
@@ -1529,10 +1549,11 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
 /**
  * Restart resume: Restart now lists each live run's Magos chat in `userData/agents/restart-resume.json`, beside the
  * chat store; this start consumes the marker and, after an update, resumes each one that still qualifies on its session.
+ * Every start, not only an update, also resumes each open tooling incident's started Techmarine chat on its session.
  */
-function startRestartResume({ registry, pool, store, terminals, agentChats }: {
+function startRestartResume({ registry, pool, store, terminals, agentChats, recovery }: {
   registry: Pick<FolderRegistry, 'resolve' | 'list'>; pool: Pick<WorkspacePool, 'get' | 'background'>
-  store: ChatStore; terminals: Pick<TerminalSessions, 'isLive'>; agentChats: AgentChatSessions
+  store: ChatStore; terminals: Pick<TerminalSessions, 'isLive'>; agentChats: AgentChatSessions; recovery: DesktopToolingRecovery
 }): void {
   const file = join(app.getPath('userData'), 'agents', 'restart-resume.json')
   setBeforeInstall(restartMarkerHook({
@@ -1548,6 +1569,7 @@ function startRestartResume({ registry, pool, store, terminals, agentChats }: {
     },
     sessions: agentChats, log: logger
   })
+  void resumeOpenRepairs({ recovery, sessions: agentChats, terminals, log: logger })
 }
 
 /** The settings channels over the main store's settings; an unexpected failure is logged. */
@@ -1578,7 +1600,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
-  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
+  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
     folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
@@ -1605,7 +1627,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
   startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
-  startRestartResume({ registry, pool, store, terminals, agentChats })
+  startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, terminals, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }

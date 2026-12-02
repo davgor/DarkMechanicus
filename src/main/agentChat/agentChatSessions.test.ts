@@ -20,7 +20,7 @@ import { gate } from '../terminals/__mocks__/terminalSessionsRig'
 import type { AgentAuthStatus } from '../../shared/desktop/api'
 import type { AgentChatEvent, AgentChatSnapshot, PendingPrompt } from '../../shared/agents/agentChat'
 import type { Callsign } from '../../shared/agents/callsign'
-import type { ChatItem } from '../../shared/agents/chat'
+import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
 import { chatModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
@@ -254,14 +254,11 @@ it('persists a switch to the terminal that already owns the chat once, without s
   expect(changed).toHaveBeenCalledExactlyOnceWith(chat)
 })
 
-const TERMINAL_ONLY = [
-  ['Forge setup', { forgeSetup: { intentId: '6f1c1d2e-8a4b-4c3d-9e5f-0a1b2c3d4e5f', mode: 'onboarding', stepId: '7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d' } }],
-  ['tooling repair', { repairIncidentId: 'ti_repair_fixture' }]
-] as const
-for (const [label, tag] of TERMINAL_ONLY) for (const kind of ['claude', 'omp'] as const) it(`refuses GUI start and switch for a ${kind} ${label} chat without side effects`, async () => {
+const FORGE_SETUP = { forgeSetup: { intentId: '6f1c1d2e-8a4b-4c3d-9e5f-0a1b2c3d4e5f', mode: 'onboarding', stepId: '7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d' } } as const
+for (const kind of ['claude', 'omp'] as const) it(`refuses GUI start and switch for a ${kind} Forge setup chat without side effects`, async () => {
   const changed = vi.fn(), stopTerminal = vi.fn(async (_ref: ChatRef, _generation: string) => {}), confirm = vi.fn(async () => true)
   const r = rig(kind, { onChatChanged: changed, stopTerminal })
-  const chat = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal', ...tag })
+  const chat = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal', ...FORGE_SETUP })
   const write = vi.spyOn(r.store, 'updateChat')
   await expect(r.sessions.start(chat)).rejects.toMatchObject({ code: 'unsupported' })
   await expect(r.sessions.send(chat, { text: 'start anyway' })).rejects.toMatchObject({ code: 'unsupported' })
@@ -269,6 +266,96 @@ for (const [label, tag] of TERMINAL_ONLY) for (const kind of ['claude', 'omp'] a
   await expect(r.sessions.setSurface(chat, 'gui', confirm)).rejects.toMatchObject({ code: 'unsupported' })
   expect([r.steps, r.children, r.pushes, r.revoked, write.mock.calls, changed.mock.calls]).toEqual([[], [], [], [], [], []])
   expect([confirm.mock.calls, stopTerminal.mock.calls, r.sessions.isLive(chat), r.store.getChat(chat)!.surface]).toEqual([[], [], false, 'terminal'])
+})
+
+const CALLER_HANDOFF = 'Repair restart needs a live caller handoff; replay the same incident, never create another repair.'
+const KICKOFF = 'You are the Techmarine. Repair the fixture failure.'
+/** A tooling repair (Techmarine) chat on a rig whose live caller guard answers `checkout` (DM-1111). */
+function repairRig(kind: 'claude' | 'omp', guard: (chat: ChatRecord) => Promise<string>) {
+  const r = rig(kind, { assertRecoveryLaunch: chat => guard(chat) })
+  const issue = r.deps.issueChatCli, start = r.deps.startProcess!, issuedFolders: string[] = [], specs: { cwd?: string; args: string[]; env?: NodeJS.ProcessEnv }[] = []
+  r.deps.issueChatCli = async (folder, grant, chat) => { issuedFolders.push(folder); return issue(folder, grant, chat) }
+  r.deps.startProcess = spec => { specs.push(spec); return start(spec) }
+  const repair = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'orchestrator', allowSave: false, surface: 'gui',
+    cardId: 'kc_repair', repairIncidentId: 'ti_repair_fixture', firstPrompt: KICKOFF })
+  return { r, repair, issuedFolders, specs }
+}
+const userTurns = (r: ReturnType<typeof rig>, chat: ChatRecord) => (r.store.readTranscript(chat)?.items ?? []).flatMap(item => item.kind === 'user_message' ? [item.text] : [])
+
+for (const kind of ['claude', 'omp'] as const) describe(`${kind} tooling repair (Techmarine) GUI chat`, () => {
+  it('starts through the live caller guard in its code checkout, with the orchestrator grant on its folder, and sends the kickoff once', async () => {
+    let checkout = ''
+    const guarded: string[] = []
+    const { r, repair, issuedFolders, specs } = repairRig(kind, async chat => { guarded.push(chat.id); return checkout })
+    checkout = join(r.root, 'code checkout'); mkdirSync(checkout)
+    expect(await r.sessions.start(repair, { firstMessage: KICKOFF })).toMatchObject({ surface: 'gui' })
+    await eventually(() => r.sessions.snapshot(repair).status === 'idle')
+    expect(specs.map(spec => spec.cwd)).toEqual([checkout])
+    if (kind === 'omp') expect(specs[0]!.args.slice(specs[0]!.args.indexOf('--cwd'), specs[0]!.args.indexOf('--cwd') + 2)).toEqual(['--cwd', checkout])
+    expect(issuedFolders).toEqual([r.repo])
+    // Checked before the files and again right before the spawn, as the terminal does.
+    expect(guarded).toEqual([repair.id, repair.id])
+    expect(r.store.getChat(repair)).toMatchObject({ role: 'orchestrator', grantIds: ['grant-1'], firstPromptDelivery: 'submitted' })
+    expect(userTurns(r, repair)).toEqual([KICKOFF])
+
+    // A crash after the start was attempted: the next start of the same chat never sends the kickoff again.
+    await r.children[0]!.stop({ force: true })
+    await eventually(() => !r.sessions.isLive(repair))
+    await r.sessions.start(repair, { firstMessage: KICKOFF })
+    await eventually(() => r.sessions.snapshot(repair).status === 'idle')
+    expect(specs.map(spec => spec.cwd)).toEqual([checkout, checkout])
+    expect(userTurns(r, repair)).toEqual([KICKOFF])
+  })
+
+  it('without a live caller guard stays stopped with the live-caller-handoff text and launches nothing', async () => {
+    const { r, repair, issuedFolders } = repairRig(kind, async () => { throw new Error(CALLER_HANDOFF) })
+    expect(await r.sessions.start(repair, { firstMessage: KICKOFF })).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', chatId: repair.id, status: 'failed', detail: CALLER_HANDOFF }))
+    expect([r.children, r.steps.filter(step => step !== 'auth'), issuedFolders, r.revoked, userTurns(r, repair)]).toEqual([[], [], [], [], []])
+    expect(r.store.getChat(repair)).not.toHaveProperty('firstPromptDelivery')
+  })
+
+  it('refuses a launch whose guard answers another checkout before the spawn, and revokes the grant', async () => {
+    const answers = ['first checkout', 'moved checkout']
+    const { r, repair } = repairRig(kind, async () => join(r.root, answers.shift()!))
+    expect(await r.sessions.start(repair, { firstMessage: KICKOFF })).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', chatId: repair.id, status: 'failed', detail: 'The repair checkout changed before launch.' }))
+    expect([r.children, r.revoked]).toEqual([[], ['grant-1']])
+  })
+})
+
+for (const kind of ['claude', 'omp'] as const) describe(`${kind} tooling repair (Techmarine) GUI authority and surface`, () => {
+  it('refuses a repair start when no repair launch authority is wired', async () => {
+    const r = rig(kind)
+    const repair = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'orchestrator', allowSave: false, surface: 'gui', repairIncidentId: 'ti_repair_fixture' })
+    expect(await r.sessions.start(repair)).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'Repair startup authority is unavailable.' }))
+    expect(r.children).toEqual([])
+  })
+
+  it('switches a terminal repair chat to the GUI and back', async () => {
+    const { r, repair } = repairRig(kind, async () => r.repo)
+    const terminal = r.store.updateChat(repair, { surface: 'terminal' })!
+    expect(await r.sessions.setSurface(terminal, 'gui')).toMatchObject({ surface: 'gui' })
+    expect(await r.sessions.setSurface(terminal, 'terminal')).toMatchObject({ surface: 'terminal' })
+  })
+})
+
+it.each([['a mailbox', 'me_repair'], ['no mailbox', null]] as const)('gives an omp GUI repair chat with %s its recovery descriptor by the shared launch rule (DM-1118)', async (_case, endpointId) => {
+  const { r, repair, specs } = repairRig('omp', async () => r.repo)
+  const issue = r.deps.issueChatCli, bind = r.deps.bindChatGrant!, generations: string[] = []
+  r.deps.issueChatCli = async (folder, grant, chat) => {
+    const issued = await issue(folder, grant, chat)
+    return { ...issued, endpointId, cli: { ...issued.cli, env: { ...issued.cli.env, DM_DESKTOP_PIPE: 'desktop-address' } } }
+  }
+  r.deps.bindChatGrant = (grantId, identity) => { generations.push(identity.generation); return bind(grantId, identity) }
+  await r.sessions.start(repair, { firstMessage: KICKOFF })
+  const descriptor = specs[0]!.env?.[DM_CLIENT_DESCRIPTOR_ENV]
+  expect(descriptor).toBe(dmClientDescriptorPath(r.userData, repair.id, generations[0]!))
+  const parsed = JSON.parse(readFileSync(descriptor!, 'utf8')) as Record<string, unknown>
+  expect(parsed).toMatchObject({ chatId: repair.id, generation: generations[0], recoveryAddress: 'desktop-address' })
+  if (endpointId !== null) expect(parseDmClientDescriptor(descriptor!, readFileSync(descriptor!, 'utf8'))).toMatchObject({ ok: true, value: { folder: r.repo } })
+  else expect(Object.keys(parsed).sort()).toEqual(['chatId', 'generation', 'recoveryAddress', 'version'])
 })
 
 for (const kind of ['claude', 'omp'] as const) it(`refuses GUI start and switch for a ${kind} Forge World merge resolver chat without side effects`, async () => {

@@ -18,3 +18,10 @@ it.each([
   expect(callsignSchema.shape.ticketKey.safeParse(key).success).toBe(accepted)
   expect(parseCallsignLabel(`Acolyte:${key}`)?.ticketKey === key).toBe(accepted)
 })
+
+it.each(['DM-1', 'a1-0'])('never reads a Techmarine label with the core ticket key %s as a callsign', (key) => {
+  expect(ticketKey.safeParse(key).success).toBe(true)
+  expect(parseCallsignLabel(`Techmarine:${key}`)).toBeNull()
+  expect(parseCallsignLabel(`Techmarine:${key} fix the CLI`)).toBeNull()
+  expect(callsignSchema.safeParse({ role: 'Techmarine', ticketKey: key, ordinal: null, purpose: null, ticketVerified: false }).success).toBe(true)
+})

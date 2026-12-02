@@ -453,20 +453,21 @@ function recoveryMachine(m: Machine, f: ReturnType<typeof forgeSource>) {
     expect(chat).toMatchObject({ folder: f.member, role: 'orchestrator', allowSave: false })
     expect(await verify()).toBe(f.code)
     promptInput.add(prompt)
-    return { state: 'running', pid: 42 }
+    return { state: 'running' }
   })
   const input = { action: 'escalate' as const, incidentId: 'held-incident', diagnostic: {
     command: 'get_kanban_card', code: 'internal', message: 'Fixture lock', reproduction: 'Read the card', expected: 'See the card'
   } }
   const service = createToolingRecovery({
     source: { requireAvailable: m.checkouts.requireRecoveryCheckout }, store, incidents: createRecoveryStore({ userData: m.root }),
-    version: () => '0.71.0-test', transportProblem: () => null, notifyPeers: async () => {},
+    version: () => '0.71.0-test', transportProblem: () => null, repairSurface: () => 'terminal', notifyPeers: async () => {},
     createCard: async (folder, input) => {
       expect(folder).toBe(f.member)
       return (await workspace.createKanbanCard(input)).id
     },
     play: async (folder, cardId) => { expect(folder).toBe(f.member); await workspace.playKanbanCard({ cardId }) },
-    authorizeLaunch: () => undefined, start, running: () => start.mock.calls.length > 0,
+    card: async () => 'open',
+    authorizeLaunch: () => undefined, runEpic: async () => null, start, running: () => start.mock.calls.length > 0,
     delivery: {
       hasInput: (_chat, prompt) => promptInput.has(prompt),
       queue: async (_chat, message) => { messages.add(message.id) },

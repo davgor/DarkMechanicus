@@ -20,7 +20,7 @@ import {
   type BrowserStatusResult
 } from '../../shared/browser/browserControl'
 import type { BrowserState } from '../../shared/browser/browserApi'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import type { ControlBinding, ControlDispatcher, ControlOperationContext } from '../control/controlServer'
 import { OP_DEADLINE_MS, type BrowserDriver } from './browserDriver'
 import type { AgentTab, BrowserChatRef, BrowserHost } from './browserHost'

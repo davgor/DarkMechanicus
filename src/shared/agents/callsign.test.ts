@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
 import {
   callsignSchema, cleanLabel, formatCallsign, nextServitorOrdinal,
-  servitorOrdinals,
+  servitorOrdinals, subagentCallsign,
   parseCallsignLabel, resolveCallsign, rootCallsignOf, type Callsign
 } from './callsign'
 import type { ChatRole } from './chat'
 
 it.each([
-  ['Magos', null, null, 'Magos'], ['Lexmechanic', null, null, 'Lexmechanic'],
+  ['Magos', null, null, 'Magos'], ['Lexmechanic', null, null, 'Lexmechanic'], ['Techmarine', null, null, 'Techmarine'],
   ['Acolyte', 'DM-770', null, 'Acolyte:DM-770'], ['Inquisitor', 'DM-770', null, 'Inquisitor:DM-770'],
   ['Servitor', 'DM-770', null, 'Servitor:DM-770'], ['Servitor', null, 2, 'Servitor-2']
 ] as const)('formats %s callsigns', (role, ticketKey, ordinal, expected) => {
@@ -127,6 +127,31 @@ it.each([
   expect(resolveCallsign({
     ...threadInput, chat, threadId: null, label: 'Magos', boundTicketKey: 'DM-810'
   })).toEqual(root)
+})
+
+it.each([
+  { role: 'orchestrator', repairIncidentId: 'inc-1' },
+  { role: 'orchestrator', runId: 'run-1', repairIncidentId: 'inc-1' },
+  { role: 'planner', repairIncidentId: 'inc-1' }
+] satisfies { role: ChatRole; runId?: string; repairIncidentId: string }[])('names a tooling repair chat the Techmarine first: %o', (chat) => {
+  const techmarine = { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false }
+  expect(rootCallsignOf(chat)).toEqual(techmarine)
+  expect(resolveCallsign({ ...threadInput, chat, threadId: null, label: 'Magos', boundTicketKey: null })).toEqual(techmarine)
+  expect(formatCallsign(techmarine as Callsign)).toBe('Techmarine')
+  expect(formatCallsign({ ...techmarine, ordinal: 2 } as Callsign)).toBe('Techmarine-2')
+})
+
+it('never grants the Techmarine from a label: only a repair incident on the record does', () => {
+  for (const label of ['Techmarine', 'Techmarine:DM-1', 'Techmarine:DM-1 fix', 'Techmarine-1', 'techmarine:DM-1']) {
+    expect(parseCallsignLabel(label)).toBeNull()
+  }
+  const chat = { role: 'orchestrator' as const, runId: 'run-1' }
+  expect(rootCallsignOf(chat)?.role).toBe('Magos')
+  expect(resolveCallsign({ ...threadInput, chat, label: 'Techmarine:DM-1 fix' })?.role).toBe('Servitor')
+  expect(resolveCallsign({ ...threadInput, chat, label: 'Techmarine:DM-1 fix', boundTicketKey: 'DM-1' })?.role).toBe('Acolyte')
+  const forged: Callsign = { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false }
+  expect(subagentCallsign(forged)).toBeNull()
+  expect(servitorOrdinals([{ id: 'forged', callsign: forged }]).get('forged')).toBe(1)
 })
 
 it('allocates the next ordinal from Servitor records, not keyed agents or array order', () => {

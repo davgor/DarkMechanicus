@@ -1,0 +1,734 @@
+// @vitest-environment jsdom
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { act, cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { ManualScheduler } from '../__mocks__/manualScheduler'
+import { settle } from '../__mocks__/settle'
+import { AgentChat } from '../agentChat/AgentChat'
+import { idleRecovery } from '../__mocks__/idleRecovery'
+import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
+import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, snappedTransform, STILL_STEPS } from './AnticsStage'
+import { ROLE_SHEETS, sheetUrl } from './anticsArt'
+import { leadOf, stageSeed } from './cast'
+import type { DooderSpec } from './engine/behaviors'
+import { createSeek, seekFrames } from './__mocks__/anticsSeek'
+import { MAX_STEPS_PER_ADVANCE } from './engine/world'
+
+const RENDERER = join(__dirname, '..')
+let reduced = false
+let visible = true
+let size = { width: 1200, height: 800 }
+const mediaListeners = new Set<() => void>()
+const frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 1
+let requested = 0
+const sightings: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = []
+
+let resized: () => void = () => undefined
+
+class SizeObserver {
+  constructor(callback: () => void) {
+    resized = callback
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+class SightObserver {
+  constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+    sightings.push(callback)
+  }
+  observe(): void {}
+  disconnect(): void {}
+}
+
+/** Runs every pending animation frame at `time`. */
+function tick(time: number): void {
+  const pending = [...frames.values()]
+  frames.clear()
+  act(() => pending.forEach((frame) => frame(time)))
+}
+
+/** Runs frames from `from` up to `to`, one per `every` ms. */
+function run(from: number, to: number, every = 16): void {
+  for (let time = from; time <= to; time += every) tick(time)
+}
+
+const LEAD: DooderSpec = { id: 'lead', role: 'magos', state: 'working', lead: true }
+const HORDE: DooderSpec[] = [
+  { id: 'fixture-acolyte', role: 'acolyte', state: 'working' },
+  { id: 'fixture-inquisitor', role: 'inquisitor', state: 'working' },
+  { id: 'fixture-servitor', role: 'servitor', state: 'working' }
+]
+const CAST: DooderSpec[] = [LEAD, ...HORDE]
+
+function mount(cast: readonly DooderSpec[] = CAST, seed = 7) {
+  const view = render(<AnticsStage cast={cast} seed={seed} />)
+  const stage = view.container.querySelector<HTMLElement>('.antics-stage')!
+  const actor = (id: string): HTMLElement => stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!
+  return { ...view, stage, actor }
+}
+
+beforeEach(() => {
+  reduced = false
+  visible = true
+  size = { width: 1200, height: 800 }
+  frames.clear()
+  nextFrame = 1
+  requested = 0
+  sightings.length = 0
+  vi.stubGlobal('ResizeObserver', SizeObserver)
+  // An orchestrator chat reads the open repairs it escalated; none here.
+  vi.stubGlobal('dm', { recovery: idleRecovery() })
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = nextFrame++
+    requested += 1
+    frames.set(id, callback)
+    return id
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return reduced },
+    addEventListener: (_name: string, callback: () => void) => mediaListeners.add(callback),
+    removeEventListener: (_name: string, callback: () => void) => mediaListeners.delete(callback)
+  }))
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => size.width })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => size.height })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  mediaListeners.clear()
+})
+
+/** A stylesheet's declarations for one selector, from the source file (jsdom applies no imported CSS). */
+function declarations(sheet: string, selector: string): Record<string, string> {
+  const css = readFileSync(join(RENDERER, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const block = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  return Object.fromEntries(block.split(';').map((line) => line.split(':').map((part) => part.trim())).filter(([name]) => name)
+    .map(([name, ...value]) => [name!, value.join(':')]))
+}
+
+describe('the Antics stage behind a folder GUI chat', () => {
+  it('is the chat’s first child, under every pane: no stacking context in the chat, the stage at z-index 0 without pointer events', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+    const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
+      chat={{ role: 'orchestrator', runId: 'rn_1' }} />)
+    await settle()
+    const chat = view.getByRole('region', { name: 'Magos chat' })
+    const stage = chat.firstElementChild as HTMLElement
+    expect(stage.className).toBe('antics-stage')
+    expect(chat.querySelector('.agent-chat-header')!.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(chat.querySelectorAll('.antics-stage')).toHaveLength(1)
+    expect(stage.dataset.anticsLead).toBe('magos')
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).toMatchObject({ position: 'relative' })
+    expect(declarations('agentChat/agentChat.css', '.agent-chat')).not.toHaveProperty('isolation')
+    expect(declarations('antics/anticsStage.css', '.antics-stage')).toMatchObject({
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none'
+    })
+  })
+
+  it('draws no stage of its own with backdrop={false}, as inside the epic Agent tab', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+    const view = render(<AgentChat folder={null} chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()} backdrop={false} />)
+    await settle()
+    expect(view.container.querySelector('.antics-stage')).toBeNull()
+  })
+
+  it('is aria-hidden and holds nothing focusable', () => {
+    const { stage } = mount()
+    expect(stage.getAttribute('aria-hidden')).toBe('true')
+    expect(stage.querySelectorAll('a, button, input, [tabindex]')).toHaveLength(0)
+    expect(stage.hasAttribute('tabindex')).toBe(false)
+  })
+})
+
+describe('the dooders drawn on whole device pixels', () => {
+  const offsets = (transform: string): number[] => /translate\(([-\d.e]+)px, ([-\d.e]+)px/.exec(transform)!.slice(1, 3).map(Number)
+  const whole = (value: number, dpr: number): boolean => Math.abs(value * dpr - Math.round(value * dpr)) < 1e-6
+
+  it.each([1, 1.25, 1.5, 2])('snaps a sprite’s offset to whole device pixels at DPR %s, mirrored about its snapped right edge', (dpr) => {
+    for (const left of [10.13, 333.37, -4.71]) {
+      const plain = snappedTransform({ left, top: 207.29, width: 64.3, mirrored: false }, dpr)
+      expect(offsets(plain.transform).every((value) => whole(value, dpr))).toBe(true)
+      expect([plain.left, plain.top]).toEqual(offsets(plain.transform))
+      expect(Math.abs(plain.left - left)).toBeLessThanOrEqual(0.5 / dpr + 1e-9)
+      const flipped = snappedTransform({ left, top: 207.29, width: 64.3, mirrored: true }, dpr)
+      expect(flipped.transform).toMatch(/ scaleX\(-1\)$/)
+      // Flipped about its top-left origin, the box spans [x - width, x]: its pixel grid's edge x is on a device pixel.
+      const [x] = offsets(flipped.transform)
+      expect(whole(x!, dpr)).toBe(true)
+      expect(flipped.left).toBeCloseTo(x! - 64.3, 9)
+      expect(Math.abs(flipped.left - left)).toBeLessThanOrEqual(0.5 / dpr + 1e-9)
+    }
+  })
+
+  it('draws every running dooder at a snapped offset (DPR 1.5)', () => {
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    const { stage } = mount()
+    run(0, 3000)
+    const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+    expect(actors).toHaveLength(4)
+    for (const actor of actors) {
+      const [x, y] = offsets(actor.style.transform)
+      expect(whole(x!, 1.5) && whole(y!, 1.5)).toBe(true)
+      expect(Number(actor.dataset.top)).toBe(y)
+    }
+    // No compositor layer of its own: a layer rasters the sprite apart and resamples its pixel art soft.
+    expect(declarations('antics/anticsStage.css', '.antics-actor')).toMatchObject({ 'transform-origin': '0 0' })
+    expect(declarations('antics/anticsStage.css', '.antics-actor')['will-change']).toBeUndefined()
+  })
+})
+
+describe('the Antics stage loop', () => {
+  it('advancing time moves the dooders, and a frame without a whole step draws nothing new', () => {
+    const { stage, actor } = mount()
+    expect(frames.size).toBe(1)
+    expect(stage.dataset.anticsPaused).toBe('false')
+    run(0, 200)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
+    expect(actor('fixture-acolyte').style.display).toBe('')
+    const left = actor('fixture-acolyte').dataset.left
+    run(216, 3000)
+    expect(actor('fixture-acolyte').dataset.left).not.toBe(left)
+    expect(actor('fixture-acolyte').style.transform).toMatch(/^translate\(/)
+    const step = stage.dataset.anticsStep
+    const drawn = actor('fixture-acolyte').getAttribute('style')
+    tick(3000) // no time passed since the last frame: no step runs
+    expect(stage.dataset.anticsStep).toBe(step)
+    expect(actor('fixture-acolyte').getAttribute('style')).toBe(drawn)
+  })
+
+  it('draws each dooder from its role’s atlas, at its pose', () => {
+    const { stage, actor } = mount()
+    run(0, 1500)
+    expect(stage.dataset.anticsActors).toBe('4')
+    for (const spec of CAST) {
+      const element = actor(spec.id)
+      const action = element.dataset.action!
+      expect(element.style.backgroundImage).toBe(`url("${ROLE_SHEETS[spec.role].images[action]}")`)
+      expect(parseFloat(element.style.width)).toBeGreaterThan(0)
+    }
+  })
+
+})
+
+describe('the Antics stage under a capture seek', () => {
+  it('a capture seek on the simulated clock reaches its frame in the same engine steps every time for a seed', () => {
+    const seekTyping = (seed: number): { frames: number; step: string | undefined } => {
+      const { stage, actor, unmount } = mount(CAST, seed)
+      const seek = createSeek()
+      const parked = (): void => { for (const [id, frame] of frames) seek.pending.set(id, frame) }
+      parked()
+      frames.clear()
+      const reached = seekFrames(seek, () => {
+        parked()
+        frames.clear()
+        return actor('fixture-acolyte')?.dataset.action === 'type'
+      }, 6000, () => undefined)
+      const result = { frames: reached ? seek.frames : -1, step: stage.dataset.anticsStep }
+      unmount()
+      return result
+    }
+    const first = seekTyping(7)
+    expect(first.frames).toBeGreaterThan(0)
+    // The first frame only starts the stage's clock; every later one runs a full batch of engine steps.
+    expect(Number(first.step)).toBe((first.frames - 1) * MAX_STEPS_PER_ADVANCE)
+    expect(seekTyping(7)).toEqual(first)
+  })
+})
+
+describe('the Antics stage pausing and cleanup', () => {
+  it('runs no frame while the page is hidden, and resumes when it shows again', () => {
+    const { stage } = mount()
+    run(0, 100)
+    visible = false
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    const before = requested
+    const step = stage.dataset.anticsStep
+    run(116, 2000)
+    expect(requested).toBe(before)
+    expect(stage.dataset.anticsStep).toBe(step)
+    visible = true
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(frames.size).toBe(1)
+    expect(stage.dataset.anticsPaused).toBe('false')
+  })
+
+  it('runs no frame while the stage is mounted but not shown (a hidden view), and resumes once it is', () => {
+    vi.stubGlobal('IntersectionObserver', SightObserver)
+    const { stage } = mount()
+    expect(frames.size).toBe(1)
+    act(() => sightings.at(-1)!([{ isIntersecting: false }]))
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    act(() => sightings.at(-1)!([{ isIntersecting: true }]))
+    expect(frames.size).toBe(1)
+  })
+
+  it('under reduced motion schedules no frame and draws one still scene, every dooder at rest', () => {
+    reduced = true
+    const { stage, actor } = mount()
+    expect(requested).toBe(0)
+    expect(frames.size).toBe(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+    expect(stage.dataset.anticsStep).toBe(String(STILL_STEPS))
+    for (const spec of CAST) {
+      expect(actor(spec.id).style.display).toBe('')
+      expect(actor(spec.id).dataset.action).toBe('idle')
+    }
+  })
+})
+
+describe('the Antics stage cleanup and layout', () => {
+  it('cancels its loop on unmount', () => {
+    const view = mount()
+    run(0, 100)
+    expect(frames.size).toBe(1)
+    view.unmount()
+    expect(frames.size).toBe(0)
+  })
+})
+
+describe('the Antics stage relayout on resize', () => {
+  it('lays the scene out again only once a burst of resizes has settled for RELAYOUT_MS, carrying its dooders over', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { stage } = mount()
+      run(0, 1000)
+      const props = stage.querySelectorAll('.antics-prop').length
+      const step = Number(stage.dataset.anticsStep)
+      expect(step).toBeGreaterThan(0)
+      const before = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => [actor.dataset.id, Number(actor.dataset.feetX)] as const)
+      // A dragged window edge: a resize every 16 ms; the scene keeps running unchanged meanwhile.
+      for (let index = 0; index < 10; index++) {
+        size = { width: 1200 - index * 30, height: 800 }
+        act(() => { resized(); vi.advanceTimersByTime(16) })
+      }
+      expect(stage.querySelectorAll('.antics-prop')).toHaveLength(props)
+      tick(1016)
+      act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 17) })
+      tick(1032)
+      const settledStep = Number(stage.dataset.anticsStep)
+      // Settled: one relayout at the final size; the scene goes on from where it was (no restart from the doors), each
+      // dooder at its place scaled to the narrower stage.
+      act(() => { vi.advanceTimersByTime(1) })
+      tick(1048)
+      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(settledStep)
+      expect(stage.dataset.anticsActors).toBe('4')
+      const scale = (1200 - 9 * 30) / 1200
+      for (const [id, x] of before) {
+        const now = Number(stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!.dataset.feetX)
+        expect(Math.abs(now - x * scale)).toBeLessThan(60)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('draws the scene but no dooder on a stage too flat for the map’s door, and runs no loop', () => {
+    size = { width: 2000, height: 10 }
+    const { stage } = mount()
+    expect(frames.size).toBe(0)
+    expect(stage.querySelectorAll('.antics-prop')).toHaveLength(0)
+    expect(stage.dataset.anticsPaused).toBe('true')
+  })
+})
+
+describe('the Antics stage on the epic Agent tab', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('lays the scene over the centre column, never under the rail: every station left of the rail, the backdrop over all', () => {
+    size = { width: 1024, height: 700 }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? 1024 : 0
+      return { top: 0, bottom: 0, height: 0, left: 0, right: width, width, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    const view = render(<section className="eap"><AnticsStage cast={CAST} seed={7} /><div className="eap-centre" />
+      <aside className="rr" /></section>)
+    const stage = view.container.querySelector<HTMLElement>('.antics-stage')!
+    const scene = stage.querySelector<HTMLElement>('.antics-scene')!
+    expect(scene.style.left).toBe('0px')
+    expect(scene.style.width).toBe('744px')
+    const props = [...scene.querySelectorAll<HTMLElement>('.antics-prop')]
+    expect(props.map((prop) => prop.dataset.prop)).toEqual(expect.arrayContaining(['cogitator-a', 'cogitator-b', 'cogitator-c', 'door']))
+    for (const prop of props) expect(parseFloat(prop.style.left) + parseFloat(prop.style.width)).toBeLessThanOrEqual(744)
+    // The backdrop still covers the whole stage (1024 wide, a 1.5 aspect): it is sized from the stage, not the column.
+    expect(parseFloat(stage.style.backgroundSize)).toBeGreaterThanOrEqual(1024)
+  })
+})
+
+/**
+ * A chat surface 800 tall at y = 40 (jsdom lays out nothing, so each box is mocked): the transcript pane from y = 100
+ * down to the floor band, the band (`--antics-band` tall) ending at the composer's top, `edge.top` px down the surface,
+ * or at a docked card's 300 px above it. A stage is mounted unless `stage` is false.
+ */
+function chatSurface(cast: readonly DooderSpec[], stage = true): JSX.Element {
+  return <section className="agent-chat">{stage && <AnticsStage cast={cast} seed={7} />}
+    <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand /><form className="chat-composer" /></div>
+    <aside className="rr"><section className="agent-prompt" /></aside></section>
+}
+
+const mockBox = (top: number, height = 0): DOMRect =>
+  ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) })
+
+/** The mocked box of `element` in a surface whose composer's top is `edge.top` px down (see `chatSurface`). */
+function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }): DOMRect {
+  const docked = surface?.querySelector('.agent-chat-main > .agent-prompt') != null
+  const under = 40 + edge.top - (docked ? 300 : 0)
+  const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
+  const boxes: Array<[string, DOMRect]> = [
+    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, 100)],
+    ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.antics-band', mockBox(under - band, band)],
+    ['.agent-chat-scroll', mockBox(100, under - band - 100)]
+  ]
+  // Anything else (the rail's card, beside the stage) never sets the edge.
+  return boxes.find(([selector]) => element.matches(selector))?.[1] ?? mockBox(0)
+}
+
+function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST) {
+  let surface: HTMLElement | null = null
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return surfaceBox(this, surface, edge)
+  })
+  const view = render(chatSurface(cast))
+  surface = view.container.querySelector<HTMLElement>('.agent-chat')!
+  // The first measure ran before the band existed in the mocked boxes; settle it.
+  act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+  return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
+}
+
+/** The band's span down the surface (its top and bottom), from the mocked boxes. */
+function bandSpan(surface: HTMLElement): { top: number; bottom: number } {
+  const box = surface.querySelector('.antics-band')!.getBoundingClientRect()
+  return { top: box.top - 40, bottom: box.bottom - 40 }
+}
+
+/** Fake timers for the relayout debounce and the box mocks, per test. */
+function withSurfaceTimers(): void {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+}
+
+describe('the Antics floor band', () => {
+  withSurfaceTimers()
+
+  it('opens only while a stage is mounted, to the tallest dooder plus a margin, and is gone with the stage', () => {
+    const { surface, stage, rerender } = mountOnSurface({ top: 600 })
+    const band = Number(stage.dataset.anticsBand)
+    // Derived from the atlases at the scene's unit (about 0.8 here): over 70 px, under the 100 px a dooder stands at unit 1.
+    expect(band).toBeGreaterThan(70)
+    expect(band).toBeLessThan(110)
+    expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
+    rerender(chatSurface(CAST, false))
+    expect(surface.style.getPropertyValue('--antics-band')).toBe('')
+    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics.
+    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 0 var(--antics-band, 0px)', 'pointer-events': 'none' })
+    expect(surface.querySelector('.antics-band')!.getAttribute('aria-hidden')).toBe('true')
+    expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
+  })
+
+  it('lays the floor line out inside the band, 8 px above its bottom, and stands every station on or above it', () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    const floor = Number(stage.dataset.anticsFloor)
+    const span = bandSpan(surface)
+    expect(floor).toBe(span.bottom - FLOOR_GAP)
+    expect(floor).toBeGreaterThan(span.top)
+    run(0, 6000, 50)
+    // Every dooder's feet stand on the floor line in the band, or higher on a platform.
+    const feet = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => Number(actor.dataset.feet))
+    expect(feet).toHaveLength(4)
+    for (const y of feet) expect(y).toBeLessThanOrEqual(floor + 1)
+    expect(feet.filter((y) => y > span.top).length).toBeGreaterThan(0)
+    for (const prop of stage.querySelectorAll<HTMLElement>('.antics-prop[data-prop^="cogitator"], .antics-prop[data-prop="crate-stack"], .antics-prop[data-prop="cargo-hopper"]')) {
+      expect(parseFloat(prop.style.top) + parseFloat(prop.style.height)).toBeLessThanOrEqual(floor + 1e-6)
+    }
+  })
+
+  it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
+    const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 1) })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
+    act(() => { vi.advanceTimersByTime(1) })
+    // The card's top is 300 px down: a band would leave the pane under 240 px, so it stays shut and the floor stands
+    // just above the card.
+    expect(stage.dataset.anticsBand).toBe('0')
+    expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
+    await act(async () => { card.remove() })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
+  })
+})
+
+describe('the Antics stage above the composer', () => {
+  withSurfaceTimers()
+
+  it('relays out after RELAYOUT_MS when the composer’s edge moves, and never restarts the scene for it', () => {
+    const edge = { top: 600 }
+    const { stage } = mountOnSurface(edge)
+    run(0, 1000)
+    const step = Number(stage.dataset.anticsStep)
+    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(1016)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    // The composer grows (a long message): the edge rises 100 px; nothing moves until the burst has settled.
+    edge.top = 500
+    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS - 1) })
+    expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(Number(stage.dataset.anticsFloor)).toBe(500 - FLOOR_GAP)
+    tick(1032)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    expect(stage.dataset.anticsActors).toBe('4')
+  })
+})
+
+describe('the Antics stage across relayouts', () => {
+  withSurfaceTimers()
+
+  it('keeps every dooder where it stands, in its state, when a card docks and leaves: the floor moves, the scene never restarts', async () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    run(0, 3000, 50)
+    const pose = () => [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+      .map((actor) => ({ id: actor.dataset.id, x: Number(actor.dataset.feetX), above: Number(stage.dataset.anticsFloor) - Number(actor.dataset.feet) }))
+    const states = stage.dataset.anticsStates
+    const before = pose()
+    const step = Number(stage.dataset.anticsStep)
+    const ids = new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))
+    const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
+    // The very elements stay (none removed and drawn again), each at its x and height over the moved floor.
+    expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(ids)
+    expect(pose()).toEqual(before)
+    expect(stage.dataset.anticsStates).toBe(states)
+    await act(async () => { card.remove() })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(3050)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+    expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(ids)
+  })
+})
+
+describe('the Antics stage carrying dooders over a relayout', () => {
+  withSurfaceTimers()
+
+  it('a dooder sent off mid-walk still walks out at a door after a relayout the floor move cannot absorb', () => {
+    const edge = { top: 600 }
+    const { stage, rerender } = mountOnSurface(edge)
+    run(0, 3000, 50)
+    rerender(chatSurface([LEAD, HORDE[1]!, HORDE[2]!]))
+    run(3050, 3400, 50)
+    const door = parseFloat(stage.querySelector<HTMLElement>('.antics-prop[data-prop="door"]')!.style.left)
+    // The window narrows mid-walk: a new width, a new layout; the leaver is carried over, still on its way out.
+    size = { width: 900, height: 800 }
+    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(3450)
+    const carried = stage.querySelector<HTMLElement>('.antics-actor[data-id="fixture-acolyte"]')
+    expect(carried).not.toBeNull()
+    let last = Number(carried!.dataset.feetX)
+    for (let time = 3500; time <= 40_000 && stage.querySelector('.antics-actor[data-id="fixture-acolyte"]'); time += 50) {
+      last = Number(stage.querySelector<HTMLElement>('.antics-actor[data-id="fixture-acolyte"]')!.dataset.feetX)
+      tick(time)
+    }
+    expect(stage.querySelector('.antics-actor[data-id="fixture-acolyte"]')).toBeNull()
+    const doorCentre = door + parseFloat(stage.querySelector<HTMLElement>('.antics-prop[data-prop="door"]')!.style.width) / 2
+    expect(Math.abs(last - doorCentre)).toBeLessThan(12)
+    expect(stage.dataset.anticsActors).toBe('3')
+  })
+})
+
+describe('the Antics stage fling cap over a moved floor', () => {
+  withSurfaceTimers()
+
+  it('caps a straight-up fling at the moved floor: with a card docked the flung head never passes the stage top', async () => {
+    // 600 px wide with the floor 892 px down, then 592 with the card: the unit is held by the width (0.6) both times,
+    // so the docked card only shifts the floor (dy = -300) and keeps the engine.
+    size = { width: 600, height: 1100 }
+    const { surface, stage } = mountOnSurface({ top: 900 }, [LEAD])
+    run(0, 3000, 50)
+    const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
+    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
+    tick(3050)
+    const lead = stage.querySelector<HTMLElement>('.antics-actor[data-id="lead"]')!
+    const feet = { x: Number(lead.dataset.feetX), y: Number(lead.dataset.feet) }
+    const rise = parseFloat(lead.style.height) * 0.8
+    const gutter = surface.querySelector('.agent-chat-main')!
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => gutter })
+    try {
+      const at = (type: string, y: number, timeStamp: number): PointerEvent => Object.defineProperty(
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX: feet.x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }), 'timeStamp', { value: timeStamp })
+      gutter.dispatchEvent(at('pointerdown', feet.y - 10, 1000))
+      window.dispatchEvent(at('pointermove', feet.y - 400, 1010))
+      act(() => { window.dispatchEvent(at('pointerup', feet.y - 800, 1020)) })
+      expect(stage.dataset.anticsLastPoke).toBe('fling lead')
+      let highest = feet.y
+      for (let time = 3100; time <= 6000; time += 16) {
+        tick(time)
+        highest = Math.min(highest, Number(lead.dataset.feet))
+      }
+      expect(Number(stage.dataset.anticsFloor)).toBe(900 - 300 - FLOOR_GAP)
+      expect(highest).toBeLessThan(feet.y - 50)
+      expect(highest - rise).toBeGreaterThanOrEqual(-1)
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
+  it('never restarts the scene for a cast change', () => {
+    const { stage, rerender } = mountOnSurface({ top: 600 })
+    run(0, 1000)
+    const step = Number(stage.dataset.anticsStep)
+    rerender(chatSurface([...CAST, { id: 'late', role: 'servitor', state: 'working' }]))
+    run(1016, 1100)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    expect(stage.dataset.anticsActors).toBe('5')
+  })
+})
+
+describe('the Antics stage art', () => {
+
+  it('lays out the scene map’s props from their scene images', () => {
+    const { stage } = mount()
+    const props = [...stage.querySelectorAll<HTMLElement>('.antics-prop')]
+    expect(props.length).toBeGreaterThan(5)
+    expect(props.map((prop) => prop.dataset.prop)).toContain('door')
+    for (const prop of props) expect(prop.style.backgroundImage).toMatch(/^url\(".+\.png"\)$/)
+    expect(stage.style.backgroundImage).toMatch(/backdrop.*\.png/)
+  })
+})
+
+describe('the observation surface', () => {
+  it('reports the actors, roles, states, lead, seed, step, pause, last poke and poke count', () => {
+    const { stage } = mount(CAST, 42)
+    run(0, 500)
+    expect(stage.dataset).toMatchObject({
+      anticsActors: '4', anticsRoles: 'magos acolyte inquisitor servitor', anticsStates: 'working working working working',
+      anticsLead: 'magos', anticsSeed: '42', anticsPaused: 'false', anticsLastPoke: 'none', anticsPokeSeq: '0'
+    })
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
+  })
+
+  it('reports a Techmarine lead repairing, then fixed, and no lead for a worker chat', () => {
+    const techmarine = { role: 'orchestrator' as const, repairIncidentId: 'ti_1' }
+    const repairing = mount([leadOf(techmarine)!, ...HORDE]).stage
+    run(0, 100)
+    expect(repairing.dataset).toMatchObject({ anticsLead: 'techmarine', anticsRoles: 'techmarine acolyte inquisitor servitor' })
+    expect(repairing.dataset.anticsStates!.split(' ')[0]).toBe('repairing')
+    cleanup()
+    const fixed = mount([leadOf(techmarine, 'fixed')!, ...HORDE]).stage
+    run(0, 100)
+    expect(fixed.dataset.anticsStates!.split(' ')[0]).toBe('fixed')
+    cleanup()
+    expect(mount(HORDE).stage.dataset.anticsLead).toBe('none')
+  })
+})
+
+describe('the stage’s cast changes', () => {
+  it('adds, retasks and sends off dooders without restarting the scene', () => {
+    const view = mount([LEAD, HORDE[0]!])
+    run(0, 2000)
+    const step = Number(view.stage.dataset.anticsStep)
+    const x = parseFloat(view.actor('lead').dataset.left!)
+    view.rerender(<AnticsStage cast={[LEAD, { ...HORDE[0]!, state: 'waiting' }, HORDE[1]!]} seed={7} />)
+    run(2016, 2100)
+    // The scene kept running: its step count went on, and the lead is a few steps on from where it was, not back at a door.
+    expect(Number(view.stage.dataset.anticsStep)).toBeGreaterThan(step)
+    expect(Math.abs(parseFloat(view.actor('lead').dataset.left!) - x)).toBeLessThan(30)
+    expect(view.stage.dataset.anticsActors).toBe('3')
+    view.rerender(<AnticsStage cast={[LEAD, HORDE[1]!]} seed={7} />)
+    // The dropped Acolyte walks out to a door and is gone; its element goes with it.
+    run(2116, 40_000, 100)
+    expect(view.stage.dataset.anticsActors).toBe('2')
+    expect(view.actor('fixture-acolyte')).toBeNull()
+  })
+
+  it('never brings in a dooder first listed leaving or failed', () => {
+    const { stage } = mount([LEAD, { ...HORDE[0]!, state: 'leave' }, { ...HORDE[1]!, state: 'failed' }])
+    run(0, 500)
+    expect(stage.dataset.anticsActors).toBe('1')
+  })
+})
+
+describe('the chat’s lead and seed', () => {
+  it('leads with the chat record’s root role, the Techmarine first; other chats have none', () => {
+    expect(leadOf({ role: 'orchestrator', runId: 'rn_1' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
+    expect(leadOf({ role: 'planner' })).toMatchObject({ role: 'lexmechanic', lead: true })
+    expect(leadOf({ role: 'orchestrator', repairIncidentId: 'ti_1' })).toMatchObject({ role: 'techmarine', state: 'repairing' })
+    expect(leadOf({ role: 'reviewer' })).toBeNull()
+  })
+
+  it('seeds each chat in its folder alike every time, and two chats or folders apart', () => {
+    expect(stageSeed('/w', 'c1')).toBe(stageSeed('/w', 'c1'))
+    expect(stageSeed('/w', 'c1')).not.toBe(stageSeed('/w', 'c2'))
+    expect(stageSeed('/src', 'c1')).not.toBe(stageSeed('/w', 'c1'))
+    expect(stageSeed(null, 'c1')).toBeGreaterThan(0)
+  })
+})
+
+describe('the Antics art', () => {
+  it('resolves every role’s atlas images, the Magos’s ../../magos/*.png included', () => {
+    for (const sheet of Object.values(ROLE_SHEETS)) {
+      for (const action of Object.keys(sheet.atlas.actions)) expect(sheet.images[action], action).toMatch(/\.png$/)
+    }
+    expect(ROLE_SHEETS.magos.images.idle).toMatch(/magos\/idle\.png$/)
+    expect(ROLE_SHEETS.magos.images.idle).not.toMatch(/antics\/magos/)
+    expect(ROLE_SHEETS.magos.images.herd).toMatch(/magos\/speak\.png$/)
+    expect(ROLE_SHEETS.acolyte.images.wave).toMatch(/mascot\/wave\.png$/)
+  })
+
+  it('refuses an atlas path that names no bundled image', () => {
+    const art = new Map([['/antics/magos/walk.png', 'walk-url'], ['/magos/idle.png', 'idle-url']])
+    expect(sheetUrl('antics/magos', 'walk.png', art)).toBe('walk-url')
+    expect(sheetUrl('antics/magos', '../../magos/idle.png', art)).toBe('idle-url')
+    expect(() => sheetUrl('antics/magos', '../magos/idle.png', art)).toThrow(/resolves to no bundled image/)
+  })
+})
+
+/**
+ * The packaged app's renderer build bundles only what the code imports, never an `atlas.json` path string, so a Vite
+ * build of the loader must emit every sheet each atlas names, the Magos's `../../magos/*.png` included (no 404). The
+ * build runs in its own Node process: Vite's esbuild refuses this file's jsdom globals.
+ */
+describe('a Vite build of the Antics art', () => {
+  it('emits every atlas.json image path of every role as the very sheet it names', () => {
+    const script = join(RENDERER, '..', '..', '..', 'scripts', 'antics', 'art-build.mjs')
+    const built = JSON.parse(execFileSync(process.execPath, [script], { encoding: 'utf8' })) as {
+      roles: Record<string, Record<string, { url: string; emitted: boolean; sha256: string | null }>>
+    }
+    const assets = join(RENDERER, 'assets')
+    const sha = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+    const folders: Record<string, string> = { acolyte: join(assets, 'mascot') }
+    for (const [role, sheet] of Object.entries(ROLE_SHEETS)) {
+      const folder = folders[role] ?? join(assets, 'antics', role)
+      const atlas = JSON.parse(readFileSync(join(folder, 'atlas.json'), 'utf8')) as { actions: Record<string, { image: string }> }
+      expect(Object.keys(built.roles[role as keyof typeof built.roles]).sort()).toEqual(Object.keys(sheet.atlas.actions).sort())
+      for (const [action, clip] of Object.entries(atlas.actions)) {
+        const image = built.roles[role as keyof typeof built.roles][action]!
+        expect(image.emitted, `${role} ${action}: ${image.url}`).toBe(true)
+        expect(image.sha256, `${role} ${action}: ${clip.image}`).toBe(sha(resolve(folder, clip.image)))
+      }
+    }
+    expect(built.roles.magos.idle!.sha256).toBe(sha(join(assets, 'magos', 'idle.png')))
+    expect(built.roles.magos.herd!.sha256).toBe(sha(join(assets, 'magos', 'speak.png')))
+  })
+})

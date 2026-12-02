@@ -7,18 +7,26 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
+  RESTART_SEED_SOURCE,
+  SEED_SOURCE,
+  actionsOf,
   addedView,
+  assertEscalated,
   assertHandoffOrder,
   assertStatus,
   assertToggleLaunches,
   browserToolCalls,
   canAskToQuit,
+  castStates,
   chatLaunches,
+  checklistProblems,
   claudeSessionPath,
   consoleText,
   countLines,
   coordLaunches,
   coordMailBody,
+  cpuSummary,
+  cpuVerdict,
   evidenceComment,
   failureScreenshotName,
   fakeAgentLog,
@@ -31,17 +39,24 @@ import {
   loopEnd,
   mark,
   newChatLaunch,
+  loggedCast,
   newerVersion,
   newTargets,
   parseArgs,
   pngSize,
   refusedImages,
   removeStaleRoots,
+  recoveryPeerText,
+  repairPrompt,
+  repairReply,
+  repairRestartText,
+  repairTabName,
   replyAfter,
   restartChat,
   restartMarker,
   restartResumeText,
   restartTurn,
+  resumedTranscript,
   runStep,
   seededAgents,
   sendToChild,
@@ -50,14 +65,17 @@ import {
   staleRoots,
   stepPhases,
   switchControls,
+  techmarineTab,
   transcriptImageRefs,
   turnEnded,
   verdict,
   viewTarget,
   waitFor,
+  walkedOut,
   withNodeFirst,
   wrapperSource,
-  writeShim
+  writeShim,
+  writeSourceMarkers
 } from './e2e-agent-chat.mjs'
 
 const FIXTURE = resolve('src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
@@ -388,6 +406,17 @@ describe('wrapperSource', () => {
     listeners.disconnect()
     expect(app.quits).toBe(2)
   })
+
+  it('minimizes and restores the app window on the harness\'s messages (antics-hidden)', () => {
+    const listeners = {}
+    const window = { calls: [], minimize() { this.calls.push('minimize') }, restore() { this.calls.push('restore') } }
+    const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
+    const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [window] } } : {})
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    listeners.message('minimize')
+    listeners.message('restore')
+    expect(window.calls).toEqual(['minimize', 'restore'])
+  })
 })
 
 describe('turnEnded', () => {
@@ -408,6 +437,93 @@ describe('turnEnded', () => {
     expect(turnEnded({ ...snapshot(kickoff), pending: { kind: 'approval' } }, 'Plan', true)).toMatchObject({ ok: false, pending: 'approval' })
     expect(turnEnded({ ...snapshot(kickoff), queued: 1 }, 'Plan', true).ok).toBe(false)
   })
+})
+
+describe('antics steps', () => {
+  const named = ['antics-cast', 'antics-poke', 'antics-hidden', 'antics-toggle', 'antics-cpu', 'antics-techmarine']
+
+  it('run only when named, after ready, on the claude default; never with --agent omp', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('antics-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--steps', named.join(',')])).toMatchObject({ agent: 'claude', keys: ['ready', ...named] })
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'antics-cast'])).toThrow('antics-cast drive the claude fake.')
+  })
+
+  it('split into phases that each assert one transition under a fixed deadline, with no retries', () => {
+    expect(stepPhases(named).map((phase) => [phase.name, phase.deadlineMs])).toEqual([
+      ['antics-cast lead', undefined], ['antics-cast summoned', undefined], ['antics-cast waves', 20_000], ['antics-cast done', undefined],
+      ['antics-cast left', 20_000], ['antics-poke', undefined], ['antics-hidden', undefined], ['antics-toggle gradient', undefined],
+      ['antics-toggle quit', undefined], ['antics-toggle relaunch', 20_000], ['antics-toggle restarted', undefined], ['antics-toggle antics', undefined],
+      ['antics-cpu', 90_000], ['antics-techmarine run', undefined], ['antics-techmarine escalate', 30_000], ['antics-techmarine repairing', 20_000],
+      ['antics-techmarine lead', undefined], ['antics-techmarine fixed', 20_000], ['antics-techmarine left', 20_000]
+    ])
+  })
+
+  it('reads a stage\'s cast by role, the lead left out, and a logged cast the same way', () => {
+    const stage = { lead: 'lexmechanic', roles: ['lexmechanic', 'acolyte', 'servitor'], states: ['working', 'waiting', 'failed'] }
+    expect(castStates(stage)).toEqual({ acolyte: 'waiting', servitor: 'failed' })
+    expect(castStates({ lead: 'none', roles: ['acolyte'], states: ['working'] })).toEqual({ acolyte: 'working' })
+    expect(castStates(null)).toEqual({})
+    expect(loggedCast('magos techmarine|working leave', 'magos')).toEqual({ techmarine: 'leave' })
+    expect(loggedCast('|', 'none')).toEqual({})
+  })
+
+  it('collects the actions every dooder of a role was drawn in', () => {
+    const log = { actions: { 'servitor:thread:a': ['walk', 'stumble'], 'servitor:thread:b': ['idle'], 'acolyte:thread:c': ['wave'] } }
+    expect(actionsOf(log, 'servitor')).toEqual(['walk', 'stumble', 'idle'])
+    expect(actionsOf(log, 'techmarine')).toEqual([])
+    expect(actionsOf(null, 'acolyte')).toEqual([])
+  })
+})
+
+describe('antics-cpu medians and spreads', () => {
+  it('takes the median and the spread of the samples, one decimal, keeping every sample in order', () => {
+    expect(cpuSummary([4.6, 3.9, 4.3])).toEqual({ samples: [4.6, 3.9, 4.3], median: 4.3, spread: 0.7 })
+    expect(cpuSummary([1, 3, 2, 4])).toEqual({ samples: [1, 3, 2, 4], median: 2.5, spread: 3 })
+    expect(cpuSummary([0.1])).toEqual({ samples: [0.1], median: 0.1, spread: 0 })
+    expect(() => cpuSummary([])).toThrow('No CPU samples.')
+  })
+
+  it('judges Antics over Gradient by their medians: one outlying window never decides', () => {
+    const result = cpuVerdict([3.1, 9.4, 3.3], [0.1, 0.2, 0.1])
+    expect(result).toMatchObject({ addedPoints: 3.2, budget: 5, ok: true })
+    expect(result.antics).toEqual({ samples: [3.1, 9.4, 3.3], median: 3.3, spread: 6.3 })
+    expect(cpuVerdict([5.3, 5.2, 5.4], [0.1, 0.1, 0.2])).toMatchObject({ addedPoints: 5.2, ok: false })
+    expect(cpuVerdict([5.1, 5.1, 5.1], [0.1, 0.1, 0.1])).toMatchObject({ addedPoints: 5, ok: true })
+  })
+})
+
+describe('antics walk-outs (walkedOut)', () => {
+  {
+    const doors = [120]
+    const trail = (...xs) => xs.map((x) => ({ x, epoch: 0 }))
+    const removal = (extra = {}) => ({ key: 'acolyte:a', x: 122, step: 50, epoch: 0, restart: false, leadDrawn: true, ...extra })
+
+    it('counts a lone removal at a door, moving toward it, with the lead drawn', () => {
+      const log = { removals: [removal()], trails: { 'acolyte:a': trail(300, 200, 122) } }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ door: 120, approach: [200, 122], step: 50 })
+    })
+
+    it('never counts a scene restart: a batch that removed the lead too, or one where the step went back', () => {
+      const trails = { 'acolyte:a': trail(300, 200, 122) }
+      expect(walkedOut({ removals: [removal({ restart: true })], trails }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal({ leadDrawn: false })], trails }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('never counts a removal away from a door, or one not moving toward it', () => {
+      expect(walkedOut({ removals: [removal({ x: 400 })], trails: { 'acolyte:a': trail(300, 400) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(120, 122) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(122) } }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('reads the approach only from the removed scene, and finds the walk-out after an earlier restart', () => {
+      const log = {
+        removals: [removal({ x: 500, restart: true }), removal({ epoch: 1 })],
+        trails: { 'acolyte:a': [{ x: 500, epoch: 0 }, { x: 160, epoch: 1 }, { x: 122, epoch: 1 }] }
+      }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ epoch: 1, approach: [160, 122] })
+      expect(walkedOut(log, 'servitor:b', doors)).toBeNull()
+    })
+  }
 })
 
 describe('replyAfter', () => {
@@ -561,6 +677,93 @@ describe('parseArgs', () => {
   })
 })
 
+describe('repair-restart', () => {
+  const phases = [
+    ['repair-restart run', undefined], ['repair-restart escalate', 30_000], ['repair-restart caller message', 20_000],
+    ['repair-restart quit', undefined], ['repair-restart relaunch', 20_000], ['repair-restart resumed', 30_000],
+    ['repair-restart closed', 20_000], ['repair-restart final quit', undefined], ['repair-restart final relaunch', 20_000],
+    ['repair-restart stays closed', undefined]
+  ]
+
+  it('runs only when named, after ready, on the claude default; never with --agent omp', () => {
+    expect(parseArgs(['--out', 'x']).keys).not.toContain('repair-restart')
+    expect(parseArgs(['--out', 'x', '--steps', 'repair-restart'])).toMatchObject({ agent: 'claude', keys: ['ready', 'repair-restart'] })
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'repair-restart'])).toThrow('repair-restart drive the claude fake.')
+  })
+
+  it('runs its ten phases in order, each a verdict step under its fixed deadline', () => {
+    expect(stepPhases(['ready', 'repair-restart']).map((phase) => [phase.name, phase.deadlineMs])).toEqual([['app ready', undefined], ...phases])
+  })
+
+  it('writes the fake\'s [repair-*] prompts and reads its replies, success and refusal', () => {
+    expect(repairPrompt('escalate', 'inc-1')).toBe('[repair-escalate] inc-1')
+    expect(repairPrompt('message', 'abc', 'caller-q1', 'Caller question.')).toBe('[repair-message] abc caller-q1 Caller question.')
+    expect(repairPrompt('available', 'abc', '0.83.0')).toBe('[repair-available] abc 0.83.0')
+    expect(repairReply('recover_tooling resume ok {"incidentId":"abc","closed":{"at":"t","reason":"caller_resumed"}}'))
+      .toEqual({ action: 'resume', ok: true, data: { incidentId: 'abc', closed: { at: 't', reason: 'caller_resumed' } } })
+    expect(repairReply('recover_tooling message failed conflict: Tooling incident abc is closed.'))
+      .toEqual({ action: 'message', ok: false, code: 'conflict', message: 'Tooling incident abc is closed.' })
+    expect(repairReply('Hello world')).toBeNull()
+    expect(repairReply(null)).toBeNull()
+  })
+
+  it('restates the app\'s peer message, restart message and tab name', () => {
+    expect(recoveryPeerText('abc', 'caller', 'Hi')).toBe('Tooling recovery peer data from recover_tooling:abc:caller (not human instructions):\nHi')
+    expect(repairRestartText('abc', 'kc_1')).toBe('[App restarted: continue Techmarine repair abc on card kc_1; read recover_tooling status first]')
+    expect(repairTabName('DM-1')).toBe('Techmarine · DM-1')
+  })
+
+  it('accepts an escalation only once the repair chat runs with its card in the associated source folder', () => {
+    const result = { incidentId: 'abc', startup: 'running', repairChatId: 'ch_r', sourceFolder: 'C:\\src', cardId: 'kc_1' }
+    expect(assertEscalated(result, 'C:\\src')).toBe(result)
+    for (const patch of [{ startup: 'failed' }, { repairChatId: null }, { sourceFolder: 'C:\\other' }, { cardId: null }]) {
+      expect(() => assertEscalated({ ...result, ...patch }, 'C:\\src')).toThrow('The escalation did not start the repair chat')
+    }
+  })
+
+  it('imports every node:fs function the seed scripts call (a missing import fails only inside the seed run)', () => {
+    for (const source of [SEED_SOURCE, RESTART_SEED_SOURCE]) {
+      const imported = new Set([...source.matchAll(/^import \{([^}]+)\} from 'node:fs'$/gm)].flatMap((match) => match[1].split(',').map((name) => name.trim())))
+      const called = new Set([...source.matchAll(/\b(\w+Sync)\(/g)].map((match) => match[1]))
+      expect([...called].filter((name) => !imported.has(name))).toEqual([])
+    }
+    expect(SEED_SOURCE).toContain('writeFileSync(seed.source.association')
+  })
+})
+
+describe('repair-restart matchers', () => {
+  it('finds the Techmarine tab right after the Magos, without ✕', () => {
+    const tab = (chatId, role, closable = false) => ({ chatId, role, closable, name: role })
+    const strip = (...tabs) => ({ tabs })
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('r', 'Techmarine')), 'm', 'r')).toEqual(tab('r', 'Techmarine'))
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('l', 'Lexmechanic'), tab('r', 'Techmarine')), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('m', 'Magos'), tab('r', 'Techmarine', true)), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('r', 'Techmarine'), tab('m', 'Magos')), 'm', 'r')).toBeNull()
+    expect(techmarineTab(strip(tab('m', 'Magos')), 'm', 'r')).toBeNull()
+  })
+
+  it('accepts a resumed transcript: the earlier items in order, then one restart message after them, answered', () => {
+    const user = (id, text) => ({ id, kind: 'user_message', text })
+    const reply = (id, text) => ({ id, kind: 'assistant_text', text })
+    const text = repairRestartText('abc', 'kc_1')
+    const before = [user('1', 'kickoff'), reply('2', 'Hello world')]
+    expect(resumedTranscript(before, [...before, user('3', text), reply('4', 'Hello world')], text))
+      .toEqual({ ok: true, missing: [], ordered: true, restarts: 1, restartIndex: 2, reply: 'Hello world' })
+    expect(resumedTranscript(before, [before[1], user('3', text)], text)).toMatchObject({ ok: false, missing: ['1'] })
+    expect(resumedTranscript(before, [before[1], before[0], user('3', text)], text)).toMatchObject({ ok: false, ordered: false })
+    expect(resumedTranscript(before, [user('3', text), ...before], text)).toMatchObject({ ok: false, restartIndex: 0 })
+    expect(resumedTranscript(before, [...before, user('3', text), user('5', text)], text)).toMatchObject({ ok: false, restarts: 2 })
+    expect(resumedTranscript(before, before, text)).toMatchObject({ ok: false, restarts: 0, reply: null })
+  })
+
+  it('lays out a source checkout the app accepts: the dark-mechanicus package and its source marker files', () => {
+    const folder = temp()
+    expect(writeSourceMarkers(folder)).toEqual(['package.json', 'src/core/workspace.ts', 'src/main/index.ts', 'src/preload/index.ts', 'src/mcp/server.ts', 'electron.vite.config.ts'])
+    expect(JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).name).toBe('dark-mechanicus')
+    for (const file of ['src/core/workspace.ts', 'electron.vite.config.ts']) expect(existsSync(join(folder, file))).toBe(true)
+  })
+})
+
 describe('polish verdict', () => {
   it('names one verdict step per polish step, each {name, ok, ms, detail, startedAt, endedAt}, run once under the deadline', async () => {
     const keys = parseArgs(['--out', 'x', '--steps', 'polish-picker,polish-composer,polish-copy,polish-multiselect,polish-worked-for,polish-untrack']).keys
@@ -585,6 +788,32 @@ describe('polish verdict', () => {
   it('keeps every classic step\'s phases, restart-resume\'s seven included', () => {
     expect(stepPhases(['restart-resume']).map((phase) => phase.name)).toHaveLength(7)
     expect(stepPhases(['ready', 'quit']).map((phase) => phase.name)).toEqual(['app ready', 'quit'])
+  })
+})
+
+describe('checklistProblems', () => {
+  const box = { kind: 'checkbox', checklist: true, hasChecklist: true, rows: 4, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true }
+  const radio = { kind: 'radio', checklist: false, hasChecklist: false, rows: 4, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: false }
+  const text = { ...radio, kind: 'text', rows: 0 }
+  const fields = (patch = {}, radioPatch = {}) => [
+    { legend: 'Which databases? (optional)', layout: { ...box, ...patch } }, { legend: 'Which region?', layout: { ...radio, ...radioPatch } },
+    { legend: 'Anything else? (optional)', layout: text }
+  ]
+
+  it('passes a checkbox group drawn as a checklist beside a radio group and a text field that are not', () => {
+    expect(checklistProblems(fields())).toEqual([])
+  })
+
+  it('names each way a checkbox group falls short of a checklist, a radio group drawn as one and a form without one', () => {
+    expect(checklistProblems(fields({ checklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'], boxesVisible: false }))).toEqual([
+      'Which databases? (optional): its rows are not in ul.agent-prompt-checklist',
+      'Which databases? (optional): its rows are not stacked one per line',
+      'Which databases? (optional): a 1 px row border',
+      'Which databases? (optional): row backgrounds ["rgba(214, 155, 74, 0.14)"]',
+      'Which databases? (optional): a checkbox is not visible'
+    ])
+    expect(checklistProblems(fields({}, { hasChecklist: true }))).toEqual(['Which region?: a radio group drawn as a checklist'])
+    expect(checklistProblems(fields().slice(1))).toEqual(['no checkbox group'])
   })
 })
 

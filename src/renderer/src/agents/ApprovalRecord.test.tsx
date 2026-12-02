@@ -102,6 +102,13 @@ describe('ApprovalRecord: anything else', () => {
     expect(card.textContent).not.toContain('Explore')
   })
 
+  it('names a tooling repair chat\'s own request by the Techmarine callsign', () => {
+    const callsign = { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false } as const
+    const card = show(request({ category: 'other', tool: 'WebFetch', callsign }))
+
+    expect(card.querySelector('.chat-approval-thread')?.textContent).toBe('Asked by Techmarine')
+  })
+
   it('says only that a subagent asked for a record stored before callsigns, never its raw label', () => {
     const card = show(request({ category: 'other', tool: 'WebFetch', threadId: 't1', threadLabel: 'Explore' }))
 

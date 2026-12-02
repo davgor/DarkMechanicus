@@ -1,7 +1,7 @@
 /**
- * The app-wide settings main owns, stored as JSON in the app database's `app_meta` table. Today that is the
- * "Notifications & approvals" settings under the key `notificationSettings`: every consumer reads
- * `notifications()` at decision time and never a renderer copy.
+ * The app-wide settings main owns, stored as JSON in the app database's `app_meta` table: the "Notifications &
+ * approvals" settings under the key `notificationSettings`, where every consumer reads `notifications()` at decision
+ * time and never a renderer copy, and the "Appearance" settings under `appearanceSettings`.
  *
  * A stored value is read leniently, section by section, so an older or partly damaged value keeps what is still
  * valid: a missing or invalid event, sound or focus setting takes its default, and an arbitration block that does
@@ -22,11 +22,17 @@ import {
   notificationSettingsSchema,
   type NotificationSettings
 } from '../../shared/desktop/notificationSettings'
+import {
+  appearanceSettingsSchema,
+  DEFAULT_APPEARANCE_SETTINGS,
+  type AppearanceSettings
+} from '../../shared/desktop/appearanceSettings'
 
 const arbitrationSettingsSchema = notificationSettingsSchema.shape.arbitration
 const alwaysAskEntrySchema = arbitrationSettingsSchema.shape.alwaysAsk.element
 
 const KEY = 'notificationSettings'
+const APPEARANCE_KEY = 'appearanceSettings'
 
 export interface AppSettings {
   /** The current settings, read from the cache (loaded from the database on first use). Frozen. */
@@ -38,6 +44,10 @@ export interface AppSettings {
   setNotifications(next: unknown): Promise<NotificationSettings>
   /** Called with the new settings after every save; returns the unsubscribe function. */
   onChange(listener: (settings: NotificationSettings) => void): () => void
+  /** The Appearance settings, read from the cache (loaded from the database on first use). Frozen. */
+  appearance(): AppearanceSettings
+  /** Validates `next` strictly (`invalid_input`) and saves it; no confirmation, as it loosens nothing. */
+  setAppearance(next: unknown): AppearanceSettings
 }
 
 interface AppSettingsDeps {
@@ -92,6 +102,28 @@ export function createAppSettings(deps: AppSettingsDeps): AppSettings {
       return () => {
         listeners.delete(listener)
       }
+    },
+    ...appearanceStore(deps)
+  }
+}
+
+/** The Appearance half of the settings: read once (leniently), then the cached value; a save validates strictly. */
+function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' | 'setAppearance'> {
+  let appearance: AppearanceSettings | undefined
+  return {
+    appearance: () => {
+      appearance ??= Object.freeze(readStoredAppearance(deps))
+      return appearance
+    },
+    setAppearance: (next) => {
+      const parsed = parseInput(appearanceSettingsSchema, next, 'appearance settings')
+      deps.db.run(
+        'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        APPEARANCE_KEY,
+        JSON.stringify(parsed)
+      )
+      appearance = Object.freeze(parsed)
+      return appearance
     }
   }
 }
@@ -163,6 +195,31 @@ function lenientArbitration(stored: unknown): NotificationSettings['arbitration'
   ].slice(0, ALWAYS_ASK_LIMIT)
   const notes = arbitrationSettingsSchema.shape.autoHandleNotes.safeParse(block.autoHandleNotes)
   return { enabled: false, alwaysAsk, autoHandleNotes: notes.success ? notes.data : '' }
+}
+
+/**
+ * The stored Appearance settings, read leniently like the notification settings: nothing stored (a profile from before
+ * the Appearance settings), text that is not a JSON object, or a missing or invalid backdrop takes the default, Antics on.
+ */
+function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
+  const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', APPEARANCE_KEY)
+  if (row === undefined) return DEFAULT_APPEARANCE_SETTINGS
+  let stored: Record<string, unknown>
+  try {
+    stored = storedObjectSchema.parse(JSON.parse(row.value))
+  } catch (error: unknown) {
+    deps.logger.warn('The stored appearance settings are unreadable; using the defaults.', error)
+    return DEFAULT_APPEARANCE_SETTINGS
+  }
+  const strict = appearanceSettingsSchema.safeParse(stored)
+  if (strict.success) return strict.data
+  deps.logger.warn('Parts of the stored appearance settings were invalid or missing and took their defaults.')
+  return lenientAppearance(stored)
+}
+
+function lenientAppearance(stored: Record<string, unknown>): AppearanceSettings {
+  const backdrop = appearanceSettingsSchema.shape.backdrop.safeParse(stored.backdrop)
+  return { version: 1, backdrop: backdrop.success ? backdrop.data : DEFAULT_APPEARANCE_SETTINGS.backdrop }
 }
 
 /** A deeply frozen copy, so no consumer can change the cache (or the shared defaults) in place. */

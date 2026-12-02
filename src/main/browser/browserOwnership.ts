@@ -12,7 +12,7 @@ import type { z } from 'zod'
 import { cleanLabel, formatCallsign, parseCallsignLabel, rootCallsignOf } from '../../shared/agents/callsign'
 import type { ChatRole } from '../../shared/agents/chat'
 import type { browserOwnerSchema } from '../../shared/browser/browserControl'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
 type BrowserOwner = z.infer<typeof browserOwnerSchema>
 export type BrowserOwnershipEffect = 'detach_debugger' | 'stop_loading'

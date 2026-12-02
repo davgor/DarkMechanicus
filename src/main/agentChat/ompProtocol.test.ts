@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { agentChatEventSchema, type AgentChatAnswer } from '../../shared/agents/agentChat'
 import type { ChatItem } from '../../shared/agents/chat'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpCommand, type OmpEvent } from './ompProtocol'
-import { maskAgentChatSecretsDeep } from './secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { webpBytes } from '../../test/images'
 import type { ToolResultBlob } from './toolResultImages'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
@@ -129,7 +129,7 @@ function expectCommittedDeltas(events: OmpEvent[]): void {
 describe('OMP golden protocol', () => {
   it('enumerates every golden pair, including both startup variants', () => {
     // The ask tool goldens (`ask_multi_q*`, OMP 18.20.2) are replayed by ompPrompts.test.ts, which answers their form.
-    expect(readdirSync(root).filter(name => name.endsWith('.out.jsonl')).map(name => name.replace('.out.jsonl', '')).sort()).toEqual([...Object.keys(scenarios), 'init', 'init_resume', 'worker_claim', 'image_in', 'image_result', 'ask_multi_q', 'ask_multi_q_changed'].sort())
+    expect(readdirSync(root).filter(name => name.endsWith('.out.jsonl')).map(name => name.replace('.out.jsonl', '')).sort()).toEqual([...Object.keys(scenarios), 'init', 'init_resume', 'worker_claim', 'antics', 'image_in', 'image_result', 'ask_multi_q', 'ask_multi_q_changed'].sort())
   })
   for (const name of ['init', 'init_resume']) it(`bootstraps ${name} once with exact commands and todos`, () => {
     const h = harness(); const output = lines(name, 'out')

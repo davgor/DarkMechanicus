@@ -9,6 +9,7 @@ import {
 } from '../shared/agents/chatApi'
 import { CULT_EVENT_CHANNEL, type CultPushEvent, type CultsApi } from '../shared/cults/cultApi'
 import { AGENT_CHAT_CHANNELS, agentChatEventSchema, type AgentChatApi, type AgentChatEvent } from '../shared/agents/agentChat'
+import { RECOVERY_CHANNELS, recoveryEventSchema, type RecoveryApi } from '../shared/agents/toolingRecovery'
 import type { AutoUpdateState } from '../shared/autoUpdate/types'
 import { BROWSER_CHANNELS, browserStateSchema, type BrowserApi } from '../shared/browser/browserApi'
 import type { AgentDownloadProgress, DmApi } from '../shared/desktop/api'
@@ -179,6 +180,19 @@ const browser: BrowserApi = {
   }
 }
 
+/** Read-only open repairs of a caller folder: one `recovery:openRepairs` invoke; a push that is not valid is dropped. */
+const recovery: RecoveryApi = {
+  openRepairs: (request) => ipcRenderer.invoke(RECOVERY_CHANNELS.openRepairs, request),
+  onEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: unknown): void => {
+      const parsed = recoveryEventSchema.safeParse(event)
+      if (parsed.success) listener(parsed.data)
+    }
+    ipcRenderer.on(RECOVERY_CHANNELS.event, handler)
+    return () => ipcRenderer.removeListener(RECOVERY_CHANNELS.event, handler)
+  }
+}
+
 /** The local Dark Mechanicus source checkout: `pick` takes nothing (main shows the dialog), `associate` a tracked folder. */
 const sourceCheckout: SourceCheckoutApi = {
   get: () => ipcRenderer.invoke('sourceCheckout:get'),
@@ -197,10 +211,14 @@ const crossRepoCorrections: CrossRepoCorrectionsApi = {
   collectResults: (folder, key) => ipcRenderer.invoke('corrections:collectCrossRepo', folder, key)
 }
 
-/** The notification and approval settings: main validates `next` and asks the person to confirm a loosening change. */
+/**
+ * The app-wide settings: main validates every `next`, and asks the person to confirm a loosening notification change.
+ */
 const settings: SettingsApi = {
   getNotifications: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getNotifications),
-  setNotifications: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setNotifications, next)
+  setNotifications: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setNotifications, next),
+  getAppearance: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getAppearance),
+  setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
 }
 
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */
@@ -224,6 +242,7 @@ const notifications: NotificationsApi = {
 const dm: DmApi = {
   agentChat,
   browser,
+  recovery,
   forgeSetup: {
     provision: (input, operationId) => ipcRenderer.invoke('forgeSetup:provision', input, operationId),
     provisioning: () => ipcRenderer.invoke('forgeSetup:provisioning'),

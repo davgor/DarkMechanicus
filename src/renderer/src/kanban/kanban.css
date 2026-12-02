@@ -373,3 +373,18 @@
   color: var(--ink);
   font-weight: 600;
 }
+
+/* A tooling repair card's chat button names the Techmarine: the callsign in the role colour inside brass trim. */
+.kanban-role-chip[data-role="Techmarine"] {
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  color: var(--role-techmarine);
+  font-weight: 600;
+}
+
+.tp-row-actions .btn .role-art {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}

@@ -5,6 +5,7 @@ import { FakeChats } from './fakeChats'
 import { knowledgeStatus } from './fixtures'
 import { idleCrossRepoCorrections } from './idleCrossRepoCorrections'
 import { idleSourceCheckout } from './idleSourceCheckout'
+import { idleRecovery } from './idleRecovery'
 import { idleTerminals } from './idleTerminals'
 import { idleCults } from './idleCults'
 import { FakeAgentChat } from './fakeAgentChat'
@@ -72,6 +73,7 @@ export class FakeDm implements DmApi {
   agentChat = new FakeAgentChat()
   browser = new FakeBrowser()
   sourceCheckout = idleSourceCheckout()
+  recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
   notifications = new FakeNotifications()

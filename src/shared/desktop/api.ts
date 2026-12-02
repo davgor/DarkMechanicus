@@ -9,6 +9,7 @@ import type { AgentChatApi } from '../agents/agentChat'
 import type { TerminalColors } from '../agents/terminalColors'
 import type { TerminalsApi } from '../agents/terminalApi'
 import type { BrowserApi } from '../browser/browserApi'
+import type { RecoveryApi } from '../agents/toolingRecovery'
 import type { CommandApi, CommandName } from '../domain/api'
 import type { DomainErrorShape } from '../domain/errors'
 import type { KanbanCardView } from '../domain/kanban'
@@ -288,6 +289,8 @@ export interface DmApi {
   agentChat: AgentChatApi
   /** The chat's in-app browser: validated `browser:*` requests and `browser:event` state pushes. */
   browser: BrowserApi
+  /** Read-only open repairs per caller folder: `recovery:openRepairs` and its `recovery:event` change push. */
+  recovery: RecoveryApi
   /** Chat terminals: `terminals:attach`, and the port main posts for a running one. */
   terminals: TerminalsApi
   /** The local Dark Mechanicus source checkout: the `sourceCheckout:*` channels. */
