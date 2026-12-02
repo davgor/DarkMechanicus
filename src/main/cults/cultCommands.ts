@@ -5,9 +5,10 @@
  * from any other chat are refused with `unauthorized`. Arguments never name a run, a role or a sender.
  *
  * Refusals are typed codes the Magos can act on (`CULT_ERROR_CODES`); data rides only on `model_unavailable` (the
- * signed-in model ids), `reports_missing` (the missing Plan Forge types) and `plan_invalid` (validation errors). A Plan
- * Forge run concludes through its council (`planForgeCouncil.ts`); any other run whose cult has required slots refuses
- * to conclude with `reports_missing` until every one of them has reported.
+ * signed-in model ids), `reports_missing` (the missing council types), `plan_invalid` (validation errors) and
+ * `jobs_unsettled` (the unsettled jobs). A run concludes through the council that governs its archetype: Plan Forge
+ * (`planForgeCouncil.ts`) or Job hunt (`jobHuntCouncil.ts`); any other run whose cult has required slots refuses to
+ * conclude with `reports_missing` until every one of them has reported.
  *
  * The Job hunt board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run; recording a job,
  * a recruiter verdict, a targeted resume or a fact check is the right of one roster slot (`SLOT_OPERATIONS`), and
@@ -28,6 +29,7 @@ import { newCultId } from './cultRecords'
 import type { CultPipeline } from './cultPipeline'
 import type { CultStore } from './cultStore'
 import { requireRunningRun, type CultSupervisor } from './cultSupervisor'
+import { createJobHuntCouncil, type JobHuntCouncil } from './jobHuntCouncil'
 import type { PlanForgeCouncil } from './planForgeCouncil'
 import type { CultShrines } from './cultShrine'
 import { createWorkerType, listWorkerTypes, requireSummonableType, retireWorkerType, type WorkerTypeDeps } from './dynamicWorkerTypes'
@@ -55,6 +57,8 @@ export interface CultCommandDeps {
   pipeline?: Pick<CultPipeline, 'exclusive'>
   /** The Plan Forge council (DM-738): the conclusion gate, state and synthesis of the runs it governs. */
   council?: Pick<PlanForgeCouncil, 'governs' | 'status' | 'assertConclusion' | 'recordSynthesis'>
+  /** The Job hunt council (DM-1132): the conclusion gate and state of Job hunt runs; one over `cults` by default. */
+  jobHunt?: Pick<JobHuntCouncil, 'governs' | 'status' | 'assertConclusion'>
   /** The run Shrines (DM-632): `cult_publish_shrine` is `operation_unavailable` without them. */
   shrines?: Pick<CultShrines, 'publish'>
   /** The target revision a specialist saw when it reported; null when the run has no target. */
@@ -112,6 +116,11 @@ function reportedChats(deps: CultCommandDeps, runId: string): Set<string> {
   return new Set(deps.cults.listReports(runId).map((report) => report.memberChatId))
 }
 
+/** The state of the council that governs the run, under its archetype's key; null under the other. */
+async function councilStatus(deps: CultCommandDeps, run: CultRunView): Promise<Pick<CultStatusResult, 'planForge' | 'jobHunt'>> {
+  return { planForge: (await deps.council?.status(run)) ?? null, jobHunt: (await deps.jobHunt?.status(run)) ?? null }
+}
+
 async function status(deps: CultCommandDeps, { run, member }: Caller): Promise<CultStatusResult> {
   const members = deps.cults.listMembers(run.id)
   const magos = members.find((candidate) => candidate.role === 'magos' && isLive(candidate))
@@ -132,7 +141,7 @@ async function status(deps: CultCommandDeps, { run, member }: Caller): Promise<C
     folderAccess: (deps.folderGrants?.(run.id, member.chatId) ?? []).slice(0, 64).map(({ folder, tokenFile }) => ({
       folder, tokenFile, usage: `dm --repo ${JSON.stringify(folder)} --token-file ${JSON.stringify(tokenFile)} <command>`
     })),
-    planForge: (await deps.council?.status(run)) ?? null
+    ...(await councilStatus(deps, run))
   }
 }
 
@@ -232,8 +241,9 @@ function assertReportsIn(deps: CultCommandDeps, run: CultRunView): void {
 
 async function concludeRun(deps: CultCommandDeps, { run }: Caller, args: { chronicle: string }) {
   if (run.state === 'ended') fail('run_ending', 'The cult run has ended.')
-  if (deps.council?.governs(run) === true) await deps.council.assertConclusion(run)
-  else assertReportsIn(deps, run)
+  const council = [deps.council, deps.jobHunt].find((candidate) => candidate?.governs(run) === true)
+  if (council === undefined) assertReportsIn(deps, run)
+  else await council.assertConclusion(run)
   deps.cults.setChronicle(run.id, args.chronicle)
   await deps.supervisor.concludeRun(run.id)
   return { concluding: 'run' as const }
@@ -360,7 +370,8 @@ const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
 }
 
 /** The pipe dispatcher for cult operations; any other operation is not its to serve. */
-export function createCultDispatcher(deps: CultCommandDeps): NamingDispatcher {
+export function createCultDispatcher(given: CultCommandDeps): NamingDispatcher {
+  const deps: CultCommandDeps = { ...given, jobHunt: given.jobHunt ?? createJobHuntCouncil({ cults: given.cults }) }
   return async (operation: NamingOperation, context) => {
     if (!isCultOperation(operation.op)) throw new NamingControlError('operation_unavailable')
     const cult = operation as CultOperation

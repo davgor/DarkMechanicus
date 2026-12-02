@@ -276,6 +276,17 @@ const planForgeStatusSchema = z.strictObject({
 })
 export type PlanForgeStatus = z.infer<typeof planForgeStatusSchema>
 
+/**
+ * The Job hunt council's state (`src/main/cults/jobHuntCouncil.ts`): the required slots and created types without a
+ * report, and how many of the run's jobs stand in each state.
+ */
+const jobHuntStatusSchema = z.strictObject({
+  missingFixed: z.array(z.string().max(80)).max(MAX_CAP),
+  missingCreated: z.array(z.string().max(80)).max(MAX_DYNAMIC_WORKER_TYPES),
+  jobCounts: z.record(z.enum(JOB_STATES), z.number().int().min(0))
+})
+export type JobHuntStatus = z.infer<typeof jobHuntStatusSchema>
+
 export function isCultOperation(op: string): op is CultOperationName {
   return (CULT_OPERATION_NAMES as readonly string[]).includes(op)
 }
@@ -315,7 +326,9 @@ export const cultStatusResultSchema = z.strictObject({
    */
   folderAccess: z.array(z.strictObject({ folder: z.string().max(4096), tokenFile: z.string().max(4096), usage: z.string().max(9000) })).max(64),
   /** The Plan Forge council's state and coverage; null in every other archetype. */
-  planForge: planForgeStatusSchema.nullable()
+  planForge: planForgeStatusSchema.nullable(),
+  /** The Job hunt council's missing reports and job counts by state; null in every other archetype. */
+  jobHunt: jobHuntStatusSchema.nullable()
 })
 export type CultStatusResult = z.infer<typeof cultStatusResultSchema>
 
@@ -468,6 +481,7 @@ export const CULT_ERROR_CODES = [
   'resume_refused',
   'job_not_kept',
   'resume_stale',
+  'jobs_unsettled',
   'invalid_state'
 ] as const satisfies readonly DomainErrorCode[]
 type CultErrorCode = (typeof CULT_ERROR_CODES)[number]
@@ -499,17 +513,20 @@ export const CULT_ERROR_MESSAGES: Readonly<Record<CultErrorCode, string>> = {
   resume_refused: 'A resume is one UTF-8 .md file of at most 256 KiB inside this run\'s work dir (no symlink or .. out of it).',
   job_not_kept: 'Only a job the recruiter kept takes a targeted resume.',
   resume_stale: 'That is not the job\'s latest resume revision. List the jobs with cult_list_jobs and check the latest sha256.',
+  jobs_unsettled: 'Settle every job first: a verdict, a targeted resume, a fact check, or cult_withdraw_job. The refusal lists them.',
   invalid_state: 'The run is not in a state that allows this.'
 }
 
 /**
- * What a refusal carries: a refused model's signed-in alternatives, the Plan Forge types still missing (fixed and
- * Magos-created apart), or the target draft's validation errors. Each is app-generated, never member text.
+ * What a refusal carries: a refused model's signed-in alternatives, the Plan Forge or Job hunt types still missing (fixed
+ * and Magos-created apart), the target draft's validation errors, or up to 20 unsettled jobs. Each is app-generated,
+ * never member text.
  */
 export const cultErrorDetailsSchema = z.strictObject({
   available: z.array(modelId).max(MAX_LISTED_MODELS).optional(),
   missingFixed: z.array(z.string().max(80)).max(MAX_CAP).optional(),
   missingCreated: z.array(z.string().max(80)).max(MAX_DYNAMIC_WORKER_TYPES).optional(),
-  planErrors: z.array(z.strictObject({ code: z.string().max(80), message: z.string().max(500) })).max(20).optional()
+  planErrors: z.array(z.strictObject({ code: z.string().max(80), message: z.string().max(500) })).max(20).optional(),
+  unsettledJobs: z.array(z.strictObject({ jobId: z.string().max(80), state: z.enum(JOB_STATES) })).max(20).optional()
 })
 export type CultErrorDetails = z.infer<typeof cultErrorDetailsSchema>

@@ -109,6 +109,8 @@ export const DOMAIN_ERROR_CODES = [
   'resume_refused',
   'job_not_kept',
   'resume_stale',
+  /** A Job hunt conclusion while a job is candidate, resume_pending, fact_check_pending or refuted (`jobHuntCouncil.ts`). */
+  'jobs_unsettled',
   // Cult founding documents (`src/main/cults/cultDocuments.ts`).
   'document_type',
   'document_too_large',

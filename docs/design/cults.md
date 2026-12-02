@@ -38,6 +38,7 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Pipeline | `cultPipeline.ts` | A run-wide, read-only timeline of member mail and run events (below). |
 | Shrine | `cultShrine.ts`, `shrineProtocol.ts`, `src/shared/cults/shrine.ts` | One file a member publishes, served sandboxed through `dm-shrine:`. |
 | Plan Forge council | `planForgeCouncil.ts`, `cultPlanRecords.ts` | The gate a Plan Forge run passes before its Magos may conclude. |
+| Job hunt council | `jobHuntCouncil.ts` | The gate a Job hunt run passes before its Magos may conclude: required reports and a settled board. |
 | Run worker types | `dynamicWorkerTypes.ts`, `src/shared/cults/archetypes.ts` | Worker types a Magos creates for one run. |
 | Sanctum | `sanctumRegistry.ts` | App-owned workspaces of project-less cults. |
 | Models | `ompModels.ts` | The signed-in chat models from `omp models --json`, cheapest first, with their cost tier. |
@@ -89,8 +90,8 @@ engineering), `delivery_scrum` (Delivery/Scrum), `security` (Security), `quality
 
 Every roster is validated (`validateRoster`): ids, labels and missions non-blank and unique; known worker types; and the
 cap at least the number of required slots (`cap_below_required`). A run's roster is frozen at its start. In a cult with a
-roster the Magos summons by `slotId` (`slot_unknown`, `slot_occupied`); for any archetype except Plan Forge, conclusion
-waits until every required slot has reported (`reports_missing`).
+roster the Magos summons by `slotId` (`slot_unknown`, `slot_occupied`); for any archetype except Plan Forge and Job hunt,
+conclusion waits until every required slot has reported (`reports_missing`).
 
 **Run worker types** (`dynamicWorkerTypes.ts`). When the roster lacks a perspective the charter materially needs, the
 Magos may create a type with `cult_create_worker_type` (display name ≤ 80, description ≤ 500, mission ≤ 2000, rationale
@@ -225,9 +226,10 @@ folder; a Magos-only operation from an acolyte, an acolyte-only one from the Mag
 `run_paused`, `run_ending`, `name_taken`, `folder_not_tracked`, `no_acolytes`, `slot_unknown`, `slot_occupied`,
 `reports_missing`, `target_stale`, `plan_invalid`, `synthesis_missing`, `worker_type_name_taken`, `worker_type_limit`,
 `worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `job_duplicate`, `job_rejected`,
-`verdict_exists`, `resume_refused`, `job_not_kept`, `resume_stale`, `invalid_state`. Data rides only
-on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types) and `plan_invalid` (up to 20
-validation errors). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a report at most 32 KiB (`MAX_REPORT_BYTES`).
+`verdict_exists`, `resume_refused`, `job_not_kept`, `resume_stale`, `jobs_unsettled`, `invalid_state`. Data rides only
+on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types), `plan_invalid` (up to 20
+validation errors) and `jobs_unsettled` (up to 20 `{jobId, state}`). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a
+report at most 32 KiB (`MAX_REPORT_BYTES`).
 
 ### The Job hunt board
 
@@ -281,6 +283,19 @@ refuses, leaving the run running, with:
 - `plan_invalid`: the draft does not validate.
 
 Saving is not part of the gate. Acolytes hold `worker` grants and cannot edit the draft (`draft.edit`) or save.
+
+## Job hunt council
+
+A Job hunt run concludes through its own council (`jobHuntCouncil.ts`); `cultCommands.ts` picks the council that governs
+the run's archetype. Conclusion refuses, leaving the run running, with:
+
+- `reports_missing`: a required slot (`job_hunter`, `disgruntled_recruiter`, `outsourcing_recruiter`) or an active
+  Magos-created required type has no report; the on-demand Fact Checker never gates;
+- `jobs_unsettled`: a job is `candidate`, `resume_pending`, `fact_check_pending` or `refuted`, listing up to 20 of them as
+  `{jobId, state}`. The Magos settles each with a verdict, a resume, a fact check or `cult_withdraw_job`.
+
+A board of only ready, rejected and withdrawn jobs, or none at all, may conclude. Time expiry and Stop end the run
+regardless. `cult_status` carries the council's missing reports and job counts by state as `jobHunt`.
 
 ## Pipeline
 
