@@ -2099,6 +2099,10 @@ const STATES: Record<string, StateDef> = {
         .find((item) => $('.model-picker-name', item)?.textContent === 'GPT-6.1 Terra') ?? null, 'GPT-6.1 Terra')
       await clickWhenPresent(() => [...document.querySelectorAll<HTMLElement>('.model-picker-segment')].find((item) => item.textContent === 'High') ?? null, 'High')
       await until(() => $('.model-picker-label')?.textContent === 'GPT-6.1 Terra · High' ? $('.model-picker-label') : null, 'the chip reading GPT-6.1 Terra · High')
+      // Reopened: the menu now checks the switched model at its effort.
+      await clickWhenPresent(() => $('.model-picker-chip') as HTMLButtonElement | null, 'the model chip again')
+      await until(() => $('.model-picker-menu [role="group"][aria-label="Effort"] [aria-checked="true"]')?.textContent === 'High'
+        ? $('.model-picker-menu') : null, 'the reopened menu with High checked')
     }
   },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
