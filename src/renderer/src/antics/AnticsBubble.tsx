@@ -39,23 +39,22 @@ export function useBubble(cast: readonly DooderSpec[], lines: BubbleLines, seed:
 const px = (value: string): number => Number.parseFloat(value) || 0
 
 /**
- * Places the shown bubble over its speaker's head, inside the scene column and the surface (`bubblePlacement`), from the
- * boxes the stage drew; hides it while its speaker is not drawn. Run after each drawn frame and when a bubble appears.
+ * Places the shown `bubble` over its speaker's head, inside the scene column and the surface (`bubblePlacement`), from
+ * the boxes the stage drew (each actor's `data-left`/`data-top` and size: it is moved by a transform); hides it while its
+ * speaker is not drawn. The stage runs it after each drawn frame while a bubble is shown, and when one appears.
  */
-export function placeBubble(stage: HTMLElement): void {
-  const layer = stage.parentElement?.querySelector<HTMLElement>(':scope > .antics-bubbles')
-  const bubble = layer?.querySelector<HTMLElement>('.antics-bubble')
-  if (layer == null || bubble == null) return
-  const actor = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].find((element) => element.dataset.id === bubble.dataset.speaker)
-  if (actor === undefined || actor.style.display === 'none') {
+export function placeBubble(stage: HTMLElement, bubble: HTMLElement): void {
+  const layer = bubble.parentElement!
+  const actor = stage.querySelector<HTMLElement>(`.antics-actor[data-id="${CSS.escape(bubble.dataset.speaker ?? '')}"]`)
+  if (actor === null || actor.style.display === 'none') {
     bubble.style.visibility = 'hidden'
     return
   }
   const scene = stage.querySelector<HTMLElement>('.antics-scene')!
   const sceneLeft = px(scene.style.left)
   const anchor = {
-    x: sceneLeft + px(actor.style.left) + px(actor.style.width) / 2,
-    head: px(actor.style.top) + px(actor.style.height) * HEAD_INSET
+    x: sceneLeft + px(actor.dataset.left ?? '') + px(actor.style.width) / 2,
+    head: px(actor.dataset.top ?? '') + px(actor.style.height) * HEAD_INSET
   }
   const place = bubblePlacement(anchor, { width: bubble.offsetWidth, height: bubble.offsetHeight },
     { left: sceneLeft, right: sceneLeft + px(scene.style.width), top: 0, bottom: layer.clientHeight })

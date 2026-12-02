@@ -36,6 +36,14 @@
   background-repeat: no-repeat;
 }
 
+/* A dooder sits at the scene column's origin and is moved by `transform: translate3d(...)` on its own compositor layer
+   (`will-change`), so a frame moves it without a layout or a repaint of the stage; props and the backdrop stay put. */
+.antics-actor {
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
 /* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
    the stage's floor and its dooders show in it. A mounted stage sets --antics-band on its surface (0 when the band would
    leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. */

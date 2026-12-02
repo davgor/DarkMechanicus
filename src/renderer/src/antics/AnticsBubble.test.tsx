@@ -66,8 +66,9 @@ describe('placing the bubble over its speaker', () => {
     const element = document.createElement('div')
     element.className = 'antics-actor'
     element.dataset.id = 'lead'
-    Object.assign(element.style, { left: `${actor.left}px`, top: `${actor.top}px`, width: `${actor.width}px`, height: `${actor.height}px`,
-      display: actor.display ?? '' })
+    // The stage moves an actor by transform and reports its box's left and top as data attributes.
+    Object.assign(element.dataset, { left: String(actor.left), top: String(actor.top) })
+    Object.assign(element.style, { width: `${actor.width}px`, height: `${actor.height}px`, display: actor.display ?? '' })
     stage.querySelector('.antics-actors')!.append(element)
     const bubble = host.querySelector<HTMLElement>('.antics-bubble')!
     Object.defineProperty(bubble, 'offsetWidth', { value: 100 })
@@ -78,7 +79,7 @@ describe('placing the bubble over its speaker', () => {
 
   it('anchors over the dooder’s head, in the surface’s box (the scene column’s offset added)', () => {
     const { stage, bubble } = surface({ left: 200, top: 400, width: 80, height: 100 })
-    placeBubble(stage)
+    placeBubble(stage, bubble)
     // Head x: 100 + 200 + 40 = 340; head y: 400 + 20 = 420; bubble 100 x 30 above it with a 6 px gap.
     expect(bubble.style.left).toBe('290px')
     expect(bubble.style.top).toBe('384px')
@@ -88,7 +89,7 @@ describe('placing the bubble over its speaker', () => {
 
   it('flips below a head at the top edge and shifts clear of the column’s right edge (the rail side)', () => {
     const { stage, bubble } = surface({ left: 560, top: -10, width: 80, height: 100 })
-    placeBubble(stage)
+    placeBubble(stage, bubble)
     expect(bubble.dataset.placement).toBe('below')
     expect(Number.parseFloat(bubble.style.top)).toBeGreaterThanOrEqual(8)
     expect(Number.parseFloat(bubble.style.left) + 100).toBeLessThanOrEqual(100 + 600 - 8)
@@ -96,7 +97,7 @@ describe('placing the bubble over its speaker', () => {
 
   it('hides the bubble while its speaker is not drawn', () => {
     const { stage, bubble } = surface({ left: 0, top: 0, width: 10, height: 10, display: 'none' })
-    placeBubble(stage)
+    placeBubble(stage, bubble)
     expect(bubble.style.visibility).toBe('hidden')
   })
 })

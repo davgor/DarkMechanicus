@@ -160,9 +160,10 @@ describe('the Antics stage loop', () => {
     run(0, 200)
     expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
     expect(actor('fixture-acolyte').style.display).toBe('')
-    const left = actor('fixture-acolyte').style.left
+    const left = actor('fixture-acolyte').dataset.left
     run(216, 3000)
-    expect(actor('fixture-acolyte').style.left).not.toBe(left)
+    expect(actor('fixture-acolyte').dataset.left).not.toBe(left)
+    expect(actor('fixture-acolyte').style.transform).toMatch(/^translate3d\(/)
     const step = stage.dataset.anticsStep
     const drawn = actor('fixture-acolyte').getAttribute('style')
     tick(3000) // no time passed since the last frame: no step runs
@@ -610,12 +611,12 @@ describe('the stage’s cast changes', () => {
     const view = mount([LEAD, HORDE[0]!])
     run(0, 2000)
     const step = Number(view.stage.dataset.anticsStep)
-    const x = parseFloat(view.actor('lead').style.left)
+    const x = parseFloat(view.actor('lead').dataset.left!)
     view.rerender(<AnticsStage cast={[LEAD, { ...HORDE[0]!, state: 'waiting' }, HORDE[1]!]} seed={7} />)
     run(2016, 2100)
     // The scene kept running: its step count went on, and the lead is a few steps on from where it was, not back at a door.
     expect(Number(view.stage.dataset.anticsStep)).toBeGreaterThan(step)
-    expect(Math.abs(parseFloat(view.actor('lead').style.left) - x)).toBeLessThan(30)
+    expect(Math.abs(parseFloat(view.actor('lead').dataset.left!) - x)).toBeLessThan(30)
     expect(view.stage.dataset.anticsActors).toBe('3')
     view.rerender(<AnticsStage cast={[LEAD, HORDE[1]!]} seed={7} />)
     // The dropped Acolyte walks out to a door and is gone; its element goes with it.
