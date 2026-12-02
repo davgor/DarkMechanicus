@@ -61,6 +61,7 @@ function SlotRow({ slot, index, count, editing, onChange, onMove, onRemove }: Sl
 function rosterNote(draft: FoundCultDraft): string {
   const kind = ARCHETYPE_INFO[draft.archetype].presetKind
   if (kind === 'none') return 'No preset roster: the Magos chooses who to summon.'
+  if (kind === 'fixed' && draft.archetype === 'job_hunt') return 'Four fixed slots; the Fact Checker joins on demand. The roster cannot be changed.'
   if (kind === 'fixed') return 'Six fixed specialists, all required; the roster cannot be changed.'
   if (kind === 'supplied') return 'Your own council: add, order and describe each required slot.'
   return 'Default roster; edit each slot’s label and mission.'
