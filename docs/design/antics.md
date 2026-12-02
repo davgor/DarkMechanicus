@@ -150,14 +150,17 @@ The cast reads only what the renderer already holds; nothing in it starts, grant
 
 | Chat | Lead | Lead's state |
 | --- | --- | --- |
-| a tooling repair chat (`repairIncidentId` set, whatever its role) | **Techmarine** | `repairing`, or `fixed` once the repair's fix is available |
+| a tooling repair chat (`repairIncidentId` set, whatever its role) | **Techmarine** | on the epic Agent tab's Techmarine tab: `repairing`, or `fixed` once the repair's fix is available; in a folder chat: always `repairing` (see [Known gaps](#known-gaps)) |
 | an orchestrator chat with a `runId` | **Magos** | `working` |
 | a planner chat | **Lexmechanic** | `working` |
 | any other chat (a worker's, a reviewer's, an ordinary chat) | none | — |
 
-A lead whose own chat has a prompt waiting on the person with no thread (`leadWaiting`) shows `waiting`. On the epic
-Agent tab a Techmarine tab's lead is `repairing` while its repair's state is `repairing`, and `fixed` once it is
-`available` or `restart_pending` (`repairState` in `epic/agentTabs.ts`).
+A lead whose own chat has a prompt waiting on the person with no thread (`leadWaiting`) shows `waiting`. Only the epic
+Agent tab passes the repair's progress to the lead (`leadRepair` in `useSelectedCast`, `EpicAgentPanel.tsx`): a
+Techmarine tab's lead is `repairing` while its repair's state is `repairing`, and `fixed` once it is `available` or
+`restart_pending` (`repairState` in `epic/agentTabs.ts`). A folder chat's cast input (`folderCastInput`) carries no
+`leadRepair`, so `leadOf` defaults it and a repair chat opened as a folder chat always shows its Techmarine lead
+`repairing`.
 
 **Sub-agents**, from the chat's agent tree (`chatAgentNodes` for a folder chat, the epic tree's nodes the chat owns on
 the Agent tab):
@@ -185,7 +188,7 @@ reads them only for planner and orchestrator chats, the roles that can escalate)
 `techmarine-<incidentId>` into the caller's scene (`visitorState`): `repairing` while the repair's startup runs, `fixed`
 once a fix is available, `idle` by the cogitator otherwise, and `leave` once the incident closes. So one repair shows
 twice: as the visitor on the caller's stage, and as the lead of the repair chat's own stage (its Techmarine tab in the
-epic, or its folder chat).
+epic, where the lead turns `fixed` with the repair, or its folder chat, where the lead stays `repairing`).
 
 **The cap.** At most `CAST_CAP` (12) actors, ranked: the lead, then the Techmarine visitors, then arriving, working and
 waiting dooders, then idle, then leaving and failed. Ties keep first-seen order, and so does the cast; a dooder past the
@@ -308,3 +311,11 @@ C2PA manifests are on the `antics-art-originals-s6` release. See the [Antics doc
   1440×900 (`ANTICS_CAPTURES`: folder, epic, Lexmechanic, wave, stumble, bubble, bubble over an open menu, poke, still,
   off, and the Techmarine as lead, repairing and fixed), each with validated observations (roles, actions, boxes, feet
   in the band, snapped offsets, bubble legibility).
+
+## Known gaps
+
+- **A folder repair chat's Techmarine lead never shows `fixed`.** Only the epic Agent tab passes the repair's progress
+  to the cast (`leadRepair` in `useSelectedCast`, `EpicAgentPanel.tsx`). A repair chat opened as a folder chat builds
+  its cast with `folderCastInput` (`useAnticsCast.ts`), which carries no `leadRepair`, so `leadOf` (`cast.ts`) defaults
+  its Techmarine lead to `repairing` for the whole repair: it never salutes on that stage. The visiting Techmarine on
+  the caller's stage, and the lead of the epic Techmarine tab, do turn `fixed`.
