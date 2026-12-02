@@ -1,7 +1,7 @@
 import { DomainError } from '../../core/errors'
 import type { AgentView } from '../../shared/desktop/api'
 import { arbiterEnv } from '../terminals/terminalEnv'
-import { windowsAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
+import { stdioAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
 
 interface ArbiterLaunchInput {
   agent: Pick<AgentView, 'kind' | 'executablePath'>
@@ -34,7 +34,7 @@ export function arbiterLaunch(input: ArbiterLaunchInput): ArbiterLaunchSpec {
   if (protocol !== 'claude' && protocol !== 'omp') throw new DomainError('invalid_input', 'This agent has no arbiter protocol.')
   if (protocol === 'omp' && !ompConfig) throw new DomainError('invalid_input', 'An OMP arbiter candidate requires a config overlay; OMP arbitration remains unsupported_kind.')
   const env = arbiterEnv(input.baseEnv, protocol)
-  const program = windowsAgentProgram(agent, env, platform, input.shimFs)
+  const program = stdioAgentProgram(agent, env, platform, input.shimFs)
   const args = protocol === 'claude'
     ? ['-p', '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--safe-mode', '--system-prompt', systemPrompt]
     : ['-p', '--mode', 'text', '--no-session', '--no-tools', '--no-lsp', '--no-extensions', '--no-skills', '--no-rules', '--no-context-files', '--no-title', '--max-time', '60', '--system-prompt', systemPrompt, '--cwd', tempDir, ...(ompConfig ? ['--config', ompConfig] : [])]

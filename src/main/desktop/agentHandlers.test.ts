@@ -5,6 +5,7 @@ import type { AgentDownloadResult, AgentFindResult, BuiltInAgentKind } from '../
 import { agentKindSchema, createAgentHandlers, type AgentHandlers } from './agentHandlers'
 import { DOWNLOADABLE_AGENT_KINDS } from './agentInstallRecipes'
 import type { AgentProbeResult } from './agentProbe'
+import type { CodexLocation } from './codexLocator'
 import { type Db, openDatabase } from '../../core/db/database'
 import { migrate } from '../../core/db/migrations'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
@@ -26,7 +27,8 @@ interface WorldOptions {
   picks?: (string | null)[]
   /** What the probe says about each picked executable; defaults to Claude Code 2.1.281. */
   probe?: (kind: BuiltInAgentKind, path: string) => AgentProbeResult
-  /** The app database the registry is on; a fresh one by default. */
+  /** What `locateCodex` finds; nothing by default. */
+  located?: CodexLocation | null
   db?: Db
 }
 
@@ -35,6 +37,8 @@ interface World {
   handlers: AgentHandlers
   /** The kind each file dialog was opened for. */
   dialogs: BuiltInAgentKind[]
+  /** How many times Codex was looked for without a dialog. */
+  locates: number
   /** Every executable the probe was asked to run. */
   probed: [BuiltInAgentKind, string][]
   /** Every kind the installer was asked to download. */
@@ -50,12 +54,16 @@ const CUSTOM_RESULT: AgentFindResult = { outcome: 'refused', code: 'timed_out', 
 function createWorld(options: WorldOptions = {}): World {
   const picks = [...(options.picks ?? [])]
   const registry = sqlRegistry(() => '2026-01-01T00:00:00.000Z', options.db)
-  const world: World = { registry, dialogs: [], probed: [], downloaded: [], custom: [], ended: [], handlers: undefined as never }
+  const world: World = { registry, dialogs: [], locates: 0, probed: [], downloaded: [], custom: [], ended: [], handlers: undefined as never }
   world.handlers = createAgentHandlers({
     agents: registry,
     pickExecutable: (kind) => {
       world.dialogs.push(kind)
       return Promise.resolve(picks.shift() ?? null)
+    },
+    locateCodex: () => {
+      world.locates += 1
+      return Promise.resolve(options.located ?? null)
     },
     probeAgent: (kind, path) => {
       world.probed.push([kind, path])
@@ -178,6 +186,57 @@ describe('findAgent stores nothing unless the pick is verified', () => {
     await world.handlers.findAgent('codex')
 
     expect(world.registry.list()).toMatchObject([{ kind: 'codex', executablePath: '/good/codex', version: '0.46.0' }])
+  })
+})
+
+describe('findAgent finds Codex without a dialog', () => {
+  const desktop = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
+
+  it('connects the located Codex through the probe, opening no dialog', async () => {
+    const world = createWorld({ located: { path: desktop, source: 'msix' }, probe: () => ({ ok: true, version: '0.171.0-alpha.13.2' }) })
+
+    const result = await world.handlers.findAgent('codex')
+
+    expect(result).toMatchObject({ outcome: 'connected', agent: { kind: 'codex', executablePath: desktop, version: '0.171.0-alpha.13.2', connectedVia: 'found' } })
+    expect(world.probed).toEqual([['codex', desktop]])
+    expect(world.dialogs).toEqual([])
+  })
+
+  it('opens the dialog when nothing is found', async () => {
+    const world = createWorld({ picks: ['C:\\bin\\codex.exe'], located: null })
+
+    await world.handlers.findAgent('codex')
+
+    expect(world.locates).toBe(1)
+    expect(world.dialogs).toEqual(['codex'])
+    expect(world.registry.list()).toMatchObject([{ kind: 'codex', executablePath: 'C:\\bin\\codex.exe' }])
+  })
+
+  it('opens the dialog when what was found is not Codex, storing nothing from the detection', async () => {
+    const world = createWorld({ picks: [null], located: { path: 'C:\\bin\\codex.cmd', source: 'path' }, probe: () => WRONG_PROGRAM })
+
+    expect(await world.handlers.findAgent('codex')).toEqual({ outcome: 'cancelled' })
+    expect(world.dialogs).toEqual(['codex'])
+    expect(world.registry.list()).toEqual([])
+  })
+
+  it('never replaces a connected Codex: with one connected, Find goes straight to the dialog', async () => {
+    const world = createWorld({ picks: [null], located: { path: desktop, source: 'msix' } })
+    world.registry.upsert({ kind: 'codex', executablePath: 'C:\\old\\codex.exe', version: '0.46.0', connectedVia: 'found' })
+
+    expect(await world.handlers.findAgent('codex')).toEqual({ outcome: 'cancelled' })
+    expect(world.locates).toBe(0)
+    expect(world.registry.list()).toMatchObject([{ kind: 'codex', executablePath: 'C:\\old\\codex.exe', version: '0.46.0' }])
+  })
+
+  it('looks for no other kind without a dialog', async () => {
+    const world = createWorld({ picks: [null], located: { path: desktop, source: 'msix' } })
+
+    await world.handlers.findAgent('claude')
+
+    expect(world.locates).toBe(0)
+    expect(world.dialogs).toEqual(['claude'])
+    expect(world.registry.list()).toEqual([])
   })
 })
 
@@ -344,6 +403,7 @@ describe('downloadAgent takes a kind and nothing else', () => {
       agents: sqlRegistry(),
       pickExecutable: () => Promise.resolve(null),
       probeAgent: () => Promise.resolve(WRONG_PROGRAM),
+      locateCodex: () => Promise.resolve(null),
       installAgent: () => Promise.resolve(failed),
       customAgents: { add: () => Promise.resolve(CUSTOM_RESULT), update: () => Promise.resolve(CUSTOM_RESULT) },
       endAgentSessions: () => Promise.resolve()

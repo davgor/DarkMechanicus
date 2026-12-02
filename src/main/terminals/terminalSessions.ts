@@ -308,6 +308,11 @@ export interface TerminalSessionsDeps {
   folders: LaunchFolderDeps
   /** The CLI's own sign-in status (`getAgentAuthStatus`). */
   checkAuth: (kind: BuiltInAgentKind, executablePath: string) => Promise<AgentAuthStatus>
+  /**
+   * The program the agent runs now, asked before its sign-in check: a Codex Desktop row re-resolved to the installed
+   * package, rejecting when there is none (`currentCodexPath`). Absent, the stored path is used.
+   */
+  currentCodexPath?: (agent: AgentView) => Promise<string>
   /** The `dm` invocation pinned to `folder` (to none for null: a project-less chat's), without a grant: what the start files name. */
   cliFor: (folder: string | null) => DarkMechanicusCli
   runs: OrchestratorRuns
@@ -1010,7 +1015,7 @@ async function pauseIfSignedOut(manager: Manager, chat: ChatRecord): Promise<voi
     return
   }
   try {
-    const status = await manager.deps.checkAuth(agent.kind, agent.executablePath)
+    const status = await manager.deps.checkAuth(agent.kind, await manager.deps.currentCodexPath(agent))
     if (status.state !== 'signed_out' || manager.closing) {
       return
     }
@@ -1169,8 +1174,16 @@ async function startAuthRefusal(context: StartContext, step: Step): Promise<{ st
   return null
 }
 
+/** The start with its agent's current program, resolved before the sign-in check so that check and the launch run it. */
+async function withCurrentProgram(context: StartContext, step: Step): Promise<StartContext> {
+  const { manager, agent } = context
+  const executablePath = await step(manager.deps.currentCodexPath(agent))
+  return executablePath === context.agent.executablePath ? context : { ...context, agent: { ...context.agent, executablePath } }
+}
+
 /** The steps before a spawn, in their order (see the module comment). */
-async function runStart(context: StartContext, step: Step): Promise<StartOutcome> {
+async function runStart(started: StartContext, step: Step): Promise<StartOutcome> {
+  const context = await withCurrentProgram(started, step)
   const { manager, chat, agent, folder } = context
   const refusal = await startAuthRefusal(context, step)
   if (refusal !== null) return refusal
@@ -1786,7 +1799,8 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
       agentChatLive: deps.agentChatLive ?? (() => false),
       keepAwake: deps.keepAwake ?? (() => () => {}),
       newSessionId: deps.newSessionId ?? randomUUID,
-      timers: deps.timers ?? nodeTimers
+      timers: deps.timers ?? nodeTimers,
+      currentCodexPath: deps.currentCodexPath ?? (async (agent) => agent.executablePath)
     },
     onError: onError ?? (() => {}),
     entries: new Map(),

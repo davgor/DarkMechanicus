@@ -13,10 +13,11 @@ import type { DarkMechanicusCli } from '../../shared/agents/chat'
 import { transferGuidance } from '../../mcp/transferKickoff'
 import { kanbanGuidance } from '../agents/kanbanKickoff'
 import { orchestratorGuidance } from '../agents/orchestratorKickoff'
+import { CODEX_SHIM_HELP } from './agentExecutable'
 import { OMP_CONFIG_OVERLAY } from './ompSession'
 import { skitariiExtensionPath } from './ompSkitariiExtension'
 import { terminalInstructions } from './terminalFiles'
-import { terminalLaunchSpec, type TerminalLaunchInput, type TerminalLaunchSpec } from './terminalLaunchSpec'
+import { stdioAgentProgram, terminalLaunchSpec, type TerminalLaunchInput, type TerminalLaunchSpec } from './terminalLaunchSpec'
 import { windowsCommandLine } from './windowsCommandLine'
 
 /** OMP has its own describe at the end: its config overlay and session id come from the files. */
@@ -473,7 +474,8 @@ describe('terminalLaunchSpec: what a Windows .cmd line may carry', () => {
     const spec = terminalLaunchSpec(inputFor(kind, 'win32', 'new', { agent, files, shimFs: shimFs(NATIVE_SHIM) }))
     const line = `${spec.file} ${lineOf(spec)}`
 
-    expect(spec.file === CMD).toBe(kind !== 'claude')
+    // Claude and Codex follow the npm shim to the program it runs; the other kinds go through the one cmd.exe parse.
+    expect(spec.file === CMD).toBe(kind !== 'claude' && kind !== 'codex')
     expect(spec.file.toLowerCase().endsWith('.cmd')).toBe(false)
     if (spec.file === CMD) {
       expect(line).not.toContain(WIN.settings)
@@ -495,6 +497,45 @@ describe('terminalLaunchSpec: what a Windows .cmd line may carry', () => {
     expect(() => terminalLaunchSpec(inputFor('custom', 'win32', 'new', { agent: { id: 'cu_01', kind: 'custom', executablePath: 'C:\\Tools\\agent.js', args: [] } }))).toThrow(
       /\.exe or \.cmd/
     )
+  })
+})
+
+const CODEX_NPM_SHIM = 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*'
+
+describe('terminalLaunchSpec: Codex npm shims and the Desktop app', () => {
+  const shim = { id: 'codex', kind: 'codex' as const, executablePath: 'C:\\npm\\codex.cmd', args: [] }
+
+  it('follows an npm codex.cmd to its node script, so the launch never goes through cmd.exe', () => {
+    const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: shim, shimFs: shimFs(CODEX_NPM_SHIM, ['C:\\npm\\node.exe']) }))
+
+    expect(spec.file).toBe('C:\\npm\\node.exe')
+    expect(lineOf(spec)).toBe(windowsCommandLine(['C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js', '-C', WIN.folder, '-m', 'haiku']))
+  })
+
+  it('gives a stdio launch the followed shim, never viaShim', () => {
+    const program = stdioAgentProgram(shim, WIN.env, 'win32', shimFs(CODEX_NPM_SHIM, ['C:\\npm\\node.exe']))
+
+    expect(program).toEqual({ file: 'C:\\npm\\node.exe', leading: ['C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js'], viaShim: false })
+  })
+
+  it('still starts a codex .cmd that is not an npm shim in a terminal, through the one cmd.exe parse', () => {
+    const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: shim, shimFs: shimFs('@echo off\r\ncodex-real.exe %*') }))
+
+    expect(spec.file).toBe(CMD)
+    expect(lineOf(spec)).toBe(`/d /v:off /s /c ""C:\\npm\\codex.cmd" -C "${WIN.folder}" -m haiku"`)
+  })
+
+  it('refuses that .cmd for a stdio launch, with the Codex help', () => {
+    expect(() => stdioAgentProgram(shim, WIN.env, 'win32', shimFs('@echo off\r\ncodex-real.exe %*'))).toThrow(CODEX_SHIM_HELP)
+    expect(CODEX_SHIM_HELP).not.toMatch(/Claude/)
+  })
+
+  it('launches the path it is given: the Codex Desktop app package installed now', () => {
+    const current = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
+    const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: { ...shim, executablePath: current } }))
+
+    expect(spec.file).toBe(current)
+    expect(lineOf(spec)).toBe(windowsCommandLine(['-C', WIN.folder, '-m', 'haiku']))
   })
 })
 
