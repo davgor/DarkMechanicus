@@ -9,12 +9,12 @@ const ATTACHMENT_TOOLS = [
   defineTool({
     name: 'add_attachment',
     description:
-      'Stages a PNG or JPEG image from a file on this machine and returns its id, sha256, mime and dimensions. The type, size and dimensions are read from the file itself. Only files in the project root, its worktrees, the system temp folder or the OS screenshot folder are accepted; SVG and symbolic links are refused. Staged images are attached to a record (evidence or a reference) and pruned after seven days if nothing claims them.',
+      'Stages an image or document from a file on this machine and returns its id, sha256, mime and (for an image) dimensions. It accepts a PNG or JPEG image, a PDF (it must end with %%EOF), or a Markdown document (a .md or .markdown path, UTF-8 text with no NUL byte); at most 10 MiB. The type, size and dimensions are read from the file itself. Only files in the project root, its worktrees, the system temp folder or the OS screenshot folder are accepted; SVG, other types and symbolic links are refused. Staged attachments are attached to a record (evidence or a reference) and pruned after seven days if nothing claims them.',
     kind: 'write',
     input: {
-      path: z.string().min(1).max(4096).describe('Absolute path to the image file, or relative to the working folder.'),
-      label: z.string().max(LIMITS.label).describe('A short label shown with the image.'),
-      purpose: attachmentPurpose.describe('evidence (proof of a result) or reference (a mockup or design to match).'),
+      path: z.string().min(1).max(4096).describe('Absolute path to the image or document file, or relative to the working folder.'),
+      label: z.string().max(LIMITS.label).describe('A short label shown with the image or document.'),
+      purpose: attachmentPurpose.describe('evidence (proof of a result) or reference (a mockup, design or document to work from).'),
       claimToken: claimToken.optional().describe('Your claim token while you hold a claim: the call also renews that lease.')
     },
     run: (api, input) => api.addAttachment(input)
