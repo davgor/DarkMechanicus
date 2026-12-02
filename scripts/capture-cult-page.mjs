@@ -59,23 +59,34 @@ function parseStates(value, known) {
   return [...new Set(states)]
 }
 
-/** `--out`, `--states`, `--viewports` (each also as `--flag=value`) and `--deadline-ms`; `known` is the page's states. */
-export function parseArgs(argv, known) {
+/** The flags' raw values by name (`--flag value` or `--flag=value`). */
+function flagValues(argv) {
   const values = {}
   for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index]
-    const match = /^--(out|states|viewports|deadline-ms)(?:=(.*))?$/.exec(arg)
-    if (match === null) throw new Error(`Unknown argument: ${arg}`)
-    values[match[1]] = match[2] ?? argv[++index]
-    if (values[match[1]] === undefined) throw new Error(`${arg} takes a value`)
+    const match = /^--(out|states|viewports|deadline-ms)(?:=(.*))?$/.exec(argv[index])
+    if (match === null) throw new Error(`Unknown argument: ${argv[index]}`)
+    const value = match[2] ?? argv[++index]
+    if (value === undefined) throw new Error(`${argv[index - 1]} takes a value`)
+    values[match[1]] = value
   }
-  const deadlineMs = values['deadline-ms'] === undefined ? STATE_DEADLINE_MS : Number(values['deadline-ms'])
-  if (!(Number.isInteger(deadlineMs) && deadlineMs > 0)) throw new Error(`--deadline-ms takes a positive integer; got ${values['deadline-ms']}`)
+  return values
+}
+
+function parseDeadline(value) {
+  if (value === undefined) return STATE_DEADLINE_MS
+  const ms = Number(value)
+  if (!(Number.isInteger(ms) && ms > 0)) throw new Error(`--deadline-ms takes a positive integer; got ${value}`)
+  return ms
+}
+
+/** `--out`, `--states`, `--viewports` (each also as `--flag=value`) and `--deadline-ms`; `known` is the page's states. */
+export function parseArgs(argv, known) {
+  const values = flagValues(argv)
   return {
     out: resolve(values.out ?? DEFAULT_OUT),
     states: values.states === undefined ? [...known] : parseStates(values.states, known),
     viewports: values.viewports === undefined ? DEFAULT_VIEWPORTS.map((v) => ({ ...v })) : parseViewports(values.viewports),
-    deadlineMs
+    deadlineMs: parseDeadline(values['deadline-ms'])
   }
 }
 
@@ -94,33 +105,37 @@ export function electronEnv(env) {
 
 const isRect = (rect) => rect !== null && typeof rect === 'object' && ['x', 'y', 'width', 'height'].every((key) => typeof rect[key] === 'number')
 
+/** What a ready capture's record lacks: an image, the room and viewscreen rects, and a page free of errors. */
+function recordProblems(record) {
+  const rects = record.rects ?? {}
+  return [
+    ...(record.empty || !(record.bytes > 0) ? ['capturePage() returned an empty image'] : []),
+    ...(isRect(rects.room) ? [] : ['no .cult-room rect']),
+    ...(isRect(rects.viewscreen) ? [] : ['no .cc-viewscreen-window rect']),
+    ...(record.errors ?? []).map((error) => `page error: ${error}`)
+  ]
+}
+
 /** The reasons one capture's record fails, each naming its state and viewport; empty when it passes. */
 export function captureFailures(entry, record) {
   const label = `${entry.state} @ ${entry.viewport.width}x${entry.viewport.height}`
   if (record === undefined) return [`${label}: Electron reported nothing for this capture`]
   if (record.ready !== true) return [`${label}: #root[data-ready] never appeared${record.error ? ` (${record.error})` : ''}`]
-  const problems = []
-  if (record.empty || !(record.bytes > 0)) problems.push('capturePage() returned an empty image')
-  if (!isRect(record.rects?.room)) problems.push('no .cult-room rect')
-  if (!isRect(record.rects?.viewscreen)) problems.push('no .cc-viewscreen-window rect')
-  for (const error of record.errors ?? []) problems.push(`page error: ${error}`)
-  return problems.map((problem) => `${label}: ${problem}`)
+  return recordProblems(record).map((problem) => `${label}: ${problem}`)
+}
+
+/** One manifest entry: the capture's file, readiness and rects, null where none was reported. */
+function manifestEntry(entry, record = {}) {
+  const rects = record.rects ?? {}
+  return {
+    state: entry.state, viewport: entry.viewport, file: entry.file, ready: record.ready === true, ms: record.ms ?? null,
+    rects: { room: rects.room ?? null, viewscreen: rects.viewscreen ?? null, petitions: rects.petitions ?? null }
+  }
 }
 
 /** The manifest: one entry per planned capture, with its file, readiness and rects, and the run's failures. */
 export function buildManifest(plan, records, failures) {
-  return {
-    captures: plan.map((entry) => {
-      const record = records[entry.file]
-      return {
-        state: entry.state, viewport: entry.viewport, file: entry.file, ready: record?.ready === true, ms: record?.ms ?? null,
-        rects: {
-          room: record?.rects?.room ?? null, viewscreen: record?.rects?.viewscreen ?? null, petitions: record?.rects?.petitions ?? null
-        }
-      }
-    }),
-    failures
-  }
+  return { captures: plan.map((entry) => manifestEntry(entry, records[entry.file])), failures }
 }
 
 function freePort() {
