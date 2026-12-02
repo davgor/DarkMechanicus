@@ -1990,3 +1990,64 @@ describe('v36 learning integration authority', () => {
   })
 })
 // ─── End DM-950 ───
+
+// ─── DM-1137: v42 document attachments ───
+// The ticket names this V39 -> V40; on this base V40 and V41 already exist, so the rebuild is V42 (orchestrator decision).
+function insertDocumentRow(db: Db, row: { id: string; mime: string; width: number | null; height: number | null }): void {
+  db.run(
+    `INSERT INTO attachments (${ATTACHMENT_COLUMNS})
+     VALUES (?, ?, ?, 5, ?, ?, 'doc', 'reference', NULL, NULL, 0, x'2550444625', 'worker', 'test worker', 't')`,
+    row.id,
+    'c'.repeat(64),
+    row.mime,
+    row.width,
+    row.height
+  )
+}
+
+describe('schema v42 document attachments', () => {
+  it('upgrades a v41 database keeping both image rows byte-identical, and builds the clean-install schema', () => {
+    const db = freshDb()
+    migrate(db, MIGRATIONS.filter((migration) => migration.version <= 41))
+    db.run(
+      `INSERT INTO attachments (${ATTACHMENT_COLUMNS})
+       VALUES ('im1', ?, 'image/png', 4, 640, 480, 'mockup', 'reference', 'ticket', 'tk1', 0, x'89504e47', 'planner', 'Magos', 't1'),
+              ('im2', ?, 'image/jpeg', 3, 1024, 768, 'shot', 'evidence', NULL, NULL, 1, NULL, 'worker', 'Acolyte', 't2')`,
+      'a'.repeat(64),
+      'b'.repeat(64)
+    )
+    // Named columns plus hex(data): a cached `SELECT *` would keep the pre-upgrade column list, and hex proves the bytes.
+    const columns = `${ATTACHMENT_COLUMNS}, hex(data) AS hex, typeof(width) AS wt, typeof(height) AS ht`
+    const before = db.all(`SELECT ${columns} FROM attachments ORDER BY id`)
+    expect(before).toHaveLength(2)
+
+    expect(migrate(db)).toEqual({ from: 41, to: SCHEMA_VERSION })
+    expect(SCHEMA_VERSION).toBe(42)
+    expect(db.all(`SELECT ${columns} FROM attachments ORDER BY id`)).toEqual(before)
+    expect(objectNames(db, 'index')).toContain('attachments_owner')
+    expect(schemaOf(db)).toEqual(schemaOf(migratedDb()))
+  })
+
+  it('stores a PDF and a Markdown document with NULL dimensions', () => {
+    const db = migratedDb()
+    insertDocumentRow(db, { id: 'im1', mime: 'application/pdf', width: null, height: null })
+    insertDocumentRow(db, { id: 'im2', mime: 'text/markdown', width: null, height: null })
+    expect(db.all('SELECT id, mime, width, height FROM attachments ORDER BY id')).toEqual([
+      { id: 'im1', mime: 'application/pdf', width: null, height: null },
+      { id: 'im2', mime: 'text/markdown', width: null, height: null }
+    ])
+  })
+
+  it('refuses a document with dimensions, an image without them, half a size, and any other type', () => {
+    const db = migratedDb()
+    const refused = (row: Parameters<typeof insertDocumentRow>[1]) => () => insertDocumentRow(db, row)
+    expect(refused({ id: 'im1', mime: 'application/pdf', width: 10, height: 10 })).toThrow(/CHECK constraint failed/)
+    expect(refused({ id: 'im2', mime: 'image/png', width: null, height: null })).toThrow(/CHECK constraint failed/)
+    expect(refused({ id: 'im3', mime: 'image/png', width: 10, height: null })).toThrow(/CHECK constraint failed/)
+    expect(refused({ id: 'im4', mime: 'text/markdown', width: null, height: 4 })).toThrow(/CHECK constraint failed/)
+    expect(refused({ id: 'im5', mime: 'text/html', width: null, height: null })).toThrow(/CHECK constraint failed/)
+    expect(refused({ id: 'im6', mime: 'image/png', width: 0, height: 4 })).toThrow(/CHECK constraint failed/)
+    expect(db.all('SELECT id FROM attachments')).toEqual([])
+  })
+})
+// ─── End DM-1137 ───

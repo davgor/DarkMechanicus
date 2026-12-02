@@ -159,7 +159,7 @@ export function cliInstructions(options: InstructionOptions): string {
       'Only the Techmarine (the repair chat) can report available with the deployed version and evidence. Check that the fix works in your runtime, then call recover_tooling {action:"resume",incidentId} before continuing the original task: that closes the incident and its Techmarine is never resumed again. A closed incident refuses messages. Human card and checkpoint approvals stay human-only.'
     ] : []),
     '',
-    'To attach a screenshot, save it as a PNG or JPEG in the project, the temp folder or the screenshots folder, run `add_attachment` with its `path`, a `label` and a `purpose` of `evidence` or `reference`, and pass the returned id in the `attachments` of the record. On Windows, put the JSON in a file and run `call <command> --args-file <path>`.',
+    'To attach a screenshot or a document, save it as a PNG or JPEG image, a PDF or a `.md` Markdown file in the project, the temp folder or the screenshots folder, run `add_attachment` with its `path`, a `label` and a `purpose` of `evidence` or `reference`, and pass the returned id in the `attachments` of the record. On Windows, put the JSON in a file and run `call <command> --args-file <path>`.',
     '',
     'Commands take either spelling, `claim_ticket` or `claimTicket`. Output is JSON on stdout:',
     '`{"ok":true,"data":…}` or `{"ok":false,"error":{"code","message"}}`. Start with `get_capabilities`.',

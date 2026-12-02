@@ -113,22 +113,31 @@ export const commentBody = z
   .max(LIMITS.comment, `A comment is at most ${LIMITS.comment} characters`)
   .refine((body) => body.trim() !== '', 'A comment needs some text')
 
-/** Why an image is attached: as evidence of an attempt's work, or as a reference to build from. */
+/** Why an image or document is attached: as evidence of an attempt's work, or as a reference to build from. */
 export const attachmentPurpose = z.enum(['evidence', 'reference'])
-/** The image types the store accepts. */
-const attachmentMime = z.enum(['image/png', 'image/jpeg'])
+/** The types the store accepts: PNG and JPEG images, PDF and Markdown documents. */
+const attachmentMime = z.enum(['image/png', 'image/jpeg', 'application/pdf', 'text/markdown'])
+const attachmentSide = z.number().int().min(1).max(LIMITS.attachmentSide)
 
-/** The metadata a record keeps about one image: never the bytes, which stay in the store. */
-export const attachmentRef = z.strictObject({
-  id: stableId.refine((id) => isStableId(id, 'attachment'), 'Expected an attachment id such as im_…'),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Expected a lowercase SHA-256 hex digest'),
-  mime: attachmentMime,
-  bytes: z.number().int().min(1).max(LIMITS.attachmentBytes),
-  width: z.number().int().min(1).max(LIMITS.attachmentSide),
-  height: z.number().int().min(1).max(LIMITS.attachmentSide),
-  label: z.string().max(LIMITS.label),
-  purpose: attachmentPurpose
-})
+/**
+ * The metadata a record keeps about one image or document: never the bytes, which stay in the store. An image ref has
+ * a width and a height and keeps exactly its earlier shape (saved plan hashes depend on it); a document ref has neither.
+ */
+export const attachmentRef = z
+  .strictObject({
+    id: stableId.refine((id) => isStableId(id, 'attachment'), 'Expected an attachment id such as im_…'),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Expected a lowercase SHA-256 hex digest'),
+    mime: attachmentMime,
+    bytes: z.number().int().min(1).max(LIMITS.attachmentBytes),
+    width: attachmentSide.optional(),
+    height: attachmentSide.optional(),
+    label: z.string().max(LIMITS.label),
+    purpose: attachmentPurpose
+  })
+  .refine(
+    (ref) => (ref.mime.startsWith('image/') ? ref.width !== undefined && ref.height !== undefined : ref.width === undefined && ref.height === undefined),
+    { message: 'An image reference has a width and a height; a document reference has neither.', path: ['width'] }
+  )
 
 const title = z.string().max(LIMITS.title)
 const markdown = z.string().max(LIMITS.markdown)

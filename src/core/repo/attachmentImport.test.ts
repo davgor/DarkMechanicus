@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AttachmentRef } from '../../shared/domain/views'
 import { createSavedEpic } from '../../test/authoring'
-import { pngBytes } from '../../test/images'
+import { pdfBytes, pngBytes } from '../../test/images'
 import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { createStagedAttachment, getAttachment } from '../services/attachments'
 import { claimTicket } from '../services/attempts'
@@ -84,3 +84,20 @@ describe('registering evidence images from submissions', () => {
     expect(rows(ctx)).toEqual([{ id: ref.id, owner_id: attemptId, created_at: NOW }])
   })
 })
+
+// ─── DM-1137: a document ref imports with NULL dimensions ───
+describe('registering document references', () => {
+  it('inserts a saved PDF ref on its ticket with NULL width and height', () => {
+    const ctx = createTestCtx()
+    const { revisionId, refMap } = createSavedEpic(ctx)
+    const view = getAttachment(ctx, createStagedAttachment(ctx, { bytes: pdfBytes(), label: 'resume', purpose: 'reference' }).id)
+    ctx.db.run('DELETE FROM attachments WHERE id = ?', view.id)
+    const { id, sha256, mime, bytes, label, purpose } = view
+    setSavedBundle(ctx, revisionId, { tickets: [{ id: refMap.a, attachments: [{ id, sha256, mime, bytes, label, purpose }] }] })
+    registerTicketAttachments(ctx.db, NOW)
+    expect(ctx.db.all('SELECT id, mime, width, height, owner_id FROM attachments')).toEqual([
+      { id, mime: 'application/pdf', width: null, height: null, owner_id: refMap.a }
+    ])
+  })
+})
+// ─── End DM-1137 ───

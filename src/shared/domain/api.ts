@@ -385,14 +385,16 @@ interface AddAttachmentInput {
   claimToken?: string
 }
 
-/** An image's bytes sent by the desktop app (never a path). */
+/** An image's or document's bytes sent by the desktop app (never a path). */
 interface UploadAttachmentInput {
-  /** Plain base64 of a PNG or JPEG: no `data:` prefix. */
+  /** Plain base64 of a PNG, JPEG, PDF or Markdown file: no `data:` prefix. */
   data: string
-  /** Defaults to "Pasted image"; cut to the label limit. */
+  /** Defaults to "Pasted image" ("Pasted document" for Markdown); cut to the label limit. */
   label?: string
   /** Defaults to `reference`. */
   purpose?: AttachmentPurpose
+  /** Declares a Markdown document, which has no magic bytes; PNG, JPEG and PDF are typed from their bytes. */
+  mime?: 'text/markdown'
 }
 
 interface GetAttachmentInput {
