@@ -108,8 +108,8 @@ function RunStage({ cult, run, roster, selected, onSelect, onWatch, scheduler }:
   return (
     <>
       <div className="cult-room" data-active="true" data-selected-member={selected ?? undefined}>
-        <RoomScene key={run.run.id} run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} scheduler={scheduler} />
-        <PetitionBanners run={run} petitioner={magos?.member.displayName ?? cult.magosName} />
+        <RoomScene key={run.run.id} run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} scheduler={scheduler}
+          petitioner={magos?.member.displayName ?? cult.magosName} />
         {inspected === null ? null : <MemberInspector run={run} entry={inspected} onClose={() => onSelect(null)} onWatch={() => onWatch(inspected.member)} />}
       </div>
       <RosterStrip run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} />
@@ -162,18 +162,22 @@ interface RoomProps {
   selectedMemberId: string | null
   onSelectMember(id: string): void
   scheduler: Scheduler
+  /** Who raises the run's petitions: the Magos. */
+  petitioner: string
 }
 
 /**
  * The live chamber for the active run (keyed by run): fed its snapshots and its pipeline (`chamberFeed`), from the run
- * as it is when the room opens. Its viewscreen shows the run's Shrine, live (compact, with Enlarge).
+ * as it is when the room opens. Its viewscreen shows the run's Shrine, live (compact, with Enlarge); the pending
+ * petitions hang as banners beside or below it, never over it.
  */
-function RoomScene({ run, roster, selectedMemberId, onSelectMember, scheduler }: RoomProps): JSX.Element {
+function RoomScene({ run, roster, selectedMemberId, onSelectMember, scheduler, petitioner }: RoomProps): JSX.Element {
   const members = useMemo(() => chamberMembers(roster), [roster])
   const memberChatIds = useMemo(() => run.members.map((member) => member.chatId), [run.members])
   const { state: pipeline } = useCultPipeline(run.run.id, { live: scheduler, memberChatIds })
   const seed = useMemo(() => [...run.run.id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 7), [run.run.id])
   const events = useChamberLog(run, pipeline.entries, seed)
   return <CultChamber events={events} seed={seed} members={members} selectedMemberId={selectedMemberId} onSelectMember={onSelectMember}
-    viewscreen={<ShrinePanel runId={run.run.id} shrine={run.shrine} compact />} />
+    viewscreen={<ShrinePanel runId={run.run.id} shrine={run.shrine} compact />}
+    banners={<PetitionBanners run={run} petitioner={petitioner} />} />
 }
