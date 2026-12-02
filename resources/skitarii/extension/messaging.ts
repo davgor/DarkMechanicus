@@ -463,7 +463,7 @@ function recoveryTool(client: DmClient, type: RecoveryTypeBuilder): MailToolDefi
     argumentsJson: nullable(type.String({ description: 'Optional JSON object of at most 20 nonsecret scalar arguments; otherwise null. No transcripts, files, credentials or environment.', maxLength: 16000 }))
   }, { additionalProperties: false })
   return {
-    name: 'recover_tooling', label: 'Dark Mechanicus tooling recovery',
+    name: 'recover_tooling', label: 'Dark Mechanicus tooling recovery (Techmarine)',
     description: 'One direct tooling-recovery action under this live chat grant. escalate needs diagnostic; message needs messageId and text; available needs version and evidence; status/resume need only incidentId. Set EVERY unused field to null, never placeholder strings. No manual card/chat/connection setup. Never use dm_call or eval for this tool.',
     parameters: type.Object({
       action: type.String({ pattern: '^(escalate|status|message|available|resume)$', description: 'escalate, status, message, available, or resume.' }),

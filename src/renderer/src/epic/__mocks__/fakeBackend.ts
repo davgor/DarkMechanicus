@@ -55,6 +55,7 @@ import { CommandError } from '../../api/dm'
 import { FakeChats } from '../../__mocks__/fakeChats'
 import { idleCrossRepoCorrections } from '../../__mocks__/idleCrossRepoCorrections'
 import { idleSourceCheckout } from '../../__mocks__/idleSourceCheckout'
+import { idleRecovery } from '../../__mocks__/idleRecovery'
 import { idleTerminals } from '../../__mocks__/idleTerminals'
 import { idleCults } from '../../__mocks__/idleCults'
 import type { Runner } from '../runner'
@@ -165,6 +166,7 @@ export class FakeBackend implements DmApi {
   agentChat = new FakeAgentChat()
   browser = new FakeBrowser()
   sourceCheckout = idleSourceCheckout()
+  recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
   notifications = new FakeNotifications()

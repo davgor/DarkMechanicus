@@ -55,6 +55,11 @@ it('offers allow for this chat only when supplied and uses the Magos heading', a
   expect(screen.getByRole('button', { name: 'Allow for this chat' })).toBeTruthy()
 })
 
+it('heads a tooling repair chat\'s own request with the Techmarine callsign', async () => {
+  await mount({ ...approval, threadId: null, callsign: { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false } })
+  expect(screen.getByRole('alertdialog', { name: 'Techmarine wants to run: npm test' })).toBeTruthy()
+})
+
 it('uses the unknown agent fallback, and deciding does not disable human answers', async () => {
   await mount({ ...approval, callsign: null, attributed: false, arbitration: { state: 'deciding', reason: null } })
   const card = screen.getByRole('alertdialog', { name: 'The agent wants to run: npm test' })
@@ -263,6 +268,52 @@ it('shows the next question of an ask as a new step with nothing checked', async
   expect(submitButton().disabled).toBe(true)
 })
 
+/** A checklist's lines: per `li` its checkbox's state and label, or the Other box's label and text. */
+function checklistLines(list: Element): string[] {
+  return [...list.children].map((line) => {
+    const box = line.querySelector<HTMLInputElement>(':scope > label.agent-prompt-check > input[type="checkbox"]')
+    if (box) return `${box.checked ? '[x]' : '[ ]'} ${line.querySelector('.agent-prompt-check-label')?.textContent}`
+    return `${line.querySelector('.agent-prompt-other label')?.textContent}: ${line.querySelector('textarea')?.value}`
+  })
+}
+
+const checks: QuestionPrompt = { ...multi, options: [...multi.options, { id: 'text', label: 'Other' }] }
+
+it('renders a multi question as a checklist: one line per option with its native checkbox first, Other last', async () => {
+  await mount(checks)
+  const group = screen.getByRole('group', { name: 'Which checks should run?' })
+  const list = group.querySelector('ul.agent-prompt-checklist') as HTMLUListElement
+  expect(list.getAttribute('role')).toBe('list')
+  expect([...list.children].every((line) => line.tagName === 'LI')).toBe(true)
+  expect(checklistLines(list)).toEqual(['[ ] Lint', '[ ] Typecheck', '[ ] Unit tests', '[ ] Build', 'Other: '])
+  for (const row of list.querySelectorAll('label.agent-prompt-check')) {
+    expect(row.firstElementChild?.matches('input[type="checkbox"]')).toBe(true)
+    expect((row.firstElementChild as HTMLInputElement).tabIndex).toBe(0)
+  }
+  expect(within(list).getByRole('textbox', { name: 'Other' })).toBeTruthy()
+})
+
+it('toggles a checklist line by its label and by Space, counts Other text, and submits the ids in option order with the text once', async () => {
+  const { api } = await mount(checks)
+  fireEvent.click(screen.getByText('Lint'))
+  const unit = checkbox('Unit tests')
+  unit.focus()
+  expect(document.activeElement).toBe(unit)
+  // Space on a focused native checkbox is the browser's click on it (jsdom has no keyboard activation); nothing in the
+  // card cancels the key, and the e2e presses a real Space in the built app.
+  expect(fireEvent.keyDown(unit, { key: ' ', code: 'Space' })).toBe(true)
+  expect(fireEvent.keyUp(unit, { key: ' ', code: 'Space' })).toBe(true)
+  fireEvent.click(unit)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Other' }), { target: { value: 'Smoke run' } })
+  expect(screen.getByText('3 selected')).toBeTruthy()
+  expect(checklistLines(document.querySelector('ul.agent-prompt-checklist')!))
+    .toEqual(['[x] Lint', '[ ] Typecheck', '[x] Unit tests', '[ ] Build', 'Other: Smoke run'])
+  fireEvent.click(submitButton())
+  fireEvent.click(submitButton())
+  await settle()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'multi-1', optionIds: ['A', 'C', 'text'], text: 'Smoke run' }]])
+})
+
 const form: QuestionPrompt = {
   id: 'form-1', kind: 'question', title: 'Answer 3 questions', detail: '', threadId: null, attributed: false, callsign: null,
   arbitration: { state: 'off', reason: null }, options: [],
@@ -448,4 +499,20 @@ it('heads a one-question form with its legend alone', async () => {
   const card = screen.getByRole('alertdialog', { name: 'Which region?' })
   expect(within(card).queryByRole('heading')).toBeNull()
   expect(within(card).getByRole('group', { name: 'Which region?' })).toBeTruthy()
+})
+
+it('renders a form\'s checkbox group as a checklist with its defaults ticked and Other last, and leaves radio groups as they are', async () => {
+  const withOther = { ...form, form: { fields: [{ ...form.form!.fields[0], text: 'other' as const }, ...form.form!.fields.slice(1)] } }
+  await mount(withOther)
+  const lists = document.querySelectorAll('ul.agent-prompt-checklist')
+  expect(lists).toHaveLength(1)
+  expect(lists[0].closest('fieldset')).toBe(group('Which letters?'))
+  expect(lists[0].getAttribute('role')).toBe('list')
+  expect(checklistLines(lists[0])).toEqual(['[x] Alpha', '[ ] Bravo', '[x] Charlie', '[ ] Delta', 'Other: '])
+  for (const row of lists[0].querySelectorAll('label.agent-prompt-check')) {
+    expect(row.firstElementChild?.matches('input[type="checkbox"]')).toBe(true)
+  }
+  expect(group('Which region?').querySelector('.agent-prompt-checklist, ul, li')).toBeNull()
+  expect(within(group('Which region?')).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual(['EU', 'US', 'APAC', 'Other'])
+  expect(within(screen.getByRole('alertdialog')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Submit'])
 })

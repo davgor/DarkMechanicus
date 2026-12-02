@@ -79,9 +79,12 @@ export function compareVersions(a: string, b: string): number {
   return 0
 }
 
-/** A run's Magos: an orchestrator chat Dark Mechanicus started for a run. New, Kanban, transfer and conversation chats have no run. */
+/**
+ * A run's Magos: an orchestrator chat Dark Mechanicus started for a run. New, Kanban, transfer and conversation chats
+ * have no run, and a Techmarine repair chat is resumed by its open incident (`resumeOpenRepairs`), so never twice.
+ */
 function isRunOrchestrator(chat: ChatRecord): chat is ChatRecord & { runId: string } {
-  return chat.role === 'orchestrator' && chat.runId !== undefined
+  return chat.role === 'orchestrator' && chat.runId !== undefined && chat.repairIncidentId === undefined
 }
 
 interface RestartLog {

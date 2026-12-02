@@ -1,7 +1,7 @@
 import { pendingPromptSchema, type AgentChatAnswer, type AgentChatEvent, type AgentTodoPhase, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { FormFieldAnswer } from './pendingPrompts'
 import type { ChatItem } from '../../shared/agents/chat'
-import { maskAgentChatSecretsDeep as mask } from './secretMask'
+import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import { taskCreateResult, taskCreateStarted, taskPhases, taskUpdate, todoWritePhases, type TaskList } from './todoLists'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'

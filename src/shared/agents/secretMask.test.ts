@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { CLAIM_TOKEN_MASK } from '../agents/claimTokenMask'
+import { CLAIM_TOKEN_MASK } from '../../core/claimTokenMask'
 import { GRANT_TOKEN_MASK } from '../../core/storedSecrets'
 import { maskAgentChatSecretsDeep } from './secretMask'
 

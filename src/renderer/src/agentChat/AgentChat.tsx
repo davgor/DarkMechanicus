@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
-import type { AgentChatAnswer, AgentChatApi } from '../../../shared/agents/agentChat'
+import type { AgentChatAnswer, AgentChatApi, AttentionItem } from '../../../shared/agents/agentChat'
 import type { BrowserApi } from '../../../shared/browser/browserApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { OriginPromptCard } from '../browser/OriginPromptCard'
 import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import { bubbleLines } from '../antics/bubbles'
+import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
+import { useOpenRepairs } from '../epic/useEpicRepairs'
+import { useBackdrop } from '../settings/appearance'
+import type { Backdrop } from '../../../shared/desktop/appearanceSettings'
+import { useNeedsYou } from './useNeedsYou'
 import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
@@ -54,6 +61,11 @@ interface Props {
    * chips); called with null once the chat closes. The chat's own rail gets them from context without it.
    */
   shareImages?(images: ChatImagesHandle | null): void
+  /**
+   * Whether the chat draws its own Antics stage behind its panes (default). The epic Agent tab passes false: its one
+   * stage sits behind the tabs, the chat and the rail together.
+   */
+  backdrop?: boolean
 }
 
 /** Key local drafts and in-flight UI state to the chat, just like the model subscription. */
@@ -106,9 +118,47 @@ function useComposerImages(stage: StageImage, shareImages: Props['shareImages'])
   return images
 }
 
+/** Only a planner's or an orchestrator's chat can escalate a tooling repair, so only theirs reads the open repairs. */
+const CALLER_ROLES: Partial<Record<RailChat['role'], true>> = { planner: true, orchestrator: true }
+const NO_ATTENTION: readonly AttentionItem[] = []
+
+/**
+ * The chat's own Antics stage behind its panes, cast from its record and live agent state: its sub-agents, the prompts
+ * waiting on the person (its pending card and the folder's needs-you list) and the repairs it escalated.
+ */
+function LiveChatStage({ folder, chatId, chat, state, api }: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined }): JSX.Element {
+  const { role, runId, repairIncidentId } = chat
+  const attention = useNeedsYou(folder, api).get(chatId) ?? NO_ATTENTION
+  const open = useOpenRepairs(CALLER_ROLES[role] ? folder : null)
+  const repairs = useMemo(() => open.filter((repair) => repair.callerChatId === chatId), [open, chatId])
+  const input = folderCastInput({ chat: { role, runId, repairIncidentId }, items: state.items, pending: state.pending, attention, repairs })
+  const stage = useAnticsCast(folder, chatId, input)
+  const lines = useMemo(() => bubbleLines(state.items), [state.items])
+  return <AnticsStage cast={stage.cast} seed={stage.seed} lines={lines} />
+}
+
+/** A chat surface's `data-backdrop`: the Appearance backdrop, `pending` while it is read, undefined with no stage of its own. */
+type SurfaceBackdrop = Backdrop | 'pending' | undefined
+
+/**
+ * The chat surface's backdrop: undefined when it draws none of its own (`own` false: the epic Agent tab's chat, which
+ * sits on the tab's one stage), else the Appearance backdrop, `pending` while it is being read.
+ */
+function useChatBackdrop(own: boolean | undefined): SurfaceBackdrop {
+  const backdrop = useBackdrop()
+  if (own === false) return undefined
+  return backdrop ?? 'pending'
+}
+
+/** The chat's own stage, only on an Antics surface: Gradient, pending or none mounts no loop, no art and no floor band. */
+function ChatStage(props: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined; backdrop: SurfaceBackdrop }): JSX.Element | null {
+  const { backdrop, ...stage } = props
+  return backdrop === 'antics' ? <LiveChatStage {...stage} /> : null
+}
+
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, skitarii, browser, shareImages
+  epic, skitarii, browser, shareImages, backdrop
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -121,17 +171,16 @@ function ChatView({
   const railId = useId()
   const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
-  function stop(): void {
-    if (busy) void command.run(interrupt)
-  }
-  const showRail = rail === 'toggle' && agentsOpen
+  const stop = (): void => { if (busy) void command.run(interrupt) }
+  const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
-    <section className="agent-chat" aria-label={`${agentLabel} chat`} onKeyDown={(event) => {
+    <section className="agent-chat" aria-label={`${agentLabel} chat`} data-backdrop={surface} onKeyDown={(event) => {
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
         stop()
       }
     }}>
+      <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={() => { void command.run(() => setSurface('terminal')) }}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
@@ -141,6 +190,7 @@ function ChatView({
           <RevealThreadContext.Provider value={reveal}><ChatEvidenceProvider value={evidence}>
             <Messages state={state} transcript={transcript} folder={folder} agentLabel={agentLabel} imageSrc={imageSrc} />
           </ChatEvidenceProvider></RevealThreadContext.Provider>
+          <AnticsBand />
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
           <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={answer} browser={browser} />
           <TodoCard chatId={chatId} state={state} />
@@ -255,7 +305,8 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
     return () => observer.disconnect()
   }, [transcript, state.streaming])
   return (
-    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" onScroll={(event) => {
+    // The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not.
+    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
       const node = event.currentTarget
       pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 32
     }}>

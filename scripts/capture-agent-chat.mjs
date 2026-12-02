@@ -5,6 +5,11 @@
  * launch failure, missed deadline, page error, missing observation or empty/small capture fails the run with its
  * reason; nothing is reported as skipped. The preview server, the Electron process tree, the build and the temporary
  * profile never outlive the run.
+ *
+ * `--page antics` captures `preview/antics/actions.html` the same way instead (built with the repository as Vite's root,
+ * since its globs start at `/src` and `/build`): ANTICS_STATES, each judged by its loaded images and page errors.
+ * `--page antics-scene` captures `preview/antics/scene.html` (the scene map's layout, alone, under the Antics pane glass
+ * and with the map's debug overlay on the real stage right of the sidebar): ANTICS_SCENE_STATES, judged the same way.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,8 +21,20 @@ import { fileURLToPath } from 'node:url'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PREVIEW = join(REPO, 'preview', 'epic-agent')
+const ANTICS_PAGE = join(REPO, 'preview', 'antics', 'actions.html')
+const ANTICS_SCENE_PAGE = join(REPO, 'preview', 'antics', 'scene.html')
 const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
+/**
+ * The Antics states, each captured at 1024x768 and 1440x900: the Magos's folder cast, the epic Agent tab, a planner's
+ * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (alone and under the open
+ * model menu), a poke, reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a
+ * visitor and saluting once its fix is available.
+ */
+export const ANTICS_CAPTURES = Object.freeze([
+  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
+  'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
+])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -26,11 +43,14 @@ export const STATES = Object.freeze([
   'agent-planners', 'chat-rail-legacy',
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
-  'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'agent-transcript',
-  'agent-worked-for', 'image-result', 'agent-image-viewer',
-  'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic',
+  'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
+  'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
+  'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
+  'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
+  'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic',
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
-  'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+  'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
   'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
   'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
@@ -50,6 +70,16 @@ export const S3_STATES = Object.freeze([
   'model-picker', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440'
 ])
 
+/** The Antics preview's states: every atlas (with stand-ins) and the identity masters, at both capture sizes. */
+export const ANTICS_STATES = Object.freeze(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
+/**
+ * The Antics scene preview's states: the layers alone, under the Antics transcript pane, and with the scene map's debug
+ * overlay on the stage right of the 272 px sidebar, at both capture sizes.
+ */
+export const ANTICS_SCENE_STATES = Object.freeze([
+  'scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440', 'scene-overlay-stage-1024', 'scene-overlay-stage-1440'
+])
+
 /** Per state, from loading its URL to `#observations[data-ready="1"]`. */
 export const STATE_DEADLINE_MS = 15_000
 /**
@@ -58,8 +88,8 @@ export const STATE_DEADLINE_MS = 15_000
  * built page is one bundled script. The build took about 4 s on a quiet Windows host; the bound allows 15 times that.
  */
 export const BUILD_LIMIT_MS = 60_000
-/** A declared bound once the preview is built: 81 states at up to 15 s each, plus the preview server and Electron start. */
-export const OVERALL_LIMIT_MS = 1_230_000
+/** A declared bound once the preview is built: every state at up to 15 s each, plus 15 s for the preview server and Electron start. */
+export const OVERALL_LIMIT_MS = STATES.length * STATE_DEADLINE_MS + 15_000
 export const MIN_PNG_BYTES = 10 * 1024
 /** Fewer distinct colours than this among a capture's sampled pixels is a blank page. */
 export const MIN_COLORS = 16
@@ -79,10 +109,11 @@ export function viewportOf(state, viewport = DEFAULT_VIEWPORT) {
 
 /**
  * The CSS media features a state is captured under, for CDP `Emulation.setEmulatedMedia`: a `-solid` state emulates
- * reduced transparency, every other none.
+ * reduced transparency, an `antics-still` state reduced motion (never the person's own Windows setting), every other none.
  */
 export function mediaOf(state) {
-  return state.endsWith('-solid') ? [{ name: 'prefers-reduced-transparency', value: 'reduce' }] : []
+  if (state.endsWith('-solid')) return [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
+  return baseState(state) === 'antics-still' ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []
 }
 
 /** Inherited variables that would change how Electron starts: `ELECTRON_RUN_AS_NODE=1` alone runs it as plain Node. */
@@ -97,19 +128,29 @@ function parseViewport(value) {
   return { width: Number(match[1]), height: Number(match[2]) }
 }
 
+/** `--page <name>` (default `epic-agent`) and the arguments around it. */
+function pageArg(argv) {
+  const at = argv.indexOf('--page')
+  if (at === -1) return { page: 'epic-agent', rest: argv }
+  const page = argv[at + 1]
+  if (!(page in PAGES)) throw new Error(`--page takes ${Object.keys(PAGES).join(' or ')}; got ${page}`)
+  return { page, rest: [...argv.slice(0, at), ...argv.slice(at + 2)] }
+}
+
 export function parseArgs(argv) {
+  const { page, rest } = pageArg(argv)
   let out = null
   let viewport = DEFAULT_VIEWPORT
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index]
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index]
     if (arg.startsWith('--out=')) out = arg.slice('--out='.length)
-    else if (arg === '--out') out = argv[++index] ?? null
+    else if (arg === '--out') out = rest[++index] ?? null
     else if (arg.startsWith('--viewport=')) viewport = parseViewport(arg.slice('--viewport='.length))
-    else if (arg === '--viewport') viewport = parseViewport(argv[++index])
+    else if (arg === '--viewport') viewport = parseViewport(rest[++index])
     else throw new Error(`Unknown argument: ${arg}`)
   }
-  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir>')
-  return { out: resolve(out), viewport }
+  if (out === null || out.trim() === '') throw new Error('Usage: node scripts/capture-agent-chat.mjs --out <dir> [--page antics|antics-scene]')
+  return { out: resolve(out), viewport, page }
 }
 
 /** A copy of `env` without the variables that would redirect Electron or hand it the app's session. */
@@ -129,7 +170,8 @@ const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
-  'new-chat-model', 'agent-glass', 'agent-glass-solid'
+  'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
+  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -141,28 +183,199 @@ const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
 const near = (value, target) => typeof value === 'number' && Math.abs(value - target) <= 1
 const rowNamed = (o, name) => Array.isArray(o.treeRows) && o.treeRows.find((row) => row.name === name)
 const matches = (value, pattern) => typeof value === 'string' && pattern.test(value)
+/** A rendered Techmarine icon at its 16 px size. */
+const iconAt16 = (icon) => icon?.width === 16 && icon?.height === 16
 /** The alpha of a computed `rgb()`/`rgba()` color; null for anything else. */
 const alphaOf = (color) => {
   const match = /^rgba?\([^,]+,[^,]+,[^,)]+(?:,\s*([\d.]+))?\)$/.exec(typeof color === 'string' ? color : '')
   return match === null ? null : match[1] === undefined ? 1 : Number(match[1])
 }
-/** A frosted surface: a translucent background (at most 0.72 alpha) under a backdrop blur. */
+/**
+ * A frosted surface: a translucent background under a backdrop blur, at most 0.72 alpha, or on an Antics surface the
+ * Antics glass (DM-1087): `--glass-bg-pane-antics` (0.86, proven by sceneContrast.test.ts) under the 4 px Antics blur.
+ */
 const frosted = (surface) => matches(surface?.backdropFilter, /blur\(\d+px\)/) && alphaOf(surface?.background) > 0
-  && alphaOf(surface?.background) <= 0.72
+  && (alphaOf(surface?.background) <= 0.72 || (alphaOf(surface.background) === 0.86 && matches(surface.backdropFilter, /^blur\(4px\)/)))
 /** A solid surface, as the glass fallbacks paint it: an opaque background and no backdrop filter. */
 const solid = (surface) => alphaOf(surface?.background) === 1 && surface?.backdropFilter === 'none'
 /** The panes every glass state measures, by their key in the glass observations. */
 const GLASS_PANES = [['header', 'the chat header'], ['rail', 'the agent rail'], ['transcript', 'the transcript pane']]
 /** A pane's surface carries the alpha the page read off its computed background. */
 const reportsAlpha = (surface) => typeof surface?.alpha === 'number' && surface.alpha === alphaOf(surface.background)
-/** The backdrop glows behind the glass, with transparency as the person left it. */
+/** The Antics scene behind the glass, with transparency as the person left it. */
 const GLASS_STAGE_CHECKS = [
-  ['the stage paints the brass and crimson radial glows', (o) => matches(o.glass?.backdrop, /radial-gradient.*radial-gradient/), (o) => o.glass?.backdrop],
+  ['the Antics stage paints the scene backdrop behind the panes', (o) => matches(o.glass?.backdrop, /^url\(".*backdrop[^"]*\.png"\)$/), (o) => o.glass?.backdrop],
   ['transparency is not reduced', (o) => o.glass?.reducedTransparency === false, (o) => JSON.stringify(o.glass?.reducedTransparency)],
   ['the rail is open at 280 px right of the chat', (o) => near(o.railWidth, 280) && o.railRightOfStage === true,
     (o) => JSON.stringify([o.railWidth, o.railRightOfStage])],
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
+]
+/** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
+export const VISIBLE_SHARE = 0.5
+/**
+ * The cast's dooders not seen in the open floor band: under `VISIBLE_SHARE` visible, or with their feet outside it (behind
+ * the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
+ */
+const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE && actor.inBand === true))
+  .map(({ role, visible, inBand }) => ({ role, visible, inBand }))
+/** Whether the floor band is open (a closed one, under the 240 px transcript rule, leaves the dooders behind the glass). */
+const bandOpen = (antics) => (antics?.band?.height ?? 0) > 0
+/** Dooders whose feet are below the band's bottom edge, behind the composer or a docked card. */
+const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.band.bottom + 1))
+  .map(({ role, feet }) => ({ role, feet }))
+/**
+ * The floor band's checks: the floor line inside an open band (or on the composer's edge under a closed one), no dooder
+ * behind the composer, and, with the band open, every dooder's feet in it and at least `VISIBLE_SHARE` of it visible. A
+ * closed band skips that last check: the capture records it (`band.height` 0, each dooder `inBand: false`).
+ */
+const BAND_CHECKS = [
+  ['the floor line lies inside the floor band (on its bottom edge when the band is closed)', (o) => o.antics?.band != null
+    && typeof o.antics.floorLine === 'number' && o.antics.floorLine <= o.antics.band.bottom
+    && (!bandOpen(o.antics) || o.antics.floorLine > o.antics.band.top), (o) => JSON.stringify([o.antics?.band, o.antics?.floorLine])],
+  ['every dooder stands in the floor band or above it, none behind the composer', (o) => o.antics?.band != null
+    && Array.isArray(o.antics.cast) && sunkActors(o.antics).length === 0, (o) => JSON.stringify(sunkActors(o.antics ?? {}))],
+  [`with the band open, the lead and every sub-agent stand in it, each at least ${VISIBLE_SHARE * 100}% visible`,
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
+      && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
+    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])]
+]
+/** The Techmarine in the capture, or undefined. */
+const techmarineOf = (o) => (o.antics?.cast ?? []).find((actor) => actor.role === 'techmarine')
+/**
+ * The epic Techmarine state's checks: the band open, the scene laid over the centre column (clear of the rail), and the
+ * Techmarine playing `repair` at the repair cogitator, its box overlapping the cogitator's.
+ */
+const REPAIR_CHECKS = [
+  ['the floor band is open', (o) => bandOpen(o.antics), (o) => JSON.stringify(o.antics?.band)],
+  ['the repair cogitator stands in the scene column, clear of the rail', (o) => o.antics?.repairStation != null
+    && o.antics.repairStation.left >= o.antics.scene.left && o.antics.repairStation.right <= o.antics.scene.right
+    && (o.railRightOfStage !== true || o.antics.scene.right <= o.railLeft), (o) => JSON.stringify([o.antics?.scene, o.antics?.repairStation])],
+  ['the Techmarine plays repair at the repair cogitator', (o) => techmarineOf(o)?.action === 'repair'
+    && techmarineOf(o).right > o.antics.repairStation?.left && techmarineOf(o).left < o.antics.repairStation?.right,
+  (o) => JSON.stringify([techmarineOf(o), o.antics?.repairStation])]
+]
+/** The least WCAG contrast of a bubble's text on its fill: AA for body text. */
+export const BUBBLE_CONTRAST = 4.5
+/**
+ * The speech bubble state's checks (DM-1085): a bubble shown over a dooder standing in the floor band, in a layer above
+ * the glass (the stage's next sibling at z-index 1) that is decoration only (aria-hidden, no pointer events), its line
+ * plain text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker.
+ */
+const BUBBLE_CHECKS = [
+  ['the bubble layer follows the stage above the glass: z-index 1, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
+    && o.bubble.layer.zIndex === '1' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
+  (o) => JSON.stringify(o.bubble?.layer)],
+  ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
+    && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
+  ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])],
+  [`the bubble text is legible above the glass: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and the bubble is the topmost element at its centre`,
+    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.topmost === true,
+    (o) => JSON.stringify(o.bubble?.legibility)]
+]
+/**
+ * The open-menu-over-bubble state's checks (DM-1085): the composer's model menu is open over a shown bubble, and a hit
+ * test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the glass pane owning
+ * an open popup is lifted above the bubble layer).
+ */
+const MENU_OVER_BUBBLE_CHECKS = [
+  ['the open model menu overlaps a shown speech bubble', (o) => o.menuOverBubble?.overlap === true && o.menuOverBubble.items > 0,
+    (o) => JSON.stringify(o.menuOverBubble)],
+  ['every visible menu item’s centre hits the menu, not the bubble', (o) => Array.isArray(o.menuOverBubble?.covered)
+    && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
+]
+/**
+ * The poke state's checks (DM-1086): the stage's own listener took a press on empty backdrop space it found by a scan
+ * within 48 px of a dooder (never a fixed point), flung it, and the dooder is captured in the air above where it stood;
+ * presses on the composer's text box and its Send (or, while busy, Stop) button beside it were left to the UI.
+ */
+const POKE_CHECKS = [
+  ['a press on empty backdrop space within 48 px of a dooder was taken and flung it', (o) => o.poke?.taken === true
+    && typeof o.poke.distance === 'number' && o.poke.distance <= 48 && o.poke.lastPoke === `fling ${o.poke.id}`,
+  (o) => JSON.stringify(o.poke)],
+  ['the flung dooder is captured mid-fling, above where it stood', (o) => o.poke?.airborne === true, (o) => JSON.stringify(o.poke)],
+  ['presses on the composer and its Send or Stop button beside the dooder reached the UI untouched', (o) => Array.isArray(o.poke?.ui)
+    && o.poke.ui.length === 2 && o.poke.ui.every((press) => press.taken === false && press.distance >= 0),
+  (o) => JSON.stringify(o.poke?.ui)]
+]
+/**
+ * The Gradient backdrop's checks (DM-1087): the folder chat paints the brass and crimson `--agent-backdrop` glow, mounts
+ * no stage (so no loop and no scene art), opens no floor band, and runs no animation frame while it settles.
+ */
+const ANTICS_OFF_CHECKS = [
+  ['the chat paints the Gradient backdrop, a radial glow', (o) => o.backdrop?.setting === 'gradient' && matches(o.backdrop.image, /radial-gradient/),
+    (o) => JSON.stringify(o.backdrop)],
+  ['no Antics stage, bubble layer or floor band', (o) => o.antics === null && o.backdrop?.bubbles === 0 && o.backdrop.band === 0,
+    (o) => JSON.stringify([o.antics, o.backdrop])],
+  ['no animation frame ran', (o) => o.backdrop?.frames === 0, (o) => JSON.stringify(o.backdrop?.frames)]
+]
+/**
+ * The reduced-motion scene's checks (DM-1087): with Antics on and reduced motion emulated, the stage draws one still
+ * frame of the cast with no animation loop, under the Antics glass (blur 4 px).
+ */
+const ANTICS_STILL_CHECKS = [
+  ['the page matches reduced motion', (o) => o.backdrop?.reducedMotion === true, (o) => JSON.stringify(o.backdrop?.reducedMotion)],
+  ['one still Antics stage: paused, the cast drawn, no animation frame', (o) => o.backdrop?.setting === 'antics' && o.antics?.stages === 1
+    && o.antics.paused === 'true' && o.antics.drawn === o.antics.actors && o.antics.actors > 0 && o.antics.frames === 0,
+  (o) => JSON.stringify([o.backdrop?.setting, o.antics?.stages, o.antics?.paused, o.antics?.drawn, o.antics?.actors, o.antics?.frames])],
+  ['the transcript pane wears the Antics glass: the 0.86 pane tint under a 4 px blur', (o) => o.glass?.transcript?.alpha === 0.86
+    && matches(o.glass.transcript.backdropFilter, /^blur\(4px\)/), (o) => JSON.stringify(o.glass?.transcript)]
+]
+/** Each drawn dooder's record: its role, action, box and feet in the window, visible share and whether it stands in the band. */
+const actorRecorded = (actor) => typeof actor?.role === 'string' && typeof actor.action === 'string' && typeof actor.visible === 'number'
+  && ['left', 'right', 'top', 'feet'].every((key) => typeof actor[key] === 'number') && typeof actor.inBand === 'boolean'
+/**
+ * The Antics stage behind a surface: one stage, its first child at z-index 0 in a surface that makes no stacking
+ * context (so a dialog inside the surface stays modal over the page), decoration only (aria-hidden, no pointer events),
+ * the Antics backdrop setting, the scene laid out and the chat's live cast drawn (`roles`, `lead` leading as
+ * `data-antics-lead`, in `states` once every newcomer has arrived), each dooder's role, action and position recorded,
+ * with the frame cost measured over 120 frames.
+ */
+const anticsStageChecks = (surface, roles, states, lead = 'magos') => [
+  [`one Antics stage, the first child of the ${surface} surface`, (o) => o.antics?.surface === surface && o.antics.stages === 1
+    && o.antics.firstChild === true, (o) => JSON.stringify(o.antics)],
+  ['the stage sits under every pane: z-index 0 in a surface that isolates nothing', (o) => o.antics?.zIndex === '0' && o.antics.surfaceIsolated === false,
+    (o) => JSON.stringify([o.antics?.zIndex, o.antics?.surfaceIsolated])],
+  ['the stage is decoration: aria-hidden and no pointer events', (o) => o.antics?.ariaHidden === 'true' && o.antics.pointerEvents === 'none',
+    (o) => JSON.stringify([o.antics?.ariaHidden, o.antics?.pointerEvents])],
+  ['the Appearance backdrop setting is Antics', (o) => o.backdrop?.setting === 'antics', (o) => JSON.stringify(o.backdrop?.setting)],
+  ['the scene backdrop and props are laid out', (o) => matches(o.antics?.backdrop, /backdrop[^"]*\.png/) && o.antics.props > 0,
+    (o) => JSON.stringify([o.antics?.backdrop, o.antics?.props])],
+  [`the ${lead} leads the chat's cast (${roles}) as ${states}, every one drawn and running`, (o) => o.antics?.lead === lead
+    && o.antics.roles === roles && o.antics.states === states && o.antics.actors === roles.split(' ').length
+    && o.antics.drawn === o.antics.actors && o.antics.paused === 'false',
+  (o) => JSON.stringify(o.antics)],
+  ['each dooder’s role, action and position are recorded', (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length > 0
+    && o.antics.cast.every(actorRecorded), (o) => JSON.stringify(o.antics?.cast?.filter((actor) => !actorRecorded(actor)))],
+  ['every dooder is drawn on whole device pixels (its transform offset snapped), so its pixel art is never resampled soft',
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.every((actor) => actor.snapped === true),
+    (o) => JSON.stringify(o.antics?.cast?.filter((actor) => actor.snapped !== true).map(({ role, device }) => ({ role, device })))],
+  ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
+    (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
+  ...BAND_CHECKS
+]
+/** The action the first drawn dooder of `role` plays in the capture, or undefined. */
+const actionOf = (o, role) => (o.antics?.cast ?? []).find((actor) => actor.role === role)?.action
+/** A check that the first drawn dooder of `role` plays one of `actions` in the capture. */
+const playing = (role, ...actions) => [`the ${role} plays ${actions.join(' or ')}`, (o) => actions.includes(actionOf(o, role)),
+  (o) => JSON.stringify(actionOf(o, role))]
+/** The Techmarines' records: each one's state and action, and one in `state` (playing `action`, when one is named). */
+const techmarineChecks = (state, action) => [
+  [`each Techmarine's state and action are recorded, one ${state}${action === undefined ? '' : ` playing ${action}`}`,
+    (o) => Array.isArray(o.antics?.techmarines) && o.antics.techmarines.length > 0
+      && o.antics.techmarines.every((tm) => typeof tm.state === 'string' && typeof tm.action === 'string')
+      && o.antics.techmarines.some((tm) => tm.state === state && (action === undefined || tm.action === action)),
+    (o) => JSON.stringify(o.antics?.techmarines)]
+]
+/** The Magos's folder cast: its Acolyte, Inquisitor and Servitor. */
+const FOLDER_CAST = 'magos acolyte inquisitor servitor'
+/** The epic Magos's cast with the visiting Techmarine, the Inquisitor waiting in the needs-you list. */
+const VISIT_CAST = 'magos techmarine acolyte inquisitor servitor'
+/** A dialog the tab strip opens inside the Agent stage is modal over the whole page: its backdrop covers the run bar. */
+const DIALOG_CHECKS = [
+  ['the Stop dialog is open', (o) => o.dialog?.title === 'Stop the Lexmechanic?', (o) => JSON.stringify(o.dialog)],
+  ['the run bar’s Pause run button lies under the dialog’s backdrop', (o) => o.dialog?.pauseHit === 'dialog-backdrop', (o) => JSON.stringify(o.dialog)]
 ]
 /** A role-picker state's cards as the page measured them; empty when it reported none. */
 const roleCards = (o) => Array.isArray(o.rolePicker?.cards) ? o.rolePicker.cards : []
@@ -215,6 +428,15 @@ const formAllInView = (card) => JSON.stringify(card?.legendsInView) === JSON.str
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
   && JSON.stringify(card.checkedInView?.slice(0, 2)) === '["SQLite","Postgres"]'
+
+/**
+ * A checkbox group drawn as a checklist: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
+ * border, a transparent row background and every checkbox visible.
+ */
+const isChecklist = (group) => group?.layout === 'checklist' && group.rows > 0 && group.stacked === true && group.rowBorder === 0
+  && JSON.stringify(group.rowBackgrounds) === '["rgba(0, 0, 0, 0)"]' && group.boxesVisible === true
+/** Exactly `count` checkbox groups, every one a checklist. */
+const checklists = (groups, count) => Array.isArray(groups) && groups.length === count && groups.every(isChecklist)
 
 /**
  * The agent-tree state's shipped tree in document order, as [name, level, parent]: the Magos root, its live workers
@@ -426,6 +648,29 @@ const STATE_CHECKS = {
     ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
+  // The Magos's folder chat runs an Acolyte, an Inquisitor and a Servitor; the epic Magos's chat has no sub-agent, so
+  // the Magos leads alone there.
+  'antics-folder': [...anticsStageChecks('folder', FOLDER_CAST, 'working working working working'), playing('magos', 'herd'),
+    playing('acolyte', 'type'), playing('inquisitor', 'inspect'), playing('servitor', 'carry')],
+  'antics-epic': [...anticsStageChecks('epic', 'magos', 'working'),
+    ...GLASS_STAGE_CHECKS.filter(([description]) => !description.startsWith('the rail is open'))],
+  'antics-lexmechanic': anticsStageChecks('folder', 'lexmechanic servitor servitor', 'working working working', 'lexmechanic'),
+  'antics-wave': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), playing('inquisitor', 'wave')],
+  'antics-stumble': [...anticsStageChecks('folder', FOLDER_CAST, 'working failed working working'), playing('acolyte', 'stumble')],
+  'antics-bubble': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...BUBBLE_CHECKS],
+  'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
+  'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
+  'antics-off': ANTICS_OFF_CHECKS,
+  'antics-still': ANTICS_STILL_CHECKS,
+  // The floor stations allowing inspect (cogitator-a and -c) are held by the Acolyte and the Techmarine, so only the
+  // catwalk's cogitator-b is left to the Inquisitor; the capture records its real action while it stands in the band.
+  'antics-techmarine-lead': [...anticsStageChecks('epic', 'techmarine acolyte inquisitor', 'repairing working working', 'techmarine'),
+    ...techmarineChecks('repairing'), playing('acolyte', 'type')],
+  'antics-techmarine-repairing': [...anticsStageChecks('epic', VISIT_CAST, 'working repairing working waiting working'), ...REPAIR_CHECKS,
+    ...techmarineChecks('repairing', 'repair')],
+  'antics-techmarine-fixed': [...anticsStageChecks('epic', VISIT_CAST, 'working fixed working waiting working'),
+    ...techmarineChecks('fixed', 'salute')],
+  'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
     ...GLASS_STAGE_CHECKS,
@@ -501,7 +746,9 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.questionCard)],
     ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
-      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
+      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)],
+    ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
+      (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]
   ],
   'question-form': [
     ['one docked glass-strong card headed Answer 3 questions', (o) => o.formCard?.cards === 1 && o.formCard.glassStrong === true
@@ -518,7 +765,21 @@ const STATE_CHECKS = {
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.formCard?.transcriptMin > 0
-      && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)]
+      && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)],
+    ['the checkbox group as a checklist (stacked one per line, no row border or background, every checkbox visible) and the radio group not one',
+      (o) => checklists(o.formCard?.checklists, 1) && o.formCard.radioChecklists === 0,
+      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioChecklists])]
+  ],
+  'question-checklist-long': [
+    ['a docked multi-select question of nine checklist lines with Other last, nothing checked, 0 selected and Submit disabled',
+      (o) => o.questionCard?.checkboxes === 9 && o.questionCard.otherLast === true && JSON.stringify(o.questionCard.checked) === '[]'
+        && o.questionCard.count === '0 selected' && o.questionCard.submitEnabled === false, (o) => JSON.stringify(o.questionCard)],
+    ['the nine lines as a checklist: stacked one per line, no row border or background, every checkbox visible',
+      (o) => checklists(o.questionCard?.checklists, 1) && o.questionCard.checklists[0].rows === 9, (o) => JSON.stringify(o.questionCard?.checklists)],
+    ['the lines scroll inside the card', (o) => o.questionCard?.choicesScroll === true, (o) => JSON.stringify(o.questionCard?.choicesScroll)],
+    ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
+    ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
+      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,
@@ -545,6 +806,41 @@ const STATE_CHECKS = {
       && o.agentTabs?.aboveChat === true, (o) => JSON.stringify(o.agentTabs)],
     ['the active tab is joined to the chat header: the same surface, rounded top corners', (o) => o.agentTabs?.activeJoined === true
       && o.agentTabs?.roundedTop === true, (o) => JSON.stringify(o.agentTabs)]
+  ],
+  'techmarine-chip': [
+    ['the sidebar row of the repair chat, and only it, carries the 16 px Techmarine icon', (o) => o.techmarine?.sidebar?.label === 'Techmarine'
+      && o.techmarine.sidebar.rowsWithIcon === 1 && iconAt16(o.techmarine.sidebar.icon), (o) => JSON.stringify(o.techmarine?.sidebar)],
+    ['the chat header chip reads Techmarine, with its icon, in the role colour', (o) => o.techmarine?.header?.chip === 'Techmarine'
+      && o.techmarine.header.role === 'Techmarine' && iconAt16(o.techmarine.header.icon) && o.techmarine.header.coloured === true,
+    (o) => JSON.stringify(o.techmarine?.header)],
+    ['the selected agent-tree root is named Techmarine with its icon and role-coloured chip', (o) => o.techmarine?.tree?.chip === 'Techmarine'
+      && o.techmarine.tree.role === 'Techmarine' && iconAt16(o.techmarine.tree.icon) && o.techmarine.tree.coloured === true
+      && o.techmarine.tree.selected === true, (o) => JSON.stringify(o.techmarine?.tree)],
+    ['the active Techmarine tab shows its icon and the role-colour mark', (o) => matches(o.techmarine?.tab?.name, /^Techmarine\b/)
+      && o.techmarine.tab.active === true && iconAt16(o.techmarine.tab.icon) && o.techmarine.tab.marked === true, (o) => JSON.stringify(o.techmarine?.tab)],
+    ['the docked approval card is headed by the Techmarine', (o) => o.techmarine?.cardHeading === 'Techmarine wants to run: npm run typecheck',
+      (o) => JSON.stringify(o.techmarine?.cardHeading)]
+  ],
+  'techmarine-gui': [
+    ['the Techmarine root is selected and its tab active', (o) => o.techmarine?.tree?.selected === true && matches(o.techmarine?.tab?.name, /^Techmarine\b/)
+      && o.techmarine.tab.active === true, (o) => JSON.stringify([o.techmarine?.tree, o.techmarine?.tab])],
+    ['the GUI Techmarine shows its kickoff and the caller’s recovery message as its two user turns', (o) => o.techmarine?.turns?.length === 2
+      && matches(o.techmarine.turns[0], /^You are the Techmarine\b/) && matches(o.techmarine.turns[1], /^Tooling recovery peer data from recover_tooling:ti_fixture:caller\b/),
+    (o) => JSON.stringify(o.techmarine?.turns)],
+    ['the repair chat’s header offers the GUI switch', (o) => o.techmarine?.guiSwitch === true, (o) => JSON.stringify(o.techmarine?.guiSwitch)]
+  ],
+  'epic-techmarine-tab': [
+    ['the strip reads Magos then Techmarine · DM-77, the Techmarine tab active with its icon, role mark and colour, unread dot and no ✕',
+      (o) => JSON.stringify(o.epicTechmarine?.tabs) === '["Magos","Techmarine · DM-77"]' && o.epicTechmarine.tab.active === true
+        && iconAt16(o.epicTechmarine.tab.icon) && o.epicTechmarine.tab.marked === true && o.epicTechmarine.tab.coloured === true
+        && o.epicTechmarine.tab.unread === true && o.epicTechmarine.tab.closable === false, (o) => JSON.stringify(o.epicTechmarine)],
+    ['the tooltip names the incident, the card and the repair state', (o) => matches(o.epicTechmarine?.tab?.tooltip,
+      /\nIncident ti_fixture\nTechmarine repair: get_ticket\nRepairing(\n|$)/), (o) => JSON.stringify(o.epicTechmarine?.tab?.tooltip)],
+    ['the stage shows the repair chat with its composer, kickoff and the caller’s recovery message', (o) => o.epicTechmarine?.chat
+      === 'Techmarine · DM-77 chat' && o.epicTechmarine.composer === true && o.epicTechmarine.turns?.length === 2
+      && matches(o.epicTechmarine.turns[0], /^You are the Techmarine\b/), (o) => JSON.stringify(o.epicTechmarine)],
+    ['the rail’s Techmarine root is selected with its chip', (o) => o.epicTechmarine?.tree?.selected === true
+      && o.epicTechmarine.tree.chip === 'Techmarine', (o) => JSON.stringify(o.epicTechmarine?.tree)]
   ],
   'mail-card': [
     ['a received card then a sent card between the person’s message and the reply', (o) => JSON.stringify(o.mail?.rows)
@@ -611,6 +907,12 @@ const STATE_CHECKS = {
     ['the tree names the Magos and nine planners apart, Lexmechanic-2 selected', (o) => rowNamed(o, 'Magos')
       && rowNamed(o, 'Lexmechanic') && rowNamed(o, 'Lexmechanic-2')?.selected === true && rowNamed(o, 'Lexmechanic-9')
       && new Set(o.treeRows.map((row) => row.name)).size === o.treeRows.length]
+  ],
+  'settings-appearance': [
+    ['the Backdrop choice offers Antics and Gradient, Antics chosen', (o) => JSON.stringify(o.appearance?.choices) === '["Antics","Gradient"]'
+      && o.appearance.chosen === 'Antics', (o) => JSON.stringify(o.appearance)],
+    ['the controls have accessible names', (o) => Array.isArray(o.settingsControls) && o.settingsControls.length > 0
+      && o.settingsControls.every((name) => typeof name === 'string' && name.trim() !== ''), (o) => JSON.stringify(o.settingsControls)]
   ],
   'settings-notifications': [['the controls have accessible names', (o) => Array.isArray(o.settingsControls)
     && o.settingsControls.length > 0 && o.settingsControls.every((name) => typeof name === 'string' && name.trim() !== '')]],
@@ -688,9 +990,22 @@ const EPIC_CHECKS = [
   ['the rail right of the stage', (state) => AGENT_STATES.has(state), (o) => o.railRightOfStage !== false]
 ]
 
+/** The five station props every laid-out scene keeps, sorted by image. */
+export const SCENE_STATIONS = ['cargo-hopper', 'cogitator-a', 'cogitator-b', 'cogitator-c', 'crate-stack']
+/**
+ * The Browser rail's narrowest centre column (1024 wide, the rail at 45%): a state with an Antics stage still lays out
+ * every station, the repair cogitator among them.
+ */
+const NARROW_STAGE_CHECKS = [
+  ['with the Browser rail open, the stage keeps all five stations and the repair cogitator', (o) => o.antics == null
+    || (o.antics.repairStation != null && JSON.stringify(o.antics.stations) === JSON.stringify(SCENE_STATIONS)),
+  (o) => JSON.stringify([o.antics?.stations, o.antics?.repairStation])]
+]
+
 function stateChecks(state) {
   const epic = EPIC_STATES.has(state) ? EPIC_CHECKS.filter(([, applies]) => applies(state)) : []
-  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? []]
+  const narrow = /^browser-.*-1024$/.test(state) ? NARROW_STAGE_CHECKS : []
+  return [...epic.map(([description, , check]) => [description, check]), ...STATE_CHECKS[baseState(state)] ?? [], ...narrow]
 }
 
 const failure = (o) => ([description, , observed]) => observed ? `expected ${description}; got ${observed(o)}` : `expected ${description}`
@@ -750,6 +1065,41 @@ export function runFailures(records, viewport = DEFAULT_VIEWPORT) {
   })
 }
 
+/** Per kind of Antics state (by its name's prefix): what its observations must show, as [prefix, problem or null]. */
+const ANTICS_VIEW_RULES = [
+  ['actions', (o) => (o.rows > 0 ? null : 'no atlas row')],
+  ['masters', (o) => (o.masters === 12 ? null : `expected six masters on two tiles; got ${o.masters} figures`)],
+  ['scene', (o) => (o.layers > 0 ? null : 'no scene layer')],
+  ['scene-glass', (o) => (o.panes === 1 ? null : `expected one glass pane; got ${o.panes}`)],
+  ['scene-overlay', (o) => (o.overlays === 1 && o.stations >= 3 && o.surfaces >= 1 ? null
+    : `expected the map overlay with surfaces and at least three stations; got ${o.overlays} overlays, ${o.surfaces} surfaces, ${o.stations} stations`)]
+]
+
+/** What an Antics state's observations must show: no page error, every image decoded, and its atlases, masters or layers. */
+function anticsProblems(state, o) {
+  const images = o.images ?? { total: 0, failed: [] }
+  return [
+    ...(o.errors ?? ['no errors list']).map((error) => `page error: ${error}`),
+    ...images.failed.map((url) => `image did not decode: ${url}`),
+    ...(images.total > 0 ? [] : ['the page showed no image']),
+    ...ANTICS_VIEW_RULES.flatMap(([prefix, problem]) => (state.startsWith(prefix) ? [problem(o)] : [])).filter((p) => p !== null)
+  ]
+}
+
+/**
+ * The reasons an Antics preview's states fail (`states`: ANTICS_STATES or ANTICS_SCENE_STATES): a state never reported
+ * or never ready, its observations, its capture.
+ */
+export function anticsFailures(records, states = ANTICS_STATES) {
+  return states.flatMap((state) => {
+    const record = records[state]
+    if (record === undefined) return [`${state}: Electron reported nothing for this state`]
+    if (record.ready !== true) return [`${state}: #observations[data-ready="1"] never appeared${record.error ? ` (${record.error})` : ''}`]
+    const problems = anticsProblems(state, record.observations ?? {})
+    return [...problems.map((problem) => `${state}: ${problem}`), ...validateCapture(state, record, viewportOf(state))]
+  })
+}
+
 function freePort() {
   const { promise, resolve: done, reject } = Promise.withResolvers()
   const server = createNetServer()
@@ -775,25 +1125,43 @@ export function previewBuildConfig(outDir) {
   }
 }
 
-async function buildPreview(outDir) {
-  const { build } = await import('vite')
-  await build(previewBuildConfig(outDir))
+/** An Antics preview's Vite config (`input`: actions.html or scene.html): the repository is the root, as its `/src` and `/build` globs need. */
+export function anticsBuildConfig(outDir, input = ANTICS_PAGE) {
+  return {
+    configFile: join(REPO, 'preview', 'antics', 'vite.config.ts'), root: REPO, logLevel: 'error', clearScreen: false,
+    build: { outDir, emptyOutDir: true, rollupOptions: { input } }
+  }
 }
 
-async function servePreview(outDir) {
+/** Each capturable page: its states, its build, the built page's path and how its records are judged. */
+const PAGES = {
+  'epic-agent': { states: STATES, buildConfig: previewBuildConfig, path: '/agent.html', failures: runFailures },
+  antics: { states: ANTICS_STATES, buildConfig: anticsBuildConfig, path: '/preview/antics/actions.html', failures: (records) => anticsFailures(records) },
+  'antics-scene': {
+    states: ANTICS_SCENE_STATES, buildConfig: (outDir) => anticsBuildConfig(outDir, ANTICS_SCENE_PAGE), path: '/preview/antics/scene.html',
+    failures: (records) => anticsFailures(records, ANTICS_SCENE_STATES)
+  }
+}
+
+async function buildPreview(page, outDir) {
+  const { build } = await import('vite')
+  await build(page.buildConfig(outDir))
+}
+
+async function servePreview(page, outDir) {
   const { preview } = await import('vite')
   const port = await freePort()
-  const server = await preview({ ...previewBuildConfig(outDir), preview: { host: '127.0.0.1', port, strictPort: true } })
-  return { server, base: `http://127.0.0.1:${port}/agent.html` }
+  const server = await preview({ ...page.buildConfig(outDir), preview: { host: '127.0.0.1', port, strictPort: true } })
+  return { server, base: `http://127.0.0.1:${port}${page.path}` }
 }
 
 /**
  * Runs the Electron entry over every state and resolves with its per-state records once it exits 0; rejects when it
  * cannot start, exits otherwise, or outlives the overall limit (its process tree is killed then).
  */
-function runElectron({ base, out, userData, session, viewport }) {
+function runElectron({ base, out, userData, session, viewport, states: names }) {
   const { promise, resolve: done, reject } = Promise.withResolvers()
-  const states = STATES.map((state) => ({ state, viewport: viewportOf(state, viewport), media: mediaOf(state) }))
+  const states = names.map((state) => ({ state, viewport: viewportOf(state, viewport), media: mediaOf(state) }))
   const config = Buffer.from(JSON.stringify({ base, states, out, deadlineMs: STATE_DEADLINE_MS })).toString('base64')
   const electron = createRequire(import.meta.url)('electron')
   const child = spawn(electron, [ELECTRON_ENTRY, `--user-data-dir=${userData}`, `--capture-config=${config}`],
@@ -829,13 +1197,14 @@ function phaseLimit(session, ms, message) {
   return promise
 }
 
-function report(out, records, failures) {
-  const states = Object.fromEntries(STATES.map((state) => [state, records[state] ?? null]))
+function report(out, names, records, failures) {
+  const states = Object.fromEntries(names.map((state) => [state, records[state] ?? null]))
   writeFileSync(join(out, 'observations.json'), `${JSON.stringify({ states, failures }, null, 2)}\n`)
 }
 
 async function main() {
-  const { out, viewport } = parseArgs(process.argv.slice(2))
+  const { out, viewport, page: pageName } = parseArgs(process.argv.slice(2))
+  const page = PAGES[pageName]
   mkdirSync(out, { recursive: true })
   const userData = mkdtempSync(join(tmpdir(), 'dm-capture-agent-chat-'))
   const built = mkdtempSync(join(tmpdir(), 'dm-capture-agent-chat-build-'))
@@ -844,17 +1213,17 @@ async function main() {
   let failures
   try {
     const buildStarted = Date.now()
-    await Promise.race([buildPreview(built),
+    await Promise.race([buildPreview(page, built),
       phaseLimit(session, BUILD_LIMIT_MS, `Building the preview exceeded its ${BUILD_LIMIT_MS / 1_000} s limit`)])
     console.log(`Built the preview in ${Date.now() - buildStarted} ms`)
     const capture = (async () => {
-      const served = await servePreview(built)
+      const served = await servePreview(page, built)
       session.server = served.server
-      return runElectron({ base: served.base, out, userData, session, viewport })
+      return runElectron({ base: served.base, out, userData, session, viewport, states: page.states })
     })()
     records = await Promise.race([capture,
       phaseLimit(session, OVERALL_LIMIT_MS, `The capture exceeded its ${OVERALL_LIMIT_MS / 1_000} s overall limit`)])
-    failures = runFailures(records, viewport)
+    failures = page.failures(records, viewport)
   } catch (error) {
     failures = [error instanceof Error ? error.message : String(error)]
   } finally {
@@ -864,12 +1233,12 @@ async function main() {
     rmSync(userData, { recursive: true, force: true })
     rmSync(built, { recursive: true, force: true })
   }
-  report(out, records, failures)
+  report(out, page.states, records, failures)
   if (failures.length > 0) {
     console.error(`Capture failed (${failures.length}):\n${failures.map((line) => `- ${line}`).join('\n')}`)
     process.exit(1)
   }
-  console.log(`Captured ${STATES.length} states into ${out}`)
+  console.log(`Captured ${page.states.length} states into ${out}`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

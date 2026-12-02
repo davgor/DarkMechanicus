@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { AgentView } from '../../../shared/desktop/api'
 import type { EpicSummaryView } from '../../../shared/domain/views'
+import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { agentName } from '../agents/agentText'
 import { chatMeta } from '../agents/chatList'
 import { useLiveTerminal } from '../agents/liveTerminals'
@@ -59,9 +61,9 @@ function UnseenBadge({ chat }: { chat: ChatRecord }): JSX.Element | null {
 }
 
 /**
- * One chat in the sidebar: its title (with a dot while its terminal runs, a count of the messages the person has not
- * seen, and a badge while it waits for a sign-in), then where it belongs when the list mixes folders, and its agent
- * and model; opens the chat, and has a menu to rename or delete it.
+ * One chat in the sidebar: the Techmarine's icon for a tooling repair chat, its title (with a dot while its terminal
+ * runs, a count of the messages the person has not seen, and a badge while it waits for a sign-in), then where it
+ * belongs when the list mixes folders, and its agent and model; opens the chat, and has a menu to rename or delete it.
  */
 export function ChatRow({ chat, agents, signInWaiting, selected, onOpen, onRename, onDelete, place, boardConversation }: ChatRowProps): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -81,6 +83,11 @@ export function ChatRow({ chat, agents, signInWaiting, selected, onOpen, onRenam
         onClick={() => onOpen(chat.id)}
       >
         <span className="chat-row-head">
+          {rootCallsignOf(chat)?.role === 'Techmarine' ? (
+            <span className="chat-row-role" role="img" aria-label="Techmarine" title="Techmarine: tooling repair">
+              <TechmarineArt size={16} />
+            </span>
+          ) : null}
           <span className="chat-row-title" title={chat.title}>
             {chat.title}
           </span>

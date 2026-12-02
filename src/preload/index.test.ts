@@ -20,6 +20,8 @@ import type { ChatHandlers } from '../main/agents/chatHandlers'
 import type { ChatMailHandlers } from '../main/agents/agentMailDesktop'
 import { registerAutoUpdateHandlers } from '../main/autoUpdate'
 import { registerBrowserIpc, type BrowserIpcHandlers } from '../main/browser/browserIpc'
+import { registerRecoveryIpc, type RecoveryIpcHandlers } from '../main/agents/recoveryIpc'
+import { RECOVERY_CHANNELS } from '../shared/agents/toolingRecovery'
 import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from '../main/desktop/ipc'
 import type { YoloHandlers } from '../main/desktop/yoloHandlers'
 import { registerCrossRepoCorrectionIpc, type CrossRepoCorrectionHandlers } from '../main/desktop/crossRepoCorrections'
@@ -127,7 +129,8 @@ function unregisteredChannel(path: string): string | undefined {
 const PUSH_PAYLOADS: Record<string, unknown> = {
   'dm.agentChat.onEvent': { type: 'status', folder: null, chatId: 'chat_1', status: 'idle' },
   'dm.notifications.onNavigate': { kind: 'epic', folder: '/repo', epicId: 'ep_01j0000000000000000000000e' },
-  'dm.browser.onEvent': BROWSER_STATE
+  'dm.browser.onEvent': BROWSER_STATE,
+  'dm.recovery.onEvent': { type: 'repairs_changed', folder: '/repo' }
 }
 
 async function recordForgeChannels(): Promise<void> {
@@ -166,6 +169,7 @@ beforeAll(async () => {
   registerChatIpc(recorder(true), recordingHandlers<ChatHandlers>())
   registerChatMailIpc(recorder(true), recordingHandlers<ChatMailHandlers>())
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
+  registerRecoveryIpc(recorder(true), recordingHandlers<RecoveryIpcHandlers>())
   registerCultIpc(recorder(true), recordingHandlers<CultHandlers>())
   registerTelegramIpc(recorder(false), () => ({}), async () => 'code', () => {})
   registerAutoUpdateHandlers(recorder(false))
@@ -245,18 +249,23 @@ describe('preload bridge forge', () => {
 })
 
 describe('preload bridge settings', () => {
-  it('exposes the notification settings through exactly their two settings channels', async () => {
+  it('exposes the notification and appearance settings through exactly their four settings channels', async () => {
     const dm = bridge.exposed.get('dm') as { settings: Record<string, Listener> }
     const next = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: false }
+    const appearance = { version: 1, backdrop: 'gradient' }
 
-    expect(Object.keys(dm.settings).sort()).toEqual(['getNotifications', 'setNotifications'])
+    expect(Object.keys(dm.settings).sort()).toEqual(['getAppearance', 'getNotifications', 'setAppearance', 'setNotifications'])
     bridge.calls.length = 0
     handled.length = 0
     await expect(dm.settings.getNotifications()).resolves.toBe('result:getNotifications')
     await expect(dm.settings.setNotifications(next)).resolves.toBe('result:setNotifications')
+    await expect(dm.settings.getAppearance()).resolves.toBe('result:getAppearance')
+    await expect(dm.settings.setAppearance(appearance)).resolves.toBe('result:setAppearance')
 
-    expect(bridge.calls).toEqual([['settings:getNotifications'], ['settings:setNotifications', next]])
-    expect(handled).toEqual([{ method: 'getNotifications', args: [] }, { method: 'setNotifications', args: [next] }])
+    expect(bridge.calls).toEqual([['settings:getNotifications'], ['settings:setNotifications', next], ['settings:getAppearance'],
+      ['settings:setAppearance', appearance]])
+    expect(handled).toEqual([{ method: 'getNotifications', args: [] }, { method: 'setNotifications', args: [next] },
+      { method: 'getAppearance', args: [] }, { method: 'setAppearance', args: [appearance] }])
   })
 })
 
@@ -269,6 +278,7 @@ describe('preload bridge subscriptions', () => {
       'dm.cults.onEvent': CULT_EVENT_CHANNEL,
       'dm.agentChat.onEvent': AGENT_CHAT_CHANNELS.event,
       'dm.browser.onEvent': BROWSER_CHANNELS.event,
+      'dm.recovery.onEvent': RECOVERY_CHANNELS.event,
       'dm.onAgentDownloadProgress': 'agents:downloadProgress',
       'dm.onFoldersChanged': 'forge:foldersChanged',
       'git.onProgress': GIT_PROGRESS_CHANNEL,

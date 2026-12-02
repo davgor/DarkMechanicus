@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameForMotion, spritePlacement, type SpriteSheet } from './sprite'
+import { clipFacing, frameForMotion, spritePlacement, type SpriteClip, type SpriteSheet } from './sprite'
 import type { MotionAction } from './motion'
 import atlas from '../assets/mascot/atlas.json'
 import magosAtlas from '../assets/magos/atlas.json'
@@ -19,12 +19,14 @@ function expectAlignedFrames(action: MotionAction): void {
     expect(right.width).toBeCloseTo(frame.width * 100 / atlas.cell.width * clip.renderScale)
     expect(right.height).toBeCloseTo(frame.height * 100 / atlas.cell.width * clip.renderScale)
     expect(right.left + anchor.x * right.scale).toBeCloseTo(173)
-    expect(left.left + (frame.width - anchor.x) * left.scale).toBeCloseTo(173)
+    // Centre-facing clips (idle, jump, climb, stumble) are never mirrored; right-facing ones mirror for the left.
+    const centre = clipFacing(clip, 'right') === 'center'
+    expect(left.left + (centre ? anchor.x : frame.width - anchor.x) * left.scale).toBeCloseTo(173)
     expect(right.top + anchor.y * right.scale).toBeCloseTo(281)
     expect(left.top + anchor.y * left.scale).toBeCloseTo(281)
     expect(right.sheetWidth).toBeCloseTo(3 * atlas.cell.width * right.scale)
     expect(right.sheetHeight).toBeCloseTo(2 * atlas.cell.height * right.scale)
-    expect(left.mirrored).toBe(true)
+    expect(left.mirrored).toBe(!centre)
     expect(right.mirrored).toBe(false)
   }
 }
@@ -51,7 +53,7 @@ describe('mascot sprite playback', () => {
     expect(frameForMotion('stumble', 400, 0.85).index).toBe(5)
   })
 
-  it('pins each scaled frame foot anchor and mirrors left-facing playback', () => {
+  it('pins each scaled frame foot anchor and never mirrors the centre-facing climb', () => {
     const first = spritePlacement({ action: 'walk', elapsed: 0, progress: 0, facing: 'right', x: 200, y: 300 })
     const fourth = spritePlacement({ action: 'walk', elapsed: 350, progress: 0, facing: 'right', x: 200, y: 300 })
     expect(first.top).toBeCloseTo(300 - 429 * first.scale)
@@ -60,7 +62,7 @@ describe('mascot sprite playback', () => {
     const climb = spritePlacement({ action: 'climb', elapsed: 0, progress: 0, facing: 'left', x: 200, y: 300 })
     expect(climb.scale).toBeCloseTo(first.scale * 0.78)
     expect(climb.left + climb.anchorX).toBeCloseTo(200)
-    expect(climb.mirrored).toBe(true)
+    expect(climb.mirrored).toBe(false)
   })
 
   it('keeps every action frame aligned to its foot and its atlas cell in both directions', () => {
@@ -130,7 +132,7 @@ describe('the same reader on the Magos atlases', () => {
     expect(frameForMotion('petition', 9000, 0, MAGOS_SHEET).index).toBe(0)
   })
 
-  it.each(actions)('pins every %s frame foot and draws left-facing art unmirrored', (action) => {
+  it.each(actions)('pins every %s frame foot and mirrors left-facing art only for the right', (action) => {
     const clip = magosAtlas.actions[action]
     for (let index = 0; index < clip.frames.length; index += 1) {
       const elapsed = index * 1000 / clip.fps
@@ -139,11 +141,13 @@ describe('the same reader on the Magos atlases', () => {
       const frame = clip.frames[index]!
       expect(left.frame).toEqual(frame)
       expect(left.image).toBe(MAGOS_SHEET.images[action])
+      // The front-facing petition is never mirrored; every other Magos clip faces left.
+      const centre = clipFacing(clip, MAGOS_SHEET.facing) === 'center'
       expect(left.mirrored).toBe(false)
-      expect(right.mirrored).toBe(true)
+      expect(right.mirrored).toBe(!centre)
       expect(left.scale).toBeCloseTo(MAGOS_SHEET.cellSize / magosAtlas.cell.width * clip.renderScale)
       expect(left.left + frame.footAnchor.x * left.scale).toBeCloseTo(400)
-      expect(right.left + (frame.width - frame.footAnchor.x) * right.scale).toBeCloseTo(400)
+      expect(right.left + (centre ? frame.footAnchor.x : frame.width - frame.footAnchor.x) * right.scale).toBeCloseTo(400)
       expect(left.top + frame.footAnchor.y * left.scale).toBeCloseTo(300)
       expect(left.sheetWidth).toBeCloseTo(3 * magosAtlas.cell.width * left.scale)
     }
@@ -167,5 +171,114 @@ describe('a sheet whose frames share the clip foot anchor', () => {
     expect(own.index).toBe(1)
     expect(own.left).toBe(100 - 90 * 0.5)
     expect(own.top).toBe(200 - 270 * 0.5)
+  })
+})
+
+/**
+ * Display-size atlases (DM-1174, docs/antics/art-originals.md): every committed persona atlas and the mascot's `wave`
+ * are drawn from sheets downscaled by an integer factor, with every cell, frame and anchor value divided by it. The
+ * original-geometry atlas is the committed one multiplied back by each sheet's factor; both must place every frame at
+ * the same CSS rectangle and anchor.
+ */
+describe('display-size atlases keep the rendered CSS geometry', () => {
+  const personaAtlases = import.meta.glob<SpriteSheet<string>['atlas']>('../assets/antics/*/atlas.json', { eager: true, import: 'default' })
+  const sheets: Array<[string, SpriteSheet<string>['atlas'], string[]]> = [
+    ...Object.entries(personaAtlases).map(([key, value]): [string, SpriteSheet<string>['atlas'], string[]] =>
+      [key, value, Object.keys(value.actions)]),
+    ['mascot', atlas as SpriteSheet<string>['atlas'], ['wave']]
+  ]
+
+  /** The atlas with every downscaled clip multiplied back to its 512 px original cell. */
+  function originalGeometry(display: SpriteSheet<string>['atlas']): SpriteSheet<string>['atlas'] {
+    const times = (p: { x: number; y: number }, f: number): { x: number; y: number } => ({ x: p.x * f, y: p.y * f })
+    const actions = Object.fromEntries(Object.entries(display.actions).map(([name, clip]) => {
+      const f = 512 / (clip.cell ?? display.cell).width
+      const { cell: _cell, ...rest } = clip
+      return [name, { ...rest, footAnchor: times(clip.footAnchor, f), frames: clip.frames.map((frame) => ({
+        ...frame, x: frame.x * f, y: frame.y * f, width: frame.width * f, height: frame.height * f,
+        ...(frame.footAnchor ? { footAnchor: times(frame.footAnchor, f) } : {})
+      })) }]
+    }))
+    return { cell: { width: 512, height: 512 }, actions }
+  }
+
+  it('covers the five persona folders and at least one display-size sheet in each', () => {
+    expect(Object.keys(personaAtlases)).toHaveLength(5)
+    for (const [key, display] of sheets.slice(0, 5)) {
+      expect(Object.values(display.actions).some((clip) => (clip.cell ?? display.cell).width < 512), key).toBe(true)
+    }
+    expect(atlas.actions.wave.cell).toEqual({ width: 256, height: 256 })
+  })
+
+  it.each(sheets)('%s: identical left, top, width, height and anchorX for every clip and frame', (_key, display, actions) => {
+    const full = originalGeometry(display)
+    const sheet = (a: SpriteSheet<string>['atlas']): SpriteSheet<string> => ({
+      atlas: a, images: Object.fromEntries(actions.map((name) => [name, `${name}.png`])), cellSize: 100, facing: 'right'
+    })
+    const poses = actions.flatMap((action) => {
+      const clip = display.actions[action]!
+      return clip.frames.flatMap((_, index) => (['left', 'right'] as const).map((facing) => ({
+        action, elapsed: index * 1000 / clip.fps, progress: (index + 0.5) / clip.frames.length, facing, x: 333, y: 444, scale: 1.2
+      })))
+    })
+    for (const pose of poses) {
+      const small = spritePlacement(pose, sheet(display))
+      const big = spritePlacement(pose, sheet(full))
+      for (const key of ['left', 'top', 'width', 'height', 'anchorX', 'sheetWidth', 'sheetHeight'] as const) {
+        expect(small[key], `${pose.action} ${pose.elapsed} ${pose.facing} ${key}`).toBeCloseTo(big[key], 9)
+      }
+    }
+  })
+})
+
+/** Mirroring is per clip (revision 24): a clip's own `facing` decides it, and centre-facing art is never mirrored. */
+describe('per-clip facing', () => {
+  const frames = [{ x: 0, y: 0, width: 200, height: 300, footAnchor: { x: 80, y: 280 } }]
+  const clip = (facing?: string) => ({ fps: 6, loop: true, renderScale: 1, footAnchor: { x: 80, y: 280 }, frames, facing })
+  const sheet: SpriteSheet<'front' | 'back' | 'east' | 'west' | 'plain'> = {
+    atlas: { cell: { width: 200, height: 300 }, actions: {
+      front: clip('center'), back: clip('center; back to the viewer'), east: clip('right; mirror horizontally for left-facing playback'),
+      west: clip('left; mirror horizontally for right-facing playback'), plain: clip()
+    } },
+    images: { front: 'front.png', back: 'back.png', east: 'east.png', west: 'west.png', plain: 'plain.png' }, cellSize: 100, facing: 'right'
+  }
+  const place = (action: keyof typeof sheet.images, facing: 'left' | 'right') =>
+    spritePlacement({ action, elapsed: 0, progress: 0, facing, x: 100, y: 200 }, sheet)
+
+  it('reads the facing text: left or right, centre for any other text, the sheet’s way without one', () => {
+    expect(clipFacing(sheet.atlas.actions.front, 'right')).toBe('center')
+    expect(clipFacing(sheet.atlas.actions.back, 'left')).toBe('center')
+    expect(clipFacing({ facing: 'viewer (front)' }, 'left')).toBe('center')
+    expect(clipFacing(sheet.atlas.actions.east, 'left')).toBe('right')
+    expect(clipFacing(sheet.atlas.actions.west, 'right')).toBe('left')
+    expect(clipFacing(sheet.atlas.actions.plain, 'left')).toBe('left')
+  })
+
+  it('never mirrors a centre-facing clip for either pose facing, and keeps its anchor', () => {
+    for (const action of ['front', 'back'] as const) {
+      for (const facing of ['left', 'right'] as const) {
+        const pose = place(action, facing)
+        expect(pose.mirrored).toBe(false)
+        expect(pose.left + 80 * pose.scale).toBeCloseTo(100)
+      }
+    }
+  })
+
+  it('mirrors a left- or right-facing clip only for the other way, whatever the sheet says', () => {
+    expect(place('east', 'right').mirrored).toBe(false)
+    expect(place('east', 'left').mirrored).toBe(true)
+    expect(place('west', 'left').mirrored).toBe(false)
+    expect(place('west', 'right').mirrored).toBe(true)
+    expect(place('plain', 'left').mirrored).toBe(true)
+  })
+
+  it('labels every committed centre-facing clip centre: all four kinds in the mascot and the persona atlases', () => {
+    const persona = import.meta.glob<SpriteSheet<string>['atlas']>('../assets/antics/*/atlas.json', { eager: true, import: 'default' })
+    const clips = [...Object.values(atlas.actions), ...Object.values(persona).flatMap((value) => Object.values(value.actions))] as SpriteClip[]
+    for (const item of clips) {
+      const expected = /^(left|right)/.exec(item.facing ?? '')?.[1] ?? 'center'
+      expect(clipFacing(item, 'right'), item.facing).toBe(expected)
+    }
+    expect(clips.some((item) => clipFacing(item, 'right') === 'center')).toBe(true)
   })
 })

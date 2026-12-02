@@ -15,3 +15,8 @@
   font-size: 12px;
   text-align: center;
 }
+/* The Techmarine page: the sidebar's chat rows beside the folder chat header over the epic's Agent stage. */
+.preview-techmarine { height: 100vh; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.preview-techmarine-side { min-width: 0; padding: 12px 8px; overflow: auto; }
+.preview-techmarine-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.preview-techmarine-main > .preview-epic-agent { flex: 1; height: auto; min-height: 0; }
