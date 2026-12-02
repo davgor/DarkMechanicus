@@ -115,6 +115,12 @@ export interface CultDocumentView {
   bytes: number
 }
 
+/**
+ * A Job hunt cult works from the person's resume, so its definition always lists at least one founding document (an
+ * edit too). The store answers this refusal with the `resume_required` code rather than `invalid_input`.
+ */
+export const RESUME_REQUIRED = 'A Job hunt cult needs at least one founding document: your resume.'
+
 /** Founding or editing a cult. `slots` replaces an editable archetype's defaults, or is a Custom cult's council. */
 export const cultInputSchema = z
   .object({
@@ -143,6 +149,8 @@ export const cultInputSchema = z
       ctx.addIssue({ code: 'custom', path: ['scope'], message: 'A Plan Forge cult works in a folder.' })
     if (cult.archetype === 'plan_forge' && cult.targetEpicId === null)
       ctx.addIssue({ code: 'custom', path: ['targetEpicId'], message: 'A Plan Forge cult needs a target epic.' })
+    if (cult.archetype === 'job_hunt' && (cult.documents ?? []).length === 0)
+      ctx.addIssue({ code: 'custom', path: ['documents'], message: RESUME_REQUIRED, params: { code: 'resume_required' } })
   })
 export type CultInput = z.input<typeof cultInputSchema>
 /** A cult definition after validation and defaults. */

@@ -82,7 +82,7 @@ afterEach(() => {
 describe('cult store on a database migrated from v4', () => {
   it('migrates, keeps earlier rows and persists a cult and run across reopen', () => {
     const h = fromV4()
-    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(9)
+    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(10)
     const cult = h.store.createCult(GENERAL)
     expect(cult.id).toMatch(/^ct_/)
     const run = h.store.startRun(cult.id, { workDir: '/tmp/work' })
@@ -505,27 +505,27 @@ describe('a Shrine recorded without its publish event', () => {
   })
 })
 
-describe('founding documents and portfolio folders (DM-1124)', () => {
-  /** A store with the document intake over a temp user data root, and a portfolio folder outside it. */
-  function withDocuments() {
-    const dir = mkdtempSync(join(tmpdir(), 'dm-cult-docs-store-'))
-    tempDirs.push(dir)
-    const userData = join(dir, 'userData')
-    const documents = createCultDocuments({ userData })
-    const db = openAppDatabase(dir)
-    openDbs.push(db)
-    const store = createCultStore({ db, documents })
-    const portfolio = join(realpathSync.native(dir), 'portfolio')
-    mkdirSync(portfolio)
-    const docDir = (cultId: string) => join(realpathSync.native(userData), 'cult-documents', cultId)
-    const stageText = async (name: string, text: string) => {
-      const path = join(dir, name)
-      writeFileSync(path, text)
-      return (await documents.stage([path]))[0]!.stagedId
-    }
-    return { db, store, portfolio, docDir, stageText }
+/** A store with the document intake over a temp user data root, and a portfolio folder outside it. */
+function withDocuments() {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-cult-docs-store-'))
+  tempDirs.push(dir)
+  const userData = join(dir, 'userData')
+  const documents = createCultDocuments({ userData })
+  const db = openAppDatabase(dir)
+  openDbs.push(db)
+  const store = createCultStore({ db, documents })
+  const portfolio = join(realpathSync.native(dir), 'portfolio')
+  mkdirSync(portfolio)
+  const docDir = (cultId: string) => join(realpathSync.native(userData), 'cult-documents', cultId)
+  const stageText = async (name: string, text: string) => {
+    const path = join(dir, name)
+    writeFileSync(path, text)
+    return (await documents.stage([path]))[0]!.stagedId
   }
+  return { db, store, portfolio, docDir, stageText }
+}
 
+describe('founding documents and portfolio folders (DM-1124)', () => {
   it('round-trips documents and folders through create, update and get, in order, and keeps them when omitted', async () => {
     const h = withDocuments()
     const resume = await h.stageText('resume.md', '# Me')
@@ -560,7 +560,9 @@ describe('founding documents and portfolio folders (DM-1124)', () => {
     const bare = createCultStore({ db: h.db })
     expect(codeOf(() => bare.createCult({ ...GENERAL, documents: [resume] }))).toBe('internal')
   })
+})
 
+describe('founding documents and portfolio folders while a run is active, and on delete (DM-1124)', () => {
   it('refuses a documents or folders change with run_active while a run is active, and keeps both documents', async () => {
     const h = withDocuments()
     const first = await h.stageText('a.txt', 'one')
@@ -586,5 +588,48 @@ describe('founding documents and portfolio folders (DM-1124)', () => {
     expect(h.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cult_documents')?.n).toBe(0)
     expect(h.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cult_portfolio_folders')?.n).toBe(0)
     expect(existsSync(h.docDir(cult.id))).toBe(false)
+  })
+})
+
+describe('a Job hunt cult (DM-1129)', () => {
+  /** A store with the document intake, and one staged resume. */
+  async function withResume() {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-cult-jobhunt-'))
+    tempDirs.push(dir)
+    const documents = createCultDocuments({ userData: join(dir, 'userData') })
+    const db = openAppDatabase(dir)
+    openDbs.push(db)
+    writeFileSync(join(dir, 'resume.md'), '# Me')
+    const resume = (await documents.stage([join(dir, 'resume.md')]))[0]!.stagedId
+    return { db, store: createCultStore({ db, documents }), resume }
+  }
+  const JOB_HUNT: CultInput = { ...GENERAL, name: 'Hunt', archetype: 'job_hunt' }
+
+  it('is refused with resume_required without documents, on create and on an edit that empties them', async () => {
+    const h = await withResume()
+    expect(codeOf(() => h.store.createCult(JOB_HUNT))).toBe('resume_required')
+    expect(codeOf(() => h.store.createCult({ ...JOB_HUNT, documents: [] }))).toBe('resume_required')
+    const cult = h.store.createCult({ ...JOB_HUNT, documents: [h.resume] })
+    expect(codeOf(() => h.store.updateCult(cult.id, { ...JOB_HUNT, documents: [] }))).toBe('resume_required')
+    expect(h.store.getCult(cult.id)?.documents.map((document) => document.id)).toEqual([h.resume])
+  })
+
+  it('keeps the fixed four-slot roster and lists a run board with each job state', async () => {
+    const h = await withResume()
+    const cult = h.store.createCult({ ...JOB_HUNT, documents: [h.resume], slots: [] })
+    expect(cult.slots.map((slot) => [slot.id, slot.required])).toEqual([['job_hunter', true], ['disgruntled_recruiter', true], ['outsourcing_recruiter', true], ['fact_checker', false]])
+    const run = h.store.startRun(cult.id, { workDir: '/tmp/hunt' })
+    expect(h.store.listJobs(run.id)).toEqual([])
+    const job = "INSERT INTO cult_jobs (id, run_id, recorded_by, company, title, url, location, remote, salary_text, source, match_rationale, evidence, created_at) VALUES (?, ?, 'chat_h', 'Acme', 'Engineer', 'https://acme.example', 'Remote', 'remote', '', 'board', 'Fits.', 'Posting.', ?)"
+    h.db.run(job, 'cj_b', run.id, 't2')
+    h.db.run(job, 'cj_a', run.id, 't1')
+    h.db.run("INSERT INTO cult_job_verdicts (id, job_id, member_id, kind, verdict, reason, created_at) VALUES ('v1', 'cj_a', 'chat_r', 'recruiter', 'keep', 'Fits.', 't3')")
+    h.db.run(`INSERT INTO cult_job_resumes (id, job_id, member_id, revision, sha256, path, change_summary, created_at) VALUES ('r1', 'cj_a', 'chat_o', 1, '${'1'.repeat(64)}', '/tmp/hunt/r.md', 'Tuned.', 't4')`)
+    h.db.run(`INSERT INTO cult_job_verdicts (id, job_id, member_id, kind, verdict, resume_sha256, reason, created_at) VALUES ('v2', 'cj_a', 'chat_f', 'fact_check', 'verified', '${'1'.repeat(64)}', 'True.', 't5')`)
+    const board = h.store.listJobs(run.id)
+    expect(board.map((entry) => [entry.job.id, entry.state, entry.verdicts.length, entry.resumes.length])).toEqual([['cj_a', 'ready', 2, 1], ['cj_b', 'candidate', 0, 0]])
+    expect(board[0]!.job).toMatchObject({ runId: run.id, recordedBy: 'chat_h', remote: 'remote', salaryMin: null, withdrawnReason: null })
+    expect(board[0]!.resumes[0]).toMatchObject({ revision: 1, changeSummary: 'Tuned.', memberId: 'chat_o' })
+    expect(board[0]!.verdicts[1]).toMatchObject({ kind: 'fact_check', resumeSha256: '1'.repeat(64), memberId: 'chat_f' })
   })
 })

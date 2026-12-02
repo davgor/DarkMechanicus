@@ -34,6 +34,8 @@ import * as petitions from './cultPetitions'
 import { findCult, type StoreContext } from './cultRecords'
 import * as runs from './cultRuns'
 import * as plans from './cultPlanRecords'
+import * as jobs from './cultJobs'
+import type { CultJobDetail } from '../../shared/cults/jobs'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
@@ -86,6 +88,8 @@ export interface CultStore {
   /** Plan Forge: the Magos's synthesis of the reports, as inert JSON. */
   recordSynthesis(runId: string, memberChatId: string, input: CultRecordSynthesisArgs): plans.SynthesisView
   latestSynthesis(runId: string): plans.SynthesisView | null
+  /** Job hunt: the run's job board, oldest job first, each with its verdicts, resumes and derived state. */
+  listJobs(runId: string): CultJobDetail[]
 }
 
 export function createCultStore(options: { db: Db; now?: () => string; documents?: StoreContext['documents'] }): CultStore {
@@ -129,6 +133,7 @@ export function createCultStore(options: { db: Db; now?: () => string; documents
     bindPlanTarget: (runId, input) => plans.bindPlanTarget(ctx, runId, input),
     getPlanBinding: (runId) => plans.getPlanBinding(ctx, runId),
     recordSynthesis: (runId, memberChatId, input) => plans.recordSynthesis(ctx, runId, memberChatId, input),
-    latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId)
+    latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId),
+    listJobs: (runId) => jobs.listJobs(ctx, runId)
   }
 }

@@ -31,6 +31,14 @@ import {
 } from './cultRecords'
 import type { DocumentMeta } from './cultDocuments'
 
+/** A cult definition at the store boundary; a Job hunt cult without its resume is `resume_required`, not `invalid_input`. */
+function parseCult(input: CultInput): CultDefinition {
+  const parsed = cultInputSchema.safeParse(input)
+  const resume = parsed.error?.issues.find((issue) => issue.code === 'custom' && issue.params?.code === 'resume_required')
+  if (resume !== undefined) fail('resume_required', resume.message)
+  return parseInput(cultInputSchema, input)
+}
+
 /** The roster a cult keeps: the input's slots for an editable archetype, else the preset; refused if invalid. */
 function rosterOf(cult: CultDefinition) {
   const slots = materializeRoster(cult.archetype, { slots: cult.slots })
@@ -130,7 +138,7 @@ function settleFiles(ctx: StoreContext, cultId: string, files: CultFiles): void 
 }
 
 export function createCult(ctx: StoreContext, input: CultInput): CultView {
-  const cult = parseInput(cultInputSchema, input)
+  const cult = parseCult(input)
   const id = newCultId('ct')
   const files = resolveFiles(ctx, null, cult, null)
   const created = ctx.db.tx(() => {
@@ -156,7 +164,7 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean => a.leng
  * omitted `documents` or `portfolioFolders` keep them. Changing either is refused with `run_active` during a run.
  */
 export function updateCult(ctx: StoreContext, cultId: string, input: CultInput): CultView {
-  const cult = parseInput(cultInputSchema, input)
+  const cult = parseCult(input)
   const before = requireCult(ctx.db, cultId)
   const files = resolveFiles(ctx, cultId, cult, before)
   const changed = !sameList(files.documents.map((document) => document.id), before.documents.map((document) => document.id))

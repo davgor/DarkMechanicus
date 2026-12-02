@@ -109,6 +109,8 @@ export const DOMAIN_ERROR_CODES = [
   'portfolio_refused',
   /** A cult's documents or portfolio folders cannot change while it has an active run. */
   'run_active',
+  /** A Job hunt cult must keep at least one founding document, its resume (`src/shared/cults/cult.ts`). */
+  'resume_required',
   'internal'
 ] as const
 

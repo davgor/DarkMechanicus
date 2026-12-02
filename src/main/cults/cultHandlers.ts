@@ -90,7 +90,7 @@ const pipelineSchema = z.strictObject({
 })
 
 export interface CultHandlerDeps {
-  cults: Pick<CultStore, 'getCult' | 'listCults' | 'createCult' | 'updateCult' | 'listRuns' | 'getRun' | 'listMembers' | 'listPetitions' | 'slotCoverage' | 'listWorkerTypes' | 'listReports' | 'latestSynthesis' | 'latestShrineEvent'>
+  cults: Pick<CultStore, 'getCult' | 'listCults' | 'createCult' | 'updateCult' | 'listRuns' | 'getRun' | 'listMembers' | 'listPetitions' | 'slotCoverage' | 'listWorkerTypes' | 'listReports' | 'latestSynthesis' | 'latestShrineEvent' | 'listJobs'>
   supervisor: Pick<CultSupervisor, 'start' | 'pause' | 'resume' | 'stop' | 'killNow' | 'raiseCap' | 'decidePetition' | 'dismissAcolyte' | 'endRun' | 'on' | 'snapshot'>
   launcher: Pick<CultLauncher, 'deleteCult'>
   /** The main-only intake of founding documents and portfolio folders (`cultDocuments.ts`): native dialogs, never a renderer path. */
@@ -221,7 +221,8 @@ function runDetail(deps: Pick<CultHandlerDeps, 'cults'>, snapshot: CultRunSnapsh
       workerTypes: workerTypes.filter((type) => type.requiredForConclusion && type.state === 'active' && type.reportCount === 0).map((type) => type.id)
     },
     synthesis: synthesisOf(cults, run.id),
-    shrine: shrineOf(cults, run)
+    shrine: shrineOf(cults, run),
+    jobs: cults.listJobs(run.id)
   }
 }
 
