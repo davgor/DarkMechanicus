@@ -53,7 +53,9 @@ export const CULT_TOOLS = {
   recordJob: 'cult_record_job',
   recordVerdict: 'cult_record_verdict',
   withdrawJob: 'cult_withdraw_job',
-  listJobs: 'cult_list_jobs'
+  listJobs: 'cult_list_jobs',
+  recordResume: 'cult_record_resume',
+  recordFactCheck: 'cult_record_fact_check'
 } as const
 
 /** The epic a Plan Forge cult works on, with its revisions as read when the member started. */

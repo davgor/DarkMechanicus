@@ -210,6 +210,23 @@ describe('storage', () => {
     expect(() => docs.claim('../escape', [])).toThrow(/not a cult id/)
   })
 
+  it('keeps a run resume as runs/<runId>/resumes/<sha256>.md, written once, private, and spared by retain (DM-1131)', () => {
+    const run = 'cr_01j0000000000000000000000b'
+    const bytes = Buffer.from('# Me\n')
+    const first = docs.storeResume(CULT, run, bytes)
+    const dir = join(realpathSync.native(userData), 'cult-documents', CULT, 'runs', run, 'resumes')
+    expect(first.path).toBe(join(dir, `${first.sha256}.md`))
+    expect(readFileSync(first.path)).toEqual(bytes)
+    expect(docs.storeResume(CULT, run, bytes)).toEqual(first)
+    if (process.platform !== 'win32') {
+      expect(statSync(first.path).mode & 0o777).toBe(0o600)
+      for (const path of [dir, join(dir, '..'), join(dir, '..', '..')]) expect(statSync(path).mode & 0o777, path).toBe(0o700)
+    }
+    docs.retain(CULT, new Set())
+    expect(readFileSync(first.path)).toEqual(bytes)
+    expect(() => docs.storeResume(CULT, '../escape', bytes)).toThrow(/not a run id/)
+  })
+
   it('prunes staged, unclaimed files at startup', async () => {
     await docs.stage([file('resume.pdf', SAMPLES.pdf)])
     expect(stagedFiles()).toHaveLength(1)

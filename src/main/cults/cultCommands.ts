@@ -9,16 +9,17 @@
  * Forge run concludes through its council (`planForgeCouncil.ts`); any other run whose cult has required slots refuses
  * to conclude with `reports_missing` until every one of them has reported.
  *
- * The Job hunt board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run; recording a job
- * or a recruiter verdict is the right of one roster slot (`SLOT_OPERATIONS`), and `unauthorized` for every other caller.
+ * The Job hunt board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run; recording a job,
+ * a recruiter verdict, a targeted resume or a fact check is the right of one roster slot (`SLOT_OPERATIONS`), and
+ * `unauthorized` for every other caller. A resume is read from the run's work dir here (`cultResumeFile.ts`).
  */
 import { fail } from '../../core/errors'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
 import type { CultMemberView, CultRunView, PetitionInput, SlotCoverage } from '../../shared/cults/cult'
 import {
-  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultListJobsResult, type CultOperation, type CultPetitionArgs, type CultRecordJobArgs,
-  type CultRecordSynthesisArgs, type CultRecordVerdictArgs, type CultStatusResult, type CultSummonArgs, type CultSummonResult, isCultOperation,
-  JOB_HUNT_OPERATIONS, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES, MAX_LISTED_JOBS, MAX_LISTED_MODELS, SLOT_OPERATIONS
+  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultListJobsResult, type CultOperation, type CultPetitionArgs, type CultRecordFactCheckArgs,
+  type CultRecordJobArgs, type CultRecordResumeArgs, type CultRecordSynthesisArgs, type CultRecordVerdictArgs, type CultStatusResult, type CultSummonArgs,
+  type CultSummonResult, isCultOperation, JOB_HUNT_OPERATIONS, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES, MAX_LISTED_JOBS, MAX_LISTED_MODELS, SLOT_OPERATIONS
 } from '../../shared/cults/cultControl'
 import type { CultJobDetail, CultJobVerdictView, JobState } from '../../shared/cults/jobs'
 import { remainingMs } from '../../shared/cults/runState'
@@ -30,6 +31,7 @@ import { requireRunningRun, type CultSupervisor } from './cultSupervisor'
 import type { PlanForgeCouncil } from './planForgeCouncil'
 import type { CultShrines } from './cultShrine'
 import { createWorkerType, listWorkerTypes, requireSummonableType, retireWorkerType, type WorkerTypeDeps } from './dynamicWorkerTypes'
+import { readResumeFile } from './cultResumeFile'
 import { cheapest, type CultModelOption, TIER_RANK } from './ompModels'
 
 /** One order: one mailbox message from the sender's own endpoint to each recipient, returning the message ids in order. */
@@ -44,7 +46,7 @@ interface CultOrderSend {
 export interface CultCommandDeps {
   supervisor: Pick<CultSupervisor, 'memberOf' | 'summonAcolyte' | 'dismissAcolyte' | 'petition' | 'concludeRun' | 'concludeMember'>
   cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'
-    | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob'> & WorkerTypeDeps['cults']
+    | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> & WorkerTypeDeps['cults']
   /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
   models: () => Promise<readonly CultModelOption[]>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
@@ -286,6 +288,19 @@ function withdrawJob(deps: CultCommandDeps, { run, member }: Caller, args: { job
   return deps.cults.withdrawJob(run.id, member.chatId, args)
 }
 
+/** The Outsourcing recruiter records a targeted resume: main reads the work-dir file once and stores those bytes. */
+async function recordResume(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordResumeArgs) {
+  requireRunningRun(run)
+  const bytes = await readResumeFile(run.workDir, args.path)
+  return deps.cults.recordResume(run.id, member.chatId, { jobId: args.jobId, bytes, changeSummary: args.changeSummary })
+}
+
+/** The Fact Checker verifies or refutes the job's latest resume revision, named by its sha256. */
+function recordFactCheck(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordFactCheckArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordFactCheck(run.id, member.chatId, args)
+}
+
 /** A listed verdict's reason is at most this long; the whole board is read with the desktop's Jobs tab. */
 const LISTED_REASON_CHARS = 500
 /** The listed board stops before its JSON passes this, under the cult reply bound. */
@@ -293,13 +308,17 @@ const LISTED_JOBS_BYTES = 24 * 1024
 
 function latestVerdict(verdicts: readonly CultJobVerdictView[], kind: CultJobVerdictView['kind']) {
   const latest = verdicts.filter((verdict) => verdict.kind === kind).at(-1)
-  return latest === undefined ? null : { kind, verdict: latest.verdict, reason: latest.reason.slice(0, LISTED_REASON_CHARS), at: latest.createdAt }
+  if (latest === undefined) return null
+  const base = { kind, verdict: latest.verdict, reason: latest.reason.slice(0, LISTED_REASON_CHARS), at: latest.createdAt }
+  return kind === 'fact_check' ? { ...base, resumeSha256: latest.resumeSha256 ?? '' } : base
 }
 
-function listedJob({ job, state, verdicts }: CultJobDetail): CultListJobsResult['jobs'][number] {
+function listedJob({ job, state, verdicts, resumes }: CultJobDetail): CultListJobsResult['jobs'][number] {
+  const resume = resumes.at(-1)
   return {
     jobId: job.id, company: job.company, title: job.title, url: job.url, state,
-    recruiter: latestVerdict(verdicts, 'recruiter'), factCheck: latestVerdict(verdicts, 'fact_check'),
+    recruiter: latestVerdict(verdicts, 'recruiter'), factCheck: latestVerdict(verdicts, 'fact_check') as CultListJobsResult['jobs'][number]['factCheck'],
+    resume: resume === undefined ? null : { revision: resume.revision, sha256: resume.sha256, changeSummary: resume.changeSummary.slice(0, LISTED_REASON_CHARS) },
     withdrawnReason: job.withdrawnReason
   }
 }
@@ -335,7 +354,9 @@ const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
   cult_record_job: recordJob,
   cult_record_verdict: recordVerdict,
   cult_withdraw_job: withdrawJob,
-  cult_list_jobs: listJobs
+  cult_list_jobs: listJobs,
+  cult_record_resume: recordResume,
+  cult_record_fact_check: recordFactCheck
 }
 
 /** The pipe dispatcher for cult operations; any other operation is not its to serve. */

@@ -215,6 +215,8 @@ are `CULT_TOOLS` in `src/main/cults/cultRules.ts`, which the cult rules teach:
 | `cult_record_verdict` | `cult_record_verdict` | acolyte in slot `disgruntled_recruiter` (Job hunt) |
 | `cult_withdraw_job` | `cult_withdraw_job` | Magos (Job hunt) |
 | `cult_list_jobs` | `cult_list_jobs` | Magos, acolyte (Job hunt) |
+| `cult_record_resume` | `cult_record_resume` | acolyte in slot `outsourcing_recruiter` (Job hunt) |
+| `cult_record_fact_check` | `cult_record_fact_check` | acolyte in slot `fact_checker` (Job hunt) |
 
 Every command needs the capability `cult.act`. Arguments never name a run, a role or a sender: main resolves the caller
 from the pipe's **bound grant** only. Its chat must be a live member of a run this app supervises, in the run's own
@@ -223,20 +225,31 @@ folder; a Magos-only operation from an acolyte, an acolyte-only one from the Mag
 `run_paused`, `run_ending`, `name_taken`, `folder_not_tracked`, `no_acolytes`, `slot_unknown`, `slot_occupied`,
 `reports_missing`, `target_stale`, `plan_invalid`, `synthesis_missing`, `worker_type_name_taken`, `worker_type_limit`,
 `worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `job_duplicate`, `job_rejected`,
-`verdict_exists`, `invalid_state`. Data rides only
+`verdict_exists`, `resume_refused`, `job_not_kept`, `resume_stale`, `invalid_state`. Data rides only
 on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types) and `plan_invalid` (up to 20
 validation errors). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a report at most 32 KiB (`MAX_REPORT_BYTES`).
 
 ### The Job hunt board
 
 The board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run. Every acolyte sees the
-`cult_record_job` and `cult_record_verdict` tools, but main allows each only to its roster slot (`SLOT_OPERATIONS`); any
-other caller, the Magos included, is `unauthorized`. A job is one https posting per run (a repeated URL is
-`job_duplicate`). A recruiter reject is final: any later recruiter verdict on that job is `job_rejected`, and a second
-keep is `verdict_exists`. A withdrawn job takes no verdict. Each write runs in one transaction with its `cult_events` row
-(`job_recorded`, `job_kept`, `job_rejected`, `job_withdrawn`), so the pipeline shows it. `cult_list_jobs` returns at most
-`MAX_LISTED_JOBS` jobs, oldest first, each with its derived `jobState` and its latest recruiter and fact-check verdicts.
+`cult_record_job`, `cult_record_verdict`, `cult_record_resume` and `cult_record_fact_check` tools, but main allows each
+only to its roster slot (`SLOT_OPERATIONS`); any other caller, the Magos included, is `unauthorized`. A job is one https
+posting per run (a repeated URL is `job_duplicate`). A recruiter reject is final: any later recruiter verdict on that job
+is `job_rejected`, and a second keep is `verdict_exists`. A withdrawn job takes no verdict. Each write runs in one
+transaction with its `cult_events` row (`job_recorded`, `job_kept`, `job_rejected`, `job_withdrawn`, `resume_recorded`,
+`fact_check_verified`, `fact_check_refuted`), so the pipeline shows it. `cult_list_jobs` returns at most
+`MAX_LISTED_JOBS` jobs, oldest first, each with its derived `jobState`, its latest recruiter verdict, its latest resume
+revision (`revision`, `sha256`, `changeSummary`) and its latest fact check with the `resumeSha256` it judged.
 The `cult_changed` snapshot carries `jobCounts`, the run's jobs counted by state.
+
+A targeted resume (`cult_record_resume`, `src/main/cults/cultResumeFile.ts`) is one `.md` file in the run's work dir:
+main resolves its realpath and refuses anything outside the work dir's own realpath (a symlink or `..` out of it), not
+a regular file, over 256 KiB or not valid UTF-8, with `resume_refused`. Only a job the recruiter kept takes one
+(`job_not_kept`). Main reads the bytes once and keeps an immutable copy at
+`realpath(userData)/cult-documents/<cultId>/runs/<runId>/resumes/<sha256>.md` (directories 0700, file 0600), recording
+the job's next `revision` with that sha256; a later edit of the work-dir file needs a new record. A fact check names
+the sha256 it checked and is `resume_stale` unless that is the job's latest revision, and `jobState` counts a check
+only for the revision it names, so a new revision returns a ready job to `fact_check_pending`.
 
 ## Petitions and grant upgrades
 

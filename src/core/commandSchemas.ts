@@ -6,8 +6,9 @@ import { BROWSER_ARGS } from '../shared/browser/browserControl'
 import { toolingRecoveryInputSchema } from '../shared/agents/toolingRecovery'
 import {
   cultConcludeRunArgsSchema, cultConcludeServiceArgsSchema, cultCreateWorkerTypeArgsSchema, cultDismissArgsSchema, cultListJobsArgsSchema,
-  cultOrderAllArgsSchema, cultPetitionArgsSchema, cultPublishShrineArgsSchema, cultRecordJobArgsSchema, cultRecordSynthesisArgsSchema,
-  cultRecordVerdictArgsSchema, cultRetireWorkerTypeArgsSchema, cultSummonArgsSchema, cultWithdrawJobArgsSchema
+  cultOrderAllArgsSchema, cultPetitionArgsSchema, cultPublishShrineArgsSchema, cultRecordFactCheckArgsSchema, cultRecordJobArgsSchema,
+  cultRecordResumeArgsSchema, cultRecordSynthesisArgsSchema, cultRecordVerdictArgsSchema, cultRetireWorkerTypeArgsSchema, cultSummonArgsSchema,
+  cultWithdrawJobArgsSchema
 } from '../shared/cults/cultControl'
 import { REASONING_EFFORTS, TICKET_SIZES } from '../shared/domain/bundle'
 import { KNOWLEDGE_EVENTS, type KnowledgeEvent } from './knowledge/events'
@@ -259,6 +260,8 @@ export const COMMAND_SCHEMAS = {
   cultRecordVerdict: cultRecordVerdictArgsSchema,
   cultWithdrawJob: cultWithdrawJobArgsSchema,
   cultListJobs: cultListJobsArgsSchema,
+  cultRecordResume: cultRecordResumeArgsSchema,
+  cultRecordFactCheck: cultRecordFactCheckArgsSchema,
   /** `repo`: in a folder of repositories, the repository whose checks these are (required there, refused otherwise). */
   standardizeProjectWork: z.strictObject({
     expectedRevision: z.number().int().positive(),

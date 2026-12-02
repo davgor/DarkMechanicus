@@ -33,7 +33,7 @@ interface ResolvedShrine {
 }
 
 /** Whether `path` lies strictly inside `root` (both real paths); a path on another drive is outside. */
-function isInside(root: string, path: string): boolean {
+export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path)
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }

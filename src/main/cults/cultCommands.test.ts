@@ -3,7 +3,8 @@
  * The supervisor is a small stand-in that resolves the caller from the store as the real one does from its live runs, so
  * a test can hold a caller whose run has just paused or ended; the pipe-level suite is `cultControl.test.ts`.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -11,6 +12,7 @@ import type { Db } from '../../core/db/database'
 import { DomainError } from '../../core/errors'
 import type { NamingOperation } from '../../shared/agents/chatNaming'
 import type { CultInput, CultMemberView, CultRunView } from '../../shared/cults/cult'
+import type { CultListJobsResult } from '../../shared/cults/cultControl'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { createCultDispatcher, planTargetRevision, type CultCommandDeps } from './cultCommands'
@@ -20,7 +22,8 @@ import { createCultStore, type CultStore } from './cultStore'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-03-01T00:00:00.000Z')
-const WORK = '/work/order'
+/** Every run's work dir: a real folder of the fixture, so a resume path resolves inside it. */
+let WORK = ''
 
 const GENERAL: CultInput = {
   name: 'Order of the Cog',
@@ -47,6 +50,8 @@ let f: Fixture
 
 beforeEach(() => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-cult-commands-'))
+  WORK = join(dir, 'work')
+  mkdirSync(WORK)
   const db = openAppDatabase(dir)
   const clock = { ms: T0 }
   const documents = createCultDocuments({ userData: join(dir, 'userData') })
@@ -222,7 +227,7 @@ describe('cult dispatcher: the target revision a specialist saw', () => {
 })
 
 /** The Job hunt roster's slot holders, each chat id the slot's own name. */
-const HUNT_SLOTS = { hunter: 'job_hunter', recruiter: 'disgruntled_recruiter', outsourcer: 'outsourcing_recruiter' } as const
+const HUNT_SLOTS = { hunter: 'job_hunter', recruiter: 'disgruntled_recruiter', outsourcer: 'outsourcing_recruiter', checker: 'fact_checker' } as const
 
 /** A running Job hunt run with its Magos `mg` and one acolyte in each required slot (chat id = slot id). */
 async function huntRun(): Promise<CultRunView> {
@@ -297,7 +302,7 @@ describe('cult dispatcher: the board\'s own rules (DM-1130 c2)', () => {
     const listed = await send(HUNT_SLOTS.outsourcer, 'cult_list_jobs')
     expect(listed).toEqual({
       jobs: [{
-        jobId, company: 'Acme', title: 'Staff Engineer', url: JOB.url, state: 'rejected', factCheck: null, withdrawnReason: null,
+        jobId, company: 'Acme', title: 'Staff Engineer', url: JOB.url, state: 'rejected', factCheck: null, resume: null, withdrawnReason: null,
         recruiter: { kind: 'recruiter', verdict: 'reject', reason: 'reject: the band.', at: new Date(T0).toISOString() }
       }],
       total: 1, truncated: false
@@ -365,5 +370,148 @@ describe('cult dispatcher: each board write is one transaction with its pipeline
     await expect(verdict(jobId, 'reject')).rejects.toThrow('boom')
     await expect(send('mg', 'cult_withdraw_job', { jobId, reason: 'Closed.' })).rejects.toThrow('boom')
     expect(f.store.listJobs(run.id).map((entry) => [entry.state, entry.verdicts.length])).toEqual([['candidate', 0]])
+  })
+})
+
+const sha256Of = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+/** A kept job of a running hunt, and a targeted resume file of the work dir for it. */
+async function keptJob(): Promise<{ run: CultRunView; jobId: string }> {
+  const run = await huntRun()
+  const jobId = await recordJob()
+  await verdict(jobId, 'keep')
+  writeFileSync(join(WORK, 'acme.md'), '# Me, for Acme\n\nLed the Go platform team.\n')
+  return { run, jobId }
+}
+
+const resume = async (jobId: string, path = 'acme.md', chatId: string = HUNT_SLOTS.outsourcer) =>
+  (await send(chatId, 'cult_record_resume', { jobId, path, changeSummary: 'Led with the Go platform work.' })) as { revision: number; sha256: string }
+const factCheck = (jobId: string, resumeSha256: string, value: 'verified' | 'refuted' = 'verified', chatId: string = HUNT_SLOTS.checker) =>
+  send(chatId, 'cult_record_fact_check', { jobId, resumeSha256, verdict: value, findings: `${value}: every claim is in the founding resume.` })
+const stateOf = async (jobId: string) => ((await send('mg', 'cult_list_jobs')) as CultListJobsResult).jobs.find((job) => job.jobId === jobId)!
+
+describe('cult dispatcher: a fact check binds to the latest resume revision (DM-1131 c1, c2)', () => {
+  it('makes a job ready on a verified check of rev 1, and a new revision returns it to fact_check_pending', async () => {
+    const { jobId } = await keptJob()
+    const first = await resume(jobId)
+    expect(first).toEqual({ revision: 1, sha256: sha256Of(readFileSync(join(WORK, 'acme.md'))) })
+    expect(await stateOf(jobId)).toMatchObject({ state: 'fact_check_pending', resume: { revision: 1, sha256: first.sha256 }, factCheck: null })
+    expect(await factCheck(jobId, first.sha256)).toEqual({ jobId, verdict: 'verified', state: 'ready' })
+    expect(await stateOf(jobId)).toMatchObject({ state: 'ready', factCheck: { verdict: 'verified', resumeSha256: first.sha256 } })
+    writeFileSync(join(WORK, 'acme.md'), '# Me, for Acme\n\nLed the Go platform team of nine.\n')
+    const second = await resume(jobId)
+    expect(second.revision).toBe(2)
+    expect(second.sha256).not.toBe(first.sha256)
+    const listed = await stateOf(jobId)
+    expect(listed).toMatchObject({ state: 'fact_check_pending', resume: { revision: 2, sha256: second.sha256, changeSummary: 'Led with the Go platform work.' } })
+    expect(listed.factCheck).toMatchObject({ verdict: 'verified', resumeSha256: first.sha256 })
+  })
+
+  it('refuses a fact check of any sha256 but the latest revision\'s with resume_stale, recording nothing', async () => {
+    const { run, jobId } = await keptJob()
+    await expect(factCheck(jobId, sha256Of('nothing recorded'))).rejects.toMatchObject({ code: 'resume_stale' })
+    const first = await resume(jobId)
+    writeFileSync(join(WORK, 'acme.md'), '# Revised\n')
+    const second = await resume(jobId)
+    for (const sha of [first.sha256, sha256Of('anything else')])
+      await expect(factCheck(jobId, sha), sha).rejects.toMatchObject({ code: 'resume_stale' })
+    expect(f.store.listJobs(run.id)[0]!.verdicts.filter((entry) => entry.kind === 'fact_check')).toEqual([])
+    expect(await factCheck(jobId, second.sha256, 'refuted')).toEqual({ jobId, verdict: 'refuted', state: 'refuted' })
+  })
+
+  it('lets only the Fact Checker check and only the Outsourcing recruiter record a resume', async () => {
+    const { jobId } = await keptJob()
+    for (const chatId of [HUNT_SLOTS.hunter, HUNT_SLOTS.recruiter, HUNT_SLOTS.checker, 'mg'])
+      await expect(resume(jobId, 'acme.md', chatId), chatId).rejects.toMatchObject({ code: 'unauthorized' })
+    const { sha256 } = await resume(jobId)
+    for (const chatId of [HUNT_SLOTS.hunter, HUNT_SLOTS.recruiter, HUNT_SLOTS.outsourcer, 'mg'])
+      await expect(factCheck(jobId, sha256, 'verified', chatId), chatId).rejects.toMatchObject({ code: 'unauthorized' })
+  })
+})
+
+describe('cult dispatcher: what a resume may be (DM-1131 c3)', () => {
+  it('refuses a resume for a job without a keep with job_not_kept, and a rejected or withdrawn job', async () => {
+    const { run, jobId } = await keptJob()
+    const candidate = await recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/2' })
+    await expect(resume(candidate)).rejects.toMatchObject({ code: 'job_not_kept' })
+    const rejected = await recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/3' })
+    await verdict(rejected, 'reject')
+    await expect(resume(rejected)).rejects.toMatchObject({ code: 'job_not_kept' })
+    await expect(factCheck(rejected, sha256Of('x'))).rejects.toMatchObject({ code: 'job_rejected' })
+    await send('mg', 'cult_withdraw_job', { jobId, reason: 'Closed.' })
+    await expect(resume(jobId)).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(f.store.listJobs(run.id).flatMap((entry) => entry.resumes)).toEqual([])
+  })
+
+  it('refuses a symlink and a .. out of the work dir with resume_refused', async () => {
+    const { run, jobId } = await keptJob()
+    const outside = join(f.dir, 'outside')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'win.ini'), '[fonts]\n')
+    writeFileSync(join(outside, 'secret.md'), '# Not yours\n')
+    // A junction needs no privilege on Windows (the C:/Windows/win.ini case); elsewhere it is a directory symlink.
+    symlinkSync(outside, join(WORK, 'door'), 'junction')
+    for (const path of ['door/win.ini', 'door/secret.md', '../outside/secret.md', join(outside, 'secret.md')])
+      await expect(resume(jobId, path), path).rejects.toMatchObject({ code: 'resume_refused' })
+    expect(f.store.listJobs(run.id)[0]!.resumes).toEqual([])
+  })
+
+  it.runIf(process.platform !== 'win32')('refuses a file symlink out of the work dir', async () => {
+    const { jobId } = await keptJob()
+    writeFileSync(join(f.dir, 'escape.md'), '# Out\n')
+    symlinkSync(join(f.dir, 'escape.md'), join(WORK, 'escape.md'))
+    await expect(resume(jobId, 'escape.md')).rejects.toMatchObject({ code: 'resume_refused' })
+  })
+
+  it('refuses a missing file, a folder, another type, invalid UTF-8 and a file over 256 KiB', async () => {
+    const { jobId } = await keptJob()
+    mkdirSync(join(WORK, 'folder.md'))
+    writeFileSync(join(WORK, 'resume.txt'), 'Plain.')
+    writeFileSync(join(WORK, 'bad.md'), Buffer.from([0x23, 0x20, 0xc3, 0x28]))
+    writeFileSync(join(WORK, 'big.md'), 'x'.repeat(256 * 1024 + 1))
+    for (const path of ['missing.md', 'folder.md', 'resume.txt', 'bad.md', 'big.md'])
+      await expect(resume(jobId, path), path).rejects.toMatchObject({ code: 'resume_refused' })
+    writeFileSync(join(WORK, 'max.MD'), 'x'.repeat(256 * 1024))
+    expect(await resume(jobId, 'max.MD')).toMatchObject({ revision: 1 })
+  })
+
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)('refuses a resume file main cannot read', async () => {
+    const { jobId } = await keptJob()
+    chmodSync(join(WORK, 'acme.md'), 0o000)
+    await expect(resume(jobId)).rejects.toMatchObject({ code: 'resume_refused' })
+  })
+})
+
+describe('cult dispatcher: the stored resume copy (DM-1131 c4)', () => {
+  it('keeps an immutable 0600 copy named by the recorded sha256 under the cult\'s documents', async () => {
+    const { run, jobId } = await keptJob()
+    const recorded = await resume(jobId)
+    const stored = f.store.listJobs(run.id)[0]!.resumes[0]!
+    const userData = realpathSync(join(f.dir, 'userData'))
+    expect(stored.path).toBe(join(userData, 'cult-documents', run.cultId, 'runs', run.id, 'resumes', `${recorded.sha256}.md`))
+    expect(sha256Of(readFileSync(stored.path))).toBe(recorded.sha256)
+    writeFileSync(join(WORK, 'acme.md'), '# Edited after recording\n')
+    expect(sha256Of(readFileSync(stored.path))).toBe(recorded.sha256)
+    if (process.platform !== 'win32') {
+      expect(statSync(stored.path).mode & 0o777).toBe(0o600)
+      expect(statSync(join(stored.path, '..')).mode & 0o777).toBe(0o700)
+    }
+  })
+
+  it('writes resume_recorded, fact_check_verified and fact_check_refuted events', async () => {
+    const { run, jobId } = await keptJob()
+    const first = await resume(jobId)
+    await factCheck(jobId, first.sha256, 'refuted')
+    await factCheck(jobId, first.sha256, 'verified')
+    const events = f.store.pageEvents(run.id).events.filter((event) => !event.kind.startsWith('job_') && event.memberName !== null)
+    expect(events.map((event) => event.kind).slice(-3)).toEqual(['resume_recorded', 'fact_check_refuted', 'fact_check_verified'])
+    expect(events.at(-3)!.summary).toContain(`resume revision 1 (${first.sha256.slice(0, 12)}) for Staff Engineer at Acme`)
+  })
+
+  it('refuses a resume while the run is paused, recording nothing', async () => {
+    const { run, jobId } = await keptJob()
+    f.store.transitionRun(run.id, { type: 'pause' })
+    await expect(resume(jobId)).rejects.toMatchObject({ code: 'run_paused' })
+    await expect(factCheck(jobId, sha256Of('x'))).rejects.toMatchObject({ code: 'run_paused' })
   })
 })
