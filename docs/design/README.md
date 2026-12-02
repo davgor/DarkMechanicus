@@ -1,6 +1,6 @@
 # Desktop mockups
 
-Design records: [Cults](cults.md), the as-built record of cults (a Magos leading a timed swarm of acolyte agents), with its [runbook](../runbooks/cults.md).
+Design records: [Cults](cults.md), the as-built record of cults (a Magos leading a timed swarm of acolyte agents), with its [runbook](../runbooks/cults.md); [Antics](antics.md), the as-built record of the dooders acting out a chat's agents behind GUI chats, with its [art index](../antics/README.md).
 
 Static mockups of the v1 desktop experience described in [`docs/product-plan.md`](../product-plan.md) (Desktop experience section). They are design references for the milestone 2–5 implementation tickets, not production code.
 
