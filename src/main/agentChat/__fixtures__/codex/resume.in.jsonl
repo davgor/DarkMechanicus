@@ -1,0 +1,4 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/resume","params":{"threadId":"01a237c7-a863-7f73-9160-82ca45e22707","cwd":"C:/fixture","approvalPolicy":"on-request","sandbox":"workspace-write","approvalsReviewer":"user"}}
+{"id":3,"method":"turn/start","params":{"threadId":"01a237c7-a863-7f73-9160-82ca45e22707","input":[{"type":"text","text":"What single word did you reply with in your previous turn? Reply with just that word."}],"disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"],"approvalsReviewer":"user"}}

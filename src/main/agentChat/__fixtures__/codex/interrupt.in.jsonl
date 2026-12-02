@@ -1,0 +1,5 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/start","params":{"cwd":"C:/fixture","sandbox":"workspace-write","approvalPolicy":"on-request","approvalsReviewer":"user","developerInstructions":"You are being driven by an automated protocol probe. Keep replies short. Follow the user instructions literally.","disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"]}}
+{"id":3,"method":"turn/start","params":{"threadId":"01a237d8-6f5b-7d22-975c-f19f4e18b662","input":[{"type":"text","text":"Write a 600 word essay about lighthouses. Do not use any tools."}],"disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"],"approvalsReviewer":"user"}}
+{"id":4,"method":"turn/interrupt","params":{"threadId":"01a237d8-6f5b-7d22-975c-f19f4e18b662","turnId":"01a237d8-7184-7f40-a549-5a77f30bd955"}}

@@ -1,0 +1,6 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"model/list","params":{}}
+{"id":3,"method":"thread/start","params":{"cwd":"C:/fixture","sandbox":"workspace-write","approvalPolicy":"on-request","approvalsReviewer":"user","developerInstructions":"You are being driven by an automated protocol probe. Keep replies short. Follow the user instructions literally.","disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"]}}
+{"id":4,"method":"turn/start","params":{"threadId":"01a237e0-c204-77f2-ba97-4e2b41551499","input":[{"type":"text","text":"Reply with exactly: ok"}],"disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"],"approvalsReviewer":"user","model":"gpt-6.2-astra","effort":"low"}}
+{"id":5,"method":"thread/read","params":{"threadId":"01a237e0-c204-77f2-ba97-4e2b41551499","includeTurns":false}}
