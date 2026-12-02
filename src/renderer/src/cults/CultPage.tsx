@@ -149,7 +149,7 @@ function CultPageBody({ cult, runs, agentName, kit, scheduler, openMember, onOpe
             : <RunStage cult={cult} run={run} roster={roster} selected={selected} onSelect={setSelected} onWatch={watch} scheduler={scheduler} />}
         </div>
         <CultComms run={run} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
-          agentName={agentName} kit={kit} scheduler={scheduler} />
+          agentName={agentName} kit={kit} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
       {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} jobHunt={cult.archetype === 'job_hunt'} onClose={() => setPastOpen(false)} /> : null}
     </div>
