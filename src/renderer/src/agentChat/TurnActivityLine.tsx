@@ -4,7 +4,8 @@ import { formatElapsed, turnActivity } from './turnActivity'
 
 interface Props {
   state: AgentChatState
-  stop: () => void
+  /** Stops the stalled turn; none in a watch-only chat, which shows no Stop. */
+  stop?: () => void
   acting: boolean
 }
 
@@ -21,7 +22,7 @@ export function TurnActivityLine({ state, stop, acting }: Props): JSX.Element | 
         {activity.kind === 'working' && <span> {formatElapsed(activity.elapsedMs)}{activity.tool ? ` · ${activity.tool}` : ''}</span>}
         {activity.kind === 'stalled' && <span> for {formatElapsed(activity.silentMs)}</span>}
       </span>
-      {stalled && <button className="btn btn-sm" type="button" disabled={acting} onClick={stop}>Stop</button>}
+      {stalled && stop && <button className="btn btn-sm" type="button" disabled={acting} onClick={stop}>Stop</button>}
     </div>
   )
 }

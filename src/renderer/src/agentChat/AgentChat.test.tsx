@@ -485,3 +485,48 @@ it('keeps one record of a form question: waiting beside its card, then Answered 
   expect(screen.queryByText('Not answered')).toBe(null)
   expect(screen.getByText('Which databases?: SQLite')).toBeTruthy()
 })
+
+describe('watch only', () => {
+  const question = {
+    id: 'question', kind: 'question' as const, title: 'Which approach?', detail: 'Choose or explain.', threadId: null, attributed: false,
+    callsign: null, arbitration: { state: 'off' as const, reason: null },
+    options: [{ id: 'option_0', label: 'Small' }, { id: 'text', label: 'Other' }]
+  }
+
+  async function watch(status: 'idle' | 'busy' = 'idle') {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: { ...agentChatScenarios.streaming.snapshot, status, pending: question } }
+    render(<AgentChat {...ref} agentLabel="Acolyte" api={api} scheduler={new ManualScheduler()} rail="toggle" skitarii watchOnly />)
+    await settle()
+    return api
+  }
+
+  it('shows the transcript and the question read-only with a Watch only badge and no controls', async () => {
+    await watch()
+    expect(screen.getByText('Watch only')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Which approach?' }).textContent).toContain('Choose or explain.')
+    expect(screen.getByRole('article', { name: 'You' }).textContent).toContain('Check the chat view.')
+    expect(screen.queryByRole('textbox')).toBe(null)
+    expect(document.querySelector('form.chat-composer')).toBe(null)
+    for (const name of ['Terminal', 'Stop', 'Send', 'Small', 'Other', 'Attach images']) expect(screen.queryByRole('button', { name })).toBe(null)
+    expect(screen.queryByRole('button', { name: /model/i })).toBe(null)
+    expect(screen.getByRole('button', { name: /^Agents/ })).toBeTruthy()
+  })
+
+  it('never starts, sends, interrupts, answers or switches surface, even on Escape while busy', async () => {
+    const api = await watch('busy')
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Acolyte chat' }), { key: 'Escape' })
+    await settle()
+    for (const method of ['start', 'send', 'interrupt', 'answer', 'setSurface', 'setModel'] as const) expect(api.callsOf(method)).toEqual([])
+    expect(api.callsOf('snapshot').length).toBeGreaterThan(0)
+  })
+})
+
+it('shows a generic error when a chat command throws something other than an Error', async () => {
+  const { api } = await mount()
+  api.send = () => Promise.reject('boom')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message Magos' }), { target: { value: 'hi' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await settle()
+  expect(screen.getByText('The chat command failed.')).toBeTruthy()
+})
