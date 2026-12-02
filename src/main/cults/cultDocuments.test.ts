@@ -209,7 +209,9 @@ describe('storage', () => {
     docs.retain(CULT, new Set())
     expect(() => docs.claim('../escape', [])).toThrow(/not a cult id/)
   })
+})
 
+describe('storage of run resumes and startup pruning', () => {
   it('keeps a run resume as runs/<runId>/resumes/<sha256>.md, written once, private, and spared by retain (DM-1131)', () => {
     const run = 'cr_01j0000000000000000000000b'
     const bytes = Buffer.from('# Me\n')
