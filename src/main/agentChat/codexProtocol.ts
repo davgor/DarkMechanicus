@@ -8,6 +8,7 @@
 import { pendingPromptSchema, type AgentChatAnswer, type AgentChatEvent, type AgentTodoPhase, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
+import type { AgentChatLaunchSpec } from './agentChatLaunch'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
 export type CodexProtocolEvent = Payload<AgentChatEvent>
@@ -47,8 +48,8 @@ export type CodexProtocolState = {
   sequence: number
   skipped: number
 }
-/** What a chat launch gives the init lines: DM's version, the stored thread id (null for a new thread) and `codexThread`. */
-type CodexStart = { clientVersion: string; threadId: string | null; thread: JsonObject }
+/** What a chat launch gives the init lines: DM's version and the launch spec's `codexThread` (its stored thread id: resume). */
+type CodexStart = { clientVersion: string; thread: NonNullable<AgentChatLaunchSpec['codexThread']> }
 export type CodexCommand =
   /** `images` are chat images by the path main resolved for them, never a renderer path. */
   | { type: 'send'; id: string; text: string; images?: { path: string }[] }
@@ -68,6 +69,8 @@ const THREAD_KEYS = ['cwd', 'sandbox', 'approvalPolicy', 'developerInstructions'
 const TOOL_STATUS: Record<string, Tool['status']> = { inProgress: 'running', completed: 'completed', failed: 'failed', declined: 'denied' }
 const TODO_STATUS = { pending: 'pending', inProgress: 'in_progress', completed: 'completed' } as const
 const OUTPUT_LIMIT = 4000
+/** Stored running output: the shown head plus room for a token straddling the limit, so masking still sees it whole. */
+const OUTPUT_KEEP = OUTPUT_LIMIT + 512
 
 export function createCodexProtocolState(idNamespace = ''): CodexProtocolState {
   return { namespace: idNamespace, nextId: 1, sent: new Map(), thread: {}, ready: false, threadId: null, turnId: null,
@@ -178,8 +181,9 @@ function toolItem(context: Reduction, source: JsonObject, completed: boolean): b
 function outputDelta(context: Reduction, params: JsonObject): void {
   const id = string(params.itemId), tool = context.state.tools.get(id)
   if (!tool || tool.name !== 'shell') { context.state.skipped++; return }
-  const output = (context.state.outputs.get(id) ?? '') + string(params.delta)
-  context.state.outputs.set(id, output)
+  const previous = context.state.outputs.get(id) ?? ''
+  if (previous.length >= OUTPUT_KEEP) return
+  context.state.outputs.set(id, (previous + string(params.delta)).slice(0, OUTPUT_KEEP))
   commandTool(context, { id, command: tool.input.command, cwd: tool.input.cwd }, 'running')
 }
 function mcpProgress(context: Reduction, params: JsonObject): void {
@@ -247,11 +251,15 @@ function turnCompleted(context: Reduction, params: JsonObject): void {
   if (turn.status === 'interrupted') item(events, { kind: 'turn_stopped', id: `${state.namespace}stopped:${string(turn.id) || ++state.sequence}`, at })
   else if (turn.status === 'failed' && !state.turnFailed) errorItem(context, string(object(turn.error)?.message) || 'The Codex turn failed.')
   Object.assign(state, { turnId: null, turnActive: false, turnFailed: false, stopPending: false })
-  const next = state.queue.shift()
+  nextTurn(context)
+}
+/** After a turn ends (or fails to start), the next queued input starts, or the chat goes idle. */
+function nextTurn(context: Reduction): void {
+  const next = context.state.queue.shift()
   if (next) {
-    events.push({ type: 'queued', count: state.queue.length })
+    context.events.push({ type: 'queued', count: context.state.queue.length })
     startTurn(context, next)
-  } else events.push({ type: 'status', status: 'idle' })
+  } else context.events.push({ type: 'status', status: 'idle' })
 }
 function todoPhases(params: JsonObject): AgentTodoPhase[] {
   const tasks = objects(params.plan).filter(step => string(step.step).trim()).slice(0, 100).map(step => ({
@@ -430,7 +438,7 @@ function requestFailed(context: Reduction, sent: Sent, message: string): void {
     errorItem(context, message)
     if (sent.method !== 'turn/start') return
     Object.assign(state, { turnActive: false, turnId: null, stopPending: false })
-    context.events.push({ type: 'status', status: 'idle' })
+    nextTurn(context)
   }
 }
 const RESULTS: Record<string, (context: Reduction, result: JsonObject) => void> = {
@@ -472,8 +480,8 @@ export function translateCodexLine(line: string, previous: CodexProtocolState, a
 export function codexInitLines(previous: CodexProtocolState, start: CodexStart): Translation {
   const state = structuredClone(previous)
   if (state.sent.size || state.ready) return { state, events: [], lines: [] }
-  state.thread = start.thread
-  state.threadId = start.threadId
+  state.thread = { ...start.thread }
+  state.threadId = start.thread.threadId
   return { state, events: [{ type: 'status', status: 'starting' }], lines: [request(state, 'initialize', {
     clientInfo: { name: 'dark-mechanicus', version: start.clientVersion }, capabilities: { experimentalApi: true } })] }
 }

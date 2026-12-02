@@ -7,11 +7,16 @@ import {
   CODEX_ELICITATION_MESSAGE, CODEX_SECRET_INPUT_MESSAGE, CODEX_UNSUPPORTED_REQUEST, codexInitLines, codexStderrDetail, createCodexProtocolState,
   encodeCodexCommand, translateCodexLine, type CodexCommand, type CodexProtocolEvent, type CodexProtocolState
 } from './codexProtocol'
+import type { AgentChatLaunchSpec } from './agentChatLaunch'
 
 const at = '2026-12-02T00:00:00.000Z'
 const root = join(import.meta.dirname, '__fixtures__', 'codex')
 const DISABLED = ['computer-use@openai-bundled', 'unified-computer-use@openai-bundled', 'browser@openai-bundled', 'chrome@openai-bundled']
-const THREAD = { cwd: 'C:/fixture', sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'user', developerInstructions: 'Be brief.', disabledPluginIds: DISABLED }
+type CodexThread = NonNullable<AgentChatLaunchSpec['codexThread']>
+const THREAD: CodexThread = { threadId: null, excludeTurns: false, cwd: 'C:/fixture', sandbox: 'workspace-write', approvalPolicy: 'on-request',
+  approvalsReviewer: 'user', developerInstructions: 'Be brief.', disabledPluginIds: DISABLED, model: null, effort: null }
+/** DM-1097's spec for a stored thread id: resume. */
+const resumeOf = (threadId: string, extra: Partial<CodexThread> = {}): CodexThread => ({ ...THREAD, threadId, excludeTurns: true, ...extra })
 const CLAIM = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
 const GRANT = `dmg_${'a'.repeat(48)}`
 type Json = Record<string, unknown>
@@ -93,7 +98,7 @@ function harness(namespace = '') {
   return {
     get state() { return state },
     events, written,
-    init: (threadId: string | null = null, thread: Json = THREAD) => take(codexInitLines(state, { clientVersion: '1.2.3', threadId, thread })),
+    init: (thread: CodexThread = THREAD) => take(codexInitLines(state, { clientVersion: '1.2.3', thread })),
     feed(frame: unknown) {
       const value = frame as Json
       if (typeof value.method === 'string' && value.id !== undefined) serverRequests.set(value.id, value.method)
@@ -150,8 +155,7 @@ function golden(name: string, direction: 'in' | 'out'): Json[] {
   return readFileSync(join(root, file), 'utf8').split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line) as Json)
 }
 type Driver = {
-  thread?: Json
-  threadId?: string
+  thread?: CodexThread
   /** Called after every fed line; returns commands to encode at that point. */
   act: (frame: Json, h: ReturnType<typeof harness>) => CodexCommand[]
 }
@@ -172,7 +176,7 @@ function replay(name: string, driver: Driver) {
       toGolden.set(frame.id as number, recorded[index].id)
     }
   }
-  pair(h.init(driver.threadId ?? null, driver.thread ?? THREAD))
+  pair(h.init(driver.thread ?? THREAD))
   for (const frame of golden(name, 'out')) {
     const response = frame.method === undefined
     if (response && !toOurs.has(frame.id)) continue
@@ -261,7 +265,7 @@ describe('codex golden replay: models and resume', () => {
 
   it('resume: thread/resume with excludeTurns; the response turns are ignored and the next turn streams', () => {
     const threadId = '01a237c7-a863-7f73-9160-82ca45e22707'
-    const { h, ours, recordedFrame } = replay('resume', { threadId, act: sendOnReady('resume') })
+    const { h, ours, recordedFrame } = replay('resume', { thread: resumeOf(threadId), act: sendOnReady('resume') })
     expect(ours('thread/resume')).toEqual(recordedFrame('thread/resume').map(frame => ({ ...frame, params: { ...(frame.params as Json), developerInstructions: 'Be brief.', excludeTurns: true } })))
     expect(ours('thread/start')).toEqual([])
     expect(h.items().map(entry => entry.kind === 'assistant_text' || entry.kind === 'user_message' ? entry.text : entry.kind)).toEqual([firstText('resume'), 'pong'])
@@ -269,7 +273,7 @@ describe('codex golden replay: models and resume', () => {
   })
 
   it('resume_errors: a thread held by another writer fails the start and keeps the stored id', () => {
-    const { h } = replay('resume_errors', { threadId: '01a237c7-a863-7f73-9160-82ca45e22707', act: () => [] })
+    const { h } = replay('resume_errors', { thread: resumeOf('01a237c7-a863-7f73-9160-82ca45e22707'), act: () => [] })
     expect(h.state).toMatchObject({ ready: false, threadId: '01a237c7-a863-7f73-9160-82ca45e22707' })
     expect(h.events.at(-1)).toEqual({ type: 'status', status: 'failed', detail: 'thread 01a237c7-a863-7f73-9160-82ca45e22707 already has an active writer' })
     expect(h.written.filter(frame => frame.method === 'thread/start')).toEqual([])
@@ -486,8 +490,8 @@ describe('codex turns, correlation and robustness', () => {
 
   it('resume init lines: initialize, then initialized and thread/resume with excludeTurns', () => {
     const h = harness()
-    expect(h.init('T5', { ...THREAD, model: 'gpt-6.2-astra', effort: 'high' })).toEqual([{ id: 1, method: 'initialize', params: { clientInfo: { name: 'dark-mechanicus', version: '1.2.3' }, capabilities: { experimentalApi: true } } }])
-    expect(h.init('T5')).toEqual([])
+    expect(h.init(resumeOf('T5', { model: 'gpt-6.2-astra', effort: 'high' }))).toEqual([{ id: 1, method: 'initialize', params: { clientInfo: { name: 'dark-mechanicus', version: '1.2.3' }, capabilities: { experimentalApi: true } } }])
+    expect(h.init(resumeOf('T5'))).toEqual([])
     expect(h.feed({ id: 1, result: {} })).toEqual([{ method: 'initialized' }, { id: 2, method: 'thread/resume', params: {
       threadId: 'T5', cwd: 'C:/fixture', sandbox: 'workspace-write', approvalPolicy: 'on-request', developerInstructions: 'Be brief.', model: 'gpt-6.2-astra', approvalsReviewer: 'user', excludeTurns: true } }])
     h.feed({ id: 2, result: { thread: { id: 'T5' } } })
@@ -496,7 +500,7 @@ describe('codex turns, correlation and robustness', () => {
 
   it('an unknown resumed thread starts a new one with an error item; other errors fail', () => {
     const h = harness()
-    h.init('00000000-0000-7000-8000-000000000000')
+    h.init(resumeOf('00000000-0000-7000-8000-000000000000'))
     h.feed({ id: 1, result: {} })
     expect(h.feed({ id: 2, error: { code: -32600, message: 'no rollout found for thread id 00000000-0000-7000-8000-000000000000' } }))
       .toEqual([{ id: 3, method: 'thread/start', params: expect.objectContaining({ approvalsReviewer: 'user' }) }])
@@ -567,5 +571,46 @@ describe('codex robustness', () => {
     expect(h.items().at(-1)).toMatchObject({ kind: 'error', message: 'bad [claim token masked]' })
     expect(h.state.turnActive).toBe(false)
     expect(h.events.at(-1)).toEqual({ type: 'status', status: 'idle' })
+  })
+})
+
+describe('codex failed turns and launch specs', () => {
+  it('a failed turn/start starts the next queued message instead of stranding it', () => {
+    const h = ready()
+    h.send({ type: 'send', id: 'a', text: 'A' })
+    expect(h.send({ type: 'send', id: 'b', text: 'B' })).toEqual([])
+    expect(h.feed({ id: 3, error: { code: -32600, message: 'turn refused' } }))
+      .toEqual([{ id: 4, method: 'turn/start', params: { threadId: 'T1', input: [{ type: 'text', text: 'B' }], disabledPluginIds: DISABLED, approvalsReviewer: 'user' } }])
+    expect(h.state).toMatchObject({ turnActive: true, queue: [] })
+    expect(h.events.filter(event => event.type === 'queued')).toEqual([{ type: 'queued', count: 1 }, { type: 'queued', count: 0 }])
+    expect(h.events.some(event => event.type === 'status' && event.status === 'idle')).toBe(false)
+  })
+
+  it('takes DM-1097\'s CodexThreadSpec as it is', () => {
+    const codexThread: CodexThread = { threadId: null, excludeTurns: false, cwd: 'C:/fixture', sandbox: 'workspace-write',
+      approvalPolicy: 'on-request', approvalsReviewer: 'user', developerInstructions: 'Be brief.', disabledPluginIds: DISABLED, model: null, effort: null }
+    const h = harness()
+    h.init(codexThread)
+    expect(h.feed({ id: 1, result: {} })[1]).toEqual({ id: 2, method: 'thread/start', params: {
+      cwd: 'C:/fixture', sandbox: 'workspace-write', approvalPolicy: 'on-request', developerInstructions: 'Be brief.', approvalsReviewer: 'user' } })
+    h.feed({ id: 2, result: { thread: { id: 'T1' } } })
+    expect(h.send({ type: 'send', id: 'm', text: 'x' })[0].params).toEqual({ threadId: 'T1', input: [{ type: 'text', text: 'x' }], disabledPluginIds: DISABLED, approvalsReviewer: 'user' })
+  })
+})
+
+describe('codex output bounds', () => {
+  it('keeps stored running output bounded and masks a token straddling the shown limit', () => {
+    const h = running()
+    h.feed({ method: 'item/started', params: { item: { type: 'commandExecution', id: 'exec-big', command: 'build', cwd: 'C:/fixture', status: 'inProgress', commandActions: [] } } })
+    const head = 'x'.repeat(3990)
+    for (const delta of [head, CLAIM.slice(0, 30), `${CLAIM.slice(30)}\n`, ...Array.from({ length: 200 }, () => 'y'.repeat(10_000))])
+      h.feed({ method: 'item/commandExecution/outputDelta', params: { itemId: 'exec-big', delta } })
+    expect(h.state.outputs.get('exec-big')!.length).toBeLessThanOrEqual(4512)
+    const tool = h.items().find(entry => entry.kind === 'tool_call' && entry.id === 'exec-big')
+    expect(tool).toMatchObject({ status: 'running' })
+    const summary = (tool as Extract<ChatItem, { kind: 'tool_call' }>).resultSummary!
+    expect(summary.length).toBeLessThanOrEqual(4000)
+    expect(summary.startsWith(`${head}[claim`)).toBe(true)
+    expect(JSON.stringify(h.events)).not.toContain('fixtureSecret')
   })
 })

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { resolveLayout } from '../../src/core/repo/layout'
 import { ownedPaths } from '../../src/core/repo/paths'
 import { parseRecord, snapshotRecord } from '../../src/core/repo/portable'
@@ -11,6 +11,12 @@ import { IMPORTER_VERSION, trackedChanges } from '../../src/core/repo/gitChanges
 import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import { cpuSink, holdSummary, latencyStats, outcomeCounts } from './forge-performance-sinks'
 import { TEST_STORAGE } from '../../src/test/workspaceHarness'
+
+// The fixtures run real git (init, add, commit, status): throwaway repos need no power-loss flushes, and a forced
+// fsync per git write ran the warm-history check past its timeout on a loaded Windows runner (as DM-1178 found for
+// forgeGit). Every git child here, the workspace's own adapter included, inherits process.env.
+beforeEach(() => { vi.stubEnv('GIT_TEST_FSYNC', '0') })
+afterEach(() => { vi.unstubAllEnvs() })
 
 it('shards at the portable bundle limit and cold-imports completed revisions, history and evidence', () => {
   let created
