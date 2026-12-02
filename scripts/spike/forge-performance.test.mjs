@@ -3,7 +3,6 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
 import { resolveLayout } from '../../src/core/repo/layout'
-import { nodeFs } from '../../src/core/repo/nodeFs'
 import { ownedPaths } from '../../src/core/repo/paths'
 import { parseRecord, snapshotRecord } from '../../src/core/repo/portable'
 import { openWorkspace } from '../../src/core/workspace'
@@ -72,12 +71,17 @@ function changeEpicTitle(layout, title) {
 
 const NO_BODY_READS = { historyReads: 0, historyBytes: 0, snapshotReads: 0, imageBytes: 0 }
 
+/**
+ * The test storage's filesystem (no fsync, src/test/workspaceHarness.ts), counting the portable bodies it reads. A forced
+ * sync per write on the real `nodeFs` made this check run past its timeout on a loaded Windows runner.
+ */
 function countPortableReads(runFiles) {
   const counts = { ...NO_BODY_READS }
+  const base = TEST_STORAGE.fs
   const fs = {
-    ...nodeFs,
+    ...base,
     readFile(path) {
-      const text = nodeFs.readFile(path)
+      const text = base.readFile(path)
       if (basename(dirname(path)) === 'snapshots') counts.snapshotReads += 1
       if (runFiles.includes(path)) {
         counts.historyReads += 1
@@ -86,7 +90,7 @@ function countPortableReads(runFiles) {
       return text
     },
     readFileBytes(path) {
-      const data = nodeFs.readFileBytes(path)
+      const data = base.readFileBytes(path)
       counts.imageBytes += data.byteLength
       return data
     }
@@ -104,7 +108,8 @@ it('keeps warm history and images unread when a same-branch commit changes only 
     const runBytes = runFiles.reduce((sum, path) => sum + readFileSync(path).byteLength, 0)
     const { fs, counts, reset } = countPortableReads(runFiles)
     const workspace = openWorkspace({
-      repoRoot: project.root, role: 'desktop', label: 'Profiler I/O check', transport: 'desktop', homeDir: join(root, 'home'), fs
+      repoRoot: project.root, role: 'desktop', label: 'Profiler I/O check', transport: 'desktop', homeDir: join(root, 'home'),
+      ...TEST_STORAGE, fs
     })
     try {
       expect(counts).toEqual({ historyReads: 1, historyBytes: runBytes, snapshotReads: 2, imageBytes: 131_110 })
