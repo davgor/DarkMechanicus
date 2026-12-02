@@ -33,6 +33,7 @@ import { registerNotifyIpc, type NotifyHandlers } from '../main/notify/notifyIpc
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../shared/desktop/notifications'
 import { type LearningApprovalHandlers, registerLearningApprovalIpc } from '../main/desktop/learningApprovalIpc'
+import { type AttachmentOpenHandlers, registerAttachmentOpenIpc } from '../main/desktop/attachmentOpenIpc'
 import { registerGitIpc } from '../main/git/ipc'
 import type { GitHandlers } from '../main/git/handlers'
 import { registerGithubIpc } from '../main/github/ipc'
@@ -166,6 +167,7 @@ beforeAll(async () => {
   registerCrossRepoCorrectionIpc(recorder(true), recordingHandlers<CrossRepoCorrectionHandlers>())
   registerKnowledgeIpc(recorder(true), recordingHandlers<KnowledgeHandlers>())
   registerLearningApprovalIpc(recorder(true), recordingHandlers<LearningApprovalHandlers>())
+  registerAttachmentOpenIpc(recorder(true), recordingHandlers<AttachmentOpenHandlers>())
   registerChatIpc(recorder(true), recordingHandlers<ChatHandlers>())
   registerChatMailIpc(recorder(true), recordingHandlers<ChatMailHandlers>())
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())

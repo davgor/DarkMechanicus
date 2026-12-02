@@ -145,6 +145,7 @@ import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from './ipc
 import { createYoloHandlers } from './yoloHandlers'
 import { createKnowledgeHandlers } from './knowledgeHandlers'
 import { createAttachmentLookup, registerAttachmentProtocol } from './attachmentProtocol'
+import { createAttachmentOpenHandlers, registerAttachmentOpenIpc } from './attachmentOpenIpc'
 import { createChatImages, type ChatImages } from '../agentChat/chatImages'
 import { createChatImageLookup, registerChatImageProtocol } from '../agentChat/chatImageProtocol'
 import { createBrowserPush } from '../browser/browserIpc'
@@ -1157,15 +1158,17 @@ function startGithub(ipc: Pick<IpcMain, 'handle'>): GithubBridge {
   registerGithubIpc(ipc, handlers)
   return { getAccount: session.getAccount, getToken: session.getToken, client }
 }
-/** Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace. */
-function startAttachmentProtocol(registry: FolderRegistry, pool: WorkspacePool): void {
-  registerAttachmentProtocol(
-    protocol,
-    createAttachmentLookup({
-      pathForKey: (key) => registry.pathForKey(key),
-      read: (path, id) => pool.get(path).call('attachment', id)
-    })
-  )
+/**
+ * Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace, and opens stored
+ * documents in the system viewer over the same lookup (`attachments:openExternal`, DM-1139).
+ */
+function startAttachmentProtocol(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool): void {
+  const lookup = createAttachmentLookup({
+    pathForKey: (key) => registry.pathForKey(key),
+    read: (path, id) => pool.get(path).call('attachment', id)
+  })
+  registerAttachmentProtocol(protocol, lookup)
+  registerAttachmentOpenIpc(ipc, createAttachmentOpenHandlers({ lookup, openPath: (path) => shell.openPath(path) }))
 }
 
 /**
@@ -1634,7 +1637,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmYolo }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
-  startAttachmentProtocol(registry, pool)
+  startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)

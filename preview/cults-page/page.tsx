@@ -11,6 +11,7 @@ import { FakeExpansion } from '../../src/renderer/src/__mocks__/fakeExpansion'
 import { FakeTerminals } from '../../src/renderer/src/__mocks__/fakeTerminals'
 import { agentView, chatRecord, folderView } from '../../src/renderer/src/__mocks__/fixtures'
 import { Sidebar } from '../../src/renderer/src/sidebar/Sidebar'
+import { AttachmentGallery, type GalleryAttachment } from '../../src/renderer/src/attachments/AttachmentGallery'
 import type { CultMemberDetail, CultPipelineEntry, CultRunDetail, PipelineMember } from '../../src/shared/cults/cultApi'
 import type { CultPetitionView } from '../../src/shared/cults/cult'
 
@@ -245,8 +246,27 @@ async function drive(): Promise<void> {
   document.getElementById('root')?.setAttribute('data-ready', state)
 }
 
+/**
+ * The `gallery-documents` state (DM-1139): a ticket's attachments, one PNG thumbnail beside a PDF and a Markdown chip,
+ * in a panel over the Cult page (the capture still records the room's rects under it).
+ */
+const GALLERY_DOCUMENTS: GalleryAttachment[] = [
+  { id: 'im_01m8gallerypng0000000000001', label: 'Board mockup', purpose: 'reference', mime: 'image/png', bytes: 48_211, width: 1280, height: 800 },
+  { id: 'im_01m8gallerypdf0000000000002', label: 'Resume.pdf', purpose: 'reference', mime: 'application/pdf', bytes: 86_016 },
+  { id: 'im_01m8gallerymd00000000000003', label: 'cover-letter.md', purpose: 'evidence', mime: 'text/markdown', bytes: 3_412 }
+]
+
+function galleryDocuments(): JSX.Element {
+  return (
+    <section aria-label="Ticket attachments" style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 100, padding: 24, background: 'var(--bg)', borderBottom: '1px solid var(--line-strong)' }}>
+      <h2>Attachments</h2>
+      <AttachmentGallery folderKey="0123456789abcdef0123456789abcdef" attachments={GALLERY_DOCUMENTS} />
+    </section>
+  )
+}
+
 const noop = (): void => undefined
-createRoot(document.getElementById('root') as HTMLElement).render(
+const cultPage = (
   <div className="app-shell">
     <Sidebar version="0.87.0" folders={[alpha]} lists={{ [alpha.path]: { status: 'ready', epics: [], error: null } }}
       selection={{ folderPath: alpha.path, epicId: null, agentPane: { kind: 'cult', cultId: 'cult_1' } }} agents={[agentView({ kind: 'omp' })]}
@@ -260,4 +280,5 @@ createRoot(document.getElementById('root') as HTMLElement).render(
     </main>
   </div>
 )
+createRoot(document.getElementById('root') as HTMLElement).render(<>{cultPage}{state === 'gallery-documents' ? galleryDocuments() : null}</>)
 void drive()

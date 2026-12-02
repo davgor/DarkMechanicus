@@ -38,6 +38,57 @@
   object-fit: contain;
 }
 
+.attachment-document {
+  width: 240px;
+}
+
+.attachment-document-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.attachment-document-kind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.attachment-document-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-document-size {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.attachment-document-open {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
 .attachment-caption {
   display: flex;
   align-items: center;

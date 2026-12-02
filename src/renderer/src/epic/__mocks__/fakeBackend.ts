@@ -284,6 +284,10 @@ export class FakeBackend implements DmApi {
     return Promise.resolve(true)
   }
 
+  openAttachment(): Promise<CommandResult<null>> {
+    return Promise.resolve({ ok: true, data: null })
+  }
+
   listAgents(): Promise<AgentView[]> {
     return Promise.resolve([])
   }

@@ -327,6 +327,8 @@ export interface DmApi {
   removeBoardFiles(folder: string, paths: string[]): Promise<BoardRemovalResultView>
   copyText(text: string): Promise<void>
   openExternal(url: string): Promise<boolean>
+  /** DM-1139: opens a stored PDF or Markdown attachment in the system viewer (`attachments:openExternal`); refuses images. */
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>>
   /** Connected agents, at most one per id. */
   listAgents(): Promise<AgentView[]>
   /**
