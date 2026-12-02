@@ -119,6 +119,8 @@ export const DOMAIN_ERROR_CODES = [
   'run_active',
   /** A Job hunt cult must keep at least one founding document, its resume (`src/shared/cults/cult.ts`). */
   'resume_required',
+  /** A Job hunt job a saved export already holds (`src/main/cults/cultJobExport.ts`); details name that epic. */
+  'already_exported',
   'internal'
 ] as const
 

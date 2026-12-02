@@ -120,6 +120,8 @@ import { createCrossRepoCorrectionHandlers, registerCrossRepoCorrectionIpc } fro
 import { createFolderAgentDefaults, type FolderAgentDefaults } from './folderAgentDefaults'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../cults/sanctumRegistry'
 import { createCultDocuments, type CultDocuments } from '../cults/cultDocuments'
+import { createJobExporter } from '../cults/cultJobExport'
+import { renderResumePdf } from '../cults/resumePdf'
 import { createCultStore, type CultStore } from '../cults/cultStore'
 import { createCultPipeline, type CultPipeline } from '../cults/cultPipeline'
 import { createCultControl } from '../cults/cultControl'
@@ -1319,6 +1321,11 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
     ...services,
     folders: deps.registry,
     epicIn: (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId }),
+    // The person's own export, through the tracked folder's desktop commands; a sanctum is never a target.
+    jobExports: createJobExporter({
+      db: deps.appDb, cults: services.cults, folders: deps.registry, renderPdf: (markdown) => renderResumePdf(markdown),
+      workspaceFor: (folder) => desktopWorkspace(deps.registry, deps.pool, folder)
+    }),
     onUnexpectedError: (error) => logger.error('Cult request failed:', error)
   })
   registerCultIpc(deps.ipc, handlers)

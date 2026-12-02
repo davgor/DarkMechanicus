@@ -196,6 +196,8 @@ export class FakeCults implements CultsApi {
     const answer = this.folderPicks.shift()
     return answer === undefined ? this.idle.pickPortfolioFolder(held) : Promise.resolve(answer)
   }
+  exportJobs = this.idle.exportJobs
+  exports = this.idle.exports
   runs = (cultId: string) => ok(this.runsByCult[cultId] ?? [])
   onEvent = (listener: (event: CultPushEvent) => void) => {
     this.listeners.add(listener)
