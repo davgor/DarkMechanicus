@@ -1048,3 +1048,40 @@ describe('pacing, lease, notice, verification and planning-hygiene guidance', ()
     expect(workerTools.filter((name) => !workerListed.includes(name))).toEqual([])
   })
 })
+
+describe('the Sprint 6 learning guidance', () => {
+  const factBody = (id: string): string => {
+    const source = BUILTIN_KNOWLEDGE.find((item) => item.path.endsWith(`/${id}.md`))
+    const parsed = source === undefined ? undefined : parseFact(source.source, { layer: 'builtin', path: source.path })
+    if (parsed === undefined || !parsed.ok) throw new Error(`missing or unparseable fact ${id}`)
+    return parsed.fact.body
+  }
+
+  it('moved past 1.24.0 when the guides started covering logged heartbeat loops, increment-revision checks and fresh-build evidence', () => {
+    const [major = 0, minor = 0, patch = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && (minor > 24 || (minor === 24 && patch >= 1)))).toBe(true)
+  })
+
+  it('has the worker log its background heartbeat loop and restart it when no beat is logged within 4 minutes', () => {
+    const work = markdownSection(skillBody('worker'), 'Do the work')
+    expect(work).toMatch(/background heartbeat loop can die silently after its first beat/)
+    expect(work).toMatch(/append each response, with its time, to a log file, and read that log whenever you report progress or start a long step/)
+    expect(work).toMatch(/No successful heartbeat logged within the last 4 minutes means the loop died: heartbeat at once and restart it/)
+  })
+
+  it('has the orchestrator check the claim heartbeatAt at each alarm', () => {
+    expect(skillBody('orchestrator')).toMatch(/At alarms inspect .*the claim's `heartbeatAt`: older than 4 minutes means its heartbeat loop died/)
+  })
+
+  it('records each Definition of Done check on the increment revision, with fixed earlier failures only in the detail', () => {
+    const verify = markdownSection(skillBody('worker'), 'Verify')
+    expect(verify).toMatch(/Record each check's status as its result on the increment revision of record, the commit you hand back/)
+    expect(verify).toMatch(/fixed at its cause goes in that check's detail \(run, revision, cause, fixing commit\), never as its status/)
+    expect(factBody('final-validation-ci')).toMatch(/match acceptance to that increment: each Definition of Done check's status is its result there, an earlier fixed failure only its detail/)
+  })
+
+  it('has the worker commit, rebuild from that commit and only then capture, and the reviewer compare build time with the last edit', () => {
+    expect(markdownSection(skillBody('worker'), 'Images')).toMatch(/commit first, rebuild from that commit .*then capture or run the built-app check, and record that commit's hash/)
+    expect(skillBody('reviewer')).toMatch(/built-app evidence comes from the commit handed back: its recorded commit equals the submitted tip, and the build it ran was made after the last edit/)
+  })
+})
