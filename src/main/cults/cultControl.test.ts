@@ -464,4 +464,20 @@ describe('cult control: the Job hunt board through the pipe (DM-1130)', () => {
     const { magos } = await startRun()
     expect(await call(magos, 'cult_list_jobs')).toMatchObject(refusal('invalid_state'))
   })
+
+  it('dispatches a Job hunt conclusion to its council: jobs_unsettled with the job, then shutting_down once it is settled (DM-1132)', async () => {
+    const { run, magos, hunter, recruiter } = await huntRun()
+    await summon(magos, { name: 'Acolyte Tailor', slotId: 'outsourcing_recruiter' })
+    const tailor = memberNamed(run.id, 'Acolyte Tailor')
+    for (const member of [hunter, recruiter, tailor])
+      f.h.cults.submitReport(run.id, { memberChatId: member.chatId, slotId: member.slotId, runWorkerTypeId: null, text: 'Reported.', targetRevision: null })
+    const { jobId } = await data<{ jobId: string }>(call(hunter, 'cult_record_job', JOB))
+    expect(await call(magos, 'cult_conclude_run', { chronicle: 'Done.' })).toMatchObject({
+      ok: false, error: { code: 'jobs_unsettled', details: { unsettledJobs: [{ jobId, state: 'candidate' }] } }
+    })
+    expect(await data(call(magos, 'cult_status'))).toMatchObject({ planForge: null, jobHunt: { missingFixed: [], jobCounts: { candidate: 1 } } })
+    await data(call(recruiter, 'cult_record_verdict', { jobId, verdict: 'reject', reason: 'Below the floor.' }))
+    expect(await data(call(magos, 'cult_conclude_run', { chronicle: 'None found.' }))).toEqual({ concluding: 'run' })
+    expect(f.h.cults.getRun(run.id)).toMatchObject({ state: 'shutting_down', chronicle: 'None found.' })
+  })
 })
