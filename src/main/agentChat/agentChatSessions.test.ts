@@ -235,8 +235,8 @@ for (const kind of ['claude', 'omp'] as const) describe(`${kind} surface refusal
 })
 
 it('treats a legacy chat as terminal and refuses unsupported GUI kinds without changes', async () => {
-  const changed = vi.fn(), r = rig('claude', { agentFor: () => builtInAgent('codex'), onChatChanged: changed })
-  const chat = r.store.createChat({ folder: r.repo, agent: 'codex', model: null, role: 'worker', allowSave: false })
+  const changed = vi.fn(), r = rig('claude', { agentFor: () => builtInAgent('cursor'), onChatChanged: changed })
+  const chat = r.store.createChat({ folder: r.repo, agent: 'cursor', model: null, role: 'worker', allowSave: false })
   expect(r.sessions.snapshot(chat).surface).toBe('terminal')
   await expect(r.sessions.setSurface(chat, 'gui')).rejects.toMatchObject({ code: 'unsupported' })
   expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
