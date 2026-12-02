@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FakeDm } from '../__mocks__/fakeDm'
 import { AttachmentGallery, type GalleryAttachment } from './AttachmentGallery'
 
 afterEach(cleanup)
@@ -111,5 +112,62 @@ describe('AttachmentGallery lightbox edges', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
     rerender(gallery([SHOTS[0] as GalleryAttachment]))
     expect(screen.queryByRole('dialog', { name: /./ })).toBeNull()
+  })
+})
+
+const PNG_AND_PDF: GalleryAttachment[] = [
+  { id: 'im_00000000000000000000000001', label: 'mockup.png', purpose: 'reference', mime: 'image/png', bytes: 2048, width: 800, height: 600 },
+  { id: 'im_00000000000000000000000002', label: 'Resume.pdf', purpose: 'reference', mime: 'application/pdf', bytes: 86_016 }
+]
+
+function withFakeDm(): FakeDm {
+  const dm = new FakeDm()
+  window.dm = dm
+  return dm
+}
+
+describe('AttachmentGallery documents', () => {
+  it('shows an image as a thumbnail and a PDF as a chip with its label and size, not an img', () => {
+    render(gallery(PNG_AND_PDF))
+    const items = screen.getAllByRole('listitem')
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    expect(within(items[0] as HTMLElement).getByRole('img', { name: 'mockup.png' })).toBeTruthy()
+    const chip = within(items[1] as HTMLElement)
+    expect(chip.queryByRole('img')).toBeNull()
+    expect(chip.getByText('Resume.pdf')).toBeTruthy()
+    expect(chip.getByText('84 KB')).toBeTruthy()
+    expect(chip.getByText('PDF')).toBeTruthy()
+  })
+
+  it('opens a document through attachments:openExternal and the image in the lightbox', async () => {
+    const dm = withFakeDm()
+    render(gallery(PNG_AND_PDF))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Resume.pdf' }))
+    await vi.waitFor(() => expect(dm.openedAttachments).toEqual([{ folderKey: FOLDER_KEY, attachmentId: 'im_00000000000000000000000002' }]))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open mockup.png' }))
+    expect(within(lightbox()).getByText('1 / 1')).toBeTruthy()
+  })
+
+  it('shows a Markdown chip with its size in bytes or MB, and alerts a refusal', async () => {
+    const dm = withFakeDm()
+    dm.openAttachmentResult = { ok: false, error: { code: 'not_found', message: 'The attachment is not stored here.' } }
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
+    render(gallery([
+      { id: 'im_00000000000000000000000003', label: 'notes.md', purpose: 'evidence', mime: 'text/markdown', bytes: 512 },
+      { id: 'im_00000000000000000000000004', label: 'big.pdf', purpose: 'evidence', mime: 'application/pdf', bytes: 3 * 1024 * 1024 }
+    ]))
+    expect(screen.getByText('MD')).toBeTruthy()
+    expect(screen.getByText('512 B')).toBeTruthy()
+    expect(screen.getByText('3.0 MB')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open notes.md' }))
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledWith('The attachment is not stored here.'))
+    alert.mockRestore()
+  })
+
+  it('shows a missing document without an Open action', () => {
+    render(gallery([{ id: 'im_00000000000000000000000005', label: 'gone.pdf', purpose: 'evidence', mime: 'application/pdf', missing: true }]))
+    expect(screen.getByText('Missing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open gone.pdf' })).toBeNull()
   })
 })

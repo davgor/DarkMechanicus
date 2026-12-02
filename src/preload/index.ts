@@ -299,6 +299,7 @@ const dm: DmApi = {
   yolo: (folder, grantId, action) => ipcRenderer.invoke('dm:yolo', folder, grantId, action),
   copyText: (text) => ipcRenderer.invoke('dm:copyText', text),
   openExternal: (url) => ipcRenderer.invoke('dm:openExternal', url),
+  openAttachment: (folderKey, attachmentId) => ipcRenderer.invoke('attachments:openExternal', folderKey, attachmentId),
   listAgents: () => ipcRenderer.invoke('agents:list'),
   findAgent: (kind) => ipcRenderer.invoke('agents:find', kind),
   removeAgent: (id) => ipcRenderer.invoke('agents:remove', id),

@@ -154,7 +154,7 @@ function Details({ status, titles, onResolveConflict }: DetailsProps): JSX.Eleme
         <Row label="Last export">{status.lastFlushAt === null ? 'Never' : formatShortDate(status.lastFlushAt)}</Row>
       )}
       <SaveQueueRow status={status} />
-      {status.attachments === undefined ? null : <Row label="Images">{imagesText(status.attachments)}</Row>}
+      {status.attachments === undefined ? null : <Row label="Attachments">{imagesText(status.attachments)}</Row>}
       {status.conflicts.length + status.profileConflicts.length === 0 ? null : (
         <Row label="Conflicts">
           {/* One epic can have several conflicts (its own, runs, comments), so the epic id alone is no key. */}
