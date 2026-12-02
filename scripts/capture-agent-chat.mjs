@@ -422,8 +422,11 @@ const IMAGE_RESULT_CHECKS = [
 ]
 /** The question-form state's questions as the card heads them: the checkbox group and the text field are optional. */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
-/** At 1440 the form shows every question and checked default without scrolling. */
-const formAllInView = (card) => JSON.stringify(card?.legendsInView) === JSON.stringify(FORM_LEGENDS) && card.fieldsScroll === false
+/**
+ * At 1440 the form shows its checkbox and radio questions and every checked default without scrolling to them; the
+ * radios stack one per line (DM-1178), so the last question may sit below the fold of the scrolling fields.
+ */
+const formAllInView = (card) => JSON.stringify(card?.legendsInView?.slice(0, 2)) === JSON.stringify(FORM_LEGENDS.slice(0, 2))
   && JSON.stringify(card.checkedInView) === '["SQLite","Postgres","US"]'
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
@@ -765,7 +768,7 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.formCard?.checked)],
     ['one enabled Submit, reading 3 of 3 answered', (o) => o.formCard?.submits === 1 && o.formCard.submitEnabled === true
       && o.formCard.count === '3 of 3 answered', (o) => JSON.stringify(o.formCard)],
-    ['at 1440 every question and checked default in view without scrolling; at 1024 the fields scroll inside the card with the first question and its defaults in view',
+    ['at 1440 the checkbox and radio questions and every checked default in view; at 1024 the fields scroll inside the card with the first question and its defaults in view',
       (o) => o.state?.endsWith('-1440') ? formAllInView(o.formCard) : formScrollsInCard(o.formCard),
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],

@@ -1702,11 +1702,12 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
   })
 
-  it('fails at 1440 a hidden question, a scrolling form or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
-    const view = /^question-form-\d+: expected at 1440 every question and checked default in view/
-    expect(form({ legendsInView: FORM.legends.slice(0, 2) })).toEqual([expect.stringMatching(view)])
-    expect(form({ fieldsScroll: true })).toEqual([expect.stringMatching(view)])
+  it('fails at 1440 a hidden choice question or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
+    const view = /^question-form-\d+: expected at 1440 the checkbox and radio questions and every checked default in view/
+    expect(form({ legendsInView: FORM.legends.slice(0, 1) })).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite', 'Postgres'] })).toEqual([expect.stringMatching(view)])
+    // The stacked radios may push the last question below the fold of the scrolling fields.
+    expect(form({ legendsInView: FORM.legends.slice(0, 2), fieldsScroll: true })).toEqual([])
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
