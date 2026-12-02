@@ -9,6 +9,7 @@ import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
   RESTART_SEED_SOURCE,
   SEED_SOURCE,
+  actionsOf,
   addedView,
   assertEscalated,
   assertHandoffOrder,
@@ -16,6 +17,7 @@ import {
   assertToggleLaunches,
   browserToolCalls,
   canAskToQuit,
+  castStates,
   chatLaunches,
   checklistProblems,
   claudeSessionPath,
@@ -23,6 +25,8 @@ import {
   countLines,
   coordLaunches,
   coordMailBody,
+  cpuSummary,
+  cpuVerdict,
   evidenceComment,
   failureScreenshotName,
   fakeAgentLog,
@@ -35,6 +39,7 @@ import {
   loopEnd,
   mark,
   newChatLaunch,
+  loggedCast,
   newerVersion,
   newTargets,
   parseArgs,
@@ -66,6 +71,7 @@ import {
   verdict,
   viewTarget,
   waitFor,
+  walkedOut,
   withNodeFirst,
   wrapperSource,
   writeShim,
@@ -400,6 +406,17 @@ describe('wrapperSource', () => {
     listeners.disconnect()
     expect(app.quits).toBe(2)
   })
+
+  it('minimizes and restores the app window on the harness\'s messages (antics-hidden)', () => {
+    const listeners = {}
+    const window = { calls: [], minimize() { this.calls.push('minimize') }, restore() { this.calls.push('restore') } }
+    const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
+    const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [window] } } : {})
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    listeners.message('minimize')
+    listeners.message('restore')
+    expect(window.calls).toEqual(['minimize', 'restore'])
+  })
 })
 
 describe('turnEnded', () => {
@@ -420,6 +437,93 @@ describe('turnEnded', () => {
     expect(turnEnded({ ...snapshot(kickoff), pending: { kind: 'approval' } }, 'Plan', true)).toMatchObject({ ok: false, pending: 'approval' })
     expect(turnEnded({ ...snapshot(kickoff), queued: 1 }, 'Plan', true).ok).toBe(false)
   })
+})
+
+describe('antics steps', () => {
+  const named = ['antics-cast', 'antics-poke', 'antics-hidden', 'antics-toggle', 'antics-cpu', 'antics-techmarine']
+
+  it('run only when named, after ready, on the claude default; never with --agent omp', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('antics-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--steps', named.join(',')])).toMatchObject({ agent: 'claude', keys: ['ready', ...named] })
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'antics-cast'])).toThrow('antics-cast drive the claude fake.')
+  })
+
+  it('split into phases that each assert one transition under a fixed deadline, with no retries', () => {
+    expect(stepPhases(named).map((phase) => [phase.name, phase.deadlineMs])).toEqual([
+      ['antics-cast lead', undefined], ['antics-cast summoned', undefined], ['antics-cast waves', 20_000], ['antics-cast done', undefined],
+      ['antics-cast left', 20_000], ['antics-poke', undefined], ['antics-hidden', undefined], ['antics-toggle gradient', undefined],
+      ['antics-toggle quit', undefined], ['antics-toggle relaunch', 20_000], ['antics-toggle restarted', undefined], ['antics-toggle antics', undefined],
+      ['antics-cpu', 90_000], ['antics-techmarine run', undefined], ['antics-techmarine escalate', 30_000], ['antics-techmarine repairing', 20_000],
+      ['antics-techmarine lead', undefined], ['antics-techmarine fixed', 20_000], ['antics-techmarine left', 20_000]
+    ])
+  })
+
+  it('reads a stage\'s cast by role, the lead left out, and a logged cast the same way', () => {
+    const stage = { lead: 'lexmechanic', roles: ['lexmechanic', 'acolyte', 'servitor'], states: ['working', 'waiting', 'failed'] }
+    expect(castStates(stage)).toEqual({ acolyte: 'waiting', servitor: 'failed' })
+    expect(castStates({ lead: 'none', roles: ['acolyte'], states: ['working'] })).toEqual({ acolyte: 'working' })
+    expect(castStates(null)).toEqual({})
+    expect(loggedCast('magos techmarine|working leave', 'magos')).toEqual({ techmarine: 'leave' })
+    expect(loggedCast('|', 'none')).toEqual({})
+  })
+
+  it('collects the actions every dooder of a role was drawn in', () => {
+    const log = { actions: { 'servitor:thread:a': ['walk', 'stumble'], 'servitor:thread:b': ['idle'], 'acolyte:thread:c': ['wave'] } }
+    expect(actionsOf(log, 'servitor')).toEqual(['walk', 'stumble', 'idle'])
+    expect(actionsOf(log, 'techmarine')).toEqual([])
+    expect(actionsOf(null, 'acolyte')).toEqual([])
+  })
+})
+
+describe('antics-cpu medians and spreads', () => {
+  it('takes the median and the spread of the samples, one decimal, keeping every sample in order', () => {
+    expect(cpuSummary([4.6, 3.9, 4.3])).toEqual({ samples: [4.6, 3.9, 4.3], median: 4.3, spread: 0.7 })
+    expect(cpuSummary([1, 3, 2, 4])).toEqual({ samples: [1, 3, 2, 4], median: 2.5, spread: 3 })
+    expect(cpuSummary([0.1])).toEqual({ samples: [0.1], median: 0.1, spread: 0 })
+    expect(() => cpuSummary([])).toThrow('No CPU samples.')
+  })
+
+  it('judges Antics over Gradient by their medians: one outlying window never decides', () => {
+    const result = cpuVerdict([3.1, 9.4, 3.3], [0.1, 0.2, 0.1])
+    expect(result).toMatchObject({ addedPoints: 3.2, budget: 5, ok: true })
+    expect(result.antics).toEqual({ samples: [3.1, 9.4, 3.3], median: 3.3, spread: 6.3 })
+    expect(cpuVerdict([5.3, 5.2, 5.4], [0.1, 0.1, 0.2])).toMatchObject({ addedPoints: 5.2, ok: false })
+    expect(cpuVerdict([5.1, 5.1, 5.1], [0.1, 0.1, 0.1])).toMatchObject({ addedPoints: 5, ok: true })
+  })
+})
+
+describe('antics walk-outs (walkedOut)', () => {
+  {
+    const doors = [120]
+    const trail = (...xs) => xs.map((x) => ({ x, epoch: 0 }))
+    const removal = (extra = {}) => ({ key: 'acolyte:a', x: 122, step: 50, epoch: 0, restart: false, leadDrawn: true, ...extra })
+
+    it('counts a lone removal at a door, moving toward it, with the lead drawn', () => {
+      const log = { removals: [removal()], trails: { 'acolyte:a': trail(300, 200, 122) } }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ door: 120, approach: [200, 122], step: 50 })
+    })
+
+    it('never counts a scene restart: a batch that removed the lead too, or one where the step went back', () => {
+      const trails = { 'acolyte:a': trail(300, 200, 122) }
+      expect(walkedOut({ removals: [removal({ restart: true })], trails }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal({ leadDrawn: false })], trails }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('never counts a removal away from a door, or one not moving toward it', () => {
+      expect(walkedOut({ removals: [removal({ x: 400 })], trails: { 'acolyte:a': trail(300, 400) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(120, 122) } }, 'acolyte:a', doors)).toBeNull()
+      expect(walkedOut({ removals: [removal()], trails: { 'acolyte:a': trail(122) } }, 'acolyte:a', doors)).toBeNull()
+    })
+
+    it('reads the approach only from the removed scene, and finds the walk-out after an earlier restart', () => {
+      const log = {
+        removals: [removal({ x: 500, restart: true }), removal({ epoch: 1 })],
+        trails: { 'acolyte:a': [{ x: 500, epoch: 0 }, { x: 160, epoch: 1 }, { x: 122, epoch: 1 }] }
+      }
+      expect(walkedOut(log, 'acolyte:a', doors)).toMatchObject({ epoch: 1, approach: [160, 122] })
+      expect(walkedOut(log, 'servitor:b', doors)).toBeNull()
+    })
+  }
 })
 
 describe('replyAfter', () => {

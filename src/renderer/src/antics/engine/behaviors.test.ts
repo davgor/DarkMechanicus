@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './behaviors'
+import { addDooder, carriedFlagsOf, carryDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './behaviors'
 import { FIXTURE_SCENE } from './fixtureScene'
 import type { AnticsAction, AnticsScene, SurfacePoint } from './types'
 import { snapshot } from './world'
@@ -465,6 +465,52 @@ describe('the Techmarine fixed, and leading its repair chat', () => {
     until(antics, () => playing(antics, 'a1', 'type'), 2000)
     // Back to its own repair afterwards.
     until(antics, () => atStation(antics, 't', 'cogitator-repair', 'repair'), 2000)
+  })
+})
+
+describe('a dooder carried over a relayout keeps what it did once in its state', () => {
+  /** A new engine on the same scene with every dooder carried over where it stands, as the stage does on a relayout. */
+  function carried(old: Antics): Antics {
+    const next = createAntics(FIXTURE_SCENE, SEED)
+    for (const mind of old.minds) {
+      const actor = actorOf(old, mind.id)!
+      expect(carryDooder(next, { id: mind.id, role: mind.role, state: mind.state, lead: mind.lead },
+        { surfaceId: actor.surfaceId ?? 'floor', x: actor.x, facing: actor.facing }, carriedFlagsOf(old, mind.id))).toBe(true)
+    }
+    return next
+  }
+
+  it('a fixed Techmarine that saluted never salutes again after the carry', () => {
+    const old = scene({ id: 'm', role: 'magos', state: 'idle', lead: true, doorId: 'door-left' },
+      { id: 't', role: 'techmarine', state: 'repairing', doorId: 'door-left' })
+    until(old, () => playing(old, 't', 'repair'))
+    setState(old, 't', 'fixed')
+    until(old, () => playing(old, 't', 'salute'), 2400)
+    until(old, () => !playing(old, 't', 'salute'), 200)
+    expect(carriedFlagsOf(old, 't').saluted).toBe(true)
+    const next = carried(old)
+    let salutes = 0
+    steps(next, 1200, () => { if (playing(next, 't', 'salute')) salutes++ })
+    expect(salutes).toBe(0)
+  })
+
+  it('a failed dooder past its stumble never stumbles again after the carry: it rests, then leaves', () => {
+    const old = scene({ id: 'a', role: 'acolyte', state: 'working', doorId: 'door-left' })
+    until(old, () => playing(old, 'a', 'type'))
+    setState(old, 'a', 'failed')
+    until(old, () => mindOf(old, 'a')!.phase === 'rest', 300)
+    expect(carriedFlagsOf(old, 'a')).toEqual({ leaving: false, saluted: false, stumbled: true })
+    const next = carried(old)
+    let stumbles = 0
+    until(next, () => actorOf(next, 'a') === undefined, 3000, () => { if (playing(next, 'a', 'stumble')) stumbles++ })
+    expect(stumbles).toBe(0)
+  })
+
+  it('a fresh carry with no flags acts its state out from the start, as before', () => {
+    const old = scene({ id: 'a', role: 'acolyte', state: 'working', doorId: 'door-left' })
+    steps(old, 5)
+    expect(carriedFlagsOf(old, 'a')).toEqual({ leaving: false, saluted: false, stumbled: false })
+    expect(mindOf(carried(old), 'a')!.phase).toBe('start')
   })
 })
 

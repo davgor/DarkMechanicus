@@ -5,7 +5,7 @@ import { decodePng } from '../../../../scripts/mascotFrames.mjs'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { buildGraph, findRoute } from './engine/graph'
 import type { AnticsScene } from './engine/types'
-import { layoutScene, loadSceneMap, MAX_STAGE_HEIGHT, SCENE_IMAGES, STATION_GAP, type SceneLayout, type SceneMap } from './sceneMap'
+import { layoutScene, layoutShift, loadSceneMap, MAX_STAGE_HEIGHT, SCENE_IMAGES, STATION_GAP, stageHeightFor, type SceneLayout, type SceneMap } from './sceneMap'
 
 const SCENE_DIR = join(__dirname, '..', 'assets', 'antics', 'scene')
 const MAP = loadSceneMap(sceneJson)
@@ -233,6 +233,30 @@ describe('layoutScene on short stages', () => {
     // Floor stations anchored to the stage keep their place across its width though the props shrink.
     expect(x(short, 'cogitator-c')).toBeCloseTo(x(tall, 'cogitator-c'), 0)
     expect(x(short, 'cogitator-a')).toBeCloseTo(x(tall, 'cogitator-a'), 0)
+  })
+})
+
+describe('layoutShift', () => {
+  it('reads a floor-only move as a pure vertical shift: same unit, same props at the same x and size, all moved with the floor', () => {
+    // A chat at 1024x768 (scene span 600, unit capped by the span) with a card docked and gone: only the floor line moves.
+    const at = (floorY: number): SceneLayout => layoutScene(MAP, { width: 600, height: stageHeightFor(MAP, 600, floorY) })
+    const open = at(642)
+    const docked = at(460)
+    expect(docked.unit).toBe(open.unit)
+    expect(layoutShift(open, docked)).toBeCloseTo(460 - 642, 6)
+    expect(layoutShift(docked, open)).toBeCloseTo(642 - 460, 6)
+    for (const [index, prop] of open.props.entries()) {
+      expect(docked.props[index]!.box.x).toBeCloseTo(prop.box.x, 6)
+      expect(docked.props[index]!.box.y).toBeCloseTo(prop.box.y + 460 - 642, 6)
+    }
+  })
+
+  it('reads any other relayout as no shift: a new unit, a new width or another column', () => {
+    const tall = layoutScene(MAP, { width: 1128, height: stageHeightFor(MAP, 1128, 642) })
+    expect(layoutShift(tall, layoutScene(MAP, { width: 1128, height: stageHeightFor(MAP, 1128, 460) }))).toBeNull()
+    expect(layoutShift(tall, layoutScene(MAP, { width: 1000, height: stageHeightFor(MAP, 1000, 642) }))).toBeNull()
+    expect(layoutShift(tall, layoutScene(MAP, { width: 1128, height: tall.height }, { x: 40, width: 1128 }))).toBeNull()
+    expect(layoutShift(tall, layoutScene(MAP, { width: 1128, height: tall.height }))).toBe(0)
   })
 })
 

@@ -5,11 +5,11 @@ import { spritePlacement, spriteStyle } from '../mascot/sprite'
 import { AnticsBubbles, placeBubble, useBubble } from './AnticsBubble'
 import { DOODER_RISE, ROLE_SHEETS, sceneArt } from './anticsArt'
 import { NO_LINES, type Bubble, type BubbleLines } from './bubbles'
-import { addDooder, createAntics, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
+import { addDooder, carriedFlagsOf, carryDooder, createAntics, dooderSpecs, setState, stepAntics, type Antics, type DooderSpec } from './engine/behaviors'
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
 import { flingCap, listenForPokes } from './poke'
-import { layoutScene, loadSceneMap, sceneUnit, stageHeightFor, type SceneLayout } from './sceneMap'
+import { layoutScene, layoutShift, loadSceneMap, sceneUnit, stageHeightFor, type SceneLayout } from './sceneMap'
 import './anticsStage.css'
 
 /**
@@ -170,11 +170,56 @@ function sceneLayout(size: Size): SceneLayout | null {
   }
 }
 
-/** One laid-out scene's engine, the state each dooder was last told, and the cast its still frame (reduced motion) shows. */
+/**
+ * One running scene: its engine (laid out for `base`), the state each dooder was last told, the cast its still frame
+ * (reduced motion) shows, and `dy`, how far the stage's current layout lies below `base` (a floor-only move, drawn by
+ * offsetting every dooder rather than restarting the scene).
+ */
 interface Scene {
   antics: Antics
   told: Map<string, DooderSpec['state']>
   still: string | null
+  base: SceneLayout
+  dy: number
+}
+
+/**
+ * The surface of `to`'s scene a dooder standing on `from`'s surface `surfaceId` at `x` lands on, and its x there: the
+ * same surface (a deck by id, or the floor), at the same fraction of its width; the floor for one in the air or on a
+ * deck the new layout dropped.
+ */
+function carriedPoint(from: SceneLayout, to: SceneLayout, surfaceId: string | null, x: number): { surfaceId: string; x: number } {
+  const old = from.scene.surfaces.find((surface) => surface.id === surfaceId)
+  const next = old === undefined ? undefined : to.scene.surfaces.find((surface) => surface.id === old.id)
+  const [a, b] = old !== undefined && next !== undefined ? [old, next] : [{ x: 0, width: from.width }, { id: 'floor', x: 0, width: to.width }]
+  return { surfaceId: 'id' in b ? b.id : 'floor', x: b.x + (a.width > 0 ? (x - a.x) / a.width : 0) * b.width }
+}
+
+/**
+ * A new engine for `layout` that carries `previous`'s dooders over instead of starting from the doors: each keeps its
+ * role, state, lead and facing, at its place mapped onto the new layout (`carriedPoint`); a leaver keeps heading out.
+ * The step count carries on, so the scene never reads as restarted. Deterministic for the seed.
+ */
+function carriedScene(previous: Scene, layout: SceneLayout, seed: number): Scene {
+  const antics = createAntics(layout.scene, seed)
+  const old = previous.antics
+  antics.world.step = old.world.step
+  for (const spec of dooderSpecs(old)) {
+    const actor = old.world.actors.find((item) => item.id === spec.id)
+    if (actor === undefined) addDooder(antics, spec)
+    else carryDooder(antics, spec, { ...carriedPoint(previous.base, layout, actor.surfaceId, actor.x), facing: actor.facing }, carriedFlagsOf(old, spec.id))
+  }
+  return { antics, told: new Map(previous.told), still: null, base: layout, dy: 0 }
+}
+
+/**
+ * The scene for a new layout: the same engine shifted when only the floor line moved (`layoutShift`), the previous
+ * dooders carried over into a new engine for any other relayout, and a fresh scene the first time.
+ */
+function nextScene(previous: Scene | null, layout: SceneLayout, seed: number): Scene {
+  if (previous === null) return { antics: createAntics(layout.scene, seed), told: new Map(), still: null, base: layout, dy: 0 }
+  const dy = layoutShift(previous.base, layout)
+  return dy === null ? carriedScene(previous, layout, seed) : { ...previous, dy }
 }
 
 const EXITING: ReadonlySet<DooderSpec['state']> = new Set(['failed', 'leave'])
@@ -201,30 +246,71 @@ function syncCast(scene: Scene, cast: readonly DooderSpec[]): void {
   }
 }
 
-/** Places one actor's element at its pose; a role without the action's atlas shows its idle. */
-function drawActor(element: HTMLElement, actor: Actor, unit: number, still: boolean): void {
+/** The inline values last written to each actor element, so a frame writes only what changed. */
+const written = new WeakMap<HTMLElement, Map<string, string>>()
+
+/** Writes `value` to the element's style property or data attribute `key` only when it differs from the last write. */
+function writeChanged(element: HTMLElement, values: Record<string, string>): void {
+  let last = written.get(element)
+  if (last === undefined) written.set(element, last = new Map())
+  for (const [key, value] of Object.entries(values)) {
+    if (last.get(key) === value) continue
+    last.set(key, value)
+    if (key.startsWith('data-')) element.setAttribute(key, value)
+    else element.style.setProperty(key, value)
+  }
+}
+
+/** `value` (CSS px) rounded to the nearest whole device pixel at `dpr`. */
+function snapToDevice(value: number, dpr: number): number {
+  return Math.round(value * dpr) / dpr
+}
+
+/**
+ * The transform that draws a sprite box `width` wide at (`left`, `top`) on whole device pixels, so its pixel art is
+ * never resampled at a fractional offset; with the actor layer's `transform-origin: 0 0`. A mirrored sprite is flipped
+ * about its snapped right edge (`translate` there, then `scaleX(-1)`), so its own pixels land on whole device pixels
+ * too. Returns the transform and the drawn box's left and top (the bubble anchors on them).
+ */
+export function snappedTransform({ left, top, width, mirrored }: { left: number; top: number; width: number; mirrored: boolean }, dpr: number): { transform: string; left: number; top: number } {
+  const y = snapToDevice(top, dpr)
+  if (!mirrored) {
+    const x = snapToDevice(left, dpr)
+    return { transform: `translate(${x}px, ${y}px)`, left: x, top: y }
+  }
+  const right = snapToDevice(left + width, dpr)
+  return { transform: `translate(${right}px, ${y}px) scaleX(-1)`, left: right - width, top: y }
+}
+
+/**
+ * Places one actor's element at its pose, the scene's `dy` below its engine position; a role without the action's atlas
+ * shows its idle. The box moves by a 2D `transform` (no layout per frame), painted into the stage with no compositor
+ * layer of its own, its offset snapped to whole device pixels (`snappedTransform`) so the pixel art stays sharp; its
+ * drawn left and top are reported as `data-left`/`data-top`.
+ */
+function drawActor(element: HTMLElement, actor: Actor, { base, dy }: Scene, still: boolean): void {
   const sheet = ROLE_SHEETS[actor.role]
   const action = still || !(actor.action in sheet.atlas.actions) ? 'idle' : actor.action
   const pose = spritePlacement({ action, elapsed: still ? 0 : actor.elapsed, progress: actor.progress, facing: actor.facing,
-    x: actor.x, y: actor.y, scale: unit }, sheet)
+    x: actor.x, y: actor.y + dy, scale: base.unit }, sheet)
   const style = spriteStyle(pose)
-  Object.assign(element.style, {
-    display: '', left: `${pose.left}px`, top: `${pose.top}px`, width: `${pose.width}px`, height: `${pose.height}px`,
-    backgroundImage: style.backgroundImage, backgroundSize: style.backgroundSize, backgroundPosition: style.backgroundPosition,
-    transform: style.transform ?? ''
+  const drawn = snappedTransform(pose, window.devicePixelRatio || 1)
+  writeChanged(element, {
+    display: '', width: `${pose.width}px`, height: `${pose.height}px`, transform: drawn.transform,
+    'background-image': style.backgroundImage!, 'background-size': String(style.backgroundSize),
+    'background-position': String(style.backgroundPosition),
+    'data-left': String(drawn.left), 'data-top': String(drawn.top), 'data-action': action,
+    // The feet on the stage, for the observation surface (the drawn box runs a little below them).
+    'data-feet-x': String(Math.round(actor.x)), 'data-feet': String(Math.round(actor.y + dy))
   })
-  element.dataset.action = action
-  // The feet on the stage, for the observation surface (the drawn box runs a little below them).
-  element.dataset.feetX = String(Math.round(actor.x))
-  element.dataset.feet = String(Math.round(actor.y))
 }
 
 /**
  * Draws every dooder from the engine's state, one element each in the actor layer, writes the observation surface and
- * keeps the shown bubble over its speaker's head.
+ * keeps the shown bubble (if any) over its speaker's head.
  */
-function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean): void {
-  const { world } = antics
+function draw(stage: HTMLElement, scene: Scene, still: boolean, bubble: BubbleRef): void {
+  const { world } = scene.antics
   const layer = stage.querySelector<HTMLElement>('.antics-actors')!
   const stale = new Map([...layer.querySelectorAll<HTMLElement>('.antics-actor')].map((element) => [element.dataset.id, element]))
   for (const actor of world.actors) {
@@ -237,77 +323,87 @@ function draw(stage: HTMLElement, antics: Antics, unit: number, still: boolean):
       element.dataset.role = actor.role
       layer.append(element)
     }
-    drawActor(element, actor, unit, still)
+    drawActor(element, actor, scene, still)
   }
   for (const element of stale.values()) element.remove()
   stage.dataset.anticsActors = String(world.actors.length)
   stage.dataset.anticsStep = String(world.step)
-  placeBubble(stage)
+  if (bubble.current !== null) placeBubble(stage, bubble.current)
 }
+
+/** The shown bubble's element, kept by the stage so a frame never looks it up; null with none shown. */
+interface BubbleRef { current: HTMLElement | null }
 
 /**
  * The engine for this layout and seed, run by one animation loop while `active`, else drawn once (still under reduced
- * motion). A new layout lays the scene out afresh; a cast change only adds, retasks and sends off dooders.
+ * motion). A new layout moves the scene (`nextScene`): it never starts it again from the doors; a cast change only
+ * adds, retasks and sends off dooders.
  */
-function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean }): Scene | null {
+function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean; bubble: BubbleRef }): Scene | null {
   // The cast is compared by value: a parent's new array with the same dooders changes nothing.
   const castKey = JSON.stringify(cast)
-  const scene = useMemo<Scene | null>(() => layout === null ? null : { antics: createAntics(layout.scene, seed), told: new Map(), still: null },
-    [layout, seed])
-  const { active, reduced } = motion
+  const last = useRef<{ scene: Scene; seed: number } | null>(null)
+  const scene = useMemo<Scene | null>(() => {
+    if (layout === null) return null
+    const previous = last.current?.seed === seed ? last.current.scene : null
+    const next = nextScene(previous, layout, seed)
+    last.current = { scene: next, seed }
+    return next
+  }, [layout, seed])
+  const { active, reduced, bubble } = motion
   useEffect(() => {
     const element = stage.current!
-    if (scene === null || layout === null) return undefined
+    if (scene === null) return undefined
     const { antics } = scene
     syncCast(scene, JSON.parse(castKey) as DooderSpec[])
     if (reduced) {
       // One still frame per cast, a little after it changed, so the dooders stand about the scene, not in the doors.
       if (scene.still !== castKey) for (let index = 0; index < STILL_STEPS; index++) stepAntics(antics)
       scene.still = castKey
-      draw(element, antics, layout.unit, true)
+      draw(element, scene, true, bubble)
       return undefined
     }
-    draw(element, antics, layout.unit, false)
+    draw(element, scene, false, bubble)
     if (!active) return undefined
     let handle = 0
     let previous: number | null = null
     const frame = (time: number): void => {
       const steps = advance(antics.world, previous === null ? 0 : time - previous, [], () => stepAntics(antics))
       previous = time
-      if (steps > 0) draw(element, antics, layout.unit, false)
+      if (steps > 0) draw(element, scene, false, bubble)
       handle = requestAnimationFrame(frame)
     }
     handle = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(handle)
-  }, [stage, scene, layout, active, reduced, castKey])
+  }, [stage, scene, active, reduced, castKey, bubble])
   return scene
 }
 
 /**
  * Lets the person poke and fling the running scene's dooders from empty backdrop space on the stage's surface
  * (`poke.ts`); the impulse goes to the engine's next step, and the stage reports it as `data-antics-last-poke`
- * (`poke <id>` or `fling <id>`). Never while the scene is still (reduced motion) or out of sight: a still frame shows no
- * fling.
+ * (`poke <id>` or `fling <id>`) and counts it in `data-antics-poke-seq` (so a repeat poke of the same dooder shows).
+ * Never while the scene is still (reduced motion) or out of sight: a still frame shows no fling.
  */
-function usePokes(stage: RefObject<HTMLElement>, scene: Scene | null, layout: SceneLayout | null, active: boolean): string {
-  const [last, setLast] = useState('none')
+function usePokes(stage: RefObject<HTMLElement>, scene: Scene | null, active: boolean): { last: string; seq: number } {
+  const [last, setLast] = useState({ last: 'none', seq: 0 })
   useEffect(() => {
     const element = stage.current!
-    if (!active || scene === null || layout === null) return undefined
-    const rise = DOODER_RISE * layout.unit
+    if (!active || scene === null) return undefined
+    const rise = DOODER_RISE * scene.base.unit
     return listenForPokes(element.parentElement!, {
       rise,
       dooders: () => {
         const origin = element.querySelector('.antics-scene')!.getBoundingClientRect()
-        return scene.antics.world.actors.map((actor) => ({ id: actor.id, x: origin.left + actor.x, y: origin.top + actor.y,
-          cap: flingCap(actor.y, rise) }))
+        return scene.antics.world.actors.map((actor) => ({ id: actor.id, x: origin.left + actor.x, y: origin.top + actor.y + scene.dy,
+          cap: flingCap(actor.y + scene.dy, rise) }))
       },
       send: (input) => {
         scene.antics.world.pending.push(input)
-        setLast(`${input.kind} ${input.id}`)
+        setLast((previous) => ({ last: `${input.kind} ${input.id}`, seq: previous.seq + 1 }))
       }
     })
-  }, [stage, scene, layout, active])
+  }, [stage, scene, active])
   return last
 }
 
@@ -349,12 +445,17 @@ function AnticsScene({ layout }: { layout: SceneLayout | null }): JSX.Element {
 }
 
 /**
- * The stage's speech bubble (`AnticsBubble.tsx`), placed over its speaker as it appears and on each drawn frame. Bubbles
- * keep coming under reduced motion, over the still frame; never while the stage is out of sight or not laid out.
+ * The stage's speech bubble (`AnticsBubble.tsx`), placed over its speaker as it appears and, while it is shown, on each
+ * drawn frame (`shown` keeps its element for the loop). Bubbles keep coming under reduced motion, over the still frame;
+ * never while the stage is out of sight or not laid out.
  */
-function useStageBubble(stage: RefObject<HTMLElement>, { cast, seed, lines = NO_LINES }: Props, layout: SceneLayout | null, running: boolean): Bubble | null {
+function useStageBubble(stage: RefObject<HTMLElement>, { cast, seed, lines = NO_LINES }: Props, layout: SceneLayout | null, { running, shown }: { running: boolean; shown: BubbleRef }): Bubble | null {
   const bubble = useBubble(cast, lines, seed, running && layout !== null)
-  useLayoutEffect(() => placeBubble(stage.current!), [stage, bubble, layout])
+  useLayoutEffect(() => {
+    const element = stage.current!
+    shown.current = element.parentElement?.querySelector<HTMLElement>(':scope > .antics-bubbles > .antics-bubble') ?? null
+    if (shown.current !== null) placeBubble(element, shown.current)
+  }, [stage, bubble, layout, shown])
   return bubble
 }
 
@@ -367,10 +468,11 @@ export function AnticsStage(props: Props): JSX.Element {
   const reduced = useMotionPreference()
   const layout = useMemo(() => sceneLayout(size), [size])
   const active = visible && shown && !reduced && layout !== null
-  const scene = useStageLoop(stage, layout, { cast, seed }, { active, reduced })
-  const lastPoke = usePokes(stage, scene, layout, active)
+  const shownBubble = useRef<HTMLElement | null>(null)
+  const scene = useStageLoop(stage, layout, { cast, seed }, { active, reduced, bubble: shownBubble })
+  const poke = usePokes(stage, scene, active)
   useFloorBand(stage, size.band)
-  const bubble = useStageBubble(stage, props, layout, visible && shown)
+  const bubble = useStageBubble(stage, props, layout, { running: visible && shown, shown: shownBubble })
   const backdrop = sceneArt('backdrop')
   return (
     <>
@@ -378,7 +480,7 @@ export function AnticsStage(props: Props): JSX.Element {
         data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
         data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
         data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
-        data-antics-last-poke={lastPoke} style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
+        data-antics-last-poke={poke.last} data-antics-poke-seq={poke.seq} style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
         <AnticsScene layout={layout} />
       </div>
       <AnticsBubbles bubble={bubble} />

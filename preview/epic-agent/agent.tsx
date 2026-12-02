@@ -959,9 +959,14 @@ function anticsObservations(): Record<string, unknown> | null {
     cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor, index) => {
       const box = actor.getBoundingClientRect()
       // The lead is the cast's first dooder (`chatCast`), drawn first.
+      // The drawn transform's offset (the box's corner, or a mirrored box's right edge) in device pixels: whole numbers
+      // when the sprite is snapped and its pixel art is not resampled.
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(actor).transform)
+      const device = [matrix.m41, matrix.m42].map((value) => Math.round(value * devicePixelRatio * 1000) / 1000)
       return { role: actor.dataset.role, lead: index === 0 && actor.dataset.role === leadRole, action: actor.dataset.action,
         left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), feet: Math.round(stageTop + Number(actor.dataset.feet)),
-        visible: actorVisibility(actor, stage.parentElement!), inBand: inBand(actor, stage) }
+        visible: actorVisibility(actor, stage.parentElement!), inBand: inBand(actor, stage), device,
+        snapped: device.every((value) => Math.abs(value - Math.round(value)) < 0.01) }
     }),
     lead: stage.dataset.anticsLead, roles: stage.dataset.anticsRoles, states: stage.dataset.anticsStates,
     // Each Techmarine (the lead of a repair chat's stage, or a visitor): its state (`data-antics-states`, by cast order) and action.
