@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { DYNAMIC_TYPE_LIMITS, MAX_DYNAMIC_WORKER_TYPES } from './archetypes'
 import { MAX_REPORT_BYTES, PETITION_KINDS } from './cult'
 import type { DomainErrorCode } from '../domain/errors'
+import { JOB_REMOTE_KINDS, JOB_STATES } from './jobs'
 import { MAX_CAP } from './runState'
 
 /** A mailbox message body, in UTF-8 bytes (the agent mail limit, `AGENT_MAIL_LIMITS.bodyBytes`). */
@@ -55,7 +56,11 @@ export const CULT_OPERATION_NAMES = [
   'cult_list_worker_types',
   'cult_retire_worker_type',
   'cult_record_synthesis',
-  'cult_publish_shrine'
+  'cult_publish_shrine',
+  'cult_record_job',
+  'cult_record_verdict',
+  'cult_withdraw_job',
+  'cult_list_jobs'
 ] as const
 export type CultOperationName = (typeof CULT_OPERATION_NAMES)[number]
 
@@ -141,6 +146,43 @@ export const cultPublishShrineArgsSchema = z.strictObject({
   path: z.string().min(1).max(4096).regex(LINE, 'Use one path.').describe('The file, relative to the run\'s work dir or absolute inside it: png, jpg, jpeg, svg or html, at most 10 MiB.')
 })
 
+/** A job the Job hunter records (slot `job_hunter`): one https posting; the board refuses a URL it already holds. */
+export const cultRecordJobArgsSchema = z.strictObject({
+  company: line(200),
+  title: line(200),
+  url: z.url({ protocol: /^https$/ }).max(2000).describe('The posting, https only; one per run.'),
+  location: line(200),
+  remote: z.enum(JOB_REMOTE_KINDS),
+  salaryText: z.string().trim().max(200).regex(LINE).describe('The salary as the posting states it; empty when it states none.'),
+  salaryMin: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  salaryMax: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).optional().describe('ISO 4217, such as USD.'),
+  source: line(500).describe('Where the posting was found.'),
+  matchRationale: z.string().trim().min(1).max(4000).regex(LONG_TEXT).describe('Why it fits the charter, at most 4000 characters.'),
+  evidence: z.string().trim().min(1).max(4000).regex(LONG_TEXT).describe('What the posting says that shows it, at most 4000 characters.')
+}).refine((job) => job.salaryMin === undefined || job.salaryMax === undefined || job.salaryMin <= job.salaryMax, {
+  path: ['salaryMax'],
+  message: 'The salary maximum is below its minimum.'
+})
+export type CultRecordJobArgs = z.infer<typeof cultRecordJobArgsSchema>
+
+/** The Disgruntled Recruiter's verdict on a job (slot `disgruntled_recruiter`); a reject is final. */
+export const cultRecordVerdictArgsSchema = z.strictObject({
+  jobId: id.describe('The job (cj_<id>).'),
+  verdict: z.enum(['keep', 'reject']),
+  reason: z.string().trim().min(1).max(2000).regex(LONG_TEXT).describe('Why, at most 2000 characters.')
+})
+export type CultRecordVerdictArgs = z.infer<typeof cultRecordVerdictArgsSchema>
+
+/** The Magos withdraws a job from the board, with a reason. */
+export const cultWithdrawJobArgsSchema = z.strictObject({
+  jobId: id.describe('The job (cj_<id>).'),
+  reason: line(2000).describe('Why it leaves the board.')
+})
+
+/** The run's board, or only the jobs in one state. */
+export const cultListJobsArgsSchema = z.strictObject({ state: z.enum(JOB_STATES).optional() })
+
 const operation = <N extends CultOperationName, A extends z.ZodType>(op: N, args: A) => z.strictObject({ op: z.literal(op), args })
 
 /** Each cult operation as the pipe carries it, without the request's authority fields. */
@@ -157,7 +199,11 @@ export const CULT_OPERATION_SCHEMAS = [
   operation('cult_list_worker_types', none),
   operation('cult_retire_worker_type', cultRetireWorkerTypeArgsSchema),
   operation('cult_record_synthesis', cultRecordSynthesisArgsSchema),
-  operation('cult_publish_shrine', cultPublishShrineArgsSchema)
+  operation('cult_publish_shrine', cultPublishShrineArgsSchema),
+  operation('cult_record_job', cultRecordJobArgsSchema),
+  operation('cult_record_verdict', cultRecordVerdictArgsSchema),
+  operation('cult_withdraw_job', cultWithdrawJobArgsSchema),
+  operation('cult_list_jobs', cultListJobsArgsSchema)
 ] as const
 export type CultOperation = z.infer<(typeof CULT_OPERATION_SCHEMAS)[number]>
 
@@ -172,10 +218,21 @@ export const MAGOS_OPERATIONS: readonly CultOperationName[] = [
   'cult_create_worker_type',
   'cult_list_worker_types',
   'cult_retire_worker_type',
-  'cult_record_synthesis'
+  'cult_record_synthesis',
+  'cult_withdraw_job'
 ]
 /** The operations only an acolyte may send. */
 export const ACOLYTE_OPERATIONS: readonly CultOperationName[] = ['cult_conclude_service']
+/**
+ * The Job hunt board operations only one roster slot of a `job_hunt` run may send: anyone else is `unauthorized`, and
+ * outside a `job_hunt` run they are `invalid_state`. Every acolyte sees their tools; main enforces the slot.
+ */
+export const SLOT_OPERATIONS: Readonly<Partial<Record<CultOperationName, string>>> = {
+  cult_record_job: 'job_hunter',
+  cult_record_verdict: 'disgruntled_recruiter'
+}
+/** The operations of a `job_hunt` run only: `invalid_state` in any other archetype. */
+export const JOB_HUNT_OPERATIONS: readonly CultOperationName[] = ['cult_record_job', 'cult_record_verdict', 'cult_withdraw_job', 'cult_list_jobs']
 /** The operations whose text runs past the shared request bound: a 32 KiB chronicle, report or synthesis, a 16 KiB order. */
 export const LONG_TEXT_OPERATIONS: readonly string[] = ['cult_conclude_run', 'cult_conclude_service', 'cult_order_all', 'cult_record_synthesis']
 
@@ -298,6 +355,37 @@ export const cultSynthesisResultSchema = z.strictObject({ draftRevision: z.numbe
 /** The published Shrine: its path inside the work dir, as given resolved, its kind and its new revision. */
 export const cultShrineResultSchema = z.strictObject({ shrinePath: z.string().max(4096), kind: z.enum(['image', 'html']), revision: z.string().max(80) })
 
+/** How many jobs `cult_list_jobs` returns: the board's oldest first. */
+export const MAX_LISTED_JOBS = 30
+const jobVerdictResult = z.strictObject({
+  kind: z.enum(['recruiter', 'fact_check']),
+  verdict: z.enum(['keep', 'reject', 'verified', 'refuted']),
+  reason: z.string().max(4000),
+  at: z.string().max(40)
+})
+export const cultRecordJobResultSchema = z.strictObject({ jobId: z.string().max(80) })
+export const cultRecordVerdictResultSchema = z.strictObject({ jobId: z.string().max(80), verdict: z.enum(['keep', 'reject']), state: z.enum(JOB_STATES) })
+export const cultWithdrawJobResultSchema = z.strictObject({ jobId: z.string().max(80), state: z.literal('withdrawn') })
+/**
+ * The board: each job with its derived state and its latest verdict of each kind. Text fields are shortened to keep
+ * the reply under the cult reply bound; `total` counts every matching job, `truncated` says whether some were left out.
+ */
+export const cultListJobsResultSchema = z.strictObject({
+  jobs: z.array(z.strictObject({
+    jobId: z.string().max(80),
+    company: z.string().max(200),
+    title: z.string().max(200),
+    url: z.string().max(2000),
+    state: z.enum(JOB_STATES),
+    recruiter: jobVerdictResult.nullable(),
+    factCheck: jobVerdictResult.nullable(),
+    withdrawnReason: z.string().max(2000).nullable()
+  })).max(MAX_LISTED_JOBS),
+  total: z.number().int().min(0),
+  truncated: z.boolean()
+})
+export type CultListJobsResult = z.infer<typeof cultListJobsResultSchema>
+
 /** Every cult result, for the pipe's reply schema; each command parses its own. */
 export const CULT_RESULT_SCHEMAS = [
   cultStatusResultSchema,
@@ -312,7 +400,11 @@ export const CULT_RESULT_SCHEMAS = [
   cultWorkerTypesResultSchema,
   cultRetireWorkerTypeResultSchema,
   cultSynthesisResultSchema,
-  cultShrineResultSchema
+  cultShrineResultSchema,
+  cultRecordJobResultSchema,
+  cultRecordVerdictResultSchema,
+  cultWithdrawJobResultSchema,
+  cultListJobsResultSchema
 ] as const
 
 // --- errors ----------------------------------------------------------------------------------------------------
@@ -338,6 +430,9 @@ export const CULT_ERROR_CODES = [
   'worker_type_assigned',
   'worker_type_unknown',
   'shrine_refused',
+  'job_duplicate',
+  'job_rejected',
+  'verdict_exists',
   'invalid_state'
 ] as const satisfies readonly DomainErrorCode[]
 type CultErrorCode = (typeof CULT_ERROR_CODES)[number]
@@ -363,6 +458,9 @@ export const CULT_ERROR_MESSAGES: Readonly<Record<CultErrorCode, string>> = {
   worker_type_assigned: 'An acolyte has held that worker type: it can no longer be retired.',
   worker_type_unknown: 'The run has no active worker type with that id. List them with cult_list_worker_types.',
   shrine_refused: 'A Shrine is one png, jpg, jpeg, svg or html file of at most 10 MiB inside this run\'s work dir (no symlink out of it).',
+  job_duplicate: 'This run already recorded a job with that URL. List them with cult_list_jobs.',
+  job_rejected: 'The recruiter rejected that job; a reject is final.',
+  verdict_exists: 'The recruiter already kept that job.',
   invalid_state: 'The run is not in a state that allows this.'
 }
 

@@ -36,7 +36,8 @@ import * as runs from './cultRuns'
 import * as plans from './cultPlanRecords'
 import type { FoundingFiles } from './cultRules'
 import * as jobs from './cultJobs'
-import type { CultJobDetail } from '../../shared/cults/jobs'
+import type { CultJobDetail, JobState } from '../../shared/cults/jobs'
+import type { CultRecordJobArgs, CultRecordVerdictArgs } from '../../shared/cults/cultControl'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
@@ -93,6 +94,12 @@ export interface CultStore {
   latestSynthesis(runId: string): plans.SynthesisView | null
   /** Job hunt: the run's job board, oldest job first, each with its verdicts, resumes and derived state. */
   listJobs(runId: string): CultJobDetail[]
+  /** Job hunt: a job a member found, with its `job_recorded` event; a URL the run holds is `job_duplicate`. */
+  recordJob(runId: string, chatId: string, job: CultRecordJobArgs): { jobId: string }
+  /** Job hunt: a recruiter keep or reject with its event; after a reject `job_rejected`, a second keep `verdict_exists`. */
+  recordVerdict(runId: string, chatId: string, verdict: CultRecordVerdictArgs): { jobId: string; verdict: 'keep' | 'reject'; state: JobState }
+  /** Job hunt: takes a job off the board with a reason and its `job_withdrawn` event. */
+  withdrawJob(runId: string, chatId: string, withdrawal: { jobId: string; reason: string }): { jobId: string; state: 'withdrawn' }
 }
 
 export function createCultStore(options: { db: Db; now?: () => string; documents?: StoreContext['documents'] }): CultStore {
@@ -138,6 +145,9 @@ export function createCultStore(options: { db: Db; now?: () => string; documents
     getPlanBinding: (runId) => plans.getPlanBinding(ctx, runId),
     recordSynthesis: (runId, memberChatId, input) => plans.recordSynthesis(ctx, runId, memberChatId, input),
     latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId),
-    listJobs: (runId) => jobs.listJobs(ctx, runId)
+    listJobs: (runId) => jobs.listJobs(ctx, runId),
+    recordJob: (runId, chatId, job) => jobs.recordJob(ctx, runId, chatId, job),
+    recordVerdict: (runId, chatId, verdict) => jobs.recordVerdict(ctx, runId, chatId, verdict),
+    withdrawJob: (runId, chatId, withdrawal) => jobs.withdrawJob(ctx, runId, chatId, withdrawal)
   }
 }

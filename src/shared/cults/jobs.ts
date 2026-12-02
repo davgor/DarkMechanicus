@@ -6,7 +6,7 @@
  */
 import { z } from 'zod'
 
-const JOB_REMOTE_KINDS = ['remote', 'hybrid', 'onsite', 'unknown'] as const
+export const JOB_REMOTE_KINDS = ['remote', 'hybrid', 'onsite', 'unknown'] as const
 export type JobRemote = (typeof JOB_REMOTE_KINDS)[number]
 
 const JOB_VERDICT_KINDS = ['recruiter', 'fact_check'] as const
@@ -21,8 +21,15 @@ export type JobVerdict = (typeof RECRUITER_VERDICTS)[number] | (typeof FACT_CHEC
  * waiting for a recruiter, kept without a targeted resume, its latest resume not fact-checked, that check refuted, or
  * verified and ready.
  */
-const JOB_STATES = ['withdrawn', 'rejected', 'candidate', 'resume_pending', 'fact_check_pending', 'refuted', 'ready'] as const
-type JobState = (typeof JOB_STATES)[number]
+export const JOB_STATES = ['withdrawn', 'rejected', 'candidate', 'resume_pending', 'fact_check_pending', 'refuted', 'ready'] as const
+export type JobState = (typeof JOB_STATES)[number]
+
+/** How many of a run's jobs stand in each state, every state present. */
+export function countJobs(jobs: readonly Pick<CultJobDetail, 'state'>[]): Record<JobState, number> {
+  const counts = Object.fromEntries(JOB_STATES.map((state) => [state, 0])) as Record<JobState, number>
+  for (const job of jobs) counts[job.state] += 1
+  return counts
+}
 
 const text = (max: number) => z.string().trim().min(1).max(max)
 const SHA256 = /^[0-9a-f]{64}$/

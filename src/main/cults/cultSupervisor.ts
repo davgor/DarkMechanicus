@@ -34,6 +34,7 @@ import {
   type RunStartInput
 } from '../../shared/cults/cult'
 import type { MemberActivity } from '../../shared/cults/cultApi'
+import { countJobs, type JobState } from '../../shared/cults/jobs'
 import { type AbortReason, backstopMs, isExpired, remainingMs, type ShutdownReason } from '../../shared/cults/runState'
 import { ompFilePaths } from '../terminals/ompSession'
 import type { TerminalSessions } from '../terminals/terminalSessions'
@@ -47,18 +48,22 @@ import { schedule, type SupervisorClock, systemClock } from './runTimer'
 
 export const CULT_CHANGED = 'cult_changed'
 
-/** What `cult_changed` carries: the run as it is now, with its members (each with its live activity) and petitions. */
+/**
+ * What `cult_changed` carries: the run as it is now, with its members (each with its live activity), petitions and
+ * how many of its jobs stand in each state (all zero outside a Job hunt run).
+ */
 export interface CultRunSnapshot {
   run: CultRunView
   members: (CultMemberView & { activity: MemberActivity | null })[]
   petitions: CultPetitionView[]
+  jobCounts: Record<JobState, number>
 }
 
 /** A run's overrides of its cult's defaults. */
 type RunOptions = Omit<RunStartInput, 'workDir'>
 
 interface CultSupervisorDeps {
-  cults: Pick<CultStore, 'getRun' | 'transitionRun' | 'listMembers' | 'updateMember' | 'createPetition' | 'decidePetition' | 'getPetition' | 'listPetitions' | 'appendEvent' | 'activeRunsOnStartup' | 'slotCoverage' | 'raiseCap'>
+  cults: Pick<CultStore, 'getRun' | 'transitionRun' | 'listMembers' | 'updateMember' | 'createPetition' | 'decidePetition' | 'getPetition' | 'listPetitions' | 'appendEvent' | 'activeRunsOnStartup' | 'slotCoverage' | 'raiseCap' | 'listJobs'>
   launcher: Pick<CultLauncher, 'launch' | 'startAcolyte' | 'endMember'>
   /** `onLaunch` lets a member relaunched while its run is paused be told the paused state again. */
   terminals: Pick<TerminalSessions, 'onExit' | 'isRunning' | 'attachGrant' | 'detachGrant'> & Partial<Pick<TerminalSessions, 'onLaunch'>>
@@ -172,7 +177,7 @@ function supervised(s: State, runId: string): Supervised {
 
 function snapshot(s: State, runId: string): CultRunSnapshot {
   const members = s.deps.cults.listMembers(runId).map((member) => ({ ...member, activity: isLive(member) ? s.activity.of(member.chatId) : null }))
-  return { run: requireRun(s, runId), members, petitions: s.deps.cults.listPetitions(runId) }
+  return { run: requireRun(s, runId), members, petitions: s.deps.cults.listPetitions(runId), jobCounts: countJobs(s.deps.cults.listJobs(runId)) }
 }
 
 function emit(s: State, runId: string): CultRunSnapshot {

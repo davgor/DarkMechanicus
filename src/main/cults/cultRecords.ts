@@ -32,7 +32,7 @@ export interface StoreContext {
   documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult' | 'storedFile'>
 }
 
-export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co' | 'cd'): string => `${prefix}_${newUlid()}`
+export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co' | 'cd' | 'cj' | 'cv'): string => `${prefix}_${newUlid()}`
 
 /** Validates input at the store boundary; a refusal is `invalid_input` carrying zod's issues. */
 export function parseInput<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {

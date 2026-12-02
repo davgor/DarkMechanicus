@@ -3,7 +3,7 @@
  * The supervisor is a small stand-in that resolves the caller from the store as the real one does from its live runs, so
  * a test can hold a caller whose run has just paused or ended; the pipe-level suite is `cultControl.test.ts`.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -14,6 +14,8 @@ import type { CultInput, CultMemberView, CultRunView } from '../../shared/cults/
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { createCultDispatcher, planTargetRevision, type CultCommandDeps } from './cultCommands'
+import { createCultDocuments, type CultDocuments } from './cultDocuments'
+import { createCultPipeline } from './cultPipeline'
 import { createCultStore, type CultStore } from './cultStore'
 
 const MIN = 60_000
@@ -35,6 +37,7 @@ interface Fixture {
   dir: string
   db: Db
   store: CultStore
+  documents: CultDocuments
   clock: { ms: number }
   /** Each `concludeMember` call, as `runId:chatId`. */
   concluded: string[]
@@ -46,7 +49,8 @@ beforeEach(() => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-cult-commands-'))
   const db = openAppDatabase(dir)
   const clock = { ms: T0 }
-  f = { dir, db, store: createCultStore({ db, now: () => new Date(clock.ms).toISOString() }), clock, concluded: [] }
+  const documents = createCultDocuments({ userData: join(dir, 'userData') })
+  f = { dir, db, store: createCultStore({ db, documents, now: () => new Date(clock.ms).toISOString() }), documents, clock, concluded: [] }
 })
 
 afterEach(() => {
@@ -214,5 +218,152 @@ describe('cult dispatcher: the target revision a specialist saw', () => {
     })
     expect(await revision(run)).toBe('saved 0, draft 0')
     expect(asked).toEqual([`${WORK}:ep_target`])
+  })
+})
+
+/** The Job hunt roster's slot holders, each chat id the slot's own name. */
+const HUNT_SLOTS = { hunter: 'job_hunter', recruiter: 'disgruntled_recruiter', outsourcer: 'outsourcing_recruiter' } as const
+
+/** A running Job hunt run with its Magos `mg` and one acolyte in each required slot (chat id = slot id). */
+async function huntRun(): Promise<CultRunView> {
+  writeFileSync(join(f.dir, 'resume.md'), '# Me')
+  const resume = (await f.documents.stage([join(f.dir, 'resume.md')]))[0]!.stagedId
+  const run = f.store.startRun(f.store.createCult({ ...GENERAL, archetype: 'job_hunt', documents: [resume] }).id, { workDir: WORK })
+  f.store.transitionRun(run.id, { type: 'started' })
+  f.store.addMember(run.id, { chatId: 'mg', role: 'magos', displayName: 'Magos Ferrum' })
+  for (const slotId of Object.values(HUNT_SLOTS)) f.store.addMember(run.id, { chatId: slotId, role: 'acolyte', slotId })
+  return f.store.getRun(run.id)!
+}
+
+const JOB = {
+  company: 'Acme', title: 'Staff Engineer', url: 'https://acme.example/jobs/1', location: 'Remote (US)', remote: 'remote',
+  salaryText: '$180k-$220k', salaryMin: 180000, salaryMax: 220000, currency: 'USD', source: 'Acme careers',
+  matchRationale: 'Remote, over the floor.', evidence: 'The posting states the band.'
+}
+
+const recordJob = async (chatId: string = HUNT_SLOTS.hunter, job: object = JOB): Promise<string> =>
+  ((await send(chatId, 'cult_record_job', job)) as { jobId: string }).jobId
+const verdict = (jobId: string, value: 'keep' | 'reject', chatId: string = HUNT_SLOTS.recruiter) =>
+  send(chatId, 'cult_record_verdict', { jobId, verdict: value, reason: `${value}: the band.` })
+
+describe('cult dispatcher: the Job hunt board is the right of one slot (DM-1130 c1)', () => {
+  it('lets the Job hunter record a job and the Disgruntled Recruiter keep or reject one', async () => {
+    const run = await huntRun()
+    const kept = await recordJob()
+    const rejected = await recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/2' })
+    expect(await verdict(kept, 'keep')).toEqual({ jobId: kept, verdict: 'keep', state: 'resume_pending' })
+    expect(await verdict(rejected, 'reject')).toEqual({ jobId: rejected, verdict: 'reject', state: 'rejected' })
+    const board = f.store.listJobs(run.id)
+    expect(board.map((entry) => [entry.job.id, entry.state, entry.job.recordedBy])).toEqual([[kept, 'resume_pending', 'job_hunter'], [rejected, 'rejected', 'job_hunter']])
+    expect(board[0]!.job).toMatchObject({ salaryMin: 180000, salaryMax: 220000, currency: 'USD', remote: 'remote' })
+    expect(board[0]!.verdicts[0]).toMatchObject({ kind: 'recruiter', verdict: 'keep', memberId: 'disgruntled_recruiter', reason: 'keep: the band.' })
+  })
+
+  it('refuses a recruiter recording a job, and every other slot, the Magos included, with unauthorized; no row', async () => {
+    const run = await huntRun()
+    for (const chatId of [HUNT_SLOTS.recruiter, HUNT_SLOTS.outsourcer, 'mg'])
+      await expect(send(chatId, 'cult_record_job', JOB), chatId).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(f.store.listJobs(run.id)).toEqual([])
+    const jobId = await recordJob()
+    for (const chatId of [HUNT_SLOTS.hunter, HUNT_SLOTS.outsourcer, 'mg'])
+      await expect(verdict(jobId, 'keep', chatId), chatId).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(f.store.listJobs(run.id)[0]!.verdicts).toEqual([])
+  })
+
+  it('refuses every board operation outside a Job hunt run with invalid_state, and withdrawing to an acolyte', async () => {
+    running(['Acolyte Brass'])
+    await expect(send('ac_1', 'cult_record_job', JOB)).rejects.toMatchObject({ code: 'invalid_state' })
+    await expect(send('ac_1', 'cult_record_verdict', { jobId: 'cj_1', verdict: 'keep', reason: 'Fits.' })).rejects.toMatchObject({ code: 'invalid_state' })
+    await expect(send('mg', 'cult_withdraw_job', { jobId: 'cj_1', reason: 'Closed.' })).rejects.toMatchObject({ code: 'invalid_state' })
+    await expect(send('mg', 'cult_list_jobs')).rejects.toMatchObject({ code: 'invalid_state' })
+    await expect(send('ac_1', 'cult_withdraw_job', { jobId: 'cj_1', reason: 'Closed.' })).rejects.toMatchObject({ code: 'unauthorized' })
+  })
+})
+
+describe('cult dispatcher: the board\'s own rules (DM-1130 c2)', () => {
+  it('refuses a second job with the same URL in the run with job_duplicate, keeping one row', async () => {
+    const run = await huntRun()
+    await recordJob()
+    await expect(recordJob(HUNT_SLOTS.hunter, { ...JOB, company: 'Acme Again' })).rejects.toMatchObject({ code: 'job_duplicate' })
+    expect(f.store.listJobs(run.id)).toHaveLength(1)
+  })
+
+  it('makes a reject final: any later verdict is job_rejected, and cult_list_jobs reports it rejected', async () => {
+    await huntRun()
+    const jobId = await recordJob()
+    await verdict(jobId, 'reject')
+    await expect(verdict(jobId, 'keep')).rejects.toMatchObject({ code: 'job_rejected' })
+    await expect(verdict(jobId, 'reject')).rejects.toMatchObject({ code: 'job_rejected' })
+    const listed = await send(HUNT_SLOTS.outsourcer, 'cult_list_jobs')
+    expect(listed).toEqual({
+      jobs: [{
+        jobId, company: 'Acme', title: 'Staff Engineer', url: JOB.url, state: 'rejected', factCheck: null, withdrawnReason: null,
+        recruiter: { kind: 'recruiter', verdict: 'reject', reason: 'reject: the band.', at: new Date(T0).toISOString() }
+      }],
+      total: 1, truncated: false
+    })
+  })
+
+  it('refuses a second keep with verdict_exists, yet takes a later reject; a missing job is not_found', async () => {
+    await huntRun()
+    const jobId = await recordJob()
+    await verdict(jobId, 'keep')
+    await expect(verdict(jobId, 'keep')).rejects.toMatchObject({ code: 'verdict_exists' })
+    expect(await verdict(jobId, 'reject')).toMatchObject({ state: 'rejected' })
+    await expect(verdict('cj_missing', 'keep')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('lets the Magos withdraw a job once; a withdrawn job takes no verdict and lists by state', async () => {
+    await huntRun()
+    const jobId = await recordJob()
+    await recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/2' })
+    expect(await send('mg', 'cult_withdraw_job', { jobId, reason: 'Posting closed.' })).toEqual({ jobId, state: 'withdrawn' })
+    await expect(send('mg', 'cult_withdraw_job', { jobId, reason: 'Again.' })).rejects.toMatchObject({ code: 'invalid_state' })
+    await expect(verdict(jobId, 'keep')).rejects.toMatchObject({ code: 'invalid_state' })
+    const withdrawn = (await send('mg', 'cult_list_jobs', { state: 'withdrawn' })) as { jobs: { jobId: string; withdrawnReason: string }[]; total: number }
+    expect(withdrawn.jobs.map((job) => [job.jobId, job.withdrawnReason])).toEqual([[jobId, 'Posting closed.']])
+    expect(withdrawn.total).toBe(1)
+    expect(await send('mg', 'cult_list_jobs', { state: 'candidate' })).toMatchObject({ total: 1, truncated: false })
+  })
+})
+
+describe('cult dispatcher: the board while the run is paused (DM-1130)', () => {
+  it('refuses board writes while the run is paused, recording nothing', async () => {
+    const run = await huntRun()
+    const jobId = await recordJob()
+    f.store.transitionRun(run.id, { type: 'pause' })
+    await expect(recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/9' })).rejects.toMatchObject({ code: 'run_paused' })
+    await expect(verdict(jobId, 'keep')).rejects.toMatchObject({ code: 'run_paused' })
+    await expect(send('mg', 'cult_withdraw_job', { jobId, reason: 'Closed.' })).rejects.toMatchObject({ code: 'run_paused' })
+    expect(f.store.listJobs(run.id).map((entry) => entry.state)).toEqual(['candidate'])
+  })
+})
+
+describe('cult dispatcher: each board write is one transaction with its pipeline event (DM-1130 c3)', () => {
+  const pipelineOf = () => createCultPipeline({ db: f.db, cults: f.store, endpointOf: () => null, readInbox: () => Promise.reject(new Error('No inbox here.')) })
+
+  it('writes job_recorded, job_kept, job_rejected and job_withdrawn events, and the pipeline lists them', async () => {
+    const run = await huntRun()
+    const kept = await recordJob()
+    const rejected = await recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/2' })
+    await verdict(kept, 'keep')
+    await verdict(rejected, 'reject')
+    await send('mg', 'cult_withdraw_job', { jobId: kept, reason: 'Posting closed.' })
+    const kinds = ['job_recorded', 'job_recorded', 'job_kept', 'job_rejected', 'job_withdrawn']
+    const events = f.store.pageEvents(run.id).events.filter((event) => event.kind.startsWith('job_'))
+    expect(events.map((event) => [event.kind, event.memberName])).toEqual(kinds.map((kind, i) => [kind, i === 4 ? 'Magos Ferrum' : expect.any(String)]))
+    expect(events[2]!.summary).toBe(`${events[2]!.memberName} kept Staff Engineer at Acme: keep: the band.`)
+    const page = await pipelineOf().page(run.id, { limit: 100 })
+    expect(page.entries.map((entry) => entry.eventKind).filter((kind) => kind?.startsWith('job_'))).toEqual(kinds)
+  })
+
+  it('records no job and no verdict when its event cannot be written', async () => {
+    const run = await huntRun()
+    const jobId = await recordJob()
+    f.db.exec("CREATE TEMP TRIGGER no_job_events BEFORE INSERT ON cult_events WHEN NEW.kind LIKE 'job_%' BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    await expect(recordJob(HUNT_SLOTS.hunter, { ...JOB, url: 'https://acme.example/jobs/3' })).rejects.toThrow('boom')
+    await expect(verdict(jobId, 'reject')).rejects.toThrow('boom')
+    await expect(send('mg', 'cult_withdraw_job', { jobId, reason: 'Closed.' })).rejects.toThrow('boom')
+    expect(f.store.listJobs(run.id).map((entry) => [entry.state, entry.verdicts.length])).toEqual([['candidate', 0]])
   })
 })

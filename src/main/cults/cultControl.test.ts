@@ -6,7 +6,7 @@
  * mailboxes, fake PTYs, and a fake run clock that nothing here advances.
  */
 import { once } from 'node:events'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -163,7 +163,11 @@ const ARGS: Readonly<Record<string, object>> = {
   cult_list_worker_types: {},
   cult_retire_worker_type: { workerTypeId: 'dyn_1', reason: 'Unused.' },
   cult_publish_shrine: { path: 'shrine.html' },
-  cult_record_synthesis: { draftRevision: 1, recommendations: [{ workerType: 'security', recommendation: 'Hold.', decision: 'accepted', reason: 'Sound.' }] }
+  cult_record_synthesis: { draftRevision: 1, recommendations: [{ workerType: 'security', recommendation: 'Hold.', decision: 'accepted', reason: 'Sound.' }] },
+  cult_record_job: { company: 'Acme', title: 'Engineer', url: 'https://acme.example/j/1', location: 'Remote', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Posted.' },
+  cult_record_verdict: { jobId: 'cj_1', verdict: 'keep', reason: 'Fits.' },
+  cult_withdraw_job: { jobId: 'cj_1', reason: 'Closed.' },
+  cult_list_jobs: {}
 }
 
 describe('cult control: the caller comes only from its bound grant (c3)', () => {
@@ -426,5 +430,38 @@ describe('cult control: a Plan Forge council (c8)', () => {
       expect(await call(magos, 'cult_conclude_run', { chronicle: 'Done.' })).toMatchObject(refusal(code))
     }
     expect(f.h.cults.getRun(run.id)).toMatchObject({ state: 'running', chronicle: null })
+  })
+})
+
+describe('cult control: the Job hunt board through the pipe (DM-1130)', () => {
+  const JOB = { company: 'Acme', title: 'Engineer', url: 'https://acme.example/j/1', location: 'Remote', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Posted.' }
+
+  async function huntRun() {
+    const resume = join(f.h.rig.root, 'resume.md')
+    writeFileSync(resume, '# Ten years of brass polishing.')
+    const [staged] = await f.h.documents.stage([resume])
+    const started = await startRun({ archetype: 'job_hunt', documents: [staged!.stagedId] })
+    await summon(started.magos, { name: 'Acolyte Hunter', slotId: 'job_hunter' })
+    await summon(started.magos, { name: 'Acolyte Grump', slotId: 'disgruntled_recruiter' })
+    return { ...started, hunter: memberNamed(started.run.id, 'Acolyte Hunter'), recruiter: memberNamed(started.run.id, 'Acolyte Grump') }
+  }
+
+  it('takes the slot from the bound grant: the recruiter cannot record a job, the hunter can, and the recruiter rejects it for good', async () => {
+    const { run, magos, hunter, recruiter } = await huntRun()
+    expect(await call(recruiter, 'cult_record_job', JOB)).toMatchObject(refusal('unauthorized'))
+    expect(f.h.cults.listJobs(run.id)).toEqual([])
+    const { jobId } = await data<{ jobId: string }>(call(hunter, 'cult_record_job', JOB))
+    expect(await call(hunter, 'cult_record_job', JOB)).toMatchObject(refusal('job_duplicate'))
+    expect(await call(hunter, 'cult_record_verdict', { jobId, verdict: 'keep', reason: 'Mine.' })).toMatchObject(refusal('unauthorized'))
+    expect(await data(call(recruiter, 'cult_record_verdict', { jobId, verdict: 'reject', reason: 'Below the floor.' }))).toEqual({ jobId, verdict: 'reject', state: 'rejected' })
+    expect(await call(recruiter, 'cult_record_verdict', { jobId, verdict: 'keep', reason: 'On reflection.' })).toMatchObject(refusal('job_rejected'))
+    const listed = await data<{ jobs: { state: string }[] }>(call(magos, 'cult_list_jobs'))
+    expect(listed.jobs.map((job) => job.state)).toEqual(['rejected'])
+    expect(f.supervisor.snapshot(run.id).jobCounts).toMatchObject({ rejected: 1, candidate: 0 })
+  })
+
+  it('refuses the board outside a Job hunt run with invalid_state', async () => {
+    const { magos } = await startRun()
+    expect(await call(magos, 'cult_list_jobs')).toMatchObject(refusal('invalid_state'))
   })
 })

@@ -8,9 +8,10 @@ import type { NameChatArgs } from '../agents/chatNaming'
 import type { ToolingRecoveryInput, ToolingRecoveryResult } from '../agents/toolingRecovery'
 import type { BrowserActionResult, BrowserArgs, BrowserReadResult, BrowserStatusResult } from '../browser/browserControl'
 import type {
-  CultAcolytesResult, CultOrderAllResult, CultPetitionArgs, CultRecordSynthesisArgs, CultRetireWorkerTypeArgs, CultStatusResult, CultSummonArgs, CultSummonResult,
-  CultWorkerTypesResult
+  CultAcolytesResult, CultListJobsResult, CultOrderAllResult, CultPetitionArgs, CultRecordJobArgs, CultRecordSynthesisArgs, CultRecordVerdictArgs,
+  CultRetireWorkerTypeArgs, CultStatusResult, CultSummonArgs, CultSummonResult, CultWorkerTypesResult
 } from '../cults/cultControl'
+import type { JobState } from '../cults/jobs'
 import type { SavePermissionRequestView } from './savePermissions'
 import type { CorrectionPlanView, CorrectionsInput, CorrectionsResultView, CreateCorrectionsInput } from './corrections'
 import type {
@@ -555,6 +556,14 @@ export interface CommandApi {
   cultRecordSynthesis(input: CultRecordSynthesisArgs): Promise<{ draftRevision: number; accepted: number; rejected: number }>
   /** Magos or acolyte: shows one png, jpg, jpeg, svg or html file of the run's work dir (at most 10 MiB) on its Shrine. */
   cultPublishShrine(input: { path: string }): Promise<{ shrinePath: string; kind: 'image' | 'html'; revision: string }>
+  /** Job hunt, slot `job_hunter`: records a job it found; a URL the run already holds is `job_duplicate`. */
+  cultRecordJob(input: CultRecordJobArgs): Promise<{ jobId: string }>
+  /** Job hunt, slot `disgruntled_recruiter`: keeps or rejects a job; a reject is final (`job_rejected`), a second keep `verdict_exists`. */
+  cultRecordVerdict(input: CultRecordVerdictArgs): Promise<{ jobId: string; verdict: 'keep' | 'reject'; state: JobState }>
+  /** Job hunt, Magos: takes a job off the board with a reason. */
+  cultWithdrawJob(input: { jobId: string; reason: string }): Promise<{ jobId: string; state: 'withdrawn' }>
+  /** Job hunt, any member: the board with each job's state and latest verdicts, or the jobs in one state. */
+  cultListJobs(input: { state?: JobState }): Promise<CultListJobsResult>
   // Discovery and repository lifecycle
   getCapabilities(): Promise<CapabilitiesView>
   getProject(): Promise<ProjectView>

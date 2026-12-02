@@ -66,7 +66,12 @@ const CULT_EVENT_KINDS = [
   'worker_type_retired',
   'worker_type_assigned',
   /** One order the Magos sent every live acolyte (`cult_order_all`), with its mailbox message ids. */
-  'order_all'
+  'order_all',
+  /** The Job hunt board (`src/main/cults/cultJobs.ts`): a job recorded, a recruiter keep or reject, a withdrawal. */
+  'job_recorded',
+  'job_kept',
+  'job_rejected',
+  'job_withdrawn'
 ] as const
 export type CultEventKind = (typeof CULT_EVENT_KINDS)[number]
 
