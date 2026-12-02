@@ -11,7 +11,9 @@ import { PassThrough } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeScratch } from '../../test/removeScratch'
+import { CODEX_CONTAINMENT_ARGS } from './codexContainment'
 import { CodexAppServer, codexMode, codexPersona, codexRun } from './__fixtures__/fakeCodex.mjs'
+import { terminalLaunchSpec } from '../terminals/terminalLaunchSpec'
 
 interface Turn { id: string; status: string }
 /** The results these tests read; each test reads only the fields of the method it called. */
@@ -87,12 +89,13 @@ describe('the Codex command line', () => {
   })
 })
 
-describe('codexRun', () => {
-  function io(input = new PassThrough()) {
-    const out = { lines: [] as unknown[], stderr: '', code: undefined as number | undefined }
-    return { out, io: { input, write: (line: string | object) => { out.lines.push(line) }, stderr: (value: string) => { out.stderr += value }, exit: (code: number) => { out.code = code } } }
-  }
+/** A process for `codexRun`: what it wrote to stdout and stderr, and its exit code. */
+function io(input = new PassThrough()) {
+  const out = { lines: [] as unknown[], stderr: '', code: undefined as number | undefined }
+  return { out, io: { input, write: (line: string | object) => { out.lines.push(line) }, stderr: (value: string) => { out.stderr += value }, exit: (code: number) => { out.code = code } } }
+}
 
+describe('codexRun', () => {
   it('leaves every run that is not Codex to the CLI', () => {
     expect(codexRun({ mode: 'version', argv: ['--version'], env: {}, io: io().io })).toBeUndefined()
     expect(codexRun({ mode: 'tui', argv: ['--session-id', 'x'], env: { FAKE_AGENT_PERSONA: 'omp' }, io: io().io })).toBeUndefined()
@@ -113,7 +116,9 @@ describe('codexRun', () => {
     codexRun({ mode: 'auth', argv: ['login', 'status'], env: { FAKE_AGENT_SIGNED_OUT: '1' }, io: signedOut.io })!()
     expect(signedOut.out).toEqual({ lines: [], stderr: 'Not logged in\n', code: 1 })
   })
+})
 
+describe('codexRun terminal and app-server', () => {
   it('opens the terminal on the thread resume --no-daemon names and echoes each line', async () => {
     const input = new PassThrough()
     const { out, io: process } = io(input)
@@ -122,6 +127,27 @@ describe('codexRun', () => {
     await once(input, 'end')
     await tick()
     expect(out.lines).toEqual(['fake-tui ready thread-7', 'hello', 'again'])
+  })
+
+  it('opens the terminal on the thread of the exact argv the terminal launch spec resumes Codex with, past -m', async () => {
+    const thread = '01a2ffff-0000-7000-8000-000000000042'
+    const spec = terminalLaunchSpec({
+      chat: { agent: 'codex', role: 'worker', allowSave: false, model: 'gpt-6.2-astra', sessionId: thread, sessionStarted: true, kickoffSent: true },
+      kickoff: null, agent: { id: 'codex', kind: 'codex', executablePath: '/opt/codex/codex', args: [] }, folder: '/work/repo',
+      cli: { command: '/opt/dm', args: ['cli.js', '--repo', '/work/repo'], env: { DM_SESSION_TOKEN: 'grant-token' } }, files: { instructions: '/tmp/i.md', launcherDir: '/tmp/bin' },
+      platform: 'darwin', env: {}, newSessionId: () => thread
+    })
+    const argv: string[] = ('args' in spec && spec.args) || []
+    expect(argv).toEqual(['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'gpt-6.2-astra', thread])
+    for (const extra of [[], ['-C', '/work/repo'], ['--model', 'x', '--cd', '/work/repo']]) {
+      const input = new PassThrough()
+      const { out, io: process } = io(input)
+      codexRun({ mode: 'tui', argv: [...extra, ...argv], env: {}, io: process })!()
+      input.end()
+      await once(input, 'end')
+      expect(out.lines, extra.join(' ')).toEqual([`fake-tui ready ${thread}`])
+    }
+    expect(codexMode(['-m', 'app-server', 'login', 'status'])).toBe('auth')
   })
 
   it('serves the app-server on stdin, one frame per non-blank line', async () => {
@@ -234,21 +260,62 @@ describe('the app-server server requests', () => {
     expect(send({ id: 0, result: { decision: 'accept' } })).toEqual([])
     const again = send({ id: 5, method: 'turn/start', params: { threadId: live, input: text('[approval]') } })
     expect(again.at(-1)).toMatchObject({ id: 1, method: 'item/commandExecution/requestApproval' })
+    const approval = again.at(-1)!.params as unknown as { itemId: string; command: string; commandActions: unknown[] }
     const declined = send({ id: 1, result: { decision: 'decline' } })
     expect(declined[0].params).toEqual({ threadId: live, requestId: 1 })
-    expect(declined.map(withoutTime)).toEqual(expected('approval_decline', 26, 41, { thread: live, turn: again[0].result!.turn.id }).map((frame, index) => (index === 0 ? { ...frame, params: { ...frame.params, requestId: 1 } } : frame)))
-    send({ id: 6, method: 'turn/start', params: { threadId: live, input: text('[approval]') } })
-    const cancelled = send({ id: 2, result: { decision: 'cancel' } })
-    expect(cancelled.filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params!.delta).join('')).toBe('declined')
+    // The decline golden recorded another command: its frames go on with the held item's id, command and actions.
+    const recorded = golden('approval_decline')[25].params as unknown as { itemId: string; command: string; commandActions: unknown[] }
+    const onHeld = (frame: Frame): Frame => {
+      const patched = JSON.parse(JSON.stringify(frame).replaceAll(recorded.itemId, approval.itemId)) as Frame & { params: { item?: Record<string, unknown> } }
+      if (patched.params.item?.id === approval.itemId) Object.assign(patched.params.item, { command: approval.command, commandActions: approval.commandActions })
+      return patched
+    }
+    expect(declined.map(withoutTime)).toEqual(expected('approval_decline', 26, 41, { thread: live, turn: again[0].result!.turn.id })
+      .map((frame, index) => (index === 0 ? { ...frame, params: { ...frame.params, requestId: 1 } } : onHeld(frame))))
+    const completedItem = (declined.find((frame) => frame.method === 'item/completed')!.params as unknown as { item: { id: string; status: string; command: string; commandActions: unknown[] } }).item
+    expect(completedItem).toMatchObject({ id: approval.itemId, status: 'declined', command: approval.command, commandActions: approval.commandActions })
+    expect(JSON.stringify(declined)).not.toContain(recorded.itemId)
+    expect(declined.at(-1)!.params!.turn!.status).toBe('completed')
   })
+})
 
-  it('goes on with the recorded file change when a file approval is declined, and answers a question form', () => {
+describe('the app-server refusals', () => {
+  it('ends the turn interrupted right after the held item completes declined when the approval is cancelled', () => {
     const { send, thread } = server()
     const live = thread()
-    expect(send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('[approval_file]') } }).at(-1)).toMatchObject({ id: 0, method: 'item/fileChange/requestApproval' })
+    const started = send({ id: 6, method: 'turn/start', params: { threadId: live, input: text('[approval]') } })
+    const turn = started[0].result!.turn.id
+    const itemId = (started.at(-1)!.params as unknown as { itemId: string }).itemId
+    const cancelled = send({ id: 0, result: { decision: 'cancel' } })
+    expect(cancelled.map((frame) => frame.method)).toEqual(['serverRequest/resolved', 'item/completed', 'thread/status/changed', 'turn/completed'])
+    expect(cancelled[1].params).toMatchObject({ item: { id: itemId, status: 'declined' } })
+    expect(cancelled.at(-1)!.params).toMatchObject({ threadId: live, turn: { id: turn, status: 'interrupted' } })
+    expect(send({ id: 7, method: 'turn/start', params: { threadId: live, input: text('[approval_file]') } }).at(-1)).toMatchObject({ id: 1, method: 'item/fileChange/requestApproval' })
+    const file = send({ id: 1, result: { decision: 'cancel' } })
+    expect(file.map((frame) => frame.method)).toEqual(['serverRequest/resolved', 'thread/status/changed', 'item/completed', 'thread/status/changed', 'turn/completed'])
+    expect(file[2].params).toMatchObject({ item: { type: 'fileChange', status: 'declined' } })
+    expect(file.at(-1)!.params!.turn!.status).toBe('interrupted')
+  })
+
+  it('completes a declined file change declined with no diff, and answers a question form', () => {
+    const { send, thread } = server()
+    const live = thread()
+    const held = send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('[approval_file]') } }).at(-1)!
+    expect(held).toMatchObject({ id: 0, method: 'item/fileChange/requestApproval' })
+    const itemId = (held.params as unknown as { itemId: string }).itemId
     const file = send({ id: 0, result: { decision: 'decline' } })
-    expect(file.some((frame) => frame.method === 'turn/diff/updated')).toBe(true)
-    expect(file.at(-1)!.params!.turn!.status).toBe('completed')
+    expect(file.some((frame) => frame.method === 'turn/diff/updated')).toBe(false)
+    const items = file.filter((frame) => frame.method === 'item/completed').map((frame) => (frame.params as unknown as { item: { id: string; status: string } }).item)
+    expect(items.find((item) => item.id === itemId)).toMatchObject({ status: 'declined' })
+    const last = file.at(-1)!.params as unknown as { turn: Turn & { items: { id: string; status?: string }[] } }
+    expect(last.turn.status).toBe('completed')
+    expect(last.turn.items.filter((item) => item.id === itemId).every((item) => item.status === 'declined')).toBe(true)
+    const accepted = server()
+    const other = accepted.thread()
+    accepted.send({ id: 3, method: 'turn/start', params: { threadId: other, input: text('[approval_file]') } })
+    const applied = accepted.send({ id: 0, result: { decision: 'accept' } })
+    expect(applied.filter((frame) => frame.method === 'turn/diff/updated')).toHaveLength(2)
+    expect(applied.find((frame) => frame.method === 'item/completed')!.params).toMatchObject({ item: { id: itemId, status: 'completed' } })
     expect(send({ id: 4, method: 'turn/start', params: { threadId: live, input: text('[question]') } }).at(-1)).toMatchObject({ id: 1, method: 'item/tool/requestUserInput' })
     const answered = send({ id: 1, result: { answers: { colour: { answers: ['Red (Recommended)'] } } } })
     expect(answered.filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params!.delta).join('')).toBe('Red')

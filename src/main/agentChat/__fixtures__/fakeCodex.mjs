@@ -12,21 +12,26 @@ import { fileURLToPath } from 'node:url'
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'codex')
 /** `codex --version` of the Codex Desktop CLI the goldens were recorded with. */
 const CODEX_VERSION = 'codex-cli 0.171.0-alpha.13.2'
-/** Codex options that take a value (`-c key=value` and its long forms), skipped when reading Codex's subcommand. */
-const VALUE_OPTIONS = new Set(['-c', '--config', '--enable', '--disable'])
+/**
+ * Codex options that take a value, skipped when reading Codex's subcommand and the thread `resume` names: `-c`
+ * overrides, `--enable`/`--disable` features, the `-m` model and the `-C` working folder (terminalLaunchSpec.ts).
+ */
+const VALUE_OPTIONS = new Set(['-c', '--config', '--enable', '--disable', '-m', '--model', '-C', '--cd'])
 /** Subcommands only Codex has: a run of any of them plays Codex without a `fake-codex` shim. */
 const CODEX_COMMANDS = new Set(['app-server', 'login', 'resume'])
 /** The bundled plugins a Dark Mechanicus launch disables (the report's final containment list). */
 const BUNDLED_PLUGINS = ['computer-use@openai-bundled', 'unified-computer-use@openai-bundled', 'browser@openai-bundled', 'chrome@openai-bundled']
 /**
  * Each turn keyword and the golden it replays: `[approval]` a command approval (declined, it goes on as
- * `approval_decline`), `[approval_file]` a file change approval, `[question]` a request_user_input form, `[interrupt]` a
- * reply that holds until `turn/interrupt`, `[steer]` one that holds until `turn/steer`, `[plan]` the partly synthetic
- * plan and diff turn. Any other turn replays `turn_text`.
+ * `approval_decline` did, on the held command), `[approval_file]` a file change approval, `[question]` a
+ * request_user_input form, `[interrupt]` a reply that holds until `turn/interrupt`, `[steer]` one that holds until
+ * `turn/steer`, `[plan]` the partly synthetic plan and diff turn. Any other turn replays `turn_text`.
  */
 const SCENARIOS = {
   approval: 'approval_command', approval_file: 'approval_file', question: 'question', interrupt: 'interrupt', steer: 'steer', plan: 'plan_diff.synthetic'
 }
+/** The approval requests a decision answers, and the decisions that refuse it: `cancel` also ends the turn. */
+const APPROVALS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'])
 const DECLINES = new Set(['decline', 'cancel'])
 
 /** The words of a Codex command line that are not options: `app-server`, `login status`, `resume <id>`. */
@@ -122,6 +127,34 @@ function goldenTurn(name) {
 function tail(turn, after, like) {
   const from = turn.lines.findIndex((line) => after(JSON.parse(line), turn.requests)) + 1
   return turn.lines.slice(from).map((line) => line.replaceAll(turn.threadId, like.threadId).replaceAll(turn.turnId, like.turnId))
+}
+
+/** `line` with `patch` applied to the item `itemId`, as a frame carries it (`params.item`) and as its turn lists it. */
+function patchItem(line, itemId, patch) {
+  const frame = JSON.parse(line)
+  for (const item of [frame.params?.item, ...(frame.params?.turn?.items ?? [])]) if (item?.id === itemId) Object.assign(item, patch)
+  return JSON.stringify(frame)
+}
+
+/**
+ * The rest of a turn whose approval `held` (its request's params) was refused: a command goes on as `approval_decline`
+ * did, on the held command's item id, command and actions; a file change completes `declined` and changes no diff.
+ */
+function refusedRest(active, held, method) {
+  if (method === 'item/fileChange/requestApproval') {
+    return active.lines.slice(active.index)
+      .filter((line) => !line.includes('"method":"turn/diff/updated"'))
+      .map((line) => patchItem(line, held.itemId, { status: 'declined' }))
+  }
+  const decline = goldenTurn('approval_decline')
+  const recorded = JSON.parse(decline.lines.find((line) => line.includes(`"method":"${method}"`))).params.itemId
+  return tail(decline, (frame) => frame.method === method, active.turn)
+    .map((line) => patchItem(line.replaceAll(recorded, held.itemId), held.itemId, { command: held.command, commandActions: held.commandActions }))
+}
+
+/** The interrupt golden's end of a turn (after its `turn/interrupt` response), on `like`'s thread and turn. */
+function interruptTail(like) {
+  return tail(goldenTurn('interrupt'), (frame, requests) => requests.get(frame.id) === 'turn/interrupt', like)
 }
 
 /** A golden line of `turn` as the frame this run sends: on the live thread and turn, emitted now. */
@@ -245,7 +278,7 @@ export class CodexAppServer {
     } else if (frame.id !== undefined) {
       const id = this.nextRequestId++
       active.serverIds.set(frame.id, id)
-      active.waiting = { response: id, method: frame.method }
+      active.waiting = { response: id, method: frame.method, params: frame.params }
       frame.id = id
     } else if (frame.method === 'serverRequest/resolved') {
       frame.params.requestId = active.serverIds.get(frame.params.requestId)
@@ -253,13 +286,19 @@ export class CodexAppServer {
     return frame
   }
 
-  /** The client's answer to a server request: the held turn goes on, on the declined path when it declined a command. */
+  /**
+   * The client's answer to a server request: the held turn goes on. A refused approval goes on refused
+   * (`refusedRest`); a `cancel` also ends the turn interrupted right after the item completes, as the schema says.
+   */
   answered(frame) {
     const active = this.active
     if (active?.waiting?.response !== frame.id) return
-    if (active.waiting.method === 'item/commandExecution/requestApproval' && DECLINES.has(frame.result?.decision)) {
-      const declined = tail(goldenTurn('approval_decline'), (line) => line.method === 'item/commandExecution/requestApproval', active.turn)
-      active.lines = [...active.lines.slice(0, active.index), ...declined]
+    const { method, params } = active.waiting
+    const decision = frame.result?.decision
+    if (APPROVALS.has(method) && DECLINES.has(decision)) {
+      const rest = refusedRest(active, params, method)
+      const end = rest.findIndex((line) => line.includes('"method":"item/completed"') && JSON.parse(line).params.item.id === params.itemId)
+      active.lines = [...active.lines.slice(0, active.index), ...(decision === 'cancel' ? [...rest.slice(0, end + 1), ...interruptTail(active.turn)] : rest)]
     }
     active.waiting = null
     this.pump()
@@ -282,7 +321,6 @@ export class CodexAppServer {
     this.write({ id, result: {} })
     if (!active) return
     this.active = null
-    const interrupt = goldenTurn('interrupt')
-    for (const line of tail(interrupt, (frame, requests) => requests.get(frame.id) === 'turn/interrupt', interrupt)) this.write(liveLine(line, interrupt, active))
+    for (const line of interruptTail(active.turn)) this.write(liveLine(line, active.turn, active))
   }
 }
