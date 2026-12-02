@@ -70,4 +70,6 @@ Markdown document (`text/markdown`); everything else in this decision applies to
   NULL))`). Image refs keep exactly their earlier shape, so saved plans keep their content hashes.
 - **Purpose.** Tickets and cards still accept only `reference` attachments; documents use `reference` there.
 - `get_attachment` with `as: "file"` names the temp copy `<sha256>.pdf` or `<sha256>.md`.
+- A stored document opens in the system viewer (DM-1139): `attachments:openExternal` copies it to the temp folder and
+  calls `shell.openPath`; images still open in the in-app lightbox.
 - The skills version is 1.25.0: the role guides, MCP descriptions and CLI instructions say "image or document".
