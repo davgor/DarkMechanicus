@@ -61,3 +61,15 @@ export function jobBoardFixture(resumeText: string | null = READY_RESUME): CultJ
     entry(job(7, { company: 'Vandelay', title: 'Staff Engineer', withdrawnReason: 'The posting was taken down.' }), [], [], null)
   ]
 }
+
+/** A ready job with a verified resume, for the export states. */
+function readyJob(n: number, company: string, title: string): CultJobBoardEntry {
+  const id = `cj_${n}`
+  return entry(job(n, { company, title }), [verdict(id, 'keep', KEEP), verdict(id, 'verified', 'Every claim matches the founding resume.', SHA(n))],
+    [resume(id, 1, SHA(n), 'Led with the platform work.')], `# ${company} resume`)
+}
+
+/** `jobBoardFixture` with two more ready jobs: three ready, `cj_1`, `cj_8` and `cj_9`. */
+export function exportBoardFixture(): CultJobBoardEntry[] {
+  return [...jobBoardFixture(), readyJob(8, 'Wayne Enterprises', 'Desktop Platform Lead'), readyJob(9, 'Stark Industries', 'Senior TypeScript Engineer')]
+}

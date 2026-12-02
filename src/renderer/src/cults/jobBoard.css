@@ -128,3 +128,40 @@
   font-size: 11px;
   font-weight: 500;
 }
+
+/* ---------- Export to epic ---------- */
+
+.cult-jobs-export {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cult-job-exported {
+  color: var(--ink-display);
+}
+
+.cult-job-export-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--attention);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.cult-job-export-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cult-job-export-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}

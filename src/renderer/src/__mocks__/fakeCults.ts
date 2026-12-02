@@ -4,7 +4,7 @@
  * `cults:event` as main would.
  */
 import { ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
-import type { CultDefinitionInput, CultJobBoardEntry, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
+import type { CultDefinitionInput, CultJobBoardEntry, CultJobExportInput, CultJobExportView, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
 import type { CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { idleCults } from './idleCults'
@@ -204,8 +204,18 @@ export class FakeCults implements CultsApi {
     const answer = this.folderPicks.shift()
     return answer === undefined ? this.idle.pickPortfolioFolder(held) : Promise.resolve(answer)
   }
-  exportJobs = this.idle.exportJobs
-  exports = this.idle.exports
+  /** Each run's exports as `cults:exports` answers them; `exportAnswers` are what each `cults:exportJobs` answers, oldest first. */
+  exportsByRun: Record<string, CultJobExportView[]> = {}
+  exportAnswers: CommandResult<CultJobExportView>[] = []
+  exportCalls: CultJobExportInput[] = []
+  exportJobs = (input: CultJobExportInput) => {
+    this.exportCalls.push(input)
+    const answer = this.exportAnswers.shift()
+    if (answer === undefined) return this.idle.exportJobs(input)
+    if (answer.ok) this.exportsByRun[input.runId] = [...(this.exportsByRun[input.runId] ?? []), answer.data]
+    return Promise.resolve(answer)
+  }
+  exports = (runId: string) => ok(this.exportsByRun[runId] ?? [])
   runs = (cultId: string) => ok(this.runsByCult[cultId] ?? [])
   onEvent = (listener: (event: CultPushEvent) => void) => {
     this.listeners.add(listener)

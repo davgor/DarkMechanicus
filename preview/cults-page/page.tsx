@@ -6,7 +6,7 @@ import { xtermKit } from '../../src/renderer/src/agents/xtermKit'
 import { browserScheduler } from '../../src/renderer/src/app/scheduler'
 import { CultPage } from '../../src/renderer/src/cults/CultPage'
 import { FakeCults, cultView, memberDetail, runDetail } from '../../src/renderer/src/__mocks__/fakeCults'
-import { jobBoardFixture } from '../../src/renderer/src/__mocks__/fakeJobs'
+import { exportBoardFixture, jobBoardFixture } from '../../src/renderer/src/__mocks__/fakeJobs'
 import { FakeDm } from '../../src/renderer/src/__mocks__/fakeDm'
 import { FakeExpansion } from '../../src/renderer/src/__mocks__/fakeExpansion'
 import { FakeTerminals } from '../../src/renderer/src/__mocks__/fakeTerminals'
@@ -132,13 +132,22 @@ dm.terminals = terminals
 dm.folders = [alpha]
 window.dm = dm
 // The `jobs-board` states (DM-1135): a Job hunt cult whose run holds one job in every state, the Jobs tab open.
-const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded'
+// The export states (DM-1142): three ready jobs, one already exported, and a database-mode folder tracked beside alpha.
+const jobsExport = state === 'jobs-export' || state === 'jobs-export-repo-warning' || state === 'jobs-exported'
+const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded' || jobsExport
+const board = jobsExport ? exportBoardFixture() : jobBoardFixture()
+if (jobsExport) {
+  dm.folders = [folderView({ path: '/home/u/code/applications', name: 'applications', displayPath: '~/code/applications', storageMode: 'db' }), alpha]
+  const exported = { runId: 'run_1', folderPath: '/home/u/code/applications', createdAt: minutesAgo(30), savedAt: minutesAgo(29) }
+  cults.exportsByRun = { run_1: [{ ...exported, id: 'ex_1', epicId: 'ep_01m8applications0000000001', jobIds: ['cj_8'] }] }
+  cults.exportAnswers = [{ ok: true, data: { ...exported, id: 'ex_2', epicId: 'ep_01m8applications0000000002', jobIds: ['cj_1', 'cj_9'], createdAt: minutesAgo(0), savedAt: minutesAgo(0) } }]
+}
 cults.cults = [jobsBoard
   ? cultView({ name: 'Shrine Builders', archetype: 'job_hunt', charter: 'Find remote staff engineering roles over $180k that fit my resume.' })
   : cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
-cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [{ ...activeRun(), jobs: jobsBoard ? jobBoardFixture() : [] }, ...pastRuns()] }
+cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [{ ...activeRun(), jobs: jobsBoard ? board : [] }, ...pastRuns()] }
 cults.pipelines = { run_1: pipelineEntries(), run_0: pipelineEntries().slice(1, 6) }
-cults.boards = { run_1: jobBoardFixture() }
+cults.boards = { run_1: board }
 const names = ['Magos Vettius', ...ACOLYTES.map(([name]) => name)]
 dm.chats.chats = ['chat_magos', 'a1', 'a2', 'a3', 'a4'].map((id, index) => chatRecord({ id, folder: WORK, agent: 'omp', role: index === 0 ? 'orchestrator' : 'worker', title: names[index], cultRunId: 'run_1', cultRole: index === 0 ? 'magos' : 'acolyte' }))
 for (const [index, id] of ['chat_magos', 'a1', 'a2', 'a3', 'a4'].entries()) terminals.screens[id] = SCREEN(names[index])
@@ -253,12 +262,31 @@ async function driveJobs(): Promise<void> {
   if (!jobsBoard) return
   click(document.querySelector('#cult-tab-jobs'))
   await tick(300)
+  if (jobsExport) return driveExport()
   if (state === 'jobs-board') {
     const slot = document.querySelector('.cult-jobs-slot')
     slot?.scrollTo({ top: slot.scrollHeight })
     return
   }
   click(document.querySelector('.cult-job[data-state="ready"] .cult-job-toggle'))
+  await tick()
+}
+
+/**
+ * The Export to epic dialog: `jobs-export` open on the database-mode folder, `jobs-export-repo-warning` with the
+ * repo-mode alpha chosen (the PII warning shown), and `jobs-exported` after the export, its Open epic offered.
+ */
+async function driveExport(): Promise<void> {
+  click(buttonNamed('Export to epic'))
+  await tick()
+  if (state === 'jobs-export-repo-warning') {
+    const select = document.querySelector<HTMLSelectElement>('.cult-job-export select')
+    if (select !== null) {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, WORK)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+  if (state === 'jobs-exported') click(buttonNamed('Export'))
   await tick()
 }
 

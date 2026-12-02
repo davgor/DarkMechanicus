@@ -31,6 +31,8 @@ interface CommsProps {
   agentName: string
   kit: TerminalKit
   scheduler: Scheduler
+  /** Open epic on a Jobs export: the shell's navigation to that epic. */
+  onOpenEpic?(folder: string, epicId: string): void
 }
 
 const tabKey = (tab: CommsTab): string => (tab.kind === 'watch' ? `watch:${tab.chatId}` : tab.kind)
@@ -46,7 +48,7 @@ function arrowTo(event: KeyboardEvent<HTMLElement>): void {
   next?.click()
 }
 
-export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, agentName, kit, scheduler }: CommsProps): JSX.Element {
+export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, agentName, kit, scheduler, onOpenEpic }: CommsProps): JSX.Element {
   const magos = run?.members.find((member) => member.role === 'magos' && member.leftAt === null) ?? null
   const tabs: { tab: CommsTab; label: ReactNode; member?: CultMemberDetail }[] = [
     { tab: { kind: 'magos' }, label: magos?.displayName ?? 'Magos' },
@@ -75,7 +77,7 @@ export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, age
         })}
       </div>
       <div className="cult-comms-body" role="tabpanel" aria-labelledby={`cult-tab-${shown}`}>
-        <CommsBody run={run} magos={magos} tab={tab} agentName={agentName} kit={kit} scheduler={scheduler} />
+        <CommsBody run={run} magos={magos} tab={tab} agentName={agentName} kit={kit} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
     </section>
   )
@@ -90,13 +92,13 @@ interface BodyProps {
   scheduler: Scheduler
 }
 
-function CommsBody({ run, magos, tab, agentName, kit, scheduler }: BodyProps): JSX.Element {
+function CommsBody({ run, magos, tab, agentName, kit, scheduler, onOpenEpic }: BodyProps & Pick<CommsProps, 'onOpenEpic'>): JSX.Element {
   if (run === null) {
     const what = tab.kind === 'pipeline' ? 'see its pipeline' : tab.kind === 'jobs' ? 'see its job board' : 'talk to its Magos'
     return <p className="cult-empty-note">{`Start the cult to ${what}.`}</p>
   }
   if (tab.kind === 'pipeline') return <div className="cult-pipeline-slot" data-slot="pipeline"><PipelinePanel run={run} live={scheduler} /></div>
-  if (tab.kind === 'jobs') return <div className="cult-jobs-slot"><JobBoard key={run.run.id} runId={run.run.id} jobs={run.jobs} /></div>
+  if (tab.kind === 'jobs') return <div className="cult-jobs-slot"><JobBoard key={run.run.id} runId={run.run.id} jobs={run.jobs} onOpenEpic={onOpenEpic} /></div>
   const chatId = tab.kind === 'watch' ? tab.chatId : magos?.chatId
   if (chatId === undefined) return <p className="cult-empty-note">The Magos has not joined yet.</p>
   return <MemberTerminal key={chatId} folder={run.run.workDir} chatId={chatId} watchOnly={tab.kind === 'watch'} agentName={agentName} kit={kit} scheduler={scheduler} />

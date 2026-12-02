@@ -7,10 +7,11 @@
  * other field is the members' own text, shown as inert text. A live board loads again whenever the run's snapshot
  * (the `cults:event` push) changes its jobs.
  */
-import { useEffect, useState } from 'react'
-import type { CultJobBoardEntry } from '../../../shared/cults/cultApi'
+import { useEffect, useMemo, useState } from 'react'
+import type { CultJobBoardEntry, CultJobExportView } from '../../../shared/cults/cultApi'
 import type { CultJobDetail, CultJobVerdictView, JobRemote, JobState } from '../../../shared/cults/jobs'
 import { Markdown, SafeLink } from '../markdown/Markdown'
+import { JobExport, exportableJobs } from './JobExportDialog'
 import './jobBoard.css'
 
 interface JobGroup {
@@ -75,27 +76,47 @@ function useJobBoard(runId: string, key: string): Board {
   return board
 }
 
+/** The run's saved exports from `cults:exports`, by job id, loaded again with the board and after an export. */
+function useExported(runId: string, key: string): { exported: ReadonlyMap<string, CultJobExportView>; reload(): void } {
+  const [exports, setExports] = useState<CultJobExportView[]>([])
+  const [round, setRound] = useState(0)
+  useEffect(() => {
+    let current = true
+    void window.dm.cults.exports(runId).then((result) => current && result.ok && setExports(result.data), () => undefined)
+    return () => {
+      current = false
+    }
+  }, [runId, key, round])
+  const exported = useMemo(() => new Map(exports.filter((view) => view.savedAt !== null).flatMap((view) => view.jobIds.map((id) => [id, view] as const))), [exports])
+  return { exported, reload: () => setRound((value) => value + 1) }
+}
+
 interface JobBoardProps {
   runId: string
   /** The jobs of the run's latest snapshot: a change to them loads the board again. */
   jobs: readonly CultJobDetail[]
-  /** A past run's board: loaded once, never refreshed. */
+  /** A past run's board: loaded once, never refreshed, and offers no export. */
   readOnly?: boolean
+  /** Open epic on an export: the shell's navigation to that epic. */
+  onOpenEpic?(folder: string, epicId: string): void
 }
 
-export function JobBoard({ runId, jobs, readOnly = false }: JobBoardProps): JSX.Element {
-  const board = useJobBoard(runId, readOnly ? '' : boardKey(jobs))
+export function JobBoard({ runId, jobs, readOnly = false, onOpenEpic }: JobBoardProps): JSX.Element {
+  const key = readOnly ? '' : boardKey(jobs)
+  const board = useJobBoard(runId, key)
+  const { exported, reload } = useExported(runId, key)
   if (board.status === 'loading') return <p className="cult-empty-note" role="status">Loading the job board…</p>
   if (board.status === 'error') return <p className="cult-refusal" role="alert">{board.message}</p>
   return (
     <div className="cult-jobs" data-slot={readOnly ? 'past-jobs' : 'jobs'}>
+      {readOnly ? null : <JobExport runId={runId} jobs={exportableJobs(board.jobs, exported)} onExported={reload} onOpenEpic={onOpenEpic} />}
       {GROUPS.map((group) => {
         const members = board.jobs.filter((job) => group.states.includes(job.state))
         return (
           <section key={group.id} className="cult-jobs-group" aria-label={group.label} data-group={group.id}>
             <h3 className="cult-jobs-heading">{group.label} <span className="badge">{members.length}</span></h3>
             {members.length === 0 ? <p className="cult-empty-note">None.</p> : (
-              <ul className="cult-jobs-list">{members.map((entry) => <JobRow key={entry.job.id} entry={entry} />)}</ul>
+              <ul className="cult-jobs-list">{members.map((entry) => <JobRow key={entry.job.id} entry={entry} exportedTo={exported.get(entry.job.id)?.epicId ?? null} />)}</ul>
             )}
           </section>
         )
@@ -113,7 +134,7 @@ function closingReason(entry: CultJobDetail): string | null {
   return null
 }
 
-function JobRow({ entry }: { entry: CultJobBoardEntry }): JSX.Element {
+function JobRow({ entry, exportedTo }: { entry: CultJobBoardEntry; exportedTo: string | null }): JSX.Element {
   const [open, setOpen] = useState(false)
   const { job } = entry
   const reason = closingReason(entry)
@@ -123,6 +144,7 @@ function JobRow({ entry }: { entry: CultJobBoardEntry }): JSX.Element {
       <div className="cult-job-head">
         <span className="cult-job-title">{`${job.title} at ${job.company}`}</span>
         <span className="badge">{STATE_TEXT[entry.state]}</span>
+        {exportedTo === null ? null : <span className="badge cult-job-exported">{`Exported → ${exportedTo}`}</span>}
       </div>
       <div className="cult-job-meta">
         <span>{`${job.location} · ${REMOTE_TEXT[job.remote]}`}</span>
