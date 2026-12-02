@@ -56,9 +56,10 @@ it opens, because the pane above it gives the room. A mounted stage sizes it thr
 by the first of these tiers (`floorRises`, recorded as `data-antics-band-tier`) that leaves the transcript pane at least
 `MIN_TRANSCRIPT` (240 px):
 
-1. **`props`**: the pane ends `HEAD_GAP` (8 px) above the top of the tallest **standing floor prop** or floor dooder.
-   The floor props are the standing ones: the door, the cogitators, the crates and the cargo hopper. Ladders and
-   platforms are climbable surfaces that run up behind the pane by design, so neither counts.
+1. **`props`**: the pane ends `HEAD_GAP` (8 px) above the top of the tallest **floor prop** or floor dooder. The floor
+   props are every `floor`-layer prop except ladders (the door, the cogitators, the crates, the hopper, the cog pile
+   and any joke prop on that layer). Ladders and platforms are climbable surfaces that run up behind the pane by
+   design, so neither counts.
 2. **`dooders`**: the DM-1084 band, the pane `HEAD_GAP` above the tallest dooder (`DOODER_RISE × unit`); the
    standing props' tops may run behind the pane.
 3. **`closed`**: the band is 0, the floor still rests on the composer and the pane runs down over the scene.

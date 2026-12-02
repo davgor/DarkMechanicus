@@ -63,9 +63,9 @@ type BandTier = 'props' | 'dooders' | 'closed'
 
 /**
  * How far the scene rises above its floor line, in px, at each tier the floor band may open to, in the order tried:
- * `props`, the top of the tallest standing floor prop as laid out (the door, a cogitator, the crates, the hopper) or
- * dooder, and `dooders`, the tallest dooder at the scene's unit (`DOODER_RISE`, the DM-1084 band). Ladders and
- * platforms are climbable surfaces that run up behind the pane by design: no floor prop.
+ * `props`, the top of the tallest floor prop as laid out (every `floor`-layer prop except ladders) or dooder, and
+ * `dooders`, the tallest dooder at the scene's unit (`DOODER_RISE`, the DM-1084 band). Ladders and platforms are
+ * climbable surfaces that run up behind the pane by design: no floor prop.
  */
 function floorRises(layout: SceneLayout): Array<{ tier: BandTier; rise: number }> {
   const dooder = DOODER_RISE * layout.unit
@@ -94,9 +94,9 @@ function sceneColumn(surface: HTMLElement): { x: number; span: number } {
  * The stage on its surface. With a composer (or a card docked above it) the scene's floor line lands `FLOOR_GAP` px
  * above the highest of their tops, measured in the surface's own box. The floor band then opens by the first tier that
  * leaves the transcript pane `MIN_TRANSCRIPT` px (`floorRises`): `props`, the pane ending `HEAD_GAP` px above the
- * tallest standing floor prop (the door, the cogitators, the crates and the hopper; ladders and platforms are
- * climbable surfaces that run up behind the pane by design) and floor dooder; else `dooders`, the DM-1084 band over the
- * tallest dooder; else it stays `closed`. Whatever stands between the band and the floor (the turn's activity line) is
+ * tallest floor prop (every `floor`-layer prop except ladders; ladders and platforms are climbable surfaces that run up
+ * behind the pane by design) and floor dooder; else `dooders`, the DM-1084 band over the tallest dooder; else it stays
+ * `closed`. Whatever stands between the band and the floor (the turn's activity line) is
  * drawn over the scene. A surface with no composer (a terminal chat) is the stage whole, no band.
  */
 function measureStage(surface: HTMLElement): Size {
