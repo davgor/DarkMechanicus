@@ -724,9 +724,11 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 
 /**
  * DM-1176's floor anchor on the stage's surface: `floorEdge`, the top of what the floor rests on (the composer or the
- * highest card docked above it, outside a rail), `paneBottom`, the transcript pane's bottom edge, and `overlap`, how far
- * that pane reaches down over the top of the tallest floor prop (one standing on the floor line) or floor dooder's drawn
- * box (its feet on the floor line), 0 when it ends above them all; with the count of each.
+ * highest card docked above it, outside a rail), `paneBottom`, the transcript pane's bottom edge, `tier`, how far the
+ * floor band opened (`data-antics-band-tier`: props, dooders or closed), and `overlap`, how far that pane reaches down
+ * over the top of the tallest standing floor prop (one standing on the floor line; ladders and platforms are climbable
+ * surfaces that run up behind the pane by design) or floor dooder's drawn box (its feet on the floor line), 0 when it
+ * ends above them all, with the count of each and `dooderOverlap` against the floor dooders alone.
  */
 function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
   const surface = stage.parentElement!
@@ -734,16 +736,20 @@ function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): 
   const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt, .todo-card')].filter(outsideRail)
   const pane = [...surface.querySelectorAll('.agent-chat-scroll')].find(outsideRail)?.getBoundingClientRect()
   const onFloor = (bottom: number): boolean => floorLine !== null && Math.abs(bottom - floorLine) <= 1
-  const propTops = [...stage.querySelectorAll('.antics-prop')].map((prop) => prop.getBoundingClientRect())
+  const propTops = [...stage.querySelectorAll('.antics-prop:not([data-prop="ladder"])')].map((prop) => prop.getBoundingClientRect())
     .filter((prop) => onFloor(prop.bottom)).map((prop) => prop.top)
   const stageTop = stage.getBoundingClientRect().top
   const dooderTops = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => onFloor(stageTop + Number(actor.dataset.feet)))
     .map((actor) => actor.getBoundingClientRect().top)
-  const tallest = Math.min(...propTops, ...dooderTops)
+  const overlap = (tops: number[]): number | null => {
+    const tallest = Math.min(...tops)
+    return pane === undefined || !Number.isFinite(tallest) ? null : Math.max(0, Math.ceil(pane.bottom - tallest))
+  }
   return {
     floorEdge: edges.length === 0 ? null : Math.round(Math.min(...edges.map((edge) => edge.getBoundingClientRect().top))),
     paneBottom: pane === undefined ? null : Math.round(pane.bottom),
-    overlap: pane === undefined || !Number.isFinite(tallest) ? null : Math.max(0, Math.ceil(pane.bottom - tallest)),
+    tier: stage.dataset.anticsBandTier ?? null,
+    overlap: overlap([...propTops, ...dooderTops]), dooderOverlap: overlap(dooderTops),
     floorProps: propTops.length, floorDooders: dooderTops.length
   }
 }

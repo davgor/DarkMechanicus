@@ -433,12 +433,13 @@ function withSurfaceTimers(): void {
 describe('the Antics floor band', () => {
   withSurfaceTimers()
 
-  it('opens only while a stage is mounted, from the composer up past the scene’s tallest floor prop, and is gone with the stage', () => {
+  it('opens only while a stage is mounted, from the composer up past the scene’s tallest standing floor prop, and is gone with the stage', () => {
     const { surface, stage, rerender } = mountOnSurface({ top: 600 })
     const band = Number(stage.dataset.anticsBand)
-    // The ladder up to the girder (350 units over the floor at a unit of about 0.7) stands tallest: the band opens to it.
-    expect(band).toBeGreaterThan(250)
-    expect(band).toBeLessThan(320)
+    // The door (240 units at a unit of about 0.7) stands tallest of the standing props: the band opens to clear it.
+    expect(stage.dataset.anticsBandTier).toBe('props')
+    expect(band).toBeGreaterThan(150)
+    expect(band).toBeLessThan(220)
     expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
     rerender(chatSurface(CAST, false))
     expect(surface.style.getPropertyValue('--antics-band')).toBe('')
@@ -448,7 +449,7 @@ describe('the Antics floor band', () => {
     expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
   })
 
-  it('rests the floor line on the composer, ends the transcript pane above every floor prop and dooder, and stands every station on the floor', () => {
+  it('rests the floor line on the composer, ends the transcript pane above every standing floor prop and dooder, and stands every station on the floor', () => {
     const { surface, stage } = mountOnSurface({ top: 600 })
     const floor = Number(stage.dataset.anticsFloor)
     expect(floor).toBe(600 - FLOOR_GAP)
@@ -460,11 +461,12 @@ describe('the Antics floor band', () => {
       if (prop.dataset.prop === 'cogitator-b') continue // on the catwalk, not the floor
       expect(parseFloat(prop.style.top) + parseFloat(prop.style.height)).toBeCloseTo(floor, 6)
     }
-    // Every floor prop (the ladders reach highest) stands below the pane, the tallest 8 px clear of it.
-    const floorProps = [...stage.querySelectorAll<HTMLElement>('.antics-prop')].filter((prop) =>
+    // Every standing floor prop (the door stands tallest) is below the pane, the tallest 8 px clear of it; the ladders
+    // climb behind the pane to their platforms by design.
+    const standing = [...stage.querySelectorAll<HTMLElement>('.antics-prop:not([data-prop="ladder"])')].filter((prop) =>
       Math.abs(parseFloat(prop.style.top) + parseFloat(prop.style.height) - floor) < 1e-6)
-    const tallest = Math.min(...floorProps.map((prop) => parseFloat(prop.style.top)))
-    expect(floorProps.some((prop) => prop.dataset.prop === 'ladder' && parseFloat(prop.style.top) === tallest)).toBe(true)
+    const tallest = Math.min(...standing.map((prop) => parseFloat(prop.style.top)))
+    expect(standing.find((prop) => parseFloat(prop.style.top) === tallest)?.dataset.prop).toBe('door')
     expect(tallest - paneBottom).toBeGreaterThanOrEqual(8)
     expect(tallest - paneBottom).toBeLessThan(9)
     // Every dooder's feet stand on the floor line or higher on a platform; each one on the floor has its head below the pane.
@@ -493,12 +495,21 @@ describe('the Antics floor band under the transcript rule', () => {
     expect(without.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40).toBe(paneBottom)
   })
 
-  it(`stays closed when it would leave the transcript under ${MIN_TRANSCRIPT} px (a short window), the pane keeping its height`, () => {
-    // The composer 450 px down: the pane would end above the door at about 100 px tall, so the band stays shut.
-    const { surface, stage } = mountOnSurface({ top: 450 })
-    expect(stage.dataset.anticsBand).toBe('0')
-    expect(Number(stage.dataset.anticsFloor)).toBe(450 - FLOOR_GAP)
-    expect(surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().height).toBeGreaterThanOrEqual(MIN_TRANSCRIPT)
+  it(`falls back to the dooder band, then shut, when clearing the props would leave the transcript under ${MIN_TRANSCRIPT} px`, () => {
+    // The composer 450 px down: clearing the door would leave the pane about 160 px, so the band opens over the
+    // dooders only (the DM-1084 band) and the pane keeps 240 px; the floor still rests on the composer.
+    const short = mountOnSurface({ top: 450 })
+    expect(short.stage.dataset.anticsBandTier).toBe('dooders')
+    expect(Number(short.stage.dataset.anticsBand)).toBeGreaterThan(0)
+    expect(Number(short.stage.dataset.anticsFloor)).toBe(450 - FLOOR_GAP)
+    expect(short.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().height).toBeGreaterThanOrEqual(MIN_TRANSCRIPT)
+    short.unmount()
+    // 360 px down: even the dooder band would leave the pane under 240 px, so it stays shut and the pane keeps its height.
+    const shorter = mountOnSurface({ top: 360 })
+    expect(shorter.stage.dataset.anticsBandTier).toBe('closed')
+    expect(shorter.stage.dataset.anticsBand).toBe('0')
+    expect(Number(shorter.stage.dataset.anticsFloor)).toBe(360 - FLOOR_GAP)
+    expect(shorter.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().height).toBeGreaterThanOrEqual(MIN_TRANSCRIPT)
   })
 
   it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {

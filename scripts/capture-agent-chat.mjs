@@ -118,11 +118,14 @@ export function viewportOf(state, viewport = DEFAULT_VIEWPORT) {
 
 /**
  * The CSS media features a state is captured under, for CDP `Emulation.setEmulatedMedia`: a `-solid` state emulates
- * reduced transparency, an `antics-still` state reduced motion (never the person's own Windows setting), every other none.
+ * reduced transparency, an `antics-still` state reduced motion and every other Antics state no motion preference, so a
+ * running scene runs whatever the host's own Windows setting (one with animations off made every running state fail);
+ * every other state none. The harness emulates; it never changes the person's settings.
  */
 export function mediaOf(state) {
   if (state.endsWith('-solid')) return [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
-  return baseState(state) === 'antics-still' ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []
+  if (baseState(state) === 'antics-still') return [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  return state.startsWith('antics-') || state.startsWith('epic-agent-dialog') ? [{ name: 'prefers-reduced-motion', value: 'no-preference' }] : []
 }
 
 /** Inherited variables that would change how Electron starts: `ELECTRON_RUN_AS_NODE=1` alone runs it as plain Node. */
@@ -252,17 +255,21 @@ const BAND_CHECKS = [
     (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
       && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
     (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])],
-  ['with the band open, the transcript pane ends above the tallest floor prop and floor dooder: 0 px overlap', (o) =>
-    !bandOpen(o.antics) || o.antics?.overlap === 0, (o) => JSON.stringify([o.antics?.band, o.antics?.paneBottom, o.antics?.overlap])]
+  ['the transcript pane ends above what its band opened for: every standing floor prop and floor dooder (tier props) or every floor dooder (tier dooders), 0 px overlap',
+    (o) => !bandOpen(o.antics) || (o.antics?.tier === 'props' ? o.antics.overlap === 0 : o.antics?.tier === 'dooders' && o.antics.dooderOverlap === 0),
+    (o) => JSON.stringify([o.antics?.band, o.antics?.tier, o.antics?.paneBottom, o.antics?.overlap, o.antics?.dooderOverlap])]
 ]
 /**
- * The floor anchor states' checks (DM-1176), over `BAND_CHECKS`: the band open and the pane clear of the scene (0 px
- * overlap) with nothing docked, at both sizes on both surfaces.
+ * The floor anchor states' checks (DM-1176), over `BAND_CHECKS`: with nothing docked the band is open (tier props, or
+ * the DM-1084 dooder band where the pane would drop under 240 px), and the tier and overlap against the standing floor
+ * props are recorded for each cell (`overlap` is 0 only under tier props).
  */
 const FLOOR_ANCHOR_CHECKS = [
-  ['the floor band is open with nothing docked', (o) => bandOpen(o.antics), (o) => JSON.stringify(o.antics?.band)],
-  ['the transcript pane overlaps no floor prop and no floor dooder: 0 px', (o) => o.antics?.overlap === 0 && o.antics.floorProps > 0,
-    (o) => JSON.stringify([o.antics?.paneBottom, o.antics?.overlap, o.antics?.floorProps, o.antics?.floorDooders])]
+  ['the floor band is open with nothing docked, over the standing props or the dooders', (o) => bandOpen(o.antics)
+    && ['props', 'dooders'].includes(o.antics.tier), (o) => JSON.stringify([o.antics?.band, o.antics?.tier])],
+  ['the tier and the overlap against the standing floor props are recorded', (o) => typeof o.antics?.overlap === 'number'
+    && o.antics.floorProps > 0 && (o.antics.tier !== 'props' || o.antics.overlap === 0),
+  (o) => JSON.stringify([o.antics?.tier, o.antics?.paneBottom, o.antics?.overlap, o.antics?.floorProps, o.antics?.floorDooders])]
 ]
 /**
  * The docked floor anchor states' checks (DM-1176): a pending prompt card docks above the composer while the stage

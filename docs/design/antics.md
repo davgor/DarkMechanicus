@@ -52,14 +52,22 @@ own glass (`agentChat.css`: `--glass-bg` under `blur(var(--glass-blur))`, on an 
 the Antics pane tint and blur `sceneContrast.test.ts` proves holds `--ink` and `--muted` at 4.5:1 under the
 blurred-display rule. The band (`AnticsBand`, `.antics-band`) is an empty, `aria-hidden` flex item with no pointer
 events between the transcript pane and the activity line or the composer and docked cards; its bottom edge stays put as
-it opens, because the pane above it gives the room. A mounted stage sizes it through `--antics-band` on its surface so
-the transcript pane ends `HEAD_GAP` (8 px) above the top of the scene's tallest floor prop or floor dooder
-(`floorRise`: every `floor`-layer prop as laid out, the door, the cogitators, the crates and the ladders' tops, and
-`DOODER_RISE × unit`), so the glass never covers the props or a dooder standing on the floor. The band **collapses to
-0** when opening it would leave the transcript pane under `MIN_TRANSCRIPT` (240 px); the floor still rests on the
-composer then, and the pane runs down over the scene as before DM-1084. Without a stage (Gradient, pending)
-`--antics-band` is unset, the band is 0 px, the activity line has no plate and the chat lays out as before. With
-Antics on the transcript is shorter by the band.
+it opens, because the pane above it gives the room. A mounted stage sizes it through `--antics-band` on its surface,
+by the first of these tiers (`floorRises`, recorded as `data-antics-band-tier`) that leaves the transcript pane at least
+`MIN_TRANSCRIPT` (240 px):
+
+1. **`props`**: the pane ends `HEAD_GAP` (8 px) above the top of the tallest **standing floor prop** or floor dooder.
+   The floor props are the standing ones: the door, the cogitators, the crates and the cargo hopper. Ladders and
+   platforms are climbable surfaces that run up behind the pane by design, so neither counts.
+2. **`dooders`**: the DM-1084 band, the pane `HEAD_GAP` above the tallest dooder (`DOODER_RISE × unit`); the
+   standing props' tops may run behind the pane.
+3. **`closed`**: the band is 0, the floor still rests on the composer and the pane runs down over the scene.
+
+The scene unit is never shrunk to make a tier fit. With the current scene the folder chat opens `props` at 1024x768
+and 1440x900; the epic Agent tab, whose tab strip, header and run bar leave its pane shorter, opens `props` at 1440x900
+and falls back to `dooders` at 1024x768 (about 85 px of room over the floor against a door about 150 px tall). Without
+a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the activity line has no plate and the chat lays
+out as before. With Antics on the transcript is shorter by the band.
 
 **Measuring.** The stage measures once on mount, then on the trailing edge of each burst of changes
 (`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column, the floor edges and the activity

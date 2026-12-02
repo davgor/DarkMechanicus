@@ -26,10 +26,10 @@ export const STILL_STEPS = 240
 /**
  * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands on the
  * composer or the card docked above it, the stage's lower part behind them), `band` the floor band's height, 0 when
- * closed, and `x`/`span` the visible column the scene is laid out over (the epic Agent tab's centre column, never under
- * its rail; the whole stage elsewhere).
+ * closed, `tier` how far it opened (`BandTier`), and `x`/`span` the visible column the scene is laid out over (the epic
+ * Agent tab's centre column, never under its rail; the whole stage elsewhere).
  */
-interface Size { width: number; height: number; band: number; x: number; span: number }
+interface Size { width: number; height: number; band: number; tier: BandTier; x: number; span: number }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -58,13 +58,19 @@ const HEAD_GAP = 8
 /** The least transcript pane height the floor band leaves; a band that would squeeze it lower stays closed. */
 export const MIN_TRANSCRIPT = 240
 
+/** How far the floor band opens: over the standing floor props and dooders, over the dooders only, or not at all. */
+export type BandTier = 'props' | 'dooders' | 'closed'
+
 /**
- * How far the scene rises above its floor line, in px: the top of its tallest floor prop as laid out (the door, a
- * cogitator, a ladder's top) or the tallest dooder at the scene's unit (`DOODER_RISE`), whichever is higher.
+ * How far the scene rises above its floor line, in px, at each tier the floor band may open to, in the order tried:
+ * `props`, the top of the tallest standing floor prop as laid out (the door, a cogitator, the crates, the hopper) or
+ * dooder, and `dooders`, the tallest dooder at the scene's unit (`DOODER_RISE`, the DM-1084 band). Ladders and
+ * platforms are climbable surfaces that run up behind the pane by design: no floor prop.
  */
-export function floorRise(layout: SceneLayout): number {
-  const props = layout.props.filter((prop) => prop.layer === 'floor').map((prop) => layout.floorY - prop.box.y)
-  return Math.max(DOODER_RISE * layout.unit, ...props)
+export function floorRises(layout: SceneLayout): Array<{ tier: BandTier; rise: number }> {
+  const dooder = DOODER_RISE * layout.unit
+  const standing = layout.props.filter((prop) => prop.layer === 'floor' && prop.image !== 'ladder')
+  return [{ tier: 'props', rise: Math.max(dooder, ...standing.map((prop) => layout.floorY - prop.box.y)) }, { tier: 'dooders', rise: dooder }]
 }
 
 /** The elements matching `selector` in the surface's centre column (not in a rail). */
@@ -86,34 +92,39 @@ function sceneColumn(surface: HTMLElement): { x: number; span: number } {
 
 /**
  * The stage on its surface. With a composer (or a card docked above it) the scene's floor line lands `FLOOR_GAP` px
- * above the highest of their tops, measured in the surface's own box, and the floor band opens until the transcript
- * pane ends `HEAD_GAP` px above the scene's tallest floor prop or dooder (`floorRise`), unless that would leave the pane
- * under `MIN_TRANSCRIPT` px. Whatever stands between the band and the floor (the turn's activity line) is drawn over
- * the scene. A surface with no composer (a terminal chat) is the stage whole, no band.
+ * above the highest of their tops, measured in the surface's own box. The floor band then opens by the first tier that
+ * leaves the transcript pane `MIN_TRANSCRIPT` px (`floorRises`): `props`, the pane ending `HEAD_GAP` px above the
+ * tallest standing floor prop (the door, the cogitators, the crates and the hopper; ladders and platforms are
+ * climbable surfaces that run up behind the pane by design) and floor dooder; else `dooders`, the DM-1084 band over the
+ * tallest dooder; else it stays `closed`. Whatever stands between the band and the floor (the turn's activity line) is
+ * drawn over the scene. A surface with no composer (a terminal chat) is the stage whole, no band.
  */
 function measureStage(surface: HTMLElement): Size {
   const width = surface.clientWidth
   const { x, span } = sceneColumn(surface)
-  const whole = { width, height: surface.clientHeight, band: 0, x, span }
+  const whole: Size = { width, height: surface.clientHeight, band: 0, tier: 'closed', x, span }
   const edges = centre(surface, FLOOR_EDGES)
   if (edges.length === 0) return whole
   const top = surface.getBoundingClientRect().top + surface.clientTop
   const floorY = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top) - FLOOR_GAP
   if (floorY <= 0) return whole
-  const shut = { width, height: stageHeightFor(MAP, width, floorY), band: 0, x, span }
+  const shut: Size = { ...whole, height: stageHeightFor(MAP, width, floorY) }
   const band = centre(surface, '.antics-band')[0]
   const pane = centre(surface, '.agent-chat-scroll')[0]
   const layout = band === undefined || pane === undefined ? null : sceneLayout(shut)
   if (layout === null) return shut
-  // The band's bottom stays put as it opens (the pane above it gives the room), so it opens to the scene's top.
+  // The band's bottom stays put as it opens (the pane above it gives the room), so it opens up to the scene's top.
   const box = band!.getBoundingClientRect()
-  const wanted = Math.max(0, Math.ceil(box.bottom - top - (layout.floorY - floorRise(layout) - HEAD_GAP)))
-  const room = pane!.getBoundingClientRect().height + box.height - wanted
-  return { ...shut, band: room >= MIN_TRANSCRIPT ? wanted : 0 }
+  const shutPane = pane!.getBoundingClientRect().height + box.height
+  for (const { tier, rise } of floorRises(layout)) {
+    const wanted = Math.max(0, Math.ceil(box.bottom - top - (layout.floorY - rise - HEAD_GAP)))
+    if (shutPane - wanted >= MIN_TRANSCRIPT) return { ...shut, band: wanted, tier }
+  }
+  return shut
 }
 
 const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
-  && a.x === b.x && a.span === b.span
+  && a.tier === b.tier && a.x === b.x && a.span === b.span
 
 /**
  * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
@@ -121,7 +132,7 @@ const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height 
  * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
  */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, x: 0, span: 0 })
+  const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, tier: 'closed', x: 0, span: 0 })
   useEffect(() => {
     const surface = stage.current!.parentElement!
     const measure = (): void => {
@@ -491,7 +502,7 @@ export function AnticsStage(props: Props): JSX.Element {
     <>
       <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
         data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
-        data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band}
+        data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band} data-antics-band-tier={size.tier}
         data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
         data-antics-last-poke={poke.last} data-antics-poke-seq={poke.seq} style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
         <AnticsScene layout={layout} />

@@ -371,7 +371,8 @@ const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100,
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
   backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
-  band: { height: 200, top: 180, bottom: 380 }, floorLine: 384, floorEdge: 388, paneBottom: 180, overlap: 0, floorProps: 6, floorDooders: 2,
+  band: { height: 200, top: 180, bottom: 380 }, floorLine: 384, floorEdge: 388, paneBottom: 180, tier: 'props', overlap: 0, dooderOverlap: 0,
+  floorProps: 6, floorDooders: 2,
   states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
 const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
@@ -1023,7 +1024,10 @@ describe('capture-agent-chat: antics stage visibility and band', () => {
     const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
     expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands on the floor or above it.*"servitor","feet":420/)])
     // With the band open, a pane reaching 1 px over the tallest floor prop or dooder fails.
-    expect(patched('antics-wave-1440', { overlap: 1 })).toEqual([expect.stringMatching(/expected with the band open, the transcript pane ends above the tallest floor prop and floor dooder: 0 px overlap/)])
+    expect(patched('antics-wave-1440', { overlap: 1 })).toEqual([expect.stringMatching(/expected the transcript pane ends above what its band opened for.*"props",180,1,0/)])
+    // Under the dooder tier the standing props may reach behind the pane; a dooder under it still fails.
+    expect(patched('antics-wave-1440', { tier: 'dooders', overlap: 60 })).toEqual([])
+    expect(patched('antics-wave-1440', { tier: 'dooders', overlap: 60, dooderOverlap: 2 })).toHaveLength(1)
     // Collapsed under the 240 px transcript rule: the band is 0, the floor still on the composer, the pane over the scene,
     // and dooders out of any band pass (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
     const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0, inBand: false }))
@@ -1039,7 +1043,10 @@ describe('capture-agent-chat: antics floor anchor (DM-1176)', () => {
   it('fails a floor anchor state whose band is shut or whose pane overlaps the scene, on either surface at either size', () => {
     for (const state of ['antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440']) {
       expect(patched(state, {})).toEqual([])
-      expect(patched(state, { overlap: 3 })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the transcript pane overlaps no floor prop and no floor dooder: 0 px/)]))
+      expect(patched(state, { overlap: 3 })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the tier and the overlap against the standing floor props are recorded/)]))
+      // The DM-1084 dooder band where the pane would drop under 240 px passes, its overlap against the props recorded.
+      expect(patched(state, { tier: 'dooders', overlap: 150 })).toEqual([])
+      expect(patched(state, { overlap: null })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the tier and the overlap/)]))
       expect(patched(state, { band: { height: 0, top: 380, bottom: 380 } })).toEqual([expect.stringMatching(/expected the floor band is open with nothing docked/)])
       expect(patched(state, { floorLine: 370 })).toEqual([expect.stringMatching(/expected the floor line rests on the composer/)])
     }
@@ -1531,8 +1538,14 @@ describe('capture-agent-chat: folder chat glass states', () => {
     expect(viewportOf('agent-glass-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('epic-agent-glass-1440')).toEqual({ width: 1440, height: 900 })
     expect(mediaOf('agent-glass-solid')).toEqual([{ name: 'prefers-reduced-transparency', value: 'reduce' }])
-    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid', 'antics-still-1024', 'antics-still-1440'])
+    expect(STATES.filter((state) => mediaOf(state).some((feature) => feature.value === 'reduce')))
+      .toEqual(['agent-glass-solid', 'antics-still-1024', 'antics-still-1440'])
     expect(mediaOf('antics-still-1440')).toEqual([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    // Every running Antics state ignores the host's own reduced-motion setting; a state without a stage emulates nothing.
+    for (const state of ['antics-folder-1024', 'antics-floor-anchor-epic-1440', 'epic-agent-dialog-1024']) {
+      expect(mediaOf(state)).toEqual([{ name: 'prefers-reduced-motion', value: 'no-preference' }])
+    }
+    expect(mediaOf('agent-transcript')).toEqual([])
   })
 
   it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
