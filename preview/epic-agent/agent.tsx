@@ -436,6 +436,22 @@ function radioListQuestion(): AgentChatSnapshot {
   }
 }
 
+/** One single-choice question that is not a form (DM-1178): a radio list with a long option and Other, docked. */
+function singleQuestion(): AgentChatSnapshot {
+  return {
+    ...multiQuestion(),
+    pending: {
+      id: 'question-single-1', kind: 'question', title: 'Which branch should the worker start from?', detail: 'Choose one.', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, progress: { index: 1, total: 2 },
+      options: [
+        { id: 'option_0', label: 'The sprint integration branch at its current origin tip, fetched just before the worktree is created so the work starts from what the orchestrator will merge into', description: 'Recommended' },
+        { id: 'option_1', label: 'The epic feature branch' },
+        { id: 'text', label: 'Other' }
+      ]
+    }
+  }
+}
+
 function magosDecided(): AgentChatSnapshot {
   return {
     ...scenarios.empty.snapshot,
@@ -1488,6 +1504,15 @@ const agentStates: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
     }
   },
+  'question-single': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, singleQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked radio list'))
+      await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
+    }
+  },
   'agent-magos-decided': {
     mount: 'epic',
     seed: (context) => snapshot(context, magosDecided()),
@@ -2205,6 +2230,26 @@ function questionObservations(): Record<string, unknown> | null {
 }
 
 /**
+ * The docked single-choice question that is not a form (DM-1178): its heading, progress, the buttons it shows, its
+ * radio list's layout and labels, the checked option and whether Submit is enabled; null without one.
+ */
+function singleObservations(): Record<string, unknown> | null {
+  const form = $('.agent-prompt .agent-prompt-single')
+  const card = form?.closest<HTMLElement>('.agent-prompt') ?? null
+  if (form === null || card === null) return null
+  const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+  return {
+    heading: text(card.querySelector('h3')),
+    progress: text(card.querySelector('.agent-prompt-progress')),
+    buttons: [...card.querySelectorAll('button')].map(text),
+    list: checklistLayout(form, 'radio'),
+    ...radioLabels(form),
+    checked: [...form.querySelectorAll<HTMLInputElement>('input:checked')].map((input) => text(input.closest('label')?.querySelector('.agent-prompt-check-label') ?? null)),
+    submitEnabled: submit === null ? null : !submit.matches(':disabled')
+  }
+}
+
+/**
  * The docked form prompt: its glass, heading, each fieldset's legend, control kind and checked options, the answered
  * count, every Submit button and whether it is enabled, which legends show in the scrolling field list and whether it
  * scrolls, each checkbox and radio group's list layout, each radio group's labels and Other box, and the same layout as
@@ -2784,8 +2829,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
-    questionCard: questionObservations(),
-    formCard: formObservations(),
+    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
     rolePicker: rolePickerObservations(),
@@ -2954,7 +2998,7 @@ function techmarinePage(context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,

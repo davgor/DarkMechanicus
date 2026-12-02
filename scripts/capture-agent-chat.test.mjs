@@ -273,6 +273,12 @@ const RADIO_LIST = {
     { labels: [{ length: 181, lines: 2, clipped: false }, { length: 73, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }], otherIndent: 0, otherLast: true }
   ]
 }
+/** The question-single state's card: its step counter, a radio list of three (one long label wrapped) with Other last, the first chosen. */
+const SINGLE = {
+  heading: 'Which branch should the worker start from?', progress: 'Question 1 of 2', buttons: ['Submit'], list: checklist(3),
+  labels: [{ length: 175, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
+  otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
+}
 
 /** The model-picker state: the chip on Opus 5.5 · High before Send, its menu open upward over the host's catalog. */
 const MODEL_PICKER = {
@@ -352,7 +358,9 @@ function passingQuestionStates() {
     'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
     'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 }),
     'question-radio-list-1024': ready('question-radio-list-1024', { formCard: RADIO_LIST }),
-    'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST })
+    'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST }),
+    'question-single-1024': ready('question-single-1024', { singleCard: SINGLE }),
+    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE })
   }
 }
 
@@ -613,7 +621,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 119 states once each, in capture order', () => {
+  it('lists the 121 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -621,7 +629,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-planners', 'chat-rail-legacy', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'agent-transcript',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
+      'question-single-1024', 'question-single-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
@@ -639,7 +648,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([119, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([121, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -674,9 +683,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1800 s overall bound: 119 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1830 s overall bound: 121 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_800_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_830_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1747,6 +1756,24 @@ describe('capture-agent-chat: question-radio-list observations', () => {
     expect(radios({ kinds: ['radio', 'checkbox', 'checkbox'] })).toHaveLength(1)
     expect(radios({ count: '2 of 3 answered', submitEnabled: false })).toHaveLength(1)
     expect(radios({ checked: [[], ['Other'], ['Vitest', 'Typecheck']] })).toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: question-single observations', () => {
+  const single = (patch, state = 'question-single-1440') => validateObservations(state, ready(state, { singleCard: { ...SINGLE, ...patch } }))
+
+  it('passes a single question drawn as a radio list with one Submit, at both widths', () => {
+    expect(single({})).toEqual([])
+    expect(single({}, 'question-single-1024')).toEqual([])
+  })
+
+  it('fails answer buttons, option cards, a cut label, a misplaced Other and no pick', () => {
+    expect(single({ buttons: ['The sprint integration branch…', 'The epic feature branch', 'Submit answer'] }))
+      .toEqual([expect.stringMatching(/^question-single-1440: expected a docked single question/)])
+    expect(single({ list: { ...checklist(3), rowBorder: 1 } })).toEqual([expect.stringMatching(/^question-single-1440: expected its options as a radio list/)])
+    expect(single({ labels: [{ length: 120, lines: 1, clipped: true }] })).toEqual([expect.stringMatching(/^question-single-1440: expected every label in full/)])
+    expect(single({ otherIndent: -26 })).toHaveLength(1)
+    expect(single({ checked: [], submitEnabled: false })).toEqual([expect.stringMatching(/^question-single-1440: expected the first option chosen/)])
   })
 })
 

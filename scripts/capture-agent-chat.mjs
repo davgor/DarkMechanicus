@@ -44,7 +44,8 @@ export const STATES = Object.freeze([
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
-  'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
+  'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+  'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
@@ -804,6 +805,16 @@ const STATE_CHECKS = {
     ['the Other box last, under every option and indented to the labels', (o) => o.formCard?.radioLabels?.[1]?.otherLast === true
       && Math.abs(o.formCard.radioLabels[1].otherIndent) <= 1, (o) => JSON.stringify(o.formCard?.radioLabels?.[1])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)]
+  ],
+  'question-single': [
+    ['a docked single question with its heading, step counter and one Submit, no answer buttons', (o) => o.singleCard?.heading === 'Which branch should the worker start from?'
+      && o.singleCard.progress === 'Question 1 of 2' && JSON.stringify(o.singleCard.buttons) === '["Submit"]', (o) => JSON.stringify(o.singleCard)],
+    ['its options as a radio list like the checklist: stacked one per line, no row border or background, every radio visible',
+      (o) => isChecklist(o.singleCard?.list) && o.singleCard.list.rows === 3, (o) => JSON.stringify(o.singleCard?.list)],
+    ['every label in full, the long one wrapped, and the Other box last, indented to the labels', (o) => labelsWrapInFull([o.singleCard, o.singleCard])
+      && o.singleCard.otherLast === true && Math.abs(o.singleCard.otherIndent) <= 1, (o) => JSON.stringify(o.singleCard)],
+    ['the first option chosen and Submit enabled', (o) => o.singleCard?.checked?.length === 1 && o.singleCard.checked[0]?.startsWith('The sprint integration branch')
+      && o.singleCard.submitEnabled === true, (o) => JSON.stringify(o.singleCard?.checked)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,
