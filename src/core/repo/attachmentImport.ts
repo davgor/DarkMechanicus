@@ -127,7 +127,7 @@ function verifyFile(env: FileEnv, path: string, name: string, match: RegExpExecA
     if (createHash('sha256').update(bytes).digest('hex') !== match[1]) {
       return `does not hold the bytes its name (${name}) says: the hash differs`
     }
-    const inspected = inspectDeclared(bytes, match[2] ?? '')
+    const inspected = inspectDeclared(bytes, match[2]!)
     if (typeof inspected === 'string') return inspected
     const stamp = env.fs.fileStamp(path)
     return { path, stamp: before === stamp ? stamp : null, bytes, ...inspected }
