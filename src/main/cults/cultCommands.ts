@@ -8,15 +8,19 @@
  * signed-in model ids), `reports_missing` (the missing Plan Forge types) and `plan_invalid` (validation errors). A Plan
  * Forge run concludes through its council (`planForgeCouncil.ts`); any other run whose cult has required slots refuses
  * to conclude with `reports_missing` until every one of them has reported.
+ *
+ * The Job hunt board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run; recording a job
+ * or a recruiter verdict is the right of one roster slot (`SLOT_OPERATIONS`), and `unauthorized` for every other caller.
  */
 import { fail } from '../../core/errors'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
 import type { CultMemberView, CultRunView, PetitionInput, SlotCoverage } from '../../shared/cults/cult'
 import {
-  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultOperation, type CultPetitionArgs, type CultRecordSynthesisArgs,
-  type CultStatusResult, type CultSummonArgs, type CultSummonResult, isCultOperation, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES,
-  MAX_LISTED_MODELS
+  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultListJobsResult, type CultOperation, type CultPetitionArgs, type CultRecordJobArgs,
+  type CultRecordSynthesisArgs, type CultRecordVerdictArgs, type CultStatusResult, type CultSummonArgs, type CultSummonResult, isCultOperation,
+  JOB_HUNT_OPERATIONS, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES, MAX_LISTED_JOBS, MAX_LISTED_MODELS, SLOT_OPERATIONS
 } from '../../shared/cults/cultControl'
+import type { CultJobDetail, CultJobVerdictView, JobState } from '../../shared/cults/jobs'
 import { remainingMs } from '../../shared/cults/runState'
 import type { NamingControlBinding, NamingDispatcher } from '../naming/controlPipe'
 import { newCultId } from './cultRecords'
@@ -39,7 +43,8 @@ interface CultOrderSend {
 
 export interface CultCommandDeps {
   supervisor: Pick<CultSupervisor, 'memberOf' | 'summonAcolyte' | 'dismissAcolyte' | 'petition' | 'concludeRun' | 'concludeMember'>
-  cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'> & WorkerTypeDeps['cults']
+  cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'
+    | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob'> & WorkerTypeDeps['cults']
   /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
   models: () => Promise<readonly CultModelOption[]>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
@@ -85,7 +90,15 @@ function resolveCaller(deps: CultCommandDeps, binding: NamingControlBinding, op:
   const role = caller.member.role
   if (role !== 'magos' && MAGOS_OPERATIONS.includes(op)) throw new NamingControlError('unauthorized')
   if (role !== 'acolyte' && ACOLYTE_OPERATIONS.includes(op)) throw new NamingControlError('unauthorized')
+  if (JOB_HUNT_OPERATIONS.includes(op)) authorizeBoard(deps, caller, op)
   return caller
+}
+
+/** A board operation needs a Job hunt run (`invalid_state`) and, for a record, the caller's own slot (`unauthorized`). */
+function authorizeBoard(deps: CultCommandDeps, { run, member }: Caller, op: CultOperation['op']): void {
+  if (deps.cults.getCult(run.cultId)?.archetype !== 'job_hunt') fail('invalid_state', 'Only a Job hunt run keeps a job board.')
+  const slot = SLOT_OPERATIONS[op]
+  if (slot !== undefined && member.slotId !== slot) throw new NamingControlError('unauthorized')
 }
 
 const isLive = (member: CultMemberView): boolean => member.state === 'joining' || member.state === 'active'
@@ -255,6 +268,56 @@ function publishShrine(deps: CultCommandDeps, { run, member }: Caller, args: { p
   return deps.shrines.publish(run, member, args.path)
 }
 
+/** The Job hunter records a job it found. */
+function recordJob(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordJobArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordJob(run.id, member.chatId, args)
+}
+
+/** The Disgruntled Recruiter keeps or rejects a job. */
+function recordVerdict(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordVerdictArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordVerdict(run.id, member.chatId, args)
+}
+
+/** The Magos takes a job off the board. */
+function withdrawJob(deps: CultCommandDeps, { run, member }: Caller, args: { jobId: string; reason: string }) {
+  requireRunningRun(run)
+  return deps.cults.withdrawJob(run.id, member.chatId, args)
+}
+
+/** A listed verdict's reason is at most this long; the whole board is read with the desktop's Jobs tab. */
+const LISTED_REASON_CHARS = 500
+/** The listed board stops before its JSON passes this, under the cult reply bound. */
+const LISTED_JOBS_BYTES = 24 * 1024
+
+function latestVerdict(verdicts: readonly CultJobVerdictView[], kind: CultJobVerdictView['kind']) {
+  const latest = verdicts.filter((verdict) => verdict.kind === kind).at(-1)
+  return latest === undefined ? null : { kind, verdict: latest.verdict, reason: latest.reason.slice(0, LISTED_REASON_CHARS), at: latest.createdAt }
+}
+
+function listedJob({ job, state, verdicts }: CultJobDetail): CultListJobsResult['jobs'][number] {
+  return {
+    jobId: job.id, company: job.company, title: job.title, url: job.url, state,
+    recruiter: latestVerdict(verdicts, 'recruiter'), factCheck: latestVerdict(verdicts, 'fact_check'),
+    withdrawnReason: job.withdrawnReason
+  }
+}
+
+/** The run's board, oldest first, or the jobs in one state; it stops at `MAX_LISTED_JOBS` or the reply's byte budget. */
+function listJobs(deps: CultCommandDeps, { run }: Caller, args: { state?: JobState }): CultListJobsResult {
+  const board = deps.cults.listJobs(run.id).filter((entry) => args.state === undefined || entry.state === args.state)
+  const jobs: CultListJobsResult['jobs'] = []
+  let bytes = 0
+  for (const entry of board.slice(0, MAX_LISTED_JOBS)) {
+    const listed = listedJob(entry)
+    bytes += Buffer.byteLength(JSON.stringify(listed))
+    if (bytes > LISTED_JOBS_BYTES) break
+    jobs.push(listed)
+  }
+  return { jobs, total: board.length, truncated: jobs.length < board.length }
+}
+
 const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
   cult_status: status,
   cult_summon_acolyte: summon,
@@ -268,7 +331,11 @@ const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
   cult_list_worker_types: listWorkerTypes,
   cult_retire_worker_type: retireWorkerType,
   cult_record_synthesis: recordSynthesis,
-  cult_publish_shrine: publishShrine
+  cult_publish_shrine: publishShrine,
+  cult_record_job: recordJob,
+  cult_record_verdict: recordVerdict,
+  cult_withdraw_job: withdrawJob,
+  cult_list_jobs: listJobs
 }
 
 /** The pipe dispatcher for cult operations; any other operation is not its to serve. */

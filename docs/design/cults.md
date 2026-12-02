@@ -211,6 +211,10 @@ are `CULT_TOOLS` in `src/main/cults/cultRules.ts`, which the cult rules teach:
 | `cult_retire_worker_type` | `cult_retire_worker_type` | Magos |
 | `cult_record_synthesis` | `cult_record_synthesis` | Magos |
 | `cult_shrine` | `cult_publish_shrine` | Magos, acolyte |
+| `cult_record_job` | `cult_record_job` | acolyte in slot `job_hunter` (Job hunt) |
+| `cult_record_verdict` | `cult_record_verdict` | acolyte in slot `disgruntled_recruiter` (Job hunt) |
+| `cult_withdraw_job` | `cult_withdraw_job` | Magos (Job hunt) |
+| `cult_list_jobs` | `cult_list_jobs` | Magos, acolyte (Job hunt) |
 
 Every command needs the capability `cult.act`. Arguments never name a run, a role or a sender: main resolves the caller
 from the pipe's **bound grant** only. Its chat must be a live member of a run this app supervises, in the run's own
@@ -218,9 +222,21 @@ folder; a Magos-only operation from an acolyte, an acolyte-only one from the Mag
 `unauthorized`. Refusals are typed (`CULT_ERROR_CODES`): `cap_reached`, `model_unavailable`, `tier_reason_required`,
 `run_paused`, `run_ending`, `name_taken`, `folder_not_tracked`, `no_acolytes`, `slot_unknown`, `slot_occupied`,
 `reports_missing`, `target_stale`, `plan_invalid`, `synthesis_missing`, `worker_type_name_taken`, `worker_type_limit`,
-`worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `invalid_state`. Data rides only
+`worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `job_duplicate`, `job_rejected`,
+`verdict_exists`, `invalid_state`. Data rides only
 on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types) and `plan_invalid` (up to 20
 validation errors). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a report at most 32 KiB (`MAX_REPORT_BYTES`).
+
+### The Job hunt board
+
+The board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run. Every acolyte sees the
+`cult_record_job` and `cult_record_verdict` tools, but main allows each only to its roster slot (`SLOT_OPERATIONS`); any
+other caller, the Magos included, is `unauthorized`. A job is one https posting per run (a repeated URL is
+`job_duplicate`). A recruiter reject is final: any later recruiter verdict on that job is `job_rejected`, and a second
+keep is `verdict_exists`. A withdrawn job takes no verdict. Each write runs in one transaction with its `cult_events` row
+(`job_recorded`, `job_kept`, `job_rejected`, `job_withdrawn`), so the pipeline shows it. `cult_list_jobs` returns at most
+`MAX_LISTED_JOBS` jobs, oldest first, each with its derived `jobState` and its latest recruiter and fact-check verdicts.
+The `cult_changed` snapshot carries `jobCounts`, the run's jobs counted by state.
 
 ## Petitions and grant upgrades
 

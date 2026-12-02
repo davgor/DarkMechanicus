@@ -101,6 +101,10 @@ export const DOMAIN_ERROR_CODES = [
   'worker_type_assigned',
   'worker_type_unknown',
   'shrine_refused',
+  /** The Job hunt board (`src/main/cults/cultJobs.ts`): a URL already recorded in the run, a verdict after a reject, a second keep. */
+  'job_duplicate',
+  'job_rejected',
+  'verdict_exists',
   // Cult founding documents (`src/main/cults/cultDocuments.ts`).
   'document_type',
   'document_too_large',

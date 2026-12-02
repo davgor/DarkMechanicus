@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Db } from '../../core/db/database'
 import { DomainError } from '../../core/errors'
 import type { CultMemberView, CultRunView } from '../../shared/cults/cult'
+import { countJobs } from '../../shared/cults/jobs'
 import { SHRINE_MAX_BYTES } from '../../shared/cults/shrine'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { FakeClock } from '../terminals/__mocks__/terminalSessionsRig'
@@ -288,9 +289,10 @@ describe('the Shrine watch stops (c3)', () => {
     const path = write(join(f.work, 'index.html'), '<h1>v1</h1>')
     await f.shrines.publish(run(), MAGOS, 'index.html')
     expect(f.shrines.watching(f.run.id)).toBe(true)
-    for (const listener of f.listeners) listener({ run: { ...run(), state: 'running' }, members: [], petitions: [] })
+    const jobCounts = countJobs([])
+    for (const listener of f.listeners) listener({ run: { ...run(), state: 'running' }, members: [], petitions: [], jobCounts })
     expect(f.shrines.watching(f.run.id)).toBe(true)
-    for (const listener of f.listeners) listener({ run: { ...run(), state: 'ended' }, members: [], petitions: [] })
+    for (const listener of f.listeners) listener({ run: { ...run(), state: 'ended' }, members: [], petitions: [], jobCounts })
     expect(f.shrines.watching(f.run.id)).toBe(false)
     expect(f.watchers[0]!.closed).toBe(true)
     edit(path, '<h1>after the end</h1>')

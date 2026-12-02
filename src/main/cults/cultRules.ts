@@ -49,7 +49,11 @@ export const CULT_TOOLS = {
   listWorkerTypes: 'cult_list_worker_types',
   retireWorkerType: 'cult_retire_worker_type',
   recordSynthesis: 'cult_record_synthesis',
-  shrine: 'cult_shrine'
+  shrine: 'cult_shrine',
+  recordJob: 'cult_record_job',
+  recordVerdict: 'cult_record_verdict',
+  withdrawJob: 'cult_withdraw_job',
+  listJobs: 'cult_list_jobs'
 } as const
 
 /** The epic a Plan Forge cult works on, with its revisions as read when the member started. */

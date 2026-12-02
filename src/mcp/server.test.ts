@@ -231,14 +231,18 @@ const CULT_MEMBER_ONLY: CommandName[] = [
   'cultCreateWorkerType',
   'cultDismissAcolyte',
   'cultListAcolytes',
+  'cultListJobs',
   'cultListWorkerTypes',
   'cultOrderAll',
   'cultPetition',
   'cultPublishShrine',
+  'cultRecordJob',
   'cultRecordSynthesis',
+  'cultRecordVerdict',
   'cultRetireWorkerType',
   'cultStatus',
-  'cultSummonAcolyte'
+  'cultSummonAcolyte',
+  'cultWithdrawJob'
 ]
 
 function kindOf(annotations: ToolAnnotations | undefined): Kind {
