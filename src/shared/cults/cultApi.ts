@@ -242,6 +242,33 @@ export interface CultsApi {
   pickDocuments(held?: number): Promise<CommandResult<StagedDocumentView[]>>
   /** Opens main's folder dialog; the folder's realpath, or null when cancelled. `held`: folders the form already lists. */
   pickPortfolioFolder(held?: number): Promise<CommandResult<string | null>>
+  /**
+   * Exports ready jobs of a Job hunt run to a new saved epic of a tracked folder: one ticket per job with its resume as
+   * PDF and Markdown. A job a saved export holds is `already_exported`; after a failure past the epic's creation, the
+   * error names that epic and exporting again finishes it.
+   */
+  exportJobs(input: CultJobExportInput): Promise<CommandResult<CultJobExportView>>
+  /** The run's exports, oldest first; `savedAt` is null while one's plan is not saved yet. */
+  exports(runId: string): Promise<CommandResult<CultJobExportView[]>>
   /** Subscribes to pushed run snapshots; returns the unsubscribe function. */
   onEvent(listener: (event: CultPushEvent) => void): () => void
+}
+
+/** Which ready jobs of a run to export, to which tracked folder; `title` replaces the default epic title. */
+export interface CultJobExportInput {
+  runId: string
+  folderPath: string
+  jobIds: string[]
+  title?: string
+}
+
+/** One export of a run's jobs: the epic it created in the folder, and when its plan was saved (null until then). */
+export interface CultJobExportView {
+  id: string
+  runId: string
+  folderPath: string
+  epicId: string
+  jobIds: string[]
+  createdAt: string
+  savedAt: string | null
 }

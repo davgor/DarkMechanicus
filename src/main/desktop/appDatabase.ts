@@ -439,6 +439,24 @@ CREATE TABLE cult_job_resumes (
 );
 `
 
+/**
+ * v11: a run's ready jobs exported to a new epic of a tracked folder (`cultJobExport.ts`). The row is written once the
+ * epic exists, so a retry after a later failure reuses that epic; `saved_at` is set once its plan is saved. Deleting the
+ * run cascades to its exports; the epic stays in its folder.
+ */
+const V11 = `
+CREATE TABLE cult_job_exports (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'cx_'),
+  run_id TEXT NOT NULL REFERENCES cult_runs(id) ON DELETE CASCADE,
+  folder_path TEXT NOT NULL,
+  epic_id TEXT NOT NULL,
+  job_ids_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  saved_at TEXT
+);
+CREATE INDEX cult_job_exports_run ON cult_job_exports(run_id, created_at);
+`
+
 /** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
 function rebuildCults(db: Db): void {
   const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
@@ -460,7 +478,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 7, sql: V7 },
   { version: 8, sql: V8 },
   { version: 9, sql: V9 },
-  { version: 10, sql: V10_JOBS, data: rebuildCults }
+  { version: 10, sql: V10_JOBS, data: rebuildCults },
+  { version: 11, sql: V11 }
 ]
 
 /**

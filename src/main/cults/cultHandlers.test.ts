@@ -11,7 +11,7 @@ import { createDesktopClient } from '../../core/desktop/desktopClient'
 import type { NamingOperation, NamingReply } from '../../shared/agents/chatNaming'
 import { CULT_ARCHETYPES, STANDARD_WORKER_TYPES } from '../../shared/cults/archetypes'
 import type { CultView } from '../../shared/cults/cult'
-import { CULT_EVENT_CHANNEL, type CultJobBoardEntry, type CultPipelinePage, type CultPushEvent, type CultRunDetail } from '../../shared/cults/cultApi'
+import { CULT_EVENT_CHANNEL, type CultJobBoardEntry, type CultJobExportInput, type CultPipelinePage, type CultPushEvent, type CultRunDetail } from '../../shared/cults/cultApi'
 import type { CommandResult } from '../../shared/desktop/api'
 import { createControlPipe, type ControlPipe } from '../naming/controlPipe'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
@@ -29,7 +29,9 @@ import { parseOmpModels } from './ompModels'
 const MODELS = parseOmpModels(readFileSync(new URL('./__fixtures__/omp-models.json', import.meta.url), 'utf8'), ['anthropic'])!
 const BASE = Date.parse('2026-11-26T09:00:00.000Z')
 const CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder']
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder', 'exportJobs', 'exports']
+/** Every job export the handlers passed on, as parsed. */
+const exported: unknown[] = []
 
 interface Fixture {
   h: CultHarness
@@ -118,7 +120,14 @@ beforeEach(async () => {
     models: { list: async () => ({ options: MODELS, reason: null }), refresh: async () => ({ options: MODELS.slice(0, 1), reason: null }) },
     // The Folders registry alone: never a sanctum.
     folders: { resolve: (path: string) => (h.rig.tracked.has(path) ? path : null) },
-    epicIn: (folder: string, epicId: string) => h.pool.get(folder).getEpic({ epicId })
+    epicIn: (folder: string, epicId: string) => h.pool.get(folder).getEpic({ epicId }),
+    jobExports: {
+      exportJobs: async (input: CultJobExportInput) => {
+        exported.push(input)
+        return { id: 'cx_1', ...input, epicId: 'ep_1', createdAt: 't', savedAt: 't' }
+      },
+      exports: () => []
+    }
   }
   const channels: Fixture['channels'] = new Map()
   registerCultIpc({ handle: (channel, listener) => void channels.set(channel, listener as never) }, createCultHandlers(services))
@@ -236,10 +245,23 @@ describe('cults IPC: channels and validation (c1)', () => {
     ['a document given as a path', 'create', [{ ...SHAPE, documents: ['/etc/passwd'] }]],
     ['a document with its bytes', 'create', [{ ...SHAPE, documentBytes: 'JVBERi0=' }]],
     ['21 portfolio folders', 'create', [{ ...SHAPE, portfolioFolders: Array.from({ length: 21 }, (_, index) => `/p/${index}`) }]],
-    ['a held count that is not a number', 'pickDocuments', ['many']]
+    ['a held count that is not a number', 'pickDocuments', ['many']],
+    ['an export with an unknown key', 'exportJobs', [{ runId: 'cr_1', folderPath: '/f', jobIds: ['cj_1'], epicId: 'ep_1' }]],
+    ['an export naming no job', 'exportJobs', [{ runId: 'cr_1', folderPath: '/f', jobIds: [] }]],
+    ['an export naming a job twice', 'exportJobs', [{ runId: 'cr_1', folderPath: '/f', jobIds: ['cj_1', 'cj_1'] }]],
+    ['an export with a job id holding a path', 'exportJobs', [{ runId: 'cr_1', folderPath: '/f', jobIds: ['../cj_1'] }]],
+    ['exports of a run id that is not a string', 'exports', [7]]
   ])('refuses %s with invalid_input', async (_label, method, args) => {
     expect(await invoke(method, ...args)).toMatchObject(refused('invalid_input'))
     expect(f.h.cults.listCults()).toEqual([])
+    expect(exported).toEqual([])
+  })
+
+  it('passes a well-formed export on as parsed, and lists a run\'s exports', async () => {
+    const input = { runId: 'cr_1', folderPath: '/f', jobIds: ['cj_1', 'cj_2'], title: '  Applications  ' }
+    expect(await invoke('exportJobs', input)).toMatchObject({ ok: true, data: { epicId: 'ep_1', jobIds: ['cj_1', 'cj_2'] } })
+    expect(exported.splice(0)).toEqual([{ ...input, title: 'Applications' }])
+    expect(await invoke('exports', 'cr_1')).toEqual({ ok: true, data: [] })
   })
 })
 

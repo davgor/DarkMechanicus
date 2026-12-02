@@ -28,6 +28,8 @@ export function idleCults(): CultsApi {
     jobs: refused,
     pickDocuments: refused,
     pickPortfolioFolder: refused,
+    exportJobs: refused,
+    exports: () => Promise.resolve({ ok: true, data: [] }),
     onEvent: () => () => {}
   }
 }

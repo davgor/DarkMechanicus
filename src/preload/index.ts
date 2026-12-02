@@ -110,6 +110,8 @@ const cults: CultsApi = {
   jobs: (runId) => ipcRenderer.invoke('cults:jobs', runId),
   pickDocuments: (held) => ipcRenderer.invoke('cults:pickDocuments', held),
   pickPortfolioFolder: (held) => ipcRenderer.invoke('cults:pickPortfolioFolder', held),
+  exportJobs: (input) => ipcRenderer.invoke('cults:exportJobs', input),
+  exports: (runId) => ipcRenderer.invoke('cults:exports', runId),
   onEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: CultPushEvent): void => {
       listener(event)
