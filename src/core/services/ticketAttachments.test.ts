@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { AttachmentRef } from '../../shared/domain/views'
 import { captureError, createSavedEpic, draftRevisionOf, saveNow } from '../../test/authoring'
-import { pngBytes } from '../../test/images'
+import { pdfBytes, pngBytes } from '../../test/images'
 import { createMemoryFs } from '../../test/memoryFs'
 import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { contentHash } from '../canonical'
+import { planBundle } from '../schemas'
 import { flushOutbox } from '../repo/finalizer'
 import { resolveLayout } from '../repo/layout'
 import { parseRecord, snapshotRecord } from '../repo/portable'
@@ -60,7 +61,77 @@ describe('saved plan hashes', () => {
       expect(contentHash(record.bundle)).toBe(record.contentHash)
     }
   })
+
+  // DM-1137: a plan saved with image refs before documents existed keeps its content hash. The fixture was generated
+  // from the pre-change code (two image refs on one ticket) and its stored hash never changes.
+  it('recomputes a saved image-ticket bundle to its stored hash, before and after the bundle schema parses it', () => {
+    const path = fileURLToPath(new URL('../../test/fixtures/image-ticket-bundle.json', import.meta.url))
+    const saved = JSON.parse(readFileSync(path, 'utf8')) as { bundle: unknown; contentHash: string }
+    expect(saved.contentHash).toBe('sha256:54168e5b51f9d0b982c8d34669c4fc4e4d19a79945a8cdfaba0e545af971159a')
+    expect(contentHash(saved.bundle)).toBe(saved.contentHash)
+    const parsed = planBundle.parse(saved.bundle)
+    expect(parsed.tickets[0]?.attachments).toEqual([
+      expect.objectContaining({ mime: 'image/png', width: 640, height: 480 }),
+      expect.objectContaining({ mime: 'image/jpeg', width: 1024, height: 768 })
+    ])
+    expect(contentHash(parsed)).toBe(saved.contentHash)
+  })
 })
+
+// ─── DM-1137: document references on tickets ───
+describe('document references on tickets', () => {
+  function stageDocuments(ctx: TestCtx): { pdf: string; markdown: string } {
+    const pdf = createStagedAttachment(ctx, { bytes: pdfBytes(), label: 'Resume', purpose: 'reference' }).id
+    const markdown = createStagedAttachment(ctx, {
+      bytes: Buffer.from('# Charter\n', 'utf8'),
+      label: 'Charter',
+      purpose: 'reference',
+      declaredMime: 'text/markdown'
+    }).id
+    return { pdf, markdown }
+  }
+
+  it('saves a draft ticket naming a PDF and a Markdown reference and claims both for the ticket', () => {
+    const ctx = createTestCtx()
+    const { epicId, refMap } = createSavedEpic(ctx)
+    const { pdf, markdown } = stageDocuments(ctx)
+    setImages(ctx, epicId, refMap.a, [pdf, markdown])
+    const refs = draftImages(ctx, epicId, refMap.a)
+    expect(refs).toEqual([
+      { id: pdf, sha256: expect.any(String), mime: 'application/pdf', bytes: pdfBytes().length, label: 'Resume', purpose: 'reference' },
+      { id: markdown, sha256: expect.any(String), mime: 'text/markdown', bytes: 10, label: 'Charter', purpose: 'reference' }
+    ])
+    for (const ref of refs ?? []) expect(Object.keys(ref)).not.toContain('width')
+
+    saveNow(ctx, epicId)
+    for (const id of [pdf, markdown]) expect(getAttachment(ctx, id).owner).toEqual({ kind: 'ticket', id: refMap.a })
+    expect(ctx.db.all("SELECT id, owner_kind, width, height FROM attachments WHERE owner_kind = 'ticket' ORDER BY id")).toEqual(
+      [pdf, markdown].sort().map((id) => ({ id, owner_kind: 'ticket', width: null, height: null }))
+    )
+    const saved = getPlan(ctx, { epicId, view: 'saved' })
+    expect(saved.bundle.tickets.find((ticket) => ticket.id === refMap.a)?.attachments?.map((ref) => ref.mime)).toEqual([
+      'application/pdf',
+      'text/markdown'
+    ])
+    expect(contentHash(saved.bundle)).toBe(saved.contentHash)
+  })
+
+  it('refuses a document staged as evidence, like an image', () => {
+    const ctx = createTestCtx()
+    const { epicId, refMap } = createSavedEpic(ctx)
+    const evidence = createStagedAttachment(ctx, { bytes: pdfBytes(), label: 'Proof', purpose: 'evidence' }).id
+    expect(editRefusal(ctx, epicId, refMap.a, [evidence])).toBe('invalid_input')
+  })
+
+  it('keeps an image ref and a document ref apart by shape: dimensions only on the image', () => {
+    const ctx = createTestCtx()
+    const image = createStagedAttachment(ctx, { bytes: pngBytes(4, 3), label: 'mockup', purpose: 'reference' })
+    const document = createStagedAttachment(ctx, { bytes: pdfBytes(), label: 'spec', purpose: 'reference' })
+    expect(Object.keys(attachmentRefOf(image))).toEqual(['id', 'sha256', 'mime', 'bytes', 'width', 'height', 'label', 'purpose'])
+    expect(Object.keys(attachmentRefOf(document))).toEqual(['id', 'sha256', 'mime', 'bytes', 'label', 'purpose'])
+  })
+})
+// ─── End DM-1137 ───
 
 describe('draft ops name reference images on tickets', () => {
   it('turns staged ids into refs on the ticket and leaves the images staged', () => {

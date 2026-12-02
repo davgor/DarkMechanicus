@@ -5,8 +5,10 @@ import { nameChatArgsSchema } from '../shared/agents/chatNaming'
 import { BROWSER_ARGS } from '../shared/browser/browserControl'
 import { toolingRecoveryInputSchema } from '../shared/agents/toolingRecovery'
 import {
-  cultConcludeRunArgsSchema, cultConcludeServiceArgsSchema, cultCreateWorkerTypeArgsSchema, cultDismissArgsSchema, cultOrderAllArgsSchema,
-  cultPetitionArgsSchema, cultPublishShrineArgsSchema, cultRecordSynthesisArgsSchema, cultRetireWorkerTypeArgsSchema, cultSummonArgsSchema
+  cultConcludeRunArgsSchema, cultConcludeServiceArgsSchema, cultCreateWorkerTypeArgsSchema, cultDismissArgsSchema, cultListJobsArgsSchema,
+  cultOrderAllArgsSchema, cultPetitionArgsSchema, cultPublishShrineArgsSchema, cultRecordFactCheckArgsSchema, cultRecordJobArgsSchema,
+  cultRecordResumeArgsSchema, cultRecordSynthesisArgsSchema, cultRecordVerdictArgsSchema, cultRetireWorkerTypeArgsSchema, cultSummonArgsSchema,
+  cultWithdrawJobArgsSchema
 } from '../shared/cults/cultControl'
 import { REASONING_EFFORTS, TICKET_SIZES } from '../shared/domain/bundle'
 import { KNOWLEDGE_EVENTS, type KnowledgeEvent } from './knowledge/events'
@@ -254,6 +256,12 @@ export const COMMAND_SCHEMAS = {
   cultRetireWorkerType: cultRetireWorkerTypeArgsSchema,
   cultRecordSynthesis: cultRecordSynthesisArgsSchema,
   cultPublishShrine: cultPublishShrineArgsSchema,
+  cultRecordJob: cultRecordJobArgsSchema,
+  cultRecordVerdict: cultRecordVerdictArgsSchema,
+  cultWithdrawJob: cultWithdrawJobArgsSchema,
+  cultListJobs: cultListJobsArgsSchema,
+  cultRecordResume: cultRecordResumeArgsSchema,
+  cultRecordFactCheck: cultRecordFactCheckArgsSchema,
   /** `repo`: in a folder of repositories, the repository whose checks these are (required there, refused otherwise). */
   standardizeProjectWork: z.strictObject({
     expectedRevision: z.number().int().positive(),
@@ -349,10 +357,12 @@ export const COMMAND_SCHEMAS = {
     claimToken: claimToken.optional()
   }),
   uploadAttachment: z.strictObject({
-    /** Plain base64 of the image: no `data:` prefix, base64 alphabet only. */
+    /** Plain base64 of the image or document: no `data:` prefix, base64 alphabet only. */
     data: z.string().min(1).max(Math.ceil(LIMITS.attachmentBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'data must be plain base64 with no data: prefix'),
     label: z.string().optional(),
-    purpose: attachmentPurpose.optional()
+    purpose: attachmentPurpose.optional(),
+    /** Declares a Markdown document, which has no magic bytes; PNG, JPEG and PDF are typed from their bytes. */
+    mime: z.literal('text/markdown').optional()
   }),
   getAttachment: z.strictObject({ attachmentId: attachmentRef.shape.id, as: z.enum(['metadata', 'file']) }),
   addComment: z.strictObject({

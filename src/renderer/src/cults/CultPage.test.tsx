@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CultMemberDetail, CultRunDetail } from '../../../shared/cults/cultApi'
 import type { CultPetitionView } from '../../../shared/cults/cult'
+import { jobBoardFixture } from '../__mocks__/fakeJobs'
 import { cultView, FakeCults, memberDetail, runDetail } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
@@ -341,6 +342,49 @@ describe('CultPage comms pane', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Magos Vettius' })).toBeTruthy()
   })
 
+})
+
+describe('CultPage Jobs tab (DM-1135 c3)', () => {
+  const tabNames = (): string[] => within(screen.getByRole('tablist', { name: 'Comms channels' })).getAllByRole('tab').map((tab) => tab.textContent ?? '')
+
+  it('shows no Jobs tab for a Delivery cult, nor for a general one', async () => {
+    for (const archetype of ['delivery', 'general'] as const) {
+      seed([running()], cultView({ archetype }))
+      await show()
+      expect(tabNames()).toEqual(['Magos Vettius', 'Pipeline'])
+      expect(screen.queryByRole('tab', { name: /^Jobs/ })).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('shows the Jobs tab after Pipeline for a Job hunt cult, with its group counts, and opens the run’s board', async () => {
+    const board = jobBoardFixture()
+    seed([{ ...running(), jobs: board }], cultView({ archetype: 'job_hunt' }))
+    cults.boards = { run_1: board }
+    await show()
+    expect(tabNames()).toEqual(['Magos Vettius', 'Pipeline', 'Jobs1411'])
+    const tab = screen.getByRole('tab', { name: /^Jobs/ })
+    expect(within(tab).getByLabelText('1 ready, 4 in progress, 1 rejected, 1 withdrawn')).toBeTruthy()
+    fireEvent.click(tab)
+    await settle()
+    expect(cults.jobsCalls).toEqual(['run_1'])
+    expect(screen.getByRole('region', { name: 'Ready' }).textContent).toContain('Staff Engineer at Acme')
+  })
+
+  it('offers each past run’s board read-only for a Job hunt cult, loaded when opened', async () => {
+    const ended = runDetail({ id: 'run_0', state: 'ended', endReason: 'completed', startedAt: '2026-11-26T09:00:00.000Z', endedAt: '2026-11-26T10:00:00.000Z', runningSince: null })
+    seed([ended], cultView({ archetype: 'job_hunt' }))
+    cults.boards = { run_0: jobBoardFixture() }
+    await show()
+    fireEvent.click(bar().getByRole('button', { name: 'Past runs' }))
+    const toggle = screen.getByText('Jobs', { selector: 'summary' }).closest('details') as HTMLDetailsElement
+    expect(cults.jobsCalls).toEqual([])
+    toggle.open = true
+    fireEvent(toggle, new Event('toggle'))
+    await settle()
+    expect(cults.jobsCalls).toEqual(['run_0'])
+    expect(toggle.querySelector('[data-slot="past-jobs"]')).toBeTruthy()
+  })
 })
 
 describe('CultPage comms opened from the sidebar', () => {

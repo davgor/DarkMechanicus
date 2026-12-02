@@ -29,6 +29,16 @@ import {
   toClock,
   toRunView
 } from './cultRecords'
+import type { DocumentMeta } from './cultDocuments'
+import type { FoundingFiles } from './cultRules'
+
+/** A cult definition at the store boundary; a Job hunt cult without its resume is `resume_required`, not `invalid_input`. */
+function parseCult(input: CultInput): CultDefinition {
+  const parsed = cultInputSchema.safeParse(input)
+  const resume = parsed.error?.issues.find((issue) => issue.code === 'custom' && issue.params?.code === 'resume_required')
+  if (resume !== undefined) fail('resume_required', resume.message)
+  return parseInput(cultInputSchema, input)
+}
 
 /** The roster a cult keeps: the input's slots for an editable archetype, else the preset; refused if invalid. */
 function rosterOf(cult: CultDefinition) {
@@ -76,10 +86,63 @@ function cultValues(cult: CultDefinition, stamp: string) {
   ] as const
 }
 
+/** The founding documents and portfolio folders a cult's definition keeps, resolved and ready to write. */
+interface CultFiles {
+  documents: Array<{ id: string; meta: DocumentMeta; createdAt: string | null }>
+  folders: string[]
+  /** Staged ids that move into the cult's directory once the transaction commits. */
+  staged: string[]
+}
+
+function documentStore(ctx: StoreContext): NonNullable<StoreContext['documents']> {
+  return ctx.documents ?? fail('internal', 'Founding documents are not available here.')
+}
+
+/** Resolves each listed id to a document the cult already keeps or one staged in this process; refused otherwise. */
+function resolveFiles(ctx: StoreContext, cultId: string | null, cult: CultDefinition, before: CultView | null): CultFiles {
+  const ids = cult.documents ?? before?.documents.map((document) => document.id) ?? []
+  if (new Set(ids).size !== ids.length) fail('invalid_input', 'A document is listed twice.')
+  const staged: string[] = []
+  const documents = ids.map((id) => {
+    const kept = cultId === null ? undefined
+      : ctx.db.get<DocumentMeta & { created_at: string }>('SELECT name, mime, bytes, sha256, created_at FROM cult_documents WHERE id = ? AND cult_id = ?', id, cultId)
+    if (kept !== undefined) return { id, meta: { name: kept.name, mime: kept.mime, bytes: kept.bytes, sha256: kept.sha256 }, createdAt: kept.created_at }
+    const meta = documentStore(ctx).staged(id) ?? fail('invalid_input', `No document ${id} to keep.`)
+    staged.push(id)
+    return { id, meta, createdAt: null }
+  })
+  const held = new Set(before?.portfolioFolders ?? [])
+  const listed = cult.portfolioFolders ?? before?.portfolioFolders ?? []
+  const folders = [...new Set(listed.map((path) => (held.has(path) ? path : documentStore(ctx).portfolioFolder(path))))]
+  return { documents, folders, staged }
+}
+
+function writeFiles(ctx: StoreContext, cultId: string, files: CultFiles, stamp: string): void {
+  ctx.db.run('DELETE FROM cult_documents WHERE cult_id = ?', cultId)
+  ctx.db.run('DELETE FROM cult_portfolio_folders WHERE cult_id = ?', cultId)
+  files.documents.forEach(({ id, meta, createdAt }, position) => {
+    ctx.db.run(
+      'INSERT INTO cult_documents (id, cult_id, name, mime, bytes, sha256, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id, cultId, meta.name, meta.mime, meta.bytes, meta.sha256, position, createdAt ?? stamp
+    )
+  })
+  files.folders.forEach((path, position) => {
+    ctx.db.run('INSERT INTO cult_portfolio_folders (cult_id, path, position) VALUES (?, ?, ?)', cultId, path, position)
+  })
+}
+
+/** After the commit: staged files move into place, and files no document keeps any longer go. */
+function settleFiles(ctx: StoreContext, cultId: string, files: CultFiles): void {
+  if (ctx.documents === undefined) return
+  ctx.documents.claim(cultId, files.staged)
+  ctx.documents.retain(cultId, new Set(files.documents.map((document) => document.meta.sha256)))
+}
+
 export function createCult(ctx: StoreContext, input: CultInput): CultView {
-  const cult = parseInput(cultInputSchema, input)
+  const cult = parseCult(input)
   const id = newCultId('ct')
-  return ctx.db.tx(() => {
+  const files = resolveFiles(ctx, null, cult, null)
+  const created = ctx.db.tx(() => {
     const stamp = ctx.now()
     ctx.db.run(
       `INSERT INTO cults (id, created_at, ${CULT_COLUMNS}) VALUES (?, ?, ${CULT_COLUMNS.replace(/[a-z_]+/g, '?')})`,
@@ -88,30 +151,48 @@ export function createCult(ctx: StoreContext, input: CultInput): CultView {
       ...cultValues(cult, stamp)
     )
     writeSlots(ctx, id, cult)
+    writeFiles(ctx, id, files, stamp)
     return requireCult(ctx.db, id)
   })
+  settleFiles(ctx, id, files)
+  return created
 }
 
-/** Replaces a cult's definition; omitted `slots` keep the materialized roster while the archetype is unchanged. */
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index])
+
+/**
+ * Replaces a cult's definition; omitted `slots` keep the materialized roster while the archetype is unchanged, and
+ * omitted `documents` or `portfolioFolders` keep them. Changing either is refused with `run_active` during a run.
+ */
 export function updateCult(ctx: StoreContext, cultId: string, input: CultInput): CultView {
-  const cult = parseInput(cultInputSchema, input)
-  return ctx.db.tx(() => {
-    const before = requireCult(ctx.db, cultId)
-    const kept = cult.slots ?? (before.archetype === cult.archetype ? before.slots : undefined)
+  const cult = parseCult(input)
+  const before = requireCult(ctx.db, cultId)
+  const files = resolveFiles(ctx, cultId, cult, before)
+  const changed = !sameList(files.documents.map((document) => document.id), before.documents.map((document) => document.id))
+    || !sameList(files.folders, before.portfolioFolders)
+  const updated = ctx.db.tx(() => {
+    if (changed && activeRunOf(ctx, cultId)) fail('run_active', 'End the cult run before changing its documents or portfolio folders.')
+    const current = requireCult(ctx.db, cultId)
+    const kept = cult.slots ?? (current.archetype === cult.archetype ? current.slots : undefined)
     const sets = CULT_COLUMNS.replace(/[a-z_]+/g, (column) => `${column} = ?`)
-    ctx.db.run(`UPDATE cults SET ${sets} WHERE id = ?`, ...cultValues(cult, ctx.now()), cultId)
+    const stamp = ctx.now()
+    ctx.db.run(`UPDATE cults SET ${sets} WHERE id = ?`, ...cultValues(cult, stamp), cultId)
     writeSlots(ctx, cultId, { ...cult, slots: kept })
+    writeFiles(ctx, cultId, files, stamp)
     return requireCult(ctx.db, cultId)
   })
+  settleFiles(ctx, cultId, files)
+  return updated
 }
 
-/** Deletes a cult with its slots, runs, members, petitions, events, reports and run worker types. */
+/** Deletes a cult with its slots, documents, runs, members, petitions, events, reports and run worker types, then its files. */
 export function deleteCult(ctx: StoreContext, cultId: string): void {
   ctx.db.tx(() => {
     requireCult(ctx.db, cultId)
     if (activeRunOf(ctx, cultId)) fail('active_run_exists', 'End the cult run before deleting the cult.')
     ctx.db.run('DELETE FROM cults WHERE id = ?', cultId)
   })
+  ctx.documents?.removeCult(cultId)
 }
 
 export function listCults(ctx: StoreContext): CultView[] {
@@ -122,6 +203,24 @@ export function listCults(ctx: StoreContext): CultView[] {
 
 function activeRunOf(ctx: StoreContext, cultId: string): RunRow | undefined {
   return ctx.db.get<RunRow>("SELECT * FROM cult_runs WHERE cult_id = ? AND state <> 'ended'", cultId)
+}
+
+/**
+ * The cult's documents and portfolio folders as the run starts with them. A listed document whose stored file is
+ * missing (a crash between the cult's commit and moving its file) is kept with a null path, never refused.
+ */
+function foundingFiles(ctx: StoreContext, cultId: string): FoundingFiles {
+  const cult = requireCult(ctx.db, cultId)
+  const documents = ctx.db
+    .all<Pick<DocumentMeta, 'name' | 'mime' | 'sha256'>>('SELECT name, mime, sha256 FROM cult_documents WHERE cult_id = ? ORDER BY position', cultId)
+    .map(({ name, mime, sha256 }) => ({ name, mime, path: ctx.documents?.storedFile(cultId, { mime, sha256 }) ?? null }))
+  return { documents, folders: cult.portfolioFolders }
+}
+
+/** What the run froze at its start; an older run that froze nothing has none. */
+export function runFounding(ctx: StoreContext, runId: string): FoundingFiles {
+  const json = requireRun(ctx.db, runId).documents_json
+  return json === null ? { documents: [], folders: [] } : (JSON.parse(json) as FoundingFiles)
 }
 
 /** Starts a run in `starting`, taking the cult's defaults for what is not given; refused while one is active. */
@@ -135,8 +234,8 @@ export function startRun(ctx: StoreContext, cultId: string, input: RunStartInput
     const issues = validateRoster({ archetype: cult.archetype, slots: cult.slots, cap })
     if (issues.length > 0) fail('invalid_input', issues.map((issue) => issue.message).join(' '), { issues })
     ctx.db.run(
-      `INSERT INTO cult_runs (id, cult_id, state, time_limit_ms, grace_ms, magos_window_ms, cap, work_dir, started_at)
-       VALUES (?, ?, 'starting', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO cult_runs (id, cult_id, state, time_limit_ms, grace_ms, magos_window_ms, cap, work_dir, started_at, documents_json)
+       VALUES (?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?)`,
       id,
       cultId,
       start.timeLimitMs === undefined ? cult.defaultTimeLimitMs : start.timeLimitMs,
@@ -144,7 +243,8 @@ export function startRun(ctx: StoreContext, cultId: string, input: RunStartInput
       start.magosWindowMs ?? cult.magosWindowMs,
       cap,
       start.workDir,
-      ctx.now()
+      ctx.now(),
+      JSON.stringify(foundingFiles(ctx, cultId))
     )
     return toRunView(requireRun(ctx.db, id))
   })

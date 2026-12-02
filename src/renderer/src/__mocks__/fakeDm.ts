@@ -188,6 +188,14 @@ export class FakeDm implements DmApi {
     return Promise.resolve(true)
   }
 
+  /** Attachments passed to openAttachment, oldest first, and the answer each gets. */
+  openedAttachments: Array<{ folderKey: string; attachmentId: string }> = []
+  openAttachmentResult: CommandResult<null> = { ok: true, data: null }
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>> {
+    this.openedAttachments.push({ folderKey, attachmentId })
+    return Promise.resolve(this.openAttachmentResult)
+  }
+
   /** Connected agents, as listAgents answers them. */
   agents: AgentView[] = []
   /** Answers to findAgent, in order; once used up the file dialog is closed without a pick. */

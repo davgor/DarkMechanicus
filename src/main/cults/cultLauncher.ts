@@ -46,7 +46,7 @@ export const EXIT_KEYS_AFTER_MS = 2_000
 export const GRACEFUL_EXIT_MS = 5_000
 
 interface CultLauncherDeps {
-  cults: Pick<CultStore, 'getCult' | 'getRun' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult'>
+  cults: Pick<CultStore, 'getCult' | 'getRun' | 'runFounding' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult'>
   /** The Folders registry: what a folder cult's folder must still be tracked in. */
   folders: { resolve(path: string): string | null }
   sanctums: Pick<SanctumRegistry, 'create' | 'remove' | 'pathOf'>
@@ -136,7 +136,8 @@ async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunVi
     acolyteGraceMs: run.acolyteGraceMs,
     magosWindowMs: run.magosWindowMs,
     slots: cult.slots,
-    target: await planTarget(deps, cult, run.workDir)
+    target: await planTarget(deps, cult, run.workDir),
+    founding: deps.cults.runFounding(run.id)
   }
 }
 

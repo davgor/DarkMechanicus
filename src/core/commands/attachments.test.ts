@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AttachmentFileView } from '../../shared/domain/views'
-import { jpegBytes, pngBytes } from '../../test/images'
+import { jpegBytes, pdfBytes, pngBytes } from '../../test/images'
 import { createFakeGit, createHarness, type Harness } from '../../test/workspaceHarness'
 import { DomainError } from '../errors'
 
@@ -112,13 +112,13 @@ describe('worktrees, file types and sessions', () => {
     }
   })
 
-  it('refuses an SVG or any other non-image file', async () => {
+  it('refuses an SVG or any other file that is not a PNG, JPEG, PDF or Markdown document', async () => {
     writeFileSync(join(harness.root, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>')
     const error = await failureOf(
       harness.open('worker').addAttachment({ path: join(harness.root, 'icon.svg'), label: 'Icon', purpose: 'reference' })
     )
     expect(error.code).toBe('invalid_input')
-    expect(error.message).toMatch(/Unsupported image type/)
+    expect(error.message).toMatch(/Unsupported attachment type/)
   })
 
   it('refuses a session without attachment.write', async () => {
@@ -158,7 +158,46 @@ describe('reading an image', () => {
     const metadata = await agent.getAttachment({ attachmentId: view.id, as: 'metadata' })
     expect(metadata).not.toHaveProperty('path')
   })
+})
 
+// ─── DM-1137: PDF and Markdown documents ───
+describe('adding and reading a document', () => {
+  // The packet's test case "resume.pdf in the repo root: add_attachment then get_attachment as file".
+  it('reads a PDF or Markdown document back as a byte-identical .pdf or .md temp file', async () => {
+    const pdf = pdfBytes('DM-1137 resume')
+    const markdown = Buffer.from('# Charter\n\nSalary floor: 100k\n', 'utf8')
+    writeFileSync(join(harness.root, 'resume.pdf'), pdf)
+    writeFileSync(join(harness.root, 'charter.md'), markdown)
+    const agent = harness.open('worker')
+
+    const resume = await agent.addAttachment({ path: join(harness.root, 'resume.pdf'), label: 'Resume', purpose: 'reference' })
+    const charter = await agent.addAttachment({ path: join(harness.root, 'charter.md'), label: 'Charter', purpose: 'reference' })
+    expect(resume).toMatchObject({ mime: 'application/pdf', bytes: pdf.length, sha256: sha256Of(pdf), owner: null })
+    expect(charter).toMatchObject({ mime: 'text/markdown', bytes: markdown.length, sha256: sha256Of(markdown) })
+    for (const view of [resume, charter]) {
+      expect(view).not.toHaveProperty('width')
+      expect(view).not.toHaveProperty('height')
+    }
+
+    const pdfFile = (await agent.getAttachment({ attachmentId: resume.id, as: 'file' })) as AttachmentFileView
+    const mdFile = (await agent.getAttachment({ attachmentId: charter.id, as: 'file' })) as AttachmentFileView
+    expect(pdfFile.path.endsWith(`${resume.sha256}.pdf`)).toBe(true)
+    expect(mdFile.path.endsWith(`${charter.sha256}.md`)).toBe(true)
+    expect(readFileSync(pdfFile.path).equals(pdf)).toBe(true)
+    expect(readFileSync(mdFile.path).equals(markdown)).toBe(true)
+    unlinkSync(pdfFile.path)
+    unlinkSync(mdFile.path)
+  })
+
+  it('refuses a PDF without %%EOF and a Markdown file holding a NUL byte, storing nothing', async () => {
+    writeFileSync(join(harness.root, 'cut.pdf'), pdfBytes().subarray(0, 12))
+    writeFileSync(join(harness.root, 'nul.md'), Buffer.from('# a\0b', 'latin1'))
+    const agent = harness.open('worker')
+    const cut = await failureOf(agent.addAttachment({ path: join(harness.root, 'cut.pdf'), label: 'Cut', purpose: 'reference' }))
+    expect(cut).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('%%EOF') })
+    const nul = await failureOf(agent.addAttachment({ path: join(harness.root, 'nul.md'), label: 'Nul', purpose: 'reference' }))
+    expect(nul).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('NUL byte') })
+  })
 })
 
 describe('pruning staged images', () => {

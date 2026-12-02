@@ -7,7 +7,8 @@
  */
 import type { CommandResult } from '../desktop/api'
 import type { ARCHETYPE_INFO, CultArchetype, RunWorkerType, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO, WorkerType } from './archetypes'
-import type { CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
+import type { CultDocumentMime, CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
+import type { CultJobDetail } from './jobs'
 
 /** Main pushes every `CultPushEvent` to the window on this channel. */
 export const CULT_EVENT_CHANNEL = 'cults:event'
@@ -38,6 +39,18 @@ export type CultDefinitionInput = CultScopeInput & {
   magosWindowMs?: number
   /** Replaces an editable archetype's defaults; a Custom cult's whole council, in order. */
   slots?: CultSlotInput[]
+  /** Ids of the documents to keep, in order: ones the cult keeps or ones `pickDocuments` staged. Omitted keeps them. */
+  documents?: string[]
+  /** Portfolio folders to keep, in order: ones the cult keeps or ones `pickPortfolioFolder` answered. Omitted keeps them. */
+  portfolioFolders?: string[]
+}
+
+/** A document main read, checked and staged from the native dialog; founding or editing the cult keeps it by `stagedId`. */
+export interface StagedDocumentView {
+  stagedId: string
+  name: string
+  mime: CultDocumentMime
+  bytes: number
 }
 
 /** A run's overrides of its cult's defaults; the work folder is always the cult's own. */
@@ -187,6 +200,17 @@ export interface CultRunDetail {
   missing: { slots: string[]; workerTypes: string[] }
   synthesis: CultSynthesisView | null
   shrine: CultShrineView | null
+  /** The Job hunt board, oldest job first, each with its state; empty for other archetypes. */
+  jobs: CultJobDetail[]
+}
+
+/**
+ * One job of `cults:jobs`: the job with its verdicts and resumes, and the Markdown of its latest resume revision as main
+ * read it from the stored immutable copy (null without a resume, or when that copy cannot be read). The renderer shows it
+ * through `Markdown`, never as HTML.
+ */
+export interface CultJobBoardEntry extends CultJobDetail {
+  resumeText: string | null
 }
 
 export type CultPushEvent = { type: 'run_changed'; snapshot: CultRunDetail }
@@ -212,6 +236,39 @@ export interface CultsApi {
   runs(cultId: string): Promise<CommandResult<CultRunDetail[]>>
   /** The run's pipeline after `afterSeq`: member messages and run events merged in one stable order. */
   pipeline(runId: string, request: CultPipelineRequest): Promise<CommandResult<CultPipelinePage>>
+  /** The run's Job hunt board, oldest job first, each with the text of its latest resume read from main's stored copy. */
+  jobs(runId: string): Promise<CommandResult<CultJobBoardEntry[]>>
+  /** Opens main's multi-select file dialog; each picked file is read, sniffed and staged by main. `held`: documents the form already lists. */
+  pickDocuments(held?: number): Promise<CommandResult<StagedDocumentView[]>>
+  /** Opens main's folder dialog; the folder's realpath, or null when cancelled. `held`: folders the form already lists. */
+  pickPortfolioFolder(held?: number): Promise<CommandResult<string | null>>
+  /**
+   * Exports ready jobs of a Job hunt run to a new saved epic of a tracked folder: one ticket per job with its resume as
+   * PDF and Markdown. A job a saved export holds is `already_exported`; after a failure past the epic's creation, the
+   * error names that epic and exporting again finishes it.
+   */
+  exportJobs(input: CultJobExportInput): Promise<CommandResult<CultJobExportView>>
+  /** The run's exports, oldest first; `savedAt` is null while one's plan is not saved yet. */
+  exports(runId: string): Promise<CommandResult<CultJobExportView[]>>
   /** Subscribes to pushed run snapshots; returns the unsubscribe function. */
   onEvent(listener: (event: CultPushEvent) => void): () => void
+}
+
+/** Which ready jobs of a run to export, to which tracked folder; `title` replaces the default epic title. */
+export interface CultJobExportInput {
+  runId: string
+  folderPath: string
+  jobIds: string[]
+  title?: string
+}
+
+/** One export of a run's jobs: the epic it created in the folder, and when its plan was saved (null until then). */
+export interface CultJobExportView {
+  id: string
+  runId: string
+  folderPath: string
+  epicId: string
+  jobIds: string[]
+  createdAt: string
+  savedAt: string | null
 }

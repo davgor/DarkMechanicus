@@ -7,7 +7,7 @@ import type { AttachmentMime } from '../../shared/domain/views'
 /** The folder under the system temp folder that holds copies of attachment bytes handed to a caller. */
 const ATTACHMENT_TEMP_DIR = join(tmpdir(), 'darkmechanicus-attachments')
 
-const EXTENSIONS: Record<AttachmentMime, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
+const EXTENSIONS: Record<AttachmentMime, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'application/pdf': 'pdf', 'text/markdown': 'md' }
 
 /**
  * Writes `bytes` (which must hash to `sha256`) to `<dir>/<sha256>.<ext>` and returns that absolute path. A copy that
