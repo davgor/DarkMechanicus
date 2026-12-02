@@ -793,18 +793,18 @@ describe('polish verdict', () => {
 
 describe('checklistProblems', () => {
   const box = { kind: 'checkbox', checklist: true, hasChecklist: true, rows: 4, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true }
-  const radio = { kind: 'radio', checklist: false, hasChecklist: false, rows: 4, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: false }
-  const text = { ...radio, kind: 'text', rows: 0 }
+  const radio = { ...box, kind: 'radio', rows: 3 }
+  const text = { kind: 'text', checklist: true, hasChecklist: false, rows: 0, stacked: true, rowBorder: 0, rowBackgrounds: [], boxesVisible: false }
   const fields = (patch = {}, radioPatch = {}) => [
     { legend: 'Which databases? (optional)', layout: { ...box, ...patch } }, { legend: 'Which region?', layout: { ...radio, ...radioPatch } },
     { legend: 'Anything else? (optional)', layout: text }
   ]
 
-  it('passes a checkbox group drawn as a checklist beside a radio group and a text field that are not', () => {
+  it('passes checkbox and radio groups drawn as lists beside a text field', () => {
     expect(checklistProblems(fields())).toEqual([])
   })
 
-  it('names each way a checkbox group falls short of a checklist, a radio group drawn as one and a form without one', () => {
+  it('names each way a checkbox or radio group falls short of a list, and a form without a checkbox group', () => {
     expect(checklistProblems(fields({ checklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'], boxesVisible: false }))).toEqual([
       'Which databases? (optional): its rows are not in ul.agent-prompt-checklist',
       'Which databases? (optional): its rows are not stacked one per line',
@@ -812,7 +812,14 @@ describe('checklistProblems', () => {
       'Which databases? (optional): row backgrounds ["rgba(214, 155, 74, 0.14)"]',
       'Which databases? (optional): a checkbox is not visible'
     ])
-    expect(checklistProblems(fields({}, { hasChecklist: true }))).toEqual(['Which region?: a radio group drawn as a checklist'])
+    // The grid of bordered option cards a form's radios used to be.
+    expect(checklistProblems(fields({}, { checklist: false, hasChecklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }))).toEqual([
+      'Which region?: its rows are not in ul.agent-prompt-checklist',
+      'Which region?: its rows are not stacked one per line',
+      'Which region?: a 1 px row border',
+      'Which region?: row backgrounds ["rgba(214, 155, 74, 0.14)"]'
+    ])
+    expect(checklistProblems(fields({}, { boxesVisible: false }))).toEqual(['Which region?: a radio is not visible'])
     expect(checklistProblems(fields().slice(1))).toEqual(['no checkbox group'])
   })
 })

@@ -2435,7 +2435,7 @@ const FORM_CARD = 'section.agent-chat section.agent-prompt.agent-prompt-form-car
  * and how many Submit buttons it has and whether the one is enabled; ok once the card shows. The layout is the
  * fieldset's control kind, whether its rows sit in `ul.agent-prompt-checklist` (and whether it holds one at all), how
  * many rows, whether they stack one per line, the widest row border, the backgrounds of rows the pointer is not over,
- * and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
+ * and whether every checkbox or radio shows (at least 16 px, not hidden or unstyled away).
  */
 function formState(_h, selector) {
   const card = document.querySelector(selector)
@@ -2451,9 +2451,9 @@ function formState(_h, selector) {
       const rect = box.getBoundingClientRect()
       return rect.width >= 16 && rect.height >= 16 && style.appearance !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0
     }
-    const boxes = inputs.filter((input) => input?.type === 'checkbox')
+    const boxes = inputs.filter((input) => input?.type === 'checkbox' || input?.type === 'radio')
     return {
-      kind: boxes.length > 0 ? 'checkbox' : inputs.some((input) => input?.type === 'radio') ? 'radio' : 'text',
+      kind: inputs.some((input) => input?.type === 'checkbox') ? 'checkbox' : inputs.some((input) => input?.type === 'radio') ? 'radio' : 'text',
       checklist: list !== null && rows.every((row) => list.contains(row)), hasChecklist: list !== null, rows: rows.length,
       stacked: rects.every((rect, index) => index === 0 || (Math.abs(rect.left - rects[0].left) <= 1 && rect.top >= rects[index - 1].bottom - 1)),
       rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
@@ -2474,35 +2474,34 @@ function formState(_h, selector) {
   }
 }
 
-/** Why one checkbox group's layout is not a checklist, empty when it is. */
-function checkboxGroupProblems(legend, layout) {
+/** Why one option group's layout is not a list, empty when it is. */
+function optionGroupProblems(legend, layout) {
   return [
     !layout.checklist && `${legend}: its rows are not in ul.agent-prompt-checklist`,
     !layout.stacked && `${legend}: its rows are not stacked one per line`,
     layout.rowBorder !== 0 && `${legend}: a ${layout.rowBorder} px row border`,
     JSON.stringify(layout.rowBackgrounds) !== '["rgba(0, 0, 0, 0)"]' && `${legend}: row backgrounds ${JSON.stringify(layout.rowBackgrounds)}`,
-    !layout.boxesVisible && `${legend}: a checkbox is not visible`
+    !layout.boxesVisible && `${legend}: a ${layout.kind} is not visible`
   ].filter(Boolean)
 }
 
 /**
- * Why a docked form's option layout is not the checklist one, empty when it is: every checkbox group's rows sit in
- * `ul.agent-prompt-checklist`, stacked one per line, with no row border, a transparent row background and every
- * checkbox visible; no radio group is a checklist; and the form has at least one checkbox group.
+ * Why a docked form's option layout is not the list one, empty when it is: every checkbox and radio group's rows sit
+ * in `ul.agent-prompt-checklist`, stacked one per line, with no row border, a transparent row background and every
+ * input visible; and the form has at least one checkbox group.
  */
 export function checklistProblems(fields) {
   const problems = fields.some((field) => field.layout?.kind === 'checkbox') ? [] : ['no checkbox group']
   for (const { legend, layout } of fields) {
-    if (layout?.kind === 'radio' && layout.hasChecklist) problems.push(`${legend}: a radio group drawn as a checklist`)
-    if (layout?.kind === 'checkbox') problems.push(...checkboxGroupProblems(legend, layout))
+    if (layout?.kind === 'checkbox' || layout?.kind === 'radio') problems.push(...optionGroupProblems(legend, layout))
   }
   return problems
 }
 
-/** Throws unless every checkbox group of the form `state` reads as a checklist; returns the layouts checked. */
+/** Throws unless every option group of the form `state` reads as a list; returns the layouts checked. */
 function assertChecklists(state, when) {
   const problems = checklistProblems(state.fields)
-  if (problems.length > 0) throw new Error(`The form ${when} is not drawn as checklists: ${problems.join('; ')}`)
+  if (problems.length > 0) throw new Error(`The form ${when} is not drawn as lists: ${problems.join('; ')}`)
   return state.fields.map(({ legend, layout }) => ({ legend, ...layout }))
 }
 
