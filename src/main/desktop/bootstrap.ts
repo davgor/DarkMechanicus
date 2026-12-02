@@ -11,7 +11,7 @@ import { recordDesktopPipe } from '../naming/desktopPipeFile'
 import { NamingControlError } from '../../shared/agents/chatNaming'
 import { isCultOperation } from '../../shared/cults/cultControl'
 import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
-import { announcingDispatcher, createCultHandlers, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
+import { announcingDispatcher, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
 import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
@@ -120,10 +120,8 @@ import { createCrossRepoCorrectionHandlers, registerCrossRepoCorrectionIpc } fro
 import { createFolderAgentDefaults, type FolderAgentDefaults } from './folderAgentDefaults'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../cults/sanctumRegistry'
 import { createCultDocuments, type CultDocuments } from '../cults/cultDocuments'
-import { createJobExporter } from '../cults/cultJobExport'
 import { renderResumePdf } from '../cults/resumePdf'
-import { createCultStore, type CultStore } from '../cults/cultStore'
-import { createCultPipeline, type CultPipeline } from '../cults/cultPipeline'
+import { createCultStore } from '../cults/cultStore'
 import { createCultControl } from '../cults/cultControl'
 import { createCultLedger, systemLeftovers } from '../cults/cultLedger'
 import { createCultLauncher } from '../cults/cultLauncher'
@@ -146,8 +144,9 @@ import {
 import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from './ipc'
 import { createYoloHandlers } from './yoloHandlers'
 import { createKnowledgeHandlers } from './knowledgeHandlers'
-import { createAttachmentLookup, registerAttachmentProtocol } from './attachmentProtocol'
-import { createAttachmentOpenHandlers, registerAttachmentOpenIpc } from './attachmentOpenIpc'
+import { registerAttachmentProtocol } from './attachmentProtocol'
+import { registerAttachmentOpenIpc } from './attachmentOpenIpc'
+import { attachmentWiring, cultHandlers, cultPipeline, endingCults, overFocused } from './cultWiring'
 import { createChatImages, type ChatImages } from '../agentChat/chatImages'
 import { createChatImageLookup, registerChatImageProtocol } from '../agentChat/chatImageProtocol'
 import { createBrowserPush } from '../browser/browserIpc'
@@ -1165,12 +1164,9 @@ function startGithub(ipc: Pick<IpcMain, 'handle'>): GithubBridge {
  * documents in the system viewer over the same lookup (`attachments:openExternal`, DM-1139).
  */
 function startAttachmentProtocol(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool): void {
-  const lookup = createAttachmentLookup({
-    pathForKey: (key) => registry.pathForKey(key),
-    read: (path, id) => pool.get(path).call('attachment', id)
-  })
+  const { lookup, open } = attachmentWiring(registry, pool, (path) => shell.openPath(path))
   registerAttachmentProtocol(protocol, lookup)
-  registerAttachmentOpenIpc(ipc, createAttachmentOpenHandlers({ lookup, openPath: (path) => shell.openPath(path) }))
+  registerAttachmentOpenIpc(ipc, open)
 }
 
 /**
@@ -1317,17 +1313,12 @@ interface CultServiceDeps {
 
 /** The `cults:*` channels over the supervisor, the store and the launcher, and the `cults:event` push of every run change. */
 function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline' | 'documents'>): void {
-  const handlers = createCultHandlers({
-    ...services,
-    folders: deps.registry,
-    epicIn: (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId }),
+  const handlers = cultHandlers({
+    appDb: deps.appDb, registry: deps.registry, renderPdf: (markdown) => renderResumePdf(markdown),
+    gateWorkspace: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     // The person's own export, through the tracked folder's desktop commands; a sanctum is never a target.
-    jobExports: createJobExporter({
-      db: deps.appDb, cults: services.cults, folders: deps.registry, renderPdf: (markdown) => renderResumePdf(markdown),
-      workspaceFor: (folder) => desktopWorkspace(deps.registry, deps.pool, folder)
-    }),
-    onUnexpectedError: (error) => logger.error('Cult request failed:', error)
-  })
+    folderWorkspace: (folder) => desktopWorkspace(deps.registry, deps.pool, folder)
+  }, services)
   registerCultIpc(deps.ipc, handlers)
   forwardCultEvents(services, () => BrowserWindow.getAllWindows())
 }
@@ -1372,7 +1363,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   }))
   const shrines = createCultShrines({ cults, supervisor, onError: (error) => logger.error('Cult Shrine watch failed:', error) })
   registerShrineProtocol(protocol, createShrineLookup((runId) => cults.getRun(runId)))
-  const pipeline = cultPipeline(deps, cults)
+  const pipeline = cultPipeline(deps.appDb, cults, deps.processes.store, (folder) => desktopWorkspace(deps.gates, deps.pool, folder))
   deps.processes.setCultDispatcher(announcingDispatcher(createCultDispatcher({
     supervisor, cults, council, shrines, pipeline,
     models: async () => (await models.list()).options,
@@ -1393,36 +1384,10 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
 function foundingDocuments(userData: string): CultDocuments {
   return createCultDocuments({
     userData,
-    dialog: (options) => {
-      const parent = BrowserWindow.getFocusedWindow()
-      return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
-    }
+    dialog: overFocused(() => BrowserWindow.getFocusedWindow(), {
+      parented: (parent, options) => dialog.showOpenDialog(parent, options), alone: (options) => dialog.showOpenDialog(options)
+    })
   })
-}
-
-/** The run pipeline: member inboxes read through the human read path in the run's work folder, merged with its events. */
-function cultPipeline(deps: CultServiceDeps, cults: CultStore): CultPipeline {
-  return createCultPipeline({
-    db: deps.appDb, cults,
-    // Only main's own record of a member chat of this run names its mailbox.
-    endpointOf: (run, chatId) => {
-      const chat = deps.processes.store.getChat({ folder: run.workDir, id: chatId })
-      return chat?.cultRunId === run.id ? (chat.endpointId ?? null) : null
-    },
-    readInbox: (run, endpointId, window) => desktopWorkspace(deps.gates, deps.pool, run.workDir).call('cultMailRead', endpointId, window),
-    onError: (error) => logger.error('Cult pipeline read failed:', error)
-  })
-}
-
-/** The quit also ends every cult run first: it is recorded interrupted and its upgrades revoked before the chats end. */
-function endingCults(chats: DesktopBridge['chats'], cults: Pick<CultSupervisor, 'busy' | 'dispose'>): DesktopBridge['chats'] {
-  return {
-    busy: () => chats.busy() || cults.busy(),
-    dispose: async () => {
-      await cults.dispose()
-      await chats.dispose()
-    }
-  }
 }
 
 /** Serves the `knowledge:*` channels: layer status for a tracked folder, and the overall repository chosen only with the native picker. */
