@@ -8,6 +8,8 @@ const PROMPTS = ['planned', 'ticket', 'sprint', 'epic'] as const
 export const STANDARDS_CACHE_MS = 60_000
 /** The standards read's absolute lifetime: writer contention cannot keep its child alive past this. */
 export const STANDARDS_LIFETIME_MS = 30_000
+/** The shorter end-to-end context deadline also covers descriptor lookup and cancels the child. */
+const STANDARDS_WAIT_MS = 3_000
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -42,12 +44,6 @@ function noticeText(guidance: Guidance): string {
     + 'Existing claims keep the revision pinned to them.'
 }
 
-/** A successful read: the guidance to inject, or none when the project has no approved standards. */
-interface Read {
-  at: number
-  guidance: Guidance | undefined
-}
-
 /** Whether a context message is one this extension injects (or a peer's copy of one); each request rebuilds them. */
 function injected(message: unknown): boolean {
   return record(message) && message.role === 'custom' && (message.customType === TYPE || message.customType === NOTICE_TYPE)
@@ -57,32 +53,39 @@ function custom(customType: string, content: string) {
   return { role: 'custom', customType, display: false, attribution: 'agent', timestamp: 0, content }
 }
 
-/** OMP calls context immediately before each model request, including continuations in a running session.
- * The launch descriptor pins get_project to a single grant and repository. Never consult the shell cwd,
- * a peer mailbox, a chat transcript, or another chat's read for project authority. Every context event shares one
- * in-flight read and a successful read is reused for `STANDARDS_CACHE_MS`; all of them came from this chat's own
- * pinned client.
- *
- * The standing guidance sits ahead of the conversation on every request. A change notice follows the latest message
- * only on the request that first sees a different guidance after an earlier successful read, so a repeated identical
- * state says nothing. A busy or failed read never produces a notice: the last successful read stays in effect until a
- * later successful read differs. */
-export function attachProjectStandards(pi: Pick<MailApi, 'on'>, client: Pick<DmClient, 'run'>): void {
-  let last: Read | undefined
-  /** The guidance text this chat was last given; null before its first successful read. */
-  let delivered: string | undefined | null = null
-  let inflight: Promise<void> | undefined
-  const refresh = (): Promise<void> => {
-    inflight ??= client.run('get_project', {}, undefined, { lifetimeMs: STANDARDS_LIFETIME_MS }).then(result => {
-      inflight = undefined
-      if (result.ok) last = { at: Date.now(), guidance: projectGuidance(result.data) }
-    })
-    return inflight
+/** Bound the whole read, including descriptor setup and child teardown, before OMP's context deadline. */
+async function readStandards(client: Pick<DmClient, 'run'>) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => { resolve(undefined); controller.abort() }, STANDARDS_WAIT_MS)
+  })
+  try {
+    return await Promise.race([deadline, client.run('get_project', {}, controller.signal, { lifetimeMs: STANDARDS_LIFETIME_MS })])
+  } finally {
+    clearTimeout(timer)
   }
-  /** The guidance in effect for this request, and whether it differs from what this chat was last given. */
+}
+
+/** Share one read per pinned client. While a refresh runs or fails, keep serving the last successful guidance. */
+export function attachProjectStandards(pi: Pick<MailApi, 'on'>, client: Pick<DmClient, 'run'>): void {
+  let last: { guidance?: Guidance } | undefined
+  let delivered: string | undefined | null = null
+  let nextRead = -Infinity
+  let inflight: Promise<void> | undefined
+  const refresh = async () => {
+    try {
+      const result = await readStandards(client)
+      if (result?.ok) last = { guidance: projectGuidance(result.data) }
+    } finally {
+      nextRead = Date.now() + STANDARDS_CACHE_MS
+      inflight = undefined
+    }
+  }
   const current = async (): Promise<{ guidance?: Guidance; changed: boolean }> => {
-    if (last === undefined || Date.now() - last.at >= STANDARDS_CACHE_MS) await refresh()
-    if (last === undefined) return { changed: false }
+    if (Date.now() >= nextRead) inflight ??= refresh()
+    if (!last) await inflight
+    if (!last) return { changed: false }
     const { guidance } = last
     const changed = delivered !== null && guidance !== undefined && guidance.text !== delivered
     delivered = guidance?.text
@@ -93,6 +96,7 @@ export function attachProjectStandards(pi: Pick<MailApi, 'on'>, client: Pick<DmC
     const messages = event.messages.filter(message => !injected(message))
     const { guidance, changed } = await current()
     if (guidance === undefined) return messages.length === event.messages.length ? undefined : { messages }
-    return { messages: [custom(TYPE, guidance.text), ...messages, ...(changed ? [custom(NOTICE_TYPE, noticeText(guidance))] : [])] }
+    // Append after the live turn so provider compaction keeps guidance and tool results in order.
+    return { messages: [...messages, custom(TYPE, guidance.text), ...(changed ? [custom(NOTICE_TYPE, noticeText(guidance))] : [])] }
   })
 }
