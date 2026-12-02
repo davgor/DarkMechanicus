@@ -7,6 +7,7 @@ import {
   ANTICS_STATES,
   BUILD_LIMIT_MS,
   DEFAULT_VIEWPORT,
+  FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
   MIN_PNG_BYTES,
   OVERALL_LIMIT_MS,
@@ -226,7 +227,7 @@ function passingChatStates() {
   }
 }
 
-/** A checkbox group drawn as a checklist of `rows` lines: stacked, no row border or background, every box visible. */
+/** A checkbox or radio group drawn as a list of `rows` lines: stacked, no row border or background, every input visible. */
 const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true })
 
 /**
@@ -246,9 +247,9 @@ const LONG_QUESTION = {
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, the checkbox group a checklist and the radio group not, and the transcript at its 96 px
- * minimum or more. At 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first
- * question and its defaults in view.
+ * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 96 px minimum or more. At
+ * 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first question and its
+ * defaults in view.
  */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
 const FORM = {
@@ -256,9 +257,33 @@ const FORM = {
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
   checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
-  checklists: [checklist(4)], radioChecklists: 0
+  checklists: [checklist(4)], radioLists: [checklist(4)],
+  lastTextAfterScroll: { scrolled: false, top: 300, bottom: 4, inside: true, enabled: true, takesFocus: true }
 }
-const FORM_1024 = { ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'] }
+const FORM_1024 = {
+  ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'],
+  lastTextAfterScroll: { scrolled: true, top: 110, bottom: 4, inside: true, enabled: true, takesFocus: true }
+}
+
+/**
+ * The question-radio-list state's card: two radio lists (long labels wrapped in full, the second with Other answered
+ * and its box last, indented to the labels) and a checklist, every question answered.
+ */
+const RADIO_LIST = {
+  ...FORM, legends: ['How should the worker roll the change out?', 'Which evidence should the review lead with?', 'Which checks ran? (optional)'],
+  kinds: ['radio', 'radio', 'checkbox'], checked: [['Land it behind the existing feature flag first'], ['Other'], ['Vitest', 'Typecheck']],
+  checklists: [checklist(3)], radioLists: [checklist(3), checklist(3)],
+  radioLabels: [
+    { labels: [{ length: 183, lines: 2, clipped: false }, { length: 189, lines: 2, clipped: false }, { length: 27, lines: 1, clipped: false }], otherIndent: null, otherLast: null },
+    { labels: [{ length: 181, lines: 2, clipped: false }, { length: 73, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }], otherIndent: 0, otherLast: true }
+  ]
+}
+/** The question-single state's card: its step counter, a radio list of three (one long label wrapped) with Other last, the first chosen. */
+const SINGLE = {
+  heading: 'Which branch should the worker start from?', progress: 'Question 1 of 2', buttons: ['Submit'], list: checklist(3),
+  labels: [{ length: 239, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
+  otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
+}
 
 /** The model-picker state: the chip on Opus 5.5 · High before Send, its menu open upward over the host's catalog. */
 const MODEL_PICKER = {
@@ -336,7 +361,11 @@ function passingQuestionStates() {
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
     'question-form-1440': ready('question-form-1440', { formCard: FORM }),
     'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
-    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 })
+    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 }),
+    'question-radio-list-1024': ready('question-radio-list-1024', { formCard: RADIO_LIST }),
+    'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST }),
+    'question-single-1024': ready('question-single-1024', { singleCard: SINGLE }),
+    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE })
   }
 }
 
@@ -360,14 +389,18 @@ function passingTechmarineStates() {
   }
 }
 
-/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band, on whole device pixels. */
-const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true,
+/** One drawn dooder as the capture observes it, fully visible, its feet on the floor under the pane, on whole device pixels. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 384, visible: 1, inBand: true,
   device: [150, 450], snapped: true })
-/** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
+/**
+ * The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene,
+ * the floor line 4 px over the composer's top and the transcript pane ending above the tallest floor prop (DM-1176).
+ */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
   backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
-  band: { height: 90, top: 300, bottom: 390 }, floorLine: 382,
+  band: { height: 200, top: 180, bottom: 380 }, floorLine: 384, floorEdge: 388, paneBottom: 180, tier: 'props', overlap: 0, dooderOverlap: 0,
+  floorProps: 6, floorDooders: 2,
   states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
 }
 const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
@@ -410,10 +443,14 @@ lastPoke: 'fling fixture-acolyte', action: 'stumble', feetNow: 430, airborne: tr
 const GRADIENT = { setting: 'gradient', image: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%)',
   bubbles: 0, band: 0, frames: 0, reducedMotion: false }
 /** An Antics surface's backdrop: the setting on Antics, the bubble layer and the open band, frames running. */
-const ANTICS_ON = { setting: 'antics', image: 'none', bubbles: 1, band: 90, frames: 160, reducedMotion: false }
+const ANTICS_ON = { setting: 'antics', image: 'none', bubbles: 1, band: 200, frames: 160, reducedMotion: false }
 /** The antics-still state's surface: Antics on under emulated reduced motion, the transcript at the Antics pane glass. */
 const STILL = { ...ANTICS_ON, frames: 0, reducedMotion: true }
 const ANTICS_PANE = { background: 'rgba(21, 18, 17, 0.86)', alpha: 0.86, backdropFilter: 'blur(4px) saturate(1.2)' }
+/** The epic Agent tab's Magos alone on its stage. */
+const EPIC_MAGOS = { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos', cast: castOf('magos'), states: 'working' }
+/** A pending prompt docked while the scene ran (DM-1176): the floor moved up onto the card, the same dooders carried on. */
+const DOCKED = { docked: true, sameActors: true, stepBefore: 200, stepAfter: 260, floorBefore: 588, floorAfter: 420 }
 
 /** Passing records for every Antics state at both sizes, and the epic dialog over the Antics stage. */
 function passingAnticsStates() {
@@ -422,8 +459,7 @@ function passingAnticsStates() {
   return Object.fromEntries([
     ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })],
     ...sized('antics-folder', { ...chat, antics: FOLDER_CAST }),
-    ...sized('antics-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos',
-      cast: castOf('magos'), states: 'working' } }),
+    ...sized('antics-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS }),
     ...sized('antics-lexmechanic', { ...chat, antics: LEXMECHANIC }),
     ...sized('antics-wave', { ...chat, antics: CAST }),
     ...sized('antics-stumble', { ...chat, antics: STUMBLE }),
@@ -435,7 +471,12 @@ function passingAnticsStates() {
     ...sized('antics-off', { ...chat, antics: null, backdrop: GRADIENT }),
     ...sized('antics-techmarine-lead', { backdrop: ANTICS_ON, antics: TECHMARINE_LEAD }),
     ...sized('antics-techmarine-repairing', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_TECHMARINE }),
-    ...sized('antics-techmarine-fixed', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_FIXED })
+    ...sized('antics-techmarine-fixed', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_FIXED }),
+    ...sized('antics-floor-anchor', { ...chat, antics: FOLDER_CAST }),
+    ...sized('antics-floor-anchor-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS }),
+    ...sized('antics-floor-anchor-docked', { ...chat, antics: CAST, cardHeading: 'Inquisitor:DM-1 wants to: Read the diff?', anchorDock: DOCKED }),
+    ...sized('antics-floor-anchor-docked-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS,
+      cardHeading: 'Run tests?', anchorDock: DOCKED })
   ])
 }
 
@@ -597,7 +638,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 117 states once each, in capture order', () => {
+  it('lists the 129 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -605,7 +646,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-planners', 'chat-rail-legacy', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
+      'question-single-1024', 'question-single-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
@@ -614,6 +656,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
       'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
       'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
+      'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
+      'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
+      'antics-floor-anchor-docked-epic-1440',
       'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -623,15 +668,18 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([117, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([129, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
     expect(ANTICS_CAPTURES).toEqual(['antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
       'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing',
       'antics-techmarine-fixed'])
-    expect(STATES.filter((state) => state.startsWith('antics-'))).toEqual(ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
-    for (const state of ANTICS_CAPTURES) {
+    expect(FLOOR_ANCHOR_CAPTURES).toEqual(['antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked',
+      'antics-floor-anchor-docked-epic'])
+    expect(STATES.filter((state) => state.startsWith('antics-')))
+      .toEqual([...ANTICS_CAPTURES, ...FLOOR_ANCHOR_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of [...ANTICS_CAPTURES, ...FLOOR_ANCHOR_CAPTURES]) {
       expect(viewportOf(`${state}-1024`)).toEqual({ width: 1024, height: 768 })
       expect(viewportOf(`${state}-1440`)).toEqual({ width: 1440, height: 900 })
     }
@@ -658,9 +706,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1770 s overall bound: 117 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1950 s overall bound: 129 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_770_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_950_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -985,7 +1033,7 @@ describe('capture-agent-chat: antics stage visibility and band', () => {
 
   it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
     const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
-    expect(patched('antics-wave-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand in it, each at least 50% visible.*"inquisitor","visible":0\.49/)])
+    expect(patched('antics-wave-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand under the transcript pane, each at least 50% visible.*"inquisitor","visible":0\.49/)])
     const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
     expect(patched('antics-wave-1440', { cast: hiddenLead })).toHaveLength(1)
     expect(patched('antics-wave-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
@@ -996,15 +1044,55 @@ describe('capture-agent-chat: antics stage visibility and band', () => {
     expect(patched('antics-wave-1024', { cast: behindGlass })).toEqual([expect.stringMatching(/"acolyte","visible":1,"inBand":false/)])
   })
 
-  it('fails a floor line outside the band and a dooder behind the composer; a closed band records the dooders hidden', () => {
-    expect(patched('antics-wave-1024', { floorLine: 400 })).toEqual([expect.stringMatching(/expected the floor line lies inside the floor band/)])
-    expect(patched('antics-wave-1024', { floorLine: 290 })).toHaveLength(1)
+  it('fails a floor line off the composer and a dooder behind it, or a pane over the scene; a closed band records the dooders hidden', () => {
+    // The floor line more than 8 px above the composer's top (the old band 100 px up), or below it, fails.
+    expect(patched('antics-wave-1024', { floorLine: 379 })).toEqual([expect.stringMatching(/expected the floor line rests on the composer or the card docked above it, at most 8 px above its top; got \[379,388\]/)])
+    expect(patched('antics-wave-1024', { floorLine: 380 })).toEqual([])
+    expect(patched('antics-wave-1024', { floorLine: 390 })).toHaveLength(1)
+    expect(patched('antics-wave-1024', { floorEdge: null })).toHaveLength(2)
     const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
-    expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands in the floor band.*"servitor","feet":420/)])
-    // Collapsed under the 240 px transcript rule: the band is 0, the floor on its edge, and dooders out of any band pass
-    // (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
+    expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands on the floor or above it.*"servitor","feet":420/)])
+    // With the band open, a pane reaching 1 px over the tallest floor prop or dooder fails.
+    expect(patched('antics-wave-1440', { overlap: 1 })).toEqual([expect.stringMatching(/expected the transcript pane ends above what its band opened for.*"props",180,1,0/)])
+    // Under the dooder tier the standing props may reach behind the pane; a dooder under it still fails.
+    expect(patched('antics-wave-1440', { tier: 'dooders', overlap: 60 })).toEqual([])
+    expect(patched('antics-wave-1440', { tier: 'dooders', overlap: 60, dooderOverlap: 2 })).toHaveLength(1)
+    // Collapsed under the 240 px transcript rule: the band is 0, the floor still on the composer, the pane over the scene,
+    // and dooders out of any band pass (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
     const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0, inBand: false }))
-    expect(patched('antics-wave-1024', { band: { height: 0, top: 390, bottom: 390 }, cast: hidden })).toEqual([])
+    expect(patched('antics-wave-1024', { band: { height: 0, top: 380, bottom: 380 }, overlap: 120, cast: hidden })).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: antics floor anchor (DM-1176)', () => {
+  const records = passingAnticsStates()
+  const patched = (state, antics) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, antics: { ...records[state].observations.antics, ...antics } } })
+
+  it('fails a floor anchor state whose band is shut or whose pane overlaps the scene, on either surface at either size', () => {
+    for (const state of ['antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440']) {
+      expect(patched(state, {})).toEqual([])
+      expect(patched(state, { overlap: 3 })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the tier and the overlap against the standing floor props are recorded/)]))
+      // The DM-1084 dooder band where the pane would drop under 240 px passes, its overlap against the props recorded.
+      expect(patched(state, { tier: 'dooders', overlap: 150 })).toEqual([])
+      expect(patched(state, { overlap: null })).toEqual(expect.arrayContaining([expect.stringMatching(/expected the tier and the overlap/)]))
+      expect(patched(state, { band: { height: 0, top: 380, bottom: 380 } })).toEqual([expect.stringMatching(/expected the floor band is open with nothing docked/)])
+      expect(patched(state, { floorLine: 370 })).toEqual([expect.stringMatching(/expected the floor line rests on the composer/)])
+    }
+  })
+
+  it('fails a docked floor anchor state with no card, a floor that stayed put, or a restarted scene', () => {
+    for (const state of ['antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-epic-1440']) {
+      const record = records[state]
+      const docked = (anchorDock, extra = {}) => validateObservations(state, { ...record, observations: { ...record.observations, ...extra,
+        anchorDock: anchorDock === null ? null : { ...record.observations.anchorDock, ...anchorDock } } })
+      expect(docked({})).toEqual([])
+      expect(docked({}, { cardHeading: null })).toEqual([expect.stringMatching(/expected a pending prompt card is docked above the composer/)])
+      expect(docked(null)).toHaveLength(2)
+      expect(docked({ sameActors: false })).toEqual([expect.stringMatching(/expected the floor moved up onto the docked card without restarting the scene/)])
+      expect(docked({ stepAfter: 100 })).toHaveLength(1)
+      expect(docked({ floorAfter: 588 })).toHaveLength(1)
+    }
   })
 })
 
@@ -1479,8 +1567,14 @@ describe('capture-agent-chat: folder chat glass states', () => {
     expect(viewportOf('agent-glass-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('epic-agent-glass-1440')).toEqual({ width: 1440, height: 900 })
     expect(mediaOf('agent-glass-solid')).toEqual([{ name: 'prefers-reduced-transparency', value: 'reduce' }])
-    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid', 'antics-still-1024', 'antics-still-1440'])
+    expect(STATES.filter((state) => mediaOf(state).some((feature) => feature.value === 'reduce')))
+      .toEqual(['agent-glass-solid', 'antics-still-1024', 'antics-still-1440'])
     expect(mediaOf('antics-still-1440')).toEqual([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    // Every running Antics state ignores the host's own reduced-motion setting; a state without a stage emulates nothing.
+    for (const state of ['antics-folder-1024', 'antics-floor-anchor-epic-1440', 'epic-agent-dialog-1024']) {
+      expect(mediaOf(state)).toEqual([{ name: 'prefers-reduced-motion', value: 'no-preference' }])
+    }
+    expect(mediaOf('agent-transcript')).toEqual([])
   })
 
   it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
@@ -1683,25 +1777,89 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ count: '2 of 3 answered' })).toHaveLength(1)
     expect(form({ submitInView: false })).toEqual([expect.stringMatching(/^question-form-1440: expected Submit in view/)])
     expect(form({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-form-1440: expected the transcript keeps at least its declared minimum/)])
-    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
+    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(9)
   })
 
-  it('fails at 1440 a hidden question, a scrolling form or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
-    const view = /^question-form-\d+: expected at 1440 every question and checked default in view/
-    expect(form({ legendsInView: FORM.legends.slice(0, 2) })).toEqual([expect.stringMatching(view)])
-    expect(form({ fieldsScroll: true })).toEqual([expect.stringMatching(view)])
+  it('fails at 1440 a hidden choice question or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
+    const view = /^question-form-\d+: expected at 1440 the checkbox and radio questions and every checked default in view/
+    expect(form({ legendsInView: FORM.legends.slice(0, 1) })).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite', 'Postgres'] })).toEqual([expect.stringMatching(view)])
+    // The stacked radios may push the last question below the fold of the scrolling fields.
+    expect(form({ legendsInView: FORM.legends.slice(0, 2), fieldsScroll: true, lastTextAfterScroll: FORM_1024.lastTextAfterScroll })).toEqual([])
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
   })
 
-  it('fails a checkbox group that is not a checklist and a radio group drawn as one', () => {
-    const layout = /^question-form-1440: expected the checkbox group as a checklist/
+  it('fails a checkbox group that is not a list and a radio group drawn as option cards', () => {
+    const layout = /^question-form-1440: expected the checkbox and radio groups as lists/
     expect(form({ checklists: [{ ...FORM.checklists[0], stacked: false }] })).toEqual([expect.stringMatching(layout)])
     expect(form({ checklists: [{ ...FORM.checklists[0], rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }] })).toEqual([expect.stringMatching(layout)])
     expect(form({ checklists: [] })).toEqual([expect.stringMatching(layout)])
-    expect(form({ radioChecklists: 1 })).toEqual([expect.stringMatching(layout)])
+    expect(form({ radioLists: [{ ...FORM.radioLists[0], layout: 'other', stacked: false, rowBorder: 1 }] })).toEqual([expect.stringMatching(layout)])
+  })
+})
+
+describe('capture-agent-chat: question-form last text question', () => {
+  const form = (patch, state = 'question-form-1440') => validateObservations(state,
+    ready(state, { formCard: { ...(state.endsWith('-1024') ? FORM_1024 : FORM), ...patch } }))
+
+  it('fails a last text question that stays out of reach once the fields are scrolled, or cannot be answered', () => {
+    const reach = /^question-form-\d+: expected the last \(text\) question reachable and answerable/
+    const scrolled = FORM_1024.lastTextAfterScroll
+    expect(form({ lastTextAfterScroll: { ...scrolled, scrolled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, inside: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, enabled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, takesFocus: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: null })).toEqual([expect.stringMatching(reach)])
+    // Fields that need no scroll still prove the box in view and usable.
+    expect(form({ lastTextAfterScroll: { ...FORM.lastTextAfterScroll, inside: false } })).toEqual([expect.stringMatching(reach)])
+  })
+})
+
+describe('capture-agent-chat: question-radio-list observations', () => {
+  const radios = (patch, state = 'question-radio-list-1440') => validateObservations(state, ready(state, { formCard: { ...RADIO_LIST, ...patch } }))
+  const labels = (group, patch) => RADIO_LIST.radioLabels.map((entry, index) => index === group ? { ...entry, ...patch } : entry)
+
+  it('passes two radio lists with full wrapped labels and Other last beside a checklist, at both widths', () => {
+    expect(radios({})).toEqual([])
+    expect(radios({}, 'question-radio-list-1024')).toEqual([])
+  })
+
+  it('fails radio option cards, a cut or unwrapped long label, and an Other box that is not last or not indented', () => {
+    expect(radios({ radioLists: [{ ...checklist(3), rowBorder: 1 }, checklist(3)] }))
+      .toEqual([expect.stringMatching(/^question-radio-list-1440: expected both radio groups as lists/)])
+    expect(radios({ radioLists: [checklist(3), { ...checklist(3), layout: 'other' }] })).toHaveLength(1)
+    const full = /^question-radio-list-1440: expected every option label in full/
+    expect(radios({ radioLabels: labels(0, { labels: [{ length: 120, lines: 1, clipped: true }] }) })).toEqual([expect.stringMatching(full)])
+    expect(radios({ radioLabels: labels(1, { labels: [{ length: 181, lines: 1, clipped: false }] }) })).toEqual([expect.stringMatching(full)])
+    const other = /^question-radio-list-1440: expected the Other box last/
+    expect(radios({ radioLabels: labels(1, { otherLast: false }) })).toEqual([expect.stringMatching(other)])
+    expect(radios({ radioLabels: labels(1, { otherIndent: -26 }) })).toEqual([expect.stringMatching(other)])
+  })
+
+  it('fails a wrong control, an unanswered question and a lost default', () => {
+    expect(radios({ kinds: ['radio', 'checkbox', 'checkbox'] })).toHaveLength(1)
+    expect(radios({ count: '2 of 3 answered', submitEnabled: false })).toHaveLength(1)
+    expect(radios({ checked: [[], ['Other'], ['Vitest', 'Typecheck']] })).toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: question-single observations', () => {
+  const single = (patch, state = 'question-single-1440') => validateObservations(state, ready(state, { singleCard: { ...SINGLE, ...patch } }))
+
+  it('passes a single question drawn as a radio list with one Submit, at both widths', () => {
+    expect(single({})).toEqual([])
+    expect(single({}, 'question-single-1024')).toEqual([])
+  })
+
+  it('fails answer buttons, option cards, a cut label, a misplaced Other and no pick', () => {
+    expect(single({ buttons: ['The sprint integration branch…', 'The epic feature branch', 'Submit answer'] }))
+      .toEqual([expect.stringMatching(/^question-single-1440: expected a docked single question/)])
+    expect(single({ list: { ...checklist(3), rowBorder: 1 } })).toEqual([expect.stringMatching(/^question-single-1440: expected its options as a radio list/)])
+    expect(single({ labels: [{ length: 120, lines: 1, clipped: true }] })).toEqual([expect.stringMatching(/^question-single-1440: expected every label in full/)])
+    expect(single({ otherIndent: -26 })).toHaveLength(1)
+    expect(single({ checked: [], submitEnabled: false })).toEqual([expect.stringMatching(/^question-single-1440: expected the first option chosen/)])
   })
 })
 

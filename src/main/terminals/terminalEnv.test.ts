@@ -42,6 +42,16 @@ describe('terminalEnv: what the CLIs read to see a true-color xterm', () => {
   })
 })
 
+it.each([true, false])('never gives a Codex chat an API key in any letter case (headless %s), only its grant', (headless) => {
+  const base = { OPENAI_API_KEY: 'sk-main', openai_api_key: 'sk-lower', Codex_Api_Key: 'sk-codex', TERM: 'dumb', KEEP: 'yes' }
+  const env = terminalEnv({ base, platform: 'win32', kind: 'codex', cli: CLI, launcherDir: null, ...(headless ? { headless: true as const } : {}) })
+  expect(Object.keys(env).some(key => /^(?:OPENAI_API_KEY|CODEX_API_KEY)$/i.test(key))).toBe(false)
+  expect(env['DM_SESSION_TOKEN']).toBe('tok')
+  expect(env['KEEP']).toBe('yes')
+  expect(Object.keys(env).some(key => /^TERM$/i.test(key))).toBe(!headless)
+  expect(terminalEnv({ base, platform: 'win32', kind: 'claude', cli: CLI, launcherDir: null })['OPENAI_API_KEY']).toBe('sk-main')
+})
+
 it('gives only chat terminals their own naming address and never inherits one from the app environment', () => {
   const base = { DM_DESKTOP_PIPE: 'foreign', dm_session_token: 'foreign-token', dm_desktop_pipe: 'foreign-lower' }
   const cli = { ...CLI, env: { ...CLI.env, DM_DESKTOP_PIPE: 'owned-naming-pipe' } }

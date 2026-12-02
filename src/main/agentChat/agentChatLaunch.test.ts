@@ -10,6 +10,7 @@ import { ompSessionId } from '../terminals/ompSession'
 import { instructionsTextFor, terminalLaunchSpec, windowsAgentProgram } from '../terminals/terminalLaunchSpec'
 import { terminalInstructions } from '../terminals/terminalFiles'
 import { agentChatLaunch, type AgentChatLaunchInput } from './agentChatLaunch'
+import { CODEX_CONTAINMENT_ARGS, CODEX_DISABLED_PLUGIN_IDS } from './codexContainment'
 
 const SESSION = '0b6f6c1e-3c58-4f8e-9a0b-3d2f4b7c9e11'
 const FRESH = '7d1c2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f'
@@ -19,7 +20,7 @@ let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'dm-agent-launch-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
-function inputFor(kind: 'claude' | 'omp', platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
+function inputFor(kind: 'claude' | 'omp' | 'codex', platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
   const folder = join(root, 'repo')
   return {
     chat: { id: 'ch_test', folder, agent: kind, model: 'haiku', role: 'orchestrator', allowSave: false, title: 'Test', createdAt: '', updatedAt: '', sessionId: SESSION, sessionStarted: false, kickoffSent: false },
@@ -233,8 +234,76 @@ describe('launch input boundaries', () => {
   it('refuses mismatched agents, unsupported kinds and an unpinned grant', () => {
     const input = inputFor('claude')
     expect(() => agentChatLaunch({ ...input, chat: { ...input.chat, agent: 'omp' } })).toThrow('do not match')
-    expect(() => agentChatLaunch({ ...input, agent: { ...input.agent, kind: 'codex' } })).toThrow('no GUI protocol')
+    for (const kind of ['cursor', 'autonomous', 'custom'] as const) expect(() => agentChatLaunch({ ...input, agent: { ...input.agent, kind } })).toThrow('no GUI protocol')
     input.grant.args = [join(root, 'cli.js'), '--repo', join(root, 'other')]
     expect(() => agentChatLaunch(input)).toThrow()
+  })
+})
+
+const INSTRUCTIONS = 'You are a Dark Mechanicus worker.\nUse dm only.'
+const BYPASS = /dangerously|bypass|danger-full-access|--full-auto|--yolo|auto_review/i
+
+/** A new Codex chat with its instructions file on disk and API keys in main's environment. */
+function codexInput(platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
+  const input = inputFor('codex', platform)
+  writeFileSync(input.paths.instructions, INSTRUCTIONS)
+  input.chat.model = 'gpt-5.5-codex'
+  input.chat.sessionId = null
+  input.env = { ...input.env, OPENAI_API_KEY: 'sk-main', codex_api_key: 'sk-other', OpenAI_Api_Key: 'sk-third' }
+  return input
+}
+
+describe('the Codex GUI launch', () => {
+  it.each(['win32', 'darwin'] as const)('runs exactly app-server plus CODEX_CONTAINMENT_ARGS on %s, with the grant env-only', platform => {
+    const input = codexInput(platform)
+    const spec = agentChatLaunch(input)
+    expect(spec.args).toEqual(['app-server', ...CODEX_CONTAINMENT_ARGS])
+    expect(spec).toMatchObject({ file: input.agent.executablePath, cwd: input.folder, protocol: 'codex', resumed: false, sessionId: null, firstMessage: KICKOFF })
+    expect(spec.args.some(arg => BYPASS.test(arg))).toBe(false)
+    expect(spec.args.join(' ')).not.toContain(TOKEN)
+    expect(spec.args.join(' ')).not.toContain(INSTRUCTIONS)
+    expect(spec.args.join(' ')).not.toContain(input.paths.instructions)
+    expect(spec.env['DM_SESSION_TOKEN']).toBe(TOKEN)
+    expect(Object.keys(spec.env).some(key => /^(?:OPENAI_API_KEY|CODEX_API_KEY|TERM|COLORTERM)$/i.test(key))).toBe(false)
+    expect(spec.env['DM_SKITARII_CLIENT_DESCRIPTOR']).toBeUndefined()
+  })
+
+  it('carries the thread params: workspace-write, on-request, approvals to the person, instructions and disabled plugins', () => {
+    const input = codexInput()
+    input.chat.thinking = 'high'
+    expect(agentChatLaunch(input).codexThread).toEqual({
+      threadId: null, excludeTurns: false, cwd: input.folder, sandbox: 'workspace-write', approvalPolicy: 'on-request',
+      approvalsReviewer: 'user', developerInstructions: INSTRUCTIONS, disabledPluginIds: [...CODEX_DISABLED_PLUGIN_IDS],
+      model: 'gpt-5.5-codex', effort: 'high'
+    })
+    expect(agentChatLaunch(inputFor('omp')).codexThread).toBeUndefined()
+  })
+
+  it('resumes a stored thread id with excludeTurns and starts in the repair checkout when there is one', () => {
+    const input = codexInput()
+    input.chat.sessionId = SESSION
+    input.chat.sessionStarted = false
+    input.repairCheckout = join(root, 'repair')
+    const spec = agentChatLaunch(input)
+    expect(spec).toMatchObject({ resumed: true, sessionId: SESSION, firstMessage: null, cwd: input.repairCheckout })
+    expect(spec.codexThread).toMatchObject({ threadId: SESSION, excludeTurns: true, cwd: input.repairCheckout })
+    expect(spec.args).toEqual(['app-server', ...CODEX_CONTAINMENT_ARGS])
+    input.chat.sessionId = '--not-a-thread'
+    expect(agentChatLaunch(input).codexThread).toMatchObject({ threadId: null, excludeTurns: false })
+  })
+
+  it('leaves Codex its default model and effort for default, unsafe or non-Codex values', () => {
+    const input = codexInput()
+    for (const [model, thinking] of [['default', 'off'], ['--bad-model', 'minimal'], [null, null]] as const) {
+      input.chat.model = model
+      input.chat.thinking = thinking
+      expect(agentChatLaunch(input).codexThread).toMatchObject({ model: null, effort: null })
+    }
+  })
+
+  it.each(['low', 'medium', 'high', 'xhigh', 'max'] as const)('passes the effort %s, which every Codex model offers', thinking => {
+    const input = codexInput()
+    input.chat.thinking = thinking
+    expect(agentChatLaunch(input).codexThread).toMatchObject({ effort: thinking })
   })
 })
