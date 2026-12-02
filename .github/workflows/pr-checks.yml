@@ -384,6 +384,43 @@ jobs:
           path: out/harness-smoke.jsonl
           if-no-files-found: warn
 
+  # Export to epic and resume PDF rendering under the real Electron on Windows (DM-1180): the unit tests run with fakes,
+  # so this proves both scripts on a Windows host. Windows needs no virtual display. A non-zero exit fails the job, and
+  # the PDF and both logs are uploaded whatever the outcome.
+  electron-scripts-windows:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      # GitHub's bash shell runs with -eo pipefail, so `tee` keeps each script's exit code.
+      - name: Render the fixture resume to PDF
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/electron-scripts"
+          node scripts/render-resume-pdf.mjs src/main/cults/__fixtures__/resume.md "$RUNNER_TEMP/electron-scripts/resume.pdf" 2>&1 | tee "$RUNNER_TEMP/electron-scripts/render-resume-pdf.log"
+      - name: Require a PDF and no http(s) request in the render's request log
+        shell: bash
+        run: |
+          test "$(head -c 5 "$RUNNER_TEMP/electron-scripts/resume.pdf")" = '%PDF-'
+          if grep -E '^request (allowed|cancelled) https?:' "$RUNNER_TEMP/electron-scripts/render-resume-pdf.log"; then exit 1; fi
+      - name: Export two ready jobs to an epic, then refuse the second export
+        shell: bash
+        run: node scripts/export-cult-jobs.mjs 2>&1 | tee "$RUNNER_TEMP/electron-scripts/export-cult-jobs.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: electron-scripts-windows
+          path: ${{ runner.temp }}/electron-scripts/
+          if-no-files-found: error
+
   # Pull requests and main pushes run deadcode in deadcode.yml; a dispatch runs it here so one run holds every check.
   deadcode:
     if: ${{ github.event_name == 'workflow_dispatch' }}
