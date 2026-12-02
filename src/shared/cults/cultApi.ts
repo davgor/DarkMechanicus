@@ -7,7 +7,7 @@
  */
 import type { CommandResult } from '../desktop/api'
 import type { ARCHETYPE_INFO, CultArchetype, RunWorkerType, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO, WorkerType } from './archetypes'
-import type { CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
+import type { CultDocumentMime, CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
 
 /** Main pushes every `CultPushEvent` to the window on this channel. */
 export const CULT_EVENT_CHANNEL = 'cults:event'
@@ -38,6 +38,18 @@ export type CultDefinitionInput = CultScopeInput & {
   magosWindowMs?: number
   /** Replaces an editable archetype's defaults; a Custom cult's whole council, in order. */
   slots?: CultSlotInput[]
+  /** Ids of the documents to keep, in order: ones the cult keeps or ones `pickDocuments` staged. Omitted keeps them. */
+  documents?: string[]
+  /** Portfolio folders to keep, in order: ones the cult keeps or ones `pickPortfolioFolder` answered. Omitted keeps them. */
+  portfolioFolders?: string[]
+}
+
+/** A document main read, checked and staged from the native dialog; founding or editing the cult keeps it by `stagedId`. */
+export interface StagedDocumentView {
+  stagedId: string
+  name: string
+  mime: CultDocumentMime
+  bytes: number
 }
 
 /** A run's overrides of its cult's defaults; the work folder is always the cult's own. */
@@ -212,6 +224,10 @@ export interface CultsApi {
   runs(cultId: string): Promise<CommandResult<CultRunDetail[]>>
   /** The run's pipeline after `afterSeq`: member messages and run events merged in one stable order. */
   pipeline(runId: string, request: CultPipelineRequest): Promise<CommandResult<CultPipelinePage>>
+  /** Opens main's multi-select file dialog; each picked file is read, sniffed and staged by main. `held`: documents the form already lists. */
+  pickDocuments(held?: number): Promise<CommandResult<StagedDocumentView[]>>
+  /** Opens main's folder dialog; the folder's realpath, or null when cancelled. `held`: folders the form already lists. */
+  pickPortfolioFolder(held?: number): Promise<CommandResult<string | null>>
   /** Subscribes to pushed run snapshots; returns the unsubscribe function. */
   onEvent(listener: (event: CultPushEvent) => void): () => void
 }

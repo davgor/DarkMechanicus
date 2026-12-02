@@ -12,7 +12,7 @@ import { fail } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import { chatIdSchema } from '../../shared/agents/chat'
 import { ARCHETYPE_INFO, CULT_ARCHETYPES, CUSTOM_WORKER_TYPE, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO } from '../../shared/cults/archetypes'
-import type { CultInput, CultMemberView, CultPetitionView, CultRunView, CultView } from '../../shared/cults/cult'
+import { type CultInput, type CultMemberView, type CultPetitionView, type CultRunView, type CultView, MAX_CULT_DOCUMENTS, MAX_PORTFOLIO_FOLDERS } from '../../shared/cults/cult'
 import {
   CULT_EVENT_CHANNEL,
   MAX_PIPELINE_PAGE,
@@ -31,6 +31,7 @@ import { answer } from '../agents/chatHandlers'
 import { sendToWindows, type ChatWindow } from '../agents/chatIpc'
 import type { CultLauncher } from './cultLauncher'
 import type { CultPipeline } from './cultPipeline'
+import type { CultDocuments, StagedDocument } from './cultDocuments'
 import type { CultStore } from './cultStore'
 import { CULT_CHANGED, type CultRunSnapshot, type CultSupervisor } from './cultSupervisor'
 import type { NamingDispatcher } from '../naming/controlPipe'
@@ -66,8 +67,14 @@ const definitionSchema = z.strictObject({
   defaultCap: cap.optional(),
   acolyteGraceMs: timing.optional(),
   magosWindowMs: timing.optional(),
-  slots: z.array(slotSchema).max(MAX_CAP).optional()
+  slots: z.array(slotSchema).max(MAX_CAP).optional(),
+  /** Ids of documents the cult keeps or that `pickDocuments` staged, in order: never a path. */
+  documents: z.array(z.string().regex(/^cd_[0-9a-z]{26}$/)).max(MAX_CULT_DOCUMENTS).optional(),
+  /** Portfolio folders `pickPortfolioFolder` answered (or the cult keeps), in order; main checks each again. */
+  portfolioFolders: z.array(z.string().min(1).max(4096)).max(MAX_PORTFOLIO_FOLDERS).optional()
 })
+/** How many documents or folders the form already holds, so a pick never takes the cult past its limit. */
+const heldSchema = z.number().int().min(0).max(MAX_CULT_DOCUMENTS).optional()
 type Definition = z.infer<typeof definitionSchema>
 
 const overridesSchema = z.strictObject({
@@ -86,6 +93,8 @@ export interface CultHandlerDeps {
   cults: Pick<CultStore, 'getCult' | 'listCults' | 'createCult' | 'updateCult' | 'listRuns' | 'getRun' | 'listMembers' | 'listPetitions' | 'slotCoverage' | 'listWorkerTypes' | 'listReports' | 'latestSynthesis' | 'latestShrineEvent'>
   supervisor: Pick<CultSupervisor, 'start' | 'pause' | 'resume' | 'stop' | 'killNow' | 'raiseCap' | 'decidePetition' | 'dismissAcolyte' | 'endRun' | 'on' | 'snapshot'>
   launcher: Pick<CultLauncher, 'deleteCult'>
+  /** The main-only intake of founding documents and portfolio folders (`cultDocuments.ts`): native dialogs, never a renderer path. */
+  documents: Pick<CultDocuments, 'pickDocuments' | 'pickPortfolioFolder'>
   /** The run pipeline (`cultPipeline.ts`): member messages and run events, read from main's own records. */
   pipeline: Pick<CultPipeline, 'page'>
   /** The Folders registry only: a sanctum is never a folder the renderer may name. */
@@ -118,6 +127,8 @@ export interface CultHandlers {
   dismissAcolyte(runId: unknown, chatId: unknown): Answer<CultMemberView>
   runs(cultId: unknown): Answer<CultRunDetail[]>
   pipeline(runId: unknown, request: unknown): Answer<CultPipelinePage>
+  pickDocuments(held: unknown): Answer<StagedDocument[]>
+  pickPortfolioFolder(held: unknown): Answer<string | null>
 }
 
 type Cults = CultHandlerDeps['cults']
@@ -278,12 +289,15 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
     ...controls(deps),
     runs: (cultId: unknown) => answer(deps, () => runsOf(deps, cultId)),
     pipeline: (runId: unknown, request: unknown) => answer(deps, () =>
-      deps.pipeline.page(runIdOf(runId), parseInput(pipelineSchema, request, 'pipeline request')))
+      deps.pipeline.page(runIdOf(runId), parseInput(pipelineSchema, request, 'pipeline request'))),
+    pickDocuments: (held: unknown) => answer(deps, () => deps.documents.pickDocuments(parseInput(heldSchema, held, 'held documents') ?? 0)),
+    pickPortfolioFolder: (held: unknown) => answer(deps, () =>
+      deps.documents.pickPortfolioFolder(parseInput(heldSchema, held, 'held portfolio folders') ?? 0))
   }
 }
 
 const CULT_CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline'] as const
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'pickDocuments', 'pickPortfolioFolder'] as const
 
 /** One `cults:<method>` channel per handler; each forwards its payload arguments untouched to be validated. */
 export function registerCultIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: CultHandlers): void {

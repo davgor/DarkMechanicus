@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createCultDocuments } from './cultDocuments'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Db, openDatabase } from '../../core/db/database'
 import { migrate } from '../../core/db/migrations'
@@ -81,7 +82,7 @@ afterEach(() => {
 describe('cult store on a database migrated from v4', () => {
   it('migrates, keeps earlier rows and persists a cult and run across reopen', () => {
     const h = fromV4()
-    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(9)
     const cult = h.store.createCult(GENERAL)
     expect(cult.id).toMatch(/^ct_/)
     const run = h.store.startRun(cult.id, { workDir: '/tmp/work' })
@@ -501,5 +502,89 @@ describe('a Shrine recorded without its publish event', () => {
     h.db.run("UPDATE cult_runs SET shrine_path = '/w/shrine.png', shrine_revision = '4' WHERE id = ?", run.id)
     expect(h.store.bumpShrine(run.id, '/w/shrine.png')?.shrineRevision).toBe('5')
     expect(h.store.pageEvents(run.id).events.at(-1)).toMatchObject({ kind: 'shrine_published', memberName: null, summary: 'Shrine updated to revision 5.' })
+  })
+})
+
+describe('founding documents and portfolio folders (DM-1124)', () => {
+  /** A store with the document intake over a temp user data root, and a portfolio folder outside it. */
+  function withDocuments() {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-cult-docs-store-'))
+    tempDirs.push(dir)
+    const userData = join(dir, 'userData')
+    const documents = createCultDocuments({ userData })
+    const db = openAppDatabase(dir)
+    openDbs.push(db)
+    const store = createCultStore({ db, documents })
+    const portfolio = join(realpathSync.native(dir), 'portfolio')
+    mkdirSync(portfolio)
+    const docDir = (cultId: string) => join(realpathSync.native(userData), 'cult-documents', cultId)
+    const stageText = async (name: string, text: string) => {
+      const path = join(dir, name)
+      writeFileSync(path, text)
+      return (await documents.stage([path]))[0]!.stagedId
+    }
+    return { db, store, portfolio, docDir, stageText }
+  }
+
+  it('round-trips documents and folders through create, update and get, in order, and keeps them when omitted', async () => {
+    const h = withDocuments()
+    const resume = await h.stageText('resume.md', '# Me')
+    const letter = await h.stageText('letter.txt', 'Dear recruiter')
+    const cult = h.store.createCult({ ...GENERAL, documents: [resume, letter], portfolioFolders: [h.portfolio] })
+    expect(cult.documents).toEqual([
+      { id: resume, name: 'resume.md', mime: 'text/markdown', bytes: 4 },
+      { id: letter, name: 'letter.txt', mime: 'text/plain', bytes: 14 }
+    ])
+    expect(cult.portfolioFolders).toEqual([h.portfolio])
+    expect(h.store.getCult(cult.id)).toEqual(cult)
+    expect(readdirSync(h.docDir(cult.id)).sort()).toHaveLength(2)
+    const edited = h.store.updateCult(cult.id, { ...GENERAL, name: 'Renamed' })
+    expect(edited.documents).toEqual(cult.documents)
+    expect(edited.portfolioFolders).toEqual([h.portfolio])
+    const reordered = h.store.updateCult(cult.id, { ...GENERAL, documents: [letter], portfolioFolders: [] })
+    expect(reordered.documents.map((document) => document.id)).toEqual([letter])
+    expect(reordered.portfolioFolders).toEqual([])
+    expect(readdirSync(h.docDir(cult.id))).toHaveLength(1)
+    expect(h.store.listCults()[0]).toEqual(reordered)
+  })
+
+  it('refuses an unknown document id, another cult\'s document, and a folder inside user data, writing nothing', async () => {
+    const h = withDocuments()
+    const resume = await h.stageText('resume.txt', 'Me')
+    const other = h.store.createCult({ ...GENERAL, documents: [resume] })
+    expect(codeOf(() => h.store.createCult({ ...GENERAL, documents: ['cd_01j0000000000000000000000z'] }))).toBe('invalid_input')
+    expect(codeOf(() => h.store.createCult({ ...GENERAL, documents: [resume] }))).toBe('invalid_input')
+    expect(codeOf(() => h.store.createCult({ ...GENERAL, documents: [resume, resume] }))).toBe('invalid_input')
+    expect(codeOf(() => h.store.createCult({ ...GENERAL, portfolioFolders: [join(h.docDir(other.id), '..')] }))).toBe('portfolio_refused')
+    expect(h.store.listCults().map((cult) => cult.id)).toEqual([other.id])
+    const bare = createCultStore({ db: h.db })
+    expect(codeOf(() => bare.createCult({ ...GENERAL, documents: [resume] }))).toBe('internal')
+  })
+
+  it('refuses a documents or folders change with run_active while a run is active, and keeps both documents', async () => {
+    const h = withDocuments()
+    const first = await h.stageText('a.txt', 'one')
+    const second = await h.stageText('b.txt', 'two')
+    const cult = h.store.createCult({ ...GENERAL, documents: [first, second] })
+    const run = h.store.startRun(cult.id, { workDir: '/w' })
+    expect(codeOf(() => h.store.updateCult(cult.id, { ...GENERAL, documents: [first] }))).toBe('run_active')
+    expect(codeOf(() => h.store.updateCult(cult.id, { ...GENERAL, portfolioFolders: [h.portfolio] }))).toBe('run_active')
+    expect(h.store.getCult(cult.id)?.documents.map((document) => document.id)).toEqual([first, second])
+    expect(readdirSync(h.docDir(cult.id))).toHaveLength(2)
+    // Other edits, and the same documents restated, still pass during the run.
+    expect(h.store.updateCult(cult.id, { ...GENERAL, name: 'Still', documents: [first, second] }).name).toBe('Still')
+    h.store.transitionRun(run.id, { type: 'abort', reason: 'killed' })
+    expect(h.store.updateCult(cult.id, { ...GENERAL, documents: [first] }).documents).toHaveLength(1)
+  })
+
+  it('deletes the cult\'s document and folder rows and its cult-documents directory', async () => {
+    const h = withDocuments()
+    const resume = await h.stageText('resume.txt', 'Me')
+    const cult = h.store.createCult({ ...GENERAL, documents: [resume], portfolioFolders: [h.portfolio] })
+    expect(existsSync(h.docDir(cult.id))).toBe(true)
+    h.store.deleteCult(cult.id)
+    expect(h.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cult_documents')?.n).toBe(0)
+    expect(h.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cult_portfolio_folders')?.n).toBe(0)
+    expect(existsSync(h.docDir(cult.id))).toBe(false)
   })
 })

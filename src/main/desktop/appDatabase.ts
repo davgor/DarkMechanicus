@@ -324,6 +324,36 @@ CREATE TABLE cult_pipeline_cursors (
 );
 `
 
+/**
+ * Founding documents and portfolio folders (DM-1124, `src/main/cults/cultDocuments.ts`). A document's bytes live outside
+ * the cult's work dir at `realpath(userData)/cult-documents/<cultId>/<sha256>.<ext>`; its row keeps the name, the sniffed
+ * type, the size and the hash, in the person's order. A portfolio folder is a realpath outside user data. A run's
+ * `documents_json` is the frozen list it started with (null until the rules ticket fills it).
+ */
+const V9 = `
+CREATE TABLE cult_documents (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'cd_'),
+  cult_id TEXT NOT NULL REFERENCES cults(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 255),
+  mime TEXT NOT NULL CHECK (mime IN ('application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','text/plain','text/markdown','image/png','image/jpeg')),
+  bytes INTEGER NOT NULL CHECK (bytes BETWEEN 1 AND 10485760),
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  position INTEGER NOT NULL CHECK (position >= 0),
+  created_at TEXT NOT NULL,
+  UNIQUE (cult_id, position)
+);
+
+CREATE TABLE cult_portfolio_folders (
+  cult_id TEXT NOT NULL REFERENCES cults(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 0),
+  PRIMARY KEY (cult_id, path),
+  UNIQUE (cult_id, position)
+);
+
+ALTER TABLE cult_runs ADD COLUMN documents_json TEXT CHECK (documents_json IS NULL OR json_valid(documents_json));
+`
+
 /** Schema of the app-wide database in user data. Separate from the per-folder `MIGRATIONS`. */
 export const APP_MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
@@ -333,7 +363,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 5, sql: V5 },
   { version: 6, sql: V6 },
   { version: 7, sql: V7 },
-  { version: 8, sql: V8 }
+  { version: 8, sql: V8 },
+  { version: 9, sql: V9 }
 ]
 
 /**

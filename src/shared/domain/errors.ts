@@ -101,6 +101,14 @@ export const DOMAIN_ERROR_CODES = [
   'worker_type_assigned',
   'worker_type_unknown',
   'shrine_refused',
+  // Cult founding documents (`src/main/cults/cultDocuments.ts`).
+  'document_type',
+  'document_too_large',
+  'document_limit',
+  'document_unreadable',
+  'portfolio_refused',
+  /** A cult's documents or portfolio folders cannot change while it has an active run. */
+  'run_active',
   'internal'
 ] as const
 

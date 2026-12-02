@@ -37,9 +37,9 @@ import * as plans from './cultPlanRecords'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
-  /** Replaces the definition; omitted `slots` keep the roster while the archetype is unchanged. */
+  /** Replaces the definition; omitted `slots` keep the roster while the archetype is unchanged. A documents or folders change is refused with `run_active` during a run. */
   updateCult(cultId: string, input: CultInput): CultView
-  /** Cascades to the cult's runs and everything they hold; refused while a run is active. */
+  /** Cascades to the cult's documents, runs and everything they hold, then removes its document files; refused while a run is active. */
   deleteCult(cultId: string): void
   getCult(cultId: string): CultView | null
   listCults(): CultView[]
@@ -88,8 +88,12 @@ export interface CultStore {
   latestSynthesis(runId: string): plans.SynthesisView | null
 }
 
-export function createCultStore(options: { db: Db; now?: () => string }): CultStore {
-  const ctx: StoreContext = { db: options.db, now: options.now ?? (() => new Date().toISOString()) }
+export function createCultStore(options: { db: Db; now?: () => string; documents?: StoreContext['documents'] }): CultStore {
+  const ctx: StoreContext = {
+    db: options.db,
+    now: options.now ?? (() => new Date().toISOString()),
+    ...(options.documents === undefined ? {} : { documents: options.documents })
+  }
   return {
     createCult: (input) => runs.createCult(ctx, input),
     updateCult: (cultId, input) => runs.updateCult(ctx, cultId, input),
