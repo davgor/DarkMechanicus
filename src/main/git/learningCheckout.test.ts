@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApplyLearningIntegrationRequest, CleanCheckoutRequirement, LearningIntegrationPlan } from '../../shared/git/learningIntegration'
-import { copyGitRepo, createGitRepo, type GitRepo } from '../../test/gitRepo'
+import { copyGitRepo, importGitRepo, type GitRepo } from '../../test/gitRepo'
 import { isolateGitConfig } from '../../test/gitRemotes'
 import { put } from '../../test/gitScratch'
 import { useTemplate } from '../../test/gitTemplate'
@@ -59,18 +59,14 @@ function guardrailCommit(index: number, base: string, files: Record<string, stri
 }
 
 /**
- * Built once for the file: `main` and `sprint` at `base`, `sprint` checked out, and every guardrail commit written by one
- * `git fast-import`. Each git process costs tens of milliseconds to start (a few hundred on a loaded Windows runner), and
- * building this per case started about 16 of them, so each test copies it instead and starts none.
+ * Built once for the file: `main` and `sprint` at `base`, `sprint` checked out (`importGitRepo`, one `git fast-import`),
+ * and every guardrail commit written by one more `git fast-import`. Each git process costs tens of milliseconds to start,
+ * and on a loaded Windows runner single ones have taken over three seconds: building this commit by commit ran past the
+ * 15 s hook timeout, so the build starts four git processes and each test copies it instead and starts none.
  */
 const template = useTemplate((templateCleanups) => {
-  const repo = createGitRepo()
+  const { repo, commits: [base = ''] } = importGitRepo([{ commit: 'base', files: { 'shared.txt': 'one\n' } }, { branch: 'sprint' }])
   templateCleanups.push(repo.cleanup)
-  put(repo.root, 'shared.txt', 'one\n')
-  repo.git('add', '--', 'shared.txt')
-  repo.git('commit', '-q', '-m', 'base')
-  const base = repo.rev('HEAD')
-  repo.branch('sprint')
   const marks = join(repo.root, '.git', 'dm-guardrail-marks')
   execFileSync('git', ['-C', repo.root, 'fast-import', '--quiet', `--export-marks=${marks}`], {
     input: GUARDRAILS.map((files, index) => guardrailCommit(index, base, files)).join(''),

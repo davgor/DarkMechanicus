@@ -612,6 +612,54 @@ describe('GitAdapter.branchCommit (CLI answers and hostile names)', () => {
   })
 })
 
+describe('GitAdapter.resolveCommit', () => {
+  let repo: GitRepo | undefined
+  afterEach(() => {
+    repo?.cleanup()
+    repo = undefined
+  })
+
+  it('resolves a short commit id to the full one, and reports a hex name or a tree that is no commit as not_found', () => {
+    repo = createGitRepo()
+    const initial = repo.rev('HEAD')
+    const adapter = createGitAdapter(repo.root)
+    expect(adapter.resolveCommit(initial.slice(0, 7))).toEqual({ status: 'found', commit: initial })
+    expect(adapter.resolveCommit('main')).toEqual({ status: 'found', commit: initial })
+    expect(adapter.resolveCommit('ab3390114')).toEqual({ status: 'not_found' })
+    expect(adapter.resolveCommit(repo.git('rev-parse', 'HEAD^{tree}'))).toEqual({ status: 'not_found' })
+  })
+})
+
+describe('GitAdapter.resolveCommit (CLI answers and hostile names)', () => {
+  it('asks rev-parse for exactly one commit and tells not_found (exit 1) from git_failed', () => {
+    const calls: string[][] = []
+    const runGitSync = (args: string[]): Step => {
+      calls.push(args)
+      return { code: 0, stdout: `${SHA_A}\n` }
+    }
+    expect(createGitAdapter(ROOT, { runGitSync }).resolveCommit('abc1234')).toEqual({ status: 'found', commit: SHA_A })
+    expect(calls).toEqual([['rev-parse', '--verify', '--quiet', 'abc1234^{commit}']])
+    expect(createGitAdapter(ROOT, { runGitSync: () => ({ code: 1, stdout: '' }) }).resolveCommit('abc1234')).toEqual({ status: 'not_found' })
+    expect(createGitAdapter(ROOT, { runGitSync: () => ({ code: 128, stdout: '' }) }).resolveCommit('abc1234')).toEqual({ status: 'git_failed' })
+    expect(createGitAdapter(ROOT, { runGitSync: () => ({ code: 0, stdout: 'garbage\n' }) }).resolveCommit('abc1234')).toEqual({ status: 'git_failed' })
+  })
+
+  it('refuses a name with a leading dash or a NUL with unsafe_path before running git', () => {
+    const calls: string[][] = []
+    const adapter = createGitAdapter(ROOT, { runGitSync: (args) => (calls.push(args), { code: 0, stdout: `${SHA_A}\n` }) })
+    expect(domainErrorOf(() => adapter.resolveCommit('--all')).code).toBe('unsafe_path')
+    expect(domainErrorOf(() => adapter.resolveCommit('a\u0000b')).code).toBe('unsafe_path')
+    expect(calls).toEqual([])
+  })
+})
+
+describe('GitAdapter.isAncestorSync (CLI answers)', () => {
+  it('answers true for exit 0, false for exit 1, and null when git could not look the commits up', () => {
+    const answer = (code: number) => createGitAdapter(ROOT, { runGitSync: () => ({ code, stdout: '' }) }).isAncestorSync(SHA_A, SHA_B)
+    expect([answer(0), answer(1), answer(128)]).toEqual([true, false, null])
+  })
+})
+
 /** Answers `rev-parse` (in `.darkmechanicus/`) and `status`/`diff` with the given outputs, recording every call. */
 function routedRun(answers: { revParse?: Step; status?: Step; diff?: Step }): { calls: string[][]; runGitSync: (args: string[]) => Step } {
   const calls: string[][] = []

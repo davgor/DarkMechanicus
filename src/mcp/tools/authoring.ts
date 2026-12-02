@@ -116,7 +116,7 @@ const AUTHORING_TOOLS = [
   defineTool({
     name: 'set_epic_branch',
     description:
-      'Records the epic feature branch (repository, branch name, start commit). Workers integrate into this branch, never directly into the default branch. Rejected for completed epics. While a run is active, only a first binding (the epic has no branch yet) is allowed; repeating the same binding is a no-op, and changing a bound branch fails with active_run_exists.',
+      'Records the epic feature branch (repository, branch name, start commit). Workers integrate into this branch, never directly into the default branch. Rejected for completed epics. A start commit is checked in the repository increments are verified in: one git does not have fails with start_commit_not_found, and a short id is stored as the full commit id (when git cannot be asked it is stored as given). While a run is active: a first binding (the epic has no branch yet) is allowed; an identical repeat is a no-op; with the same name and repository, a short start commit may be given as its own full commit id, and a recorded start commit the repository does not have may be corrected to one it has; any other change fails with active_run_exists. In a folder of repositories, name the repository to change its binding; a binding naming a branch other than the epic\'s fails with invalid_input.',
     kind: 'idempotent',
     input: { epicId, branch: epicBranch, expectedRevision: expectedRevision.optional() },
     run: (api, input) => api.setEpicBranch(input)
