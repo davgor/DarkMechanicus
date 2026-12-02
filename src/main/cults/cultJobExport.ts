@@ -99,9 +99,9 @@ function readyJobs(cults: JobExportDeps['cults'], runId: string, jobIds: readonl
   })
 }
 
-/** The latest resume revision's stored copy, its bytes checked against the sha256 they were recorded under. */
+/** The latest resume revision's stored copy (a ready job has one), its bytes checked against the sha256 they were recorded under. */
 function storedResume(entry: CultJobDetail): Buffer {
-  const resume = entry.resumes.at(-1) ?? fail('invalid_state', `Job ${entry.job.id} has no targeted resume.`)
+  const resume = entry.resumes.at(-1)!
   const bytes = readFileSync(resume.path)
   if (createHash('sha256').update(bytes).digest('hex') !== resume.sha256) {
     fail('internal', `The stored resume of job ${entry.job.id} no longer matches its sha256.`, { jobId: entry.job.id })
@@ -128,11 +128,12 @@ function epicInput(cult: CultView, run: CultRunView, title: string | undefined, 
   return { title: title ?? `Job applications - ${cult.name} - ${today}`.slice(0, TITLE_MAX), intent, successCriteria: [SUCCESS] }
 }
 
+/** A ready job's ticket body: the posting, why it was kept, the verified fact check and what its resume changed. */
 function ticketBody(entry: CultJobDetail): string {
   const { job } = entry
-  const resume = entry.resumes.at(-1)
-  const keep = entry.verdicts.find((verdict) => verdict.kind === 'recruiter' && verdict.verdict === 'keep')
-  const check = [...entry.verdicts].reverse().find((verdict) => verdict.kind === 'fact_check' && verdict.resumeSha256 === resume?.sha256)
+  const resume = entry.resumes.at(-1)!
+  const keep = entry.verdicts.find((verdict) => verdict.kind === 'recruiter' && verdict.verdict === 'keep')!
+  const check = [...entry.verdicts].reverse().find((verdict) => verdict.kind === 'fact_check' && verdict.resumeSha256 === resume.sha256)!
   return [
     `- **Company:** ${job.company}`,
     `- **Title:** ${job.title}`,
@@ -142,9 +143,9 @@ function ticketBody(entry: CultJobDetail): string {
     `- **Source:** ${job.source}`,
     '', '## Match rationale', job.matchRationale,
     '', '## Evidence', job.evidence,
-    '', '## Recruiter reason', keep?.reason ?? '',
-    '', '## Fact-check findings', check?.reason ?? '',
-    '', '## Resume changes', resume?.changeSummary ?? ''
+    '', '## Recruiter reason', keep.reason,
+    '', '## Fact-check findings', check.reason,
+    '', '## Resume changes', resume.changeSummary
   ].join('\n')
 }
 
@@ -172,9 +173,8 @@ function jobTicket(entry: CultJobDetail, files: JobFiles): TicketInput {
  * ticket per job is added, and the acceptance node covers each of them.
  */
 function planOps(bundle: PlanBundle, jobs: readonly CultJobDetail[], files: readonly JobFiles[]): DraftOp[] {
-  const [sprint] = [...bundle.sprints].sort((a, b) => a.ordinal - b.ordinal)
-  const inSprint = new Set(sprint?.ticketIds ?? [])
-  const node = bundle.tickets.find((ticket) => ticket.kind === 'acceptance' && inSprint.has(ticket.id))
+  const sprint = bundle.sprints.find((item) => item.ordinal === 1)!
+  const node = bundle.tickets.find((ticket) => ticket.kind === 'acceptance' && sprint.ticketIds.includes(ticket.id))
   const stale = bundle.tickets.filter((ticket) => ticket.kind !== 'acceptance').map((ticket): DraftOp => ({ op: 'remove_ticket', ticket: ticket.id }))
   const count = `${jobs.length} vetted job${jobs.length === 1 ? '' : 's'}`
   const goal: DraftOp = {
@@ -208,7 +208,7 @@ async function exportEpic(deps: JobExportDeps, request: { run: CultRunView; fold
     deps.db.run('UPDATE cult_job_exports SET job_ids_json = ? WHERE id = ?', jobIds, pending.id)
     return pending.id
   }
-  const cult = deps.cults.getCult(run.cultId) ?? fail('not_found', `No cult ${run.cultId}.`)
+  const cult = deps.cults.getCult(run.cultId)!
   const epic = await request.workspace.createEpic(epicInput(cult, run, input.title, at.slice(0, 10)))
   const id = newCultId('cx')
   deps.db.run(

@@ -26,17 +26,27 @@ interface Call {
   input: unknown
 }
 
-/** The folder workspace as the exporter sees it: each call recorded, each draft's ops kept; `failSave` refuses that many saves. */
-function fakeWorkspace(calls: Call[], options: { failSave: number }, drafts: DraftOp[][]) {
+/** Refusals and plan shapes the fake folder workspace can be set to: `failSave` refuses that many saves. */
+interface FakeOptions {
+  failSave: number
+  failEpic?: boolean
+  /** The draft's sprint 1 has no acceptance node. */
+  withoutNode?: boolean
+}
+
+/** The folder workspace as the exporter sees it: each call recorded, each draft's ops kept. */
+function fakeWorkspace(calls: Call[], options: FakeOptions, drafts: DraftOp[][]) {
   let uploads = 0
   const record = <T>(name: string, input: unknown, value: T): Promise<T> => {
     calls.push({ name, input })
     return Promise.resolve(value)
   }
-  const bundle = { sprints: [{ id: 'sp_1', ordinal: 1, ticketIds: ['tk_left', 'tk_node'] }], tickets: [{ id: 'tk_left' }, { id: 'tk_node', kind: 'acceptance' }] }
+  const node = options.withoutNode === true ? [] : [{ id: 'tk_node', kind: 'acceptance' }]
+  const bundle = { sprints: [{ id: 'sp_1', ordinal: 1, ticketIds: ['tk_left', 'tk_node'] }], tickets: [{ id: 'tk_left' }, ...node] }
   return {
     uploadAttachment: (input: unknown) => record('uploadAttachment', input, { id: `im_${++uploads}` }),
-    createEpic: (input: unknown) => record('createEpic', input, { id: 'ep_1' }),
+    createEpic: (input: unknown) =>
+      options.failEpic === true ? Promise.reject(new DomainError('busy', 'No epic now.')) : record('createEpic', input, { id: 'ep_1' }),
     getPlan: (input: unknown) => record('getPlan', input, { bundle }),
     updatePlanDraft: (input: { ops: DraftOp[] }) => {
       drafts.push(input.ops)
@@ -58,7 +68,7 @@ interface Fixture {
   calls: Call[]
   /** Each `updatePlanDraft`'s ops, in order. */
   drafts: DraftOp[][]
-  save: { failSave: number }
+  save: FakeOptions
   exporter: JobExporter
   /** Markdown the fake renderer printed, in order. */
   printed: string[]
@@ -73,7 +83,7 @@ beforeEach(() => {
   const store = createCultStore({ db, documents, now: () => '2026-12-02T10:00:00.000Z' })
   const calls: Call[] = []
   const drafts: DraftOp[][] = []
-  const save = { failSave: 0 }
+  const save: FakeOptions = { failSave: 0 }
   const printed: string[] = []
   const exporter = createJobExporter({
     db, cults: store, now: () => '2026-12-02T11:00:00.000Z',
@@ -103,10 +113,10 @@ async function huntRun(): Promise<string> {
 }
 
 /** Records a job and takes it as far as `until`: kept, given a resume, then fact-checked. */
-function job(runId: string, company: string, until: 'candidate' | 'fact_check_pending' | 'ready' = 'ready'): string {
+function job(runId: string, company: string, until: 'candidate' | 'fact_check_pending' | 'ready' = 'ready', salaryText = '$200k'): string {
   const { jobId } = f.store.recordJob(runId, 'hunter', {
     company, title: 'Staff Engineer', url: `https://${company.toLowerCase()}.example/jobs/1`, location: 'Remote (US)', remote: 'remote',
-    salaryText: '$200k', salaryMin: 200000, salaryMax: undefined, currency: 'USD', source: `${company} careers`,
+    salaryText, salaryMin: undefined, salaryMax: undefined, currency: 'USD', source: `${company} careers`,
     matchRationale: `${company} wants Go.`, evidence: 'The posting names Go.'
   })
   if (until === 'candidate') return jobId
@@ -224,18 +234,38 @@ describe('exportJobs: a failure past createEpic (DM-1141 c3)', () => {
     expect(f.exporter.exports(runId)).toEqual([view])
   })
 
-  it('leaves no export when a failure comes before createEpic, and refuses a second export of the run while one runs', async () => {
+  it('leaves no export when createEpic fails, and refuses a second export of the run while one runs', async () => {
     const runId = await huntRun()
     const jobId = job(runId, 'Acme')
     const broken = createJobExporter({
       db: f.db, cults: f.store, folders: { resolve: () => FOLDER },
-      workspaceFor: () => fakeWorkspace(f.calls, f.save, f.drafts) as never,
-      renderPdf: () => Promise.reject(new Error('print failed'))
+      workspaceFor: () => fakeWorkspace(f.calls, { failSave: 0, failEpic: true }, f.drafts) as never,
+      renderPdf: async () => Buffer.from('%PDF-')
     })
-    await expect(broken.exportJobs({ runId, folderPath: FOLDER, jobIds: [jobId] })).rejects.toThrow('print failed')
+    await expect(broken.exportJobs({ runId, folderPath: FOLDER, jobIds: [jobId] })).rejects.toMatchObject({ code: 'busy' })
     expect(broken.exports(runId)).toEqual([])
     const first = f.exporter.exportJobs({ runId, folderPath: FOLDER, jobIds: [jobId] })
     await expect(f.exporter.exportJobs({ runId, folderPath: FOLDER, jobIds: [jobId] })).rejects.toMatchObject({ code: 'busy' })
     await expect(first).resolves.toMatchObject({ epicId: 'ep_1' })
+  })
+})
+
+describe('exportJobs: later exports and plain plans (DM-1141 c1, c2)', () => {
+  it('exports other jobs of the run to a second epic, and states a missing salary', async () => {
+    const runId = await huntRun()
+    const [acme, globex] = [job(runId, 'Acme'), job(runId, 'Globex', 'ready', '')]
+    await f.exporter.exportJobs({ runId, folderPath: FOLDER, jobIds: [acme] })
+    await f.exporter.exportJobs({ runId, folderPath: FOLDER, jobIds: [globex] })
+    expect(f.exporter.exports(runId).map((view) => view.jobIds)).toEqual([[acme], [globex]])
+    const added = f.drafts[1]!.find((op) => op.op === 'add_ticket')
+    expect(added?.op === 'add_ticket' && added.ticket.body).toContain('**Salary:** not stated')
+    expect(f.drafts[1]).toContainEqual(expect.objectContaining({ op: 'update_sprint', patch: expect.objectContaining({ goal: 'Apply to 1 vetted job' }) }))
+  })
+
+  it('adds no coverage op when sprint 1 has no acceptance node', async () => {
+    const runId = await huntRun()
+    f.save.withoutNode = true
+    await f.exporter.exportJobs({ runId, folderPath: FOLDER, jobIds: [job(runId, 'Acme')] })
+    expect(f.drafts[0]!.map((op) => op.op)).toEqual(['remove_ticket', 'update_sprint', 'add_ticket'])
   })
 })
