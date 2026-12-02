@@ -27,6 +27,7 @@ import { chatsFor } from './agents/useChats'
 import { AgentMailContext } from './agents/useAgentMail'
 import { TerminalPane } from './agents/TerminalPane'
 import { AgentChat } from './agentChat/AgentChat'
+import { chatModelCatalog } from '../../shared/agents/models'
 import { OriginPromptCard } from './browser/OriginPromptCard'
 import type { TerminalKit } from './agents/terminalView'
 import { xtermKit } from './agents/xtermKit'
@@ -162,9 +163,9 @@ function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, termi
   if (gui) {
     const cli = agentName(chat.agent, shell.agents.agents)
     const callsign = rootCallsignOf(chat)?.role
-    const skitarii = shell.agents.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'
+    const modelCatalog = chatModelCatalog(shell.agents.agents.find((agent) => agent.id === chat.agent)?.kind)
     return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} agentLabel={cli} agentChip={callsign === undefined ? cli : `${callsign} · ${cli}`}
-      context={folderName} scheduler={scheduler} rail="toggle" chat={chat} revealThreadId={threadId} onRevealed={onRevealed} skitarii={skitarii}
+      context={folderName} scheduler={scheduler} rail="toggle" chat={chat} revealThreadId={threadId} onRevealed={onRevealed} modelCatalog={modelCatalog}
       browser={window.dm.browser} />
   }
   return (

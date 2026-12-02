@@ -530,6 +530,22 @@ describe('terminalLaunchSpec: Codex npm shims and the Desktop app', () => {
     expect(CODEX_SHIM_HELP).not.toMatch(/Claude/)
   })
 
+})
+
+describe('terminalLaunchSpec: a Codex chat model chosen in the chip', () => {
+  it('passes a codex chat\'s stored model, the bare Codex id the model chip keeps, to -m new and resumed', () => {
+    for (const state of ['new', 'resumed'] as const) {
+      const base = inputFor('codex', 'darwin', state)
+      const args = argsOf(terminalLaunchSpec({ ...base, chat: { ...base.chat, model: 'gpt-6.2-astra', thinking: 'high' } }))
+      expect(args.slice(args.indexOf('-m'), args.indexOf('-m') + 2)).toEqual(['-m', 'gpt-6.2-astra'])
+      expect(args.join(' ')).not.toContain('codex/')
+    }
+  })
+
+})
+
+describe('terminalLaunchSpec: the Codex Desktop app', () => {
+  const shim = { id: 'codex', kind: 'codex' as const, executablePath: 'C:\\npm\\codex.cmd', args: [] }
   it('launches the path it is given: the Codex Desktop app package installed now', () => {
     const current = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
     const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: { ...shim, executablePath: current } }))

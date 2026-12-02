@@ -43,7 +43,7 @@ import type { ChatRef, ChatStore } from '../agents/chatStore'
 import type { FolderRegistry } from '../desktop/folderRegistry'
 import type { AgentChatSessions } from './agentChatSessions'
 import type { ChatImages } from './chatImages'
-import type { OmpModels } from './ompModels'
+import type { ChatModels } from './codexModels'
 
 /** An answer request without its chat reference, as the sessions take it. */
 function promptAnswer(request: z.infer<typeof agentChatAnswerSchema>): Parameters<AgentChatSessions['answer']>[1] {
@@ -74,8 +74,8 @@ interface AgentChatHandlerDeps<S> {
   sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel'>
   /** The native confirmation, modal to the window that sent the request (`nativeTerminalStopConfirmation`). */
   confirmTerminalStop: (sender: S, chat: ChatRecord) => Promise<boolean>
-  /** Skitarii model catalogs (`ompModels.ts`). */
-  models: Pick<OmpModels, 'chatModels' | 'catalogModels'>
+  /** Skitarii and Codex model catalogs (`ompModels.ts`, `codexModels.ts`). */
+  models: ChatModels
   evidence: EvidenceDeps
   onUnexpectedError?: (error: unknown) => void
 }

@@ -59,7 +59,7 @@ import { createChatRecords, type ChatRecords } from '../agents/chatRecords'
 import { createChatMailboxes, type ChatMailboxes } from '../agents/chatMailboxes'
 import { forgeReachFolders } from './forgeContext'
 import { removeScratchFolder } from '../agents/scratchFolder'
-import { createChatStore, nodeChatStoreFs, type ChatStore } from '../agents/chatStore'
+import { createChatStore, nodeChatStoreFs, type ChatRef, type ChatStore } from '../agents/chatStore'
 import { listBoundThreads } from '../agents/boundThreads'
 import { findBoundTerminal, type GrantBindingReads } from '../agents/grantBindings'
 import { createCloneParentStore, createCloner, type Cloner } from '../git/clone'
@@ -91,6 +91,7 @@ import { createTerminalSessions, type TerminalSessions, type TerminalSessionsDep
 import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
+import { createCodexModels, routeChatModels, type ChatModels } from '../agentChat/codexModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
@@ -747,6 +748,15 @@ function skitariiModels(sessions: AgentChatSessions, agents: Pick<AgentRegistry,
 }
 
 /**
+ * The model catalogs `agentChat:models`, `setModel` and new chats' model checks read: a Codex chat's from its live
+ * `model/list` (and the last list kept per agent), every other from the Skitarii service, which refuses non-OMP agents.
+ */
+function chatModelCatalogs(sessions: AgentChatSessions, agents: Pick<AgentRegistry, 'get'>, store: Pick<ChatStore, 'getChat'>, omp: OmpModels): ChatModels {
+  const deps = { agentFor: (id: AgentId) => agents.get(id), chatAgent: (ref: ChatRef) => store.getChat(ref)?.agent ?? null }
+  return routeChatModels(createCodexModels({ ...deps, sessions, log: line => logger.debug(line) }), omp, deps)
+}
+
+/**
  * Serves `agentChat:*` over the one GUI session manager, and Skitarii model catalogs (`agentChat:models`) from a live
  * chat's session or the registered OMP executable (`models`, shared with Start run's worker catalog). Only an explicit
  * `agentChat:setSurface` from the app window may stop a live terminal, after the native confirmation modal to that
@@ -757,7 +767,7 @@ function startAgentChats(
   registry: Pick<FolderRegistry, 'resolve'>,
   sessions: AgentChatSessions,
   { models, store, workspaces, chatImages, agents }: {
-    models: OmpModels
+    models: ChatModels
     store: Pick<ChatStore, 'getChat'>
     workspaces: Pick<WorkspacePool, 'get' | 'background'>
     chatImages: Pick<ChatImages, 'read'>
@@ -953,6 +963,8 @@ interface ChatServices {
   resumeChat: (chat: ChatRecord) => Promise<string | null>
   /** Skitarii model catalogs, for the worker catalog Start run writes for a Skitarii Magos. */
   ompModels: Pick<OmpModels, 'catalogModels'>
+  /** Every chat model catalog (`chatModelCatalogs`), which new chats' models and thinking levels are checked against. */
+  chatModels: Pick<ChatModels, 'catalogModels'>
 }
 
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
@@ -967,7 +979,7 @@ function plannerAgents(agents: Pick<AgentRegistry, 'list' | 'upsert'>): PlannerA
 
 /** Serves the `chats:*` and `chatMail:*` channels over the chat records; Start run starts the orchestrator chat's terminal. */
 function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void {
-  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels } = services
+  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels } = services
   const reads = conversationReads(workspaces)
   const handlers = createChatHandlers({
     registry: folders,
@@ -977,8 +989,8 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     agentChats,
     plannerAgents: plannerAgents(agents),
     workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id) }),
-    // New chats' Skitarii models are checked against the same catalog (and cache) as agentChat:models.
-    models: ompModels,
+    // New chats' Skitarii and Codex models are checked against the same catalogs (and caches) as agentChat:models.
+    models: chatModels,
     // Every window hears of a chat created, renamed or deleted, so none keeps a stale list.
     push: createChatPush(() => BrowserWindow.getAllWindows()),
     boundThreads: (folder, target) => listBoundThreads(activity, folder, target),
@@ -1640,10 +1652,10 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
-  const ompModels = skitariiModels(agentChats, agents, store)
-  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
+  const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
+  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages, agents })
+  startAgentChats(ipc, registry, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, terminals, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }

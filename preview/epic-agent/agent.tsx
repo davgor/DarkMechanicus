@@ -4,8 +4,9 @@ import '../../src/renderer/src/styles.css'
 import '../../src/renderer/src/settings/settings.css'
 import './preview.css'
 import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
-import { chatModelOptions } from '../../src/shared/agents/models'
+import { chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
+import codexModelsGolden from '../../src/main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
 import type { Callsign } from '../../src/shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../src/shared/agents/chat'
 import type { AgentView, TrackedFolderView } from '../../src/shared/desktop/api'
@@ -52,7 +53,7 @@ declare global {
   interface Window { __errors: string[] }
 }
 
-type Mount = 'epic' | 'chat' | 'models' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
+type Mount = 'epic' | 'chat' | 'models' | 'codexModels' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
 interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
@@ -108,6 +109,10 @@ const PLANNER = chatRecord({
 })
 const scenarios = agentChatScenarios
 const conversation = scenarios.streaming.snapshot.items
+/** The `models` golden's `model/list` result (codex-cli 0.171.0-alpha.13.2), as `agentChat:models` serves a Codex chat. */
+const codexCatalog = codexModelOptions(
+  codexModelsGolden.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as { id?: number; result?: { data: unknown[] } })
+    .find((frame) => frame.id === 2)?.result?.data ?? [], () => undefined)
 const AT = conversation[0].at
 const DM442: Callsign = { role: 'Acolyte', ticketKey: 'DM-442', ordinal: null, purpose: null, ticketVerified: true }
 /** A worker running in a GUI chat of its own, bound to the epic: what a clicked notification lands on. */
@@ -2061,6 +2066,41 @@ const STATES: Record<string, StateDef> = {
         'the open menu with the Codex group and the Effort control')
     }
   },
+  // DM-1100: a Codex chat on GPT-6.2-Astra · Low over the `models` golden's `model/list`, its chip's flat menu open upward
+  // (no More models, the default model marked, Low through Max: `ultra` has no thinking level).
+  'codex-model-picker': {
+    mount: 'codexModels',
+    seed: (context) => {
+      context.chatApi.snapshotResult = {
+        ok: true, data: { items: conversation, status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [], model: 'gpt-6.2-astra', thinking: 'low' }
+      }
+      context.chatApi.modelsResult = { ok: true, data: codexCatalog }
+    },
+    reach: async () => {
+      await until(() => $('.model-picker-label')?.textContent === 'GPT-6.2-Astra · Low' ? $('.model-picker-label') : null, 'the chip reading GPT-6.2-Astra · Low')
+      await clickWhenPresent(() => $('.model-picker-chip') as HTMLButtonElement | null, 'the model chip')
+      await until(() => $('.model-picker-menu [role="group"][aria-label="Codex"]') && $('.model-picker-menu [role="group"][aria-label="Effort"]'),
+        'the open flat Codex menu and the Effort control')
+    }
+  },
+  // DM-1100: the same Codex chat after choosing GPT-6.1 Terra at High: the chip reads the new model and effort.
+  'codex-model-chosen': {
+    mount: 'codexModels',
+    seed: (context) => {
+      context.chatApi.snapshotResult = {
+        ok: true, data: { items: conversation, status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [], model: 'gpt-6.2-astra', thinking: 'low' }
+      }
+      context.chatApi.modelsResult = { ok: true, data: codexCatalog }
+    },
+    reach: async () => {
+      await until(() => $('.model-picker-label')?.textContent === 'GPT-6.2-Astra · Low' ? $('.model-picker-label') : null, 'the chip reading GPT-6.2-Astra · Low')
+      await clickWhenPresent(() => $('.model-picker-chip') as HTMLButtonElement | null, 'the model chip')
+      await clickWhenPresent(() => [...document.querySelectorAll<HTMLElement>('.model-picker-item')]
+        .find((item) => $('.model-picker-name', item)?.textContent === 'GPT-6.1 Terra') ?? null, 'GPT-6.1 Terra')
+      await clickWhenPresent(() => [...document.querySelectorAll<HTMLElement>('.model-picker-segment')].find((item) => item.textContent === 'High') ?? null, 'High')
+      await until(() => $('.model-picker-label')?.textContent === 'GPT-6.1 Terra · High' ? $('.model-picker-label') : null, 'the chip reading GPT-6.1 Terra · High')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -3074,14 +3114,14 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
  * scene) and the chat record `chat` (a run's orchestrator unless a state sets one), inside the app's Appearance provider
  * with the state's backdrop (`antics` unless it sets one).
  */
-function folderChat(context: Seeded, skitarii: boolean, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' } }: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
+function folderChat(context: Seeded, modelCatalog: ChatModelCatalog | null, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' } }: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
   const dm = new FakeDm()
   dm.agentChat = context.chatApi
   dm.settings.appearance = { version: 1, backdrop: context.backdrop }
   window.dm = dm
   return <ClockContext.Provider value={context.clock}><AppearanceProvider><div className="preview-chat">
-    <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
-      api={context.chatApi} rail="toggle" chat={chat} skitarii={skitarii} />
+    <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip={modelCatalog === 'codex' ? 'Magos · Codex' : 'Magos · Skitarii'}
+      context="dark-mechanicus" api={context.chatApi} rail="toggle" chat={chat} modelCatalog={modelCatalog} />
   </div></AppearanceProvider></ClockContext.Provider>
 }
 
@@ -3102,8 +3142,8 @@ function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatI
   if (mount === 'newChat' || mount === 'newChatModel') return newChatDialog(mount, context)
   if (mount === 'settings' || mount === 'appearance') return settingsPage(mount, context)
   const clock: Clock = context.clock
-  const page = { chat: folderChat, models: folderChat, mail: mailChat, techmarine: techmarinePage }[mount as string]
-  if (page !== undefined) return page(context, mount === 'models', definition)
+  const page = { chat: folderChat, models: folderChat, codexModels: folderChat, mail: mailChat, techmarine: techmarinePage }[mount as string]
+  if (page !== undefined) return page(context, mount === 'models' ? 'omp' : mount === 'codexModels' ? 'codex' : null, definition)
   if (mount === 'composer') {
     const dm = new FakeDm()
     dm.agentChat = context.chatApi

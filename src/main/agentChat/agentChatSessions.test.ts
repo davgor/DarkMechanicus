@@ -22,7 +22,7 @@ import type { AgentAuthStatus } from '../../shared/desktop/api'
 import type { AgentChatEvent, AgentChatSnapshot, PendingPrompt } from '../../shared/agents/agentChat'
 import type { Callsign } from '../../shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
-import { chatModelOptions } from '../../shared/agents/models'
+import { chatModelOptions, codexModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
@@ -2242,6 +2242,81 @@ describe('codex native GUI resume', () => {
   })
 })
 
+
+describe('codex model and effort chip (agentChat:models, setModel)', () => {
+  /** The Codex catalog as main serves it: the chat's live `model/list` through `codexModels.ts`. */
+  const codexCatalog = (r: Rig, chat: ChatRef) => async () => codexModelOptions(await r.sessions.codexModelList(chat)!, () => undefined)
+
+  it('lists the live models over model/list and has none to list once the chat stops', async () => {
+    const r = rig('codex'), chat = codexChat(r)
+    expect(r.sessions.codexModelList(chat)).toBeNull()
+    await r.sessions.start(chat)
+    const listed = await r.sessions.codexModelList(chat)!
+    expect(sentCodex(r, 'model/list')).toEqual([expect.objectContaining({ params: {} })])
+    expect((listed as { model: string }[]).map(model => model.model)).toEqual(
+      ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'])
+    await r.sessions.stop(chat)
+    expect(r.sessions.codexModelList(chat)).toBeNull()
+  })
+
+  it('sends the chosen model and effort on the next turn/start, keeps the bare id and effort on the record, and says so in the transcript', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[text] hello')
+    await r.sessions.start(chat)
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && codexKinds(r, chat).includes('assistant_text'))
+    expect(sentCodex(r, 'turn/start')[0].params).not.toHaveProperty('model')
+    const before = r.writes.length
+    const snapshot = await r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-6.2-astra', effort: 'high' }, codexCatalog(r, chat))
+    // Nothing is written for the switch itself (only the catalog read): it applies from the next turn/start.
+    expect(codexFrames(r).slice(before).map(frame => frame.method)).toEqual(['model/list'])
+    expect(snapshot).toMatchObject({ model: 'gpt-6.2-astra', thinking: 'high' })
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'gpt-6.2-astra', thinking: 'high' })
+    expect(snapshot.items.at(-1)).toMatchObject({ kind: 'model_change', from: null, to: 'gpt-6.2-astra' })
+    await r.sessions.send(chat, { text: '[text] again' })
+    expect(sentCodex(r, 'turn/start')[1].params).toMatchObject({ model: 'gpt-6.2-astra', effort: 'high', approvalsReviewer: 'user' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+  })
+
+})
+
+describe('codex model and effort chip: busy, stopped and refused switches', () => {
+  it('takes a switch during a running turn without touching it, from the next turn/start', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[steer] count'), lines = heldLines(r)
+    await r.sessions.start(chat)
+    await eventually(() => lines.seen.some(raw => raw.includes('"method":"turn/started"')))
+    const catalog = codexModelOptions(await r.sessions.codexModelList(chat)!, () => undefined)
+    expect(await r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-6-luna', effort: 'xhigh' }, async () => catalog))
+      .toMatchObject({ status: 'busy', model: 'gpt-6-luna', thinking: 'xhigh' })
+    expect(sentCodex(r, 'turn/interrupt')).toEqual([])
+    expect(sentCodex(r, 'turn/start')).toHaveLength(1)
+    expect(sentCodex(r, 'turn/start')[0].params).not.toHaveProperty('model')
+  })
+
+  it('switches a stopped chat on its record only, which the relaunch passes on as the bare id and effort', async () => {
+    const r = rig('codex'), chat = codexChat(r)
+    await r.sessions.start(chat)
+    const catalog = codexModelOptions(await r.sessions.codexModelList(chat)!, () => undefined)
+    await r.sessions.stop(chat)
+    const snapshot = await r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-6.1-terra', effort: 'max' }, async () => catalog)
+    expect(snapshot).toMatchObject({ model: 'gpt-6.1-terra', thinking: 'max' })
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'gpt-6.1-terra', thinking: 'max' })
+    await r.sessions.start(chat)
+    expect(sentCodex(r, 'thread/resume')[0].params).toMatchObject({ model: 'gpt-6.1-terra' })
+    await r.sessions.send(chat, { text: '[text] hello' })
+    expect(sentCodex(r, 'turn/start')[0].params).toMatchObject({ model: 'gpt-6.1-terra', effort: 'max' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+  })
+
+  it('refuses a model or effort the catalog does not list, or another provider, with nothing recorded', async () => {
+    const r = rig('codex'), chat = codexChat(r)
+    await r.sessions.start(chat)
+    const catalog = codexModelOptions(await r.sessions.codexModelList(chat)!, () => undefined), record = r.store.getChat(chat)
+    await expect(r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-9' }, async () => catalog)).rejects.toMatchObject({ code: 'invalid_input' })
+    // `minimal` is no Codex effort (the catalog offers low through max: `ultra` has no thinking level).
+    await expect(r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-6.2-sol', effort: 'minimal' }, async () => catalog)).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(r.sessions.setModel(chat, { provider: 'openai-codex', modelId: 'gpt-6.2-sol' }, async () => catalog)).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(r.store.getChat(chat)).toEqual(record)
+  })
+})
 describe('codex legacy terminal chat switching to the GUI', () => {
   /** A Codex chat its terminal started: `sessionStarted` with no thread id, which `codexLaunch` never learns. */
   const legacy = (r: Rig) => codexChat(r, undefined, { surface: 'terminal', sessionStarted: true })

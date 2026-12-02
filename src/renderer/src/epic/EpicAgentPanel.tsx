@@ -43,6 +43,7 @@ import type { StageCast } from '../antics/cast'
 import { useAnticsCast } from '../antics/useAnticsCast'
 import { useBackdrop } from '../settings/appearance'
 import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
+import { chatModelCatalog } from '../../../shared/agents/models'
 
 /** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
 interface ChatPlace {
@@ -260,7 +261,7 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
   if (chat.surface === 'gui') {
     return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}
       agentChip={`${name} · ${agentName(chat.agent, ws.orchestration.agents)}`} context={ws.data.epic.title} epic={epic}
-      skitarii={ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'} browser={window.dm.browser}
+      modelCatalog={chatModelCatalog(ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind)} browser={window.dm.browser}
       shareImages={shareImages} backdrop={false} />
   }
   return <TerminalChat ws={ws} place={place} chat={chat} name={name} />
