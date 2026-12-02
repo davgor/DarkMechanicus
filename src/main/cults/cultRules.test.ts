@@ -4,7 +4,7 @@
  * worker type is described with its rationale, contract, limits and completion behavior, as inert data.
  */
 import { describe, expect, it } from 'vitest'
-import { materializeRoster, createRunWorkerType, type RunWorkerType } from '../../shared/cults/archetypes'
+import { materializeRoster, createRunWorkerType, JOB_HUNT_CHARTER_TEMPLATE, type RunWorkerType } from '../../shared/cults/archetypes'
 import { acolyteMission, acolyteRules, CULT_TOOLS, magosRules, type CultRunContext, type FoundingFiles } from './cultRules'
 
 const CHARTER = 'Polish the brass reliquary until it reflects the Omnissiah'
@@ -287,3 +287,56 @@ const ACOLYTE_WITHOUT_DOCUMENTS = [
   "Conclude when ordered: when your Magos orders you to conclude, finish within 3m,",
   "send your final report with `cult_conclude_service`, tell your Magos, and stop."
 ].join('\n')
+
+const jobHunt = (): CultRunContext => context({ archetype: 'job_hunt', slots: materializeRoster('job_hunt') })
+
+function slotRules(slotId: string): string {
+  const slot = materializeRoster('job_hunt').find((candidate) => candidate.id === slotId)
+  if (slot === undefined) throw new Error(slotId)
+  return acolyteRules(jobHunt(), { name: 'Acolyte Seeker', workerType: { kind: 'slot', slot } })
+}
+
+describe('cult rules: Job hunt (DM-1133)', () => {
+  it('names the four roles, the flow and the salary-from-charter instruction for the Magos', () => {
+    const rules = magosRules(jobHunt())
+    for (const slot of ['job_hunter', 'disgruntled_recruiter', 'outsourcing_recruiter', 'fact_checker']) expect(rules).toContain(`slot ${slot}`)
+    expect(rules).toContain('Flow: Job hunter -> Disgruntled Recruiter -> Outsourcing recruiter -> Fact Checker.')
+    expect(rules).toContain('Read the salary floor (minimum and currency)')
+    expect(rules).toContain('include them in every mission you give')
+    expect(rules).toContain('summon the Fact Checker only on demand')
+    expect(rules).toContain(`Withdraw with \`${CULT_TOOLS.withdrawJob}\``)
+    expect(rules).toContain('Conclude only with a settled board')
+    expect(rules).toContain(`Publish a Shrine summary of the board as an html file in this folder with \`${CULT_TOOLS.shrine}\``)
+  })
+
+  it('gives each slot its own tools and prohibitions', () => {
+    const shared = 'Never log in to any site, scrape behind a login, apply for a job, or contact anyone'
+    const expected: Record<string, string[]> = {
+      job_hunter: [CULT_TOOLS.recordJob, 'public postings', 'resume lines and portfolio repo paths'],
+      disgruntled_recruiter: [CULT_TOOLS.recordVerdict, 'A reject is final', 'salary below the floor'],
+      outsourcing_recruiter: [CULT_TOOLS.recordResume, 'Never invent employers, titles, dates, degrees or metrics', 'fact check is needed'],
+      fact_checker: [CULT_TOOLS.recordFactCheck, 'sha256', `\`${CULT_TOOLS.listJobs}\``, 'citing the', 'Refute any unsupported claim']
+    }
+    for (const [slotId, phrases] of Object.entries(expected)) {
+      const rules = slotRules(slotId)
+      for (const phrase of [...phrases, shared, 'Never invent']) expect(rules).toContain(phrase)
+    }
+    expect(slotRules('job_hunter')).not.toContain(CULT_TOOLS.recordFactCheck)
+    expect(slotRules('fact_checker')).not.toContain(CULT_TOOLS.recordResume)
+  })
+
+  it('gives a member without a slot only the shared prohibitions, and other archetypes none', () => {
+    const unslotted = acolyteRules(jobHunt(), { name: 'Acolyte Extra', workerType: null })
+    expect(unslotted).toContain('Never log in to any site')
+    expect(unslotted).not.toContain(CULT_TOOLS.recordJob)
+    expect(acolyteRules(context(), { name: 'Acolyte Extra', workerType: null })).not.toContain('Never log in to any site')
+  })
+
+  it('has every labelled field in the charter template', () => {
+    for (const field of [
+      'Target salary (minimum and currency):', 'Location and remote rules:', 'Roles and titles:', 'Seniority:',
+      'Industries to prefer or avoid:', 'Exclusions (companies, sponsorship, travel):', 'Target number of ready jobs:',
+      'Job links or files to consider:', 'Portfolio notes:'
+    ]) expect(JOB_HUNT_CHARTER_TEMPLATE).toContain(field)
+  })
+})
