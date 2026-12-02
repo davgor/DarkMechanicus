@@ -2877,6 +2877,9 @@ function modelMenuContents(menu: HTMLElement): Record<string, unknown> {
     checked: menuRadios(menu).filter((item) => item.hasAttribute('data-model') && item.getAttribute('aria-checked') === 'true')
       .map((item) => text($('.model-picker-name', item))),
     more: more === null ? null : { name: text(more), expanded: more.getAttribute('aria-expanded') },
+    defaults: menuRadios(menu).filter((item) => [...item.querySelectorAll('.model-picker-context')].some((tag) => text(tag)?.endsWith('default') === true))
+      .map((item) => text($('.model-picker-name', item))),
+    codexPrefix: (menu.closest('.model-picker')?.textContent ?? '').includes('codex/'),
     efforts: menuRadios($('[role="group"][aria-label="Effort"]', menu) ?? document.createElement('div'))
       .map((item) => ({ label: text(item), checked: item.getAttribute('aria-checked') === 'true' })),
     surface: { background: style.backgroundColor, backdropFilter: style.backdropFilter }
@@ -3203,7 +3206,8 @@ const SIZED_STATES: Record<string, true> = {
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
-  'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true
+  'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
+  'codex-model-picker': true, 'codex-model-chosen': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

@@ -2278,6 +2278,27 @@ describe('codex model and effort chip (agentChat:models, setModel)', () => {
 
 })
 
+describe('codex model and effort chip: the fake codex control log', () => {
+  it('the real fake codex receives the chosen model and effort on the next turn/start (FAKE_AGENT_CONTROL_LOG)', async () => {
+    const r = rig('codex'), chat = codexChat(r, '[text] hello'), controls = join(r.root, 'codex-controls.jsonl')
+    r.env.FAKE_AGENT_CONTROL_LOG = controls
+    await r.sessions.start(chat)
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && codexKinds(r, chat).includes('assistant_text'))
+    const catalog = codexModelOptions(await r.sessions.codexModelList(chat)!, () => undefined)
+    await r.sessions.setModel(chat, { provider: 'codex', modelId: 'gpt-6-luna', effort: 'xhigh' }, async () => catalog)
+    await r.sessions.send(chat, { text: '[text] again' })
+    // The replayed golden reply reuses its item id, so the transcript upserts it: wait for the logged turn/start and idle instead.
+    await eventually(() => readFileSync(controls, 'utf8').split('\n').filter(line => line.includes('"method":"turn/start"')).length === 2
+      && r.sessions.snapshot(chat).status === 'idle')
+    const received = readFileSync(controls, 'utf8').trim().split(/\r?\n/).map(line => (JSON.parse(line) as { frame: { method?: string; params?: Record<string, unknown> } }).frame)
+    const turns = received.filter(frame => frame.method === 'turn/start').map(frame => frame.params)
+    expect(turns).toHaveLength(2)
+    expect(turns[0]).not.toHaveProperty('model')
+    expect(turns[1]).toMatchObject({ model: 'gpt-6-luna', effort: 'xhigh' })
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'gpt-6-luna', thinking: 'xhigh' })
+  })
+})
+
 describe('codex model and effort chip: busy, stopped and refused switches', () => {
   it('takes a switch during a running turn without touching it, from the next turn/start', async () => {
     const r = rig('codex'), chat = codexChat(r, '[steer] count'), lines = heldLines(r)

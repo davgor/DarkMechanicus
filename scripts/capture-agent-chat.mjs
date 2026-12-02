@@ -43,6 +43,8 @@ export const ANTICS_CAPTURES = Object.freeze([
 export const FLOOR_ANCHOR_CAPTURES = Object.freeze([
   'antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked', 'antics-floor-anchor-docked-epic'
 ])
+/** DM-1100's Codex model chip states, each captured at 1024x768 and 1440x900: the flat `model/list` menu open on GPT-6.2-Astra · Low, and reopened after choosing GPT-6.1 Terra at High. */
+export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-model-chosen'])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -58,7 +60,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic',
+  'model-picker', 'model-picker-epic', ...CODEX_MODEL_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -184,7 +186,8 @@ const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked'
+  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
+  'codex-model-picker', 'codex-model-chosen'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -570,6 +573,29 @@ function startModelChecks(label, dialog, model, effort) {
   ]
 }
 
+/** A Codex chat's `model/list` (the `models` golden) as the flat menu shows it, in its own order. */
+const CODEX_MODELS = ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna']
+
+/**
+ * A Codex chat's chip on `model` at `effort` with its menu open: one flat Codex group in `model/list` order, no More
+ * models, GPT-6.2-Sol marked default, `model` checked, Effort Low to Max (never Ultra) and no `codex/` prefix anywhere.
+ */
+function codexModelChecks(model, effort) {
+  return [
+    [`the chip reads ${model} · ${effort} just left of Send`, (o) => o.modelPicker?.chip === `${model} · ${effort}` && o.modelPicker?.beforeSend === true,
+      (o) => JSON.stringify([o.modelPicker?.chip, o.modelPicker?.beforeSend])],
+    MODEL_PICKER_CHECKS[1],
+    MODEL_PICKER_CHECKS[3],
+    ['one flat Codex group in model/list order and no More models', (o) => JSON.stringify(o.modelPicker?.groups)
+      === JSON.stringify([{ label: 'Codex', models: CODEX_MODELS }]) && o.modelPicker?.more === null, (o) => JSON.stringify([o.modelPicker?.groups, o.modelPicker?.more])],
+    ['GPT-6.2-Sol alone is marked default', (o) => JSON.stringify(o.modelPicker?.defaults) === '["GPT-6.2-Sol"]', (o) => JSON.stringify(o.modelPicker?.defaults)],
+    [`${model} is checked, with Effort ${effort} of Low to Max`, (o) => JSON.stringify(o.modelPicker?.checked) === JSON.stringify([model])
+      && JSON.stringify(o.modelPicker?.efforts) === JSON.stringify(EFFORTS.map((level) => ({ label: level, checked: level === effort }))),
+    (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.efforts])],
+    ['no codex/ prefix is shown', (o) => o.modelPicker?.codexPrefix === false, (o) => JSON.stringify(o.modelPicker?.codexPrefix)]
+  ]
+}
+
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
 const PRIVATE_TAB = "Private tab (agents can't see this; sign-ins here don't carry over)"
@@ -880,6 +906,8 @@ const STATE_CHECKS = {
       && o.modelPicker?.more?.name === 'More models' && o.modelPicker?.more?.expanded === 'false',
     (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.more])]
   ],
+  'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
+  'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
   'model-picker-epic': [
     ...MODEL_PICKER_CHECKS,
     ['the latest Claude and Codex groups, then More Claude and More Codex', (o) => JSON.stringify(o.modelPicker?.groups?.slice(0, 2))
