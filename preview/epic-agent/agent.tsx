@@ -978,6 +978,20 @@ function pokeObservations(): Record<string, unknown> | null {
 let anchorDock: { docked: boolean; sameActors: boolean; stepBefore: number; stepAfter: number; floorBefore: number; floorAfter: number } | null = null
 
 /**
+ * Waits until the stage in `surface` has measured the docked layout: its floor line rests on the composer or the card
+ * docked above it (at most 8 px above its top), so the floor band is sized for the card too (DM-1176).
+ */
+async function floorSettled(surface: string): Promise<void> {
+  await until(() => {
+    const stage = $(`${surface} > .antics-stage`)
+    if (stage === null) return true
+    const floor = floorLineOf(stage)
+    const edge = floorAnchorObservations(stage, floor).floorEdge
+    return floor !== null && typeof edge === 'number' && edge - floor >= 0 && edge - floor <= 8
+  }, 'the floor on the docked card')
+}
+
+/**
  * Docks a card above the composer of `surface` (`dock` pushes the pending prompt) while its stage runs, then waits
  * until the floor has moved up onto the card and the scene has carried on: records the floor lines and step counts
  * before and after and whether the very same dooder elements are drawn (a restart would rebuild them from the doors).
@@ -1551,6 +1565,7 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked form of three questions')
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+      await floorSettled('section.eap')
     }
   },
   'question-checklist-long': {
@@ -3011,7 +3026,8 @@ const SIZED_STATES: Record<string, true> = {
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
-  'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true
+  'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
+  'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
