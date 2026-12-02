@@ -927,7 +927,7 @@ class SessionManager {
     const found = deps.agentFor(chat.agent)
     if (!found || (found.kind !== 'claude' && found.kind !== 'omp')) throw new Error('This chat has no GUI-capable agent.')
     // Resolved before the sign-in check, so the check and the launch run the program installed now (`currentCodexPath`).
-    const executablePath = await this.step(entry, this.currentPath(found))
+    const executablePath = deps.currentCodexPath === undefined ? found.executablePath : await this.step(entry, deps.currentCodexPath(found))
     const agent = { ...found, kind: found.kind, executablePath }
     entry.protocol = agent.kind
     entry.prompts = new PendingPrompts({

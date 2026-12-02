@@ -445,7 +445,7 @@ interface Starting {
 }
 
 interface Manager {
-  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders'>
+  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath'>
   onError: (error: unknown) => void
   entries: Map<string, Live | Starting>
   /** Owners whose screen closed before their process-tree cleanup or grant revocation. */
@@ -1015,7 +1015,7 @@ async function pauseIfSignedOut(manager: Manager, chat: ChatRecord): Promise<voi
     return
   }
   try {
-    const status = await manager.deps.checkAuth(agent.kind, await manager.deps.currentCodexPath(agent))
+    const status = await manager.deps.checkAuth(agent.kind, await (manager.deps.currentCodexPath?.(agent) ?? agent.executablePath))
     if (status.state !== 'signed_out' || manager.closing) {
       return
     }
@@ -1177,8 +1177,10 @@ async function startAuthRefusal(context: StartContext, step: Step): Promise<{ st
 /** The start with its agent's current program, resolved before the sign-in check so that check and the launch run it. */
 async function withCurrentProgram(context: StartContext, step: Step): Promise<StartContext> {
   const { manager, agent } = context
+  // No resolver wired: the stored path, with no extra step before the sign-in check.
+  if (manager.deps.currentCodexPath === undefined) return context
   const executablePath = await step(manager.deps.currentCodexPath(agent))
-  return executablePath === context.agent.executablePath ? context : { ...context, agent: { ...context.agent, executablePath } }
+  return executablePath === agent.executablePath ? context : { ...context, agent: { ...agent, executablePath } }
 }
 
 /** The steps before a spawn, in their order (see the module comment). */
@@ -1799,8 +1801,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
       agentChatLive: deps.agentChatLive ?? (() => false),
       keepAwake: deps.keepAwake ?? (() => () => {}),
       newSessionId: deps.newSessionId ?? randomUUID,
-      timers: deps.timers ?? nodeTimers,
-      currentCodexPath: deps.currentCodexPath ?? (async (agent) => agent.executablePath)
+      timers: deps.timers ?? nodeTimers
     },
     onError: onError ?? (() => {}),
     entries: new Map(),
