@@ -25,6 +25,7 @@ export function idleCults(): CultsApi {
     dismissAcolyte: refused,
     runs: () => Promise.resolve({ ok: true, data: [] }),
     pipeline: refused,
+    jobs: refused,
     pickDocuments: refused,
     pickPortfolioFolder: refused,
     onEvent: () => () => {}

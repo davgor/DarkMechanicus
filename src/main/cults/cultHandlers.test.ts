@@ -11,7 +11,7 @@ import { createDesktopClient } from '../../core/desktop/desktopClient'
 import type { NamingOperation, NamingReply } from '../../shared/agents/chatNaming'
 import { CULT_ARCHETYPES, STANDARD_WORKER_TYPES } from '../../shared/cults/archetypes'
 import type { CultView } from '../../shared/cults/cult'
-import { CULT_EVENT_CHANNEL, type CultPipelinePage, type CultPushEvent, type CultRunDetail } from '../../shared/cults/cultApi'
+import { CULT_EVENT_CHANNEL, type CultJobBoardEntry, type CultPipelinePage, type CultPushEvent, type CultRunDetail } from '../../shared/cults/cultApi'
 import type { CommandResult } from '../../shared/desktop/api'
 import { createControlPipe, type ControlPipe } from '../naming/controlPipe'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
@@ -29,7 +29,7 @@ import { parseOmpModels } from './ompModels'
 const MODELS = parseOmpModels(readFileSync(new URL('./__fixtures__/omp-models.json', import.meta.url), 'utf8'), ['anthropic'])!
 const BASE = Date.parse('2026-11-26T09:00:00.000Z')
 const CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'pickDocuments', 'pickPortfolioFolder']
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder']
 
 interface Fixture {
   h: CultHarness
@@ -625,5 +625,53 @@ describe('cults IPC: a Shrine recorded without its publish event', () => {
     f.h.appDb.run("UPDATE cult_runs SET shrine_path = ?, shrine_revision = '1' WHERE id = ?", join(run.workDir, 'shrine.png'), run.id)
     const [detail] = await data(invoke<CultRunDetail[]>('runs', cult.id))
     expect(detail!.shrine).toEqual({ path: join(run.workDir, 'shrine.png'), revision: '1', kind: 'image', publishedBy: null, updatedAt: run.startedAt })
+  })
+})
+
+describe('cults IPC: the Job hunt board (DM-1135)', () => {
+  /** A Job hunt run straight in the store: one job kept, one rejected, one withdrawn, and a resume revision on the kept one. */
+  async function huntBoard(resumeBytes: string) {
+    const resume = join(f.h.rig.root, 'resume.md')
+    writeFileSync(resume, '# Me')
+    const [staged] = await f.h.documents.stage([resume])
+    const cult = f.h.cults.createCult(folderCultInput(f.h, { archetype: 'job_hunt', documents: [staged!.stagedId] }))
+    const run = f.h.cults.startRun(cult.id, { workDir: f.h.rig.repo })
+    f.h.cults.transitionRun(run.id, { type: 'started' })
+    for (const slotId of ['job_hunter', 'disgruntled_recruiter', 'outsourcing_recruiter']) f.h.cults.addMember(run.id, { chatId: slotId, role: 'acolyte', slotId })
+    const job = (n: number) => f.h.cults.recordJob(run.id, 'job_hunter', {
+      company: `Acme ${n}`, title: 'Staff Engineer', url: `https://acme.example/jobs/${n}`, location: 'Remote', remote: 'remote', salaryText: '',
+      source: 'Acme careers', matchRationale: 'Fits.', evidence: 'The posting.'
+    }).jobId
+    const [kept, rejected, withdrawn] = [job(1), job(2), job(3)]
+    f.h.cults.recordVerdict(run.id, 'disgruntled_recruiter', { jobId: kept, verdict: 'keep', reason: 'Remote.' })
+    f.h.cults.recordVerdict(run.id, 'disgruntled_recruiter', { jobId: rejected, verdict: 'reject', reason: 'Onsite only.' })
+    f.h.cults.withdrawJob(run.id, 'job_hunter', { jobId: withdrawn, reason: 'Taken down.' })
+    const stored = f.h.cults.recordResume(run.id, 'outsourcing_recruiter', { jobId: kept, bytes: new TextEncoder().encode(resumeBytes), changeSummary: 'Led with Go.' })
+    return { run, kept, stored }
+  }
+
+  it('answers each job with its state, verdicts and resumes, and the latest resume read from main\'s stored copy', async () => {
+    const { run, kept, stored } = await huntBoard('# Targeted <script>alert(1)</script>')
+    const board = await data(invoke<CultJobBoardEntry[]>('jobs', run.id))
+    expect(board.map((entry) => [entry.job.company, entry.state, entry.resumeText])).toEqual([
+      ['Acme 1', 'fact_check_pending', '# Targeted <script>alert(1)</script>'], ['Acme 2', 'rejected', null], ['Acme 3', 'withdrawn', null]
+    ])
+    const [entry] = board
+    expect(entry!.job.id).toBe(kept)
+    expect(entry!.verdicts).toEqual([expect.objectContaining({ kind: 'recruiter', verdict: 'keep', reason: 'Remote.' })])
+    expect(entry!.resumes).toEqual([expect.objectContaining({ revision: 1, sha256: stored.sha256, changeSummary: 'Led with Go.' })])
+    expect(entry!.resumes[0]!.path).toContain(join('runs', run.id, 'resumes', `${stored.sha256}.md`))
+  })
+
+  it('answers null resume text when the stored copy is gone, an empty board for another run, and refuses bad or unknown run ids', async () => {
+    const { run } = await huntBoard('# Targeted')
+    const [entry] = await data(invoke<CultJobBoardEntry[]>('jobs', run.id))
+    rmSync(entry!.resumes[0]!.path)
+    expect((await data(invoke<CultJobBoardEntry[]>('jobs', run.id)))[0]!.resumeText).toBeNull()
+    const other = await startedRun()
+    expect(await data(invoke('jobs', other.run.id))).toEqual([])
+    expect(await invoke('jobs', 'cr_unknown')).toMatchObject(refused('not_found'))
+    expect(await invoke('jobs', '../cr_1')).toMatchObject(refused('invalid_input'))
+    expect(await invoke('jobs', { runId: run.id })).toMatchObject(refused('invalid_input'))
   })
 })

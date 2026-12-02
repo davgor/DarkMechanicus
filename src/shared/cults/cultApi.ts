@@ -204,6 +204,15 @@ export interface CultRunDetail {
   jobs: CultJobDetail[]
 }
 
+/**
+ * One job of `cults:jobs`: the job with its verdicts and resumes, and the Markdown of its latest resume revision as main
+ * read it from the stored immutable copy (null without a resume, or when that copy cannot be read). The renderer shows it
+ * through `Markdown`, never as HTML.
+ */
+export interface CultJobBoardEntry extends CultJobDetail {
+  resumeText: string | null
+}
+
 export type CultPushEvent = { type: 'run_changed'; snapshot: CultRunDetail }
 
 export interface CultsApi {
@@ -227,6 +236,8 @@ export interface CultsApi {
   runs(cultId: string): Promise<CommandResult<CultRunDetail[]>>
   /** The run's pipeline after `afterSeq`: member messages and run events merged in one stable order. */
   pipeline(runId: string, request: CultPipelineRequest): Promise<CommandResult<CultPipelinePage>>
+  /** The run's Job hunt board, oldest job first, each with the text of its latest resume read from main's stored copy. */
+  jobs(runId: string): Promise<CommandResult<CultJobBoardEntry[]>>
   /** Opens main's multi-select file dialog; each picked file is read, sniffed and staged by main. `held`: documents the form already lists. */
   pickDocuments(held?: number): Promise<CommandResult<StagedDocumentView[]>>
   /** Opens main's folder dialog; the folder's realpath, or null when cancelled. `held`: folders the form already lists. */

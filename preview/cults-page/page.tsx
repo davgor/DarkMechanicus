@@ -6,6 +6,7 @@ import { xtermKit } from '../../src/renderer/src/agents/xtermKit'
 import { browserScheduler } from '../../src/renderer/src/app/scheduler'
 import { CultPage } from '../../src/renderer/src/cults/CultPage'
 import { FakeCults, cultView, memberDetail, runDetail } from '../../src/renderer/src/__mocks__/fakeCults'
+import { jobBoardFixture } from '../../src/renderer/src/__mocks__/fakeJobs'
 import { FakeDm } from '../../src/renderer/src/__mocks__/fakeDm'
 import { FakeExpansion } from '../../src/renderer/src/__mocks__/fakeExpansion'
 import { FakeTerminals } from '../../src/renderer/src/__mocks__/fakeTerminals'
@@ -130,9 +131,14 @@ dm.cults = cults
 dm.terminals = terminals
 dm.folders = [alpha]
 window.dm = dm
-cults.cults = [cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
-cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [activeRun(), ...pastRuns()] }
+// The `jobs-board` states (DM-1135): a Job hunt cult whose run holds one job in every state, the Jobs tab open.
+const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded'
+cults.cults = [jobsBoard
+  ? cultView({ name: 'Shrine Builders', archetype: 'job_hunt', charter: 'Find remote staff engineering roles over $180k that fit my resume.' })
+  : cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
+cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [{ ...activeRun(), jobs: jobsBoard ? jobBoardFixture() : [] }, ...pastRuns()] }
 cults.pipelines = { run_1: pipelineEntries(), run_0: pipelineEntries().slice(1, 6) }
+cults.boards = { run_1: jobBoardFixture() }
 const names = ['Magos Vettius', ...ACOLYTES.map(([name]) => name)]
 dm.chats.chats = ['chat_magos', 'a1', 'a2', 'a3', 'a4'].map((id, index) => chatRecord({ id, folder: WORK, agent: 'omp', role: index === 0 ? 'orchestrator' : 'worker', title: names[index], cultRunId: 'run_1', cultRole: index === 0 ? 'magos' : 'acolyte' }))
 for (const [index, id] of ['chat_magos', 'a1', 'a2', 'a3', 'a4'].entries()) terminals.screens[id] = SCREEN(names[index])
@@ -239,6 +245,23 @@ async function driveFound(): Promise<void> {
   document.querySelector('.cult-founding-files')?.scrollIntoView({ block: 'start' })
 }
 
+/**
+ * The Jobs tab of a Job hunt run: `jobs-board` scrolled to its end (In progress, Rejected and Withdrawn with their
+ * reasons), or `jobs-board-expanded` with the ready job opened to its verdicts and Markdown resume.
+ */
+async function driveJobs(): Promise<void> {
+  if (!jobsBoard) return
+  click(document.querySelector('#cult-tab-jobs'))
+  await tick(300)
+  if (state === 'jobs-board') {
+    const slot = document.querySelector('.cult-jobs-slot')
+    slot?.scrollTo({ top: slot.scrollHeight })
+    return
+  }
+  click(document.querySelector('.cult-job[data-state="ready"] .cult-job-toggle'))
+  await tick()
+}
+
 /** Real DOM clicks to reach the state. */
 async function drive(): Promise<void> {
   await tick(600)
@@ -253,6 +276,7 @@ async function drive(): Promise<void> {
   await tick(4000)
   await driveChamber()
   await driveFound()
+  await driveJobs()
   document.getElementById('root')?.setAttribute('data-ready', state)
 }
 

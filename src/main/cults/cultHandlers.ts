@@ -6,6 +6,7 @@
  * target epic must be in that same folder and its cap at least six. Answers are `CommandResult`s with typed errors.
  * Register through the sender guard (`guardIpc`), like every other channel.
  */
+import { readFile } from 'node:fs/promises'
 import type { IpcMain } from 'electron'
 import { z } from 'zod'
 import { fail } from '../../core/errors'
@@ -17,6 +18,7 @@ import {
   CULT_EVENT_CHANNEL,
   MAX_PIPELINE_PAGE,
   type CultCatalogView,
+  type CultJobBoardEntry,
   type CultMemberDetail,
   type CultPipelinePage,
   type CultPushEvent,
@@ -127,6 +129,7 @@ export interface CultHandlers {
   dismissAcolyte(runId: unknown, chatId: unknown): Answer<CultMemberView>
   runs(cultId: unknown): Answer<CultRunDetail[]>
   pipeline(runId: unknown, request: unknown): Answer<CultPipelinePage>
+  jobs(runId: unknown): Answer<CultJobBoardEntry[]>
   pickDocuments(held: unknown): Answer<StagedDocument[]>
   pickPortfolioFolder(held: unknown): Answer<string | null>
 }
@@ -252,6 +255,24 @@ function runsOf(deps: CultHandlerDeps, cultId: unknown): CultRunDetail[] {
 
 const runIdOf = (runId: unknown): string => parseInput(id, runId, 'cult run id')
 
+/** The text of a resume's stored immutable copy; null when it cannot be read (the board still shows the job). */
+async function storedResumeText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** The run's job board, each job with its latest resume's Markdown from main's stored copy, never the work dir's file. */
+async function jobBoard(cults: Cults, runId: string): Promise<CultJobBoardEntry[]> {
+  if (cults.getRun(runId) === null) fail('not_found', `No cult run ${runId}.`)
+  return Promise.all(cults.listJobs(runId).map(async (detail) => {
+    const latest = detail.resumes.at(-1)
+    return { ...detail, resumeText: latest === undefined ? null : await storedResumeText(latest.path) }
+  }))
+}
+
 function controls(deps: CultHandlerDeps) {
   const run = (runId: unknown, act: (runId: string) => Promise<CultRunSnapshot>): Promise<CommandResult<CultRunDetail>> =>
     answer(deps, async () => runDetail(deps, await act(runIdOf(runId))))
@@ -291,6 +312,7 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
     runs: (cultId: unknown) => answer(deps, () => runsOf(deps, cultId)),
     pipeline: (runId: unknown, request: unknown) => answer(deps, () =>
       deps.pipeline.page(runIdOf(runId), parseInput(pipelineSchema, request, 'pipeline request'))),
+    jobs: (runId: unknown) => answer(deps, () => jobBoard(deps.cults, runIdOf(runId))),
     pickDocuments: (held: unknown) => answer(deps, () => deps.documents.pickDocuments(parseInput(heldSchema, held, 'held documents') ?? 0)),
     pickPortfolioFolder: (held: unknown) => answer(deps, () =>
       deps.documents.pickPortfolioFolder(parseInput(heldSchema, held, 'held portfolio folders') ?? 0))
@@ -298,7 +320,7 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
 }
 
 const CULT_CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'pickDocuments', 'pickPortfolioFolder'] as const
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder'] as const
 
 /** One `cults:<method>` channel per handler; each forwards its payload arguments untouched to be validated. */
 export function registerCultIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: CultHandlers): void {
