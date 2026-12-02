@@ -127,6 +127,15 @@ describe('chat images: refusals', () => {
     await expect(images.read({ folder: FOLDER, chatId: '..' }, png.id)).resolves.toBeNull()
     await expect(images.read(CHAT, 'ci_00000000000000000000000000')).resolves.toBeNull()
   })
+
+  it("names the path of a chat's own image only, for a Codex turn", async () => {
+    const root = tempRoot()
+    const images = createChatImages({ root })
+    const png = await images.put(CHAT, SWATCH)
+    expect(readFileSync(images.path(CHAT, png.id)!)).toEqual(SWATCH)
+    expect([images.path(OTHER_CHAT, png.id), images.path(CHAT, `../chat_one/${png.id}`), images.path({ folder: FOLDER, chatId: '..' }, png.id),
+      images.path(CHAT, 'ci_00000000000000000000000000')]).toEqual([null, null, null, null])
+  })
 })
 
 describe('chat images: deleteChat', () => {

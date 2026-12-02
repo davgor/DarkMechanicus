@@ -23,6 +23,7 @@ import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
+import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
@@ -64,9 +65,18 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
    */
   onAttention?(event: Extract<AttentionEvent, { kind: 'run_stalled' }>): void
   /** The chats' images (`chatImages`): images the person staged, read back by id for a turn, and tool-result images kept. */
-  chatImages: Pick<ChatImages, 'put' | 'putToolImage' | 'read'>
+  chatImages: Pick<ChatImages, 'put' | 'putToolImage' | 'read' | 'path'>
+  /** Dark Mechanicus's version, as a Codex launch names its client in `initialize`. */
+  appVersion: string
 }
 
+/**
+ * A legacy terminal Codex chat: started, with no stored thread id (its terminal never learns one). The GUI cannot
+ * resume it, so a switch to the GUI starts a new Codex thread, which the person confirms first.
+ */
+export function startsNewCodexThread(chat: Pick<ChatRecord, 'sessionStarted' | 'sessionId'>, kind: AgentView['kind'] | undefined): boolean {
+  return kind === 'codex' && chat.sessionStarted === true && chat.sessionId === null
+}
 type ConfirmTerminalStop = (chat: ChatRecord) => Promise<boolean>
 /** What `start` answers: the chat's snapshot, or that its terminal owns it. */
 export type StartResult = AgentChatSnapshot | { code: 'busy_elsewhere' }
@@ -140,6 +150,7 @@ interface Entry {
   protocol: AgentChatLaunchSpec['protocol']
   claude: ClaudeProtocolState
   omp: OmpState
+  codex: CodexProtocolState
   /** Main's own OMP requests awaiting their reply, by command id (`ompRequest`). */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }>
   grantIds: string[]
@@ -188,6 +199,8 @@ function withSentImages(event: OmpEvent, refs: ChatImageRef[]): OmpEvent {
   return { ...event, item: { ...event.item, images: refs } }
 }
 type ThreadItem = Extract<ChatItem, { kind: 'thread' }>
+/** A turn's images: their refs for the transcript, their bytes (Claude, OMP) and the paths they are kept at (Codex). */
+interface TurnImages { refs: ChatImageRef[]; turn: TurnImage[]; paths: string[] }
 /** A chat's thread identities: seeded once from its stored thread items and attempt bindings, so a restart keeps them. */
 interface Callsigns {
   /** The latest stamped item of each thread. */
@@ -240,7 +253,8 @@ function newEntry(chat: ChatRecord, previous?: Entry): Entry {
   const closed = new Promise<void>((resolve, reject) => { completeClose = resolve; rejectClose = reject })
   for (const pending of [cancellation, ready, closed]) void pending.catch(() => undefined)
   return { chat, status: 'starting', queued: 0, turnActive: false, todos: previous?.todos ?? new Map(), protocol: 'claude', attention: '[]',
-    claude: createClaudeProtocolState(), omp: createOmpState(`${randomUUID()}:`), requests: new Map(), grantIds: [], cancelled: false,
+    claude: createClaudeProtocolState(), omp: createOmpState(`${randomUUID()}:`), codex: createCodexProtocolState(`${randomUUID()}:`),
+    requests: new Map(), grantIds: [], cancelled: false,
     cancellation, cancel, ready, admit, rejectReady, closed, completeClose, rejectClose, toolCalls: new Map(), toolImages: new Map(),
     // A restarted chat still waits for (and chains after) the old process's tool images, so deleteChat sees them land.
     imageWork: previous?.imageWork }
@@ -302,7 +316,8 @@ class SessionManager {
     if (safe.type === 'item') this.deps.store.appendItems(entry.chat, [safe.item])
     if (safe.type === 'status') {
       entry.status = safe.status
-      if (safe.status === 'busy' && entry.protocol === 'omp') entry.turnActive = true
+      // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
+      if (safe.status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
       if (safe.status === 'idle') {
         entry.turnActive = false
         this.clearInterrupt(entry)
@@ -363,7 +378,9 @@ class SessionManager {
     this.deps.push({ type: 'attention', folder: entry.chat.folder, chatId: entry.chat.id, items })
   }
   private heldPrompts(entry: Entry): PendingPrompt[] {
-    return entry.protocol === 'claude' ? [...entry.claude.pending.values()].map(held => held.prompt) : entry.omp.pending.map(held => held.prompt)
+    if (entry.protocol === 'claude') return [...entry.claude.pending.values()].map(held => held.prompt)
+    if (entry.protocol === 'codex') return [...entry.codex.pending.values()].map(held => held.prompt)
+    return entry.omp.pending.map(held => held.prompt)
   }
   private stampedPrompts(entry: Entry): PendingPrompt[] {
     return this.heldPrompts(entry).map(prompt => ({ ...prompt, callsign: this.promptCallsign(entry, prompt.threadId, prompt.attributed) }))
@@ -472,6 +489,7 @@ class SessionManager {
   private clearPrompts(entry: Entry): void {
     entry.claude.pending.clear()
     entry.omp.pending = []
+    entry.codex.pending.clear()
     entry.prompts?.clear()
   }
   /** Fails every request still awaiting its reply: the process that would answer is exiting or stopped. */
@@ -649,7 +667,7 @@ class SessionManager {
     entry.admit()
     entry.ending = (async () => {
       await this.revokeEntry(entry)
-      const detail = Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
+      const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
       if (entry.queued) this.emit(entry, { type: 'queued', count: 0 })
       this.emit(entry, { type: 'status', status: entry.interruptFailure ? 'failed' : exit.code === 0 || entry.cancelled ? 'exited' : 'failed',
         ...(entry.interruptFailure ? { detail: entry.interruptFailure } : detail ? { detail } : {}) })
@@ -721,6 +739,22 @@ class SessionManager {
     }
   }
   /**
+   * Codex's replies and requests owed (`lines`) are written at once. The chat is admitted only once the `thread/start` or
+   * `thread/resume` response gave the thread id, which is then the chat's stored session: a later start resumes it.
+   */
+  private codexLine(entry: Entry, raw: string): void {
+    const result = translateCodexLine(raw, entry.codex, this.now())
+    entry.codex = result.state
+    this.write(entry, result.lines)
+    for (const event of result.events) this.emit(entry, event)
+    entry.prompts?.update(this.stampedPrompts(entry))
+    const { threadId } = entry.codex
+    if (entry.codex.ready && threadId !== null && threadId !== entry.chat.sessionId) this.update(entry, { sessionId: threadId, sessionStarted: true })
+    if (entry.codex.ready) { entry.admit(); return }
+    const failed = result.events.find(event => event.type === 'status' && event.status === 'failed')
+    if (failed?.type === 'status') entry.rejectReady(new Error(failed.detail ?? 'Codex refused to start the thread.'))
+  }
+  /**
    * Keeps each tool-result image in the chat's image store, in arrival order, then upserts its tool_call item (as last
    * shown) with the image. A blob the store refuses is dropped, and the item notes it.
    */
@@ -749,16 +783,21 @@ class SessionManager {
     // Any stdout line ends the silent span; one is started again below while the chat stays due.
     this.resetStall(entry)
     try {
-      if (entry.protocol === 'omp') this.ompLine(entry, raw)
-      else this.claudeLine(entry, raw)
-      const state = entry.protocol === 'omp' ? entry.omp : entry.claude
-      if (state.sessionId && state.sessionId !== entry.chat.sessionId) this.update(entry, { sessionId: state.sessionId, sessionStarted: true })
+      this.translate(entry, raw)
       // Internal translator events contain authority. They never enter emit/store/IPC.
     } catch (error) {
       this.emit(entry, { type: 'status', status: 'failed', detail: message(error) })
       void this.stopEntry(entry).catch(() => undefined) // stopEntry publishes a failed shutdown.
     }
     this.watchStall(entry)
+  }
+  /** One stdout line through the entry's translator; OMP and Claude report their session id in their state. */
+  private translate(entry: Entry, raw: string): void {
+    if (entry.protocol === 'codex') { this.codexLine(entry, raw); return }
+    if (entry.protocol === 'omp') this.ompLine(entry, raw)
+    else this.claudeLine(entry, raw)
+    const state = entry.protocol === 'omp' ? entry.omp : entry.claude
+    if (state.sessionId && state.sessionId !== entry.chat.sessionId) this.update(entry, { sessionId: state.sessionId, sessionStarted: true })
   }
   /** Ends the silent span: a stdout line, a non-busy status, a pending prompt, exit or stop. */
   private resetStall(entry: Entry): void {
@@ -873,7 +912,9 @@ class SessionManager {
     const { chat } = entry, { deps } = this
     const found = paths.omp ? ompSessionId(paths.omp.sessionDir) : null
     const cwd = repairCheckout ?? folder
-    const sessionStarted = agent.kind === 'omp' ? found !== null : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
+    // A Codex chat has started once a thread id is stored; that id is what a later launch resumes.
+    const sessionStarted = agent.kind === 'omp' ? found !== null : agent.kind === 'codex' ? chat.sessionId !== null
+      : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
       newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
@@ -888,6 +929,11 @@ class SessionManager {
     if (entry.protocol === 'claude') {
       const init = claudeInitLines(entry.claude, randomUUID())
       entry.claude = init.state
+      this.write(entry, init.lines)
+    } else if (entry.protocol === 'codex') {
+      if (!spec.codexThread) throw new Error('The Codex launch has no thread parameters.')
+      const init = codexInitLines(entry.codex, { clientVersion: this.deps.appVersion, thread: spec.codexThread })
+      entry.codex = init.state
       this.write(entry, init.lines)
     }
   }
@@ -906,17 +952,29 @@ class SessionManager {
       ? encodeClaudeCommand({ type: 'send', text, uuid: randomUUID(), ...sent }, entry.claude, this.now())
       : encodeOmpCommand({ type: 'send', text, id: randomUUID(), ...sent }, entry.omp, this.now())
   }
-  private writeTurn(entry: Entry, text: string, images: { refs: ChatImageRef[]; turn: TurnImage[] } = { refs: [], turn: [] }): void {
+  private writeTurn(entry: Entry, text: string, images: TurnImages = { refs: [], turn: [], paths: [] }): void {
+    if (entry.protocol === 'codex') { this.writeCodexTurn(entry, text, images); return }
     const queued = entry.turnActive || entry.queued > 0
     const encoded = this.encodeTurn(entry, text, images.turn)
     if (!encoded.lines.length) throw new Error('The agent did not initialize its input protocol.')
     this.write(entry, encoded.lines)
-    if (entry.protocol === 'claude') entry.claude = encoded.state as ClaudeProtocolState
-    else entry.omp = encoded.state as OmpState
+    this.keepState(entry, encoded.state)
     if (!queued) entry.turnActive = true
     for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs))
     if (entry.protocol === 'claude' && queued) this.emit(entry, { type: 'queued', count: entry.queued + 1 })
     if (entry.status !== 'busy') this.emit(entry, { type: 'status', status: 'busy' })
+  }
+  /**
+   * Idle: the turn's `turn/start`. Busy: a `turn/steer` of the running turn (`expectedTurnId`), or, before its id is
+   * known, queued; a steer Codex refuses is queued by the translator and sent after `turn/completed`.
+   */
+  private writeCodexTurn(entry: Entry, text: string, images: TurnImages): void {
+    const encoded = encodeCodexCommand({ type: 'send', id: `user:${randomUUID()}`, text, ...(images.paths.length ? { images: images.paths.map(path => ({ path })) } : {}) },
+      entry.codex, this.now())
+    if (!encoded.events.length) throw new Error('The agent did not initialize its input protocol.')
+    this.write(entry, encoded.lines)
+    entry.codex = encoded.state
+    for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs))
   }
   private async bind(entry: Entry, generation: string): Promise<void> {
     const { chat } = entry
@@ -927,15 +985,16 @@ class SessionManager {
   private async runStart(entry: Entry, firstMessage?: string): Promise<StartResult> {
     const { chat } = entry, { deps } = this
     const found = deps.agentFor(chat.agent)
-    if (!found || (found.kind !== 'claude' && found.kind !== 'omp')) throw new Error('This chat has no GUI-capable agent.')
+    const gui = GUI_PROTOCOL_KINDS.find(kind => kind === found?.kind)
+    if (!found || gui === undefined) throw new Error('This chat has no GUI-capable agent.')
     // Resolved before the sign-in check, so the check and the launch run the program installed now (`currentCodexPath`).
     const executablePath = deps.currentCodexPath === undefined ? found.executablePath : await this.step(entry, deps.currentCodexPath(found))
-    const agent = { ...found, kind: found.kind, executablePath }
+    const agent = { ...found, kind: gui, executablePath }
     entry.protocol = agent.kind
     entry.prompts = new PendingPrompts({
       publish: prompt => deps.push(mask({ type: 'pending', folder: chat.folder, chatId: chat.id, prompt })),
       ...(deps.arbitrate ? { arbitrate: prompt => deps.arbitrate!({ ref: { folder: chat.folder, id: chat.id }, chat: entry.chat, agent, prompt,
-        // OMP prompts carry no translator-clipped input record: count them as clipped (OMP is never arbitrated today).
+        // OMP and Codex prompts carry no translator-clipped input record: count them as clipped (neither is arbitrated: `arbitrationRules`).
         inputClipped: entry.protocol === 'claude' ? claudeInputClipped(entry.claude, prompt.id) : true }) } : {}),
       answer: (prompt, verdict) => this.answerEntry(entry, { promptId: prompt.id, optionId: verdict.decision }, { decidedBy: 'magos', reason: verdict.reason }),
       changed: () => { this.pushAttention(entry); this.watchStall(entry) }
@@ -1008,17 +1067,22 @@ class SessionManager {
       return { ...this.snapshot(entry.chat), status: 'failed' }
     }
   }
-  /** The staged images of this chat that `imageIds` name, measured and base64-encoded; any other id is `invalid_input`. */
-  private async turnImages(chat: ChatRecord, imageIds: readonly string[]): Promise<{ refs: ChatImageRef[]; turn: TurnImage[] }> {
-    const refs: ChatImageRef[] = [], turn: TurnImage[] = []
+  /**
+   * The staged images of this chat that `imageIds` name, measured and base64-encoded, with the path each is kept at (a
+   * Codex turn names its images by path); any other id is `invalid_input`.
+   */
+  private async turnImages(chat: ChatRecord, imageIds: readonly string[]): Promise<TurnImages> {
+    const refs: ChatImageRef[] = [], turn: TurnImage[] = [], paths: string[] = []
     for (const id of imageIds) {
       const stored = await this.deps.chatImages.read(imagesRef(chat), id)
-      if (stored === null || stored.mime === 'image/webp') throw new DomainError('invalid_input', 'An image is not staged for this chat.')
+      const path = this.deps.chatImages.path(imagesRef(chat), id)
+      if (stored === null || path === null || stored.mime === 'image/webp') throw new DomainError('invalid_input', 'An image is not staged for this chat.')
       const measured = inspectImageBytes(stored.bytes)
       refs.push({ id, mime: measured.mime, width: measured.width, height: measured.height, bytes: stored.bytes.byteLength })
       turn.push({ mime: measured.mime, base64: Buffer.from(stored.bytes.buffer, stored.bytes.byteOffset, stored.bytes.byteLength).toString('base64') })
+      paths.push(path)
     }
-    return { refs, turn }
+    return { refs, turn, paths }
   }
   async send(ref: ChatRef, input: { text: string; imageIds?: readonly string[] }): Promise<void> {
     // Checked before the chat starts: a refused id writes nothing to the agent and stores nothing.
@@ -1045,14 +1109,11 @@ class SessionManager {
       throw new DomainError('stale_prompt', 'This prompt is no longer pending.')
     this.assertCurrent(entry)
     entry.prompts.answer(input.promptId, () => {
-      const encoded = entry.protocol === 'claude'
-        ? encodeClaudeCommand({ type: 'answer', ...input }, entry.claude, this.now())
-        : encodeOmpCommand({ type: 'answer', id: randomUUID(), ...input }, entry.omp, this.now())
+      const encoded = this.encodeAnswer(entry, input)
       if (!encoded.events.some(event => event.type === 'item' && event.item.kind === 'approval_decision'))
         throw new DomainError('invalid_input', 'Choose an offered option and provide a valid answer.')
       this.write(entry, encoded.lines)
-      if (entry.protocol === 'claude') entry.claude = encoded.state as ClaudeProtocolState
-      else entry.omp = encoded.state as OmpState
+      this.keepState(entry, encoded.state)
       for (const event of encoded.events) {
         if (event.type === 'item' && event.item.kind === 'approval_decision') {
           this.emit(entry, { ...event, item: { ...event.item, ...provenance } })
@@ -1060,6 +1121,23 @@ class SessionManager {
       }
       return this.stampedPrompts(entry)
     })
+  }
+  private encodeAnswer(entry: Entry, input: AgentChatAnswer) {
+    if (entry.protocol === 'claude') return encodeClaudeCommand({ type: 'answer', ...input }, entry.claude, this.now())
+    if (entry.protocol === 'codex') return encodeCodexCommand({ type: 'answer', ...input }, entry.codex, this.now())
+    return encodeOmpCommand({ type: 'answer', id: randomUUID(), ...input }, entry.omp, this.now())
+  }
+  /** Keeps an encoded command's state as the entry's protocol state. */
+  private keepState(entry: Entry, state: ClaudeProtocolState | OmpState | CodexProtocolState): void {
+    if (entry.protocol === 'claude') entry.claude = state as ClaudeProtocolState
+    else if (entry.protocol === 'codex') entry.codex = state as CodexProtocolState
+    else entry.omp = state as OmpState
+  }
+  private encodeInterrupt(entry: Entry) {
+    if (entry.protocol === 'claude') return encodeClaudeCommand({ type: 'interrupt', requestId: randomUUID() }, entry.claude, this.now())
+    // Codex: `turn/interrupt` with the active turn id, or held until `turn/started` gives it.
+    if (entry.protocol === 'codex') return encodeCodexCommand({ type: 'interrupt' }, entry.codex, this.now())
+    return encodeOmpCommand({ type: 'interrupt', id: randomUUID() }, entry.omp, this.now())
   }
   private clearInterrupt(entry: Entry): void {
     clearTimeout(entry.interruptTimer)
@@ -1071,12 +1149,9 @@ class SessionManager {
     const entry = this.entries.get(chat.id)
     if (!entry?.process || entry.cancelled || entry.ending || !entry.turnActive || entry.interruptTimer) return
     this.assertCurrent(entry)
-    const encoded = entry.protocol === 'claude'
-      ? encodeClaudeCommand({ type: 'interrupt', requestId: randomUUID() }, entry.claude, this.now())
-      : encodeOmpCommand({ type: 'interrupt', id: randomUUID() }, entry.omp, this.now())
+    const encoded = this.encodeInterrupt(entry)
     this.write(entry, encoded.lines)
-    if (entry.protocol === 'claude') entry.claude = encoded.state as ClaudeProtocolState
-    else entry.omp = encoded.state as OmpState
+    this.keepState(entry, encoded.state)
     entry.interruptTimer = setTimeout(() => {
       entry.interruptFailure = 'The agent did not end its turn within 5 seconds of interrupt.'
       this.emit(entry, { type: 'status', status: 'failed', detail: entry.interruptFailure })
@@ -1120,15 +1195,18 @@ class SessionManager {
     return generation
   }
   /** Holds only a duplicate-request lock while asking; a missing callback, refusal or failure changes nothing. */
-  private async confirmStop(chat: ChatRecord, confirm?: ConfirmTerminalStop): Promise<void> {
-    if (!confirm) throw new DomainError('busy', 'The terminal is running; stopping it needs explicit confirmation.')
+  private async confirmStop(chat: ChatRecord, terminalLive: boolean, confirm?: ConfirmTerminalStop): Promise<void> {
+    if (!confirm) {
+      throw new DomainError('busy', terminalLive ? 'The terminal is running; stopping it needs explicit confirmation.'
+        : 'Switching this Codex chat to the GUI starts a new Codex thread, which needs explicit confirmation.')
+    }
     this.confirming.add(chat.id)
     let confirmed: boolean
     try { confirmed = await confirm(chat) } finally { this.confirming.delete(chat.id) }
-    if (confirmed !== true) throw new DomainError('cancelled', 'The terminal was left running.')
+    if (confirmed !== true) throw new DomainError('cancelled', terminalLive ? 'The terminal was left running.' : 'The chat was left in its terminal.')
   }
   /** An approval names one owner: a replaced, exited or stopping terminal invalidates it. */
-  private assertConfirmedOwner(ref: ChatRef, generation: string): void {
+  private assertConfirmedOwner(ref: ChatRef, generation: string | null): void {
     const current = this.chatFor(ref)
     this.assertSurfaceAllowed(current, 'gui')
     if (this.deps.terminalOwner(current) !== generation) {
@@ -1140,15 +1218,22 @@ class SessionManager {
     if (surface === 'terminal') return this.stop(chat)
     return generation === null ? Promise.resolve() : this.deps.stopTerminal(chat, generation)
   }
+  /**
+   * Asks before a switch that stops a live terminal, or that starts a new Codex thread for a legacy terminal Codex chat,
+   * then checks the confirmed owner is still the one asked about.
+   */
+  private async confirmSwitch(ref: ChatRef, surface: 'gui' | 'terminal', generation: string | null, confirm?: ConfirmTerminalStop): Promise<void> {
+    const chat = this.chatFor(ref)
+    if (generation === null && !(surface === 'gui' && startsNewCodexThread(chat, this.deps.agentFor(chat.agent)?.kind))) return
+    await this.confirmStop(chat, generation !== null, confirm)
+    this.assertConfirmedOwner(ref, generation)
+  }
   async setSurface(ref: ChatRef, surface: 'gui' | 'terminal', confirm?: ConfirmTerminalStop): Promise<AgentChatSnapshot> {
     const chat = this.chatFor(ref)
     this.assertSurfaceAllowed(chat, surface)
     if ((chat.surface ?? 'terminal') === surface) return this.snapshot(chat)
     const generation = this.terminalGeneration(chat, surface)
-    if (generation !== null) {
-      await this.confirmStop(chat, confirm)
-      this.assertConfirmedOwner(ref, generation)
-    }
+    await this.confirmSwitch(ref, surface, generation, confirm)
     // Reserved synchronously after the final ownership check, through cleanup and persistence.
     this.switching.add(chat.id)
     try {

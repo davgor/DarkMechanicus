@@ -113,7 +113,7 @@ export function agentChatRig(kind: AgentChatRigKind = 'claude', overrides: Parti
       return () => { callbacks.delete(callback) }
     } },
     startProcess: spec => recordingChild(spec, children, writes, steps),
-    ...claimDeps, chatImages,
+    ...claimDeps, chatImages, appVersion: '0.0.0-test',
     ...overrides
   }
   const sessions = createAgentChatSessions(deps)
