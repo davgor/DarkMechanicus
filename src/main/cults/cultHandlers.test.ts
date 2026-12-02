@@ -3,9 +3,10 @@
  * handlers validate it and drive the real supervisor, store and launcher, and every run change reaches the windows as a
  * `cults:event` snapshot. Magos commands go through the real control pipe, as a member's `dm` sends them.
  */
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
 import type { NamingOperation, NamingReply } from '../../shared/agents/chatNaming'
@@ -16,7 +17,9 @@ import type { CommandResult } from '../../shared/desktop/api'
 import { createControlPipe, type ControlPipe } from '../naming/controlPipe'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import { backstopMs } from '../../shared/cults/runState'
+import { openAppDatabase } from '../desktop/appDatabase'
 import { cultHarness, disposeCultHarness, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
+import { createCultDocuments } from './cultDocuments'
 import { createCultDispatcher, planTargetRevision } from './cultCommands'
 import { cultControlPath, type CultControl } from './cultControl'
 import { announcingDispatcher, createCultHandlers, forwardCultEvents, registerCultIpc } from './cultHandlers'
@@ -24,6 +27,7 @@ import { createCultLedger } from './cultLedger'
 import { createCultPipeline } from './cultPipeline'
 import { createCultShrines, type CultShrines } from './cultShrine'
 import { createCultSupervisor, type CultSupervisor } from './cultSupervisor'
+import { createCultStore } from './cultStore'
 import { parseOmpModels } from './ompModels'
 
 const MODELS = parseOmpModels(readFileSync(new URL('./__fixtures__/omp-models.json', import.meta.url), 'utf8'), ['anthropic'])!
@@ -290,6 +294,39 @@ describe('cults IPC: folders, models, catalog and documents (c1)', () => {
   })
 })
 
+/** A ZIP of stored (uncompressed) entries with the given names: local headers, central directory and end record. */
+function storedZip(names: readonly string[]): Buffer {
+  const locals: Buffer[] = []
+  const centrals: Buffer[] = []
+  let offset = 0
+  for (const name of names) {
+    const nameBytes = Buffer.from(name, 'utf8')
+    const body = Buffer.from('<x/>')
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt32LE(body.length, 18)
+    local.writeUInt32LE(body.length, 22)
+    local.writeUInt16LE(nameBytes.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt32LE(body.length, 20)
+    central.writeUInt32LE(body.length, 24)
+    central.writeUInt16LE(nameBytes.length, 28)
+    central.writeUInt32LE(offset, 42)
+    locals.push(local, nameBytes, body)
+    centrals.push(central, nameBytes)
+    offset += local.length + nameBytes.length + body.length
+  }
+  const directory = Buffer.concat(centrals)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(names.length, 8)
+  end.writeUInt16LE(names.length, 10)
+  end.writeUInt32LE(directory.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, directory, end])
+}
+
 describe('cults IPC: founding documents and portfolio folders (DM-1124)', () => {
   it('accepts staged documents and portfolio folders, keeps them through get, and refuses a folder inside user data (DM-1124)', async () => {
     const resume = join(f.h.rig.root, 'resume.txt')
@@ -312,7 +349,49 @@ describe('cults IPC: founding documents and portfolio folders (DM-1124)', () => 
     expect(await data(invoke('pickPortfolioFolder'))).toBeNull()
     rmSync(portfolio, { recursive: true, force: true })
   })
+
+  it('founds a cult with a PDF, a DOCX, an MD and a portfolio folder that a fresh database and store read back, each file 0600 under cult-documents/<cultId> (DM-1119 c2)', async () => {
+    const samples = { 'resume.pdf': Buffer.from('%PDF-1.7\n%resume\n'), 'resume.docx': storedZip(['[Content_Types].xml', '_rels/.rels', 'word/document.xml']), 'resume.md': Buffer.from('# Résumé\n\n- polished brass\n') }
+    const staged = await pickedDocuments(samples)
+    expect(staged.map((document) => document.mime)).toEqual(['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/markdown'])
+    const portfolio = mkdtempSync(join(tmpdir(), 'dm-portfolio-'))
+    f.h.picks.next = { canceled: false, filePaths: [portfolio] }
+    const folder = await data(invoke<string>('pickPortfolioFolder', 0))
+    const cult = await createdCult({ documents: staged.map((document) => document.stagedId), portfolioFolders: [folder] })
+    // Restart: a new connection to the same app database file and a new store over a new document intake.
+    const reopened = openAppDatabase(dirname(f.h.appDb.path))
+    try {
+      const fresh = createCultStore({ db: reopened, documents: createCultDocuments({ userData: f.h.rig.userData }) })
+      expect(fresh.getCult(cult.id)).toEqual(cult)
+      expect(fresh.getCult(cult.id)?.portfolioFolders).toEqual([realpathSync.native(portfolio)])
+    } finally {
+      reopened.close()
+    }
+    expectPrivateCopies(cult.id, samples)
+    rmSync(portfolio, { recursive: true, force: true })
+  })
 })
+
+/** Writes each sample under the rig's root and stages them all through `cults:pickDocuments`. */
+async function pickedDocuments(samples: Record<string, Buffer>): Promise<{ stagedId: string; mime: string }[]> {
+  f.h.picks.next = { canceled: false, filePaths: Object.entries(samples).map(([name, bytes]) => {
+    const path = join(f.h.rig.root, name)
+    writeFileSync(path, bytes)
+    return path
+  }) }
+  return data(invoke<{ stagedId: string; mime: string }[]>('pickDocuments', 0))
+}
+
+/** Each sample sits once as `cult-documents/<cultId>/<sha256>.<ext>` with its bytes, mode 0600 off Windows. */
+function expectPrivateCopies(cultId: string, samples: Record<string, Buffer>): void {
+  const dir = join(realpathSync.native(f.h.rig.userData), 'cult-documents', cultId)
+  const stored = Object.entries(samples).map(([name, bytes]) => ({ file: `${createHash('sha256').update(bytes).digest('hex')}${name.slice(name.lastIndexOf('.'))}`, bytes }))
+  expect(readdirSync(dir).sort()).toEqual(stored.map((entry) => entry.file).sort())
+  for (const { file, bytes } of stored) {
+    expect(readFileSync(join(dir, file))).toEqual(bytes)
+    if (process.platform !== 'win32') expect(statSync(join(dir, file)).mode & 0o777, file).toBe(0o600)
+  }
+}
 
 /** A definition's keys with a folder no test tracks: malformed variants are refused before the folder is looked at. */
 const SHAPE = { name: 'Order of the Cog', charter: 'Polish the brass.', scope: 'folder', folderPath: '/repo', archetype: 'general', magosName: 'Magos Ferrum', magosModelId: null, defaultTimeLimitMs: null }
