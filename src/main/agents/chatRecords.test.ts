@@ -7,7 +7,7 @@ import { ATTEMPT_A, ORCHESTRATOR_CHAT_ITEMS, RUN_ID } from './__mocks__/orchestr
 import { createActivityBindings } from './activityBindings'
 import { createChatRecords, type LocalChatRecords } from './chatRecords'
 import type { ChatStore } from './chatStore'
-import type { ChatMailboxes } from './chatMailboxes'
+import { hasMailbox, type ChatMailboxes } from './chatMailboxes'
 
 const BINDINGS_FILE = resolve('/state/agents/activity-bindings.jsonl')
 
@@ -55,7 +55,7 @@ function leftBehind(): { before: Rig; chat: ChatRecord } {
 
 describe('chat records: central surface defaults', () => {
   it.each([
-    ['claude', 'gui'], ['omp', 'gui'], ['codex', 'terminal'], ['cursor', 'terminal'],
+    ['claude', 'gui'], ['omp', 'gui'], ['codex', 'gui'], ['cursor', 'terminal'],
     ['autonomous', 'terminal']
   ] as const)('defaults %s by its connected kind, independent of signed-in Claude', (kind, surface) => {
     const store = memoryChatStore()
@@ -78,7 +78,7 @@ describe('chat records: central surface defaults', () => {
     expect(records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }).surface).toBe('terminal')
   })
 
-  it.each(['claude', 'omp'] as const)('keeps a %s Forge setup chat terminal so it stays on the guarded setup path', kind => {
+  it.each(['claude', 'omp', 'codex'] as const)('keeps a %s Forge setup chat terminal so it stays on the guarded setup path', kind => {
     const store = memoryChatStore(), records = createChatRecords({ store, agentFor: connectedAgents([builtInAgent(kind)]) })
     const forgeSetup = { intentId: '6f1c1d2e-8a4b-4c3d-9e5f-0a1b2c3d4e5f', mode: 'onboarding', stepId: '7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d' } as const
     const chat = records.createChat({ folder: REPO, agent: kind, role: 'worker', forgeSetup })
@@ -222,6 +222,14 @@ function recordingMailboxes(steps: string[], options: { refuseDelete?: () => boo
 }
 
 describe('chat records: mailboxes', () => {
+  it('gives a new Codex GUI chat no Skitarii mailbox, which only OMP chats have', () => {
+    const records = createChatRecords({ store: memoryChatStore(), agentFor: connectedAgents([builtInAgent('codex'), builtInAgent('omp')]) })
+    const codex = records.createChat({ folder: REPO, agent: 'codex', role: 'orchestrator' })
+    const omp = records.createChat({ folder: REPO, agent: 'omp', role: 'orchestrator' })
+    expect([codex.surface, hasMailbox(codex), hasMailbox(codex, 'codex')]).toEqual(['gui', false, false])
+    expect([omp.surface, hasMailbox(omp, 'omp')]).toEqual(['gui', true])
+  })
+
   it('deletes the mailbox first, then the bindings, OMP’s folder and the record', async () => {
     const steps: string[] = []
     const fs = memoryChatFs()

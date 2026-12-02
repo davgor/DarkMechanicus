@@ -40,20 +40,21 @@ describe('ChatHeader GUI switch', () => {
     expect(gui()).toBeNull()
   })
 
-  it('keeps the GUI switch for a chat that can switch', () => {
-    render(<ChatHeader chat={chat} agentName="Claude Code" fact="Running" surfaceTarget={target} />)
+  it.each(['claude', 'omp', 'codex'] as const)('offers a %s chat on its terminal the switch back to the GUI', (agentKind) => {
+    render(<ChatHeader chat={chatRecord({ id: 'c', title: 'Fix the build', agent: agentKind })} agentName="Agent" fact="Running"
+      surfaceTarget={{ ...target, agentKind }} />)
     expect(gui()).not.toBeNull()
   })
 
-  it.each(['claude', 'omp'] as const)('offers the GUI switch for a %s tooling repair (Techmarine) chat', (agentKind) => {
+  it.each(['claude', 'omp', 'codex'] as const)('offers the GUI switch for a %s tooling repair (Techmarine) chat', (agentKind) => {
     render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Techmarine: get_ticket', role: 'orchestrator', agent: agentKind, repairIncidentId: 'ti_1' })}
       agentName="Agent" fact="Running" surfaceTarget={{ ...target, agentKind }} />)
     expect(gui()).not.toBeNull()
   })
 
-  it('renders no GUI switch for a tooling repair chat whose agent has no GUI protocol', () => {
-    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Repair', agent: 'codex', repairIncidentId: 'ti_1' })}
-      agentName="Codex" fact="Running" surfaceTarget={{ ...target, agentKind: 'codex' }} />)
+  it.each(['cursor', 'autonomous', 'custom', undefined] as const)('renders no GUI switch for a %s chat, which has no GUI protocol', (agentKind) => {
+    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Repair', agent: agentKind ?? 'gone', repairIncidentId: 'ti_1' })}
+      agentName="Agent" fact="Running" surfaceTarget={{ ...target, agentKind }} />)
     expect(gui()).toBeNull()
   })
 })
