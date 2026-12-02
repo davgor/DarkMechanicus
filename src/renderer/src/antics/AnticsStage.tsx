@@ -59,7 +59,7 @@ const HEAD_GAP = 8
 export const MIN_TRANSCRIPT = 240
 
 /** How far the floor band opens: over the standing floor props and dooders, over the dooders only, or not at all. */
-export type BandTier = 'props' | 'dooders' | 'closed'
+type BandTier = 'props' | 'dooders' | 'closed'
 
 /**
  * How far the scene rises above its floor line, in px, at each tier the floor band may open to, in the order tried:
@@ -67,7 +67,7 @@ export type BandTier = 'props' | 'dooders' | 'closed'
  * dooder, and `dooders`, the tallest dooder at the scene's unit (`DOODER_RISE`, the DM-1084 band). Ladders and
  * platforms are climbable surfaces that run up behind the pane by design: no floor prop.
  */
-export function floorRises(layout: SceneLayout): Array<{ tier: BandTier; rise: number }> {
+function floorRises(layout: SceneLayout): Array<{ tier: BandTier; rise: number }> {
   const dooder = DOODER_RISE * layout.unit
   const standing = layout.props.filter((prop) => prop.layer === 'floor' && prop.image !== 'ladder')
   return [{ tier: 'props', rise: Math.max(dooder, ...standing.map((prop) => layout.floorY - prop.box.y)) }, { tier: 'dooders', rise: dooder }]
