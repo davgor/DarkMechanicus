@@ -29,6 +29,19 @@ vi.mock('../../core/repo/git', async importOriginal => {
   }) }
 })
 
+// The provisioning journal, its exact files and the setup storage write durably (`flush: true`, `fsyncSync`). Like the
+// workspaces here (TEST_STORAGE) and the fixture git runs (GIT_TEST_FSYNC=0), these disposable folders need real writes
+// and renames, not power-loss flushes: the 31 syncs of one creation stalled the event loop for seconds on a loaded
+// Windows runner and ran the real-world test past its timeout (CI run 46962908037).
+vi.mock('node:fs', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const writeFileSync: typeof actual.writeFileSync = (file, data, options) =>
+    actual.writeFileSync(file, data, typeof options === 'object' && options !== null ? { ...options, flush: false } : options)
+  const fsyncSync: typeof actual.fsyncSync = () => undefined
+  const unsynced = { ...actual, writeFileSync, fsyncSync }
+  return { ...unsynced, default: unsynced }
+})
+
 function gitIn(path: string, ...args: string[]): string {
   const trace = forgeTimingForPath(path)
   return trace ? trace.observe('git:fixture:' + gitTimingLabel(args), () => realGitIn(path, ...args)) : realGitIn(path, ...args)
