@@ -37,7 +37,7 @@ import * as plans from './cultPlanRecords'
 import type { FoundingFiles } from './cultRules'
 import * as jobs from './cultJobs'
 import type { CultJobDetail, JobState } from '../../shared/cults/jobs'
-import type { CultRecordJobArgs, CultRecordVerdictArgs } from '../../shared/cults/cultControl'
+import type { CultRecordFactCheckArgs, CultRecordJobArgs, CultRecordVerdictArgs } from '../../shared/cults/cultControl'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
@@ -100,6 +100,22 @@ export interface CultStore {
   recordVerdict(runId: string, chatId: string, verdict: CultRecordVerdictArgs): { jobId: string; verdict: 'keep' | 'reject'; state: JobState }
   /** Job hunt: takes a job off the board with a reason and its `job_withdrawn` event. */
   withdrawJob(runId: string, chatId: string, withdrawal: { jobId: string; reason: string }): { jobId: string; state: 'withdrawn' }
+  /** Job hunt: the next resume revision of a kept job (`job_not_kept`), its bytes kept as an immutable copy, with its event. */
+  recordResume(runId: string, chatId: string, resume: jobs.ResumeInput): { revision: number; sha256: string }
+  /** Job hunt: a fact check of the job's latest resume revision, named by its sha256 (`resume_stale` else), with its event. */
+  recordFactCheck(runId: string, chatId: string, check: CultRecordFactCheckArgs): { jobId: string; verdict: 'verified' | 'refuted'; state: JobState }
+}
+
+/** The Job hunt board's half of the store (`cultJobs.ts`). */
+function jobBoard(ctx: StoreContext): Pick<CultStore, 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> {
+  return {
+    listJobs: (runId) => jobs.listJobs(ctx, runId),
+    recordJob: (runId, chatId, job) => jobs.recordJob(ctx, runId, chatId, job),
+    recordVerdict: (runId, chatId, verdict) => jobs.recordVerdict(ctx, runId, chatId, verdict),
+    withdrawJob: (runId, chatId, withdrawal) => jobs.withdrawJob(ctx, runId, chatId, withdrawal),
+    recordResume: (runId, chatId, resume) => jobs.recordResume(ctx, runId, chatId, resume),
+    recordFactCheck: (runId, chatId, check) => jobs.recordFactCheck(ctx, runId, chatId, check)
+  }
 }
 
 export function createCultStore(options: { db: Db; now?: () => string; documents?: StoreContext['documents'] }): CultStore {
@@ -145,9 +161,6 @@ export function createCultStore(options: { db: Db; now?: () => string; documents
     getPlanBinding: (runId) => plans.getPlanBinding(ctx, runId),
     recordSynthesis: (runId, memberChatId, input) => plans.recordSynthesis(ctx, runId, memberChatId, input),
     latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId),
-    listJobs: (runId) => jobs.listJobs(ctx, runId),
-    recordJob: (runId, chatId, job) => jobs.recordJob(ctx, runId, chatId, job),
-    recordVerdict: (runId, chatId, verdict) => jobs.recordVerdict(ctx, runId, chatId, verdict),
-    withdrawJob: (runId, chatId, withdrawal) => jobs.withdrawJob(ctx, runId, chatId, withdrawal)
+    ...jobBoard(ctx)
   }
 }

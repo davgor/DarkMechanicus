@@ -161,7 +161,8 @@ describe('the cult role of a launch', () => {
     const client = {} as DmClient
 
     expect(cultTools(client, fakeType, 'acolyte').map((tool) => tool.name)).toEqual([
-      'cult_status', 'cult_conclude_service', 'cult_shrine', 'cult_record_job', 'cult_record_verdict', 'cult_list_jobs'
+      'cult_status', 'cult_conclude_service', 'cult_shrine', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check',
+      'cult_list_jobs'
     ])
     expect(cultTools(client, fakeType, undefined)).toEqual([])
   })

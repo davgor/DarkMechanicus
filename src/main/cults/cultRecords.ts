@@ -28,8 +28,8 @@ import { type EndReason, type PetitionState, type RunClock, type RunState } from
 export interface StoreContext {
   db: Db
   now: () => string
-  /** Founding documents' staged and stored files; absent where no cult keeps any (a cult listing documents is refused). */
-  documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult' | 'storedFile'>
+  /** Founding documents' staged and stored files, and run resumes; absent where no cult keeps any (a cult listing documents is refused). */
+  documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult' | 'storedFile' | 'storeResume'>
 }
 
 export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co' | 'cd' | 'cj' | 'cv'): string => `${prefix}_${newUlid()}`

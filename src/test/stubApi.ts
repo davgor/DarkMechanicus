@@ -47,6 +47,8 @@ const COMMAND_FLAGS: Record<CommandName, true> = {
   cultRecordVerdict: true,
   cultWithdrawJob: true,
   cultListJobs: true,
+  cultRecordResume: true,
+  cultRecordFactCheck: true,
   getProject: true,
   standardizeProjectWork: true,
   setDeliveryStandards: true,

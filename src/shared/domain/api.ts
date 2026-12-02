@@ -8,8 +8,8 @@ import type { NameChatArgs } from '../agents/chatNaming'
 import type { ToolingRecoveryInput, ToolingRecoveryResult } from '../agents/toolingRecovery'
 import type { BrowserActionResult, BrowserArgs, BrowserReadResult, BrowserStatusResult } from '../browser/browserControl'
 import type {
-  CultAcolytesResult, CultListJobsResult, CultOrderAllResult, CultPetitionArgs, CultRecordJobArgs, CultRecordSynthesisArgs, CultRecordVerdictArgs,
-  CultRetireWorkerTypeArgs, CultStatusResult, CultSummonArgs, CultSummonResult, CultWorkerTypesResult
+  CultAcolytesResult, CultListJobsResult, CultOrderAllResult, CultPetitionArgs, CultRecordFactCheckArgs, CultRecordJobArgs, CultRecordResumeArgs,
+  CultRecordSynthesisArgs, CultRecordVerdictArgs, CultRetireWorkerTypeArgs, CultStatusResult, CultSummonArgs, CultSummonResult, CultWorkerTypesResult
 } from '../cults/cultControl'
 import type { JobState } from '../cults/jobs'
 import type { SavePermissionRequestView } from './savePermissions'
@@ -564,6 +564,10 @@ export interface CommandApi {
   cultWithdrawJob(input: { jobId: string; reason: string }): Promise<{ jobId: string; state: 'withdrawn' }>
   /** Job hunt, any member: the board with each job's state and latest verdicts, or the jobs in one state. */
   cultListJobs(input: { state?: JobState }): Promise<CultListJobsResult>
+  /** Job hunt, slot `outsourcing_recruiter`: records the next targeted resume revision of a kept job from a work-dir .md file. */
+  cultRecordResume(input: CultRecordResumeArgs): Promise<{ revision: number; sha256: string }>
+  /** Job hunt, slot `fact_checker`: verifies or refutes the job's latest resume revision, named by its sha256 (`resume_stale` else). */
+  cultRecordFactCheck(input: CultRecordFactCheckArgs): Promise<{ jobId: string; verdict: 'verified' | 'refuted'; state: JobState }>
   // Discovery and repository lifecycle
   getCapabilities(): Promise<CapabilitiesView>
   getProject(): Promise<ProjectView>

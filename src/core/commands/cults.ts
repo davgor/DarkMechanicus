@@ -3,9 +3,10 @@ import { COMMAND_SCHEMAS } from '../commandSchemas'
 import { DomainError } from '../errors'
 import {
   cultAcolytesResultSchema, cultConcludeRunResultSchema, cultConcludeServiceResultSchema, cultDismissResultSchema, cultListJobsResultSchema,
-  cultOrderAllResultSchema, cultPetitionResultSchema, cultRecordJobResultSchema, cultRecordVerdictResultSchema, cultStatusResultSchema,
-  cultSummonResultSchema, cultRetireWorkerTypeResultSchema, cultShrineResultSchema, cultSynthesisResultSchema, cultWithdrawJobResultSchema,
-  cultWorkerTypeResultSchema, cultWorkerTypesResultSchema, type CultOperation, type CultOperationName
+  cultOrderAllResultSchema, cultPetitionResultSchema, cultRecordFactCheckResultSchema, cultRecordJobResultSchema, cultRecordResumeResultSchema,
+  cultRecordVerdictResultSchema, cultStatusResultSchema, cultSummonResultSchema, cultRetireWorkerTypeResultSchema, cultShrineResultSchema,
+  cultSynthesisResultSchema, cultWithdrawJobResultSchema, cultWorkerTypeResultSchema, cultWorkerTypesResultSchema, type CultOperation,
+  type CultOperationName
 } from '../../shared/cults/cultControl'
 import type { z } from 'zod'
 import type { CommandTable, WorkspaceCore } from './types'
@@ -111,5 +112,15 @@ export const cultCommands = {
     schema: COMMAND_SCHEMAS.cultListJobs,
     mutates: false,
     run: (core, input) => relay(core, op('cult_list_jobs', input), cultListJobsResultSchema)
+  },
+  cultRecordResume: {
+    schema: COMMAND_SCHEMAS.cultRecordResume,
+    mutates: false,
+    run: (core, input) => relay(core, op('cult_record_resume', input), cultRecordResumeResultSchema)
+  },
+  cultRecordFactCheck: {
+    schema: COMMAND_SCHEMAS.cultRecordFactCheck,
+    mutates: false,
+    run: (core, input) => relay(core, op('cult_record_fact_check', input), cultRecordFactCheckResultSchema)
   }
 } satisfies Partial<CommandTable>

@@ -53,6 +53,8 @@ export const COMMAND_CAPABILITIES: Readonly<Record<CommandName, Capability>> = {
   cultRecordVerdict: 'cult.act',
   cultWithdrawJob: 'cult.act',
   cultListJobs: 'cult.act',
+  cultRecordResume: 'cult.act',
+  cultRecordFactCheck: 'cult.act',
   getCapabilities: 'read',
   getProject: 'read',
   standardizeProjectWork: 'project.definition_of_done',

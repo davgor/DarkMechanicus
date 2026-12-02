@@ -1684,12 +1684,12 @@ describe('Skitarii cult tools', () => {
     const magos = fakePi()
     attachMessaging(magos.pi, createDmClient(realDeps()), fakeTimers(), role('magos'))
     expect(magos.tools.map((tool) => tool.name)).toEqual([...MAIL_TOOL_NAMES, DM_CALL_TOOL_NAME, 'recover_tooling', ...MAGOS_CULT_TOOLS])
-    const acolyteOnly = ['cult_conclude_service', 'cult_record_job', 'cult_record_verdict']
+    const acolyteOnly = ['cult_conclude_service', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check']
     for (const name of Object.values(CULT_TOOLS)) if (!acolyteOnly.includes(name)) expect(magos.tools.map((tool) => tool.name)).toContain(name)
     const acolyte = fakePi()
     attachMessaging(acolyte.pi, createDmClient(realDeps()), fakeTimers(), role('acolyte'))
     expect(acolyte.tools.map((tool) => tool.name).filter((name) => name.startsWith('cult_'))).toEqual(['cult_status', 'cult_conclude_service', 'cult_shrine', ...acolyteOnly.slice(1), 'cult_list_jobs'])
-    expect([magos.tools.length, acolyte.tools.length]).toEqual([MAIL_TOOL_NAMES.length + 2 + 14, MAIL_TOOL_NAMES.length + 2 + 6])
+    expect([magos.tools.length, acolyte.tools.length]).toEqual([MAIL_TOOL_NAMES.length + 2 + 14, MAIL_TOOL_NAMES.length + 2 + 8])
     for (const tool of [...magos.tools, ...acolyte.tools]) expect(tool.parameters).toMatchObject({ type: 'object', additionalProperties: false })
   })
 

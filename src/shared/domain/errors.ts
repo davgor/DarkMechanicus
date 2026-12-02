@@ -105,6 +105,10 @@ export const DOMAIN_ERROR_CODES = [
   'job_duplicate',
   'job_rejected',
   'verdict_exists',
+  /** A targeted resume that is no UTF-8 .md file of the work dir, one for a job never kept, a fact check of an older revision. */
+  'resume_refused',
+  'job_not_kept',
+  'resume_stale',
   // Cult founding documents (`src/main/cults/cultDocuments.ts`).
   'document_type',
   'document_too_large',

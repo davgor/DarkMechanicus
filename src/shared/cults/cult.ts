@@ -71,7 +71,11 @@ const CULT_EVENT_KINDS = [
   'job_recorded',
   'job_kept',
   'job_rejected',
-  'job_withdrawn'
+  'job_withdrawn',
+  /** A targeted resume revision recorded for a kept job, and a Fact Checker's verdict on the latest one. */
+  'resume_recorded',
+  'fact_check_verified',
+  'fact_check_refuted'
 ] as const
 export type CultEventKind = (typeof CULT_EVENT_KINDS)[number]
 

@@ -65,6 +65,11 @@ export interface CultDocuments {
   removeCult(cultId: string): void
   /** The absolute path of the cult's stored file for a document; null when the file is missing. */
   storedFile(cultId: string, meta: Pick<DocumentMeta, 'mime' | 'sha256'>): string | null
+  /**
+   * Keeps a targeted resume's bytes as `<cultId>/runs/<runId>/resumes/<sha256>.md` (directories 0700, file 0600),
+   * content-addressed and never rewritten; returns its sha256 and path.
+   */
+  storeResume(cultId: string, runId: string, bytes: Uint8Array): { sha256: string; path: string }
 }
 
 const EXTENSIONS: Readonly<Record<CultDocumentMime, readonly string[]>> = {
@@ -178,6 +183,9 @@ function within(root: string, path: string): boolean {
 }
 
 const CULT_ID = /^ct_[0-9a-z]{26}$/
+const RUN_ID = /^cr_[0-9a-z]{26}$/
+/** Under a cult's directory, what its runs keep (targeted resumes); never a founding document, so `retain` leaves it. */
+const RUNS_DIR = 'runs'
 const STAGED_ID = /^cd_[0-9a-z]{26}$/
 
 function cultDir(root: string, cultId: string): string {
@@ -206,7 +214,7 @@ function storedFiles(
   pending: Map<string, DocumentMeta>,
   stagedFile: (stagedId: string) => string,
   privateDir: (path: string) => void
-): Pick<CultDocuments, 'claim' | 'retain' | 'removeCult' | 'storedFile'> {
+): Pick<CultDocuments, 'claim' | 'retain' | 'removeCult' | 'storedFile' | 'storeResume'> {
   const fileOf = (dir: string, meta: Pick<DocumentMeta, 'mime' | 'sha256'>): string => join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
   return {
     claim(cultId, stagedIds) {
@@ -229,13 +237,24 @@ function storedFiles(
       const dir = cultDir(root, cultId)
       if (!existsSync(dir)) return
       for (const file of readdirSync(dir)) {
-        if (!keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
+        if (file !== RUNS_DIR && !keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
       }
     },
     removeCult: (cultId) => rmSync(cultDir(root, cultId), { recursive: true, force: true }),
     storedFile(cultId, meta) {
       const path = fileOf(cultDir(root, cultId), meta)
       return existsSync(path) ? path : null
+    },
+    storeResume(cultId, runId, bytes) {
+      if (!RUN_ID.test(runId)) throw new Error(`${JSON.stringify(runId)} is not a run id.`)
+      const cult = cultDir(root, cultId)
+      const runDir = join(cult, RUNS_DIR, runId)
+      const dir = join(runDir, 'resumes')
+      for (const path of [root, cult, join(cult, RUNS_DIR), runDir, dir]) privateDir(path)
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      const path = join(dir, `${sha256}.md`)
+      if (!existsSync(path)) writeFileSync(path, bytes, { mode: 0o600, flag: 'wx' })
+      return { sha256, path }
     }
   }
 }

@@ -74,6 +74,8 @@ const PROBES: Record<CommandName, unknown> = {
   cultRecordVerdict: { jobId: 'cj_1', verdict: 'keep', reason: 'Fits.' },
   cultWithdrawJob: { jobId: 'cj_1', reason: 'Closed.' },
   cultListJobs: {},
+  cultRecordResume: { jobId: 'cj_1', path: 'resume.md', changeSummary: 'Led with Go.' },
+  cultRecordFactCheck: { jobId: 'cj_1', resumeSha256: 'a'.repeat(64), verdict: 'verified', findings: 'Every claim holds.' },
   getCapabilities: undefined,
   getProject: undefined,
   standardizeProjectWork: { expectedRevision: 1, includeInProgress: false },

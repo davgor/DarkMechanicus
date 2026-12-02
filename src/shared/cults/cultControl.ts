@@ -60,7 +60,9 @@ export const CULT_OPERATION_NAMES = [
   'cult_record_job',
   'cult_record_verdict',
   'cult_withdraw_job',
-  'cult_list_jobs'
+  'cult_list_jobs',
+  'cult_record_resume',
+  'cult_record_fact_check'
 ] as const
 export type CultOperationName = (typeof CULT_OPERATION_NAMES)[number]
 
@@ -183,6 +185,23 @@ export const cultWithdrawJobArgsSchema = z.strictObject({
 /** The run's board, or only the jobs in one state. */
 export const cultListJobsArgsSchema = z.strictObject({ state: z.enum(JOB_STATES).optional() })
 
+/** The Outsourcing recruiter's targeted resume for a kept job (slot `outsourcing_recruiter`): one .md file of the work dir. */
+export const cultRecordResumeArgsSchema = z.strictObject({
+  jobId: id.describe('The job (cj_<id>).'),
+  path: z.string().min(1).max(4096).regex(LINE, 'Use one path.').describe('The .md file, relative to the run\'s work dir or absolute inside it: UTF-8, at most 256 KiB.'),
+  changeSummary: z.string().trim().min(1).max(4000).regex(LONG_TEXT).describe('What changed from the founding resume, at most 4000 characters.')
+})
+export type CultRecordResumeArgs = z.infer<typeof cultRecordResumeArgsSchema>
+
+/** The Fact Checker's verdict on one resume revision, named by its sha256 (slot `fact_checker`). */
+export const cultRecordFactCheckArgsSchema = z.strictObject({
+  jobId: id.describe('The job (cj_<id>).'),
+  resumeSha256: z.string().regex(/^[0-9a-f]{64}$/).describe('The sha256 of the resume revision checked: the job\'s latest.'),
+  verdict: z.enum(['verified', 'refuted']),
+  findings: z.string().trim().min(1).max(8000).regex(LONG_TEXT).describe('What was checked against the founding documents, at most 8000 characters.')
+})
+export type CultRecordFactCheckArgs = z.infer<typeof cultRecordFactCheckArgsSchema>
+
 const operation = <N extends CultOperationName, A extends z.ZodType>(op: N, args: A) => z.strictObject({ op: z.literal(op), args })
 
 /** Each cult operation as the pipe carries it, without the request's authority fields. */
@@ -203,7 +222,9 @@ export const CULT_OPERATION_SCHEMAS = [
   operation('cult_record_job', cultRecordJobArgsSchema),
   operation('cult_record_verdict', cultRecordVerdictArgsSchema),
   operation('cult_withdraw_job', cultWithdrawJobArgsSchema),
-  operation('cult_list_jobs', cultListJobsArgsSchema)
+  operation('cult_list_jobs', cultListJobsArgsSchema),
+  operation('cult_record_resume', cultRecordResumeArgsSchema),
+  operation('cult_record_fact_check', cultRecordFactCheckArgsSchema)
 ] as const
 export type CultOperation = z.infer<(typeof CULT_OPERATION_SCHEMAS)[number]>
 
@@ -229,10 +250,14 @@ export const ACOLYTE_OPERATIONS: readonly CultOperationName[] = ['cult_conclude_
  */
 export const SLOT_OPERATIONS: Readonly<Partial<Record<CultOperationName, string>>> = {
   cult_record_job: 'job_hunter',
-  cult_record_verdict: 'disgruntled_recruiter'
+  cult_record_verdict: 'disgruntled_recruiter',
+  cult_record_resume: 'outsourcing_recruiter',
+  cult_record_fact_check: 'fact_checker'
 }
 /** The operations of a `job_hunt` run only: `invalid_state` in any other archetype. */
-export const JOB_HUNT_OPERATIONS: readonly CultOperationName[] = ['cult_record_job', 'cult_record_verdict', 'cult_withdraw_job', 'cult_list_jobs']
+export const JOB_HUNT_OPERATIONS: readonly CultOperationName[] = [
+  'cult_record_job', 'cult_record_verdict', 'cult_withdraw_job', 'cult_list_jobs', 'cult_record_resume', 'cult_record_fact_check'
+]
 /** The operations whose text runs past the shared request bound: a 32 KiB chronicle, report or synthesis, a 16 KiB order. */
 export const LONG_TEXT_OPERATIONS: readonly string[] = ['cult_conclude_run', 'cult_conclude_service', 'cult_order_all', 'cult_record_synthesis']
 
@@ -366,6 +391,10 @@ const jobVerdictResult = z.strictObject({
 export const cultRecordJobResultSchema = z.strictObject({ jobId: z.string().max(80) })
 export const cultRecordVerdictResultSchema = z.strictObject({ jobId: z.string().max(80), verdict: z.enum(['keep', 'reject']), state: z.enum(JOB_STATES) })
 export const cultWithdrawJobResultSchema = z.strictObject({ jobId: z.string().max(80), state: z.literal('withdrawn') })
+const sha256Result = z.string().regex(/^[0-9a-f]{64}$/)
+/** The recorded resume revision and the sha256 of its stored, immutable copy: the hash a fact check names. */
+export const cultRecordResumeResultSchema = z.strictObject({ revision: z.number().int().min(1), sha256: sha256Result })
+export const cultRecordFactCheckResultSchema = z.strictObject({ jobId: z.string().max(80), verdict: z.enum(['verified', 'refuted']), state: z.enum(JOB_STATES) })
 /**
  * The board: each job with its derived state and its latest verdict of each kind. Text fields are shortened to keep
  * the reply under the cult reply bound; `total` counts every matching job, `truncated` says whether some were left out.
@@ -378,7 +407,8 @@ export const cultListJobsResultSchema = z.strictObject({
     url: z.string().max(2000),
     state: z.enum(JOB_STATES),
     recruiter: jobVerdictResult.nullable(),
-    factCheck: jobVerdictResult.nullable(),
+    factCheck: jobVerdictResult.extend({ resumeSha256: sha256Result }).nullable(),
+    resume: z.strictObject({ revision: z.number().int().min(1), sha256: sha256Result, changeSummary: z.string().max(4000) }).nullable(),
     withdrawnReason: z.string().max(2000).nullable()
   })).max(MAX_LISTED_JOBS),
   total: z.number().int().min(0),
@@ -404,7 +434,9 @@ export const CULT_RESULT_SCHEMAS = [
   cultRecordJobResultSchema,
   cultRecordVerdictResultSchema,
   cultWithdrawJobResultSchema,
-  cultListJobsResultSchema
+  cultListJobsResultSchema,
+  cultRecordResumeResultSchema,
+  cultRecordFactCheckResultSchema
 ] as const
 
 // --- errors ----------------------------------------------------------------------------------------------------
@@ -433,6 +465,9 @@ export const CULT_ERROR_CODES = [
   'job_duplicate',
   'job_rejected',
   'verdict_exists',
+  'resume_refused',
+  'job_not_kept',
+  'resume_stale',
   'invalid_state'
 ] as const satisfies readonly DomainErrorCode[]
 type CultErrorCode = (typeof CULT_ERROR_CODES)[number]
@@ -461,6 +496,9 @@ export const CULT_ERROR_MESSAGES: Readonly<Record<CultErrorCode, string>> = {
   job_duplicate: 'This run already recorded a job with that URL. List them with cult_list_jobs.',
   job_rejected: 'The recruiter rejected that job; a reject is final.',
   verdict_exists: 'The recruiter already kept that job.',
+  resume_refused: 'A resume is one UTF-8 .md file of at most 256 KiB inside this run\'s work dir (no symlink or .. out of it).',
+  job_not_kept: 'Only a job the recruiter kept takes a targeted resume.',
+  resume_stale: 'That is not the job\'s latest resume revision. List the jobs with cult_list_jobs and check the latest sha256.',
   invalid_state: 'The run is not in a state that allows this.'
 }
 
