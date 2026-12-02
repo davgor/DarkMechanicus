@@ -2,14 +2,15 @@
  * Reads attachment image files back into the database on reconcile. Records name their images by metadata only, so a
  * row can arrive without bytes (`data` NULL); this fills it from `attachments/<sha256>.<ext>` in the folder that owns it.
  * Every file is untrusted: the folder and each file must be contained (no links), the folder is bounded in files and
- * bytes, and a file counts only when its hash matches its name and its bytes are a PNG or JPEG of the declared type.
+ * bytes, and a file counts only when its hash matches its name and its bytes are a PNG, JPEG, PDF or Markdown document
+ * of the type its extension declares.
  * An image whose file is missing, corrupt or refused is flagged missing instead of failing the import.
  */
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import type { AttachmentMime, AttachmentOwnerKind, AttachmentRef, SessionRole } from '../../shared/domain/views'
 import { contentHash } from '../canonical'
-import { inspectImageBytes, MAX_IMAGE_BYTES } from '../attachments/intake'
+import { inspectAttachmentBytes, MAX_IMAGE_BYTES } from '../attachments/intake'
 import type { Db } from '../db/database'
 import { attachmentRef } from '../schemas'
 import type { FileHashCache } from './fileHashes'
@@ -24,8 +25,8 @@ const MAX_ATTACHMENT_FILES_PER_FOLDER = 2_000
 /** At most this many bytes of image files in one `attachments/` folder. */
 const MAX_ATTACHMENT_BYTES_PER_FOLDER = 512 * 1024 * 1024
 
-const FILE_NAME = /^([0-9a-f]{64})\.(png|jpg)$/
-const EXTENSION_MIME = { png: 'image/png', jpg: 'image/jpeg' } as const
+const FILE_NAME = /^([0-9a-f]{64})\.(png|jpg|pdf|md)$/
+const EXTENSION_MIME = { png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', md: 'text/markdown' } as const
 
 interface FileEnv {
   layout: RepoLayout
@@ -52,8 +53,8 @@ interface VerifiedFile {
   stamp: string | null
   bytes: Uint8Array
   mime: string
-  width: number
-  height: number
+  width: number | null
+  height: number | null
 }
 
 /** Who staged an image, as its sidecar says; a sidecar that is missing or invalid is simply absent. */
@@ -78,8 +79,8 @@ interface AttachmentRow {
   sha256: string
   mime: AttachmentMime
   bytes: number
-  width: number
-  height: number
+  width: number | null
+  height: number | null
   missing: number
   stored_bytes: number | null
   owner_kind: AttachmentOwnerKind
@@ -103,6 +104,14 @@ function sizeProblem(env: FileEnv, dir: string, names: string[]): string | null 
     : null
 }
 
+/** Inspects verified-hash bytes as the type the file's extension declares; returns why they are refused, or the type. */
+function inspectDeclared(bytes: Uint8Array, extension: string): Pick<VerifiedFile, 'mime' | 'width' | 'height'> | string {
+  const declared = EXTENSION_MIME[extension as keyof typeof EXTENSION_MIME]
+  const inspected = inspectAttachmentBytes(bytes, declared === 'text/markdown' ? declared : undefined)
+  if (inspected.mime !== declared) return `is a ${inspected.mime} file named as ${declared}`
+  return 'width' in inspected ? inspected : { mime: inspected.mime, width: null, height: null }
+}
+
 /** Reads and checks one file; returns why it is refused, or the verified bytes. */
 function verifyFile(env: FileEnv, path: string, name: string, match: RegExpExecArray): VerifiedFile | string {
   try {
@@ -118,9 +127,8 @@ function verifyFile(env: FileEnv, path: string, name: string, match: RegExpExecA
     if (createHash('sha256').update(bytes).digest('hex') !== match[1]) {
       return `does not hold the bytes its name (${name}) says: the hash differs`
     }
-    const inspected = inspectImageBytes(bytes)
-    const declared = EXTENSION_MIME[match[2] as 'png' | 'jpg']
-    if (inspected.mime !== declared) return `is a ${inspected.mime} image named as ${declared}`
+    const inspected = inspectDeclared(bytes, match[2]!)
+    if (typeof inspected === 'string') return inspected
     const stamp = env.fs.fileStamp(path)
     return { path, stamp: before === stamp ? stamp : null, bytes, ...inspected }
   } catch (error: unknown) {

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { inspectImageBytes, MAX_IMAGE_BYTES } from '../attachments/intake'
+import { inspectAttachmentBytes, MAX_IMAGE_BYTES } from '../attachments/intake'
 import { attachmentRefOfColumns, type AttachmentRefColumns } from '../attachments/refs'
 import { canonicalJson, contentHash, prettyJson } from '../canonical'
 import type { Db } from '../db/database'
@@ -13,7 +13,7 @@ import { insertOwnedRow } from './attachmentImport'
 import type { FileHashCache } from './fileHashes'
 import { ATTACHMENT_SIDECAR_NAME, loadStoredAttachment, writeAttachmentBytes } from './attachmentFiles'
 import { writeFileSafely } from './finalizer'
-import { assertContained, displayPath } from './paths'
+import { ATTACHMENT_EXTENSIONS, assertContained, displayPath } from './paths'
 import { attachmentSidecar, readOwnedRecord } from './portable'
 import type { FsAdapter, RepoLayout } from './types'
 
@@ -31,8 +31,8 @@ type Archive = z.infer<typeof archiveSchema>
 interface Env { db: Db; fs: FsAdapter; layout: RepoLayout; fileHashes?: FileHashCache }
 
 function directory(layout: RepoLayout): string { return join(layout.dmDir, 'recovered-attachments') }
-function imagePath(layout: RepoLayout, record: Archive): string {
-  return join(directory(layout), `${record.attachment.sha256}.${record.attachment.mime === 'image/png' ? 'png' : 'jpg'}`)
+function attachmentPath(layout: RepoLayout, record: Archive): string {
+  return join(directory(layout), `${record.attachment.sha256}.${ATTACHMENT_EXTENSIONS[record.attachment.mime]}`)
 }
 
 interface StoredArchive {
@@ -66,9 +66,11 @@ function recordOf(db: Db, id: string): Archive {
 function verifyBytes(record: Archive, bytes: Uint8Array): void {
   const ref = record.attachment
   if (createHash('sha256').update(bytes).digest('hex') !== ref.sha256) fail('conflict', `Recovered attachment ${ref.id} bytes do not match its sha256.`)
-  const inspected = inspectImageBytes(bytes)
-  if (bytes.byteLength !== ref.bytes || inspected.mime !== ref.mime || inspected.width !== ref.width || inspected.height !== ref.height) {
-    fail('conflict', `Recovered attachment ${ref.id} image does not match its metadata.`)
+  const inspected = inspectAttachmentBytes(bytes, ref.mime === 'text/markdown' ? ref.mime : undefined)
+  const width = 'width' in inspected ? inspected.width : undefined
+  const height = 'height' in inspected ? inspected.height : undefined
+  if (bytes.byteLength !== ref.bytes || inspected.mime !== ref.mime || width !== ref.width || height !== ref.height) {
+    fail('conflict', `Recovered attachment ${ref.id} bytes do not match its metadata.`)
   }
 }
 
@@ -78,15 +80,15 @@ export function exportRecoveredAttachment(env: Env, id: string): void {
   const stored = loadStoredAttachment(env.db, id)
   if (stored.data === null) fail('not_found', `The bytes of recovered attachment ${id} are missing.`)
   verifyBytes(record, stored.data)
-  writeAttachmentBytes(env, stored, imagePath(env.layout, record))
+  writeAttachmentBytes(env, stored, attachmentPath(env.layout, record))
   writeFileSafely(env, join(directory(env.layout), `${id}.json`), prettyJson(record))
 }
 
 function readBytes(env: Env, record: Archive): Uint8Array {
-  const path = imagePath(env.layout, record)
+  const path = attachmentPath(env.layout, record)
   assertContained(env.layout, env.fs, path)
   const size = env.fs.fileSize(path)
-  if (size < 1 || size > MAX_IMAGE_BYTES || size !== record.attachment.bytes) fail('import_rejected', `Recovered attachment ${record.attachment.id} has missing or invalid image bytes.`)
+  if (size < 1 || size > MAX_IMAGE_BYTES || size !== record.attachment.bytes) fail('import_rejected', `Recovered attachment ${record.attachment.id} has missing or invalid bytes.`)
   const bytes = env.fs.readFileBytes(path)
   verifyBytes(record, bytes)
   return bytes
@@ -108,7 +110,7 @@ export function readRecoveredAttachmentBytes(env: Env, id: string): Uint8Array {
 }
 
 function archiveStamp(env: Env, sidecar: string, archive: Archive): string | null {
-  const image = imagePath(env.layout, archive)
+  const image = attachmentPath(env.layout, archive)
   assertContained(env.layout, env.fs, sidecar)
   assertContained(env.layout, env.fs, image)
   const recordStamp = env.fs.fileStamp(sidecar)

@@ -31,7 +31,8 @@ export interface AttachmentFolder {
   id: string
 }
 
-const ATTACHMENT_EXTENSIONS: Record<AttachmentMime, string> = {
+/** The file extension an attachment of each type is written with. */
+export const ATTACHMENT_EXTENSIONS: Record<AttachmentMime, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
   'application/pdf': 'pdf',
