@@ -185,6 +185,17 @@ describe('set_epic_branch mid-run: normalizing a short start commit, and stale r
     expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed.slice(0, 7)) })).code).toBe('active_run_exists')
   })
 
+  it('refuses a move through a ref named like the short recorded start commit, leaving it unchanged', () => {
+    const { repo, start, squashed } = sceneRepo()
+    const ctx = singleCtx(repo)
+    const short = start.slice(0, 9)
+    // git prefers a ref over an abbreviated object id, so the recorded short id now resolves to another commit.
+    repo.git('tag', short, squashed)
+    const run = runOf(ctx, 'paused', short)
+    expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed) })).code).toBe('active_run_exists')
+    expect(storedBranch(ctx, run.epicId)).toEqual(branch(short))
+  })
+
   it('refuses a correction made against a stale epic revision with conflict', () => {
     const { repo, start } = sceneRepo()
     const ctx = singleCtx(repo)
@@ -196,27 +207,27 @@ describe('set_epic_branch mid-run: normalizing a short start commit, and stale r
   })
 })
 
+/** A folder with repository alpha whose bound epic branch recorded `start`; the run is paused. */
+function folder(start: string) {
+  const scene = sceneRepo()
+  const ctx = createTestCtx({
+    repositories: ['alpha'],
+    gitFor: (repo) => {
+      if (repo !== 'alpha') throw new Error(`No repository ${String(repo)}`)
+      return createGitAdapter(scene.repo.root)
+    }
+  })
+  const own = branch(null)
+  const run = seedRun(ctx, { bundle: plan(), state: 'paused', branch: own })
+  ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([branch(start, { repository: 'alpha' })]), run.epicId)
+  return { ...scene, ctx, run, own }
+}
+
+function alphaBinding(ctx: TestCtx, epicId: string): EpicBranch | undefined {
+  return getEpic(ctx, { epicId }).repositoryBranches?.find((entry) => entry.repository === 'alpha')
+}
+
 describe('set_epic_branch in a folder of repositories', () => {
-  /** A folder with repository alpha whose bound epic branch recorded `start`; the run is paused. */
-  function folder(start: string) {
-    const scene = sceneRepo()
-    const ctx = createTestCtx({
-      repositories: ['alpha'],
-      gitFor: (repo) => {
-        if (repo !== 'alpha') throw new Error(`No repository ${String(repo)}`)
-        return createGitAdapter(scene.repo.root)
-      }
-    })
-    const own = branch(null)
-    const run = seedRun(ctx, { bundle: plan(), state: 'paused', branch: own })
-    ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([branch(start, { repository: 'alpha' })]), run.epicId)
-    return { ...scene, ctx, run, own }
-  }
-
-  function alphaBinding(ctx: TestCtx, epicId: string): EpicBranch | undefined {
-    return getEpic(ctx, { epicId }).repositoryBranches?.find((entry) => entry.repository === 'alpha')
-  }
-
   it("checks the start commit in the named repository and refuses one it does not have", () => {
     const { ctx, run } = folder(UNKNOWN)
     const error = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch('deadbeef', { repository: 'alpha' }) }))
@@ -237,13 +248,26 @@ describe('set_epic_branch in a folder of repositories', () => {
     })
     expect((await baseCheck(ctx, node, { git: repo, commit: squashed, repo: 'alpha' }))?.status).toBe('passed')
   })
+})
 
-  it("refuses to move a repository's resolvable start commit mid-run, and refuses a binding naming another branch", () => {
+describe("set_epic_branch in a folder of repositories: bindings keep the epic's branch name", () => {
+  it("refuses to move a repository's resolvable start commit mid-run, and a binding naming another branch than the epic's", () => {
     const { ctx, run, start, squashed } = folder('0'.repeat(7))
     ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([branch(start, { repository: 'alpha' })]), run.epicId)
     expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed, { repository: 'alpha' }) })).code).toBe('active_run_exists')
     const renamed = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha', name: 'epic/y' }) }))
     expect(renamed).toMatchObject({ code: 'invalid_input', details: { repository: 'alpha', branch: EPIC } })
+    expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha' }))
+  })
+
+  it("realigns a stale repository binding to the epic's own branch, and refuses keeping the stale name", () => {
+    const { ctx, run, start } = folder('0'.repeat(7))
+    const stale = branch(start, { repository: 'alpha', name: 'epic/old' })
+    ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([stale]), run.epicId)
+    ctx.db.run("UPDATE runs SET state = 'canceled' WHERE id = ?", run.runId)
+    const kept = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: stale }))
+    expect(kept).toMatchObject({ code: 'invalid_input', details: { repository: 'alpha', branch: EPIC } })
+    setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha' }) })
     expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha' }))
   })
 })

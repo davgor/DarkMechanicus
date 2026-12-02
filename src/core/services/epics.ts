@@ -395,36 +395,44 @@ function checkStartCommit(ctx: Ctx, branch: EpicBranch): CheckedBranch {
 /**
  * Where a `set_epic_branch` call lands: in a folder of repositories, a branch naming a repository the epic is already
  * bound in replaces that repository's binding (what its increments verify against); anything else is the epic's own
- * branch. A repository's binding keeps the epic's branch name: one that names another branch is refused.
+ * branch. A repository's binding must name the epic's own branch (or, while the epic has none, the branch the entry is
+ * bound to): one naming another branch is refused with `invalid_input`, and a stale entry can be realigned to it.
  */
 function bindingTarget(ctx: Ctx, row: EpicRow, branch: EpicBranch): { bound: EpicBranch | null; repositoryIndex: number | null } {
+  const own = parseJson<EpicBranch | null>(row.branch_json, null)
   if (branch.repository !== null && isRepositoryFolder(ctx)) {
     const bindings = parseJson<EpicBranch[]>(row.repository_branches_json, [])
     const index = bindings.findIndex((entry) => entry.repository === branch.repository)
     const bound = bindings[index]
     if (bound !== undefined) {
-      if (bound.name !== branch.name) {
-        fail('invalid_input', `Repository ${JSON.stringify(branch.repository)} is bound to the epic branch ${bound.name}; its binding can't name another branch.`, {
+      const epicName = own?.name ?? bound.name
+      if (branch.name !== epicName) {
+        fail('invalid_input', `The epic branch is ${epicName}: repository ${JSON.stringify(branch.repository)}'s binding can't name another branch.`, {
           repository: branch.repository,
-          branch: bound.name
+          branch: epicName
         })
       }
       return { bound, repositoryIndex: index }
     }
   }
-  return { bound: parseJson<EpicBranch | null>(row.branch_json, null), repositoryIndex: null }
+  return { bound: own, repositoryIndex: null }
 }
 
 /**
  * The one change allowed to a bound branch while a run uses it: the same branch in the same repository, its start
- * commit moved to one git confirmed, from a recorded one git does not have (a correction) or one naming that same
- * commit (a short id stored in full). Anything else would move work the run already did.
+ * commit moved to one git confirmed, from a recorded one git does not have (a correction) or a short id of that same
+ * commit (stored in full). The recorded id must be a prefix of the resolved commit: git prefers a ref named like a
+ * short id over the object it abbreviates, and such a ref must never move the start. Anything else would move work the
+ * run already did.
  */
 function isStartCommitCorrection(ctx: Ctx, bound: EpicBranch, next: CheckedBranch): boolean {
   if (bound.name !== next.branch.name || bound.repository !== next.branch.repository) return false
   if (bound.startCommit === null || next.startCommitVerified !== true) return false
   const recorded = resolveStartCommit(ctx, bound.repository, bound.startCommit)
-  return recorded.status === 'not_found' || (recorded.status === 'found' && recorded.commit === next.branch.startCommit)
+  return (
+    recorded.status === 'not_found' ||
+    (recorded.status === 'found' && recorded.commit === next.branch.startCommit && recorded.commit.startsWith(bound.startCommit.toLowerCase()))
+  )
 }
 
 function storeBinding(ctx: Ctx, row: EpicRow, branch: EpicBranch, repositoryIndex: number | null): void {
@@ -444,8 +452,10 @@ function storeBinding(ctx: Ctx, row: EpicRow, branch: EpicBranch, repositoryInde
 
 /**
  * Binds the epic branch, its start commit checked against the repository first (`checkStartCommit`). While a run is
- * active, a first binding is allowed, repeating the bound one is a no-op, and the only change is correcting a start
- * commit the repository does not have (`isStartCommitCorrection`); every other change fails with `active_run_exists`.
+ * active: a first binding is allowed; an identical repeat is a no-op; the same branch and repository with a short
+ * start commit normalized to its full id, or with an unresolvable start commit corrected to one git has, is allowed
+ * (`isStartCommitCorrection`); every other change fails with `active_run_exists`. In a folder of repositories, a
+ * repository binding naming a branch other than the epic's fails with `invalid_input` (`bindingTarget`).
  */
 export function setEpicBranch(
   ctx: Ctx,
@@ -460,9 +470,9 @@ export function setEpicBranch(
     const { bound, repositoryIndex } = bindingTarget(ctx, row, next.branch)
     let previousStartCommit: string | null | undefined
     if (bound !== null && activeRun(ctx, row.id) !== null) {
-      // A first binding is allowed mid-run (a run started without a branch needs one to name increments); re-binding a
-      // branch a run is already using is not, but repeating the same binding is a no-op and an unresolvable start
-      // commit can be corrected.
+      // A first binding is allowed mid-run (a run started without a branch needs one to name increments). Of a bound
+      // branch, an identical repeat is a no-op, and only a short start commit normalized to its full id or an
+      // unresolvable one corrected may change; everything else is refused.
       if (contentHash(bound) === contentHash(input.branch) || contentHash(bound) === contentHash(next.branch)) {
         return epicDetail(ctx, row.id)
       }
