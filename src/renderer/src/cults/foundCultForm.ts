@@ -11,7 +11,7 @@ import {
   type WorkerType
 } from '../../../shared/cults/archetypes'
 import type { CultDefinitionInput } from '../../../shared/cults/cultApi'
-import type { CultView } from '../../../shared/cults/cult'
+import type { CultDocumentView, CultView } from '../../../shared/cults/cult'
 import { formatDuration, parseDuration, parseTimeLimit } from '../../../shared/cults/duration'
 import {
   DEFAULT_ACOLYTE_GRACE_MS,
@@ -44,6 +44,10 @@ export interface FoundCultDraft {
   acolyteGrace: string
   magosWindow: string
   slots: RosterSlot[]
+  /** The founding documents the cult keeps or main just staged, in order. */
+  documents: CultDocumentView[]
+  /** Read-only portfolio folders (realpaths), in order. */
+  portfolioFolders: string[]
 }
 
 type DraftField = 'name' | 'charter' | 'folder' | 'target' | 'magosName' | 'timeLimit' | 'cap' | 'acolyteGrace' | 'magosWindow'
@@ -75,7 +79,9 @@ export function newDraft(magosName: string, folderPath: string | null): FoundCul
     cap: String(DEFAULT_CAP),
     acolyteGrace: formatDuration(DEFAULT_ACOLYTE_GRACE_MS),
     magosWindow: formatDuration(DEFAULT_MAGOS_WINDOW_MS),
-    slots: []
+    slots: [],
+    documents: [],
+    portfolioFolders: []
   }
 }
 
@@ -94,7 +100,9 @@ export function draftOf(cult: CultView): FoundCultDraft {
     cap: String(cult.defaultCap),
     acolyteGrace: formatDuration(cult.acolyteGraceMs),
     magosWindow: formatDuration(cult.magosWindowMs),
-    slots: copySlots(cult.slots)
+    slots: copySlots(cult.slots),
+    documents: cult.documents.map((document) => ({ ...document })),
+    portfolioFolders: [...cult.portfolioFolders]
   }
 }
 
@@ -208,7 +216,9 @@ function definitionOf(draft: FoundCultDraft, parsed: Parsed): CultDefinitionInpu
     // Only called with no field errors, and `timing` gives a null ms only together with an error.
     acolyteGraceMs: parsed.grace.ms!,
     magosWindowMs: parsed.window.ms!,
-    ...(sendsSlots ? { slots: draft.slots.map((slot) => ({ ...slot, label: slot.label.trim(), mission: slot.mission.trim() })) } : {})
+    ...(sendsSlots ? { slots: draft.slots.map((slot) => ({ ...slot, label: slot.label.trim(), mission: slot.mission.trim() })) } : {}),
+    documents: draft.documents.map((document) => document.id),
+    portfolioFolders: [...draft.portfolioFolders]
   }
 }
 

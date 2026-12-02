@@ -4,7 +4,7 @@
  * `cults:event` as main would.
  */
 import { ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
-import type { CultDefinitionInput, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi } from '../../../shared/cults/cultApi'
+import type { CultDefinitionInput, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
 import type { CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { idleCults } from './idleCults'
@@ -181,8 +181,21 @@ export class FakeCults implements CultsApi {
     const entries = after.slice(0, request.limit)
     return ok<CultPipelinePage>({ entries, nextAfterSeq: entries.at(-1)?.seq ?? request.afterSeq ?? 0, hasMore: after.length > entries.length })
   }
-  pickDocuments = this.idle.pickDocuments
-  pickPortfolioFolder = this.idle.pickPortfolioFolder
+  /** What each pick answers, oldest first; once spent, a pick is refused as in a test that is not about cults. */
+  documentPicks: CommandResult<StagedDocumentView[]>[] = []
+  folderPicks: CommandResult<string | null>[] = []
+  /** Every pick the page asked for, as `[method, held]`, oldest first. */
+  pickCalls: [string, number | undefined][] = []
+  pickDocuments = (held?: number) => {
+    this.pickCalls.push(['pickDocuments', held])
+    const answer = this.documentPicks.shift()
+    return answer === undefined ? this.idle.pickDocuments(held) : Promise.resolve(answer)
+  }
+  pickPortfolioFolder = (held?: number) => {
+    this.pickCalls.push(['pickPortfolioFolder', held])
+    const answer = this.folderPicks.shift()
+    return answer === undefined ? this.idle.pickPortfolioFolder(held) : Promise.resolve(answer)
+  }
   runs = (cultId: string) => ok(this.runsByCult[cultId] ?? [])
   onEvent = (listener: (event: CultPushEvent) => void) => {
     this.listeners.add(listener)
