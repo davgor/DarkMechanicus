@@ -360,8 +360,9 @@ function passingTechmarineStates() {
   }
 }
 
-/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band. */
-const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true })
+/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band, on whole device pixels. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true,
+  device: [150, 450], snapped: true })
 /** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
 const ANTICS = {
   surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,

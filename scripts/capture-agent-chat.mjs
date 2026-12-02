@@ -348,6 +348,9 @@ const anticsStageChecks = (surface, roles, states, lead = 'magos') => [
   (o) => JSON.stringify(o.antics)],
   ['each dooder’s role, action and position are recorded', (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length > 0
     && o.antics.cast.every(actorRecorded), (o) => JSON.stringify(o.antics?.cast?.filter((actor) => !actorRecorded(actor)))],
+  ['every dooder is drawn on whole device pixels (its transform offset snapped), so its pixel art is never resampled soft',
+    (o) => Array.isArray(o.antics?.cast) && o.antics.cast.every((actor) => actor.snapped === true),
+    (o) => JSON.stringify(o.antics?.cast?.filter((actor) => actor.snapped !== true).map(({ role, device }) => ({ role, device })))],
   ['the frame cost was measured over 120 frames', (o) => o.antics?.frames === 120 && typeof o.antics.frameMs?.mean === 'number',
     (o) => JSON.stringify([o.antics?.frames, o.antics?.frameMs])],
   ...BAND_CHECKS

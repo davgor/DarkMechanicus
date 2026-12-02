@@ -11,7 +11,7 @@ import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
 import { idleRecovery } from '../__mocks__/idleRecovery'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
-import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, STILL_STEPS } from './AnticsStage'
+import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, snappedTransform, STILL_STEPS } from './AnticsStage'
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
 import { leadOf, stageSeed } from './cast'
 import type { DooderSpec } from './engine/behaviors'
@@ -152,6 +152,43 @@ describe('the Antics stage behind a folder GUI chat', () => {
   })
 })
 
+describe('the dooders drawn on whole device pixels', () => {
+  const offsets = (transform: string): number[] => /translate\(([-\d.e]+)px, ([-\d.e]+)px/.exec(transform)!.slice(1, 3).map(Number)
+  const whole = (value: number, dpr: number): boolean => Math.abs(value * dpr - Math.round(value * dpr)) < 1e-6
+
+  it.each([1, 1.25, 1.5, 2])('snaps a sprite’s offset to whole device pixels at DPR %s, mirrored about its snapped right edge', (dpr) => {
+    for (const left of [10.13, 333.37, -4.71]) {
+      const plain = snappedTransform({ left, top: 207.29, width: 64.3, mirrored: false }, dpr)
+      expect(offsets(plain.transform).every((value) => whole(value, dpr))).toBe(true)
+      expect([plain.left, plain.top]).toEqual(offsets(plain.transform))
+      expect(Math.abs(plain.left - left)).toBeLessThanOrEqual(0.5 / dpr + 1e-9)
+      const flipped = snappedTransform({ left, top: 207.29, width: 64.3, mirrored: true }, dpr)
+      expect(flipped.transform).toMatch(/ scaleX\(-1\)$/)
+      // Flipped about its top-left origin, the box spans [x - width, x]: its pixel grid's edge x is on a device pixel.
+      const [x] = offsets(flipped.transform)
+      expect(whole(x!, dpr)).toBe(true)
+      expect(flipped.left).toBeCloseTo(x! - 64.3, 9)
+      expect(Math.abs(flipped.left - left)).toBeLessThanOrEqual(0.5 / dpr + 1e-9)
+    }
+  })
+
+  it('draws every running dooder at a snapped offset (DPR 1.5)', () => {
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    const { stage } = mount()
+    run(0, 3000)
+    const actors = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+    expect(actors).toHaveLength(4)
+    for (const actor of actors) {
+      const [x, y] = offsets(actor.style.transform)
+      expect(whole(x!, 1.5) && whole(y!, 1.5)).toBe(true)
+      expect(Number(actor.dataset.top)).toBe(y)
+    }
+    // No compositor layer of its own: a layer rasters the sprite apart and resamples its pixel art soft.
+    expect(declarations('antics/anticsStage.css', '.antics-actor')).toMatchObject({ 'transform-origin': '0 0' })
+    expect(declarations('antics/anticsStage.css', '.antics-actor')['will-change']).toBeUndefined()
+  })
+})
+
 describe('the Antics stage loop', () => {
   it('advancing time moves the dooders, and a frame without a whole step draws nothing new', () => {
     const { stage, actor } = mount()
@@ -163,7 +200,7 @@ describe('the Antics stage loop', () => {
     const left = actor('fixture-acolyte').dataset.left
     run(216, 3000)
     expect(actor('fixture-acolyte').dataset.left).not.toBe(left)
-    expect(actor('fixture-acolyte').style.transform).toMatch(/^translate3d\(/)
+    expect(actor('fixture-acolyte').style.transform).toMatch(/^translate\(/)
     const step = stage.dataset.anticsStep
     const drawn = actor('fixture-acolyte').getAttribute('style')
     tick(3000) // no time passed since the last frame: no step runs

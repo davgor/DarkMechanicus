@@ -261,10 +261,31 @@ function writeChanged(element: HTMLElement, values: Record<string, string>): voi
   }
 }
 
+/** `value` (CSS px) rounded to the nearest whole device pixel at `dpr`. */
+function snapToDevice(value: number, dpr: number): number {
+  return Math.round(value * dpr) / dpr
+}
+
+/**
+ * The transform that draws a sprite box `width` wide at (`left`, `top`) on whole device pixels, so its pixel art is
+ * never resampled at a fractional offset; with the actor layer's `transform-origin: 0 0`. A mirrored sprite is flipped
+ * about its snapped right edge (`translate` there, then `scaleX(-1)`), so its own pixels land on whole device pixels
+ * too. Returns the transform and the drawn box's left and top (the bubble anchors on them).
+ */
+export function snappedTransform({ left, top, width, mirrored }: { left: number; top: number; width: number; mirrored: boolean }, dpr: number): { transform: string; left: number; top: number } {
+  const y = snapToDevice(top, dpr)
+  if (!mirrored) {
+    const x = snapToDevice(left, dpr)
+    return { transform: `translate(${x}px, ${y}px)`, left: x, top: y }
+  }
+  const right = snapToDevice(left + width, dpr)
+  return { transform: `translate(${right}px, ${y}px) scaleX(-1)`, left: right - width, top: y }
+}
+
 /**
  * Places one actor's element at its pose, the scene's `dy` below its engine position; a role without the action's atlas
- * shows its idle. The box moves by `transform` on the actor's own compositor layer (no layout, no repaint of the stage);
- * its left and top are reported as `data-left`/`data-top` (the bubble anchors on them).
+ * shows its idle. The box moves by `transform` on the actor's own compositor layer (no layout, no repaint of the stage),
+ * snapped to whole device pixels (`snappedTransform`); its drawn left and top are reported as `data-left`/`data-top`.
  */
 function drawActor(element: HTMLElement, actor: Actor, { base, dy }: Scene, still: boolean): void {
   const sheet = ROLE_SHEETS[actor.role]
@@ -272,12 +293,12 @@ function drawActor(element: HTMLElement, actor: Actor, { base, dy }: Scene, stil
   const pose = spritePlacement({ action, elapsed: still ? 0 : actor.elapsed, progress: actor.progress, facing: actor.facing,
     x: actor.x, y: actor.y + dy, scale: base.unit }, sheet)
   const style = spriteStyle(pose)
+  const drawn = snappedTransform(pose, window.devicePixelRatio || 1)
   writeChanged(element, {
-    display: '', width: `${pose.width}px`, height: `${pose.height}px`,
-    transform: `translate3d(${pose.left}px, ${pose.top}px, 0)${style.transform === undefined ? '' : ` ${style.transform}`}`,
+    display: '', width: `${pose.width}px`, height: `${pose.height}px`, transform: drawn.transform,
     'background-image': style.backgroundImage!, 'background-size': String(style.backgroundSize),
     'background-position': String(style.backgroundPosition),
-    'data-left': String(pose.left), 'data-top': String(pose.top), 'data-action': action,
+    'data-left': String(drawn.left), 'data-top': String(drawn.top), 'data-action': action,
     // The feet on the stage, for the observation surface (the drawn box runs a little below them).
     'data-feet-x': String(Math.round(actor.x)), 'data-feet': String(Math.round(actor.y + dy))
   })

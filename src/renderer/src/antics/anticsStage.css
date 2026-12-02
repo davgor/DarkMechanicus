@@ -36,12 +36,15 @@
   background-repeat: no-repeat;
 }
 
-/* A dooder sits at the scene column's origin and is moved by `transform: translate3d(...)` on its own compositor layer
-   (`will-change`), so a frame moves it without a layout or a repaint of the stage; props and the backdrop stay put. */
+/* A dooder sits at the scene column's origin and is moved by a 2D `transform: translate(...)` (no layout per frame),
+   painted into the stage like a positioned box: no compositor layer of its own (`will-change` would raster the sprite
+   apart and resample its pixel art soft). The offset is snapped to whole device pixels and a mirrored dooder is flipped
+   about its snapped right edge (the origin is its top-left corner), so the art is never drawn at a fractional offset
+   (`snappedTransform`). */
 .antics-actor {
   left: 0;
   top: 0;
-  will-change: transform;
+  transform-origin: 0 0;
 }
 
 /* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
