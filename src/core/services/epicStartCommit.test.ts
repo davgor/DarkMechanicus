@@ -163,6 +163,39 @@ describe('set_epic_branch corrects an unresolvable start commit while a run is a
   })
 })
 
+describe('set_epic_branch mid-run: normalizing a short start commit, and stale revisions', () => {
+  it('treats an identical repeat of a short recorded start commit as a no-op mid-run', () => {
+    const { repo, start } = sceneRepo()
+    const ctx = singleCtx(repo)
+    const short = start.slice(0, 7)
+    const run = runOf(ctx, 'paused', short)
+    const revision = getEpic(ctx, { epicId: run.epicId }).revision
+    expect(setEpicBranch(ctx, { epicId: run.epicId, branch: branch(short) })).toMatchObject({ branch: branch(short), revision })
+  })
+
+  it('stores the full id of a short recorded start commit mid-run when given that same commit', () => {
+    const { repo, start, squashed } = sceneRepo()
+    const ctx = singleCtx(repo)
+    const short = start.slice(0, 7)
+    const run = runOf(ctx, 'paused', short)
+    expect(setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start) }).branch).toEqual(branch(start))
+    expect(storedBranch(ctx, run.epicId)).toEqual(branch(start))
+    expect(lastEventPayload(ctx, 'epic.branch_set')).toEqual({ branch: branch(start), startCommitVerified: true, correctedStartCommit: short })
+    // Normalizing is not moving: a short id of another commit is still refused.
+    expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed.slice(0, 7)) })).code).toBe('active_run_exists')
+  })
+
+  it('refuses a correction made against a stale epic revision with conflict', () => {
+    const { repo, start } = sceneRepo()
+    const ctx = singleCtx(repo)
+    const run = runOf(ctx, 'paused', UNKNOWN)
+    const current = getEpic(ctx, { epicId: run.epicId }).revision
+    const stale = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start), expectedRevision: current - 1 }))
+    expect(stale).toMatchObject({ code: 'conflict', details: { currentRevision: current } })
+    expect(storedBranch(ctx, run.epicId)).toEqual(branch(UNKNOWN))
+  })
+})
+
 describe('set_epic_branch in a folder of repositories', () => {
   /** A folder with repository alpha whose bound epic branch recorded `start`; the run is paused. */
   function folder(start: string) {
@@ -205,13 +238,12 @@ describe('set_epic_branch in a folder of repositories', () => {
     expect((await baseCheck(ctx, node, { git: repo, commit: squashed, repo: 'alpha' }))?.status).toBe('passed')
   })
 
-  it("refuses to move a repository's resolvable start commit or rename its branch mid-run", () => {
+  it("refuses to move a repository's resolvable start commit mid-run, and refuses a binding naming another branch", () => {
     const { ctx, run, start, squashed } = folder('0'.repeat(7))
     ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([branch(start, { repository: 'alpha' })]), run.epicId)
     expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed, { repository: 'alpha' }) })).code).toBe('active_run_exists')
-    expect(captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha', name: 'epic/y' }) })).code).toBe(
-      'active_run_exists'
-    )
+    const renamed = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha', name: 'epic/y' }) }))
+    expect(renamed).toMatchObject({ code: 'invalid_input', details: { repository: 'alpha', branch: EPIC } })
     expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha' }))
   })
 })

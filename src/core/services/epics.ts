@@ -395,27 +395,36 @@ function checkStartCommit(ctx: Ctx, branch: EpicBranch): CheckedBranch {
 /**
  * Where a `set_epic_branch` call lands: in a folder of repositories, a branch naming a repository the epic is already
  * bound in replaces that repository's binding (what its increments verify against); anything else is the epic's own
- * branch.
+ * branch. A repository's binding keeps the epic's branch name: one that names another branch is refused.
  */
 function bindingTarget(ctx: Ctx, row: EpicRow, branch: EpicBranch): { bound: EpicBranch | null; repositoryIndex: number | null } {
   if (branch.repository !== null && isRepositoryFolder(ctx)) {
     const bindings = parseJson<EpicBranch[]>(row.repository_branches_json, [])
     const index = bindings.findIndex((entry) => entry.repository === branch.repository)
-    if (index >= 0) {
-      return { bound: bindings[index] ?? null, repositoryIndex: index }
+    const bound = bindings[index]
+    if (bound !== undefined) {
+      if (bound.name !== branch.name) {
+        fail('invalid_input', `Repository ${JSON.stringify(branch.repository)} is bound to the epic branch ${bound.name}; its binding can't name another branch.`, {
+          repository: branch.repository,
+          branch: bound.name
+        })
+      }
+      return { bound, repositoryIndex: index }
     }
   }
   return { bound: parseJson<EpicBranch | null>(row.branch_json, null), repositoryIndex: null }
 }
 
 /**
- * The one change allowed to a bound branch while a run uses it: the same branch in the same repository, moved from a
- * recorded start commit git does not have to one it does. Anything else would move work the run already did.
+ * The one change allowed to a bound branch while a run uses it: the same branch in the same repository, its start
+ * commit moved to one git confirmed, from a recorded one git does not have (a correction) or one naming that same
+ * commit (a short id stored in full). Anything else would move work the run already did.
  */
 function isStartCommitCorrection(ctx: Ctx, bound: EpicBranch, next: CheckedBranch): boolean {
   if (bound.name !== next.branch.name || bound.repository !== next.branch.repository) return false
   if (bound.startCommit === null || next.startCommitVerified !== true) return false
-  return resolveStartCommit(ctx, bound.repository, bound.startCommit).status === 'not_found'
+  const recorded = resolveStartCommit(ctx, bound.repository, bound.startCommit)
+  return recorded.status === 'not_found' || (recorded.status === 'found' && recorded.commit === next.branch.startCommit)
 }
 
 function storeBinding(ctx: Ctx, row: EpicRow, branch: EpicBranch, repositoryIndex: number | null): void {
@@ -454,7 +463,7 @@ export function setEpicBranch(
       // A first binding is allowed mid-run (a run started without a branch needs one to name increments); re-binding a
       // branch a run is already using is not, but repeating the same binding is a no-op and an unresolvable start
       // commit can be corrected.
-      if (contentHash(bound) === contentHash(next.branch)) {
+      if (contentHash(bound) === contentHash(input.branch) || contentHash(bound) === contentHash(next.branch)) {
         return epicDetail(ctx, row.id)
       }
       if (!isStartCommitCorrection(ctx, bound, next)) {
