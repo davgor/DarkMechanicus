@@ -12,7 +12,7 @@ import { createCultDocuments, type CultDocuments, MAX_DOCUMENT_BYTES, sniffDocum
 const CULT = 'ct_01j0000000000000000000000a'
 
 /** A ZIP with stored (uncompressed) entries of the given names: local headers, central directory and end record. */
-export function zipOf(names: readonly string[]): Buffer {
+function zipOf(names: readonly string[]): Buffer {
   const locals: Buffer[] = []
   const centrals: Buffer[] = []
   let offset = 0
@@ -44,7 +44,7 @@ export function zipOf(names: readonly string[]): Buffer {
   return Buffer.concat([...locals, directory, end])
 }
 
-export const SAMPLES = {
+const SAMPLES = {
   pdf: Buffer.from('%PDF-1.7\n%resume\n'),
   docx: zipOf(['[Content_Types].xml', '_rels/.rels', 'word/document.xml']),
   txt: Buffer.from('Ten years of brass polishing, café-grade.'),
@@ -137,7 +137,9 @@ describe('sniffing (c2)', () => {
     expect(sniffDocument(patched((copy) => copy.writeUInt16LE(0xffff, directoryAt + 28)), 'r.docx')).toBeNull()
     expect(sniffDocument(patched((copy) => copy.writeUInt16LE(99, endAt + 10)), 'r.docx')).toBeNull()
   })
+})
 
+describe('size and access refusals (c2)', () => {
   it('refuses a file over 10 MiB with document_too_large, and accepts exactly 10 MiB', async () => {
     const big = Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61)
     expect(await codeOf(docs.stage([file('big.txt', big)]))).toBe('document_too_large')

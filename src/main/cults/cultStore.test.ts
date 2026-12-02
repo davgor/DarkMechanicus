@@ -505,27 +505,27 @@ describe('a Shrine recorded without its publish event', () => {
   })
 })
 
-describe('founding documents and portfolio folders (DM-1124)', () => {
-  /** A store with the document intake over a temp user data root, and a portfolio folder outside it. */
-  function withDocuments() {
-    const dir = mkdtempSync(join(tmpdir(), 'dm-cult-docs-store-'))
-    tempDirs.push(dir)
-    const userData = join(dir, 'userData')
-    const documents = createCultDocuments({ userData })
-    const db = openAppDatabase(dir)
-    openDbs.push(db)
-    const store = createCultStore({ db, documents })
-    const portfolio = join(realpathSync.native(dir), 'portfolio')
-    mkdirSync(portfolio)
-    const docDir = (cultId: string) => join(realpathSync.native(userData), 'cult-documents', cultId)
-    const stageText = async (name: string, text: string) => {
-      const path = join(dir, name)
-      writeFileSync(path, text)
-      return (await documents.stage([path]))[0]!.stagedId
-    }
-    return { db, store, portfolio, docDir, stageText }
+/** A store with the document intake over a temp user data root, and a portfolio folder outside it. */
+function withDocuments() {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-cult-docs-store-'))
+  tempDirs.push(dir)
+  const userData = join(dir, 'userData')
+  const documents = createCultDocuments({ userData })
+  const db = openAppDatabase(dir)
+  openDbs.push(db)
+  const store = createCultStore({ db, documents })
+  const portfolio = join(realpathSync.native(dir), 'portfolio')
+  mkdirSync(portfolio)
+  const docDir = (cultId: string) => join(realpathSync.native(userData), 'cult-documents', cultId)
+  const stageText = async (name: string, text: string) => {
+    const path = join(dir, name)
+    writeFileSync(path, text)
+    return (await documents.stage([path]))[0]!.stagedId
   }
+  return { db, store, portfolio, docDir, stageText }
+}
 
+describe('founding documents and portfolio folders (DM-1124)', () => {
   it('round-trips documents and folders through create, update and get, in order, and keeps them when omitted', async () => {
     const h = withDocuments()
     const resume = await h.stageText('resume.md', '# Me')
@@ -560,7 +560,9 @@ describe('founding documents and portfolio folders (DM-1124)', () => {
     const bare = createCultStore({ db: h.db })
     expect(codeOf(() => bare.createCult({ ...GENERAL, documents: [resume] }))).toBe('internal')
   })
+})
 
+describe('founding documents and portfolio folders during a run and on delete (DM-1124)', () => {
   it('refuses a documents or folders change with run_active while a run is active, and keeps both documents', async () => {
     const h = withDocuments()
     const first = await h.stageText('a.txt', 'one')

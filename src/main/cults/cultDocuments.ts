@@ -40,7 +40,7 @@ export interface StagedDocument {
 }
 
 /** The native open dialog (`dialog.showOpenDialog` in main); a test passes its own. */
-export type OpenDialog = (options: {
+type OpenDialog = (options: {
   title: string
   properties: Array<'openFile' | 'openDirectory' | 'multiSelections'>
   filters?: Array<{ name: string; extensions: string[] }>
@@ -183,51 +183,86 @@ function cultDir(root: string, cultId: string): string {
   return join(root, cultId)
 }
 
+function privateDir(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  chmodSync(path, 0o700)
+}
+
+/** An existing directory outside user data, as its realpath; `portfolio_refused` otherwise. */
+function checkPortfolioFolder(userData: string, path: string): string {
+  let real: string
+  try {
+    real = realpathSync.native(path)
+  } catch {
+    return fail('portfolio_refused', `The folder ${path} does not exist.`)
+  }
+  if (!statSync(real).isDirectory()) fail('portfolio_refused', `${path} is not a folder.`)
+  if (within(userData, real) || within(real, userData)) fail('portfolio_refused', 'A portfolio folder cannot hold or lie inside Dark Mechanicus user data.')
+  return real
+}
+
+/** Where documents live: the content-addressed root, its staging folder, and what is staged but not yet claimed. */
+interface DocumentDirs {
+  root: string
+  staging: string
+  pending: Map<string, DocumentMeta>
+}
+
+async function stageDocuments(dirs: DocumentDirs, paths: readonly string[], held: number): Promise<StagedDocument[]> {
+  if (held + paths.length > MAX_CULT_DOCUMENTS) fail('document_limit', `A cult keeps at most ${MAX_CULT_DOCUMENTS} documents.`)
+  const read = []
+  for (const path of paths) read.push(await readDocument(path))
+  privateDir(dirs.root)
+  privateDir(dirs.staging)
+  return read.map(({ meta, bytes }) => {
+    const stagedId = newCultId('cd')
+    writeFileSync(join(dirs.staging, stagedId), bytes, { mode: 0o600, flag: 'wx' })
+    dirs.pending.set(stagedId, meta)
+    return { stagedId, name: meta.name, mime: meta.mime, bytes: meta.bytes }
+  })
+}
+
+function claimDocuments(dirs: DocumentDirs, cultId: string, stagedIds: readonly string[]): void {
+  const dir = cultDir(dirs.root, cultId)
+  privateDir(dirs.root)
+  privateDir(dir)
+  for (const stagedId of stagedIds) {
+    const meta = dirs.pending.get(stagedId)
+    if (!STAGED_ID.test(stagedId) || meta === undefined) continue
+    dirs.pending.delete(stagedId)
+    const stagedFile = join(dirs.staging, stagedId)
+    const target = join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
+    if (existsSync(target)) rmSync(stagedFile, { force: true })
+    else {
+      renameSync(stagedFile, target)
+      chmodSync(target, 0o600)
+    }
+  }
+}
+
+function retainDocuments(root: string, cultId: string, keep: ReadonlySet<string>): void {
+  const dir = cultDir(root, cultId)
+  if (!existsSync(dir)) return
+  for (const file of readdirSync(dir)) {
+    if (!keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
+  }
+}
+
 export function createCultDocuments(options: { userData: string; dialog?: OpenDialog }): CultDocuments {
   mkdirSync(options.userData, { recursive: true })
   const userData = realpathSync.native(options.userData)
   const root = join(userData, 'cult-documents')
-  const staging = join(root, 'staging')
+  const dirs: DocumentDirs = { root, staging: join(root, 'staging'), pending: new Map() }
   // Nothing is staged yet in this process: whatever an earlier one left unclaimed goes.
-  rmSync(staging, { recursive: true, force: true })
-  const pending = new Map<string, DocumentMeta>()
-  const stagedFile = (stagedId: string): string => join(staging, stagedId)
-  const privateDir = (path: string): void => {
-    mkdirSync(path, { recursive: true, mode: 0o700 })
-    chmodSync(path, 0o700)
-  }
+  rmSync(dirs.staging, { recursive: true, force: true })
   const dialog = (): OpenDialog => options.dialog ?? fail('internal', 'No native dialog is available.')
-
-  const stage: CultDocuments['stage'] = async (paths, held = 0) => {
-    if (held + paths.length > MAX_CULT_DOCUMENTS) fail('document_limit', `A cult keeps at most ${MAX_CULT_DOCUMENTS} documents.`)
-    const read = []
-    for (const path of paths) read.push(await readDocument(path))
-    privateDir(root)
-    privateDir(staging)
-    return read.map(({ meta, bytes }) => {
-      const stagedId = newCultId('cd')
-      writeFileSync(stagedFile(stagedId), bytes, { mode: 0o600, flag: 'wx' })
-      pending.set(stagedId, meta)
-      return { stagedId, name: meta.name, mime: meta.mime, bytes: meta.bytes }
-    })
-  }
-
-  const portfolioFolder: CultDocuments['portfolioFolder'] = (path) => {
-    let real: string
-    try {
-      real = realpathSync.native(path)
-    } catch {
-      return fail('portfolio_refused', `The folder ${path} does not exist.`)
-    }
-    if (!statSync(real).isDirectory()) fail('portfolio_refused', `${path} is not a folder.`)
-    if (within(userData, real) || within(real, userData)) fail('portfolio_refused', 'A portfolio folder cannot hold or lie inside Dark Mechanicus user data.')
-    return real
-  }
+  const stage: CultDocuments['stage'] = (paths, held = 0) => stageDocuments(dirs, paths, held)
+  const portfolioFolder: CultDocuments['portfolioFolder'] = (path) => checkPortfolioFolder(userData, path)
 
   return {
     stage,
     portfolioFolder,
-    staged: (stagedId) => pending.get(stagedId),
+    staged: (stagedId) => dirs.pending.get(stagedId),
     async pickDocuments(held) {
       const picked = await dialog()({
         title: 'Choose founding documents',
@@ -242,29 +277,8 @@ export function createCultDocuments(options: { userData: string; dialog?: OpenDi
       const path = picked.canceled ? undefined : picked.filePaths[0]
       return path === undefined ? null : portfolioFolder(path)
     },
-    claim(cultId, stagedIds) {
-      const dir = cultDir(root, cultId)
-      privateDir(root)
-      privateDir(dir)
-      for (const stagedId of stagedIds) {
-        const meta = pending.get(stagedId)
-        if (!STAGED_ID.test(stagedId) || meta === undefined) continue
-        pending.delete(stagedId)
-        const target = join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
-        if (existsSync(target)) rmSync(stagedFile(stagedId), { force: true })
-        else {
-          renameSync(stagedFile(stagedId), target)
-          chmodSync(target, 0o600)
-        }
-      }
-    },
-    retain(cultId, keep) {
-      const dir = cultDir(root, cultId)
-      if (!existsSync(dir)) return
-      for (const file of readdirSync(dir)) {
-        if (!keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
-      }
-    },
+    claim: (cultId, stagedIds) => claimDocuments(dirs, cultId, stagedIds),
+    retain: (cultId, keep) => retainDocuments(root, cultId, keep),
     removeCult: (cultId) => rmSync(cultDir(root, cultId), { recursive: true, force: true })
   }
 }

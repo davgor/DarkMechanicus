@@ -264,7 +264,9 @@ describe('cults IPC: channels and validation (c1)', () => {
     expect(page.entries.map((entry) => [entry.kind, entry.eventKind, entry.sender?.displayName])).toEqual([['event', 'summoned', magos.displayName]])
     expect(await invoke('pipeline', 'cr_unknown', { limit: 50 })).toMatchObject(refused('not_found'))
   })
+})
 
+describe('cults IPC: founding documents and portfolio folders (DM-1124)', () => {
   it('accepts staged documents and portfolio folders, keeps them through get, and refuses a folder inside user data (DM-1124)', async () => {
     const resume = join(f.h.rig.root, 'resume.txt')
     writeFileSync(resume, 'Ten years of brass polishing.')
