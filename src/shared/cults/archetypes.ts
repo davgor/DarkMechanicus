@@ -185,14 +185,17 @@ export const ARCHETYPE_INFO: Readonly<Record<CultArchetype, ArchetypeInfo>> = {
 
 /** The charter a Job hunt cult starts from: the search the Job hunter works to. */
 export const JOB_HUNT_CHARTER_TEMPLATE = [
-  'Target salary: ',
-  'Location and remote rules: ',
-  'Roles: ',
-  'Seniority: ',
-  'Industries: ',
-  'Exclusions: ',
-  'Target job count: ',
-  'Links to job postings: '
+  '## Job search',
+  '',
+  '- Target salary (minimum and currency): ',
+  '- Location and remote rules: ',
+  '- Roles and titles: ',
+  '- Seniority: ',
+  '- Industries to prefer or avoid: ',
+  '- Exclusions (companies, sponsorship, travel): ',
+  '- Target number of ready jobs: ',
+  '- Job links or files to consider: ',
+  '- Portfolio notes: '
 ].join('\n')
 
 interface MaterializeRosterInput {

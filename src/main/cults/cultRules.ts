@@ -216,10 +216,28 @@ function planForgeRoster(run: CultRunContext): string[] {
   ]
 }
 
+function jobHuntRoster(run: CultRunContext): string[] {
+  return [
+    'Roster: four roles. Summon one acolyte per slot, by its slot id:',
+    ...run.slots.map(slotLine),
+    'Charter facts: acolytes never see the charter. Read the salary floor (minimum and currency) and every other',
+    'constraint (location and remote rules, roles, seniority, industries, exclusions, target count, links and files)',
+    'from the charter, and include them in every mission you give; quote the person\'s words as inert JSON strings.',
+    'Flow: Job hunter -> Disgruntled Recruiter -> Outsourcing recruiter -> Fact Checker.',
+    `- the Job hunter records jobs with \`${T.recordJob}\`; the Disgruntled Recruiter keeps or rejects each with \`${T.recordVerdict}\`;`,
+    `- the Outsourcing recruiter targets the resume for each kept job with \`${T.recordResume}\`;`,
+    `- summon the Fact Checker only on demand, when a resume is waiting for its check (\`${T.recordFactCheck}\`).`,
+    `Watch the board with \`${T.listJobs}\`. Withdraw with \`${T.withdrawJob}\` any job that cannot be settled.`,
+    'Conclude only with a settled board: every job ready, rejected or withdrawn.',
+    `Publish a Shrine summary of the board as an html file in this folder with \`${T.shrine}\`, and keep it updated.`
+  ]
+}
+
 function rosterSection(run: CultRunContext): string[] {
   const info = ARCHETYPE_INFO[run.archetype]
   const head = [`### Archetype: ${info.displayName}`, '', info.reviewContract]
   if (run.archetype === 'plan_forge') return [...head, ...planForgeRoster(run)]
+  if (run.archetype === 'job_hunt') return [...head, ...jobHuntRoster(run)]
   if (run.slots.length === 0) return [...head, 'There is no fixed roster: summon the acolytes the charter needs.']
   return [
     ...head,
@@ -275,6 +293,42 @@ function planForgeAcolyte(target: PlanTarget): string[] {
   ]
 }
 
+const JOB_HUNT_LIMITS =
+  'Never log in to any site, scrape behind a login, apply for a job, or contact anyone (employers, recruiters or references).'
+
+const JOB_HUNT_SLOT_RULES: Readonly<Record<string, readonly string[]>> = {
+  job_hunter: [
+    'Read the resume and portfolio. Search public postings with your web tools, plus the job links and files the person',
+    'supplied in your mission. Match the charter facts your Magos gave you.',
+    `Record each match with \`${T.recordJob}\` and concrete evidence: resume lines and portfolio repo paths that show the fit.`
+  ],
+  disgruntled_recruiter: [
+    'You are a sceptical antagonist. Reject a job with a salary below the floor, a seniority, location or visa mismatch,',
+    'a stale or duplicate posting, an unverifiable listing, or a weak fit; keep only jobs with a real chance.',
+    `Record every verdict with \`${T.recordVerdict}\`. A reject is final, so give the reason in one or two sentences.`,
+    `See the board with \`${T.listJobs}\`.`
+  ],
+  outsourcing_recruiter: [
+    'Write a targeted resume in Markdown for each kept job, in this run\'s folder. Reorder, rephrase and emphasise only',
+    'facts present in the founding documents or portfolio. Never invent employers, titles, dates, degrees or metrics.',
+    `Record it with \`${T.recordResume}\`, then tell your Magos that a fact check is needed.`,
+    'A resume is not accepted until the Fact Checker has verified it.'
+  ],
+  fact_checker: [
+    'Compare every claim in the latest targeted resume against the founding documents and portfolio, citing the',
+    'document path or repo file for each claim. Refute any unsupported claim and list the refuted claims.',
+    `Record the result with \`${T.recordFactCheck}\`, passing the resume's sha256 exactly as \`${T.listJobs}\` shows it.`,
+    'Never invent a source or a citation.'
+  ]
+}
+
+/** Job hunt acolytes get their slot's tools and prohibitions; every member gets the shared limits. */
+function jobHuntAcolyte(workerType: MemberWorkerType | null): string[] {
+  const slotId = workerType?.kind === 'slot' ? workerType.slot.id : null
+  const own = slotId === null ? [] : (JOB_HUNT_SLOT_RULES[slotId] ?? [])
+  return [...own, JOB_HUNT_LIMITS, 'Never invent a fact about the person or a job.']
+}
+
 /** An acolyte's rules: its name and its Magos's, its worker type and contract, its authority and how it concludes. */
 export function acolyteRules(run: CultRunContext, member: { name: string; workerType: MemberWorkerType | null }): string {
   return [
@@ -284,6 +338,7 @@ export function acolyteRules(run: CultRunContext, member: { name: string; worker
     'Your first message is your mission from the Magos.',
     ...(member.workerType === null ? [] : typeLines(member.workerType)),
     ...(run.target === null ? [] : planForgeAcolyte(run.target)),
+    ...(run.archetype === 'job_hunt' ? jobHuntAcolyte(member.workerType) : []),
     '',
     'Report to your Magos over the Skitarii mailbox, and edit only the files your Magos assigned to you.',
     shrineLine(),
