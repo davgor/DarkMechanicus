@@ -13,6 +13,7 @@ import type { DarkMechanicusCli } from '../../shared/agents/chat'
 import { transferGuidance } from '../../mcp/transferKickoff'
 import { kanbanGuidance } from '../agents/kanbanKickoff'
 import { orchestratorGuidance } from '../agents/orchestratorKickoff'
+import { CODEX_CONTAINMENT_ARGS } from '../agentChat/codexContainment'
 import { CODEX_SHIM_HELP } from './agentExecutable'
 import { OMP_CONFIG_OVERLAY } from './ompSession'
 import { skitariiExtensionPath } from './ompSkitariiExtension'
@@ -101,7 +102,7 @@ function expectedArgs(kind: Kind, state: 'new' | 'resumed', at: { folder: string
       new: ['start', at.folder, '--append-system-prompt', at.text, '--approval-mode', 'always-ask', '--model', 'haiku'],
       resumed: ['resume', '--append-system-prompt', at.text, '--approval-mode', 'always-ask', '--model', 'haiku']
     },
-    codex: { new: ['-C', at.folder, '-m', 'haiku'], resumed: ['resume', STORED_ID, '-m', 'haiku'] },
+    codex: { new: ['-C', at.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku'], resumed: ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku', STORED_ID] },
     cursor: { new: ['-m', 'haiku'], resumed: ['--resume', STORED_ID, '-m', 'haiku'] },
     custom: {
       new: ['--cwd', at.folder, '--prompt-file', at.instructions, '--verbose'],
@@ -490,7 +491,7 @@ describe('terminalLaunchSpec: what a Windows .cmd line may carry', () => {
   it('refuses a .cmd launch cmd.exe cannot carry safely, and a file Windows cannot run', () => {
     const shim = { id: 'codex', kind: 'codex' as const, executablePath: 'C:\\npm\\codex.cmd', args: [] }
 
-    expect(() => terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: shim, folder: 'C:\\100% repo', cli: { ...cliFor('win32'), args: ['C:\\cli.js', '--repo', 'C:\\100% repo'] } }))).toThrow(
+    expect(() => terminalLaunchSpec(inputFor('autonomous', 'win32', 'new', { agent: { ...shim, id: 'autonomous', kind: 'autonomous' }, folder: 'C:\\100% repo', cli: { ...cliFor('win32'), args: ['C:\\cli.js', '--repo', 'C:\\100% repo'] } }))).toThrow(
       /cannot be launched safely/
     )
     expect(() => terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: { ...shim, executablePath: 'C:\\Tools\\codex.ps1' } }))).toThrow(/\.exe or \.cmd/)
@@ -509,7 +510,7 @@ describe('terminalLaunchSpec: Codex npm shims and the Desktop app', () => {
     const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: shim, shimFs: shimFs(CODEX_NPM_SHIM, ['C:\\npm\\node.exe']) }))
 
     expect(spec.file).toBe('C:\\npm\\node.exe')
-    expect(lineOf(spec)).toBe(windowsCommandLine(['C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js', '-C', WIN.folder, '-m', 'haiku']))
+    expect(lineOf(spec)).toBe(windowsCommandLine(['C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js', '-C', WIN.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku']))
   })
 
   it('gives a stdio launch the followed shim, never viaShim', () => {
@@ -518,11 +519,10 @@ describe('terminalLaunchSpec: Codex npm shims and the Desktop app', () => {
     expect(program).toEqual({ file: 'C:\\npm\\node.exe', leading: ['C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js'], viaShim: false })
   })
 
-  it('still starts a codex .cmd that is not an npm shim in a terminal, through the one cmd.exe parse', () => {
-    const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: shim, shimFs: shimFs('@echo off\r\ncodex-real.exe %*') }))
-
-    expect(spec.file).toBe(CMD)
-    expect(lineOf(spec)).toBe(`/d /v:off /s /c ""C:\\npm\\codex.cmd" -C "${WIN.folder}" -m haiku"`)
+  it('refuses a codex .cmd that is not an npm shim even in a terminal: its containment cannot cross cmd.exe', () => {
+    for (const state of ['new', 'resumed'] as const) {
+      expect(() => terminalLaunchSpec(inputFor('codex', 'win32', state, { agent: shim, shimFs: shimFs('@echo off\r\ncodex-real.exe %*') }))).toThrow(/cannot start Codex contained/)
+    }
   })
 
   it('refuses that .cmd for a stdio launch, with the Codex help', () => {
@@ -535,7 +535,25 @@ describe('terminalLaunchSpec: Codex npm shims and the Desktop app', () => {
     const spec = terminalLaunchSpec(inputFor('codex', 'win32', 'new', { agent: { ...shim, executablePath: current } }))
 
     expect(spec.file).toBe(current)
-    expect(lineOf(spec)).toBe(windowsCommandLine(['-C', WIN.folder, '-m', 'haiku']))
+    expect(lineOf(spec)).toBe(windowsCommandLine(['-C', WIN.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku']))
+  })
+
+  it('contains every Codex terminal, new and resumed, with no bypass flag, the grant env-only and no API key', () => {
+    const env = { ...WIN.env, OPENAI_API_KEY: 'sk-main', Codex_Api_Key: 'sk-other' }
+    for (const state of ['new', 'resumed'] as const) {
+      for (const platform of ['darwin', 'win32'] as const) {
+        const spec = terminalLaunchSpec(inputFor('codex', platform, state, { env }))
+        const line = platform === 'darwin' ? argsOf(spec).join(' ') : lineOf(spec)
+
+        expect(line).toContain(platform === 'darwin' ? [...CODEX_CONTAINMENT_ARGS, '--no-daemon'].join(' ') : windowsCommandLine([...CODEX_CONTAINMENT_ARGS, '--no-daemon']))
+        expect(line).not.toMatch(/dangerously|bypass|danger-full-access|--full-auto|--yolo/i)
+        expect(line).not.toContain('grant-token-ch_1')
+        expect(line).not.toContain('## Dark Mechanicus')
+        expect(spec.env['DM_SESSION_TOKEN']).toBe('grant-token-ch_1')
+        expect(Object.keys(spec.env).some((key) => /^(?:OPENAI_API_KEY|CODEX_API_KEY)$/i.test(key))).toBe(false)
+      }
+    }
+    expect(terminalLaunchSpec(inputFor('cursor', 'win32', 'new', { env })).env['OPENAI_API_KEY']).toBe('sk-main')
   })
 })
 

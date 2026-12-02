@@ -137,7 +137,7 @@ interface Entry {
   /** The current silent span was already reported: nothing more until a line, a non-busy status or a prompt ends it. */
   stallReported?: boolean
   process?: AgentProcess
-  protocol: 'claude' | 'omp'
+  protocol: AgentChatLaunchSpec['protocol']
   claude: ClaudeProtocolState
   omp: OmpState
   /** Main's own OMP requests awaiting their reply, by command id (`ompRequest`). */
@@ -827,6 +827,8 @@ class SessionManager {
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
+    // Codex needs no settings or extension files: its containment is on argv and its instructions go over the protocol.
+    if (entry.protocol === 'codex') return paths
     return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {

@@ -13,12 +13,15 @@
  *    descriptor (`DM_SKITARII_CLIENT_DESCRIPTOR`, `terminalFiles.ts`), and for no other chat;
  * 4. on macOS, the chat's launcher folder first on `PATH`.
  *
+ * A Codex chat never inherits `OPENAI_API_KEY` or `CODEX_API_KEY` (`codexContainment.ts`), in any letter case.
+ *
  * An agent's sign-in terminal (`terminalLoginEnv`) gets layers 1 and 2 only, the Claude switch aside, and no
  * `DM_SESSION_TOKEN` or descriptor in any letter case: it runs with no grant.
  */
 import { DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/dmClient'
 import type { DarkMechanicusCli } from '../../shared/agents/chat'
 import type { AgentView } from '../../shared/desktop/api'
+import { CODEX_REMOVED_ENV } from '../agentChat/codexContainment'
 
 /** Names main's own environment never passes on, in any letter case, even when the layers above set none. */
 const NEVER_PASSED = ['DM_SESSION_TOKEN', 'DM_DESKTOP_PIPE', 'DM_BROWSER_PIPE', DM_CLIENT_DESCRIPTOR_ENV]
@@ -110,7 +113,8 @@ export function terminalEnv(options: TerminalEnvOptions): Record<string, string>
     ...dmEnv(options.cli, options.platform, options.grantless === true),
     ...dmClientEnv(options.kind, options.dmClient)
   }
-  const env = layered(options.base, own, options.headless ? [...NEVER_PASSED, 'TERM', 'COLORTERM'] : NEVER_PASSED)
+  const removed = [...NEVER_PASSED, ...(options.headless ? ['TERM', 'COLORTERM'] : []), ...(options.kind === 'codex' ? CODEX_REMOVED_ENV : [])]
+  const env = layered(options.base, own, removed)
   if (options.platform !== 'win32') {
     const path = pathWithLauncher(env['PATH'], options.launcherDir)
     if (path !== undefined) {
