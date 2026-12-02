@@ -8,6 +8,7 @@ import mcpSetup from '../../docs/runbooks/mcp-setup.md?raw'
 import spaceGrading from '../../docs/space-grading.md?raw'
 import linearTransferSource from '../../skills/linear-transfer.md?raw'
 import linearRunbook from '../../docs/runbooks/linear-transfer.md?raw'
+import { COMMAND_SCHEMAS } from '../core/commandSchemas'
 import { BUILTIN_KNOWLEDGE } from '../core/knowledge/builtin'
 import { parseFact } from '../core/knowledge/fact'
 import { SKILLS_VERSION } from '../core/version'
@@ -1046,5 +1047,29 @@ describe('pacing, lease, notice, verification and planning-hygiene guidance', ()
     expect(workerTools.length).toBeGreaterThan(0)
     const workerListed = await listedTools('worker')
     expect(workerTools.filter((name) => !workerListed.includes(name))).toEqual([])
+  })
+})
+
+/** Sprint learning card DM-1183: two leases lapsed and a worker guessed the heartbeat shape, so the guide's example must parse. */
+describe('the worker guide heartbeat examples', () => {
+  const ATTEMPT = 'at_01m8vkm4eq2a48r6w6tbmvzj1h'
+  const examples = (): unknown[] =>
+    [...markdownSection(skillBody('worker'), 'Do the work').matchAll(/`(\{"attemptId".*?\})`/g)].map((match) =>
+      JSON.parse((match[1] ?? '').replace('<attemptId>', ATTEMPT).replace('<claimToken>', `${ATTEMPT}.secret`))
+    )
+
+  it('gives exact heartbeat_attempt and heartbeat_kanban_card arguments the command schemas accept', () => {
+    const [attempt, card] = examples()
+    expect(COMMAND_SCHEMAS.heartbeatAttempt.safeParse(attempt).success).toBe(true)
+    expect(attempt).toMatchObject({ progress: { note: expect.any(String) }, worktree: { changedFiles: expect.any(Number) } })
+    expect(COMMAND_SCHEMAS.heartbeatKanbanCard.safeParse(card).success).toBe(true)
+  })
+
+  it('tells workers progress is an object, calls are direct and the token never lands in a file', () => {
+    const body = markdownSection(skillBody('worker'), 'Do the work')
+    expect(body).toMatch(/`progress` is an object, never a string/)
+    expect(body).toMatch(/never wrapped in a script or subprocess/)
+    expect(body).toMatch(/never copy it into a file, temporary ones included/)
+    expect(body).toMatch(/merge the current sprint integration branch head into your working branch/)
   })
 })
