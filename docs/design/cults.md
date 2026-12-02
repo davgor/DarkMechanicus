@@ -45,7 +45,7 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Job board and export | `cultJobs.ts`, `cultResumeFile.ts`, `cultJobExport.ts`, `resumePdf.ts`, `src/shared/cults/jobs.ts` | The Job hunt board (app database v10), resume copies, and Export to epic (v11). |
 | Models | `ompModels.ts` | The signed-in chat models from `omp models --json`, cheapest first, with their cost tier. |
 | IPC | `cultHandlers.ts`, `src/shared/cults/cultApi.ts` | `cults:<method>` channels (`list`, `get`, `create`, `update`, `delete`, `models`, `archetypes`, `start`, `pause`, `resume`, `stop`, `killNow`, `raiseCap`, `decidePetition`, `dismissAcolyte`, `runs`, `pipeline`, `jobs`, `pickDocuments`, `pickPortfolioFolder`, `exportJobs`, `exports`) and the `cults:event` push. Every argument is parsed by a strict zod schema. |
-| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog (with Documents and Portfolio folders, `FoundingFiles.tsx`), and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (Magos terminal, Pipeline, a Job hunt's Jobs board with Export to epic, watch-only acolyte terminals), Shrine and Past runs. |
+| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog (with Documents and Portfolio folders, `FoundingFiles.tsx`), and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (the Magos's GUI chat, Pipeline, a Job hunt's Jobs board with Export to epic, watch-only acolyte GUI chats), Shrine and Past runs. |
 
 **Workspace.** A folder cult works in a tracked folder of the Folders registry, checked again at every launch. A
 project-less cult works in its **sanctum**, `realpath(userData)/cults/<cultId>`, registered in
@@ -435,8 +435,9 @@ preload or top window). Images and SVG are shown as `<img>` (an SVG's scripts ne
   request; the HTML builder escapes every text node.
 - **Agents never apply, log in or contact anyone**: the Job hunt rules forbid logging in, scraping behind a login,
   applying or contacting employers, recruiters or references. Applying is the person's, through an exported epic.
-- **Acolyte terminals** in the comms pane are **watch-only**: no input subscription, `disableStdin`, no focus, no PTY
-  resize. Only the Magos's terminal takes input.
+- **Acolyte chats** in the comms pane are **watch-only** GUI chats (`AgentChat` `watchOnly`): they are only read, never
+  started, and offer no composer, Stop, Terminal or prompt answers. Only the Magos's chat takes input, and no member
+  chat offers the Terminal button.
 - **Inert text.** Names, missions, worker type contracts and rationales are JSON-quoted in the rules; pipeline bodies,
   bubbles and reports are rendered as text; created types carry no authority.
 

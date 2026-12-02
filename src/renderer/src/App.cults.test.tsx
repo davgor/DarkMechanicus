@@ -60,17 +60,20 @@ async function openMember(name: RegExp): Promise<void> {
   await settle()
 }
 
-describe('App: a cult member clicked in the sidebar opens its terminal on the cult page', () => {
-  it('opens the Magos’s interactive terminal for a folder cult, in its tracked folder', async () => {
+describe('App: a cult member clicked in the sidebar opens its GUI chat on the cult page', () => {
+  it('opens the Magos’s interactive GUI chat for a folder cult, in its tracked folder', async () => {
     seed('/a', 'folder')
     await openMember(/^Magos Vettius/)
     expect(workspace().queryByText('The cult page arrives with the next ticket.')).toBeNull()
     expect(workspace().getByRole('banner', { name: 'Cult commands' })).toBeTruthy()
     expect(workspace().getByRole('tab', { name: 'Magos Vettius' }).getAttribute('aria-selected')).toBe('true')
-    expect(workspace().getByRole('heading', { level: 1, name: 'Magos Vettius' })).toBeTruthy()
-    expect(terminals.calls).toEqual([['/a', 'chat_magos']])
-    h.terminalKit.latest().type('go')
-    expect(terminals.latest().writes).toEqual(['go'])
+    const chat = within(workspace().getByRole('region', { name: 'Magos Vettius chat' }))
+    expect(h.dm.agentChat.callsOf('snapshot')).toContainEqual([{ folder: '/a', chatId: 'chat_magos' }])
+    fireEvent.change(chat.getByRole('textbox', { name: 'Message Magos Vettius' }), { target: { value: 'go' } })
+    fireEvent.click(chat.getByRole('button', { name: 'Send' }))
+    await settle()
+    expect(h.dm.agentChat.callsOf('send')).toEqual([[{ folder: '/a', chatId: 'chat_magos', text: 'go' }]])
+    expect(terminals.calls).toEqual([])
   })
 
   it('opens an acolyte watch-only for a project-less cult, whose sanctum is no tracked folder', async () => {
@@ -78,10 +81,12 @@ describe('App: a cult member clicked in the sidebar opens its terminal on the cu
     seed(sanctum, 'sanctum')
     await openMember(/^Acolyte Ferrum-3/)
     expect(workspace().getByRole('tab', { name: /Acolyte Ferrum-3/ }).getAttribute('aria-selected')).toBe('true')
-    expect(workspace().getByText('Watch only')).toBeTruthy()
-    expect(terminals.calls).toEqual([[sanctum, 'chat_a']])
-    h.terminalKit.latest().type('x')
-    expect(terminals.latest().writes).toEqual([])
+    const chat = within(workspace().getByRole('region', { name: 'Acolyte Ferrum-3 chat' }))
+    expect(chat.getByText('Watch only')).toBeTruthy()
+    expect(chat.queryByRole('textbox')).toBeNull()
+    expect(h.dm.agentChat.callsOf('snapshot')).toContainEqual([{ folder: sanctum, chatId: 'chat_a' }])
+    expect(h.dm.agentChat.callsOf('start')).toEqual([])
+    expect(terminals.calls).toEqual([])
     expect(sidebar().getByRole('button', { name: /^Shrine Builders/ }).getAttribute('aria-current')).toBe('true')
   })
 })
