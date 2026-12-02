@@ -6,7 +6,7 @@ import { gitOriginContext, queryLocalGitOrigin, type LocalGitOriginConfigCache }
 import { nodeFs } from './nodeFs'
 import { ancestorsOf } from './discovery'
 import { DM_DIR } from './layout'
-import type { FsAdapter, GitAdapter, GitHead, GitPathChange, GitPathsFailure } from './types'
+import type { CommitResolution, FsAdapter, GitAdapter, GitHead, GitPathChange, GitPathsFailure } from './types'
 
 type RunGit = (args: string[]) => Promise<{ code: number; stdout: string }>
 /** The same, synchronously: for the few reads a database transaction needs (e.g. binding an epic branch). */
@@ -394,6 +394,16 @@ function readBranchCommit(fs: FsAdapter, root: string, runSync: RunGitSync, name
   return SHA_PATTERN.test(resolved) ? resolved : null
 }
 
+/** The commit `ref` names, as `GitAdapter.resolveCommit` describes. */
+function readCommit(runSync: RunGitSync, ref: string): CommitResolution {
+  const result = runSync(['rev-parse', '--verify', '--quiet', `${safeArg(ref)}^{commit}`])
+  if (result.code === 1) {
+    return { status: 'not_found' }
+  }
+  const resolved = result.code === 0 ? result.stdout.trim() : ''
+  return SHA_PATTERN.test(resolved) ? { status: 'found', commit: resolved } : { status: 'git_failed' }
+}
+
 /** Read-only questions about commits and the history between them, asked through the git CLI. */
 function commitQueries(
   run: RunGit,
@@ -458,6 +468,7 @@ export function createGitAdapter(
     showFile: async (ref, path) => output(['show', `${safeArg(ref)}:./${safeArg(path)}`]),
     ...commitQueries(run, output),
     ...recordPathQueries(root, fs, runSync),
-    branchCommit: (name) => readBranchCommit(fs, root, runSync, name)
+    branchCommit: (name) => readBranchCommit(fs, root, runSync, name),
+    resolveCommit: (ref) => readCommit(runSync, ref)
   }
 }

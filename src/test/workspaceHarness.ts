@@ -33,7 +33,8 @@ export function createFakeGit(initial: GitHead | null): FakeGit {
     changedPaths: async () => null,
     diffPaths: () => ({ ok: false, reason: 'git_failed' }),
     statusPaths: () => ({ ok: false, reason: 'git_failed' }),
-    branchCommit: () => null
+    branchCommit: () => null,
+    resolveCommit: () => ({ status: 'git_failed' })
   }
 }
 

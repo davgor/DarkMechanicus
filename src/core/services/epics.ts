@@ -10,6 +10,7 @@ import { parseJson, toJson } from '../db/database'
 import { fail } from '../errors'
 import { createInitialBundle, normalizeCriteria } from '../plan/normalize'
 import { initialPlanIds } from './draftDeps'
+import { isRepositoryFolder, resolveStartCommit } from './epicBranches'
 import { appendEvent } from './events'
 import { requestWithoutKey, withIdempotency } from './idempotency'
 import { enqueueOutbox } from './outbox'
@@ -362,31 +363,115 @@ export function setEpicStatus(
   })
 }
 
+/** The branch as it will be stored: its start commit resolved to the full id git knows, when git could say. */
+interface CheckedBranch {
+  branch: EpicBranch
+  /** Whether git confirmed the start commit; absent without one. False when git could not be asked: stored as given. */
+  startCommitVerified?: boolean
+}
+
+/**
+ * Asks the epic branch's repository (`epicBranchGit`, the one increment verification asks) for the commit `branch`
+ * starts from. A start commit git positively does not have is refused with `start_commit_not_found`; one it resolves
+ * is stored as its full id. When git cannot be asked (no adapter for the repository, git unavailable) the start commit
+ * is kept as given and marked unverified, as before: increment verification reports it then if it is wrong.
+ */
+function checkStartCommit(ctx: Ctx, branch: EpicBranch): CheckedBranch {
+  if (branch.startCommit === null) {
+    return { branch }
+  }
+  const resolved = resolveStartCommit(ctx, branch.repository, branch.startCommit)
+  if (resolved.status === 'not_found') {
+    fail('start_commit_not_found', `Start commit ${branch.startCommit} is not a commit in the epic branch's repository.`, {
+      startCommit: branch.startCommit,
+      repository: branch.repository
+    })
+  }
+  return resolved.status === 'found'
+    ? { branch: { ...branch, startCommit: resolved.commit }, startCommitVerified: true }
+    : { branch, startCommitVerified: false }
+}
+
+/**
+ * Where a `set_epic_branch` call lands: in a folder of repositories, a branch naming a repository the epic is already
+ * bound in replaces that repository's binding (what its increments verify against); anything else is the epic's own
+ * branch.
+ */
+function bindingTarget(ctx: Ctx, row: EpicRow, branch: EpicBranch): { bound: EpicBranch | null; repositoryIndex: number | null } {
+  if (branch.repository !== null && isRepositoryFolder(ctx)) {
+    const bindings = parseJson<EpicBranch[]>(row.repository_branches_json, [])
+    const index = bindings.findIndex((entry) => entry.repository === branch.repository)
+    if (index >= 0) {
+      return { bound: bindings[index] ?? null, repositoryIndex: index }
+    }
+  }
+  return { bound: parseJson<EpicBranch | null>(row.branch_json, null), repositoryIndex: null }
+}
+
+/**
+ * The one change allowed to a bound branch while a run uses it: the same branch in the same repository, moved from a
+ * recorded start commit git does not have to one it does. Anything else would move work the run already did.
+ */
+function isStartCommitCorrection(ctx: Ctx, bound: EpicBranch, next: CheckedBranch): boolean {
+  if (bound.name !== next.branch.name || bound.repository !== next.branch.repository) return false
+  if (bound.startCommit === null || next.startCommitVerified !== true) return false
+  return resolveStartCommit(ctx, bound.repository, bound.startCommit).status === 'not_found'
+}
+
+function storeBinding(ctx: Ctx, row: EpicRow, branch: EpicBranch, repositoryIndex: number | null): void {
+  if (repositoryIndex === null) {
+    ctx.db.run('UPDATE epics SET branch_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?', toJson(branch), ctx.clock.nowIso(), row.id)
+    return
+  }
+  const bindings = parseJson<EpicBranch[]>(row.repository_branches_json, [])
+  bindings[repositoryIndex] = branch
+  ctx.db.run(
+    'UPDATE epics SET repository_branches_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+    toJson(bindings),
+    ctx.clock.nowIso(),
+    row.id
+  )
+}
+
+/**
+ * Binds the epic branch, its start commit checked against the repository first (`checkStartCommit`). While a run is
+ * active, a first binding is allowed, repeating the bound one is a no-op, and the only change is correcting a start
+ * commit the repository does not have (`isStartCommitCorrection`); every other change fails with `active_run_exists`.
+ */
 export function setEpicBranch(
   ctx: Ctx,
   input: { epicId: string; branch: EpicBranch; expectedRevision?: number }
 ): EpicDetailView {
   requireCapability(ctx.session, 'epic.branch')
+  const next = checkStartCommit(ctx, input.branch)
   return ctx.db.tx(() => {
     const row = loadEpicRow(ctx, input.epicId)
     assertEpicOpen(row)
     assertEpicRevision(row, input.expectedRevision)
-    if (row.branch_json !== null) {
-      // A first binding is allowed mid-run (a run started without a branch needs one to name increments);
-      // re-binding a branch a run is already using is not, but repeating the same binding is a no-op.
-      const bound = parseJson<EpicBranch | null>(row.branch_json, null)
-      if (activeRun(ctx, row.id) !== null && contentHash(bound) === contentHash(input.branch)) {
+    const { bound, repositoryIndex } = bindingTarget(ctx, row, next.branch)
+    let previousStartCommit: string | null | undefined
+    if (bound !== null && activeRun(ctx, row.id) !== null) {
+      // A first binding is allowed mid-run (a run started without a branch needs one to name increments); re-binding a
+      // branch a run is already using is not, but repeating the same binding is a no-op and an unresolvable start
+      // commit can be corrected.
+      if (contentHash(bound) === contentHash(next.branch)) {
         return epicDetail(ctx, row.id)
       }
-      assertNoActiveRun(ctx, row.id, "The epic branch can't change while a run is using it.")
+      if (!isStartCommitCorrection(ctx, bound, next)) {
+        assertNoActiveRun(ctx, row.id, "The epic branch can't change while a run is using it.")
+      }
+      previousStartCommit = bound.startCommit
     }
-    ctx.db.run(
-      'UPDATE epics SET branch_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
-      toJson(input.branch),
-      ctx.clock.nowIso(),
-      row.id
-    )
-    appendEvent(ctx, { kind: 'epic.branch_set', epicId: row.id, payload: { branch: input.branch } })
+    storeBinding(ctx, row, next.branch, repositoryIndex)
+    appendEvent(ctx, {
+      kind: 'epic.branch_set',
+      epicId: row.id,
+      payload: {
+        ...(repositoryIndex === null ? { branch: next.branch } : { repositoryBranches: [next.branch] }),
+        ...(next.startCommitVerified === undefined ? {} : { startCommitVerified: next.startCommitVerified }),
+        ...(previousStartCommit === undefined ? {} : { correctedStartCommit: previousStartCommit })
+      }
+    })
     exportEpicState(ctx, row)
     return epicDetail(ctx, row.id)
   })

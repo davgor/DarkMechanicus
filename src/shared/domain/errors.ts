@@ -54,6 +54,8 @@ export const DOMAIN_ERROR_CODES = [
   'unsupported_capability',
   'completed_epic',
   'active_run_exists',
+  /** `set_epic_branch` named a start commit the epic branch's repository does not have (git found no such commit). */
+  'start_commit_not_found',
   'run_not_active',
   'run_not_owned',
   'approval_required',

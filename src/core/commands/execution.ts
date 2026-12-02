@@ -23,7 +23,7 @@ import { deliveryContextOf, recordDelivery, waiveDelivery } from '../services/de
 import { verifyDelivery } from '../services/deliveryVerify'
 import { loadRunContext, runExecution } from '../services/execution'
 import { matchCapabilities, registerHost } from '../services/hosts'
-import { isRepositoryFolder } from '../services/epicBranches'
+import { epicBranchGit, isRepositoryFolder } from '../services/epicBranches'
 import { incrementContextOf, repositoryIncrementsOf } from '../services/increments'
 import { verifyIncrement, verifyRepositoryIncrements } from '../services/incrementVerify'
 import { recordRowCheck } from '../services/rowChecks'
@@ -100,7 +100,7 @@ async function verifiedIncrement(core: WorkspaceCore, input: NamedIncrement, cap
   requireCapability(core.ctx().session, capability)
   if (input.increments !== undefined) {
     const entries = repositoryIncrementsOf(core.ctx(), input.attemptId, input.increments)
-    return entries === null ? undefined : { verdict: await verifyRepositoryIncrements((repo) => core.gitFor(repo), entries, core.clock.nowIso()) }
+    return entries === null ? undefined : { verdict: await verifyRepositoryIncrements((repo) => epicBranchGit(core.ctx(), repo), entries, core.clock.nowIso()) }
   }
   const { increment } = input
   // A folder of repositories refuses a single increment; git is not asked about it.
@@ -109,7 +109,7 @@ async function verifiedIncrement(core: WorkspaceCore, input: NamedIncrement, cap
   }
   const context = incrementContextOf(core.ctx(), input.attemptId)
   if (context === null) return undefined
-  const git = core.gitFor(null)
+  const git = epicBranchGit(core.ctx(), null)
   const verdict = await verifyIncrement(git, context, increment, core.clock.nowIso())
   return { verdict, assertCurrent: git.assertCurrent }
 }
