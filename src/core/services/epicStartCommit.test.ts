@@ -260,14 +260,24 @@ describe("set_epic_branch in a folder of repositories: bindings keep the epic's 
     expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha' }))
   })
 
-  it("realigns a stale repository binding to the epic's own branch, and refuses keeping the stale name", () => {
-    const { ctx, run, start } = folder('0'.repeat(7))
+  it("realigns a stale repository binding to the epic's own branch, and accepts keeping the entry's current name", () => {
+    const { ctx, run, start, squashed } = folder('0'.repeat(7))
     const stale = branch(start, { repository: 'alpha', name: 'epic/old' })
     ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([stale]), run.epicId)
     ctx.db.run("UPDATE runs SET state = 'canceled' WHERE id = ?", run.runId)
-    const kept = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: stale }))
-    expect(kept).toMatchObject({ code: 'invalid_input', details: { repository: 'alpha', branch: EPIC } })
+    expect(setEpicBranch(ctx, { epicId: run.epicId, branch: branch(squashed, { repository: 'alpha', name: 'epic/old' }) }).repositoryBranches).toEqual([
+      branch(squashed, { repository: 'alpha', name: 'epic/old' })
+    ])
+    const other = captureError(() => setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha', name: 'epic/y' }) }))
+    expect(other).toMatchObject({ code: 'invalid_input', details: { repository: 'alpha', branch: EPIC } })
     setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha' }) })
     expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha' }))
+  })
+
+  it("corrects a stale-named entry's unresolvable start commit mid-run under the entry's own name", () => {
+    const { ctx, run, start } = folder(UNKNOWN)
+    ctx.db.run('UPDATE epics SET repository_branches_json = ? WHERE id = ?', JSON.stringify([branch(UNKNOWN, { repository: 'alpha', name: 'epic/old' })]), run.epicId)
+    setEpicBranch(ctx, { epicId: run.epicId, branch: branch(start, { repository: 'alpha', name: 'epic/old' }) })
+    expect(alphaBinding(ctx, run.epicId)).toEqual(branch(start, { repository: 'alpha', name: 'epic/old' }))
   })
 })

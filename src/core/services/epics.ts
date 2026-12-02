@@ -406,7 +406,8 @@ function bindingTarget(ctx: Ctx, row: EpicRow, branch: EpicBranch): { bound: Epi
     const bound = bindings[index]
     if (bound !== undefined) {
       const epicName = own?.name ?? bound.name
-      if (branch.name !== epicName) {
+      // The entry's current name stays acceptable, so a stale entry can still be corrected under it mid-run.
+      if (branch.name !== epicName && branch.name !== bound.name) {
         fail('invalid_input', `The epic branch is ${epicName}: repository ${JSON.stringify(branch.repository)}'s binding can't name another branch.`, {
           repository: branch.repository,
           branch: epicName
