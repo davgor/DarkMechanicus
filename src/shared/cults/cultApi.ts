@@ -8,6 +8,7 @@
 import type { CommandResult } from '../desktop/api'
 import type { ARCHETYPE_INFO, CultArchetype, RunWorkerType, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO, WorkerType } from './archetypes'
 import type { CultDocumentMime, CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
+import type { CultJobDetail } from './jobs'
 
 /** Main pushes every `CultPushEvent` to the window on this channel. */
 export const CULT_EVENT_CHANNEL = 'cults:event'
@@ -199,6 +200,8 @@ export interface CultRunDetail {
   missing: { slots: string[]; workerTypes: string[] }
   synthesis: CultSynthesisView | null
   shrine: CultShrineView | null
+  /** The Job hunt board, oldest job first, each with its state; empty for other archetypes. */
+  jobs: CultJobDetail[]
 }
 
 export type CultPushEvent = { type: 'run_changed'; snapshot: CultRunDetail }

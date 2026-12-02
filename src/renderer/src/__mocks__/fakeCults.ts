@@ -90,7 +90,8 @@ export function runDetail(run: Partial<CultRunView> = {}, members: CultMemberDet
     workerTypes: [],
     missing: { slots: [], workerTypes: [] },
     synthesis: null,
-    shrine: null
+    shrine: null,
+    jobs: []
   }
 }
 

@@ -241,7 +241,9 @@ describe('cults IPC: channels and validation (c1)', () => {
     expect(await invoke(method, ...args)).toMatchObject(refused('invalid_input'))
     expect(f.h.cults.listCults()).toEqual([])
   })
+})
 
+describe('cults IPC: folders, models, catalog and documents (c1)', () => {
   it('refuses a folder cult whose folder is not tracked, and a sanctum cult that names a folder (c2)', async () => {
     const outside = `${f.h.rig.root}/untracked`
     expect(await invoke('create', definition({ folderPath: outside }))).toMatchObject(refused('folder_not_tracked'))
@@ -294,11 +296,16 @@ describe('cults IPC: founding documents and portfolio folders (DM-1124)', () => 
 const SHAPE = { name: 'Order of the Cog', charter: 'Polish the brass.', scope: 'folder', folderPath: '/repo', archetype: 'general', magosName: 'Magos Ferrum', magosModelId: null, defaultTimeLimitMs: null }
 
 describe('cults IPC: archetypes, custom slots and Plan Forge targets (c7)', () => {
-  it('founds, lists and reads back a cult of each of the six archetypes', async () => {
+  it('founds, lists and reads back a cult of each archetype', async () => {
     const epic = await desk().createEpic({ title: 'Target plan' })
+    const resume = join(f.h.rig.root, 'resume.txt')
+    writeFileSync(resume, 'Ten years of brass polishing.')
+    f.h.picks.next = { canceled: false, filePaths: [resume] }
+    const [staged] = await data(invoke<{ stagedId: string }[]>('pickDocuments', 0))
     const extra: Record<string, object> = {
       plan_forge: { targetEpicId: epic.id, defaultCap: 6 },
-      custom: { slots: [{ id: 'scribe', workerType: 'custom', label: 'Scribe', mission: 'Record every rite.', required: true }] }
+      custom: { slots: [{ id: 'scribe', workerType: 'custom', label: 'Scribe', mission: 'Record every rite.', required: true }] },
+      job_hunt: { documents: [staged!.stagedId] }
     }
     for (const archetype of CULT_ARCHETYPES) {
       const cult = await createdCult({ name: `Cult ${archetype}`, archetype, ...extra[archetype] })
@@ -307,7 +314,9 @@ describe('cults IPC: archetypes, custom slots and Plan Forge targets (c7)', () =
     }
     expect((await data(invoke<CultView[]>('list'))).map((cult) => cult.archetype).sort()).toEqual([...CULT_ARCHETYPES].sort())
   })
+})
 
+describe('cults IPC: Custom slots and Plan Forge targets (c7)', () => {
   it('keeps a Custom cult\'s ordered slots with their stable ids, labels and missions, and edits them in order', async () => {
     const slots = [
       { id: 'herald', workerType: 'custom', label: 'Herald', mission: 'Announce each finding.', required: true },
