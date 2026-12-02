@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { inspectImageBytes, MAX_IMAGE_BYTES } from '../attachments/intake'
+import { attachmentRefOfColumns, type AttachmentRefColumns } from '../attachments/refs'
 import { canonicalJson, contentHash, prettyJson } from '../canonical'
 import type { Db } from '../db/database'
 import { fail } from '../errors'
@@ -41,8 +42,7 @@ interface StoredArchive {
 }
 
 function storedArchive(db: Db, id: string): StoredArchive | null {
-  const row = db.get<{
-    sha256: string; mime: string; bytes: number; width: number; height: number; label: string; purpose: string
+  const row = db.get<Omit<AttachmentRefColumns, 'id'> & {
     owner_kind: string | null; owner_id: string | null; created_by_role: string; created_by_label: string; created_at: string
     missing: number; length: number | null
   }>(
@@ -50,10 +50,9 @@ function storedArchive(db: Db, id: string): StoredArchive | null {
        created_at, missing, length(data) AS length FROM attachments WHERE id = ?`, id
   )
   if (row === undefined) return null
-  const { sha256, mime, bytes, width, height, label, purpose } = row
   const archive = archiveSchema.parse({
     format: 'darkmechanicus.recovered-attachment', formatVersion: 1,
-    attachment: { id, sha256, mime, bytes, width, height, label, purpose },
+    attachment: attachmentRefOfColumns({ ...row, id }),
     owner: { kind: row.owner_kind, id: row.owner_id },
     createdBy: { role: row.created_by_role, label: row.created_by_label }, createdAt: row.created_at
   })

@@ -349,10 +349,12 @@ export const COMMAND_SCHEMAS = {
     claimToken: claimToken.optional()
   }),
   uploadAttachment: z.strictObject({
-    /** Plain base64 of the image: no `data:` prefix, base64 alphabet only. */
+    /** Plain base64 of the image or document: no `data:` prefix, base64 alphabet only. */
     data: z.string().min(1).max(Math.ceil(LIMITS.attachmentBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'data must be plain base64 with no data: prefix'),
     label: z.string().optional(),
-    purpose: attachmentPurpose.optional()
+    purpose: attachmentPurpose.optional(),
+    /** Declares a Markdown document, which has no magic bytes; PNG, JPEG and PDF are typed from their bytes. */
+    mime: z.literal('text/markdown').optional()
   }),
   getAttachment: z.strictObject({ attachmentId: attachmentRef.shape.id, as: z.enum(['metadata', 'file']) }),
   addComment: z.strictObject({

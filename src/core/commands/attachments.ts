@@ -35,17 +35,19 @@ const attachmentCommands = {
     run: (core, input) => {
       // The inverse of addAttachment: only the app uploads bytes; an agent names a file on its own machine.
       if (core.transport !== 'desktop') {
-        fail('unauthorized', 'Only the desktop app uploads image bytes; an agent adds an image from a file with add_attachment.', {
+        fail('unauthorized', 'Only the desktop app uploads attachment bytes; an agent adds an image or document from a file with add_attachment.', {
           transport: core.transport
         })
       }
       const ctx = core.ctx()
       requireCapability(ctx.session, 'attachment.write')
-      const label = input.label === undefined || input.label === '' ? 'Pasted image' : input.label.slice(0, LIMITS.label)
+      const fallback = input.mime === 'text/markdown' ? 'Pasted document' : 'Pasted image'
+      const label = input.label === undefined || input.label === '' ? fallback : input.label.slice(0, LIMITS.label)
       return createStagedAttachment(ctx, {
         bytes: Buffer.from(input.data, 'base64'),
         label,
-        purpose: input.purpose ?? 'reference'
+        purpose: input.purpose ?? 'reference',
+        ...(input.mime === undefined ? {} : { declaredMime: input.mime })
       })
     }
   },

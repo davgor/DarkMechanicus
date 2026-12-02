@@ -7,8 +7,11 @@ import { fail } from '../errors'
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_SIDE = 8000
+/** A PDF's `%%EOF` marker must lie within this many bytes of its end, or the file is treated as truncated. */
+const PDF_EOF_WINDOW = 1024
 
 type ImageMime = 'image/png' | 'image/jpeg'
+type DocumentMime = 'application/pdf' | 'text/markdown'
 
 interface ImageInspection {
   mime: ImageMime
@@ -16,10 +19,19 @@ interface ImageInspection {
   height: number
 }
 
+/** A document has no pixels, so it has no width or height. */
+interface DocumentInspection {
+  mime: DocumentMime
+}
+
+type AttachmentInspection = ImageInspection | DocumentInspection
+
 interface ImageFile extends ImageInspection {
   bytes: Buffer
   sha256: string
 }
+
+type AttachmentFile = AttachmentInspection & { bytes: Buffer; sha256: string }
 
 /** The file system calls intake needs, injectable so tests do not depend on the machine. */
 export interface ImageFs {
@@ -145,13 +157,28 @@ function jpegSize(bytes: Buffer): { width: number; height: number } {
   return fail('invalid_input', 'Image is not a valid JPEG: no frame header with dimensions was found.')
 }
 
-function tooLarge(size: number): never {
-  return fail('invalid_input', `Image is too large: ${size} bytes exceeds the ${MAX_IMAGE_BYTES} byte (10 MiB) limit.`)
+function tooLarge(size: number, noun: Noun = 'Image'): never {
+  return fail('invalid_input', `${noun} is too large: ${size} bytes exceeds the ${MAX_IMAGE_BYTES} byte (10 MiB) limit.`)
+}
+
+/** What a refusal calls the file: an image on the image-only paths, an attachment where documents are accepted too. */
+type Noun = 'Image' | 'Attachment'
+
+const PDF_SIGNATURE = Buffer.from('%PDF-', 'latin1')
+const PDF_EOF = Buffer.from('%%EOF', 'latin1')
+const UTF8 = new TextDecoder('utf-8', { fatal: true })
+
+/** The type the magic bytes name, or null when they name none this store accepts. Markdown has no magic bytes. */
+function sniffMime(buffer: Buffer): ImageMime | 'application/pdf' | null {
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return 'image/png'
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg'
+  if (buffer.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)) return 'application/pdf'
+  return null
 }
 
 function detectMime(buffer: Buffer): ImageMime {
-  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return 'image/png'
-  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg'
+  const mime = sniffMime(buffer)
+  if (mime === 'image/png' || mime === 'image/jpeg') return mime
   return fail('invalid_input', 'Unsupported image type: only PNG and JPEG are accepted (SVG and other files are refused).')
 }
 
@@ -175,6 +202,56 @@ export function inspectImageBytes(bytes: Uint8Array): ImageInspection {
   const { width, height } = mime === 'image/png' ? pngSize(buffer) : jpegSize(buffer)
   checkDimensions(width, height)
   return { mime, width, height }
+}
+
+function checkPdf(buffer: Buffer): void {
+  if (!buffer.subarray(Math.max(0, buffer.length - PDF_EOF_WINDOW)).includes(PDF_EOF)) {
+    fail('invalid_input', `PDF is incomplete: no %%EOF marker in its last ${PDF_EOF_WINDOW} bytes, so it looks truncated.`)
+  }
+}
+
+function checkMarkdown(buffer: Buffer): void {
+  if (buffer.length === 0) {
+    fail('invalid_input', 'Markdown document is empty.')
+  }
+  if (buffer.includes(0)) {
+    fail('invalid_input', 'Markdown document contains a NUL byte; it is not a text file.')
+  }
+  try {
+    UTF8.decode(buffer)
+  } catch {
+    fail('invalid_input', 'Markdown document is not valid UTF-8 text.')
+  }
+}
+
+/**
+ * `inspectImageBytes` widened to documents. PNG, JPEG and PDF are decided by magic bytes; a PDF must start with
+ * `%PDF-` and hold `%%EOF` in its last 1 KiB. Markdown has no magic bytes, so it is accepted only when the caller
+ * declares `text/markdown` (a `.md`/`.markdown` path, or the app's upload hint), and then only as UTF-8 with no NUL.
+ * The 10 MiB limit applies to every type.
+ */
+export function inspectAttachmentBytes(bytes: Uint8Array, declaredMime?: 'text/markdown'): AttachmentInspection {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (buffer.length > MAX_IMAGE_BYTES) tooLarge(buffer.length, 'Attachment')
+  const sniffed = sniffMime(buffer)
+  if (sniffed === 'image/png' || sniffed === 'image/jpeg') return inspectImageBytes(buffer)
+  if (sniffed === 'application/pdf') {
+    checkPdf(buffer)
+    return { mime: 'application/pdf' }
+  }
+  if (declaredMime === 'text/markdown') {
+    checkMarkdown(buffer)
+    return { mime: 'text/markdown' }
+  }
+  return fail(
+    'invalid_input',
+    'Unsupported attachment type: only PNG and JPEG images, PDF documents and Markdown (.md) documents are accepted.'
+  )
+}
+
+/** A path naming a Markdown document by its extension (`.md` or `.markdown`, any case). */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path)
 }
 
 /** The first chunk after the RIFF header names the WebP flavour: extended (VP8X), lossless (VP8L) or lossy (VP8). */
@@ -206,10 +283,10 @@ export function inspectToolImageBytes(bytes: Uint8Array): { mime: ImageMime | 'i
 }
 
 /**
- * Reads an agent-supplied image path. Refuses (invalid_input) a path outside every allowed root,
- * a symbolic link, a non-regular file, and anything `inspectImageBytes` refuses.
+ * The bytes of an agent-supplied path. Refuses (invalid_input) a path outside every allowed root, a symbolic link, a
+ * non-regular file and one over the size limit; `noun` names the file in each refusal.
  */
-export function readImageFile(path: string, roots: readonly string[], fs: ImageFs = nodeImageFs): ImageFile {
+function readAllowedFile(path: string, roots: readonly string[], fs: ImageFs, noun: Noun): Buffer {
   const absolute = resolve(path)
   let linkInfo: ReturnType<ImageFs['lstat']>
   let real: string
@@ -217,13 +294,13 @@ export function readImageFile(path: string, roots: readonly string[], fs: ImageF
     linkInfo = fs.lstat(absolute)
     real = fs.realpath(absolute)
   } catch {
-    return fail('invalid_input', 'Image file cannot be read: it does not exist or is not accessible.')
+    return fail('invalid_input', `${noun} file cannot be read: it does not exist or is not accessible.`)
   }
   if (linkInfo.isSymbolicLink) {
-    fail('invalid_input', 'Image path is a symbolic link; attach the real file instead.')
+    fail('invalid_input', `${noun} path is a symbolic link; attach the real file instead.`)
   }
   if (!linkInfo.isFile) {
-    fail('invalid_input', 'Image path is not a regular file.')
+    fail('invalid_input', `${noun} path is not a regular file.`)
   }
   const realRoots = roots.map((root) => {
     try {
@@ -233,10 +310,28 @@ export function readImageFile(path: string, roots: readonly string[], fs: ImageF
     }
   })
   if (!realRoots.some((root) => isInside(root, real))) {
-    fail('invalid_input', 'Image path is outside the allowed folders (project root, worktrees, temp folder, screenshot folder).')
+    fail('invalid_input', `${noun} path is outside the allowed folders (project root, worktrees, temp folder, screenshot folder).`)
   }
-  if (linkInfo.size > MAX_IMAGE_BYTES) tooLarge(linkInfo.size)
-  const bytes = fs.readFile(real)
+  if (linkInfo.size > MAX_IMAGE_BYTES) tooLarge(linkInfo.size, noun)
+  return fs.readFile(real)
+}
+
+/**
+ * Reads an agent-supplied image path (the browser screenshot path). Refuses everything `readAllowedFile` refuses and
+ * anything `inspectImageBytes` refuses, documents included.
+ */
+export function readImageFile(path: string, roots: readonly string[], fs: ImageFs = nodeImageFs): ImageFile {
+  const bytes = readAllowedFile(path, roots, fs, 'Image')
   const inspection = inspectImageBytes(bytes)
+  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), ...inspection }
+}
+
+/**
+ * Reads an agent-supplied image or document path (`add_attachment`). A `.md`/`.markdown` path declares Markdown;
+ * every other type comes from the bytes. Refuses everything `readAllowedFile` and `inspectAttachmentBytes` refuse.
+ */
+export function readAttachmentFile(path: string, roots: readonly string[], fs: ImageFs = nodeImageFs): AttachmentFile {
+  const bytes = readAllowedFile(path, roots, fs, 'Attachment')
+  const inspection = inspectAttachmentBytes(bytes, isMarkdownPath(path) ? 'text/markdown' : undefined)
   return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), ...inspection }
 }

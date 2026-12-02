@@ -2,9 +2,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { jpegBytes, pngBytes, webpBytes } from '../../test/images'
+import { jpegBytes, pdfBytes, pngBytes, webpBytes } from '../../test/images'
 import { DomainError } from '../errors'
-import { inspectImageBytes, inspectToolImageBytes, readImageFile, resolveAllowedRoots, type ImageFs } from './intake'
+import {
+  inspectAttachmentBytes,
+  inspectImageBytes,
+  inspectToolImageBytes,
+  readAttachmentFile,
+  readImageFile,
+  resolveAllowedRoots,
+  type ImageFs
+} from './intake'
 
 function refusal(run: () => unknown): DomainError {
   try {
@@ -194,3 +202,88 @@ describe('resolveAllowedRoots', () => {
     expect(resolveAllowedRoots({ ...base, env: {}, fs: known(all) })).toEqual(['/r', '/tmp', '/home/me/Pictures/Screenshots'])
   })
 })
+
+// ─── DM-1137: PDF and Markdown documents ───
+describe('inspectAttachmentBytes', () => {
+  it('accepts a PDF by its magic bytes, with no dimensions', () => {
+    expect(inspectAttachmentBytes(pdfBytes())).toEqual({ mime: 'application/pdf' })
+    // %%EOF anywhere in the last 1 KiB, after trailing junk too.
+    expect(inspectAttachmentBytes(Buffer.concat([pdfBytes(), Buffer.alloc(1000, 0x20)]))).toEqual({ mime: 'application/pdf' })
+  })
+
+  it('refuses a truncated PDF: no %%EOF, or %%EOF only before the last 1 KiB', () => {
+    const truncated = pdfBytes().subarray(0, 20)
+    expect(refusal(() => inspectAttachmentBytes(truncated)).message).toMatch(/PDF is incomplete: no %%EOF/)
+    const early = Buffer.concat([pdfBytes(), Buffer.alloc(1024, 0x20)])
+    expect(refusal(() => inspectAttachmentBytes(early)).message).toMatch(/PDF is incomplete/)
+  })
+
+  it('accepts Markdown only when declared, as UTF-8 text', () => {
+    const markdown = Buffer.from('# Resume\n\nZoë — engineer ✓\n', 'utf8')
+    expect(inspectAttachmentBytes(markdown, 'text/markdown')).toEqual({ mime: 'text/markdown' })
+    expect(refusal(() => inspectAttachmentBytes(markdown)).message).toMatch(/Unsupported attachment type/)
+  })
+
+  it('refuses Markdown holding a NUL byte, invalid UTF-8, or nothing', () => {
+    expect(refusal(() => inspectAttachmentBytes(Buffer.from('# a\0b', 'latin1'), 'text/markdown')).message).toMatch(/NUL byte/)
+    expect(refusal(() => inspectAttachmentBytes(Buffer.from([0x23, 0x20, 0xc3, 0x28]), 'text/markdown')).message).toMatch(/not valid UTF-8/)
+    expect(refusal(() => inspectAttachmentBytes(Buffer.alloc(0), 'text/markdown')).message).toMatch(/empty/)
+  })
+
+  it('types images and PDFs from their bytes even when Markdown is declared, and measures images as before', () => {
+    expect(inspectAttachmentBytes(pngBytes(3, 2), 'text/markdown')).toEqual({ mime: 'image/png', width: 3, height: 2 })
+    expect(inspectAttachmentBytes(jpegBytes(5, 4))).toEqual({ mime: 'image/jpeg', width: 5, height: 4 })
+    expect(inspectAttachmentBytes(pdfBytes(), 'text/markdown')).toEqual({ mime: 'application/pdf' })
+  })
+
+  it('keeps the 10 MiB limit for documents', () => {
+    const big = Buffer.concat([pdfBytes(), Buffer.alloc(10 * 1024 * 1024)])
+    expect(refusal(() => inspectAttachmentBytes(big)).message).toMatch(/Attachment is too large/)
+  })
+})
+
+describe('readAttachmentFile', () => {
+  let base: string
+  let project: string
+  let outside: string
+
+  beforeAll(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'dm-intake-docs-')))
+    project = join(base, 'project')
+    outside = join(base, 'outside')
+    for (const dir of [project, outside]) mkdirSync(dir)
+  })
+  afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+  it('reads a PDF, a .md and a .markdown file from an allowed root, and still reads images', () => {
+    writeFileSync(join(project, 'resume.pdf'), pdfBytes())
+    writeFileSync(join(project, 'charter.md'), '# Charter\n')
+    writeFileSync(join(project, 'NOTES.MARKDOWN'), 'notes')
+    writeFileSync(join(project, 'a.png'), pngBytes(3, 2))
+    const pdf = readAttachmentFile(join(project, 'resume.pdf'), [project])
+    expect(pdf).toMatchObject({ mime: 'application/pdf' })
+    expect(pdf).not.toHaveProperty('width')
+    expect(pdf.bytes.equals(pdfBytes())).toBe(true)
+    expect(pdf.sha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(readAttachmentFile(join(project, 'charter.md'), [project])).toMatchObject({ mime: 'text/markdown' })
+    expect(readAttachmentFile(join(project, 'NOTES.MARKDOWN'), [project])).toMatchObject({ mime: 'text/markdown' })
+    expect(readAttachmentFile(join(project, 'a.png'), [project])).toMatchObject({ mime: 'image/png', width: 3, height: 2 })
+  })
+
+  it('refuses text without a Markdown extension, a NUL in a .md, a truncated PDF, and a file outside the roots', () => {
+    writeFileSync(join(project, 'notes.txt'), '# not declared')
+    writeFileSync(join(project, 'nul.md'), Buffer.from('# a\0b', 'latin1'))
+    writeFileSync(join(project, 'cut.pdf'), pdfBytes().subarray(0, 20))
+    writeFileSync(join(outside, 'resume.pdf'), pdfBytes())
+    expect(refusal(() => readAttachmentFile(join(project, 'notes.txt'), [project])).message).toMatch(/Unsupported attachment type/)
+    expect(refusal(() => readAttachmentFile(join(project, 'nul.md'), [project])).message).toMatch(/NUL byte/)
+    expect(refusal(() => readAttachmentFile(join(project, 'cut.pdf'), [project])).message).toMatch(/%%EOF/)
+    expect(refusal(() => readAttachmentFile(join(outside, 'resume.pdf'), [project])).message).toMatch(/Attachment path is outside/)
+  })
+
+  it('leaves readImageFile image-only: a PDF or Markdown file is refused there', () => {
+    expect(refusal(() => readImageFile(join(project, 'resume.pdf'), [project])).message).toMatch(/Unsupported image type/)
+    expect(refusal(() => readImageFile(join(project, 'charter.md'), [project])).message).toMatch(/Unsupported image type/)
+  })
+})
+// ─── End DM-1137 ───

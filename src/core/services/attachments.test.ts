@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { captureError } from '../../test/authoring'
 import { makeBundle, tid } from '../../test/bundles'
 import { seedEpic } from '../../test/execution'
-import { jpegBytes, pngBytes } from '../../test/images'
+import { jpegBytes, pdfBytes, pngBytes } from '../../test/images'
 import { createTestCtx, type TestCtx } from '../../test/testContext'
 import { LIMITS } from '../schemas'
 import {
@@ -12,6 +12,7 @@ import {
   createStagedAttachment,
   flagMissingAttachments,
   getAttachment,
+  listAttachmentRefs,
   pruneStagedAttachments,
   readAttachmentBytes,
   type StagedAttachmentInput,
@@ -94,7 +95,7 @@ describe('createStagedAttachment bytes and refusals', () => {
     const ctx = seededCtx()
     const refused = (bytes: Buffer): { code?: string; message?: string } => captureError(() => createStagedAttachment(ctx, input({ bytes })))
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
-    expect(refused(svg)).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('Unsupported image type') })
+    expect(refused(svg)).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('Unsupported attachment type') })
     expect(refused(pngBytes(3, 2).subarray(0, 14))).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('PNG') })
     expect(refused(pngBytes(LIMITS.attachmentSide + 1, 2)).code).toBe('invalid_input')
     expect(refused(pngBytes(3, 0)).code).toBe('invalid_input')
@@ -242,3 +243,40 @@ describe('flagMissingAttachments', () => {
     expect(flagMissingAttachments(ctx.db, [])).toEqual([])
   })
 })
+
+// ─── DM-1137: PDF and Markdown documents ───
+describe('document attachments', () => {
+  it('stores a PDF and a declared Markdown document with NULL dimensions and no width or height keys', () => {
+    const ctx = seededCtx()
+    const pdf = createStagedAttachment(ctx, input({ bytes: pdfBytes(), purpose: 'reference' }))
+    const markdown = createStagedAttachment(ctx, input({ bytes: Buffer.from('# spec\n'), purpose: 'reference', declaredMime: 'text/markdown' }))
+    expect(pdf).toMatchObject({ mime: 'application/pdf', bytes: pdfBytes().length, owner: null })
+    expect(markdown).toMatchObject({ mime: 'text/markdown', bytes: 7 })
+    for (const view of [pdf, markdown]) {
+      expect(view).not.toHaveProperty('width')
+      expect(view).not.toHaveProperty('height')
+      expect(ctx.db.get('SELECT width, height FROM attachments WHERE id = ?', view.id)).toEqual({ width: null, height: null })
+    }
+    expect(readAttachmentBytes(ctx, pdf.id).equals(pdfBytes())).toBe(true)
+  })
+
+  it('lists a ticket owner\'s image and document refs, dimensions on the image only', () => {
+    const ctx = seededCtx()
+    const image = createStagedAttachment(ctx, input({ purpose: 'reference' }))
+    const pdf = createStagedAttachment(ctx, input({ bytes: pdfBytes(), purpose: 'reference' }))
+    claimAttachments(ctx, [image.id, pdf.id], { kind: 'ticket', id: TICKET })
+    expect(listAttachmentRefs(ctx.db, { kind: 'ticket', id: TICKET })).toEqual([attachmentRefOf(image), attachmentRefOf(pdf)])
+    expect(attachmentRefOf(image)).toMatchObject({ width: 800, height: 600 })
+    expect(attachmentRefOf(pdf)).not.toHaveProperty('width')
+  })
+
+  it('refuses undeclared Markdown, a PDF without %%EOF and Markdown with a NUL, storing nothing', () => {
+    const ctx = seededCtx()
+    expect(codeOf(() => createStagedAttachment(ctx, input({ bytes: Buffer.from('# spec\n') })))).toBe('invalid_input')
+    expect(codeOf(() => createStagedAttachment(ctx, input({ bytes: pdfBytes().subarray(0, 12) })))).toBe('invalid_input')
+    const nul = input({ bytes: Buffer.from('a\0b', 'latin1'), declaredMime: 'text/markdown' })
+    expect(codeOf(() => createStagedAttachment(ctx, nul))).toBe('invalid_input')
+    expect(ctx.db.all('SELECT id FROM attachments')).toEqual([])
+  })
+})
+// ─── End DM-1137 ───
