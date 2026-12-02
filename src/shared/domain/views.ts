@@ -1266,10 +1266,11 @@ export interface CommentView {
   attachments?: AttachmentRef[]
 }
 
-/** Why a person or agent attached an image: a screenshot as proof, or a mockup to work from. */
+/** Why a person or agent attached an image or document: a screenshot as proof, or a mockup or file to work from. */
 export type AttachmentPurpose = 'evidence' | 'reference'
 
-export type AttachmentMime = 'image/png' | 'image/jpeg'
+/** PNG and JPEG images, and PDF and Markdown documents. */
+export type AttachmentMime = 'image/png' | 'image/jpeg' | 'application/pdf' | 'text/markdown'
 
 /** The kinds of record an attachment can belong to. */
 export type AttachmentOwnerKind = 'attempt' | 'kanban_attempt' | 'kanban_message' | 'comment' | 'kanban_card' | 'ticket'
@@ -1279,14 +1280,16 @@ export interface AttachmentOwner {
   id: string
 }
 
-/** A record's reference to one image: its metadata, never the bytes (those are read from the store). */
+/** A record's reference to one image or document: its metadata, never the bytes (those are read from the store). */
 export interface AttachmentRef {
   id: string
   sha256: string
   mime: AttachmentMime
   bytes: number
-  width: number
-  height: number
+  /** Pixels; set for an image (`image/*`) and absent for a document, so an image ref keeps its saved shape and hash. */
+  width?: number
+  /** Pixels; set for an image and absent for a document, like `width`. */
+  height?: number
   label: string
   purpose: AttachmentPurpose
   /** Set only by read views when this database holds no bytes for the image; never stored or hashed. */
