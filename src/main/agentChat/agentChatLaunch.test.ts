@@ -294,10 +294,16 @@ describe('the Codex GUI launch', () => {
 
   it('leaves Codex its default model and effort for default, unsafe or non-Codex values', () => {
     const input = codexInput()
-    for (const [model, thinking] of [['default', 'off'], ['--bad-model', 'max'], [null, null]] as const) {
+    for (const [model, thinking] of [['default', 'off'], ['--bad-model', 'minimal'], [null, null]] as const) {
       input.chat.model = model
       input.chat.thinking = thinking
       expect(agentChatLaunch(input).codexThread).toMatchObject({ model: null, effort: null })
     }
+  })
+
+  it.each(['low', 'medium', 'high', 'xhigh', 'max'] as const)('passes the effort %s, which every Codex model offers', thinking => {
+    const input = codexInput()
+    input.chat.thinking = thinking
+    expect(agentChatLaunch(input).codexThread).toMatchObject({ effort: thinking })
   })
 })

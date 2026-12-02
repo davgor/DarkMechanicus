@@ -121,8 +121,12 @@ function firstMessageFor(input: AgentChatLaunchInput, resumed: boolean): string 
   return chat.firstPrompt ?? input.kickoff
 }
 
-/** The reasoning efforts Codex takes that are also thinking levels; any other level leaves Codex its default. */
-const CODEX_EFFORTS: Partial<Record<ThinkingLevel, true>> = { minimal: true, low: true, medium: true, high: true, xhigh: true }
+/**
+ * The reasoning efforts every Codex model offers (`docs/reports/codex-app-server.md`, 11, golden `models`: low, medium,
+ * high, xhigh, max, ultra) that a chat's thinking level can name; `ultra` has no thinking level. Any other level
+ * (`off`, `minimal`) leaves Codex its default.
+ */
+const CODEX_EFFORTS: Partial<Record<ThinkingLevel, true>> = { low: true, medium: true, high: true, xhigh: true, max: true }
 
 /**
  * The params of Codex's `thread/start` (or `thread/resume` with `excludeTurns`) and every `turn/start`. Approvals
