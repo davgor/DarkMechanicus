@@ -26,7 +26,7 @@
  * Exits 0 when every check passes and 1 with one line per failure. PNGs are decoded with node:zlib.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from '../mascotFrames.mjs'
@@ -436,10 +436,20 @@ function actorSheets(root) {
  * any role's atlas names (in the manifest or not) with 120 CSS px cells (the recipe's `actorCellCss`, the largest an
  * actor is drawn now that the scene unit stops at 1.2 px, sceneMap.ts `MAX_STAGE_HEIGHT`), and the bubble fill.
  */
+/** Decoded contrast-set images by path, size and mtime, so one process judging several themes decodes (and blurs) each once. */
+const decoded = new Map()
+function decodedPng(file) {
+  const { size, mtimeMs } = statSync(file)
+  const key = `${file}|${size}|${mtimeMs}`
+  let img = decoded.get(key)
+  if (!img) decoded.set(key, img = decodePng(readFileSync(file)))
+  return img
+}
+
 export function contrastSet({ root = ROOT, theme = paneTheme(), scrim = 0 } = {}) {
   const ctx = context({ root })
   const layer = (path, cssWidth, backdrop) => {
-    const img = decodePng(readFileSync(join(root, ...path.split('/'))))
+    const img = decodedPng(join(root, ...path.split('/')))
     return { name: path, img, backdrop, sigma: sigmaAt(theme.blurPx, img.width, cssWidth) }
   }
   const scene = ctx.manifest.files.filter((entry) => entry.path.includes('/scene/'))
