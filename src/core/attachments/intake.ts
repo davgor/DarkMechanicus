@@ -249,11 +249,6 @@ export function inspectAttachmentBytes(bytes: Uint8Array, declaredMime?: 'text/m
   )
 }
 
-/** A path naming a Markdown document by its extension (`.md` or `.markdown`, any case). */
-export function isMarkdownPath(path: string): boolean {
-  return /\.(md|markdown)$/i.test(path)
-}
-
 /** The first chunk after the RIFF header names the WebP flavour: extended (VP8X), lossless (VP8L) or lossy (VP8). */
 function webpSize(bytes: Buffer): { width: number; height: number } {
   const chunk = bytes.length >= 30 ? bytes.toString('latin1', 12, 16) : ''
@@ -332,6 +327,7 @@ export function readImageFile(path: string, roots: readonly string[], fs: ImageF
  */
 export function readAttachmentFile(path: string, roots: readonly string[], fs: ImageFs = nodeImageFs): AttachmentFile {
   const bytes = readAllowedFile(path, roots, fs, 'Attachment')
-  const inspection = inspectAttachmentBytes(bytes, isMarkdownPath(path) ? 'text/markdown' : undefined)
+  const declared = /\.(md|markdown)$/i.test(path) ? 'text/markdown' : undefined
+  const inspection = inspectAttachmentBytes(bytes, declared)
   return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), ...inspection }
 }
