@@ -46,7 +46,7 @@ export type CultDefinitionInput = CultScopeInput & {
 }
 
 /** A document main read, checked and staged from the native dialog; founding or editing the cult keeps it by `stagedId`. */
-interface StagedDocumentView {
+export interface StagedDocumentView {
   stagedId: string
   name: string
   mime: CultDocumentMime
