@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within, type BoundFunctions, type queries } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ARCHETYPE_INFO, CULT_ARCHETYPES } from '../../../shared/cults/archetypes'
+import { ARCHETYPE_INFO, CULT_ARCHETYPES, JOB_HUNT_CHARTER_TEMPLATE } from '../../../shared/cults/archetypes'
 import type { CultDefinitionInput } from '../../../shared/cults/cultApi'
 import { FakeCults, cultView } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
@@ -319,6 +319,8 @@ describe('FoundCultDialog Custom roster', () => {
     fireEvent.change(roster.getByLabelText('Label of slot slot_2'), { target: { value: 'Artisan' } })
     fireEvent.change(roster.getByLabelText('Mission of Artisan'), { target: { value: 'Builds the shrine.' } })
     fireEvent.click(roster.getByRole('button', { name: 'Remove slot 3' }))
+    fireEvent.click(roster.getByRole('button', { name: 'Move Lorekeeper down' }))
+    fireEvent.click(roster.getByRole('button', { name: 'Move Lorekeeper up' }))
     fireEvent.click(roster.getByRole('button', { name: 'Move Artisan up' }))
     expect(roster.getByRole('button', { name: 'Move Artisan up' }).hasAttribute('disabled')).toBe(true)
     await fillRequired(dialog)
@@ -494,5 +496,41 @@ describe('FoundCultDialog documents and portfolio folders refused or locked', ()
     expect(section(dialog, 'Documents').getByText('20 / 20')).toBeTruthy()
     expect((dialog.getByRole('button', { name: 'Add documents…' }) as HTMLButtonElement).disabled).toBe(true)
     expect((dialog.getByRole('button', { name: 'Add folder…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('FoundCultDialog Job hunt', () => {
+  it('lists Job hunt, fills the template, shows the four fixed slots read-only and defaults to No folder', async () => {
+    const dialog = await open()
+    fireEvent.click(dialog.getByRole('radio', { name: /^Job hunt/ }))
+    await settle()
+    expect(input(dialog, 'Charter').value).toBe(JOB_HUNT_CHARTER_TEMPLATE)
+    expect(input(dialog, 'Workspace').value).toBe('')
+    const roster = within(dialog.getByRole('region', { name: 'Roster' }))
+    expect(rowsOf(roster).map((row) => row.slice(0, 40))).toHaveLength(4)
+    expect(roster.getAllByRole('listitem')[3].textContent).toContain('on demand')
+    expect(roster.queryAllByRole('textbox')).toEqual([])
+    expect(roster.queryByRole('button', { name: 'Add slot' })).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Insert template' })).toBeNull()
+  })
+
+  it('keeps a written charter and offers Insert template', async () => {
+    const dialog = await open()
+    type(dialog, 'Charter', 'Find me a staff role.')
+    fireEvent.click(dialog.getByRole('radio', { name: /^Job hunt/ }))
+    await settle()
+    expect(input(dialog, 'Charter').value).toBe('Find me a staff role.')
+    fireEvent.click(dialog.getByRole('button', { name: 'Insert template' }))
+    await settle()
+    expect(input(dialog, 'Charter').value).toBe(`Find me a staff role.\n\n${JOB_HUNT_CHARTER_TEMPLATE}`)
+  })
+
+  it('refuses Save without a document with the resume message, and does not create', async () => {
+    const dialog = await open()
+    fireEvent.click(dialog.getByRole('radio', { name: /^Job hunt/ }))
+    type(dialog, 'Name', 'Job hunt')
+    await save(dialog)
+    expect(submitted).toEqual([])
+    expect(dialog.getAllByRole('alert').map((alert) => alert.textContent)).toContain('Add your resume (PDF, DOCX, TXT or Markdown).')
   })
 })

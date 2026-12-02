@@ -12,7 +12,7 @@ import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
 import { RosterEditor } from './RosterEditor'
 import { FoundingFiles } from './FoundingFiles'
-import { checkDraft, chooseArchetype, draftOf, newDraft, type DraftCheck, type FoundCultDraft } from './foundCultForm'
+import { checkDraft, chooseArchetype, draftOf, insertTemplate, newDraft, offersTemplate, type DraftCheck, type FoundCultDraft } from './foundCultForm'
 import type { CultPickers } from './useCults'
 import './cults.css'
 
@@ -261,9 +261,11 @@ export function FoundCultDialog(props: FoundCultDialogProps): JSX.Element {
           {(id, describedBy) => <input id={id} className="input" value={draft.name} maxLength={120} aria-describedby={describedBy} onChange={(event) => change({ name: event.target.value })} />}
         </FormRow>
         <FormRow label="Charter" error={errors.charter}>
-          {(id, describedBy) => <textarea id={id} className="input" rows={4} value={draft.charter} maxLength={32_000} aria-describedby={describedBy} onChange={(event) => change({ charter: event.target.value })} />}
+          {(id, describedBy) => <textarea id={id} className="input" rows={draft.archetype === 'job_hunt' ? 9 : 4} value={draft.charter} maxLength={32_000} aria-describedby={describedBy} onChange={(event) => change({ charter: event.target.value })} />}
         </FormRow>
+        {offersTemplate(draft) ? <Button variant="ghost" size="sm" onClick={() => change({ charter: insertTemplate(draft.charter) })}>Insert template</Button> : null}
         <FoundingFiles draft={draft} change={change} pickers={props.pickers} locked={props.locked === true} />
+        {errors.documents === undefined ? null : <p role="alert" className="form-error">{errors.documents}</p>}
         <PlaceFields draft={draft} folders={props.folders} change={change} errors={errors} />
         <MagosFields draft={draft} change={change} errors={errors} />
         <LimitFields draft={draft} change={change} errors={errors} />

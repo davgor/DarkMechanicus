@@ -183,6 +183,18 @@ export const ARCHETYPE_INFO: Readonly<Record<CultArchetype, ArchetypeInfo>> = {
   }
 }
 
+/** The charter a Job hunt cult starts from: the search the Job hunter works to. */
+export const JOB_HUNT_CHARTER_TEMPLATE = [
+  'Target salary: ',
+  'Location and remote rules: ',
+  'Roles: ',
+  'Seniority: ',
+  'Industries: ',
+  'Exclusions: ',
+  'Target job count: ',
+  'Links to job postings: '
+].join('\n')
+
 interface MaterializeRosterInput {
   /** Replaces the defaults for Delivery, Audit and Research; the whole roster for Custom. Ignored by Plan Forge, Job hunt and General. */
   slots?: readonly RosterSlot[]

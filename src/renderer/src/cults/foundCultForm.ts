@@ -5,6 +5,7 @@
 import {
   ARCHETYPE_INFO,
   CUSTOM_WORKER_TYPE,
+  JOB_HUNT_CHARTER_TEMPLATE,
   validateRoster,
   type CultArchetype,
   type RosterSlot,
@@ -50,7 +51,20 @@ export interface FoundCultDraft {
   portfolioFolders: string[]
 }
 
-type DraftField = 'name' | 'charter' | 'folder' | 'target' | 'magosName' | 'timeLimit' | 'cap' | 'acolyteGrace' | 'magosWindow'
+type DraftField =
+  | 'name'
+  | 'charter'
+  | 'folder'
+  | 'target'
+  | 'documents'
+  | 'magosName'
+  | 'timeLimit'
+  | 'cap'
+  | 'acolyteGrace'
+  | 'magosWindow'
+
+/** Why a Job hunt cult without a founding document is refused. */
+const RESUME_MISSING = 'Add your resume (PDF, DOCX, TXT or Markdown).'
 
 export interface DraftCheck {
   /** The definition to save, or null while any field is refused. */
@@ -106,17 +120,33 @@ export function draftOf(cult: CultView): FoundCultDraft {
   }
 }
 
-/** Switching archetype loads its preset roster; a Plan Forge raises the cap to six. */
+/**
+ * Switching archetype loads its preset roster; a Plan Forge raises the cap to six. A Job hunt starts with No folder and
+ * fills an empty charter with its template; a written charter is kept.
+ */
 export function chooseArchetype(draft: FoundCultDraft, archetype: CultArchetype): FoundCultDraft {
   const cap = Number(draft.cap)
   const raise = archetype === 'plan_forge' && (!Number.isInteger(cap) || cap < PLAN_FORGE_MIN_CAP)
+  const jobHunt = archetype === 'job_hunt'
   return {
     ...draft,
     archetype,
+    charter: jobHunt && !draft.charter.trim() ? JOB_HUNT_CHARTER_TEMPLATE : draft.charter,
+    folderPath: jobHunt ? null : draft.folderPath,
     targetEpicId: archetype === 'plan_forge' ? draft.targetEpicId : null,
     slots: copySlots(ARCHETYPE_INFO[archetype].preset),
     cap: raise ? String(PLAN_FORGE_MIN_CAP) : draft.cap
   }
+}
+
+/** Whether a Job hunt draft may offer Insert template: its charter is written but does not hold the template. */
+export function offersTemplate(draft: FoundCultDraft): boolean {
+  return draft.archetype === 'job_hunt' && draft.charter.trim() !== '' && !draft.charter.includes(JOB_HUNT_CHARTER_TEMPLATE)
+}
+
+/** Appends the Job hunt template beneath the written charter. */
+export function insertTemplate(charter: string): string {
+  return `${charter.trimEnd()}\n\n${JOB_HUNT_CHARTER_TEMPLATE}`
 }
 
 /** Whether the person may edit slot text (Delivery, Audit, Research, Custom) and reshape the roster (Custom). */
@@ -174,6 +204,7 @@ function placeErrors(draft: FoundCultDraft): Partial<Record<DraftField, string>>
   if (!draft.magosName.trim()) errors.magosName = 'Name the Magos.'
   if (draft.archetype === 'plan_forge' && draft.folderPath === null) errors.folder = 'A Plan Forge works in a tracked folder.'
   if (draft.archetype === 'plan_forge' && draft.targetEpicId === null) errors.target = 'Choose the plan this Plan Forge works on.'
+  if (draft.archetype === 'job_hunt' && draft.documents.length === 0) errors.documents = RESUME_MISSING
   return errors
 }
 

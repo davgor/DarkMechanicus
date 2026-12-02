@@ -211,9 +211,19 @@ async function driveChamber(): Promise<void> {
   if (state === 'live' || state.startsWith('order-all') || state === 'sprite-inspector') await tick(state === 'live' ? 700 : 450)
 }
 
-/** The Found a cult dialog's Documents section: two staged documents, then (for the error state) a refused third. */
+/** Found a cult with Job hunt chosen: its charter template, four-slot roster and Documents section. */
+async function driveJobHunt(): Promise<void> {
+  click(byLabel('Found a cult'))
+  await tick()
+  click(document.querySelector('input[name="archetype"][value="job_hunt"]'))
+  await tick()
+  document.querySelector('.cult-roster')?.scrollIntoView({ block: 'start' })
+}
+
+/** The Found a cult dialog: its Documents section with staged documents (and a refused third), or Job hunt chosen. */
 async function driveFound(): Promise<void> {
   // Each state spelled `state === '<name>'`, so the capture script finds it in this source.
+  if (state === 'found-job-hunt') return driveJobHunt()
   if (!(state === 'found-documents' || state === 'found-documents-error')) return
   cults.documentPicks = [{ ok: true, data: [
     { stagedId: 'cd_01m8resume00000000000000000', name: 'David Gorden resume.pdf', mime: 'application/pdf', bytes: 184_320 },
