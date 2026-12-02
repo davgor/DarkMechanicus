@@ -169,8 +169,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
-          # History for the merge base without every blob; git fetches the few it diffs on demand.
-          filter: blob:none
+          # Full history with every blob: the plan reads the diff's contents (-U0), and a lazy blob:none fetch made
+          # grading depend on github.com mid-run (run 46824634865, fireguard-shards 9/18).
       - name: Pin base ref for every grading job
         id: scope
         env:
@@ -235,7 +235,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
-          filter: blob:none
+          # Full blobs in the one checkout fetch: grading diffs and reads changed files, never fetching lazily.
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
