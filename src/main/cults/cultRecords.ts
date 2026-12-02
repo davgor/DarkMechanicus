@@ -86,7 +86,7 @@ export function cultSlots(db: Db, cultId: string): RosterSlot[] {
 }
 
 /** The cult's founding documents in order, as the renderer sees them. */
-export function cultDocuments(db: Db, cultId: string): CultDocumentView[] {
+function cultDocuments(db: Db, cultId: string): CultDocumentView[] {
   return db.all<CultDocumentView>('SELECT id, name, mime, bytes FROM cult_documents WHERE cult_id = ? ORDER BY position', cultId)
     .map((row) => ({ id: row.id, name: row.name, mime: row.mime, bytes: row.bytes }))
 }

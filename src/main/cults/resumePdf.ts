@@ -15,12 +15,12 @@ export const RESUME_PDF_PARTITION = 'dm-resume-pdf'
 const RESUME_PDF_TIMEOUT_MS = 20_000
 
 /** One request the print partition saw, and whether it cancelled it. */
-export interface ResumePdfRequest {
+interface ResumePdfRequest {
   url: string
   cancelled: boolean
 }
 
-export interface ResumePdfOptions {
+interface ResumePdfOptions {
   /** Called for every request the print partition sees, after it decides. */
   onRequest?: (request: ResumePdfRequest) => void
   timeoutMs?: number

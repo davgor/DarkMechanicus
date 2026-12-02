@@ -40,7 +40,7 @@ export interface StagedDocument {
 }
 
 /** The native open dialog (`dialog.showOpenDialog` in main); a test passes its own. */
-export type OpenDialog = (options: {
+type OpenDialog = (options: {
   title: string
   properties: Array<'openFile' | 'openDirectory' | 'multiSelections'>
   filters?: Array<{ name: string; extensions: string[] }>

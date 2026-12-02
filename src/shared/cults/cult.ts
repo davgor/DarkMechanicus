@@ -97,7 +97,7 @@ export const MAX_CULT_DOCUMENTS = 20
 export const MAX_PORTFOLIO_FOLDERS = 20
 
 /** The types a founding document may be, sniffed from its bytes. */
-export const CULT_DOCUMENT_MIMES = [
+const CULT_DOCUMENT_MIMES = [
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'text/plain',
