@@ -405,6 +405,53 @@ function formQuestion(): AgentChatSnapshot {
   }
 }
 
+/**
+ * One form of single-choice questions with long options (DM-1178): two radio groups whose labels run past 150
+ * characters (the second with Other), then a checkbox group, docked over the conversation.
+ */
+function radioListQuestion(): AgentChatSnapshot {
+  return {
+    ...formQuestion(),
+    pending: {
+      id: 'question-radio-list-1', kind: 'question', title: 'Answer 3 questions', detail: '', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, options: [],
+      form: { fields: [
+        { id: 'rollout', title: 'How should the worker roll the change out?', multi: false, text: 'none', required: true, options: [
+          { id: 'option_0', preselected: true, description: 'The safest path for a shared branch',
+            label: 'Land it behind the existing feature flag first, keep the flag off in every shipped build, and turn it on only after the sprint acceptance node has run the full gate on the integrated branch' },
+          { id: 'option_1',
+            label: 'Ship it straight to the sprint integration branch with no flag, relying on the targeted tests and the capture evidence, and revert the whole commit if the acceptance node finds a regression' },
+          { id: 'option_2', label: 'Hold it for the next sprint' }
+        ] },
+        { id: 'evidence', title: 'Which evidence should the review lead with?', multi: false, text: 'other', required: true, options: [
+          { id: 'option_0',
+            label: 'The inspected screenshots at 1024 by 768 and 1440 by 900 from the build of the final commit, each named in the criterion it proves, with the build time stated against the last edit' },
+          { id: 'option_1', label: 'The end-to-end verdict files from the built app against the fake CLIs', description: 'polish-multiquestion and polish-multiselect' }
+        ] },
+        { id: 'checks', title: 'Which checks ran?', multi: true, text: 'none', required: false, options: [
+          { id: 'option_0', label: 'Vitest', preselected: true }, { id: 'option_1', label: 'Typecheck', preselected: true }, { id: 'option_2', label: 'Lint' }
+        ] }
+      ] }
+    }
+  }
+}
+
+/** One single-choice question that is not a form (DM-1178): a radio list with a long option and Other, docked. */
+function singleQuestion(): AgentChatSnapshot {
+  return {
+    ...multiQuestion(),
+    pending: {
+      id: 'question-single-1', kind: 'question', title: 'Which branch should the worker start from?', detail: 'Choose one.', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, progress: { index: 1, total: 2 },
+      options: [
+        { id: 'option_0', label: 'The sprint integration branch at its current origin tip, fetched just before the worktree is created so the work starts from what the orchestrator will merge into, with every accepted ticket of this sprint already in it and nothing of the next', description: 'Recommended' },
+        { id: 'option_1', label: 'The epic feature branch' },
+        { id: 'text', label: 'Other' }
+      ]
+    }
+  }
+}
+
 function magosDecided(): AgentChatSnapshot {
   return {
     ...scenarios.empty.snapshot,
@@ -512,15 +559,23 @@ function anticsBubbleSnapshot(): AgentChatSnapshot {
 const floorBand = (stage: HTMLElement): HTMLElement | undefined =>
   [...stage.parentElement!.querySelectorAll<HTMLElement>('.antics-band')].find((element) => element.closest('.rr') === null)
 
+/** The stage's floor line in the window, or null when the scene is not laid out. */
+function floorLineOf(stage: HTMLElement): number | null {
+  const floor = stage.dataset.anticsFloor
+  return floor === undefined || floor === 'none' ? null : stage.getBoundingClientRect().top + Number(floor)
+}
+
 /**
- * Whether `actor` stands in an open floor band: its feet (`data-feet`, on the stage) inside the band's box. A dooder
- * behind the transcript glass, on a platform or under a closed band is not in the band, however little covers it.
+ * Whether `actor` stands in the open floor space: its feet (`data-feet`, on the stage) below an open floor band's top
+ * (the transcript pane's bottom) and on or above the floor line, which rests on the composer. A dooder behind the
+ * transcript glass, on a platform or under a closed band is not in it, however little covers it.
  */
 function inBand(actor: HTMLElement, stage: HTMLElement): boolean {
   const box = floorBand(stage)?.getBoundingClientRect()
-  if (box === undefined || box.height < 1) return false
+  const floor = floorLineOf(stage)
+  if (box === undefined || box.height < 1 || floor === null) return false
   const feet = stage.getBoundingClientRect().top + Number(actor.dataset.feet)
-  return feet > box.top && feet <= box.bottom + 1
+  return feet > box.top && feet <= floor + 1
 }
 
 /**
@@ -715,19 +770,51 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 }
 
 /**
+ * DM-1176's floor anchor on the stage's surface: `floorEdge`, the top of what the floor rests on (the composer or the
+ * highest card docked above it, outside a rail), `paneBottom`, the transcript pane's bottom edge, `tier`, how far the
+ * floor band opened (`data-antics-band-tier`: props, dooders or closed), and `overlap`, how far that pane reaches down
+ * over the top of the tallest standing floor prop (one standing on the floor line; ladders and platforms are climbable
+ * surfaces that run up behind the pane by design) or floor dooder's drawn box (its feet on the floor line), 0 when it
+ * ends above them all, with the count of each and `dooderOverlap` against the floor dooders alone.
+ */
+function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
+  const surface = stage.parentElement!
+  const outsideRail = (element: Element): boolean => element.closest('.rr, .agent-chat-rail') === null
+  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt, .todo-card')].filter(outsideRail)
+  const pane = [...surface.querySelectorAll('.agent-chat-scroll')].find(outsideRail)?.getBoundingClientRect()
+  const onFloor = (bottom: number): boolean => floorLine !== null && Math.abs(bottom - floorLine) <= 1
+  const propTops = [...stage.querySelectorAll('.antics-prop:not([data-prop="ladder"])')].map((prop) => prop.getBoundingClientRect())
+    .filter((prop) => onFloor(prop.bottom)).map((prop) => prop.top)
+  const stageTop = stage.getBoundingClientRect().top
+  const dooderTops = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].filter((actor) => onFloor(stageTop + Number(actor.dataset.feet)))
+    .map((actor) => actor.getBoundingClientRect().top)
+  const overlap = (tops: number[]): number | null => {
+    const tallest = Math.min(...tops)
+    return pane === undefined || !Number.isFinite(tallest) ? null : Math.max(0, Math.ceil(pane.bottom - tallest))
+  }
+  return {
+    floorEdge: edges.length === 0 ? null : Math.round(Math.min(...edges.map((edge) => edge.getBoundingClientRect().top))),
+    paneBottom: pane === undefined ? null : Math.round(pane.bottom),
+    tier: stage.dataset.anticsBandTier ?? null,
+    overlap: overlap([...propTops, ...dooderTops]), dooderOverlap: overlap(dooderTops),
+    floorProps: propTops.length, floorDooders: dooderTops.length
+  }
+}
+
+/**
  * The floor band in the stage's surface: its height and its top and bottom edges in the window, the stage's floor line
- * in the window (null when the scene is not laid out), the scene column's left and right edges in the window, and the
- * repair cogitator's box there (null when it is not laid out).
+ * in the window (null when the scene is not laid out) and its anchor (`floorAnchorObservations`), the scene column's
+ * left and right edges in the window, and the repair cogitator's box there (null when it is not laid out).
  */
 function bandObservations(stage: HTMLElement): Record<string, unknown> {
   const box = floorBand(stage)?.getBoundingClientRect()
-  const stageTop = stage.getBoundingClientRect().top
-  const floor = stage.dataset.anticsFloor
+  const floorLine = floorLineOf(stage)
   const scene = stage.querySelector('.antics-scene')!.getBoundingClientRect()
   const repair = stage.querySelector('.antics-prop[data-prop="cogitator-c"]')?.getBoundingClientRect()
   return {
     band: box === undefined ? null : { height: Math.round(box.height), top: Math.round(box.top), bottom: Math.round(box.bottom) },
-    floorLine: floor === undefined || floor === 'none' ? null : Math.round(stageTop + Number(floor)),
+    floorLine: floorLine === null ? null : Math.round(floorLine),
+    ...floorAnchorObservations(stage, floorLine),
     scene: { left: Math.round(scene.left), right: Math.round(scene.right) },
     repairStation: repair === undefined ? null : { left: Math.round(repair.left), right: Math.round(repair.right) },
     // The station props laid out (the three cogitators and the carry pair), by image.
@@ -932,6 +1019,42 @@ function pokeObservations(): Record<string, unknown> | null {
   if (pokeRun === null || actor === null) return null
   return { ...pokeRun, lastPoke: actor.closest<HTMLElement>('.antics-stage')!.dataset.anticsLastPoke, action: actor.dataset.action,
     feetNow: Number(actor.dataset.feet), airborne: actor.dataset.action === 'stumble' && Number(actor.dataset.feet) <= pokeRun.feet - AIRBORNE_GAP }
+}
+
+/** What docking a card above the composer did to a running stage (DM-1176), or null for any other state. */
+let anchorDock: { docked: boolean; sameActors: boolean; stepBefore: number; stepAfter: number; floorBefore: number; floorAfter: number } | null = null
+
+/**
+ * Waits until the stage in `surface` has measured the docked layout: its floor line rests on the composer or the card
+ * docked above it (at most 8 px above its top), so the floor band is sized for the card too (DM-1176).
+ */
+async function floorSettled(surface: string): Promise<void> {
+  await until(() => {
+    const stage = $(`${surface} > .antics-stage`)
+    if (stage === null) return true
+    const floor = floorLineOf(stage)
+    const edge = floorAnchorObservations(stage, floor).floorEdge
+    return floor !== null && typeof edge === 'number' && edge - floor >= 0 && edge - floor <= 8
+  }, 'the floor on the docked card')
+}
+
+/**
+ * Docks a card above the composer of `surface` (`dock` pushes the pending prompt) while its stage runs, then waits
+ * until the floor has moved up onto the card and the scene has carried on: records the floor lines and step counts
+ * before and after and whether the very same dooder elements are drawn (a restart would rebuild them from the doors).
+ */
+async function dockOnStage(surface: string, dock: () => void): Promise<void> {
+  const stage = $(`${surface} > .antics-stage`)!
+  const actors = (): HTMLElement[] => [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+  const before = actors()
+  const floorBefore = Number(stage.dataset.anticsFloor)
+  const stepBefore = Number(stage.dataset.anticsStep)
+  dock()
+  await until(() => $(`${surface} .agent-prompt`) !== null && Number(stage.dataset.anticsFloor) < floorBefore, 'the floor on the docked card')
+  await until(() => Number(stage.dataset.anticsStep) > stepBefore + 30, 'the scene carrying on')
+  const after = actors()
+  anchorDock = { docked: true, sameActors: after.length === before.length && before.every((actor) => after.includes(actor)),
+    stepBefore, stepAfter: Number(stage.dataset.anticsStep), floorBefore, floorAfter: Number(stage.dataset.anticsFloor) }
 }
 
 /**
@@ -1329,6 +1452,62 @@ const agentStates: Record<string, StateDef> = {
       await flingADooder('section.agent-chat')
     }
   },
+  // DM-1176: the floor rests on the composer and the transcript pane ends above the scene's tallest floor prop and
+  // dooder, in a folder chat mid-turn (its activity line drawn over the scene) and on the epic Agent tab.
+  'antics-floor-anchor': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seek: true,
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      seekScene('section.agent-chat', 'the cast on the floor under the transcript pane', () => true)
+    }
+  },
+  'antics-floor-anchor-epic': {
+    mount: 'epic',
+    seek: true,
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, status: 'busy', items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await settledCast('section.eap', 'magos')
+      seekScene('section.eap', 'the Magos on the floor under the transcript pane', () => true)
+    }
+  },
+  // DM-1176: a pending prompt docks above the composer while the scene runs: the floor moves onto the card's top and
+  // the scene carries on (`anchorDock`).
+  'antics-floor-anchor-docked': {
+    mount: 'chat',
+    chatId: 'fixture-cast',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsFolderSnapshot() } },
+    reach: async (context) => {
+      await chatLoaded()
+      await reachAnticsStage('section.agent-chat')
+      await dockOnStage('section.agent-chat', () => context.chatApi.emit({ folder: null, chatId: 'fixture-cast', type: 'pending',
+        prompt: anticsCastSnapshot().pending }))
+    }
+  },
+  'antics-floor-anchor-docked-epic': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, status: 'busy', items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async (context) => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await reachAnticsStage('section.eap')
+      await dockOnStage('section.eap', () => context.backend.agentChat.emit(relay({ folder: null, chatId: '', type: 'pending',
+        prompt: scenarios.approval.snapshot.pending })))
+    }
+  },
   // DM-1084: the epic Magos's scene with the open repair it escalated: a Techmarine visits and repairs at a cogitator
   // beside the Magos's own horde. The Magos's own turn is over (no activity line), so at 1024 x 768 the transcript keeps
   // 240 px with the floor band open; the collapsed band is covered by the capture checks' and stage's own tests.
@@ -1433,6 +1612,7 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked form of three questions')
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+      await floorSettled('section.eap')
     }
   },
   'question-checklist-long': {
@@ -1442,6 +1622,28 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.agent-prompt-multi ul.agent-prompt-checklist'), 'the docked checklist of nine options')
       await until(() => text($('.agent-prompt-count')) === '0 selected', '0 selected')
+    }
+  },
+  'question-radio-list': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, radioListQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      await until(() => document.querySelectorAll('.agent-prompt-form-card ul.agent-prompt-checklist').length === 3, 'the docked form of two radio lists and a checklist')
+      // Typing the Other answer picks Other, so every question is answered.
+      const box = await until(() => $('.agent-prompt-form-card textarea[aria-label="Other answer"]') as HTMLTextAreaElement | null, 'the Other answer box')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'The captures and the e2e verdicts together')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+    }
+  },
+  'question-single': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, singleQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked radio list'))
+      await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
     }
   },
   'agent-magos-decided': {
@@ -2091,14 +2293,14 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
 }
 
 /**
- * A checkbox group's layout: `checklist` when its options sit in `ul.agent-prompt-checklist`, how many option rows,
- * whether they stack one per line (one left edge, each below the last), the widest row border, the backgrounds of the
- * rows the pointer is not over, and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
+ * A checkbox or radio group's layout: `checklist` when its options sit in `ul.agent-prompt-checklist`, how many option
+ * rows, whether they stack one per line (one left edge, each below the last), the widest row border, the backgrounds of
+ * the rows the pointer is not over, and whether every input shows (at least 16 px, not hidden or unstyled away).
  */
-function checklistLayout(group: HTMLElement): Record<string, unknown> {
+function checklistLayout(group: HTMLElement, type: 'checkbox' | 'radio' = 'checkbox'): Record<string, unknown> {
   const list = group.querySelector<HTMLElement>('ul.agent-prompt-checklist')
-  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')].filter((row) => row.querySelector('input[type="checkbox"]'))
-  const boxes = rows.map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')].filter((row) => row.querySelector(`input[type="${type}"]`))
+  const boxes = rows.map((row) => row.querySelector<HTMLInputElement>(`input[type="${type}"]`)!)
   const rects = rows.map((row) => row.getBoundingClientRect())
   const boxShows = (box: HTMLInputElement): boolean => {
     const style = getComputedStyle(box)
@@ -2112,6 +2314,26 @@ function checklistLayout(group: HTMLElement): Record<string, unknown> {
     rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
     rowBackgrounds: [...new Set(rows.filter((row) => !row.matches(':hover')).map((row) => getComputedStyle(row).backgroundColor))],
     boxesVisible: boxes.length > 0 && boxes.every(boxShows)
+  }
+}
+
+/**
+ * A radio group's option labels as the list draws them (DM-1178): each label's text, how many lines it wraps to, and
+ * whether it is cut with an ellipsis; then, when it offers Other, the Other answer box's left edge less the labels'
+ * (0 when the box is indented to them) and whether it sits below every option.
+ */
+function radioLabels(group: HTMLElement): Record<string, unknown> {
+  const labels = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check .agent-prompt-check-label')]
+  const box = group.querySelector<HTMLElement>('.agent-prompt-other textarea')
+  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')]
+  return {
+    labels: labels.map((label) => ({
+      length: label.textContent?.length ?? 0,
+      lines: Math.round(label.getBoundingClientRect().height / (parseFloat(getComputedStyle(label).lineHeight) || 17)),
+      clipped: (label.textContent ?? '').endsWith('…') || label.scrollWidth > label.clientWidth + 1
+    })),
+    otherIndent: box === null || labels.length === 0 ? null : Math.round(box.getBoundingClientRect().left - labels[0].getBoundingClientRect().left),
+    otherLast: box === null ? null : rows.every((row) => row.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1)
   }
 }
 
@@ -2141,9 +2363,30 @@ function questionObservations(): Record<string, unknown> | null {
 }
 
 /**
+ * The docked single-choice question that is not a form (DM-1178): its heading, progress, the buttons it shows, its
+ * radio list's layout and labels, the checked option and whether Submit is enabled; null without one.
+ */
+function singleObservations(): Record<string, unknown> | null {
+  const form = $('.agent-prompt .agent-prompt-single')
+  const card = form?.closest<HTMLElement>('.agent-prompt') ?? null
+  if (form === null || card === null) return null
+  const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+  return {
+    heading: text(card.querySelector('h3')),
+    progress: text(card.querySelector('.agent-prompt-progress')),
+    buttons: [...card.querySelectorAll('button')].map(text),
+    list: checklistLayout(form, 'radio'),
+    ...radioLabels(form),
+    checked: [...form.querySelectorAll<HTMLInputElement>('input:checked')].map((input) => text(input.closest('label')?.querySelector('.agent-prompt-check-label') ?? null)),
+    submitEnabled: submit === null ? null : !submit.matches(':disabled')
+  }
+}
+
+/**
  * The docked form prompt: its glass, heading, each fieldset's legend, control kind and checked options, the answered
  * count, every Submit button and whether it is enabled, which legends show in the scrolling field list and whether it
- * scrolls, and the same layout as a multi question; null without one.
+ * scrolls, each checkbox and radio group's list layout, each radio group's labels and Other box, and the same layout as
+ * a multi question; null without one.
  */
 function formObservations(): Record<string, unknown> | null {
   const form = $('.agent-prompt-form-card .agent-prompt-form')
@@ -2171,10 +2414,37 @@ function formObservations(): Record<string, unknown> | null {
     submitEnabled: submits.length === 1 ? !submits[0].matches(':disabled') : null,
     legendsInView,
     fieldsScroll: list === null ? null : list.scrollHeight > list.clientHeight,
-    checklists: fields.filter((field) => kind(field) === 'checkbox').map(checklistLayout),
-    radioChecklists: fields.filter((field) => kind(field) === 'radio' && field.querySelector('.agent-prompt-checklist') !== null).length,
+    lastTextAfterScroll: list === null ? null : lastTextAfterScroll(list, viewport),
+    checklists: fields.filter((field) => kind(field) === 'checkbox').map((field) => checklistLayout(field, 'checkbox')),
+    radioLists: fields.filter((field) => kind(field) === 'radio').map((field) => checklistLayout(field, 'radio')),
+    radioLabels: fields.filter((field) => kind(field) === 'radio').map(radioLabels),
     ...questionLayout(form, checkedRows)
   }
+}
+
+/**
+ * The form's last question when it is a text box, after scrolling the field list to its end (DM-1178: stacked radios
+ * can push it below the fold): whether the list scrolled, the box's top and bottom against the list's, whether it then
+ * sits inside the list and the window, and whether it is enabled and takes focus. The scroll and focus are put back,
+ * so the capture shows the card as reached.
+ */
+function lastTextAfterScroll(list: HTMLElement, viewport: DOMRect): Record<string, unknown> | null {
+  const box = [...list.querySelectorAll<HTMLElement>('fieldset.agent-prompt-field')].at(-1)?.querySelector<HTMLTextAreaElement>(':scope > textarea') ?? null
+  if (box === null) return null
+  const [scrollTop, focused] = [list.scrollTop, document.activeElement]
+  list.scrollTop = list.scrollHeight
+  const rect = box.getBoundingClientRect()
+  const bounds = list.getBoundingClientRect()
+  box.focus({ preventScroll: true })
+  const takesFocus = document.activeElement === box
+  const observed = {
+    scrolled: list.scrollTop > scrollTop, top: Math.round(rect.top - bounds.top), bottom: Math.round(bounds.bottom - rect.bottom),
+    inside: boxInside(rect, bounds) && boxInside(rect, viewport), enabled: !box.matches(':disabled'), takesFocus
+  }
+  list.scrollTop = scrollTop
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  else box.blur()
+  return observed
 }
 
 /**
@@ -2691,7 +2961,7 @@ function siteCardObservations(card: HTMLElement | null, next: HTMLElement | null
  */
 function anticsSurfaceObservations(): Record<string, unknown> {
   return { antics: anticsObservations(), bubble: bubbleObservations(), menuOverBubble: menuOverBubble(), poke: pokeObservations(),
-    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames }
+    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames, anchorDock }
 }
 
 function observe(state: string, context: Seeded | null): Record<string, unknown> {
@@ -2718,8 +2988,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
-    questionCard: questionObservations(),
-    formCard: formObservations(),
+    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
     rolePicker: rolePickerObservations(),
@@ -2888,12 +3157,13 @@ function techmarinePage(context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
-  'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true
+  'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
+  'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

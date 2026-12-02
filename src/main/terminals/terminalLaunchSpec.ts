@@ -26,6 +26,7 @@ import { isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { windowsProgramKind } from '../desktop/agentProbe'
 import { planShimLaunch } from '../agents/shimLaunch'
+import { CODEX_CONTAINMENT_ARGS } from '../agentChat/codexContainment'
 import { CODEX_SHIM_HELP, readShimFile, resolveAgentExecutable, SHIM_HELP } from './agentExecutable'
 import type { ReachTarget } from '../agents/chatReach'
 import { pinnedCliScript } from './dmLauncher'
@@ -106,6 +107,8 @@ type Placeholder = (typeof PLACEHOLDERS)[number]
 const ABSOLUTE_WINDOWS_FOLDER = /^(?:[A-Za-z]:\\|\\\\)/
 const NO_NODE_HELP =
   "Claude Code's npm shim runs a script with node.exe, and none was found beside it or on Path. Connect claude.exe instead (the native installer puts it in %USERPROFILE%\\.local\\bin)."
+const CODEX_CONTAINED_HELP =
+  'Dark Mechanicus cannot start Codex contained through that .cmd file. Connect codex.exe instead: Find connects the one the Codex Desktop app bundles, or the npm codex.cmd shim.'
 
 const nodeShimFs: ShimFs = {
   readFile: readShimFile,
@@ -206,11 +209,25 @@ function autonomousLaunch(context: KindContext): KindLaunch {
   }
 }
 
-/** Codex and Cursor: flags inferred in the design (neither CLI is installed where it was written). */
+/**
+ * Codex: contained like the GUI launch (`CODEX_CONTAINMENT_ARGS`), and `--no-daemon`, so it never attaches to or
+ * leaves behind a shared background server that would outlive `taskkill /t` and run with another config. A
+ * `codex.cmd` that is not an npm shim (`viaShim`) is refused: the containment list holds a quote, which one cmd.exe
+ * parse cannot carry, and Codex never starts uncontained.
+ */
 function codexLaunch(context: KindContext): KindLaunch {
+  if (context.viaShim) {
+    throw new DomainError('invalid_input', CODEX_CONTAINED_HELP)
+  }
   const resumed = context.sessionStarted ? context.sessionId : null
   return {
-    args: [...(resumed === null ? ['-C', context.folder] : ['resume', resumed]), ...(context.model === null ? [] : ['-m', context.model])],
+    args: [
+      ...(resumed === null ? ['-C', context.folder] : ['resume']),
+      ...CODEX_CONTAINMENT_ARGS,
+      '--no-daemon',
+      ...(context.model === null ? [] : ['-m', context.model]),
+      ...(resumed === null ? [] : [resumed])
+    ],
     pasteFirst: firstPrompt(context, resumed !== null),
     kickoffIn: routeOf(kickoffFor(context, resumed !== null), 'paste'),
     sessionId: resumed,
@@ -218,6 +235,7 @@ function codexLaunch(context: KindContext): KindLaunch {
   }
 }
 
+/** Cursor: flags inferred in the design (the CLI is not installed where it was written). */
 function cursorLaunch(context: KindContext): KindLaunch {
   const resumed = context.sessionStarted ? context.sessionId : null
   return {
@@ -323,7 +341,8 @@ const REFUSES_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, 
 
 /**
  * Claude, OMP and Codex npm shims are followed to their program. A Claude or OMP `.cmd` that is not an npm shim is
- * never started through cmd.exe; a Codex one still runs in a terminal (`viaShim`), as any other kind's does.
+ * never started through cmd.exe; a Codex one comes back `viaShim`, and `codexLaunch` refuses it (its containment
+ * cannot cross cmd.exe).
  */
 function windowsProgram(input: ProgramInput): Program {
   const shimFs = input.shimFs ?? nodeShimFs
