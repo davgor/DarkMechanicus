@@ -276,7 +276,7 @@ const RADIO_LIST = {
 /** The question-single state's card: its step counter, a radio list of three (one long label wrapped) with Other last, the first chosen. */
 const SINGLE = {
   heading: 'Which branch should the worker start from?', progress: 'Question 1 of 2', buttons: ['Submit'], list: checklist(3),
-  labels: [{ length: 175, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
+  labels: [{ length: 239, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
   otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
 }
 

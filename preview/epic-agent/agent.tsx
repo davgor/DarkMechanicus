@@ -444,7 +444,7 @@ function singleQuestion(): AgentChatSnapshot {
       id: 'question-single-1', kind: 'question', title: 'Which branch should the worker start from?', detail: 'Choose one.', threadId: null,
       attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, progress: { index: 1, total: 2 },
       options: [
-        { id: 'option_0', label: 'The sprint integration branch at its current origin tip, fetched just before the worktree is created so the work starts from what the orchestrator will merge into', description: 'Recommended' },
+        { id: 'option_0', label: 'The sprint integration branch at its current origin tip, fetched just before the worktree is created so the work starts from what the orchestrator will merge into, with every accepted ticket of this sprint already in it and nothing of the next', description: 'Recommended' },
         { id: 'option_1', label: 'The epic feature branch' },
         { id: 'text', label: 'Other' }
       ]
