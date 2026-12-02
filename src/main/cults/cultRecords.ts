@@ -29,7 +29,7 @@ export interface StoreContext {
   db: Db
   now: () => string
   /** Founding documents' staged and stored files; absent where no cult keeps any (a cult listing documents is refused). */
-  documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult'>
+  documents?: Pick<CultDocuments, 'staged' | 'portfolioFolder' | 'claim' | 'retain' | 'removeCult' | 'storedFile'>
 }
 
 export const newCultId = (prefix: 'ct' | 'cr' | 'cp' | 'co' | 'cd'): string => `${prefix}_${newUlid()}`
@@ -139,6 +139,8 @@ export interface RunRow {
   shrine_revision: string | null
   started_at: string
   ended_at: string | null
+  /** The founding documents and portfolio folders frozen at run start (`FoundingFiles`); null for an older run. */
+  documents_json: string | null
 }
 
 export function toRunView(row: RunRow): CultRunView {

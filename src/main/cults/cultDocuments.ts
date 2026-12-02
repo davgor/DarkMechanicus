@@ -63,6 +63,8 @@ export interface CultDocuments {
   retain(cultId: string, keep: ReadonlySet<string>): void
   /** Removes the cult's whole document directory. */
   removeCult(cultId: string): void
+  /** The absolute path of the cult's stored file for a document; null when the file is missing. */
+  storedFile(cultId: string, meta: Pick<DocumentMeta, 'mime' | 'sha256'>): string | null
 }
 
 const EXTENSIONS: Readonly<Record<CultDocumentMime, readonly string[]>> = {
@@ -183,6 +185,61 @@ function cultDir(root: string, cultId: string): string {
   return join(root, cultId)
 }
 
+/** An existing directory outside user data, as its realpath; `portfolio_refused` otherwise. */
+function portfolioFolderOutside(userData: string): CultDocuments['portfolioFolder'] {
+  return (path) => {
+    let real: string
+    try {
+      real = realpathSync.native(path)
+    } catch {
+      return fail('portfolio_refused', `The folder ${path} does not exist.`)
+    }
+    if (!statSync(real).isDirectory()) fail('portfolio_refused', `${path} is not a folder.`)
+    if (within(userData, real) || within(real, userData)) fail('portfolio_refused', 'A portfolio folder cannot hold or lie inside Dark Mechanicus user data.')
+    return real
+  }
+}
+
+/** The cult directories' files: claiming staged documents, pruning, removing, and locating one. */
+function storedFiles(
+  root: string,
+  pending: Map<string, DocumentMeta>,
+  stagedFile: (stagedId: string) => string,
+  privateDir: (path: string) => void
+): Pick<CultDocuments, 'claim' | 'retain' | 'removeCult' | 'storedFile'> {
+  const fileOf = (dir: string, meta: Pick<DocumentMeta, 'mime' | 'sha256'>): string => join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
+  return {
+    claim(cultId, stagedIds) {
+      const dir = cultDir(root, cultId)
+      privateDir(root)
+      privateDir(dir)
+      for (const stagedId of stagedIds) {
+        const meta = pending.get(stagedId)
+        if (!STAGED_ID.test(stagedId) || meta === undefined) continue
+        pending.delete(stagedId)
+        const target = fileOf(dir, meta)
+        if (existsSync(target)) rmSync(stagedFile(stagedId), { force: true })
+        else {
+          renameSync(stagedFile(stagedId), target)
+          chmodSync(target, 0o600)
+        }
+      }
+    },
+    retain(cultId, keep) {
+      const dir = cultDir(root, cultId)
+      if (!existsSync(dir)) return
+      for (const file of readdirSync(dir)) {
+        if (!keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
+      }
+    },
+    removeCult: (cultId) => rmSync(cultDir(root, cultId), { recursive: true, force: true }),
+    storedFile(cultId, meta) {
+      const path = fileOf(cultDir(root, cultId), meta)
+      return existsSync(path) ? path : null
+    }
+  }
+}
+
 export function createCultDocuments(options: { userData: string; dialog?: OpenDialog }): CultDocuments {
   mkdirSync(options.userData, { recursive: true })
   const userData = realpathSync.native(options.userData)
@@ -212,17 +269,7 @@ export function createCultDocuments(options: { userData: string; dialog?: OpenDi
     })
   }
 
-  const portfolioFolder: CultDocuments['portfolioFolder'] = (path) => {
-    let real: string
-    try {
-      real = realpathSync.native(path)
-    } catch {
-      return fail('portfolio_refused', `The folder ${path} does not exist.`)
-    }
-    if (!statSync(real).isDirectory()) fail('portfolio_refused', `${path} is not a folder.`)
-    if (within(userData, real) || within(real, userData)) fail('portfolio_refused', 'A portfolio folder cannot hold or lie inside Dark Mechanicus user data.')
-    return real
-  }
+  const portfolioFolder = portfolioFolderOutside(userData)
 
   return {
     stage,
@@ -242,29 +289,6 @@ export function createCultDocuments(options: { userData: string; dialog?: OpenDi
       const path = picked.canceled ? undefined : picked.filePaths[0]
       return path === undefined ? null : portfolioFolder(path)
     },
-    claim(cultId, stagedIds) {
-      const dir = cultDir(root, cultId)
-      privateDir(root)
-      privateDir(dir)
-      for (const stagedId of stagedIds) {
-        const meta = pending.get(stagedId)
-        if (!STAGED_ID.test(stagedId) || meta === undefined) continue
-        pending.delete(stagedId)
-        const target = join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
-        if (existsSync(target)) rmSync(stagedFile(stagedId), { force: true })
-        else {
-          renameSync(stagedFile(stagedId), target)
-          chmodSync(target, 0o600)
-        }
-      }
-    },
-    retain(cultId, keep) {
-      const dir = cultDir(root, cultId)
-      if (!existsSync(dir)) return
-      for (const file of readdirSync(dir)) {
-        if (!keep.has(file.split('.')[0]!)) rmSync(join(dir, file), { force: true })
-      }
-    },
-    removeCult: (cultId) => rmSync(cultDir(root, cultId), { recursive: true, force: true })
+    ...storedFiles(root, pending, stagedFile, privateDir)
   }
 }
