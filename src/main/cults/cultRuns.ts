@@ -30,6 +30,7 @@ import {
   toRunView
 } from './cultRecords'
 import type { DocumentMeta } from './cultDocuments'
+import type { FoundingFiles } from './cultRules'
 
 /** The roster a cult keeps: the input's slots for an editable archetype, else the preset; refused if invalid. */
 function rosterOf(cult: CultDefinition) {
@@ -196,6 +197,24 @@ function activeRunOf(ctx: StoreContext, cultId: string): RunRow | undefined {
   return ctx.db.get<RunRow>("SELECT * FROM cult_runs WHERE cult_id = ? AND state <> 'ended'", cultId)
 }
 
+/**
+ * The cult's documents and portfolio folders as the run starts with them. A listed document whose stored file is
+ * missing (a crash between the cult's commit and moving its file) is kept with a null path, never refused.
+ */
+function foundingFiles(ctx: StoreContext, cultId: string): FoundingFiles {
+  const cult = requireCult(ctx.db, cultId)
+  const documents = ctx.db
+    .all<Pick<DocumentMeta, 'name' | 'mime' | 'sha256'>>('SELECT name, mime, sha256 FROM cult_documents WHERE cult_id = ? ORDER BY position', cultId)
+    .map(({ name, mime, sha256 }) => ({ name, mime, path: ctx.documents?.storedFile(cultId, { mime, sha256 }) ?? null }))
+  return { documents, folders: cult.portfolioFolders }
+}
+
+/** What the run froze at its start; an older run that froze nothing has none. */
+export function runFounding(ctx: StoreContext, runId: string): FoundingFiles {
+  const json = requireRun(ctx.db, runId).documents_json
+  return json === null ? { documents: [], folders: [] } : (JSON.parse(json) as FoundingFiles)
+}
+
 /** Starts a run in `starting`, taking the cult's defaults for what is not given; refused while one is active. */
 export function startRun(ctx: StoreContext, cultId: string, input: RunStartInput): CultRunView {
   const start = parseInput(runStartSchema, input)
@@ -207,8 +226,8 @@ export function startRun(ctx: StoreContext, cultId: string, input: RunStartInput
     const issues = validateRoster({ archetype: cult.archetype, slots: cult.slots, cap })
     if (issues.length > 0) fail('invalid_input', issues.map((issue) => issue.message).join(' '), { issues })
     ctx.db.run(
-      `INSERT INTO cult_runs (id, cult_id, state, time_limit_ms, grace_ms, magos_window_ms, cap, work_dir, started_at)
-       VALUES (?, ?, 'starting', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO cult_runs (id, cult_id, state, time_limit_ms, grace_ms, magos_window_ms, cap, work_dir, started_at, documents_json)
+       VALUES (?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?)`,
       id,
       cultId,
       start.timeLimitMs === undefined ? cult.defaultTimeLimitMs : start.timeLimitMs,
@@ -216,7 +235,8 @@ export function startRun(ctx: StoreContext, cultId: string, input: RunStartInput
       start.magosWindowMs ?? cult.magosWindowMs,
       cap,
       start.workDir,
-      ctx.now()
+      ctx.now(),
+      JSON.stringify(foundingFiles(ctx, cultId))
     )
     return toRunView(requireRun(ctx.db, id))
   })

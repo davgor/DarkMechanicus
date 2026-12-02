@@ -34,6 +34,7 @@ import * as petitions from './cultPetitions'
 import { findCult, type StoreContext } from './cultRecords'
 import * as runs from './cultRuns'
 import * as plans from './cultPlanRecords'
+import type { FoundingFiles } from './cultRules'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
@@ -56,6 +57,8 @@ export interface CultStore {
   latestShrineEvent(runId: string): { memberName: string | null; at: string } | null
   /** Raises a running or paused run's cap (never lowers it). */
   raiseCap(runId: string, cap: number): CultRunView
+  /** The founding documents and portfolio folders the run froze at its start. */
+  runFounding(runId: string): FoundingFiles
   getRun(runId: string): CultRunView | null
   /** Newest first. */
   listRuns(cultId?: string): CultRunView[]
@@ -108,6 +111,7 @@ export function createCultStore(options: { db: Db; now?: () => string; documents
     latestShrineEvent: (runId) => runs.latestShrineEvent(ctx, runId),
     raiseCap: (runId, cap) => runs.raiseCap(ctx, runId, cap),
     getRun: (runId) => runs.getRun(ctx, runId),
+    runFounding: (runId) => runs.runFounding(ctx, runId),
     listRuns: (cultId) => runs.listRuns(ctx, cultId),
     activeRunsOnStartup: () => runs.activeRunsOnStartup(ctx),
     addMember: (runId, input) => members.addMember(ctx, runId, input),
