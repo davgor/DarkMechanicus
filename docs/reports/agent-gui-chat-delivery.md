@@ -506,3 +506,9 @@ Recorded 2026-11-28T22:31:13Z before asking the person to install v0.94.0 (fc243
 ```
 
 Nothing was restarted, installed, rerun or dispatched by this check.
+
+## S6 → S7 pre-restart record (Fix 73)
+
+pre-restart: chatId=chat_5c20535d-0320-4e28-8410-04e775097d19 sessionId=01a21b3e-b51c-77d1-b89d-0b423dd491b7 lastItemId=toolu_01Wt8SD85ZvVqCSzzadXdb7F
+
+Recorded 2026-12-02T09:27:13Z before asking the person to install v0.99.0 (release commit ab339011, which contains PR #122 merge c4a655c5) and press Restart now.
