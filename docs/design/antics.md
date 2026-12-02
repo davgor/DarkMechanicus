@@ -44,19 +44,36 @@ harness and the captures read.
 stands under the rail; anywhere else it spans the whole surface. The backdrop still covers the whole stage, rail
 included (CSS `cover`, bottom-aligned on the laid-out stage height).
 
-**The floor line and the floor band (DM-1084).** With a composer or a card docked above it (`FLOOR_EDGES`:
-`.chat-composer`, `.agent-prompt`, `.todo-card`, `.turn-activity`, outside a rail), the scene's floor line lands
-`FLOOR_GAP` (8 px) above the band's bottom edge. The band (`AnticsBand`, `.antics-band`) is an empty, `aria-hidden`
-flex item with no pointer events between the transcript pane and the composer or docked cards, so the floor and its
-dooders show in clear space instead of only under the blurred glass. A mounted stage sizes it through `--antics-band`
-on its surface: the tallest dooder at the scene's unit (`DOODER_RISE × sceneUnit`) plus `FLOOR_GAP` and `HEAD_GAP`
-(8 px). The band **collapses to 0** when opening it would leave the transcript pane under `MIN_TRANSCRIPT` (240 px).
-Without a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px and the chat lays out as before. With
-Antics on the transcript is shorter by the band.
+**The floor line and the floor band (DM-1084, re-anchored by DM-1176).** With a composer or a card docked above it
+(`FLOOR_EDGES`: `.chat-composer`, `.agent-prompt`, `.todo-card`, outside a rail), the scene's floor line rests on the
+highest of their tops: `FLOOR_GAP` (4 px) above it. The turn's activity line ("Working …", "No activity for …") is not
+a floor edge: it stays where it is, between the band and the composer, drawn over the scene on a plate of the surface's
+own glass (`agentChat.css`: `--glass-bg` under `blur(var(--glass-blur))`, on an Antics surface only), so its text keeps
+the Antics pane tint and blur `sceneContrast.test.ts` proves holds `--ink` and `--muted` at 4.5:1 under the
+blurred-display rule. The band (`AnticsBand`, `.antics-band`) is an empty, `aria-hidden` flex item with no pointer
+events between the transcript pane and the activity line or the composer and docked cards; its bottom edge stays put as
+it opens, because the pane above it gives the room. A mounted stage sizes it through `--antics-band` on its surface,
+by the first of these tiers (`floorRises`, recorded as `data-antics-band-tier`) that leaves the transcript pane at least
+`MIN_TRANSCRIPT` (240 px):
+
+1. **`props`**: the pane ends `HEAD_GAP` (8 px) above the top of the tallest **floor prop** or floor dooder. The floor
+   props are every `floor`-layer prop except ladders (the door, the cogitators, the crates, the hopper, the cog pile
+   and any joke prop on that layer). Ladders and platforms are climbable surfaces that run up behind the pane by
+   design, so neither counts.
+2. **`dooders`**: the DM-1084 band, the pane `HEAD_GAP` above the tallest dooder (`DOODER_RISE × unit`); the
+   standing props' tops may run behind the pane.
+3. **`closed`**: the band is 0, the floor still rests on the composer and the pane runs down over the scene.
+
+The scene unit is never shrunk to make a tier fit. With the current scene the folder chat opens `props` at 1024x768
+and 1440x900; the epic Agent tab, whose tab strip, header and run bar leave its pane shorter, opens `props` at 1440x900
+and falls back to `dooders` at 1024x768 (about 85 px of room over the floor against a door about 150 px tall). Without
+a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the activity line has no plate and the chat lays
+out as before. With Antics on the transcript is shorter by the band.
 
 **Measuring.** The stage measures once on mount, then on the trailing edge of each burst of changes
-(`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column and the floor edges, and a
-`MutationObserver` that notices a card docking or leaving. An unchanged size keeps the layout.
+(`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column, the floor edges and the activity
+line, and a `MutationObserver` that notices a card docking or leaving or the activity line showing or going. An
+unchanged size keeps the layout; a docked card only lifts the floor line (a floor-only move, below).
 
 **Relayout never restarts the scene.** `nextScene` compares the new layout with the running one:
 

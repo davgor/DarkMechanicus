@@ -79,6 +79,26 @@ describe('the Antics glass: tint and blur while Antics is on', () => {
     expect(stageCss).not.toMatch(/scrim/i)
     expect(rule(stageCss, '.antics-stage')['background-color']).toBe('var(--bg)')
   })
+
+  it('sets the turn activity line and its Stop button over the scene on plates of the Antics glass, every text at 4.5:1', () => {
+    // DM-1176: the floor rests on the composer, so the activity line above it stands over the scene's props and dooders.
+    const chatCss = readFileSync(join(RENDERER, 'agentChat', 'agentChat.css'), 'utf8')
+    const plate = rule(chatCss, ":where(.agent-chat, .eap)[data-backdrop='antics'] .turn-activity > :is(span, .btn)")
+    expect(plate.background).toBe('var(--glass-bg)')
+    expect(plate['backdrop-filter']).toBe('blur(var(--glass-blur)) saturate(1.2)')
+    // The plate's tint is the surface's --glass-bg, the Antics pane tint the proof below holds --ink and --muted under.
+    expect(rgba(resolve(antics['--glass-bg']))).toEqual(theme.pane)
+    // The Stop button (a transparent .btn) shows --ink on that plate; the line's text is --muted or, stalled, --accent.
+    expect(rule(STYLES, '.btn').color).toBe('var(--ink)')
+    const stop = contrastSet({ root: ROOT, theme: { ...theme, muted: theme.ink }, scrim: 0 })
+    expect(stop.passes).toBe(true)
+    expect(stop.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    const accent = /--accent:\s*#([0-9a-f]{6});/.exec(STYLES)![1]!
+    const colour = { r: parseInt(accent.slice(0, 2), 16), g: parseInt(accent.slice(2, 4), 16), b: parseInt(accent.slice(4, 6), 16), a: 1 }
+    const stalled = contrastSet({ root: ROOT, theme: { ...theme, muted: colour }, scrim: 0 })
+    expect(stalled.passes).toBe(true)
+    expect(stalled.worst.contrast).toBeGreaterThanOrEqual(4.5)
+  }, 60_000)
 })
 
 describe('the contrast set at its largest display size', () => {

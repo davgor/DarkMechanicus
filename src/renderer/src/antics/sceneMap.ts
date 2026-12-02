@@ -396,7 +396,7 @@ export const MAX_STAGE_HEIGHT = 1080
  * `MAX_STAGE_HEIGHT`) over `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop
  * raises the floor line, by the room above it for the platforms.
  */
-export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
+function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
   const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
   return Math.min(Math.min(height, MAX_STAGE_HEIGHT) / map.designHeight, span / map.minWidth, floorY / headroom(map))
 }

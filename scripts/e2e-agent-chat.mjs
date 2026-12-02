@@ -794,6 +794,9 @@ async function attach(session, signal) {
   // The renderer's console and browser log (a Content-Security-Policy refusal is a log entry), from the page's start.
   await cdp(session, 'Log.enable')
   await cdp(session, 'Runtime.enable')
+  // The steps judge a running Antics stage whatever the host's own Windows setting: a host with animations off would
+  // pause it (reduced motion). The harness emulates; it never changes the person's settings.
+  await cdp(session, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
 }
 
 /**
