@@ -717,7 +717,8 @@ const STATE_CHECKS = {
   'antics-floor-anchor': [...anticsStageChecks('folder', FOLDER_CAST, 'working working working working'), ...FLOOR_ANCHOR_CHECKS],
   'antics-floor-anchor-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...FLOOR_ANCHOR_CHECKS],
   'antics-floor-anchor-docked': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...FLOOR_DOCKED_CHECKS],
-  'antics-floor-anchor-docked-epic': [...anticsStageChecks('epic', 'magos', 'waiting'), ...FLOOR_DOCKED_CHECKS],
+  // The epic fixture's pending prompt leaves the Magos's node status as it was, so it keeps working (no needs-you wave).
+  'antics-floor-anchor-docked-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...FLOOR_DOCKED_CHECKS],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [

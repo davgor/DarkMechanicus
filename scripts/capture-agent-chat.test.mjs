@@ -447,7 +447,7 @@ function passingAnticsStates() {
     ...sized('antics-floor-anchor', { ...chat, antics: FOLDER_CAST }),
     ...sized('antics-floor-anchor-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS }),
     ...sized('antics-floor-anchor-docked', { ...chat, antics: CAST, cardHeading: 'Inquisitor:DM-1 wants to: Read the diff?', anchorDock: DOCKED }),
-    ...sized('antics-floor-anchor-docked-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: { ...EPIC_MAGOS, states: 'waiting' },
+    ...sized('antics-floor-anchor-docked-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS,
       cardHeading: 'Run tests?', anchorDock: DOCKED })
   ])
 }
