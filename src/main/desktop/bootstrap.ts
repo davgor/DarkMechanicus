@@ -41,7 +41,7 @@ import { resolveHomeDir } from '../../core/repo/storageMode'
 import { startTelegram } from '../telegram'
 import { boundForgeRoot, currentForgeTransfer } from '../../core/repo/forgeBinding'
 import type { ChatRecord } from '../../shared/agents/chat'
-import type { AgentDownloadProgress, AgentId, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
+import type { AgentDownloadProgress, AgentId, AgentView, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
 import { isActiveRunState, isLeasedAttemptState } from '../../shared/domain/status'
 import { createActivityBindings, type ActivityBindings } from '../agents/activityBindings'
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
@@ -96,7 +96,7 @@ import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResum
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
-import { getAgentAuthStatus } from './agentAuth'
+import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
 import {
   createAgentInstaller,
   installDialogOptions,
@@ -111,6 +111,7 @@ import {
 } from './agentInstallerNode'
 import { agentDialogOptions, probeAgent, type AgentProbeDeps } from './agentProbe'
 import { inspectExecutable, runProcess } from './agentProbeNode'
+import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
@@ -221,6 +222,16 @@ function agentRunDeps(): AgentProbeDeps {
 
 function probeExecutable(kind: BuiltInAgentKind, executablePath: string): ReturnType<typeof probeAgent> {
   return probeAgent(kind, executablePath, agentRunDeps())
+}
+
+/** What finding Codex reads of this machine: its PATH, the Codex Desktop package, the install recipe's folder. */
+function codexLocatorDeps(): CodexLocatorDeps {
+  return { environment: nodeInstallEnvironment(), env: process.env, run: runProcess, inspect: inspectExecutable }
+}
+
+/** A Codex Desktop row re-resolved to the installed package (and the row updated) before each sign-in check and launch. */
+function codexPathResolver(agents: Pick<AgentRegistry, 'upsert'>): (agent: AgentView) => Promise<string> {
+  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(codexLocatorDeps()), agents })
 }
 
 /**
@@ -417,7 +428,7 @@ interface TerminalDeps {
   /** What a project-less chat reaches: the tracked folders set up for Dark Mechanicus. */
   reachFolders: TerminalSessionsDeps['reachFolders']
   forgeResolverFolders: NonNullable<TerminalSessionsDeps['forgeResolverFolders']>
-  agents: Pick<AgentRegistry, 'get'>
+  agents: Pick<AgentRegistry, 'get' | 'upsert'>
   beforeContextPaste: NonNullable<TerminalSessionsDeps['beforeContextPaste']>
   assertRecoveryLaunch: NonNullable<TerminalSessionsDeps['assertRecoveryLaunch']>
   assertForgeSetupLaunch: NonNullable<TerminalSessionsDeps['assertForgeSetupLaunch']>
@@ -440,6 +451,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     reachFolders: deps.reachFolders,
     forgeResolverFolders: deps.forgeResolverFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     ...deps.grants,
     beforeContextPaste: deps.beforeContextPaste,
@@ -473,7 +485,7 @@ interface ChatProcessOptions {
   /** The sanctum-aware gates (`withSanctums`): tracked folders, then registered cult sanctums. */
   folders: Pick<FolderRegistry, 'resolve' | 'list'>
   sanctums: Pick<SanctumRegistry, 'list'>
-  agents: Pick<AgentRegistry, 'get'>
+  agents: Pick<AgentRegistry, 'get' | 'upsert'>
   workspaces: Pick<WorkspacePool, 'get' | 'background'>
   activity: ActivityBindings
   /** The main store's Notifications & approvals settings, read by the Magos arbiter at each prompt. */
@@ -714,6 +726,7 @@ function createGuiChats(
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     keepAwake: () => awake.hold(),
     userData: app.getPath('userData'),
@@ -922,7 +935,7 @@ function conversationReads(workspaces: Pick<WorkspacePool, 'get' | 'background'>
 /** What the `chats:*` channels run over: the tracked folders, the connected agents, the chats and their terminals, the workspaces and the bindings old chats stored. */
 interface ChatServices {
   folders: Pick<FolderRegistry, 'resolve' | 'list'>
-  agents: Pick<AgentRegistry, 'get' | 'list'>
+  agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>
   chats: ChatRecords
   store: ChatStore
   terminals: TerminalSessions
@@ -940,12 +953,12 @@ interface ChatServices {
 }
 
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
-function plannerAgents(agents: Pick<AgentRegistry, 'list'>): PlannerAgents {
+function plannerAgents(agents: Pick<AgentRegistry, 'list' | 'upsert'>): PlannerAgents {
   return {
     list: () => agents.list(),
     checkAuth: async (agent) => agent.kind === 'custom'
       ? { state: 'unchecked', reason: 'A custom CLI has no sign-in check.' }
-      : getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps())
+      : getCurrentAgentAuthStatus({ ...agent, kind: agent.kind }, codexPathResolver(agents), agentRunDeps())
   }
 }
 
@@ -1466,7 +1479,7 @@ function startForgeBridge(ipc: Pick<IpcMain, 'handle'>, options: ForgeBridgeOpti
       checkAuth: async id => {
         const agent = options.agents.get(id)
         return agent === null || agent.kind === 'custom' || agent.needsReview ? 'unchecked' :
-          (await getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps())).state
+          (await getCurrentAgentAuthStatus({ ...agent, kind: agent.kind }, codexPathResolver(options.agents), agentRunDeps())).state
       },
       beforeArchive: options.suspendChatMail,
       onError: error => logger.error('Forge resolver start failed:', error)
@@ -1522,9 +1535,10 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
       return mode === 'forge-world' ? forge.openWorld(source) : forge.openProject(source)
     },
     pickExecutable,
+    locateCodex: () => locateCodex(codexLocatorDeps()),
     probeAgent: probeExecutable,
     installAgent: (kind) => installer.download(kind),
-    checkAuth: (agent) => getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps()),
+    checkAuth: (agent) => getCurrentAgentAuthStatus(agent, codexPathResolver(agents), agentRunDeps()),
     customAgents: createCustom(agents),
     // Removing an agent ends its chats' terminals and GUI processes, and its sign-in terminal.
     endAgentSessions: async (id) => {

@@ -31,7 +31,7 @@ import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'
 
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
-  'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
+  'agentFor' | 'folders' | 'checkAuth' | 'currentCodexPath' | 'cliFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
   'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
@@ -597,10 +597,14 @@ class SessionManager {
   private async pauseIfSignedOut(entry: Entry): Promise<void> {
     const chat = entry.chat
     if (this.closing || entry.cancelled || chat.runId === undefined || chat.folder === null) return
-    const agent = this.deps.agentFor(chat.agent)
-    if (!agent || agent.kind === 'custom') return
-    const auth = await this.deps.checkAuth(agent.kind, agent.executablePath)
+    const found = this.deps.agentFor(chat.agent)
+    if (!found || found.kind === 'custom') return
+    const auth = await this.deps.checkAuth(found.kind, await this.currentPath(found))
     if (!this.closing && auth.state === 'signed_out') await this.pauseRun(chat.folder, chat.runId)
+  }
+  /** The agent's program as installed now (`currentCodexPath`); its stored path when main wires no resolver. */
+  private currentPath(agent: AgentView): Promise<string> {
+    return this.deps.currentCodexPath?.(agent) ?? Promise.resolve(agent.executablePath)
   }
   private revokeEntry(entry: Entry): Promise<void> {
     entry.revoking ??= this.revoke(entry.grantIds.splice(0))
@@ -920,8 +924,11 @@ class SessionManager {
   }
   private async runStart(entry: Entry, firstMessage?: string): Promise<StartResult> {
     const { chat } = entry, { deps } = this
-    const agent = deps.agentFor(chat.agent)
-    if (!agent || (agent.kind !== 'claude' && agent.kind !== 'omp')) throw new Error('This chat has no GUI-capable agent.')
+    const found = deps.agentFor(chat.agent)
+    if (!found || (found.kind !== 'claude' && found.kind !== 'omp')) throw new Error('This chat has no GUI-capable agent.')
+    // Resolved before the sign-in check, so the check and the launch run the program installed now (`currentCodexPath`).
+    const executablePath = deps.currentCodexPath === undefined ? found.executablePath : await this.step(entry, deps.currentCodexPath(found))
+    const agent = { ...found, kind: found.kind, executablePath }
     entry.protocol = agent.kind
     entry.prompts = new PendingPrompts({
       publish: prompt => deps.push(mask({ type: 'pending', folder: chat.folder, chatId: chat.id, prompt })),

@@ -5,7 +5,7 @@ import type { AgentView } from '../../shared/desktop/api'
 import { pinnedCliScript } from '../terminals/dmLauncher'
 import { terminalEnv } from '../terminals/terminalEnv'
 import type { TerminalFiles } from '../terminals/terminalFiles'
-import { windowsAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
+import { stdioAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
 
 export interface AgentChatLaunchInput {
   /** Main prepares these facts: Claude uses claudeSessionExists; OMP uses ompSessionId(paths.omp.sessionDir). */
@@ -99,7 +99,7 @@ export function agentChatLaunch(input: AgentChatLaunchInput): AgentChatLaunchSpe
   pinnedCliScript(input.grant, input.reach === undefined ? input.folder : null)
   const cwd = input.repairCheckout ?? input.folder
   const env = environmentFor(input)
-  const program = windowsAgentProgram(agent, env, platform, input.shimFs)
+  const program = stdioAgentProgram(agent, env, platform, input.shimFs)
   const { sessionId, resumed } = sessionFor(input)
   const args = protocol === 'claude'
     ? claudeArgs(paths, chat.model, sessionId!, resumed)
