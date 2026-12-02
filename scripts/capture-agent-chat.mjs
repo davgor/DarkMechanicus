@@ -432,6 +432,11 @@ const formAllInView = (card) => JSON.stringify(card?.legendsInView?.slice(0, 2))
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
   && JSON.stringify(card.checkedInView?.slice(0, 2)) === '["SQLite","Postgres"]'
+/** The last question's text box after the fields scroll to their end: scrolled there when they scroll, then in view and usable. */
+const lastTextReachable = (card) => {
+  const box = card?.lastTextAfterScroll
+  return box != null && (card.fieldsScroll !== true || box.scrolled === true) && box.inside === true && box.enabled === true && box.takesFocus === true
+}
 
 /**
  * A checkbox or radio group drawn as a list: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
@@ -773,6 +778,8 @@ const STATE_CHECKS = {
       (o) => o.state?.endsWith('-1440') ? formAllInView(o.formCard) : formScrollsInCard(o.formCard),
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],
+    ['the last (text) question reachable and answerable: once the fields are scrolled to their end its box sits inside them and the window, enabled and taking focus',
+      (o) => lastTextReachable(o.formCard), (o) => JSON.stringify([o.formCard?.fieldsScroll, o.formCard?.lastTextAfterScroll])],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.formCard?.transcriptMin > 0
       && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)],
     ['the checkbox and radio groups as lists: stacked one per line, no row border or background, every input visible',

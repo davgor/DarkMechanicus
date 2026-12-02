@@ -2281,11 +2281,37 @@ function formObservations(): Record<string, unknown> | null {
     submitEnabled: submits.length === 1 ? !submits[0].matches(':disabled') : null,
     legendsInView,
     fieldsScroll: list === null ? null : list.scrollHeight > list.clientHeight,
+    lastTextAfterScroll: list === null ? null : lastTextAfterScroll(list, viewport),
     checklists: fields.filter((field) => kind(field) === 'checkbox').map((field) => checklistLayout(field, 'checkbox')),
     radioLists: fields.filter((field) => kind(field) === 'radio').map((field) => checklistLayout(field, 'radio')),
     radioLabels: fields.filter((field) => kind(field) === 'radio').map(radioLabels),
     ...questionLayout(form, checkedRows)
   }
+}
+
+/**
+ * The form's last question when it is a text box, after scrolling the field list to its end (DM-1178: stacked radios
+ * can push it below the fold): whether the list scrolled, the box's top and bottom against the list's, whether it then
+ * sits inside the list and the window, and whether it is enabled and takes focus. The scroll and focus are put back,
+ * so the capture shows the card as reached.
+ */
+function lastTextAfterScroll(list: HTMLElement, viewport: DOMRect): Record<string, unknown> | null {
+  const box = [...list.querySelectorAll<HTMLElement>('fieldset.agent-prompt-field')].at(-1)?.querySelector<HTMLTextAreaElement>(':scope > textarea') ?? null
+  if (box === null) return null
+  const [scrollTop, focused] = [list.scrollTop, document.activeElement]
+  list.scrollTop = list.scrollHeight
+  const rect = box.getBoundingClientRect()
+  const bounds = list.getBoundingClientRect()
+  box.focus({ preventScroll: true })
+  const takesFocus = document.activeElement === box
+  const observed = {
+    scrolled: list.scrollTop > scrollTop, top: Math.round(rect.top - bounds.top), bottom: Math.round(bounds.bottom - rect.bottom),
+    inside: boxInside(rect, bounds) && boxInside(rect, viewport), enabled: !box.matches(':disabled'), takesFocus
+  }
+  list.scrollTop = scrollTop
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  else box.blur()
+  return observed
 }
 
 /**

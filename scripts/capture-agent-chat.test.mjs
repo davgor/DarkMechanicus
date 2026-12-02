@@ -256,9 +256,13 @@ const FORM = {
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
   checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
-  checklists: [checklist(4)], radioLists: [checklist(4)]
+  checklists: [checklist(4)], radioLists: [checklist(4)],
+  lastTextAfterScroll: { scrolled: false, top: 300, bottom: 4, inside: true, enabled: true, takesFocus: true }
 }
-const FORM_1024 = { ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'] }
+const FORM_1024 = {
+  ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'],
+  lastTextAfterScroll: { scrolled: true, top: 110, bottom: 4, inside: true, enabled: true, takesFocus: true }
+}
 
 /**
  * The question-radio-list state's card: two radio lists (long labels wrapped in full, the second with Other answered
@@ -1708,7 +1712,7 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ count: '2 of 3 answered' })).toHaveLength(1)
     expect(form({ submitInView: false })).toEqual([expect.stringMatching(/^question-form-1440: expected Submit in view/)])
     expect(form({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-form-1440: expected the transcript keeps at least its declared minimum/)])
-    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
+    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(9)
   })
 
   it('fails at 1440 a hidden choice question or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
@@ -1716,7 +1720,7 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ legendsInView: FORM.legends.slice(0, 1) })).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite', 'Postgres'] })).toEqual([expect.stringMatching(view)])
     // The stacked radios may push the last question below the fold of the scrolling fields.
-    expect(form({ legendsInView: FORM.legends.slice(0, 2), fieldsScroll: true })).toEqual([])
+    expect(form({ legendsInView: FORM.legends.slice(0, 2), fieldsScroll: true, lastTextAfterScroll: FORM_1024.lastTextAfterScroll })).toEqual([])
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
@@ -1728,6 +1732,23 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ checklists: [{ ...FORM.checklists[0], rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }] })).toEqual([expect.stringMatching(layout)])
     expect(form({ checklists: [] })).toEqual([expect.stringMatching(layout)])
     expect(form({ radioLists: [{ ...FORM.radioLists[0], layout: 'other', stacked: false, rowBorder: 1 }] })).toEqual([expect.stringMatching(layout)])
+  })
+})
+
+describe('capture-agent-chat: question-form last text question', () => {
+  const form = (patch, state = 'question-form-1440') => validateObservations(state,
+    ready(state, { formCard: { ...(state.endsWith('-1024') ? FORM_1024 : FORM), ...patch } }))
+
+  it('fails a last text question that stays out of reach once the fields are scrolled, or cannot be answered', () => {
+    const reach = /^question-form-\d+: expected the last \(text\) question reachable and answerable/
+    const scrolled = FORM_1024.lastTextAfterScroll
+    expect(form({ lastTextAfterScroll: { ...scrolled, scrolled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, inside: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, enabled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, takesFocus: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: null })).toEqual([expect.stringMatching(reach)])
+    // Fields that need no scroll still prove the box in view and usable.
+    expect(form({ lastTextAfterScroll: { ...FORM.lastTextAfterScroll, inside: false } })).toEqual([expect.stringMatching(reach)])
   })
 })
 
