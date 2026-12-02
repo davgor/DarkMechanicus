@@ -487,7 +487,8 @@ describe('cult dispatcher: the stored resume copy (DM-1131 c4)', () => {
     const { run, jobId } = await keptJob()
     const recorded = await resume(jobId)
     const stored = f.store.listJobs(run.id)[0]!.resumes[0]!
-    const userData = realpathSync(join(f.dir, 'userData'))
+    // Main resolves user data with realpathSync.native, which expands Windows 8.3 short names (RUNNER~1) in tmpdir().
+    const userData = realpathSync.native(join(f.dir, 'userData'))
     expect(stored.path).toBe(join(userData, 'cult-documents', run.cultId, 'runs', run.id, 'resumes', `${recorded.sha256}.md`))
     expect(sha256Of(readFileSync(stored.path))).toBe(recorded.sha256)
     writeFileSync(join(WORK, 'acme.md'), '# Edited after recording\n')
