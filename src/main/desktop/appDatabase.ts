@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type Db, openDatabase } from '../../core/db/database'
+import { type Db, openDatabase, type OpenDatabaseOptions } from '../../core/db/database'
 import { type Migration, migrate } from '../../core/db/migrations'
 
 const V1 = `
@@ -338,10 +338,10 @@ export const APP_MIGRATIONS: Migration[] = [
 
 /**
  * Opens `<userDataDir>/app.sqlite` and brings it to the latest app schema. A file written by a
- * newer build throws `incompatible_schema`; callers let that propagate.
+ * newer build throws `incompatible_schema`; callers let that propagate. Only a test passes `synchronous: 'off'`.
  */
-export function openAppDatabase(userDataDir: string): Db {
-  const db = openDatabase(join(userDataDir, 'app.sqlite'))
+export function openAppDatabase(userDataDir: string, options: Pick<OpenDatabaseOptions, 'synchronous'> = {}): Db {
+  const db = openDatabase(join(userDataDir, 'app.sqlite'), options)
   try {
     migrate(db, APP_MIGRATIONS)
   } catch (error: unknown) {

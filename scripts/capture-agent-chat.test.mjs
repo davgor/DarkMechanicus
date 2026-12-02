@@ -227,7 +227,7 @@ function passingChatStates() {
   }
 }
 
-/** A checkbox group drawn as a checklist of `rows` lines: stacked, no row border or background, every box visible. */
+/** A checkbox or radio group drawn as a list of `rows` lines: stacked, no row border or background, every input visible. */
 const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true })
 
 /**
@@ -247,9 +247,9 @@ const LONG_QUESTION = {
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, the checkbox group a checklist and the radio group not, and the transcript at its 96 px
- * minimum or more. At 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first
- * question and its defaults in view.
+ * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 96 px minimum or more. At
+ * 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first question and its
+ * defaults in view.
  */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
 const FORM = {
@@ -257,9 +257,33 @@ const FORM = {
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
   checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
-  checklists: [checklist(4)], radioChecklists: 0
+  checklists: [checklist(4)], radioLists: [checklist(4)],
+  lastTextAfterScroll: { scrolled: false, top: 300, bottom: 4, inside: true, enabled: true, takesFocus: true }
 }
-const FORM_1024 = { ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'] }
+const FORM_1024 = {
+  ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'],
+  lastTextAfterScroll: { scrolled: true, top: 110, bottom: 4, inside: true, enabled: true, takesFocus: true }
+}
+
+/**
+ * The question-radio-list state's card: two radio lists (long labels wrapped in full, the second with Other answered
+ * and its box last, indented to the labels) and a checklist, every question answered.
+ */
+const RADIO_LIST = {
+  ...FORM, legends: ['How should the worker roll the change out?', 'Which evidence should the review lead with?', 'Which checks ran? (optional)'],
+  kinds: ['radio', 'radio', 'checkbox'], checked: [['Land it behind the existing feature flag first'], ['Other'], ['Vitest', 'Typecheck']],
+  checklists: [checklist(3)], radioLists: [checklist(3), checklist(3)],
+  radioLabels: [
+    { labels: [{ length: 183, lines: 2, clipped: false }, { length: 189, lines: 2, clipped: false }, { length: 27, lines: 1, clipped: false }], otherIndent: null, otherLast: null },
+    { labels: [{ length: 181, lines: 2, clipped: false }, { length: 73, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }], otherIndent: 0, otherLast: true }
+  ]
+}
+/** The question-single state's card: its step counter, a radio list of three (one long label wrapped) with Other last, the first chosen. */
+const SINGLE = {
+  heading: 'Which branch should the worker start from?', progress: 'Question 1 of 2', buttons: ['Submit'], list: checklist(3),
+  labels: [{ length: 239, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
+  otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
+}
 
 /** The model-picker state: the chip on Opus 5.5 · High before Send, its menu open upward over the host's catalog. */
 const MODEL_PICKER = {
@@ -337,7 +361,11 @@ function passingQuestionStates() {
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
     'question-form-1440': ready('question-form-1440', { formCard: FORM }),
     'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
-    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 })
+    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 }),
+    'question-radio-list-1024': ready('question-radio-list-1024', { formCard: RADIO_LIST }),
+    'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST }),
+    'question-single-1024': ready('question-single-1024', { singleCard: SINGLE }),
+    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE })
   }
 }
 
@@ -610,7 +638,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 125 states once each, in capture order', () => {
+  it('lists the 129 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -618,7 +646,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'agent-planners', 'chat-rail-legacy', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
+      'question-single-1024', 'question-single-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
@@ -639,7 +668,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([125, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([129, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -677,9 +706,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1890 s overall bound: 125 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1950 s overall bound: 129 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_890_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_950_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1748,25 +1777,89 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ count: '2 of 3 answered' })).toHaveLength(1)
     expect(form({ submitInView: false })).toEqual([expect.stringMatching(/^question-form-1440: expected Submit in view/)])
     expect(form({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-form-1440: expected the transcript keeps at least its declared minimum/)])
-    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
+    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(9)
   })
 
-  it('fails at 1440 a hidden question, a scrolling form or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
-    const view = /^question-form-\d+: expected at 1440 every question and checked default in view/
-    expect(form({ legendsInView: FORM.legends.slice(0, 2) })).toEqual([expect.stringMatching(view)])
-    expect(form({ fieldsScroll: true })).toEqual([expect.stringMatching(view)])
+  it('fails at 1440 a hidden choice question or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
+    const view = /^question-form-\d+: expected at 1440 the checkbox and radio questions and every checked default in view/
+    expect(form({ legendsInView: FORM.legends.slice(0, 1) })).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite', 'Postgres'] })).toEqual([expect.stringMatching(view)])
+    // The stacked radios may push the last question below the fold of the scrolling fields.
+    expect(form({ legendsInView: FORM.legends.slice(0, 2), fieldsScroll: true, lastTextAfterScroll: FORM_1024.lastTextAfterScroll })).toEqual([])
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
   })
 
-  it('fails a checkbox group that is not a checklist and a radio group drawn as one', () => {
-    const layout = /^question-form-1440: expected the checkbox group as a checklist/
+  it('fails a checkbox group that is not a list and a radio group drawn as option cards', () => {
+    const layout = /^question-form-1440: expected the checkbox and radio groups as lists/
     expect(form({ checklists: [{ ...FORM.checklists[0], stacked: false }] })).toEqual([expect.stringMatching(layout)])
     expect(form({ checklists: [{ ...FORM.checklists[0], rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }] })).toEqual([expect.stringMatching(layout)])
     expect(form({ checklists: [] })).toEqual([expect.stringMatching(layout)])
-    expect(form({ radioChecklists: 1 })).toEqual([expect.stringMatching(layout)])
+    expect(form({ radioLists: [{ ...FORM.radioLists[0], layout: 'other', stacked: false, rowBorder: 1 }] })).toEqual([expect.stringMatching(layout)])
+  })
+})
+
+describe('capture-agent-chat: question-form last text question', () => {
+  const form = (patch, state = 'question-form-1440') => validateObservations(state,
+    ready(state, { formCard: { ...(state.endsWith('-1024') ? FORM_1024 : FORM), ...patch } }))
+
+  it('fails a last text question that stays out of reach once the fields are scrolled, or cannot be answered', () => {
+    const reach = /^question-form-\d+: expected the last \(text\) question reachable and answerable/
+    const scrolled = FORM_1024.lastTextAfterScroll
+    expect(form({ lastTextAfterScroll: { ...scrolled, scrolled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, inside: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, enabled: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: { ...scrolled, takesFocus: false } }, 'question-form-1024')).toEqual([expect.stringMatching(reach)])
+    expect(form({ lastTextAfterScroll: null })).toEqual([expect.stringMatching(reach)])
+    // Fields that need no scroll still prove the box in view and usable.
+    expect(form({ lastTextAfterScroll: { ...FORM.lastTextAfterScroll, inside: false } })).toEqual([expect.stringMatching(reach)])
+  })
+})
+
+describe('capture-agent-chat: question-radio-list observations', () => {
+  const radios = (patch, state = 'question-radio-list-1440') => validateObservations(state, ready(state, { formCard: { ...RADIO_LIST, ...patch } }))
+  const labels = (group, patch) => RADIO_LIST.radioLabels.map((entry, index) => index === group ? { ...entry, ...patch } : entry)
+
+  it('passes two radio lists with full wrapped labels and Other last beside a checklist, at both widths', () => {
+    expect(radios({})).toEqual([])
+    expect(radios({}, 'question-radio-list-1024')).toEqual([])
+  })
+
+  it('fails radio option cards, a cut or unwrapped long label, and an Other box that is not last or not indented', () => {
+    expect(radios({ radioLists: [{ ...checklist(3), rowBorder: 1 }, checklist(3)] }))
+      .toEqual([expect.stringMatching(/^question-radio-list-1440: expected both radio groups as lists/)])
+    expect(radios({ radioLists: [checklist(3), { ...checklist(3), layout: 'other' }] })).toHaveLength(1)
+    const full = /^question-radio-list-1440: expected every option label in full/
+    expect(radios({ radioLabels: labels(0, { labels: [{ length: 120, lines: 1, clipped: true }] }) })).toEqual([expect.stringMatching(full)])
+    expect(radios({ radioLabels: labels(1, { labels: [{ length: 181, lines: 1, clipped: false }] }) })).toEqual([expect.stringMatching(full)])
+    const other = /^question-radio-list-1440: expected the Other box last/
+    expect(radios({ radioLabels: labels(1, { otherLast: false }) })).toEqual([expect.stringMatching(other)])
+    expect(radios({ radioLabels: labels(1, { otherIndent: -26 }) })).toEqual([expect.stringMatching(other)])
+  })
+
+  it('fails a wrong control, an unanswered question and a lost default', () => {
+    expect(radios({ kinds: ['radio', 'checkbox', 'checkbox'] })).toHaveLength(1)
+    expect(radios({ count: '2 of 3 answered', submitEnabled: false })).toHaveLength(1)
+    expect(radios({ checked: [[], ['Other'], ['Vitest', 'Typecheck']] })).toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: question-single observations', () => {
+  const single = (patch, state = 'question-single-1440') => validateObservations(state, ready(state, { singleCard: { ...SINGLE, ...patch } }))
+
+  it('passes a single question drawn as a radio list with one Submit, at both widths', () => {
+    expect(single({})).toEqual([])
+    expect(single({}, 'question-single-1024')).toEqual([])
+  })
+
+  it('fails answer buttons, option cards, a cut label, a misplaced Other and no pick', () => {
+    expect(single({ buttons: ['The sprint integration branch…', 'The epic feature branch', 'Submit answer'] }))
+      .toEqual([expect.stringMatching(/^question-single-1440: expected a docked single question/)])
+    expect(single({ list: { ...checklist(3), rowBorder: 1 } })).toEqual([expect.stringMatching(/^question-single-1440: expected its options as a radio list/)])
+    expect(single({ labels: [{ length: 120, lines: 1, clipped: true }] })).toEqual([expect.stringMatching(/^question-single-1440: expected every label in full/)])
+    expect(single({ otherIndent: -26 })).toHaveLength(1)
+    expect(single({ checked: [], submitEnabled: false })).toEqual([expect.stringMatching(/^question-single-1440: expected the first option chosen/)])
   })
 })
 

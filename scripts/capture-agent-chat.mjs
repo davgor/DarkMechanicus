@@ -52,7 +52,8 @@ export const STATES = Object.freeze([
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
-  'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
+  'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+  'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
@@ -465,21 +466,34 @@ const IMAGE_RESULT_CHECKS = [
 ]
 /** The question-form state's questions as the card heads them: the checkbox group and the text field are optional. */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
-/** At 1440 the form shows every question and checked default without scrolling. */
-const formAllInView = (card) => JSON.stringify(card?.legendsInView) === JSON.stringify(FORM_LEGENDS) && card.fieldsScroll === false
+/**
+ * At 1440 the form shows its checkbox and radio questions and every checked default without scrolling to them; the
+ * radios stack one per line (DM-1178), so the last question may sit below the fold of the scrolling fields.
+ */
+const formAllInView = (card) => JSON.stringify(card?.legendsInView?.slice(0, 2)) === JSON.stringify(FORM_LEGENDS.slice(0, 2))
   && JSON.stringify(card.checkedInView) === '["SQLite","Postgres","US"]'
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
   && JSON.stringify(card.checkedInView?.slice(0, 2)) === '["SQLite","Postgres"]'
+/** The last question's text box after the fields scroll to their end: scrolled there when they scroll, then in view and usable. */
+const lastTextReachable = (card) => {
+  const box = card?.lastTextAfterScroll
+  return box != null && (card.fieldsScroll !== true || box.scrolled === true) && box.inside === true && box.enabled === true && box.takesFocus === true
+}
 
 /**
- * A checkbox group drawn as a checklist: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
- * border, a transparent row background and every checkbox visible.
+ * A checkbox or radio group drawn as a list: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
+ * border, a transparent row background and every input visible.
  */
 const isChecklist = (group) => group?.layout === 'checklist' && group.rows > 0 && group.stacked === true && group.rowBorder === 0
   && JSON.stringify(group.rowBackgrounds) === '["rgba(0, 0, 0, 0)"]' && group.boxesVisible === true
-/** Exactly `count` checkbox groups, every one a checklist. */
+/** Exactly `count` groups, every one a list. */
 const checklists = (groups, count) => Array.isArray(groups) && groups.length === count && groups.every(isChecklist)
+/** The question-radio-list state's radio groups: three options (labels of 150+ characters), then two and Other. */
+const RADIO_LIST_ROWS = [3, 3]
+/** Every label shown in full: none cut, and each one longer than 150 characters wrapping to more than one line. */
+const labelsWrapInFull = (groups) => Array.isArray(groups) && groups.length === RADIO_LIST_ROWS.length && groups.every((group) =>
+  group.labels.length > 0 && group.labels.every((label) => label.clipped === false && (label.length <= 150 || label.lines > 1)))
 
 /**
  * The agent-tree state's shipped tree in document order, as [name, level, parent]: the Magos root, its live workers
@@ -809,15 +823,17 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.formCard?.checked)],
     ['one enabled Submit, reading 3 of 3 answered', (o) => o.formCard?.submits === 1 && o.formCard.submitEnabled === true
       && o.formCard.count === '3 of 3 answered', (o) => JSON.stringify(o.formCard)],
-    ['at 1440 every question and checked default in view without scrolling; at 1024 the fields scroll inside the card with the first question and its defaults in view',
+    ['at 1440 the checkbox and radio questions and every checked default in view; at 1024 the fields scroll inside the card with the first question and its defaults in view',
       (o) => o.state?.endsWith('-1440') ? formAllInView(o.formCard) : formScrollsInCard(o.formCard),
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],
+    ['the last (text) question reachable and answerable: once the fields are scrolled to their end its box sits inside them and the window, enabled and taking focus',
+      (o) => lastTextReachable(o.formCard), (o) => JSON.stringify([o.formCard?.fieldsScroll, o.formCard?.lastTextAfterScroll])],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.formCard?.transcriptMin > 0
       && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)],
-    ['the checkbox group as a checklist (stacked one per line, no row border or background, every checkbox visible) and the radio group not one',
-      (o) => checklists(o.formCard?.checklists, 1) && o.formCard.radioChecklists === 0,
-      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioChecklists])]
+    ['the checkbox and radio groups as lists: stacked one per line, no row border or background, every input visible',
+      (o) => checklists(o.formCard?.checklists, 1) && checklists(o.formCard?.radioLists, 1),
+      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioLists])]
   ],
   'question-checklist-long': [
     ['a docked multi-select question of nine checklist lines with Other last, nothing checked, 0 selected and Submit disabled',
@@ -829,6 +845,32 @@ const STATE_CHECKS = {
     ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
       && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
+  ],
+  'question-radio-list': [
+    ['one docked form of two single-choice questions and a checkbox group, every question answered',
+      (o) => o.formCard?.cards === 1 && JSON.stringify(o.formCard.kinds) === '["radio","radio","checkbox"]' && o.formCard.count === '3 of 3 answered'
+        && o.formCard.submits === 1 && o.formCard.submitEnabled === true, (o) => JSON.stringify(o.formCard)],
+    ['the first default and Other chosen, Vitest and Typecheck checked',
+      (o) => JSON.stringify(o.formCard?.checked?.[0]?.map((label) => label?.slice(0, 7))) === '["Land it"]' && JSON.stringify(o.formCard?.checked?.slice(1)) === '[["Other"],["Vitest","Typecheck"]]',
+      (o) => JSON.stringify(o.formCard?.checked)],
+    ['both radio groups as lists like the checklist: stacked one per line, no row border or background, every radio visible',
+      (o) => checklists(o.formCard?.radioLists, 2) && JSON.stringify(o.formCard.radioLists.map((group) => group.rows)) === JSON.stringify(RADIO_LIST_ROWS)
+        && checklists(o.formCard?.checklists, 1), (o) => JSON.stringify([o.formCard?.radioLists, o.formCard?.checklists])],
+    ['every option label in full: none cut with an ellipsis, the long ones wrapped', (o) => labelsWrapInFull(o.formCard?.radioLabels),
+      (o) => JSON.stringify(o.formCard?.radioLabels)],
+    ['the Other box last, under every option and indented to the labels', (o) => o.formCard?.radioLabels?.[1]?.otherLast === true
+      && Math.abs(o.formCard.radioLabels[1].otherIndent) <= 1, (o) => JSON.stringify(o.formCard?.radioLabels?.[1])],
+    ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)]
+  ],
+  'question-single': [
+    ['a docked single question with its heading, step counter and one Submit, no answer buttons', (o) => o.singleCard?.heading === 'Which branch should the worker start from?'
+      && o.singleCard.progress === 'Question 1 of 2' && JSON.stringify(o.singleCard.buttons) === '["Submit"]', (o) => JSON.stringify(o.singleCard)],
+    ['its options as a radio list like the checklist: stacked one per line, no row border or background, every radio visible',
+      (o) => isChecklist(o.singleCard?.list) && o.singleCard.list.rows === 3, (o) => JSON.stringify(o.singleCard?.list)],
+    ['every label in full, the long one wrapped, and the Other box last, indented to the labels', (o) => labelsWrapInFull([o.singleCard, o.singleCard])
+      && o.singleCard.otherLast === true && Math.abs(o.singleCard.otherIndent) <= 1, (o) => JSON.stringify(o.singleCard)],
+    ['the first option chosen and Submit enabled', (o) => o.singleCard?.checked?.length === 1 && o.singleCard.checked[0]?.startsWith('The sprint integration branch')
+      && o.singleCard.submitEnabled === true, (o) => JSON.stringify(o.singleCard?.checked)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,

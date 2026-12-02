@@ -6,7 +6,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COMMAND_SCHEMAS } from '../../core/commandSchemas'
 import { kanbanCommands } from '../../core/commands/kanban'
 import { DomainError } from '../../core/errors'
@@ -38,12 +38,16 @@ let harness: Harness
 
 beforeEach(() => {
   isolateGitConfig(cleanups)
+  // Every git process here (the coordinator's runner, the workspace's adapter, the fixtures) writes to thrown-away
+  // repositories, so none needs a hardware flush: about 18 per approval, each one a stall on a loaded Windows runner.
+  vi.stubEnv('GIT_TEST_FSYNC', '0')
   harness = createHarness()
   cleanups.push(() => harness.cleanup())
 })
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.()
+  vi.unstubAllEnvs()
 })
 
 interface Repo {

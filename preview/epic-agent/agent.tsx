@@ -405,6 +405,53 @@ function formQuestion(): AgentChatSnapshot {
   }
 }
 
+/**
+ * One form of single-choice questions with long options (DM-1178): two radio groups whose labels run past 150
+ * characters (the second with Other), then a checkbox group, docked over the conversation.
+ */
+function radioListQuestion(): AgentChatSnapshot {
+  return {
+    ...formQuestion(),
+    pending: {
+      id: 'question-radio-list-1', kind: 'question', title: 'Answer 3 questions', detail: '', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, options: [],
+      form: { fields: [
+        { id: 'rollout', title: 'How should the worker roll the change out?', multi: false, text: 'none', required: true, options: [
+          { id: 'option_0', preselected: true, description: 'The safest path for a shared branch',
+            label: 'Land it behind the existing feature flag first, keep the flag off in every shipped build, and turn it on only after the sprint acceptance node has run the full gate on the integrated branch' },
+          { id: 'option_1',
+            label: 'Ship it straight to the sprint integration branch with no flag, relying on the targeted tests and the capture evidence, and revert the whole commit if the acceptance node finds a regression' },
+          { id: 'option_2', label: 'Hold it for the next sprint' }
+        ] },
+        { id: 'evidence', title: 'Which evidence should the review lead with?', multi: false, text: 'other', required: true, options: [
+          { id: 'option_0',
+            label: 'The inspected screenshots at 1024 by 768 and 1440 by 900 from the build of the final commit, each named in the criterion it proves, with the build time stated against the last edit' },
+          { id: 'option_1', label: 'The end-to-end verdict files from the built app against the fake CLIs', description: 'polish-multiquestion and polish-multiselect' }
+        ] },
+        { id: 'checks', title: 'Which checks ran?', multi: true, text: 'none', required: false, options: [
+          { id: 'option_0', label: 'Vitest', preselected: true }, { id: 'option_1', label: 'Typecheck', preselected: true }, { id: 'option_2', label: 'Lint' }
+        ] }
+      ] }
+    }
+  }
+}
+
+/** One single-choice question that is not a form (DM-1178): a radio list with a long option and Other, docked. */
+function singleQuestion(): AgentChatSnapshot {
+  return {
+    ...multiQuestion(),
+    pending: {
+      id: 'question-single-1', kind: 'question', title: 'Which branch should the worker start from?', detail: 'Choose one.', threadId: null,
+      attributed: false, callsign: null, arbitration: { state: 'off', reason: null }, progress: { index: 1, total: 2 },
+      options: [
+        { id: 'option_0', label: 'The sprint integration branch at its current origin tip, fetched just before the worktree is created so the work starts from what the orchestrator will merge into, with every accepted ticket of this sprint already in it and nothing of the next', description: 'Recommended' },
+        { id: 'option_1', label: 'The epic feature branch' },
+        { id: 'text', label: 'Other' }
+      ]
+    }
+  }
+}
+
 function magosDecided(): AgentChatSnapshot {
   return {
     ...scenarios.empty.snapshot,
@@ -1577,6 +1624,28 @@ const agentStates: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-count')) === '0 selected', '0 selected')
     }
   },
+  'question-radio-list': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, radioListQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      await until(() => document.querySelectorAll('.agent-prompt-form-card ul.agent-prompt-checklist').length === 3, 'the docked form of two radio lists and a checklist')
+      // Typing the Other answer picks Other, so every question is answered.
+      const box = await until(() => $('.agent-prompt-form-card textarea[aria-label="Other answer"]') as HTMLTextAreaElement | null, 'the Other answer box')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'The captures and the e2e verdicts together')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+    }
+  },
+  'question-single': {
+    mount: 'epic',
+    seed: (context) => snapshot(context, singleQuestion()),
+    reach: async () => {
+      await openAgentTab()
+      click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked radio list'))
+      await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
+    }
+  },
   'agent-magos-decided': {
     mount: 'epic',
     seed: (context) => snapshot(context, magosDecided()),
@@ -2224,14 +2293,14 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
 }
 
 /**
- * A checkbox group's layout: `checklist` when its options sit in `ul.agent-prompt-checklist`, how many option rows,
- * whether they stack one per line (one left edge, each below the last), the widest row border, the backgrounds of the
- * rows the pointer is not over, and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
+ * A checkbox or radio group's layout: `checklist` when its options sit in `ul.agent-prompt-checklist`, how many option
+ * rows, whether they stack one per line (one left edge, each below the last), the widest row border, the backgrounds of
+ * the rows the pointer is not over, and whether every input shows (at least 16 px, not hidden or unstyled away).
  */
-function checklistLayout(group: HTMLElement): Record<string, unknown> {
+function checklistLayout(group: HTMLElement, type: 'checkbox' | 'radio' = 'checkbox'): Record<string, unknown> {
   const list = group.querySelector<HTMLElement>('ul.agent-prompt-checklist')
-  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')].filter((row) => row.querySelector('input[type="checkbox"]'))
-  const boxes = rows.map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')].filter((row) => row.querySelector(`input[type="${type}"]`))
+  const boxes = rows.map((row) => row.querySelector<HTMLInputElement>(`input[type="${type}"]`)!)
   const rects = rows.map((row) => row.getBoundingClientRect())
   const boxShows = (box: HTMLInputElement): boolean => {
     const style = getComputedStyle(box)
@@ -2245,6 +2314,26 @@ function checklistLayout(group: HTMLElement): Record<string, unknown> {
     rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
     rowBackgrounds: [...new Set(rows.filter((row) => !row.matches(':hover')).map((row) => getComputedStyle(row).backgroundColor))],
     boxesVisible: boxes.length > 0 && boxes.every(boxShows)
+  }
+}
+
+/**
+ * A radio group's option labels as the list draws them (DM-1178): each label's text, how many lines it wraps to, and
+ * whether it is cut with an ellipsis; then, when it offers Other, the Other answer box's left edge less the labels'
+ * (0 when the box is indented to them) and whether it sits below every option.
+ */
+function radioLabels(group: HTMLElement): Record<string, unknown> {
+  const labels = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check .agent-prompt-check-label')]
+  const box = group.querySelector<HTMLElement>('.agent-prompt-other textarea')
+  const rows = [...group.querySelectorAll<HTMLElement>('label.agent-prompt-check')]
+  return {
+    labels: labels.map((label) => ({
+      length: label.textContent?.length ?? 0,
+      lines: Math.round(label.getBoundingClientRect().height / (parseFloat(getComputedStyle(label).lineHeight) || 17)),
+      clipped: (label.textContent ?? '').endsWith('…') || label.scrollWidth > label.clientWidth + 1
+    })),
+    otherIndent: box === null || labels.length === 0 ? null : Math.round(box.getBoundingClientRect().left - labels[0].getBoundingClientRect().left),
+    otherLast: box === null ? null : rows.every((row) => row.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1)
   }
 }
 
@@ -2274,9 +2363,30 @@ function questionObservations(): Record<string, unknown> | null {
 }
 
 /**
+ * The docked single-choice question that is not a form (DM-1178): its heading, progress, the buttons it shows, its
+ * radio list's layout and labels, the checked option and whether Submit is enabled; null without one.
+ */
+function singleObservations(): Record<string, unknown> | null {
+  const form = $('.agent-prompt .agent-prompt-single')
+  const card = form?.closest<HTMLElement>('.agent-prompt') ?? null
+  if (form === null || card === null) return null
+  const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+  return {
+    heading: text(card.querySelector('h3')),
+    progress: text(card.querySelector('.agent-prompt-progress')),
+    buttons: [...card.querySelectorAll('button')].map(text),
+    list: checklistLayout(form, 'radio'),
+    ...radioLabels(form),
+    checked: [...form.querySelectorAll<HTMLInputElement>('input:checked')].map((input) => text(input.closest('label')?.querySelector('.agent-prompt-check-label') ?? null)),
+    submitEnabled: submit === null ? null : !submit.matches(':disabled')
+  }
+}
+
+/**
  * The docked form prompt: its glass, heading, each fieldset's legend, control kind and checked options, the answered
  * count, every Submit button and whether it is enabled, which legends show in the scrolling field list and whether it
- * scrolls, and the same layout as a multi question; null without one.
+ * scrolls, each checkbox and radio group's list layout, each radio group's labels and Other box, and the same layout as
+ * a multi question; null without one.
  */
 function formObservations(): Record<string, unknown> | null {
   const form = $('.agent-prompt-form-card .agent-prompt-form')
@@ -2304,10 +2414,37 @@ function formObservations(): Record<string, unknown> | null {
     submitEnabled: submits.length === 1 ? !submits[0].matches(':disabled') : null,
     legendsInView,
     fieldsScroll: list === null ? null : list.scrollHeight > list.clientHeight,
-    checklists: fields.filter((field) => kind(field) === 'checkbox').map(checklistLayout),
-    radioChecklists: fields.filter((field) => kind(field) === 'radio' && field.querySelector('.agent-prompt-checklist') !== null).length,
+    lastTextAfterScroll: list === null ? null : lastTextAfterScroll(list, viewport),
+    checklists: fields.filter((field) => kind(field) === 'checkbox').map((field) => checklistLayout(field, 'checkbox')),
+    radioLists: fields.filter((field) => kind(field) === 'radio').map((field) => checklistLayout(field, 'radio')),
+    radioLabels: fields.filter((field) => kind(field) === 'radio').map(radioLabels),
     ...questionLayout(form, checkedRows)
   }
+}
+
+/**
+ * The form's last question when it is a text box, after scrolling the field list to its end (DM-1178: stacked radios
+ * can push it below the fold): whether the list scrolled, the box's top and bottom against the list's, whether it then
+ * sits inside the list and the window, and whether it is enabled and takes focus. The scroll and focus are put back,
+ * so the capture shows the card as reached.
+ */
+function lastTextAfterScroll(list: HTMLElement, viewport: DOMRect): Record<string, unknown> | null {
+  const box = [...list.querySelectorAll<HTMLElement>('fieldset.agent-prompt-field')].at(-1)?.querySelector<HTMLTextAreaElement>(':scope > textarea') ?? null
+  if (box === null) return null
+  const [scrollTop, focused] = [list.scrollTop, document.activeElement]
+  list.scrollTop = list.scrollHeight
+  const rect = box.getBoundingClientRect()
+  const bounds = list.getBoundingClientRect()
+  box.focus({ preventScroll: true })
+  const takesFocus = document.activeElement === box
+  const observed = {
+    scrolled: list.scrollTop > scrollTop, top: Math.round(rect.top - bounds.top), bottom: Math.round(bounds.bottom - rect.bottom),
+    inside: boxInside(rect, bounds) && boxInside(rect, viewport), enabled: !box.matches(':disabled'), takesFocus
+  }
+  list.scrollTop = scrollTop
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  else box.blur()
+  return observed
 }
 
 /**
@@ -2851,8 +2988,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
-    questionCard: questionObservations(),
-    formCard: formObservations(),
+    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
     rolePicker: rolePickerObservations(),
@@ -3021,7 +3157,7 @@ function techmarinePage(context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'question-checklist-long': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
