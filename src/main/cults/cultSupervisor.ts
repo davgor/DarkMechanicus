@@ -16,7 +16,7 @@
  * - **Kill now** ends every member at once (`killed`). **Quit** (`dispose`) does the same with `interrupted`, and
  *   **startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member process that
  *   survived (`cultLedger.ts`) and revokes the upgrades it left.
- * - A member whose terminal exits on its own has `left`; when that is the Magos of a running or paused run, every
+ * - A member whose process exits on its own has `left`; when that is the Magos of a running or paused run, every
  *   acolyte is killed and the run ends `failed`.
  * - **The standing wake** closes the moment a run leaves `running` (pause, shutdown, Kill now, a failure, quit): every
  *   `onWakeClose` listener (the cult wake disarming its members' armed wakes) is awaited before a member is told or
@@ -37,9 +37,9 @@ import type { MemberActivity } from '../../shared/cults/cultApi'
 import { countJobs, type JobState } from '../../shared/cults/jobs'
 import { type AbortReason, backstopMs, isExpired, remainingMs, type ShutdownReason } from '../../shared/cults/runState'
 import { ompFilePaths } from '../terminals/ompSession'
-import type { TerminalSessions } from '../terminals/terminalSessions'
 import type { AcolyteRequest, CultLauncher, LaunchedMember } from './cultLauncher'
 import type { CultControl, CultControlRequest } from './cultControl'
+import type { CultMemberHost } from './cultMemberHost'
 import { type CultLedger, endLeftover, type LedgerGrant, type LeftoverProcesses } from './cultLedger'
 import type { CultStore } from './cultStore'
 import { grantAllowSave, grantFolderAccess, revokeLeftUpgrade, revokeUpgrade, type UpgradeDeps, type UpgradedMagos } from './cultUpgrades'
@@ -65,8 +65,8 @@ type RunOptions = Omit<RunStartInput, 'workDir'>
 interface CultSupervisorDeps {
   cults: Pick<CultStore, 'getRun' | 'transitionRun' | 'listMembers' | 'updateMember' | 'createPetition' | 'decidePetition' | 'getPetition' | 'listPetitions' | 'appendEvent' | 'activeRunsOnStartup' | 'slotCoverage' | 'raiseCap' | 'listJobs'>
   launcher: Pick<CultLauncher, 'launch' | 'startAcolyte' | 'endMember'>
-  /** `onLaunch` lets a member relaunched while its run is paused be told the paused state again. */
-  terminals: Pick<TerminalSessions, 'onExit' | 'isRunning' | 'attachGrant' | 'detachGrant'> & Partial<Pick<TerminalSessions, 'onLaunch'>>
+  /** Where the members run (GUI chat sessions); `onLaunch` lets a member relaunched while paused be told so again. */
+  host: Pick<CultMemberHost, 'onExit' | 'onLaunch' | 'isRunning' | 'resume' | 'attachGrant' | 'detachGrant'>
   control: CultControl
   ledger: CultLedger
   grants: UpgradeDeps['grants']
@@ -252,7 +252,7 @@ function expire(s: State, runId: string): void {
 
 // --- members -----------------------------------------------------------------------------------------------------
 
-/** Tracks a member whose terminal just started: its exit watched, its state active, its process in the ledger. */
+/** Tracks a member whose process just started: its exit watched, its state active, its process in the ledger. */
 async function track(s: State, runId: string, launched: LaunchedMember): Promise<CultMemberView> {
   const chatId = launched.chat.id
   if (launched.start.state !== 'running') {
@@ -264,7 +264,7 @@ async function track(s: State, runId: string, launched: LaunchedMember): Promise
   const member = s.deps.cults.updateMember(runId, chatId, { state: 'active' })
   const recording = s.deps.ledger.addProcess({ runId, chatId, pid: launched.start.pid })
   // It may have exited before it was watched.
-  if (!s.deps.terminals.isRunning(chatId)) memberExited(s, chatId)
+  if (!s.deps.host.isRunning(chatId)) memberExited(s, chatId)
   await recording
   await resendPause(s, runId, chatId)
   return member
@@ -275,7 +275,7 @@ async function track(s: State, runId: string, launched: LaunchedMember): Promise
  * (`cultControl.ts`), so its new launch is told the paused state now.
  */
 async function resendPause(s: State, runId: string, chatId: string): Promise<void> {
-  if (s.deps.cults.getRun(runId)?.state !== 'paused' || !s.deps.terminals.isRunning(chatId)) return
+  if (s.deps.cults.getRun(runId)?.state !== 'paused' || !s.deps.host.isRunning(chatId)) return
   const member = liveMembers(s, runId).find((candidate) => candidate.chatId === chatId)
   if (member !== undefined) await tell(s, [member], () => ({ action: 'interrupt' }))
 }
@@ -354,7 +354,7 @@ async function addAcolyte(s: State, runId: string, request: AcolyteRequest): Pro
   return member
 }
 
-/** Records the member's leaving state, then ends its terminal; `graceful` asks it to exit before it is killed. */
+/** Records the member's leaving state, then ends its process; `graceful` asks it to exit before it is killed. */
 async function endMember(s: State, runId: string, member: CultMemberView, change: { state: 'concluded' | 'dismissed' | 'left'; graceful: boolean }): Promise<CultMemberView> {
   const left = isLive(member) ? s.deps.cults.updateMember(runId, member.chatId, { state: change.state }) : member
   await s.deps.launcher.endMember(member.chatId, { graceful: change.graceful })
@@ -379,7 +379,7 @@ async function concludeMember(s: State, runId: string, chatId: string): Promise<
   return concluded
 }
 
-/** A member's terminal exited: one still a live member has left; the Magos of a running run failing ends it. */
+/** A member's process exited: one still a live member has left; the Magos of a running run failing ends it. */
 function memberExited(s: State, chatId: string): void {
   const runId = s.chatRuns.get(chatId)
   if (runId === undefined) return
@@ -447,7 +447,7 @@ async function windowOver(s: State, runId: string): Promise<void> {
 /** Kills every member of the run still running (or still a member), marking the live ones `left`. */
 async function endEveryone(s: State, runId: string, roles: readonly string[] = ['magos', 'acolyte']): Promise<void> {
   const members = s.deps.cults.listMembers(runId).filter((member) => roles.includes(member.role))
-  const running = members.filter((member) => isLive(member) || s.deps.terminals.isRunning(member.chatId))
+  const running = members.filter((member) => isLive(member) || s.deps.host.isRunning(member.chatId))
   await Promise.all(running.map((member) => endMember(s, runId, member, { state: 'left', graceful: false }).catch(s.onError)))
 }
 
@@ -463,7 +463,7 @@ async function backstop(s: State, runId: string): Promise<void> {
 
 /** Ends a shutting-down run once no member of it is running. */
 async function finishIfDone(s: State, runId: string): Promise<void> {
-  const running = s.deps.cults.listMembers(runId).some((member) => s.deps.terminals.isRunning(member.chatId))
+  const running = s.deps.cults.listMembers(runId).some((member) => s.deps.host.isRunning(member.chatId))
   if (!running) await finish(s, runId)
 }
 
@@ -489,7 +489,7 @@ async function abort(s: State, runId: string, reason: AbortReason): Promise<Cult
   return snapshot(s, runId)
 }
 
-/** Revokes every petition upgrade of the run; one already gone with its member's terminal needs nothing more. */
+/** Revokes every petition upgrade of the run; one already gone with its member's process needs nothing more. */
 async function revokeUpgrades(s: State, runId: string): Promise<void> {
   const upgrades = s.deps.ledger.grants().filter((grant) => grant.runId === runId)
   await Promise.all(upgrades.map((grant) => revokeUpgrade(s.upgrades, grant).catch(s.onError)))
@@ -591,7 +591,10 @@ async function resume(s: State, runId: string): Promise<CultRunSnapshot> {
   supervised(s, runId)
   s.deps.cults.transitionRun(runId, { type: 'resume' })
   arm(s, runId)
-  await tell(s, liveMembers(s, runId), () => ({ action: 'resume' }))
+  const members = liveMembers(s, runId)
+  await tell(s, members, () => ({ action: 'resume' }))
+  // A pause's abort holds every later turn back until rpc `resume` (`cultMemberHost.ts`): the control file alone starts none.
+  await Promise.all(members.map((member) => s.deps.host.resume(member.chatId).catch(s.onError)))
   return emit(s, runId)
 }
 
@@ -658,16 +661,16 @@ function raiseCap(s: State, runId: string, cap: number): CultRunSnapshot {
   return emit(s, runId)
 }
 
-/** Hears every member terminal's exit, and every launch (a member relaunched while paused is told so again). */
-function watchTerminals(s: State): void {
-  s.deps.terminals.onExit((chatId) => {
+/** Hears every member's exit, and every launch (a member relaunched while paused is told so again). */
+function watchMembers(s: State): void {
+  s.deps.host.onExit((chatId) => {
     try {
       memberExited(s, chatId)
     } catch (error) {
       s.onError(error)
     }
   })
-  s.deps.terminals.onLaunch?.((chatId) => memberLaunched(s, chatId))
+  s.deps.host.onLaunch((chatId) => memberLaunched(s, chatId))
 }
 
 /** A member's published activity changing is told as a change of its run while the run is supervised. */
@@ -680,7 +683,7 @@ function watchActivity(s: State): void {
 function supervisorState(deps: CultSupervisorDeps): State {
   const onError = deps.onError ?? (() => {})
   const upgrades: UpgradeDeps = {
-    userData: deps.userData, chatStore: deps.chatStore, grants: deps.grants, terminals: deps.terminals, ledger: deps.ledger,
+    userData: deps.userData, chatStore: deps.chatStore, grants: deps.grants, host: deps.host, ledger: deps.ledger,
     revokeGrantIn: deps.revokeGrantIn, onError
   }
   return {
@@ -693,7 +696,7 @@ function supervisorState(deps: CultSupervisorDeps): State {
 export function createCultSupervisor(deps: CultSupervisorDeps): CultSupervisor {
   const s = supervisorState(deps)
   watchActivity(s)
-  watchTerminals(s)
+  watchMembers(s)
   return {
     start: (cultId, options = {}) => start(s, cultId, options),
     pause: (runId) => serialized(s, runId, () => pause(s, runId)),
