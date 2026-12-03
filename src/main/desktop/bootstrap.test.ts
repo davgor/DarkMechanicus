@@ -391,6 +391,20 @@ it('registers the Restart now hook, which writes the marker beside the chat stor
   expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ fromVersion: '0.83.0', writtenAt: expect.any(String), chats: [] })
 })
 
+it('serves agentChat:* for a chat in a registered cult sanctum, not only in a tracked folder (DM-1149)', async () => {
+  const cultId = 'ct_01m8x11x1f4evfzvpdatte3kfb'
+  const f = await bridgeFixture({ seed: (userData) => {
+    mkdirSync(join(userData, 'cults', cultId), { recursive: true })
+    writeFileSync(join(userData, 'cults', 'sanctums.json'), JSON.stringify({ version: 1, sanctums: [cultId] }))
+  } })
+  const sanctum = join(realpathSync(desktop.userData), 'cults', cultId)
+  const unknown = await f.invoke<CommandResult<unknown>>('agentChat:snapshot', { folder: sanctum, chatId: 'chat_missing' })
+  expect(unknown.ok).toBe(false)
+  if (!unknown.ok) expect(unknown.error.message).not.toContain('is not tracked by Dark Mechanicus')
+  const stray = await f.invoke<CommandResult<unknown>>('agentChat:snapshot', { folder: join(f.root, 'stray'), chatId: 'chat_missing' })
+  expect(stray).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+})
+
 it('a start after an update consumes the marker and skips a chat of an untracked folder without throwing', async () => {
   await bridgeFixture({ version: '0.84.0', seed: userData => {
     mkdirSync(join(userData, 'agents'))
