@@ -575,9 +575,11 @@ describe('fakeAgentPids', () => {
       { mode: 'tui', pid: 13, argv: [] },
       { mode: 'omp', pid: 14, argv: ['--mode', 'rpc'] },
       { mode: 'arbiter', pid: 15, argv: ['-p', '--output-format', 'json'] },
-      { mode: 'claude', pid: 12, argv: ['-p'] }
+      { mode: 'claude', pid: 12, argv: ['-p'] },
+      // A Codex GUI chat's `app-server` is long-lived too, so quit and cleanup checks wait for it (DM-1102).
+      { mode: 'codex', pid: 16, argv: ['app-server'] }
     ].map(line).join('\r\n')
-    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14])
+    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14, 16])
     expect(fakeAgentPids('')).toEqual([])
   })
 

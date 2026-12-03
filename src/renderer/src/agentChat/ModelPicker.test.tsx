@@ -234,11 +234,12 @@ function picker({ load, choose = vi.fn<Choose>(async () => ({ ok: true, data: nu
 const ready = (...options: ChatModelOption[]): Load => async () => ({ ok: true, data: options })
 const defaultItem = (): HTMLElement => within(within(menu()).getByRole('group', { name: 'Default' })).getByRole('menuitemradio')
 
-it('reads an empty catalog again when the menu opens (a Codex app-server not ready yet), and a non-empty one only once', async () => {
+it('reads an empty Codex catalog again when the menu opens (its app-server not ready yet), a non-empty one only once, and an empty omp one never', async () => {
   const load = vi.fn<Load>()
     .mockResolvedValueOnce({ ok: true, data: [] })
     .mockResolvedValueOnce({ ok: true, data: [PLAIN] })
-  picker({ load, model: 'openrouter/plain', thinking: 'high' })
+  const choose = vi.fn<Choose>(async () => ({ ok: true, data: null }))
+  render(<ModelPicker state={{ model: 'plain', thinking: 'high', status: 'idle' }} load={load} choose={choose} catalog="codex" />)
   await settle()
   expect(load).toHaveBeenCalledTimes(1)
   fireEvent.click(chip())
@@ -249,7 +250,13 @@ it('reads an empty catalog again when the menu opens (a Codex app-server not rea
   fireEvent.click(chip())
   await settle()
   expect(load).toHaveBeenCalledTimes(2)
-  expect(model('Plain')).toBeTruthy()
+  cleanup()
+  const omp = vi.fn<Load>(async () => ({ ok: true, data: [] }))
+  picker({ load: omp })
+  await settle()
+  fireEvent.click(chip())
+  await settle()
+  expect(omp).toHaveBeenCalledTimes(1)
 })
 
 it('names the model by its id before the catalog arrives, and reads the catalog again on Retry or reopening after a failure', async () => {
@@ -285,8 +292,6 @@ it('reads Default with no effort for a chat that reports no model, and says when
   await settle()
   expect(chipText()).toBe('Default')
   fireEvent.click(chip())
-  // An empty catalog is read again as the menu opens; still empty, the menu says so.
-  await settle()
   expect(within(menu()).getByText('No models are available.')).toBeTruthy()
 })
 
