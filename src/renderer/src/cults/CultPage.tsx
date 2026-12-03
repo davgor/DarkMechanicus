@@ -1,15 +1,14 @@
 /**
  * A cult's page (`docs/design/cults.md`, the chamber): the command bar across the top; the room on the left, with the
  * pending petitions as banners over its top edge, the member inspector anchored over it and the roster strip under it;
- * the comms pane on the right, about 40% wide, holding the Magos's interactive terminal, the Pipeline and watch-only
- * acolyte terminals; and the Past runs drawer. The room is DM-664's decorative chamber; every fact and control it hints
+ * the comms pane on the right, about 40% wide, holding the Magos's interactive GUI chat, the Pipeline and watch-only
+ * acolyte chats; and the Past runs drawer. The room is DM-664's decorative chamber; every fact and control it hints
  * at is also here as text, so nothing depends on it, with reduced motion or without.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { CultRunDetail } from '../../../shared/cults/cultApi'
 import type { CultView } from '../../../shared/cults/cult'
 import type { Scheduler } from '../app/scheduler'
-import type { TerminalKit } from '../agents/terminalView'
 import { CultChamber, type ChamberMember } from './chamber/CultChamber'
 import type { ChamberEvent } from './chamber/chamberState'
 import { CultCommandBar } from './CultCommandBar'
@@ -28,7 +27,6 @@ interface CultPageProps {
   cultId: string
   /** The display name of the agent the members run on (OMP's). */
   agentName: string
-  kit: TerminalKit
   scheduler: Scheduler
   /** The comms tab to open when the page shows a member's terminal asked for from elsewhere (the sidebar). */
   openMember?: { chatId: string } | null
@@ -132,7 +130,7 @@ function DarkRoom(): JSX.Element {
   )
 }
 
-function CultPageBody({ cult, runs, agentName, kit, scheduler, openMember, onOpenEpic, onStarted }: BodyProps): JSX.Element {
+function CultPageBody({ cult, runs, agentName, scheduler, openMember, onOpenEpic, onStarted }: BodyProps): JSX.Element {
   const run = activeRunOf(runs)
   const roster = useMemo(() => (run === null ? [] : rosterOf(run)), [run])
   const [selected, setSelected] = useState<string | null>(null)
@@ -149,7 +147,7 @@ function CultPageBody({ cult, runs, agentName, kit, scheduler, openMember, onOpe
             : <RunStage cult={cult} run={run} roster={roster} selected={selected} onSelect={setSelected} onWatch={watch} scheduler={scheduler} />}
         </div>
         <CultComms run={run} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
-          agentName={agentName} kit={kit} scheduler={scheduler} onOpenEpic={onOpenEpic} />
+          agentName={agentName} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
       {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} jobHunt={cult.archetype === 'job_hunt'} onClose={() => setPastOpen(false)} /> : null}
     </div>

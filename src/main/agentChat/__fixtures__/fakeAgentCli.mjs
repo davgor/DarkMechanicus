@@ -106,6 +106,12 @@ function runInteractive() {
   const stop = () => { input.close(); process.stdin.destroy() }
   process.on('SIGTERM', stop)
   process.on('SIGHUP', stop)
+  if (process.env.FAKE_AGENT_IGNORE_STDIN_CLOSE === '1') {
+    // A CLI that never exits on its own once stdin closes: an open message port keeps it alive until it is killed.
+    const { port1, port2 } = new MessageChannel()
+    port1.on('message', () => {})
+    process.on('exit', () => { port1.close(); port2.close() })
+  }
   if (mode === 'tui') {
     emit(`fake-tui ready ${sessionId}`)
     input.on('line', emit)
@@ -904,6 +910,11 @@ class ProtocolReplay {
   query(message) {
     if (message.type === 'get_subagent_messages') { this.tail(message); return true }
     if (this.control(message)) return true
+    if (message.type === 'resume') {
+      // OMP's rpc `resume`: starts the turn a user-interrupt abort held back; nothing to replay here.
+      emit({ id: message.id, type: 'response', command: message.type, success: true })
+      return true
+    }
     if (message.type !== 'get_available_models') return false
     emit({ id: message.id, type: 'response', command: message.type, success: true, data: modelCatalog(false) })
     return true
