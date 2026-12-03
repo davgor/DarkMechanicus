@@ -3010,7 +3010,7 @@ function codexObservations(): Record<string, unknown> | null {
     agent: text(agent),
     model: text($('.model-picker-label')),
     tools: [...document.querySelectorAll<HTMLElement>('.agent-chat li.chat-tool')].map((tool) => ({
-      name: tool.getAttribute('aria-label'), summary: text($('.chat-tool-summary', tool)), status: text($('.state-pill', tool))
+      name: tool.getAttribute('aria-label'), summary: text($('.chat-tool-summary', tool)), status: text($('.pill', tool))
     })),
     stream: [...($('.agent-chat-stream')?.children ?? [])].filter((part) => !part.matches('.chat-msg-who, .agent-chat-thinking')).map(text).join(' ') || null,
     stop: $('form.chat-composer button[aria-label="Stop"]') !== null,
