@@ -18,7 +18,7 @@ import { createControlPipe, type ControlPipe } from '../naming/controlPipe'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import { backstopMs } from '../../shared/cults/runState'
 import { openAppDatabase } from '../desktop/appDatabase'
-import { cultHarness, disposeCultHarness, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
+import { cultHarness, disposeCultHarness, hearingHost, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
 import { createCultDocuments } from './cultDocuments'
 import { createCultDispatcher, planTargetRevision } from './cultCommands'
 import { cultControlPath, type CultControl } from './cultControl'
@@ -82,13 +82,7 @@ let f: Fixture
 function supervisorOver(h: CultHarness, clock: FakeClock, hearing: Fixture['hearing'], clears: HeldClears): CultSupervisor {
   return createCultSupervisor({
     cults: h.cults, launcher: h.launcher, control: heldControl(h.control, clears), ledger: createCultLedger({ userData: h.rig.userData }),
-    terminals: {
-      isRunning: (chatId) => h.rig.sessions.isRunning(chatId),
-      attachGrant: (chatId, grantId) => h.rig.sessions.attachGrant(chatId, grantId),
-      detachGrant: (chatId, grantId) => h.rig.sessions.detachGrant(chatId, grantId),
-      onExit: (listener) => h.rig.sessions.onExit((chatId) => hearing.exits && listener(chatId)),
-      onLaunch: (listener) => h.rig.sessions.onLaunch(listener)
-    },
+    host: hearingHost(h, () => hearing.exits),
     grants: h.grants, chatStore: h.rig.store,
     revokeGrantIn: async (folder, grantId) => {
       await h.pool.get(folder).revokeGrant({ grantId })
@@ -103,7 +97,7 @@ function supervisorOver(h: CultHarness, clock: FakeClock, hearing: Fixture['hear
 
 beforeEach(async () => {
   const clock = new FakeClock()
-  const h = await cultHarness({ now: () => new Date(BASE + clock.now).toISOString(), exitOnKill: true })
+  const h = await cultHarness({ now: () => new Date(BASE + clock.now).toISOString() })
   const hearing = { exits: true }
   const clears: HeldClears = { held: Promise.resolve(), pending: 0, release: () => {} }
   const supervisor = supervisorOver(h, clock, hearing, clears)
@@ -556,20 +550,26 @@ describe('cults IPC: deleting a cult waits for its runs to settle', () => {
   })
 })
 
+/** Starts the member's chat again on the host, as reopening it does: a new launch with what it first started with. */
+async function relaunch(folder: string, chatId: string): Promise<void> {
+  const chat = f.h.rig.store.getChat({ folder, id: chatId })!
+  await f.h.host.start(chat, ptyOf(f.h, { chatId }).start)
+  await eventually(() => f.h.host.generationOf(chatId) !== null, 'the relaunch')
+}
+
 describe('cults IPC: a member launching while its run is paused', () => {
   it('re-sends the paused state to a member\'s new launch, whose control file starts afresh', async () => {
     const { run } = await startedRun()
     const acolyte = await f.supervisor.addAcolyte(run.id, { mission: 'Sweep the nave.', name: 'Acolyte Brass' })
     await data(invoke('pause', run.id))
     await eventually(() => actionsOf(acolyte).includes('interrupt'), 'the first interrupt')
-    const first = f.h.rig.sessions.generationOf(acolyte.chatId)
-    // Its terminal exits and relaunches (a person reattaches it) while it is still a member of the paused run.
+    const first = f.h.host.generationOf(acolyte.chatId)
+    // Its process exits and relaunches (a person reopens its chat) while it is still a member of the paused run.
     f.hearing.exits = false
     ptyOf(f.h, acolyte).exit({ exitCode: 1, signal: null })
     await settle()
-    await f.h.rig.sessions.attach({ folder: run.workDir, id: acolyte.chatId })
-    await eventually(() => f.h.rig.sessions.generationOf(acolyte.chatId) !== null, 'the relaunch')
-    const second = f.h.rig.sessions.generationOf(acolyte.chatId)
+    await relaunch(run.workDir, acolyte.chatId)
+    const second = f.h.host.generationOf(acolyte.chatId)
     expect(second).not.toBe(first)
     // The paused state was sent to the new launch: a file stamped with its epoch holding the interrupt alone.
     await eventually(() => controlEpoch(acolyte) === second, 'the control file of the new launch')
@@ -583,8 +583,7 @@ describe('cults IPC: a member launching while its run is paused', () => {
     f.hearing.exits = false
     ptyOf(f.h, acolyte).exit({ exitCode: 1, signal: null })
     await settle()
-    await f.h.rig.sessions.attach({ folder: run.workDir, id: acolyte.chatId })
-    await eventually(() => f.h.rig.sessions.generationOf(acolyte.chatId) !== null, 'the relaunch')
+    await relaunch(run.workDir, acolyte.chatId)
     await settle()
     expect(actionsOf(acolyte)).toEqual([])
     f.hearing.exits = true

@@ -71,7 +71,7 @@ export class FakeMemberHost implements CultMemberHost {
 
   /** The member's latest launch. */
   memberOf(chatId: string): FakeMember {
-    const member = this.members.findLast((candidate) => candidate.chatId === chatId)
+    const member = [...this.members].reverse().find((candidate) => candidate.chatId === chatId)
     if (member === undefined) throw new Error(`No member was started for ${chatId}.`)
     return member
   }

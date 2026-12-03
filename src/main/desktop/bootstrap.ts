@@ -124,6 +124,7 @@ import { renderResumePdf } from '../cults/resumePdf'
 import { createCultStore } from '../cults/cultStore'
 import { createCultControl } from '../cults/cultControl'
 import { createCultLedger, systemLeftovers } from '../cults/cultLedger'
+import { createCultMemberHost } from '../cults/cultMemberHost'
 import { createCultLauncher } from '../cults/cultLauncher'
 import { createPlanForgeCouncil } from '../cults/planForgeCouncil'
 import { createCultSupervisor, type CultSupervisor } from '../cults/cultSupervisor'
@@ -1299,7 +1300,7 @@ function drainingApprovals(chats: DesktopBridge['chats'], approvals: LearningApp
   }
 }
 
-/** What the cult runs are supervised over: the chat processes' records, terminals and grants, the sanctum-aware gates. */
+/** What the cult runs are supervised over: the chat processes' records, GUI chat sessions and grants, the sanctum-aware gates. */
 interface CultServiceDeps {
   appDb: Db
   registry: FolderRegistry
@@ -1307,7 +1308,7 @@ interface CultServiceDeps {
   sanctums: SanctumRegistry
   agents: AgentRegistry
   pool: WorkspacePool
-  processes: Pick<ChatProcesses, 'chats' | 'store' | 'terminals' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
+  processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
   ipc: Pick<IpcMain, 'handle'>
 }
 
@@ -1331,8 +1332,10 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const userData = app.getPath('userData')
   const documents = foundingDocuments(userData)
   const cults = createCultStore({ db: deps.appDb, documents })
-  const { chats, store, terminals, grants } = deps.processes
-  const control = createCultControl({ userData, epochOf: (chatId) => terminals.generationOf(chatId) })
+  const { chats, store, agentChats, grants } = deps.processes
+  // Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos interactive, acolytes watch-only, no terminals.
+  const host = createCultMemberHost({ userData, sessions: agentChats })
+  const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
   const models = createOmpModelCatalog({
     ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
   })
@@ -1341,15 +1344,16 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
   })
   const launcher = createCultLauncher({
-    cults, folders: deps.registry, sanctums: deps.sanctums, chats, terminals, control, userData, dmHome: darkMechanicusHome(),
+    cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
     cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,
-    bindTarget: (run) => council.bind(run)
+    bindTarget: (run) => council.bind(run),
+    onError: (error) => logger.error('Cult member shutdown request failed:', error)
   })
   const ledger = createCultLedger({ userData })
   const supervisor = createCultSupervisor({
-    cults, launcher, terminals, control, ledger, grants, chatStore: store, userData,
+    cults, launcher, host, control, ledger, grants, chatStore: store, userData,
     revokeGrantIn: async (folder, grantId) => {
       await desktopWorkspace(deps.gates, deps.pool, folder).revokeGrant({ grantId })
     },
@@ -1358,7 +1362,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   })
   void supervisor.reconcileOnStartup().catch((error: unknown) => logger.error('Cult startup recovery failed:', error))
   deps.processes.setCultWake(createCultWake({
-    userData, supervisor, chats: store, epochOf: (chatId) => terminals.generationOf(chatId),
+    userData, supervisor, chats: store, epochOf: (chatId) => host.generationOf(chatId),
     onError: (error) => logger.error('Cult wake failed:', error)
   }))
   const shrines = createCultShrines({ cults, supervisor, onError: (error) => logger.error('Cult Shrine watch failed:', error) })
@@ -1618,7 +1622,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
   startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
-  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, terminals, grants, setCultDispatcher, setCultWake } })
+  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
 }
