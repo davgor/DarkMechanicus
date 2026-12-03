@@ -39,13 +39,17 @@ const desktop = vi.hoisted(() => ({
   fetch: vi.fn<typeof globalThis.fetch>(() => { throw new Error('Unexpected network operation') }),
   createView: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected browser view') }),
   notifySupported: vi.fn(() => false),
-  showNotification: vi.fn()
+  showNotification: vi.fn(),
+  /** The resume print window (`resumePdf.ts`): a test supplies its own; any other window or partition fails closed. */
+  createWindow: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected window') }),
+  fromPartition: vi.fn<(partition: string) => object>(() => { throw new Error('Unexpected session partition') })
 }))
 
-const desktopLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
+/** What the desktop logged, by level and in order: a recording fake, so scenarios assert on the logged lines themselves. */
+const logged = vi.hoisted(() => ({ info: [] as unknown[][], warn: [] as unknown[][], error: [] as unknown[][] }))
 const forgeStartup = vi.hoisted(() => vi.fn<(ready: Promise<void>) => void>())
 
-export { desktop, desktopLogger }
+export { desktop, logged }
 
 /** Electron's main-side port forwards native messages only while open; no OS resources are needed. */
 export class TestMessagePort extends EventEmitter {
@@ -73,14 +77,14 @@ vi.mock('electron', () => ({
     getVersion: () => desktop.version,
     get isPackaged() { return desktop.packaged() }
   },
-  BrowserWindow: {
+  BrowserWindow: Object.assign(function BrowserWindow(options: unknown) { return desktop.createWindow(options) }, {
     getFocusedWindow: desktop.getFocusedWindow,
     fromWebContents: desktop.fromWebContents,
     getAllWindows: () => desktop.getAllWindows() ?? [
       { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: desktop.send } },
       { isDestroyed: () => true, webContents: { isDestroyed: () => true, send: desktop.closedWindowSend } }
     ]
-  },
+  }),
   clipboard: { writeText: desktop.writeClipboard },
   dialog: { showOpenDialog: desktop.showOpenDialog, showMessageBox: desktop.showMessageBox },
   MessageChannelMain: class {
@@ -106,6 +110,7 @@ vi.mock('electron', () => ({
     encryptString: (text: string) => Buffer.from(text, 'utf8'),
     decryptString: (data: Buffer) => data.toString('utf8')
   },
+  session: { fromPartition: desktop.fromPartition },
   shell: { openExternal: desktop.openExternal, openPath: desktop.openPath, trashItem: desktop.trashItem },
   utilityProcess: { fork: desktop.fork },
   WebContentsView: class {
@@ -113,7 +118,13 @@ vi.mock('electron', () => ({
   }
 }))
 
-vi.mock('../../logger', () => ({ logger: desktopLogger }))
+vi.mock('../../logger', () => ({
+  logger: {
+    info: (...line: unknown[]) => { logged.info.push(line) },
+    warn: (...line: unknown[]) => { logged.warn.push(line) },
+    error: (...line: unknown[]) => { logged.error.push(line) }
+  }
+}))
 vi.mock('../../autoUpdate', () => ({ setBeforeInstall: desktop.setBeforeInstall }))
 vi.mock('../../terminals/ptyHost', () => ({ createNodePtyHost: desktop.startPty }))
 vi.mock('../forgeService', async (original) => {
@@ -129,19 +140,39 @@ vi.mock('../forgeService', async (original) => {
 await import('../workspaceOwnerRuntime')
 await import('../bootstrap')
 
+/** A process's own close request, never one the desktop numbered (those count up from 1). */
+const KILLED = -1
+
 class InProcessUtility extends EventEmitter {
   readonly messages = new EventEmitter()
   readonly requests: WorkspaceRequest[] = []
   killed = false
 
-  postMessage(request: WorkspaceRequest): void {
-    this.requests.push(request)
-    this.messages.emit('request', { data: structuredClone(request) })
+  constructor(private readonly generation: number) {
+    super()
   }
 
+  /** A killed process receives nothing more: the request is recorded as posted, and left unanswered. */
+  postMessage(request: WorkspaceRequest): void {
+    this.requests.push(request)
+    if (!this.killed) this.messages.emit('request', { data: structuredClone(request) })
+  }
+
+  /** The owner's replies; a killed process sends nothing, and exits once its owner has let go of the project. */
+  reply(response: WorkspaceResponse): void {
+    if (!this.killed) this.emit('message', structuredClone(response))
+    else if (response.id === KILLED) this.emit('exit', 0)
+  }
+
+  /**
+   * As a process exit releases what the process held, the in-process owner closes its project database and files
+   * before the utility exits; otherwise Windows keeps them locked and the scratch home cannot be removed.
+   */
   kill(): boolean {
+    if (this.killed) return true
     this.killed = true
-    this.emit('exit', 0)
+    const close: WorkspaceRequest = { type: 'close', id: KILLED, generation: this.generation }
+    this.messages.emit('request', { data: close })
     return true
   }
 }
@@ -161,6 +192,7 @@ afterEach(async () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.resetAllMocks()
+    for (const lines of Object.values(logged)) lines.length = 0
   }
 })
 
@@ -221,10 +253,10 @@ async function installWorkspaceOwners(): Promise<InProcessUtility[]> {
   const { serveWorkspaceOwner } = await import('../workspaceOwnerRuntime')
   const owners: InProcessUtility[] = []
   desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged, gamedevPackRoot]: string[]) => {
-    const child = new InProcessUtility()
+    const child = new InProcessUtility(Number(generation))
     serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged', gamedevPackRoot }, {
       on(_event, listener) { child.messages.on('request', listener); return this as Electron.ParentPort },
-      postMessage(response: WorkspaceResponse) { child.emit('message', structuredClone(response)) }
+      postMessage(response: WorkspaceResponse) { child.reply(response) }
     })
     owners.push(child)
     return child
