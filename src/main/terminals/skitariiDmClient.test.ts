@@ -504,6 +504,22 @@ describe('native naming route isolation', () => {
     if (result.ok) expect((result.data as Echo).env).not.toHaveProperty('DM_DESKTOP_PIPE')
   })
 
+  it.each(['cult_status', 'cult_summon_acolyte', 'cult_publish_shrine', 'cult_conclude_service', 'cult_conclude_run'])(
+    'passes the desktop address to the cult command %s, which main answers over it (DM-1149)', async command => {
+      const result = await createDmClient(realDeps(chatEnv({ DM_BROWSER_PIPE: 'browser-address' }))).run(command, {})
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const echo = result.data as Echo
+      expect(echo.env['DM_DESKTOP_PIPE']).toBe('naming-address')
+      expect(echo.env).not.toHaveProperty('DM_BROWSER_PIPE')
+    })
+
+  it.each(['cult', 'cult_', 'cultstatus', 'cult_Status', 'xcult_status'])('does not pass the desktop address to %s', async command => {
+    const result = await createDmClient(realDeps()).run(command, {})
+    expect(result.ok).toBe(true)
+    if (result.ok) expect((result.data as Echo).env).not.toHaveProperty('DM_DESKTOP_PIPE')
+  })
+
   it('uses Windows environment case folding without forwarding foreign DM variables', async () => {
     const child = fakeChild('{"ok":true,"data":{}}')
     const spawn = vi.fn(() => child)
