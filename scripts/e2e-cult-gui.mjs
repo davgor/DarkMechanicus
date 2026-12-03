@@ -35,7 +35,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BUILT_MAIN = join(REPO, 'out', 'main', 'index.js')
 const ROOT_PREFIX = 'dm-e2e-cult-gui-'
 const DEFAULT_MODEL = 'anthropic/claude-haiku-5-5'
-const WINDOW = { width: 1440, height: 900 }
+const WINDOW = { width: 1280, height: 800 }
 const RUN_LIMIT_MS = 15 * 60_000
 const STOP_AFTER_MS = 10 * 60_000
 const COST_LIMIT_USD = 2
@@ -180,7 +180,11 @@ export function wrapperSource({ repo, main, version }) {
     `process.on('message', (message) => {`,
     `  if (message === 'quit') app.quit()`,
     `  if (message === 'ptys') process.send({ type: 'ptys', spawns: ptySpawns })`,
-    `  if (message?.type === 'resize') BrowserWindow.getAllWindows()[0]?.setContentSize(message.width, message.height)`,
+    `  if (message?.type === 'resize') {`,
+    `    const [window] = BrowserWindow.getAllWindows()`,
+    `    if (window?.isMaximized()) window.unmaximize()`,
+    `    window?.setContentSize(message.width, message.height)`,
+    `  }`,
     `})`,
     `require(${JSON.stringify(main)})`,
     ''
@@ -476,8 +480,8 @@ async function startApp(session) {
   await inPage(session, installRecorder)
   await session.child.send({ type: 'resize', ...WINDOW })
   await waitFor(session, 'window size', async () => {
-    const view = await evaluate(session, '({ width: innerWidth, height: innerHeight })')
-    return view.width === WINDOW.width && view.height === WINDOW.height
+    session.last = await evaluate(session, '({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, screen: [screen.availWidth, screen.availHeight] })')
+    return session.last.width === WINDOW.width && session.last.height === WINDOW.height
   }, 10_000)
   return { omp: omp.path, ompVersion: omp.version, agentVersion: ready.version }
 }
@@ -491,6 +495,11 @@ async function foundCult(session) {
   const created = await inPage(session, createCult, cultDefinition(model))
   if (!created.ok) throw new Error(`cults.create: ${created.error.message}`)
   session.cultId = created.data.id
+  // The sidebar's list loads on mount and hears run pushes only; a cult founded over the bridge shows after a reload.
+  await evaluate(session, 'location.reload(), true')
+  await delay(500)
+  await untilPage(session, 'OMP connected and signed in after reload', 60_000, readyProbe)
+  await inPage(session, installRecorder)
   await untilPage(session, 'cult page open', 15_000, openCult, CULT_NAME)
   await screenshot(session, 'founded')
   return { cultId: session.cultId, model, archetype: created.data.archetype, scope: created.data.folderPath === null ? 'sanctum' : 'folder' }
