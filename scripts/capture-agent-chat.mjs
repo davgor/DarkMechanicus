@@ -45,6 +45,12 @@ export const FLOOR_ANCHOR_CAPTURES = Object.freeze([
 ])
 /** DM-1100's Codex model chip states, each captured at 1024x768 and 1440x900: the flat `model/list` menu open on GPT-6.2-Astra · Low, and reopened after choosing GPT-6.1 Terra at High. */
 export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-model-chosen'])
+/**
+ * DM-1103's Codex GUI chat states, each captured at 1024x768 and 1440x900: a streamed reply after a `shell` tool card,
+ * a docked command approval and a docked form of three questions. Its model chip open over the `model/list` catalog is
+ * DM-1100's `codex-model-picker`.
+ */
+export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -60,7 +66,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...CODEX_MODEL_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -187,7 +193,7 @@ const CHAT_STATES = new Set([
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
-  'codex-model-picker', 'codex-model-chosen'
+  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -596,6 +602,18 @@ function codexModelChecks(model, effort) {
   ]
 }
 
+/** DM-1103's Codex chat: the `shell` command its states show, the reply streamed in after it, and its three questions. */
+const CODEX_COMMAND = 'npm test -- src/renderer/src/agentChat'
+const CODEX_STREAM = 'All 148 chat tests passed, so nothing failed. The slowest file was AgentChat.test.tsx'
+const CODEX_QUESTIONS = ['Which colour do you prefer?', 'Which branch should the fix land on?', 'Which tests should run first?']
+/** The `shell` card of `CODEX_COMMAND` as the page reads it, its status pill reading `status`. */
+const codexShell = (status) => ({ name: 'Tool call: shell', summary: CODEX_COMMAND, status })
+/** Every Codex chat state: the composer's chip names Codex, and the closed model chip reads the goldens' GPT-6.2-Astra · Medium. */
+const CODEX_CHAT_CHECKS = [
+  ['the composer chip reads Magos · Codex and the model chip GPT-6.2-Astra · Medium',
+    (o) => o.codex?.agent === 'Magos · Codex' && o.codex.model === 'GPT-6.2-Astra · Medium', (o) => JSON.stringify([o.codex?.agent, o.codex?.model])]
+]
+
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
 const PRIVATE_TAB = "Private tab (agents can't see this; sign-ins here don't carry over)"
@@ -908,6 +926,31 @@ const STATE_CHECKS = {
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
+  'codex-transcript': [
+    ...CODEX_CHAT_CHECKS,
+    ['the completed shell card of the test run', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Done')]),
+      (o) => JSON.stringify(o.codex?.tools)],
+    ['the final answer streaming in after it, with Stop in place of Send', (o) => o.codex?.stream === CODEX_STREAM && o.codex.stop === true
+      && o.codex.approvalButtons === null, (o) => JSON.stringify([o.codex?.stream, o.codex?.stop, o.codex?.approvalButtons])]
+  ],
+  'codex-approval': [
+    ...CODEX_CHAT_CHECKS,
+    ['the running shell card', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Running')]), (o) => JSON.stringify(o.codex?.tools)],
+    [`the docked card asks to run ${CODEX_COMMAND} with Allow, Allow for this chat and Deny`,
+      (o) => o.cardHeading === `The agent wants to run: ${CODEX_COMMAND}`
+        && JSON.stringify(o.codex?.approvalButtons) === '["Allow","Allow for this chat","Deny"]',
+      (o) => JSON.stringify([o.cardHeading, o.codex?.approvalButtons])]
+  ],
+  'codex-question': [
+    ...CODEX_CHAT_CHECKS,
+    ['one docked form of the three Codex questions, each a radio list answered, under one enabled Submit', (o) => o.formCard?.cards === 1
+      && o.formCard.heading === 'Answer 3 questions' && JSON.stringify(o.formCard.legends) === JSON.stringify(CODEX_QUESTIONS)
+      && JSON.stringify(o.formCard.kinds) === '["radio","radio","radio"]'
+      && JSON.stringify(o.formCard.checked) === '[["Red (Recommended)"],["The sprint branch"],["The chat tests"]]'
+      && o.formCard.count === '3 of 3 answered' && o.formCard.submits === 1 && o.formCard.submitEnabled === true,
+    (o) => JSON.stringify(o.formCard && [o.formCard.cards, o.formCard.heading, o.formCard.legends, o.formCard.kinds, o.formCard.checked,
+      o.formCard.count, o.formCard.submits, o.formCard.submitEnabled])]
+  ],
   'model-picker-epic': [
     ...MODEL_PICKER_CHECKS,
     ['the latest Claude and Codex groups, then More Claude and More Codex', (o) => JSON.stringify(o.modelPicker?.groups?.slice(0, 2))
