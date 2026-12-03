@@ -26,9 +26,9 @@ interface CultMemberStart {
 }
 
 /** What a start answers: the running member's pid, or why it did not start (as `TerminalStart`). */
-type CultMemberLaunch = { state: 'running'; pid: number } | { state: 'refused' | 'signed_out' | 'failed'; message: string }
+export type CultMemberLaunch = { state: 'running'; pid: number } | { state: 'refused' | 'signed_out' | 'failed'; message: string }
 
-interface CultMemberHost {
+export interface CultMemberHost {
   /** Refused `invalid_input` for a chat that is not a member of a cult run in `cultRole`. */
   start(chat: ChatRecord, input: CultMemberStart): Promise<CultMemberLaunch>
   /** Closes the member's stdin; its tree is killed if it is still running 3 s later. Resolves once ended (at most 5 s). */
