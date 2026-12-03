@@ -34,6 +34,7 @@ import { openAppDatabase } from './src/main/desktop/appDatabase'
 import { createFolderRegistry } from './src/main/desktop/folderRegistry'
 import { createWorkspacePool } from './src/main/desktop/workspacePool'
 import { openUtilityWorkspace } from './src/main/desktop/utilityWorkspace'
+import { gamedevPackRoot } from './src/main/gamedev/gamedevPack'
 import { createCultDocuments } from './src/main/cults/cultDocuments'
 import { createCultStore } from './src/main/cults/cultStore'
 import { createCultHandlers } from './src/main/cults/cultHandlers'
@@ -70,7 +71,8 @@ async function seed(store, documents) {
 async function main() {
   const registry = createFolderRegistry({ file: join(paths.userData, 'folders.json'), homeDir: root, dmHome: paths.dmHome })
   const folder = registry.track(paths.project).folder.path
-  const pool = createWorkspacePool({ open: (generation) => openUtilityWorkspace(generation, paths.dmHome, '0.0.0-export-proof', false), canonical: (path) => realpathSync.native(path) })
+  const owner = { version: '0.0.0-export-proof', packaged: false, gamedevPackRoot: gamedevPackRoot({ packaged: false, appPath: process.cwd() }) }
+  const pool = createWorkspacePool({ open: (generation) => openUtilityWorkspace(generation, paths.dmHome, owner), canonical: (path) => realpathSync.native(path) })
   const workspaceFor = (path) => pool.get(registry.resolve(path) ?? (() => { throw new Error('untracked ' + path) })())
   console.log('initialized ' + JSON.stringify(await pool.get(folder).initializeRepository({ name: 'Job applications', mode: 'db' }), ['mode', 'name']))
   const db = openAppDatabase(paths.userData)
