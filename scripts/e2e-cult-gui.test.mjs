@@ -13,6 +13,7 @@ import {
   pngSize,
   sessionCost,
   terminalMembers,
+  watchVerdict,
   wrapperSource
 } from './e2e-cult-gui.mjs'
 
@@ -140,5 +141,18 @@ describe('wrapperSource', () => {
     expect(source).toContain("app.setVersion(\"1.2.3\")")
     expect(source.indexOf('pty.spawn = ')).toBeLessThan(source.indexOf('require("/repo/out/main/index.js")'))
     expect(source).toContain("if (message === 'ptys') process.send({ type: 'ptys', spawns: ptySpawns })")
+  })
+})
+
+describe('watchVerdict', () => {
+  const good = { tab: 'Scribewatch only', selected: true, watchOnly: 'true', label: 'Scribe chat', composer: false, refused: false, rows: 3 }
+  it('accepts the watch-only GUI chat rendering its transcript', () => {
+    expect(watchVerdict(good, 'Scribe')).toBe(true)
+  })
+  it('refuses a refusal, an empty transcript, an interactive chat or a missing tab', () => {
+    expect(watchVerdict({ ...good, refused: true }, 'Scribe')).toBe(false)
+    expect(watchVerdict({ ...good, rows: 0 }, 'Scribe')).toBe(false)
+    expect(watchVerdict({ ...good, watchOnly: null }, 'Scribe')).toBe(false)
+    expect(watchVerdict({ tab: null, section: false }, 'Scribe')).toBe(false)
   })
 })

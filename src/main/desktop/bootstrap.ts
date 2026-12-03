@@ -741,6 +741,7 @@ function skitariiModels(sessions: AgentChatSessions, agents: Pick<AgentRegistry,
  * chat's session or the registered OMP executable (`models`, shared with Start run's worker catalog). Only an explicit
  * `agentChat:setSurface` from the app window may stop a live terminal, after the native confirmation modal to that
  * window; no other path passes one. Evidence from a chat's images goes through the folder's own desktop workspace.
+ * `registry` is the sanctum-aware gates: a cult member's GUI chat lives in its run's work folder, which may be a sanctum.
  */
 function startAgentChats(
   ipc: Pick<IpcMain, 'handle'>,
@@ -1619,7 +1620,6 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const ompModels = skitariiModels(agentChats, agents, store)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  // A cult member's GUI chat lives in its run's work folder, which may be a sanctum: the sanctum-aware gates resolve it.
   startAgentChats(ipc, gates, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })

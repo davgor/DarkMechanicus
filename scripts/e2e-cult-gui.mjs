@@ -432,18 +432,29 @@ function selectChip(name) {
   return { ok: !!document.querySelector('.cult-inspector') }
 }
 
-function watchShown(name) {
+/** What the comms pane shows for a watched member: its tab, and its chat section's attributes and content. */
+function watchedView(name) {
   const tab = [...document.querySelectorAll('.cult-comms-tab [role="tab"]')].find((entry) => entry.textContent.includes(name)) ?? null
   const section = document.querySelector('.cult-comms section.agent-chat')
-  const text = section === null ? '' : section.textContent
-  const seen = {
-    tab: tab === null ? null : tab.textContent, selected: tab !== null && tab.getAttribute('aria-selected') === 'true',
-    watchOnly: section === null ? null : section.getAttribute('data-watch-only'), label: section === null ? null : section.getAttribute('aria-label'),
-    composer: section !== null && section.querySelector('textarea') !== null,
-    refused: text.includes('is not tracked by Dark Mechanicus'), rows: section === null ? 0 : section.querySelectorAll('.chat-transcript li').length
+  if (tab === null || section === null) return { tab: tab?.textContent ?? null, section: section !== null }
+  return {
+    tab: tab.textContent, selected: tab.getAttribute('aria-selected') === 'true', watchOnly: section.getAttribute('data-watch-only'),
+    label: section.getAttribute('aria-label'), composer: section.querySelector('textarea') !== null,
+    refused: section.textContent.includes('is not tracked by Dark Mechanicus'), rows: section.querySelectorAll('.chat-transcript li').length
   }
-  const ok = seen.selected && seen.tab.includes('watch only') && seen.watchOnly === 'true' && seen.label === `${name} chat` && !seen.refused && seen.rows > 0
-  return { ok, ...seen }
+}
+
+/** Whether a watched member's view is its watch-only GUI chat, rendering its transcript rather than a refusal. */
+export function watchVerdict(seen, name) {
+  return seen.selected === true && (seen.tab ?? '').includes('watch only') && seen.watchOnly === 'true' && seen.label === `${name} chat` &&
+    seen.refused === false && seen.rows > 0
+}
+
+function watchShown(session, name) {
+  return waitFor(session, 'acolyte watch-only GUI chat', async () => {
+    session.last = await inPage(session, watchedView, name)
+    return watchVerdict(session.last, name) ? session.last : null
+  }, 30_000)
 }
 
 function countdown() {
@@ -547,7 +558,7 @@ async function pauseAndWatch(session) {
   log(session, `paused (acolyte ${session.acolyte.displayName} joined)`)
   await untilPage(session, 'acolyte chip', 30_000, selectChip, session.acolyte.displayName)
   await untilPage(session, 'Watch chat', 10_000, clickIn, '.cult-inspector', 'Watch chat')
-  const watch = await untilPage(session, 'acolyte watch-only GUI chat', 30_000, watchShown, session.acolyte.displayName)
+  const watch = await watchShown(session, session.acolyte.displayName)
   await screenshot(session, 'acolyte-watch')
   return { acolyte: session.acolyte, watch }
 }
