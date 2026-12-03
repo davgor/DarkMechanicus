@@ -344,7 +344,7 @@ for (const kind of ['claude', 'omp'] as const) it(`refuses GUI start and switch 
 const CALLER_HANDOFF = 'Repair restart needs a live caller handoff; replay the same incident, never create another repair.'
 const KICKOFF = 'You are the Techmarine. Repair the fixture failure.'
 /** A tooling repair (Techmarine) chat on a rig whose live caller guard answers `checkout` (DM-1111). */
-function repairRig(kind: 'claude' | 'omp', guard: (chat: ChatRecord) => Promise<string>) {
+function repairRig(kind: 'claude' | 'omp', guard: (chat: ChatRecord) => Promise<string | void>) {
   const r = rig(kind, { assertRecoveryLaunch: chat => guard(chat) })
   const issue = r.deps.issueChatCli, start = r.deps.startProcess!, issuedFolders: string[] = [], specs: { cwd?: string; args: string[]; env?: NodeJS.ProcessEnv }[] = []
   r.deps.issueChatCli = async (folder, grant, chat) => { issuedFolders.push(folder); return issue(folder, grant, chat) }
@@ -404,6 +404,13 @@ for (const kind of ['claude', 'omp'] as const) describe(`${kind} tooling repair 
     expect(await r.sessions.start(repair)).toMatchObject({ status: 'failed' })
     expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'Repair startup authority is unavailable.' }))
     expect(r.children).toEqual([])
+  })
+
+  it('refuses a repair start whose guard answers no checkout, and launches nothing', async () => {
+    const { r, repair, issuedFolders } = repairRig(kind, async () => undefined)
+    expect(await r.sessions.start(repair, { firstMessage: KICKOFF })).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', chatId: repair.id, status: 'failed', detail: 'The repair checkout is unavailable.' }))
+    expect([r.children, issuedFolders, r.revoked]).toEqual([[], [], []])
   })
 
   it('switches a terminal repair chat to the GUI and back', async () => {
@@ -1282,6 +1289,73 @@ for (const kind of ['claude', 'omp'] as const) describe(`${kind} native GUI shut
   })
 })
 
+/** A rig whose grant revocations all fail: its chats stay fenced, so its teardown only removes the scratch folder. */
+function unrevokableRig(kind: 'claude' | 'omp') {
+  const r = agentChatRig(kind, { revokeChatGrant: async () => { throw new Error('revocation failed') } })
+  cleanups.push(async () => { removeScratch(r.root) })
+  return r
+}
+const failedWith = (r: Rig, chat: ChatRef, detail: string) =>
+  r.pushes.some(event => event.type === 'status' && event.chatId === chat.id && event.status === 'failed' && event.detail === detail)
+
+describe('GUI cleanup failures', () => {
+  it('fences a chat whose grant cannot be revoked after its CLI exits, and every dispose reports it', async () => {
+    const r = unrevokableRig('omp'), chat = r.newChat()
+    await r.sessions.start(chat)
+    turn(r.children[0]!, 'omp', '[crash]')
+    await eventually(() => failedWith(r, chat, 'revocation failed'))
+    expect(r.sessions.isLive(chat)).toBe(true)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(r.children).toHaveLength(1)
+    await expect(r.sessions.dispose()).rejects.toThrow('revocation failed')
+    await expect(r.sessions.dispose()).rejects.toThrow('revocation failed')
+  })
+
+  it('fails a stop, and a folder watch, whose grant cannot be revoked', async () => {
+    const r = unrevokableRig('claude'), stopped = r.newChat(), watched = r.newChat()
+    await r.sessions.start(stopped)
+    await expect(r.sessions.stop(stopped)).rejects.toThrow('revocation failed')
+    expect(failedWith(r, stopped, 'revocation failed')).toBe(true)
+    await r.sessions.start(watched)
+    r.state.tracked = false
+    r.tick(60_000)
+    await eventually(() => failedWith(r, watched, 'revocation failed'))
+    expect(r.sessions.isLive(watched)).toBe(true)
+  })
+
+  it('fails a stop whose process tree cannot be stopped, after revoking its grant', async () => {
+    const r = agentChatRig('omp'), chat = r.newChat(), start = r.deps.startProcess!
+    cleanups.push(async () => { removeScratch(r.root) })
+    r.deps.startProcess = spec => {
+      const child = start(spec)
+      return { ...child, stop: async options => { await child.stop(options); throw new Error('tree kill failed') } }
+    }
+    await r.sessions.start(chat)
+    await expect(r.sessions.stop(chat)).rejects.toThrow('tree kill failed')
+    expect(r.revoked).toEqual(['grant-1'])
+    expect(failedWith(r, chat, 'tree kill failed')).toBe(true)
+    await expect(r.sessions.dispose()).rejects.toThrow('tree kill failed')
+  })
+})
+
+describe('GUI starts and attached grants', () => {
+  it('joins concurrent starts of one chat into one launch', async () => {
+    const r = rig('omp'), chat = r.newChat()
+    const [first, second] = await Promise.all([r.sessions.start(chat), r.sessions.start(chat)])
+    expect(second).toEqual(first)
+    expect(r.children).toHaveLength(1)
+    expect(r.steps.filter(step => step === 'issue')).toHaveLength(1)
+  })
+
+  it('holds a grant attached twice once, and revokes it once with the process', async () => {
+    const r = rig('omp'), chat = r.newChat()
+    await r.sessions.start(chat)
+    expect([r.sessions.attachGrant(chat.id, 'gr_cult'), r.sessions.attachGrant(chat.id, 'gr_cult')]).toEqual([true, true])
+    await r.sessions.stop(chat)
+    expect([...r.revoked].sort()).toEqual(['gr_cult', 'grant-1'])
+  })
+})
+
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 
 for (const kind of ['claude', 'omp'] as const) describe(`${kind} native GUI ephemeral state and deletion`, () => {
@@ -1707,6 +1781,19 @@ describe('worker claim verification', () => {
     expect(r.claims.verified).toEqual([])
     expect(existsSync(r.bindingsFile)).toBe(false)
     expect(r.sessions.snapshot(fresh).pending!.callsign).toEqual(acolyte('DM-442', false))
+  })
+
+  it('binds nothing when the claim check itself fails', async () => {
+    let checked = false
+    const r = rig('claude', { verifyAttemptClaim: async () => { checked = true; throw new Error('The project is unavailable.') } })
+    verifiedClaim(r, 'DM-442')
+    const chat = orchestratorChat(r, 'claude', '[worker_approval]')
+    await r.sessions.start(chat)
+    await eventually(() => checked && r.sessions.snapshot(chat).pending !== null)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(r.deps.bindings.threadsOf(chat)).toEqual([])
+    expect(existsSync(r.bindingsFile)).toBe(false)
+    expect(r.sessions.snapshot(chat).pending!.callsign).toEqual(acolyte('DM-442', false))
   })
 })
 
