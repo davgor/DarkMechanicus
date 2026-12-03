@@ -25,7 +25,7 @@ import { chatModelOptions } from '../../shared/agents/models'
 import { removeScratch } from '../../test/removeScratch'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
-import { dmClientDescriptorPath } from '../terminals/terminalFiles'
+import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminalFiles'
 
 /** The app logger the main process passes the Magos gate; neither the gate nor its runner imports one. */
 const log = { info: vi.fn<Console['info']>(), warn: vi.fn<Console['warn']>() }
@@ -53,6 +53,27 @@ function turn(child: { write(line: string): boolean }, kind: 'claude' | 'omp', t
     ? { type: 'user', message: { role: 'user', content: text } }
     : { type: 'prompt', id: `test-${text}`, message: text }))).toBe(true)
 }
+
+it.each(['claude', 'omp'] as const)('materializes current gamedev guidance on %s GUI start and resume, not on a project-less launch', async (kind) => {
+  const gamedev = '## Video game project\n\nGodot 4.7; read `/pack/router/SKILL.md`.'
+  const gamedevFor = vi.fn<(folder: string) => Promise<string | undefined>>().mockResolvedValue(gamedev)
+  const r = rig(kind, { gamedevFor })
+  const chat = r.newChat()
+  const instructions = (id: string) => readFileSync(terminalFilePaths(r.userData, id, process.platform).instructions, 'utf8')
+
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(instructions(chat.id)).toContain(gamedev)
+  await r.sessions.stop(chat)
+  gamedevFor.mockResolvedValue(undefined)
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(instructions(chat.id)).not.toContain('## Video game project')
+
+  const projectless = r.newChat(undefined, null)
+  expect(await r.sessions.start(projectless)).toMatchObject({ status: 'idle' })
+  expect(instructions(projectless.id)).not.toContain('## Video game project')
+  expect(gamedevFor.mock.calls).toEqual([[r.repo], [r.repo]])
+})
+
 /**
  * The real Magos gate on the rig's sessions: a stub runner settling `verdict` (pending forever when omitted), or the
  * real runner over the fake CLI's arbiter mode when `real` is given.
@@ -427,6 +448,22 @@ describe('live terminal confirmation outcomes', () => {
     r.state.terminalLive = false
     expect(await r.sessions.setSurface(chat, 'gui', confirm)).toMatchObject({ surface: 'gui' })
     expect([confirm.mock.calls, stopTerminal.mock.calls, changed.mock.calls.length]).toEqual([[], [], 1])
+  })
+
+  it('does not persist a surface switch whose cleanup finishes after disposal begins', async () => {
+    const { r, chat, changed, stopTerminal, write } = liveTerminalRig()
+    const retiring = gate<void>(), retired = gate<void>()
+    stopTerminal.mockImplementationOnce(async () => { retiring.open(); await retired.promise; r.state.terminalLive = false })
+    const switching = r.sessions.setSurface(chat, 'gui', async () => true)
+    const refused = expect(switching).rejects.toThrow('The chat is stopping.')
+    await retiring.promise
+    await r.sessions.dispose()
+    retired.open()
+    await refused
+    expect(write).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+    expect(r.store.getChat(chat)?.surface).toBe('terminal')
+    expect(r.children).toEqual([])
   })
 })
 
@@ -1203,12 +1240,176 @@ it('pauses an orchestrator run when its exited agent has signed out', async () =
   expect(r.state.pauses).toHaveLength(1)
 })
 
+it.each(['finished run', 'removed agent'] as const)('does not pause an exited orchestrator for a %s', async (which) => {
+  const r = rig()
+  const chat = r.store.createChat({ folder: r.repo, agent: 'claude', role: 'orchestrator', allowSave: false, model: null, runId: 'run-test' })
+  await r.sessions.start(chat)
+  const getRun = vi.fn(async () => ({ state: 'completed' as const }))
+  r.deps.runs.getRun = getRun
+  r.state.signedOut = true
+  if (which === 'removed agent') r.deps.agentFor = () => null
+  turn(r.children[0], 'claude', '[crash]')
+  await eventually(() => !r.sessions.isLive(chat))
+  expect(r.sessions.snapshot(chat).status).toBe('failed')
+  expect(r.revoked).toEqual(['grant-1'])
+  expect(r.state.pauses).toEqual([])
+  expect(getRun.mock.calls.length).toBe(which === 'finished run' ? 1 : 0)
+})
+
 it('uses reach grants and a scratch cwd for project-less chats', async () => {
   const r = rig(), chat: ChatRef = r.newChat('[text]', null)
   await r.sessions.start(chat)
   expect(r.bound).toEqual(['grant-1'])
   await r.sessions.stop(chat)
   expect(r.revoked).toEqual(['grant-1'])
+})
+
+describe('GUI startup: ownership races before authority is ready', () => {
+  it('revokes only the late grant when a cancelled launch is replaced', async () => {
+    const r = rig(), chat = r.newChat(), issuing = gate<void>(), issued = gate<void>()
+    const original = r.deps.issueChatCli
+    r.deps.issueChatCli = async (...args) => {
+      const result = await original(...args)
+      if (result.grantId !== 'grant-1') return result
+      issued.open()
+      await issuing.promise
+      return result
+    }
+    const first = r.sessions.start(chat, { firstMessage: 'cancelled kickoff' })
+    await issued.promise
+    await r.sessions.stop(chat)
+    expect(await first).toMatchObject({ status: 'failed', items: [] })
+    expect(r.children).toEqual([])
+    expect(r.bound).toEqual([])
+
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', items: [] })
+    issuing.open()
+    await eventually(() => r.revoked.length > 0)
+    expect(r.revoked).toEqual(['grant-1'])
+    expect(r.bound).toEqual(['grant-2'])
+    expect(r.store.getChat(chat)?.grantIds).toEqual(['grant-2'])
+    expect(r.sessions.isLive(chat)).toBe(true)
+    await r.sessions.stop(chat)
+    expect(r.revoked).toEqual(['grant-1', 'grant-2'])
+  })
+
+  it('does not issue authority if a terminal takes ownership while guidance is pending', async () => {
+    const reading = gate<void>(), guidance = gate<string>()
+    const r = rig('omp', { gamedevFor: () => { reading.open(); return guidance.promise } })
+    const chat = r.newChat()
+    const starting = r.sessions.start(chat)
+    await reading.promise
+    await expect(r.sessions.setModel(chat, SOL, async () => ompCatalog)).rejects.toMatchObject({ code: 'busy' })
+    r.state.terminalLive = true
+    await expect(r.sessions.setModel(chat, SOL, async () => ompCatalog)).rejects.toMatchObject({ code: 'busy_elsewhere' })
+    guidance.open('## Video game project')
+
+    expect(await starting).toMatchObject({ status: 'failed', items: [] })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'The chat is running in a terminal.' }))
+    expect(r.state.grantCount).toBe(0)
+    expect(r.children).toEqual([])
+    expect(r.sessions.isLive(chat)).toBe(false)
+  })
+})
+
+describe('GUI startup: refusal and cancellation', () => {
+
+  it('reports a missing connected agent, and cannot start again after the chat is deleted', async () => {
+    const r = rig('claude', { agentFor: () => null }), chat = r.newChat()
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'This chat has no GUI-capable agent.' }))
+    expect(r.steps).toEqual([])
+    expect(r.children).toEqual([])
+    await r.sessions.deleteChat(chat, async () => { r.store.deleteChat(chat) })
+    await expect(r.sessions.start(chat)).rejects.toMatchObject({ code: 'not_found' })
+
+    const stale = r.newChat()
+    await expect(r.sessions.answer(stale, { promptId: 'gone', optionId: 'deny' })).rejects.toMatchObject({ code: 'stale_prompt' })
+    const remove = vi.fn(async () => undefined)
+    await r.sessions.deleteChat(chat, remove)
+    expect(remove).toHaveBeenCalledOnce()
+    expect(r.revoked).toEqual([])
+  })
+
+  it('revokes the launch grant when OMP refuses initialization input, without delivering the kickoff', async () => {
+    const r = rig('omp'), chat = r.newChat('[text] first message')
+    const start = r.deps.startProcess!
+    r.deps.startProcess = spec => {
+      const child = start(spec)
+      return { ...child, write: line => JSON.parse(line).type === 'get_state' ? false : child.write(line) }
+    }
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed', items: [] })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'The agent exited before accepting input.' }))
+    expect(r.bound).toEqual(['grant-1'])
+    expect(r.revoked).toEqual(['grant-1'])
+    expect(r.sessions.isLive(chat)).toBe(false)
+    expect(r.store.getChat(chat)?.kickoffSent).not.toBe(true)
+    expect(r.state.awake).toBe(0)
+  })
+
+  it('does not spawn if a stop arrives when the launch grant is first published', async () => {
+    const r = rig(), chat = r.newChat('[text] first message')
+    const rejected = gate<Promise<void>>()
+    r.deps.onChatChanged = () => { rejected.open(r.sessions.stop(chat)) }
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed', items: [] })
+    await rejected.promise
+    expect(r.children).toEqual([])
+    expect(r.bound).toEqual([])
+    expect(r.revoked).toEqual(['grant-1'])
+    expect(r.sessions.isLive(chat)).toBe(false)
+  })
+})
+
+describe('GUI startup: provider and scratch-session outcomes', () => {
+
+  it('reports an exited provider rather than attempting the kickoff after a delayed binding', async () => {
+    const r = rig(), chat = r.newChat('[text] withheld kickoff')
+    const binding = gate<void>(), bound = gate<void>()
+    r.deps.bindChatGrant = () => { binding.open(); return bound.promise }
+    const starting = r.sessions.start(chat)
+    await binding.promise
+    turn(r.children[0], 'claude', '[crash]')
+    await eventually(() => r.sessions.snapshot(chat).status === 'failed')
+    bound.open()
+    expect(await starting).toMatchObject({ status: 'failed' })
+    expect(r.writes.join('\n')).not.toContain('withheld kickoff')
+    expect(r.store.getChat(chat)?.kickoffSent).not.toBe(true)
+    await r.sessions.dispose()
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+
+  it('starts with scratch instructions and no grants when a project-less chat can reach nothing', async () => {
+    const reach = vi.fn(), guidance = vi.fn()
+    const r = rig('claude', { reachFolders: () => [], issueReachCli: reach, gamedevFor: guidance, timers: undefined, keepAwake: undefined })
+    const chat = r.newChat(undefined, null)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    const instructions = readFileSync(terminalFilePaths(r.userData, chat.id, process.platform).instructions, 'utf8')
+    expect(instructions).not.toContain('## Video game project')
+    expect(reach).not.toHaveBeenCalled()
+    expect(guidance).not.toHaveBeenCalled()
+    expect(r.store.getChat(chat)?.grantIds ?? []).toEqual([])
+    await r.sessions.stop(chat)
+    expect(r.bound).toEqual([])
+    expect(r.revoked).toEqual([])
+    expect(r.sessions.isLive(chat)).toBe(false)
+  })
+})
+
+it('reports a provider auth error before making instructions and can start after authentication recovers', async () => {
+  const checkAuth = vi.fn<AgentChatSessionsDeps['checkAuth']>()
+    .mockResolvedValue({ state: 'signed_in', reason: 'Signed in.' })
+    .mockRejectedValueOnce('The provider is offline.')
+  const r = rig('claude', { checkAuth }), chat = r.newChat()
+  const paths = terminalFilePaths(r.userData, chat.id, process.platform)
+
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+  expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'The provider is offline.' }))
+  expect(existsSync(paths.instructions)).toBe(false)
+  expect(r.state.grantCount).toBe(0)
+  expect(r.children).toEqual([])
+  expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+  expect(r.bound).toEqual(['grant-1'])
+  expect(existsSync(paths.instructions)).toBe(true)
 })
 
 const CLAIM = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
@@ -1607,6 +1808,24 @@ const SOL = { provider: 'openai-codex', modelId: 'gpt-6-sol', effort: 'medium' }
 
 const sentSince = (r: Rig, from: number) => r.writes.slice(from).map(line => JSON.parse(line) as Record<string, unknown>)
 
+/** Lets the provider initialize normally, then holds or refuses selected control requests at the transport boundary. */
+function interceptOmpControls(r: Rig, intercept: (type: string, refuse: () => void) => boolean) {
+  const tap = lineTap(r), start = r.deps.startProcess!
+  let enabled = false
+  r.deps.startProcess = spec => {
+    const child = start(spec)
+    return { ...child, write: raw => {
+      if (enabled) {
+        const { type, id } = JSON.parse(raw) as { type: string; id: string }
+        const refuse = () => queueMicrotask(() => tap.receive(JSON.stringify({ type: 'response', id, command: type, success: false, error: 'Provider refused the command.' })))
+        if (intercept(type, refuse)) return true
+      }
+      return child.write(raw)
+    } }
+  }
+  return { enable: () => { enabled = true } }
+}
+
 describe('Skitarii model switching (agentChat:setModel): idle chats and relaunch', () => {
   it('switches an idle chat: set_model then set_thinking_level, both answered, then get_state; the record keeps both and the transcript says so', async () => {
     const r = rig('omp'), chat = r.newChat()
@@ -1680,6 +1899,93 @@ describe('Skitarii model switching (agentChat:setModel): busy chats and refusals
   })
 })
 
+describe('Skitarii model switching: partially applied changes', () => {
+
+  it('leaves the confirmed model on disk when its effort and state probe are refused', async () => {
+    const r = rig('omp'), chat = r.newChat()
+    const commands = interceptOmpControls(r, (type, refuse) => {
+      if (type !== 'set_thinking_level' && type !== 'get_state') return false
+      refuse()
+      return true
+    })
+    await r.sessions.start(chat)
+    commands.enable()
+    await expect(r.sessions.setModel(chat, SOL, async () => ompCatalog)).rejects.toMatchObject({ code: 'operation_unavailable' })
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'openai-codex/gpt-6-sol', thinking: 'off' })
+    expect(r.sessions.snapshot(chat).items).toContainEqual(expect.objectContaining({ kind: 'model_change', to: 'openai-codex/gpt-6-sol' }))
+  })
+
+  it('keeps only the confirmed model when teardown interrupts the effort update', async () => {
+    const r = rig('omp'), chat = r.newChat(), settingEffort = gate<void>()
+    const commands = interceptOmpControls(r, type => {
+      if (type !== 'set_thinking_level') return false
+      settingEffort.open()
+      return true
+    })
+    await r.sessions.start(chat)
+    commands.enable()
+    const before = r.writes.length
+    const switching = r.sessions.setModel(chat, SOL, async () => ompCatalog)
+    const cancelled = expect(switching).rejects.toMatchObject({ code: 'cancelled' })
+    await settingEffort.promise
+    await r.sessions.stop(chat)
+    await cancelled
+    expect(sentSince(r, before).map(frame => frame.type)).toEqual(['set_model'])
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'openai-codex/gpt-6-sol', thinking: 'off' })
+    expect(r.sessions.snapshot(chat).items).toContainEqual(expect.objectContaining({ kind: 'model_change', to: 'openai-codex/gpt-6-sol' }))
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+})
+
+describe('Skitarii live requests: cancellation and deadline', () => {
+
+  it('refuses a second model switch while the first waits for the provider, then cancels the request on stop', async () => {
+    const r = rig('omp'), chat = r.newChat(), received = gate<void>()
+    const commands = interceptOmpControls(r, type => {
+      if (type !== 'set_model') return false
+      received.open()
+      return true
+    })
+    await r.sessions.start(chat)
+    commands.enable()
+    const switching = r.sessions.setModel(chat, SOL, async () => ompCatalog)
+    const cancelled = expect(switching).rejects.toMatchObject({ code: 'cancelled' })
+    await received.promise
+    await expect(r.sessions.setModel(chat, SOL, async () => ompCatalog)).rejects.toMatchObject({ code: 'busy' })
+    await r.sessions.stop(chat)
+    await cancelled
+    expect(r.store.getChat(chat)?.model).toBeNull()
+    expect(r.revoked).toEqual(['grant-1'])
+    expect(r.sessions.snapshot(chat).items).toEqual([])
+  })
+
+  it('times out an unanswered live request and ignores its eventual reply', async () => {
+    const r = rig('omp'), chat = r.newChat()
+    const late = gate<() => void>()
+    const commands = interceptOmpControls(r, (type, refuse) => {
+      if (type !== 'get_available_models') return false
+      late.open(refuse)
+      return true
+    })
+    await r.sessions.start(chat)
+    commands.enable()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const request = r.sessions.ompRequest(chat, 'get_available_models')!
+    const timedOut = expect(request).rejects.toMatchObject({ code: 'timeout' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    await timedOut
+    const transcript = structuredClone(r.store.readTranscript(chat))
+    const pushed = r.pushes.length
+    const lateReply = await late.promise
+    lateReply()
+    await Promise.resolve()
+    expect(r.store.readTranscript(chat)).toEqual(transcript)
+    expect(r.pushes.slice(pushed)).toEqual([])
+    expect(r.sessions.snapshot(chat)).toMatchObject({ status: 'idle' })
+    expect(r.revoked).toEqual([])
+  })
+})
+
 describe('Skitarii model switching (agentChat:setModel): other chats', () => {
   it('refuses a Claude chat with unsupported_agent before asking for a catalog or sending anything', async () => {
     const r = rig('claude'), chat = r.newChat()
@@ -1699,6 +2005,21 @@ describe('Skitarii model switching (agentChat:setModel): other chats', () => {
     expect(r.store.getChat(chat)).toMatchObject({ model: 'anthropic/claude-opus-5-5', thinking: null })
     expect(snapshot).toMatchObject({ status: 'exited', model: 'anthropic/claude-opus-5-5', thinking: null })
     expect(snapshot.items).toEqual([{ kind: 'model_change', id: expect.any(String), at: expect.any(String), from: 'anthropic/claude-haiku-4-5', to: 'anthropic/claude-opus-5-5' }])
+  })
+
+  it('keeps a supported effort on a stopped owner and does not invent a same-model transcript change', async () => {
+    const r = rig('omp'), chat = r.newChat()
+    await r.sessions.start(chat)
+    const switched = await r.sessions.setModel(chat, SOL, async () => ompCatalog)
+    const adjusted = await r.sessions.setModel(chat, { ...SOL, effort: 'high' }, async () => ompCatalog)
+    expect(adjusted).toMatchObject({ status: 'idle', thinking: 'high', items: switched.items })
+    await r.sessions.stop(chat)
+    const { provider, modelId } = SOL
+    const stopped = await r.sessions.setModel(chat, { provider, modelId }, async () => ompCatalog)
+    expect(stopped).toMatchObject({ model: 'openai-codex/gpt-6-sol', thinking: 'high', status: 'exited' })
+    expect(stopped.items).toEqual(switched.items)
+    expect(r.children).toHaveLength(1)
+    expect(r.revoked).toEqual(['grant-1'])
   })
 })
 

@@ -273,6 +273,7 @@ export const COMMAND_SCHEMAS = {
   }),
   setDeliveryStandards: z.strictObject({ expectedRevision: z.number().int().nonnegative(), policy: deliveryPolicy }),
   setDefinitionOfDone: z.strictObject({ checks: definitionOfDoneChecks, repo: repositoryName.optional() }),
+  setGamedevSkills: z.strictObject({ setting: z.enum(['auto', 'on', 'off']), repo: repositoryName.optional() }),
   switchStorageMode: z.strictObject({ mode: z.enum(STORAGE_MODES), confirmed: z.literal(true) }),
   initializeRepository: z.strictObject({
     name: z.string().min(1).max(200).optional(),

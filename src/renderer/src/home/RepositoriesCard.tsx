@@ -1,10 +1,10 @@
-import { useState } from 'react'
 import type { TrackedFolderView } from '../../../shared/desktop/api'
 import type { RepositoryView } from '../../../shared/domain/views'
 import { runCommand } from '../api/dm'
 import { useToasts } from '../app/toasts'
-import { repositoryCount, useRepositories } from '../app/useRepositories'
+import { repositoryCount } from '../app/useRepositories'
 import { Button } from '../components/Button'
+import { useState } from 'react'
 
 /** What a rescan changed, in words: the repositories it added and the ones now missing. */
 function rescanMessage(before: readonly RepositoryView[], after: readonly RepositoryView[]): string {
@@ -85,15 +85,15 @@ function Card({ folder, repositories, onRescanned }: CardProps): JSX.Element {
   )
 }
 
+type RepositoriesCardProps = ({ status: 'ready' } & CardProps) | {
+  folder: TrackedFolderView
+  status: 'loading' | 'error' | 'single'
+  onRescanned?: never
+}
+
 /** The repositories of a folder of repositories, with a rescan; nothing for a single repository. */
-export function RepositoriesCard({ folder }: { folder: TrackedFolderView }): JSX.Element | null {
-  const toasts = useToasts()
-  const resource = useRepositories(folder.path, toasts.reportError)
-  const [rescanned, setRescanned] = useState<RepositoryView[] | null>(null)
-  if (resource.status === 'loading') {
-    return null
-  }
-  if (resource.status === 'error') {
+export function RepositoriesCard(props: RepositoriesCardProps): JSX.Element | null {
+  if (props.status === 'error') {
     return (
       <section className="card" aria-label="Repositories">
         <h2 className="card-title">Repositories</h2>
@@ -101,9 +101,8 @@ export function RepositoriesCard({ folder }: { folder: TrackedFolderView }): JSX
       </section>
     )
   }
-  const repositories = rescanned ?? resource.value
-  if (repositories === null) {
-    return null
+  if (props.status === 'ready') {
+    return <Card folder={props.folder} repositories={props.repositories} onRescanned={props.onRescanned} />
   }
-  return <Card folder={folder} repositories={repositories} onRescanned={setRescanned} />
+  return null
 }

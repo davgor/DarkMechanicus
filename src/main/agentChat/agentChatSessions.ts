@@ -31,7 +31,7 @@ import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'
 
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
-  'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
+  'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
   'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged'> {
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
@@ -802,10 +802,11 @@ class SessionManager {
   private async startFiles(entry: Entry, cwd: string, reach: ReachTarget[] | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
+    const gamedev = reach === undefined ? await this.step(entry, deps.gamedevFor(cwd)) : undefined
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder: cwd, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach),
-      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, reach }))
+      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, gamedev, reach }))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder: cwd, cli, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }

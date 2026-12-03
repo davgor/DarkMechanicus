@@ -219,6 +219,27 @@ describe('terminalLaunchSpec: sessions and the kickoff', () => {
   })
 })
 
+describe('terminalLaunchSpec: gamedev text routes', () => {
+  const gamedev = '## Video game project\n\nRead `/pack/router/SKILL.md`.'
+
+  it.each(['codex', 'cursor'] as const)('gives %s the gamedev section at start and resume without replaying the kickoff', (kind) => {
+    const fresh = terminalLaunchSpec(inputFor(kind, 'darwin', 'new', { gamedev }))
+    expect(fresh.pasteFirst).toBe(`${instructionsText('darwin')}\n\n${gamedev}\n\n${KICKOFF}`)
+    const resumed = terminalLaunchSpec(inputFor(kind, 'darwin', 'resumed', { gamedev }))
+    expect(resumed.pasteFirst).toBe(gamedev)
+    expect(resumed.kickoffIn).toBeNull()
+  })
+
+  it('pastes current gamedev guidance to a resumed Autonomous Windows shim rather than putting it on cmd.exe', () => {
+    const spec = terminalLaunchSpec(inputFor('autonomous', 'win32', 'resumed', {
+      gamedev, agent: { id: 'autonomous', kind: 'autonomous', executablePath: A8S_SHIM, args: [] }
+    }))
+    expect(spec.pasteFirst).toBe(gamedev)
+    expect(spec.commandLine).not.toContain('Video game project')
+    expect(spec.kickoffIn).toBeNull()
+  })
+})
+
 describe('terminalLaunchSpec: the orchestrator chat Start run opened', () => {
   const runChat = (kind: Kind): TerminalLaunchInput['chat'] => ({ ...inputFor(kind, 'darwin', 'new').chat, runId: 'rn_2' })
 

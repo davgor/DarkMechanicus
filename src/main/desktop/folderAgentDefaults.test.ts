@@ -58,6 +58,7 @@ function createWorld(): World {
     pickDirectory: async () => null,
     writeClipboard: () => undefined,
     openExternal: async () => undefined,
+    gamedevPackVersion: () => null,
     mcpConfig: () => ({ command: 'node', args: [], env: {}, json: '{}', note: 'n' }),
     installSkills: () => ({ written: [] }),
     connectClaudeCode: () => ({ outcome: 'created' }),

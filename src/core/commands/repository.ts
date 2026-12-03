@@ -8,11 +8,11 @@ import { fail } from '../errors'
 import { backupDatabase } from '../repo/backup'
 import { listBranchEpics } from '../repo/branchEpics'
 import { readProject } from '../repo/initialize'
-import type { RepositoryEntry } from '../repo/portable'
+import type { ProjectRecord } from '../repo/portable'
 import { activeContextNotices } from '../services/standardsNotifications'
 import { standardizeProjectWork } from '../services/standardization'
 import { policyForStore, savePolicy } from '../repo/deliveryPolicy'
-import { rescanRepositories, writeDefinitionOfDone } from '../repo/projectConfig'
+import { rescanRepositories, writeDefinitionOfDone, writeGamedevSkills } from '../repo/projectConfig'
 import { getStorageStatus } from '../repo/storage'
 import { COMMAND_SCHEMAS } from '../commandSchemas'
 import { agentMailboxStatus } from '../services/agentMail'
@@ -60,10 +60,11 @@ function requireRoleCapability(core: WorkspaceCore, capability: 'repo.init'): vo
   }
 }
 
-function repositoryViews(entries: RepositoryEntry[]): RepositoryView[] {
-  return entries.map((entry) => ({
+function repositoryViews(core: WorkspaceCore, project: ProjectRecord): RepositoryView[] {
+  return (project.repositories ?? []).map((entry) => ({
     name: entry.name,
     missing: entry.missing === true,
+    gamedev: core.gamedevView(project, entry),
     ...(entry.definitionOfDone === undefined ? {} : { definitionOfDone: entry.definitionOfDone })
   }))
 }
@@ -72,7 +73,6 @@ function projectView(core: WorkspaceCore): ProjectView {
   const project = core.project()
   // Read from the file each time, like the Definition of Done, so a rescan behind an open session shows.
   const current = readProject(core.layout, core.fs) ?? fail('not_initialized', 'The active project store is unavailable. Reopen it before editing standards.')
-  const repositories = current.repositories
   const deliveryStandards = policyForStore(core.layout, core.ctx().db, current, core.fs)
   const assignedDeliveryRequirements = activeContextNotices(core.ctx())
   return {
@@ -84,7 +84,8 @@ function projectView(core: WorkspaceCore): ProjectView {
     repoRoot: core.repoRoot,
     createdAt: project.createdAt,
     definitionOfDone: core.ctx().definitionOfDone(),
-    repositories: repositories === undefined ? null : repositoryViews(repositories)
+    gamedev: core.gamedevView(current),
+    repositories: current.repositories === undefined ? null : repositoryViews(core, current)
   }
 }
 
@@ -99,7 +100,7 @@ function rescan(core: WorkspaceCore): RepositoryView[] {
       payload: { added: result.added, missing: result.missing }
     })
   )
-  return repositoryViews(result.project.repositories ?? [])
+  return repositoryViews(core, result.project)
 }
 
 /**
@@ -148,6 +149,18 @@ const repositoryCommands = {
     schema: COMMAND_SCHEMAS.setDefinitionOfDone,
     mutates: true,
     run: setDefinitionOfDone
+  },
+  setGamedevSkills: {
+    schema: COMMAND_SCHEMAS.setGamedevSkills,
+    mutates: true,
+    run: (core, { setting, repo }) => {
+      const ctx = core.ctx()
+      requireCapability(ctx.session, 'project.gamedev')
+      writeGamedevSkills(core, setting, repo)
+      const payload = repo === undefined ? { setting } : { repository: repo, setting }
+      ctx.db.tx(() => appendEvent(ctx, { kind: 'project.gamedev_skills_set', payload }))
+      return projectView(core)
+    }
   },
   rescanRepositories: {
     mutates: true,

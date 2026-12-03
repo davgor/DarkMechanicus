@@ -48,6 +48,7 @@ function createDesktop(): Desktop {
     pickDirectory: async () => repo,
     writeClipboard: () => undefined,
     openExternal: async () => undefined,
+    gamedevPackVersion: () => null,
     mcpConfig: mcpConfigFor,
     installSkills: () => ({ written: [] }),
     connectClaudeCode: (repoPath, { role, allowSave, replace }) =>

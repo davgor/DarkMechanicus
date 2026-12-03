@@ -78,12 +78,30 @@ export interface DefinitionOfDoneCheck {
   description: string
 }
 
+/** Stable fingerprint identifiers; labels are presented separately from these values. */
+export interface GameDetection {
+  engine: 'godot' | 'unreal' | 'unity' | 'ebitengine' | 'bevy' | 'phaser' | 'pixijs' | 'threejs' | 'defold'
+    | 'love' | 'pygame' | 'roblox' | 'gamemaker' | 'babylonjs' | 'playcanvas'
+  version: string | null
+  signal: string
+  confidence: 'high' | 'medium' | 'low'
+}
+
+export type GamedevSetting = 'auto' | 'on' | 'off'
+
+export interface GamedevProjectView {
+  setting: GamedevSetting
+  detected: GameDetection | null
+  active: boolean
+}
+
 /** One child repository of a folder of repositories; `missing` when its folder was not found at the last scan. */
 export interface RepositoryView {
   name: string
   missing: boolean
   /** This repository's own Definition of Done, in order; absent when it has none. */
   definitionOfDone?: DefinitionOfDoneCheck[]
+  gamedev: GamedevProjectView
 }
 
 export interface ProjectView {
@@ -96,6 +114,8 @@ export interface ProjectView {
   createdAt: string
   /** The project's Definition of Done, in order; empty when the project has none. */
   definitionOfDone: DefinitionOfDoneCheck[]
+  /** For a folder of repositories, gamedev settings and detection live on the individual repositories. */
+  gamedev: GamedevProjectView
   /** The child repositories of a folder of repositories, in recorded order; null for a single repository. */
   repositories: RepositoryView[] | null
 }
@@ -828,6 +848,8 @@ export interface ExecutionPacket {
    * accepted work tickets target), in name order. Absent for a single repository.
    */
   repositories?: PacketRepository[]
+  /** Reference guidance for the active game project or repositories within this claim's scope. */
+  gamedev?: { instructions: string }
   predecessors: {
     ticketId: string
     key: string

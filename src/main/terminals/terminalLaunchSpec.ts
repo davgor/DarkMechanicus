@@ -58,6 +58,8 @@ export interface TerminalLaunchInput {
   repairCheckout?: string
   /** The chat's `dm` invocation, pinned to `folder` (to none for a project-less chat), with its grant in `env` (`issueChatCli`, `issueReachCli`). */
   cli: DarkMechanicusCli
+  /** The current folder guidance, shared with the instructions file. */
+  gamedev?: string
   /** A project-less chat's folders and token files (`chatReach.ts`); absent for a chat of a folder. */
   reach?: readonly ReachTarget[]
   files: TerminalFiles
@@ -123,6 +125,7 @@ interface KindContext {
   folder: string
   instructionsPath: string
   instructionsText: string
+  gamedev: string | undefined
   claudeSettings: string | undefined
   /** OMP's per-chat session folder, config overlay and the Skitarii extension; absent for every other kind. */
   ompSessionDir: string | undefined
@@ -159,10 +162,10 @@ function routeOf(kickoff: string | null, route: KickoffRoute): KickoffRoute | nu
   return kickoff === null ? null : route
 }
 
-/** The first input of a CLI that takes no instructions flag: the instructions, then the kickoff when it is due. */
+/** The first input of a CLI that takes no instructions flag; a resumed session gets only current gamedev guidance. */
 function firstPrompt(context: KindContext, resuming: boolean): string | null {
   if (resuming) {
-    return null
+    return context.gamedev ?? null
   }
   return context.kickoff === null ? context.instructionsText : `${context.instructionsText}\n\n${context.kickoff}`
 }
@@ -409,7 +412,7 @@ function literalPopupPaste(input: TerminalLaunchInput): string | null {
 }
 
 /** The chat's instructions, for a CLI that takes them as text: the same text `writeTerminalFiles` wrote. */
-export function instructionsTextFor(input: Pick<TerminalLaunchInput, 'chat' | 'cli' | 'reach'>, launcherDir: string | null): string {
+export function instructionsTextFor(input: Pick<TerminalLaunchInput, 'chat' | 'cli' | 'reach' | 'gamedev'>, launcherDir: string | null): string {
   const { chat } = input
   return terminalInstructions({
     cli: input.cli,
@@ -421,6 +424,7 @@ export function instructionsTextFor(input: Pick<TerminalLaunchInput, 'chat' | 'c
     transferEpicId: chat.transferEpicId,
     cardId: chat.cardId,
     conversation: chat.conversation,
+    gamedev: input.gamedev,
     ...(input.reach === undefined ? {} : { reach: input.reach })
   })
 }
@@ -460,6 +464,7 @@ export function terminalLaunchSpec(input: TerminalLaunchInput): TerminalLaunchSp
     folder: cwd,
     instructionsPath: files.instructions,
     instructionsText: instructionsTextFor(input, launcherDir),
+    gamedev: input.gamedev,
     claudeSettings: files.claudeSettings,
     ompSessionDir: files.omp?.sessionDir,
     ompConfig: files.omp?.config,

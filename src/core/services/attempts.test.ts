@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { PlanBundle, TicketContent } from '../../shared/domain/bundle'
-import type { EventView } from '../../shared/domain/views'
+import type { EventView, GameDetection, GamedevProjectView } from '../../shared/domain/views'
 import { makeBundle, sid, tid } from '../../test/bundles'
 import { pngBytes } from '../../test/images'
 import {
@@ -857,6 +857,25 @@ function bound(repository: string): { repository: string; name: string; startCom
   return { repository, name: FOLDER_BRANCH, startCommit: HEADS[repository] ?? '' }
 }
 
+const PACK_ROOT = join('/fixture', 'gamedev-skills')
+const DETECTIONS: Partial<Record<string, GameDetection>> = {
+  api: { engine: 'unity', version: '6000.3.2f1', signal: 'ProjectVersion.txt', confidence: 'high' },
+  web: { engine: 'godot', version: '4.7', signal: 'project.godot', confidence: 'high' },
+  docs: { engine: 'unreal', version: '5.8', signal: 'Fixture.uproject', confidence: 'high' }
+}
+
+function gameFolderCtx(off?: string): TestCtx {
+  return {
+    ...folderCtx(),
+    gamedevPackRoot: PACK_ROOT,
+    gamedev: (repo): GamedevProjectView => {
+      const detected = repo === null ? null : DETECTIONS[repo] ?? null
+      const setting = repo === off ? 'off' : 'auto'
+      return { setting, detected, active: detected !== null && setting !== 'off' }
+    }
+  }
+}
+
 describe('claimTicket — packets in a folder of repositories', () => {
   it('gives each work ticket its own repository path and bound branch, and tells the worker to stay there', () => {
     const ctx = folderCtx()
@@ -869,7 +888,46 @@ describe('claimTicket — packets in a folder of repositories', () => {
     expect(web.reporting.instructions).toContain(WEB_PATH)
     expect(Object.keys(api)).not.toContain('repositories')
   })
+})
 
+describe('claimTicket — gamedev guidance in a folder of repositories', () => {
+  it('uses each claim’s target scope without leaking guidance from another repository', () => {
+    const ctx = gameFolderCtx('web')
+    const runId = folderRun(ctx, [{ repo: 'api' }, { repo: 'web' }, { repo: 'docs' }])
+    const api = claim(ctx, runId, 1).packet
+    const web = claim(ctx, runId, 2).packet
+    const docs = claim(ctx, runId, 3).packet
+
+    expect(api.gamedev?.instructions).toContain('Repository `api`: `Unity 6000.3.2f1`')
+    expect(api.gamedev?.instructions).toContain(join(PACK_ROOT, 'router', 'SKILL.md'))
+    expect(api.gamedev?.instructions).not.toMatch(/web|Godot|docs|Unreal/)
+    expect(web).not.toHaveProperty('gamedev')
+    expect(docs.gamedev?.instructions).toContain('Repository `docs`: `Unreal 5.8`')
+    expect(docs.gamedev?.instructions).not.toMatch(/`api`|Unity|web|Godot/)
+  })
+
+  it.each([undefined, 'web'])('adds only active touched repositories to acceptance guidance (Off: %s)', (off) => {
+    const ctx = gameFolderCtx(off)
+    const runId = folderRun(ctx, [{ repo: 'web' }, { repo: 'api' }, { repo: 'docs', optional: true }, { kind: 'acceptance' }])
+    for (const ticket of [1, 2]) {
+      const claimed = claim(ctx, runId, ticket)
+      submitClaim(ctx, claimed)
+      acceptAttempt(ctx, { attemptId: claimed.attempt.id })
+    }
+    const packet = claim(ctx, runId, 4).packet
+    expect(packet.repositories?.map(({ name }) => name)).toEqual(['api', 'web'])
+    expect(packet.gamedev?.instructions).toContain('Repository `api`: `Unity 6000.3.2f1`')
+    expect(packet.gamedev?.instructions).toContain(join(PACK_ROOT, 'router', 'SKILL.md'))
+    expect(packet.gamedev?.instructions).not.toMatch(/docs|Unreal/)
+    if (off === undefined) {
+      expect(packet.gamedev?.instructions).toContain('Repository `web`: `Godot 4.7`')
+    } else {
+      expect(packet.gamedev?.instructions).not.toMatch(/web|Godot/)
+    }
+  })
+})
+
+describe('claimTicket — acceptance and invalid repositories in a folder', () => {
   it('lists only the touched repositories on the acceptance node, in name order', () => {
     const ctx = folderCtx()
     // web and api are required and accepted; docs is optional and never claimed, so it is not touched.

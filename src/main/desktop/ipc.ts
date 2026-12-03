@@ -18,6 +18,7 @@ export function registerDesktopIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: D
   ipcMain.handle('dm:command', (_event, folder: unknown, name: unknown, input: unknown) =>
     handlers.command(folder, name, input)
   )
+  ipcMain.handle('dm:getGamedevPackVersion', () => handlers.getGamedevPackVersion())
   ipcMain.handle('dm:getMcpConfig', (_event, folder: unknown) => handlers.getMcpConfig(folder))
   ipcMain.handle('dm:installSkills', (_event, folder: unknown) => handlers.installSkills(folder))
   ipcMain.handle('dm:connectClaudeCode', (_event, folder: unknown, request: unknown) =>

@@ -1,0 +1,308 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { createDesktopClient } from '../../core/desktop/desktopClient'
+import { openWorkspace } from '../../core/workspace'
+import type { CultInput, CultPetitionView, CultView } from '../../shared/cults/cult'
+import { CULT_EVENT_CHANNEL, type CultModelsView, type CultPipelinePage, type CultRunDetail } from '../../shared/cults/cultApi'
+import { SHRINE_HTML_CSP, SHRINE_SCHEME, shrineUrl } from '../../shared/cults/shrine'
+import type { GrantView } from '../../shared/domain/views'
+import type { CommandResult } from '../../shared/desktop/api'
+import { cultControlPath } from '../cults/cultControl'
+import { createCultStore } from '../cults/cultStore'
+import type * as ProcessTreeModule from '../agents/processTree'
+import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
+import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import type { ProcessRunner } from './agentProbe'
+import type * as AgentProbeNodeModule from './agentProbeNode'
+import { createAgentRegistry } from './agentRegistry'
+import { openAppDatabase } from './appDatabase'
+
+const definition = (folderPath: string): CultInput => ({
+  name: 'Archive Circle', charter: 'Catalogue the synthetic records.', scope: 'folder', folderPath,
+  archetype: 'general', magosName: 'Magos Ferrum', magosModelId: null, defaultTimeLimitMs: null, defaultCap: 3
+})
+const refused = (code: string) => ({ ok: false, error: { code } })
+const cultCall = <T>(f: BridgeFixture, method: string, ...args: unknown[]) =>
+  data(f.invoke<CommandResult<T>>(`cults:${method}`, ...args))
+
+it('validates a Plan Forge target in its own tracked workspace and persists the definition across desktop restarts', async () => {
+  const f = await bridgeFixture()
+  const home = await track(f, 'plans')
+  const other = await track(f, 'other-plans')
+  await f.command(home.path, 'initializeRepository', { name: 'Plans' })
+  await f.command(other.path, 'initializeRepository', { name: 'Other plans' })
+  const local = await f.command<{ id: string }>(home.path, 'createEpic', { title: 'Local plan' })
+  const foreign = await f.command<{ id: string }>(other.path, 'createEpic', { title: 'Other workspace plan' })
+  const plan = { ...definition(home.path), archetype: 'plan_forge', defaultCap: 6 }
+  expect(await f.invoke('cults:create', { ...plan, targetEpicId: foreign.id })).toMatchObject(refused('invalid_input'))
+  expect(await cultCall<CultView[]>(f, 'list')).toEqual([])
+  const cult = await cultCall<CultView>(f, 'create', { ...plan, targetEpicId: local.id })
+  expect(cult).toMatchObject({ folderPath: home.path, archetype: 'plan_forge', targetEpicId: local.id })
+  const charter = 'Review only the local plan.'
+  await cultCall(f, 'update', cult.id, { ...plan, targetEpicId: local.id, charter })
+  expect(await cultCall<CultModelsView>(f, 'models', true)).toEqual({
+    options: [], reason: 'OMP is not connected, so no model can be offered.'
+  })
+  await f.finish()
+
+  const reopened = await bridgeFixture({ home: f.root })
+  expect(await cultCall<CultView[]>(reopened, 'list')).toMatchObject([
+    { id: cult.id, folderPath: home.path, charter, targetEpicId: local.id }
+  ])
+  await cultCall(reopened, 'delete', cult.id)
+  expect(await reopened.invoke('cults:get', cult.id)).toMatchObject(refused('not_found'))
+  expect(await reopened.command(home.path, 'getEpic', { epicId: local.id })).toMatchObject({ id: local.id })
+})
+
+it('recovers a run left active on disk without launching a replacement Magos', async () => {
+  const f = await bridgeFixture()
+  const folder = await track(f, 'interrupted-archive')
+  const cult = await cultCall<CultView>(f, 'create', definition(folder.path))
+  await f.finish()
+
+  let runId: string | undefined
+  const reopened = await bridgeFixture({ home: f.root, seed: (userData) => {
+    const db = openAppDatabase(userData)
+    try {
+      // State left by a crashed desktop, without a real PID or grant to reap.
+      const store = createCultStore({ db })
+      const run = store.startRun(cult.id, { workDir: folder.path })
+      store.transitionRun(run.id, { type: 'started' })
+      runId = run.id
+    } finally {
+      db.close()
+    }
+  } })
+  if (runId === undefined) throw new Error('Failed to seed an interrupted run')
+  await vi.waitFor(async () => {
+    expect(await cultCall<CultRunDetail[]>(reopened, 'runs', cult.id)).toMatchObject([
+      { run: { id: runId, state: 'ended', endReason: 'interrupted' } }
+    ])
+  })
+  expect(desktop.startPty).not.toHaveBeenCalled()
+  expect(reopened.bridge.chats.busy()).toBe(false)
+})
+
+const MODEL = 'anthropic/archive-test'
+
+function offlineOmp(host: FakePtyHost): void {
+  // Replace only executable stdout and OS-level termination; no provider, credential, or native consent is involved.
+  const probe: ProcessRunner = async (launch) => {
+    if (launch.file !== process.execPath) throw new Error('Unexpected probe executable')
+    const [action] = launch.args
+    if (action === 'usage') return { kind: 'exited', exitCode: 0, output: JSON.stringify({
+      reports: [], accountsWithoutUsage: [{ provider: 'anthropic' }], disabledCredentials: [], capacity: {}
+    }) }
+    if (action === 'models') return { kind: 'exited', exitCode: 0, output: JSON.stringify({ models: [
+      { provider: 'anthropic', kind: 'chat', selector: MODEL, name: 'Archive Test', cost: { output: 1 }, pricingStatus: 'fixed' }
+    ] }) }
+    throw new Error('Unexpected OMP probe')
+  }
+  vi.doMock('./agentProbeNode', async (original) => ({ ...await original<typeof AgentProbeNodeModule>(), runProcess: probe }))
+  vi.doMock('../agents/processTree', async (original) => ({
+    ...await original<typeof ProcessTreeModule>(),
+    killPtyTree: async ({ pid }: { pid: number }) => {
+      const pty = host.spawns.find(candidate => candidate.pid === pid)
+      if (pty === undefined) throw new Error('Cannot stop an unrelated process')
+      await Promise.resolve()
+      if (!pty.exited) { pty.kill(); pty.exit() }
+      return true
+    }
+  }))
+  cleanup(() => {
+    vi.doUnmock('./agentProbeNode')
+    vi.doUnmock('../agents/processTree')
+  })
+}
+
+function connectOmp(userData: string): void {
+  const db = openAppDatabase(userData)
+  try { createAgentRegistry({ db }).upsert({ kind: 'omp', executablePath: process.execPath, version: null, connectedVia: 'found' }) }
+  finally { db.close() }
+}
+
+async function cultArchive(): Promise<{ f: BridgeFixture; host: FakePtyHost; path: string }> {
+  const host = new FakePtyHost()
+  offlineOmp(host)
+  const f = await bridgeFixture()
+  vi.stubEnv('PI_CODING_AGENT_DIR', join(f.root, 'omp-agent'))
+  connectOmp(f.userData)
+  desktop.keepAwake.mockReturnValue(12)
+  desktop.startPty.mockResolvedValue(host)
+  const { path } = await track(f, 'archive')
+  await f.command(path, 'initializeRepository', { name: 'Archive' })
+  return { f, host, path }
+}
+
+it('binds Plan Forge to its actual workspace revision and refuses conclusion after an external edit', async () => {
+  const { f, host, path } = await cultArchive()
+  const { id: epicId } = await f.command<{ id: string }>(path, 'createEpic', { title: 'Catalogue plan' })
+  const cult = await cultCall<CultView>(f, 'create', { ...definition(path), archetype: 'plan_forge', targetEpicId: epicId, defaultCap: 6 })
+  const launched = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  expect(launched).toMatchObject({ run: { state: 'running' }, targetEpicId: epicId })
+  const magos = createDesktopClient({ env: host.last().spec.env })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'collecting', missingFixed: expect.arrayContaining(['security', 'quality']) } }
+  })
+  expect(await magos.request({ op: 'cult_summon_acolyte', args: { slotId: 'security', mission: 'Review the archive plan.' } }))
+    .toMatchObject({ ok: true })
+  const specialist = createDesktopClient({ env: host.last().spec.env })
+  expect(await specialist.request({ op: 'cult_conclude_service', args: { report: 'The inventory is isolated.' } }))
+    .toMatchObject({ ok: true, data: { reportStored: true } })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'collecting', missingFixed: expect.not.arrayContaining(['security']) } }
+  })
+  const memberId = (await cultCall<CultRunDetail[]>(f, 'runs', cult.id))[0]?.members.find(member => member.role === 'acolyte')?.chatId
+  if (memberId === undefined) throw new Error('Expected the reporting specialist')
+  const control = cultControlPath(f.userData, memberId)
+  await vi.waitFor(() => expect(JSON.parse(readFileSync(control, 'utf8'))).toMatchObject({
+    actions: expect.arrayContaining([expect.objectContaining({ action: 'shutdown' })])
+  }))
+  host.last().exit()
+  await f.command(path, 'updatePlanDraft', {
+    epicId, ops: [{ op: 'add_ticket', ref: 'amend', sprint: '1', ticket: { title: 'Audit the archive inventory' } }]
+  })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject({
+    ok: true, data: { planForge: { state: 'stale' } }
+  })
+  expect(await magos.request({ op: 'cult_conclude_run', args: { chronicle: 'Resolved.' } })).toMatchObject(refused('target_stale'))
+  const [run] = await cultCall<CultRunDetail[]>(f, 'runs', cult.id)
+  expect(run?.run).toMatchObject({ state: 'running', chronicle: null })
+  await cultCall(f, 'killNow', launched.run.id)
+})
+
+it('exposes approved folder access only to its live Magos and revokes it on stop', async () => {
+  const { f, host, path } = await cultArchive()
+  const { path: library } = await track(f, 'library')
+  await f.command(library, 'initializeRepository', { name: 'Library' })
+  const cult = await cultCall<CultView>(f, 'create', definition(path))
+  const launched = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  const magos = createDesktopClient({ env: host.last().spec.env })
+  const asked = await magos.request({ op: 'cult_petition', args: { kind: 'folder_access', folder: library, reason: 'Read the library plan.' } })
+  if (!asked.ok || !('petitionId' in asked.data)) throw new Error('Expected the live Magos folder petition')
+  expect(await cultCall<CultPetitionView>(f, 'decidePetition', asked.data.petitionId, true)).toMatchObject({ state: 'approved', folderPath: library })
+  const granted = await magos.request({ op: 'cult_status', args: {} })
+  if (!granted.ok || !('folderAccess' in granted.data)) throw new Error('Expected live granted folders')
+  expect(granted.data.folderAccess).toMatchObject([{ folder: library, tokenFile: expect.any(String) }])
+  const tokenFile = granted.data.folderAccess[0]!.tokenFile
+  const grantToken = readFileSync(tokenFile, 'utf8').trim()
+  expect(grantToken.length).toBeGreaterThan(0)
+  const readLibrary = async () => {
+    const workspace = openWorkspace({ repoRoot: library, homeDir: join(f.root, 'state'), grantToken,
+      role: 'reader', transport: 'cli', label: 'Offline library caller', autoReconcile: false })
+    try { return await workspace.getProject() } finally { workspace.close() }
+  }
+  expect(await readLibrary()).toMatchObject({ name: 'Library' })
+  const grants = () => f.command<GrantView[]>(library, 'listGrants')
+  const libraryGrant = (await grants()).find(grant => grant.active)
+  expect(libraryGrant).toMatchObject({ role: 'orchestrator', allowSave: false, active: true })
+
+  expect(await magos.request({ op: 'cult_summon_acolyte', args: { name: 'Acolyte Ivory', mission: 'Read the local archive.' } }))
+    .toMatchObject({ ok: true })
+  const acolyte = createDesktopClient({ env: host.last().spec.env })
+  expect(await acolyte.request({ op: 'cult_status', args: {} })).toMatchObject({ ok: true, data: { folderAccess: [] } })
+  await cultCall(f, 'killNow', launched.run.id)
+  expect(await grants()).toContainEqual(expect.objectContaining({ id: libraryGrant?.id, active: false }))
+  expect(existsSync(tokenFile)).toBe(false)
+  await expect(readLibrary()).rejects.toMatchObject({ code: 'unauthorized' })
+  expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
+})
+
+function memberControl(f: BridgeFixture, host: FakePtyHost, started: CultRunDetail, cultId: string) {
+  const { id: runId } = started.run
+  const [magos] = started.members
+  const request = createDesktopClient({ env: host.last().spec.env }).request
+  const runs = () => cultCall<CultRunDetail[]>(f, 'runs', cultId)
+  const pipeline = (request: { afterSeq?: number; limit: number; full?: boolean }) =>
+    cultCall<CultPipelinePage>(f, 'pipeline', runId, request)
+  return { runId, magos, request, runs, pipeline }
+}
+
+async function checkMemberOrders(f: BridgeFixture, host: FakePtyHost, context: ReturnType<typeof memberControl>): Promise<void> {
+  const { runId, magos, request, runs, pipeline } = context
+
+  expect(await request({ op: 'cult_summon_acolyte', args: { mission: 'Sort records.', model: 'anthropic/unlisted' } }))
+    .toMatchObject({ ok: false, error: { code: 'model_unavailable', details: { available: [MODEL] } } })
+  expect(host.spawns).toHaveLength(1)
+  const petition = await request({ op: 'cult_petition', args: { kind: 'acolytes', additional: 1, reason: 'More shelf space.' } })
+  if (!petition.ok || !('petitionId' in petition.data)) throw new Error('Expected a pending petition')
+  const { petitionId } = petition.data
+  expect(await runs()).toMatchObject([{ run: { cap: 3 }, petitions: [{ id: petitionId, state: 'pending' }] }])
+  expect(await cultCall<CultPetitionView>(f, 'decidePetition', petitionId, false)).toMatchObject({ state: 'denied', granted: null })
+  expect(await f.invoke('cults:decidePetition', petitionId, true, 1)).toMatchObject(refused('invalid_state'))
+  expect(await runs()).toMatchObject([{ run: { cap: 3 }, petitions: [{ id: petitionId, state: 'denied' }] }])
+
+  const before = await pipeline({ limit: 50 })
+  expect(before.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ eventKind: 'summoned', sender: expect.objectContaining({ chatId: magos?.chatId }) }),
+    expect.objectContaining({ eventKind: 'petition_denied' })
+  ]))
+  expect(await request({ op: 'cult_summon_acolyte', args: { name: 'Acolyte Brass', mission: 'Sort records.' } }))
+    .toMatchObject({ ok: true, data: { summoned: 'Acolyte Brass', model: MODEL } })
+  const member = (await runs())[0]?.members.find(candidate => candidate.role === 'acolyte')
+  expect(member).toMatchObject({ displayName: 'Acolyte Brass' })
+  const acolyte = createDesktopClient({ env: host.last().spec.env })
+  expect(await acolyte.request({ op: 'cult_petition', args: { kind: 'allow_save', reason: 'Save the catalogue.' } }))
+    .toMatchObject(refused('unauthorized'))
+  const body = 'Catalogue the drawer. '.repeat(35).trimEnd()
+  expect(await request({ op: 'cult_order_all', args: { body } })).toMatchObject({ ok: true, data: { recipients: ['Acolyte Brass'] } })
+  const page = await pipeline({ afterSeq: before.nextAfterSeq, limit: 1 })
+  expect(page).toMatchObject({ entries: [{ eventKind: 'summoned' }], hasMore: true })
+  expect((await pipeline({ afterSeq: page.nextAfterSeq, limit: 50 })).entries).toMatchObject([
+    { kind: 'order_all', text: body.slice(0, 600), truncated: true }
+  ])
+  const tail = await pipeline({ afterSeq: page.nextAfterSeq, limit: 50, full: true })
+  // The event has only a generic summary. This body can only come from the member mailbox in its workspace.
+  expect(tail.entries).toMatchObject([{
+    kind: 'order_all', text: body, truncated: false, messageIds: [expect.any(String)],
+    sender: { chatId: magos?.chatId }, recipients: [{ chatId: member?.chatId }]
+  }])
+  expect(await pipeline({ afterSeq: tail.nextAfterSeq, limit: 50 })).toMatchObject({ entries: [], hasMore: false })
+  expect(await f.invoke('cults:pipeline', runId, { limit: 50, endpointId: 'me_unowned' })).toMatchObject(refused('invalid_input'))
+}
+
+it('supervises real member control, pages owner-backed orders, and preserves the published Shrine and ended run on quit', async () => {
+  const { f, host, path } = await cultArchive()
+  const cult = await cultCall<CultView>(f, 'create', definition(path))
+  const started = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  expect(started.run).toMatchObject({ state: 'running', workDir: path, cap: 3 })
+  expect(started.members[0]).toMatchObject({ role: 'magos', model: MODEL })
+  expect(f.bridge.chats.busy()).toBe(true)
+  const context = memberControl(f, host, started, cult.id)
+  await checkMemberOrders(f, host, context)
+  const { request, runId } = context
+
+  const html = '<h1>Archive inventory</h1>'
+  const shrinePath = join(path, 'inventory.html')
+  writeFileSync(shrinePath, html)
+  writeFileSync(join(f.root, 'outside.html'), '<h1>Not this run</h1>')
+  const shrine = (bridge: BridgeFixture, id: string) => bridge.requestProtocol(SHRINE_SCHEME, new Request(shrineUrl(id, '1')))
+  expect((await shrine(f, runId)).status).toBe(404)
+  expect(await request({ op: 'cult_publish_shrine', args: { path: '../outside.html' } })).toMatchObject(refused('shrine_refused'))
+  expect(await request({ op: 'cult_publish_shrine', args: { path: 'inventory.html' } })).toMatchObject({ ok: true, data: { revision: '1' } })
+  expect(desktop.send).toHaveBeenCalledWith(CULT_EVENT_CHANNEL, expect.objectContaining({
+    type: 'run_changed', snapshot: expect.objectContaining({ run: expect.objectContaining({ id: runId }),
+      shrine: expect.objectContaining({ path: shrinePath, publishedBy: 'Magos Ferrum', revision: '1' }) })
+  }))
+  expect(desktop.closedWindowSend).not.toHaveBeenCalled()
+  const response = await shrine(f, runId)
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-security-policy')).toBe(SHRINE_HTML_CSP)
+  expect(await response.text()).toBe(html)
+  expect((await shrine(f, 'cr_unknown')).status).toBe(404)
+
+  await f.finish()
+  expect(host.spawns.map(pty => pty.exited)).toEqual([true, true])
+  expect(f.owners[0]?.killed).toBe(true)
+  const reopened = await bridgeFixture({ home: f.root })
+  expect(reopened.bridge.chats.busy()).toBe(false)
+  expect(await cultCall<CultRunDetail[]>(reopened, 'runs', cult.id)).toMatchObject([
+    { run: { id: runId, state: 'ended', endReason: 'interrupted' }, shrine: { revision: '1' } }
+  ])
+  expect(await (await shrine(reopened, runId)).text()).toBe(html)
+  await cultCall(reopened, 'delete', cult.id)
+  expect((await shrine(reopened, runId)).status).toBe(404)
+  expect(await reopened.invoke('cults:pipeline', runId, { limit: 50 })).toMatchObject(refused('not_found'))
+  expect(existsSync(shrinePath)).toBe(true)
+})

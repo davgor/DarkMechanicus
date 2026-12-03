@@ -111,6 +111,7 @@ export function createTestCtx(options: TestCtxOptions = {}): TestCtx {
         throw new Error(`This test context has no Git adapter for ${repo === null ? 'the root' : repo}.`)
       }),
     definitionOfDone: () => options.definitionOfDone ?? [],
+    gamedev: () => ({ setting: 'auto', detected: null, active: false }),
     repositories: () => options.repositories ?? null,
     repositoryEntries: () =>
       options.repositories?.map((name) => {

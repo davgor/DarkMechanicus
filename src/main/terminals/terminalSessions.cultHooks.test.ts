@@ -2,7 +2,7 @@
  * The hooks a cult supervisor drives member terminals with (`cultMemberEntries`): grants attached to and detached from
  * a running PTY (revoked with it, or not), and `endChat`'s graceful end typing the exit keys at once.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventually, startTerminal, terminalRig, type TerminalRig } from './__mocks__/terminalSessionsRig'
 
 let rig: TerminalRig
@@ -24,6 +24,49 @@ async function endKilled(chatId: string): Promise<void> {
   pty.exit()
   await ending
 }
+
+it('isolates a failing member observer and does not notify it after unsubscribe', async () => {
+  const launchError = new Error('launch observer failed'), exitError = new Error('exit observer failed')
+  const unlaunch = rig.sessions.onLaunch(() => { throw launchError })
+  const unexit = rig.sessions.onExit(() => { throw exitError })
+  const launched = vi.fn(), exited = vi.fn()
+  rig.sessions.onLaunch(launched)
+  rig.sessions.onExit(exited)
+  const chat = rig.newChat()
+
+  await startTerminal(rig, chat)
+  await endKilled(chat.id)
+  expect(rig.errors).toEqual([launchError, exitError])
+  expect(launched).toHaveBeenCalledExactlyOnceWith(chat.id)
+  expect(exited).toHaveBeenCalledExactlyOnceWith(chat.id)
+  unlaunch()
+  unexit()
+
+  await startTerminal(rig, chat)
+  await endKilled(chat.id)
+  expect(launched.mock.calls).toEqual([[chat.id], [chat.id]])
+  expect(exited.mock.calls).toEqual([[chat.id], [chat.id]])
+  expect(rig.errors).toEqual([launchError, exitError])
+  expect(rig.revoked).toEqual(['gr_1', 'gr_2'])
+})
+
+it('refuses a confirmed stop for a deleted scratch chat without affecting another live owner', async () => {
+  const removed = rig.newProjectless(), kept = rig.newChat()
+  await startTerminal(rig, removed)
+  const generation = rig.sessions.owner(removed)!
+  await endKilled(removed.id)
+  rig.store.deleteChat(removed)
+  await startTerminal(rig, kept)
+
+  await expect(rig.sessions.stop(removed, generation)).rejects.toMatchObject({
+    code: 'not_found', message: expect.stringContaining('project-less chats')
+  })
+  expect(rig.sessions.owner(kept)).not.toBeNull()
+  expect(rig.revoked).toEqual(['gr_1'])
+  expect(rig.host.last().kills).toBe(0)
+  await endKilled(kept.id)
+  expect(rig.revoked).toEqual(['gr_1', 'gr_2'])
+})
 
 describe('terminal sessions: grants of a running member terminal', () => {
   it('takes no grant for a chat without a running terminal, and none once its terminal is being stopped', async () => {

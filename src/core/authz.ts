@@ -25,6 +25,7 @@ export const CAPABILITIES = [
   'plan.decide_save',
   'profile.write',
   'project.definition_of_done',
+  'project.gamedev',
   'project.repositories',
   'ticket.status',
   'ticket.retry_grant',
@@ -160,7 +161,7 @@ const PLANNER_SHARED: Capability[] = [
  * reviews hold work to, so the session that accepts work cannot also redefine what done means: a planner or the
  * person at the desktop does. An orchestrator still reads it (getProject, and the acceptance node's packet).
  */
-const PLANNER_ONLY: Capability[] = ['project.definition_of_done']
+const PLANNER_ONLY: Capability[] = ['project.definition_of_done', 'project.gamedev']
 
 const PLANNER: Capability[] = [...PLANNER_SHARED, ...PLANNER_ONLY]
 

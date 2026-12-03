@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ReadinessView, TicketExecutionView } from '../../shared/domain/views'
 import { dropAcceptanceNodes } from '../../test/acceptanceNodes'
@@ -96,5 +98,34 @@ describe('ready tickets as work moves through the active sprint', () => {
 
     await agent.acceptAttempt({ attemptId: claim.attempt.id })
     expect(await view()).toEqual({ ready: ['later', 'side'], blocked: [], inFlight: [] })
+  })
+})
+
+describe('gamedev guidance on a work ticket claim', () => {
+  let harness: Harness
+
+  beforeEach(() => { harness = createHarness() })
+  afterEach(() => { harness.cleanup() })
+
+  it.each(['active', 'off', 'non-game', 'unknown pack root'] as const)('handles %s', async (scenario) => {
+    const packRoot = join(harness.homeDir, 'gamedev-skills')
+    const agent = harness.open('orchestrator', scenario === 'unknown pack root' ? {} : { gamedevPackRoot: packRoot })
+    const plan = await plannedEpic(agent)
+    if (scenario !== 'non-game') {
+      mkdirSync(join(harness.root, 'Assets'))
+      mkdirSync(join(harness.root, 'ProjectSettings'))
+      writeFileSync(join(harness.root, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.3.2f1\n')
+    }
+    if (scenario === 'off') await harness.open('desktop').setGamedevSkills({ setting: 'off' })
+
+    const run = await agent.startRun({ epicId: plan.epicId })
+    const { packet } = issued(await agent.claimTicket({ runId: run.id, ticketId: plan.ticket('first'), worker: { label: 'w' } }))
+    if (scenario === 'active') {
+      expect(packet.gamedev?.instructions).toContain('Unity 6000.3.2f1')
+      expect(packet.gamedev?.instructions).toContain('Official agent surface: Unity CLI')
+      expect(packet.gamedev?.instructions).toContain(join(packRoot, 'router', 'SKILL.md'))
+    } else {
+      expect(packet).not.toHaveProperty('gamedev')
+    }
   })
 })
