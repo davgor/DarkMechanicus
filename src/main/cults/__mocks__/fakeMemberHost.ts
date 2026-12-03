@@ -64,7 +64,7 @@ export class FakeMemberHost implements CultMemberHost {
 
   constructor(private readonly deps: FakeMemberHostDeps) {}
 
-  /** Makes the next start fail as a process that cannot spawn. */
+  /** Makes the next start fail with `message`, as a process that cannot spawn. */
   failNextStart(message: string): void {
     this.failure = message
   }
@@ -92,7 +92,7 @@ export class FakeMemberHost implements CultMemberHost {
     if (this.failure !== null) {
       const message = this.failure
       this.failure = null
-      return { state: 'failed', message: `The member's chat did not start (${message}).` }
+      return { state: 'failed', message }
     }
     const member = await this.launch(chat, input)
     for (const listener of this.launches) listener(chat.id)
