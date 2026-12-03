@@ -127,8 +127,11 @@ describe('Kanban cards in db mode', () => {
   })
 })
 
-/** Stage the full history through the services. Replay needs only the final batch of portable records. */
-function richBoard(s: Sessions): { done: string; open: KanbanPacket } {
+/**
+ * A card edited, kicked back once and approved, and a second card claimed and still open: the full history staged
+ * through the services and exported in one flush, so the records hold the same files the per-command flushes write.
+ */
+async function richBoard(s: Sessions): Promise<{ done: string; open: KanbanPacket }> {
   const desktop = s.desktop.ctx()
   const orchestrator = s.orchestrator.ctx()
   const card = createKanbanCard(desktop, { title: 'Ship the export', body: 'Write it.', priority: 'high' })
@@ -147,14 +150,14 @@ function richBoard(s: Sessions): { done: string; open: KanbanPacket } {
   const other = createKanbanCard(desktop, { title: 'Still running' })
   playKanbanCard(desktop, { cardId: other.id })
   const open = claimKanbanCard(orchestrator, { cardId: other.id })
+  expect(await s.desktop.flushPortableState()).toMatchObject({ failed: 0, errors: [] })
   return { done: card.id, open }
 }
 
 describe('importing Kanban records into a fresh database', () => {
   it('rebuilds the same board and the same cards from the records', async () => {
     const s = await sessions('repo')
-    const { done, open } = richBoard(s)
-    expect(await s.desktop.flushPortableState()).toMatchObject({ failed: 0, errors: [] })
+    const { done, open } = await richBoard(s)
     const cloneRoot = harness.cloneTracked()
     expect(existsSync(join(recordsDir(cloneRoot), 'local'))).toBe(false)
     const clone = harness.open('desktop', { root: cloneRoot })
@@ -183,9 +186,7 @@ describe('importing Kanban records into a fresh database', () => {
 
   it('keeps an open attempt from another computer, which this computer refuses to report on', async () => {
     const s = await sessions('repo')
-    const card = await s.desktop.createKanbanCard({ title: 'Still running' })
-    await s.desktop.playKanbanCard({ cardId: card.id })
-    const open = await s.orchestrator.claimKanbanCard({ cardId: card.id })
+    const { open } = await richBoard(s)
     const cloneRoot = harness.cloneTracked()
     const cloneAgent = harness.open('orchestrator', { root: cloneRoot })
     const original = await s.desktop.getKanbanCard({ cardId: open.cardId })
