@@ -24,12 +24,22 @@ const BUNDLED_PLUGINS = ['computer-use@openai-bundled', 'unified-computer-use@op
 /**
  * Each turn keyword and the golden it replays: `[approval]` a command approval (declined, it goes on as
  * `approval_decline` did, on the held command), `[approval_file]` a file change approval, `[question]` a
- * request_user_input form, `[interrupt]` a reply that holds until `turn/interrupt`, `[steer]` one that holds until
- * `turn/steer`, `[plan]` the partly synthetic plan and diff turn. Any other turn replays `turn_text`.
+ * request_user_input form, `[questions]` the same request asking SECOND_QUESTION too, `[interrupt]` a reply that holds
+ * until `turn/interrupt`, `[steer]` one that holds until `turn/steer`, `[plan]` the partly synthetic plan and diff turn.
+ * Any other turn replays `turn_text`.
  */
 const SCENARIOS = {
-  approval: 'approval_command', approval_file: 'approval_file', question: 'question', interrupt: 'interrupt', steer: 'steer', plan: 'plan_diff.synthetic'
+  approval: 'approval_command', approval_file: 'approval_file', question: 'question', questions: 'question', interrupt: 'interrupt', steer: 'steer',
+  plan: 'plan_diff.synthetic'
 }
+/**
+ * `[questions]`' second question, asked after the recorded colour one in the same request, so a GUI chat shows a form.
+ * Synthetic: the probe's model asked one question per request; its shape is the recorded one's.
+ */
+const SECOND_QUESTION = Object.freeze({
+  id: 'size', header: 'Size', question: 'Which size do you want?', isOther: false, isSecret: false,
+  options: [{ label: 'Small', description: 'Choose small.' }, { label: 'Large', description: 'Choose large.' }]
+})
 /** The approval requests a decision answers, and the decisions that refuse it: `cancel` also ends the turn. */
 const APPROVALS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'])
 const DECLINES = new Set(['decline', 'cancel'])
@@ -157,11 +167,33 @@ function interruptTail(like) {
   return tail(goldenTurn('interrupt'), (frame, requests) => requests.get(frame.id) === 'turn/interrupt', like)
 }
 
-/** A golden line of `turn` as the frame this run sends: on the live thread and turn, emitted now. */
+/** The recorded item ids a golden carries: agent messages (`msg_…`), tool calls (`call_…`) and commands (`exec-…`). */
+const ITEM_ID = /"((?:msg_|call_|exec-)[^"]*)"/g
+
+/** `line` with each recorded item id given `suffix` (an id that already carries it is left alone). */
+function ownItems(line, suffix) {
+  return suffix ? line.replace(ITEM_ID, (whole, id) => (id.endsWith(suffix) ? whole : `"${id}${suffix}"`)) : line
+}
+
+/**
+ * A golden line of `turn` as the frame this run sends: on the live thread and turn, emitted now, and with its item ids
+ * the live turn's own (`idSuffix`), so a line from another golden (a decline or interrupt tail) gets them too.
+ */
 function liveLine(line, turn, live) {
-  const frame = JSON.parse(line.replaceAll(turn.threadId, live.threadId).replaceAll(turn.turnId, live.turnId))
+  const frame = JSON.parse(ownItems(line.replaceAll(turn.threadId, live.threadId).replaceAll(turn.turnId, live.turnId), live.idSuffix))
   if (frame.emittedAtMs !== undefined) frame.emittedAtMs = Date.now()
   return frame
+}
+
+/** `turn` with its request_user_input request asking SECOND_QUESTION after the recorded question (`[questions]`). */
+function withSecondQuestion(turn) {
+  const lines = turn.lines.map((line) => {
+    const frame = JSON.parse(line)
+    if (frame.method !== 'item/tool/requestUserInput') return line
+    frame.params.questions = [...frame.params.questions, SECOND_QUESTION]
+    return JSON.stringify(frame)
+  })
+  return { ...turn, lines }
 }
 
 /**
@@ -172,7 +204,7 @@ function liveLine(line, turn, live) {
  * names (SCENARIOS) on its thread and a fresh turn id, holding at each server request until the client answers it, and
  * at a recorded `turn/interrupt` or `turn/steer` until the client sends one. `config/read`, `plugin/list` and
  * `mcpServerStatus/list` report this run's `-c` overrides, so a containment check fails without them. With
- * FAKE_AGENT_CONTROL_LOG, every frame received is recorded there as the client sent it.
+ * FAKE_AGENT_CONTROL_LOG, every frame received is recorded there as the client sent it, with the turn then running.
  */
 export class CodexAppServer {
   threads = new Set()
@@ -200,8 +232,10 @@ export class CodexAppServer {
     ])
   }
 
+  /** Logs `frame` (FAKE_AGENT_CONTROL_LOG) with the turn running as it arrived (`activeTurnId`, null for none), then handles it. */
   receive(frame) {
-    if (this.env.FAKE_AGENT_CONTROL_LOG) appendFileSync(this.env.FAKE_AGENT_CONTROL_LOG, `${JSON.stringify({ pid: process.pid, at: Date.now(), frame })}\n`)
+    const entry = { pid: process.pid, at: Date.now(), activeTurnId: this.active?.turnId ?? null, frame }
+    if (this.env.FAKE_AGENT_CONTROL_LOG) appendFileSync(this.env.FAKE_AGENT_CONTROL_LOG, `${JSON.stringify(entry)}\n`)
     if (frame.method === undefined) this.answered(frame)
     else if (frame.id !== undefined) this.request(frame)
   }
@@ -247,8 +281,14 @@ export class CodexAppServer {
     if (this.active) return this.write(refusal(id, 'a turn is already running on this thread'))
     const text = (params.input ?? []).filter((item) => item?.type === 'text').map((item) => item.text).join('\n')
     const keyword = [...text.matchAll(/\[([a-z_]+)\]/g)].map((match) => match[1]).find((key) => Object.hasOwn(SCENARIOS, key))
-    const turn = goldenTurn(SCENARIOS[keyword] ?? 'turn_text')
-    this.active = { turn, lines: turn.lines, index: 0, requestId: id, threadId: params.threadId, turnId: randomUUID(), waiting: null, serverIds: new Map() }
+    const recorded = goldenTurn(SCENARIOS[keyword] ?? 'turn_text')
+    const turn = keyword === 'questions' ? withSecondQuestion(recorded) : recorded
+    const turnId = randomUUID()
+    // With FAKE_AGENT_CONTINUE_TURNS (the built-app e2e) each turn's items are its own, so a reply never replaces an
+    // earlier turn's. Its lines carry them already, so a refusal finds the held item by the id it was asked with.
+    const idSuffix = this.env.FAKE_AGENT_CONTINUE_TURNS === '1' ? `-${turnId}` : ''
+    const lines = turn.lines.map((line) => ownItems(line, idSuffix))
+    this.active = { turn, lines, index: 0, requestId: id, threadId: params.threadId, turnId, idSuffix, waiting: null, serverIds: new Map() }
     this.pump()
   }
 

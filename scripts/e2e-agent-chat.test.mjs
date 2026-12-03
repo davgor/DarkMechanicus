@@ -23,8 +23,12 @@ import {
   canAskToQuit,
   castStates,
   chatLaunches,
+  codexAnswers,
+  codexCatalog,
   codexLaunches,
   codexThreadOpens,
+  codexTurnControls,
+  codexTurnStart,
   codexTurnStarts,
   checklistProblems,
   claudeSessionPath,
@@ -66,6 +70,7 @@ import {
   resumedTranscript,
   runStep,
   seededAgents,
+  sessionEnv,
   sendToChild,
   sha12,
   siteFile,
@@ -351,7 +356,7 @@ describe('writeShim: fake-omp', () => {
 })
 
 describe('seededAgents', () => {
-  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd' }
+  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd', codex: 'C:\\run\\shim\\fake-codex.cmd' }
 
   it('connects the claude fake alone by default, and the omp fake beside it for --agent omp or when asked to', () => {
     expect(seededAgents(shims, 'claude')).toEqual([{ kind: 'claude', executablePath: shims.claude, version: '2.1.329' }])
@@ -361,6 +366,11 @@ describe('seededAgents', () => {
     ]
     expect(seededAgents(shims, 'omp')).toEqual(both)
     expect(seededAgents(shims, 'claude', true)).toEqual(both)
+  })
+
+  it('connects only the codex fake, by its shim, for --agent codex (DM-1102: "only Codex signed in")', () => {
+    expect(seededAgents(shims, 'codex')).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
+    expect(seededAgents(shims, 'codex', true)).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
   })
 })
 
@@ -565,9 +575,11 @@ describe('fakeAgentPids', () => {
       { mode: 'tui', pid: 13, argv: [] },
       { mode: 'omp', pid: 14, argv: ['--mode', 'rpc'] },
       { mode: 'arbiter', pid: 15, argv: ['-p', '--output-format', 'json'] },
-      { mode: 'claude', pid: 12, argv: ['-p'] }
+      { mode: 'claude', pid: 12, argv: ['-p'] },
+      // A Codex GUI chat's `app-server` is long-lived too, so quit and cleanup checks wait for it (DM-1102).
+      { mode: 'codex', pid: 16, argv: ['app-server'] }
     ].map(line).join('\r\n')
-    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14])
+    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14, 16])
     expect(fakeAgentPids('')).toEqual([])
   })
 
@@ -680,15 +692,81 @@ describe('pngSize', () => {
   })
 })
 
-describe('parseArgs: codex-toggle (DM-1101)', () => {
-  it('runs codex-toggle only when named or with --agent codex, which it implies and which runs nothing else', () => {
-    const phases = ['codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back']
-    expect(parseArgs(['--out', 'x']).keys).not.toContain('codex-toggle')
-    expect(parseArgs(['--out', 'x', '--steps', 'codex-toggle'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
-    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
-    expect(stepPhases(['codex-toggle']).map((phase) => phase.name)).toEqual(phases)
-    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit'])).toThrow('--agent codex runs only ready, codex-toggle; quit drive another fake.')
+describe('parseArgs: codex steps (DM-1101, DM-1102)', () => {
+  const CODEX = ['codex-new-chat', 'codex-stream', 'codex-approval', 'codex-question', 'codex-stop', 'codex-steer', 'codex-model', 'codex-toggle', 'codex-quit']
+
+  it('excludes every codex step from the default run, and runs them all in order with --agent codex', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('codex-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', ...CODEX] })
+    expect(parseArgs(['--out', 'x', '--agent', 'codex', '--steps', CODEX.join(',')])).toMatchObject({ agent: 'codex', keys: ['ready', ...CODEX] })
+    expect(parseArgs(['--out', 'x', '--steps', 'codex-stream'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-stream'] })
+  })
+
+  it('gives each codex step a stated deadline and keeps codex-toggle in three phases', () => {
+    const phases = stepPhases(CODEX)
+    expect(phases.map((phase) => phase.name)).toEqual([...CODEX.slice(0, 7), 'codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back', 'codex-quit'])
+    expect(phases.every((phase) => Number.isInteger(phase.deadlineMs) && phase.deadlineMs >= 10_000 && phase.deadlineMs <= 20_000)).toBe(true)
+  })
+
+  it('refuses any other step under --agent codex, and a codex step under any other agent', () => {
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit']))
+      .toThrow(`--agent codex runs only ready, ${CODEX.join(', ')}; quit drive another fake.`)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'new-chat'])).toThrow('new-chat drive another fake.')
     expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'codex-toggle'])).toThrow('codex-toggle drive the codex fake: use --agent codex.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'codex-new-chat,codex-quit'])).toThrow('codex-new-chat, codex-quit drive the codex fake: use --agent codex.')
+  })
+
+  it('sets the control log for codex steps alone among the plain chat steps', () => {
+    const root = 'C:\\tmp\\run'
+    for (const key of CODEX) expect(sessionEnv({}, root, ['ready', key]).FAKE_AGENT_CONTROL_LOG).toBe(join(root, 'fake-controls.jsonl'))
+    expect(sessionEnv({}, root, ['ready', 'new-chat', 'stream', 'quit']).FAKE_AGENT_CONTROL_LOG).toBeUndefined()
+    expect(sessionEnv({}, root, ['ready', 'codex-stream'])).toMatchObject({ FAKE_AGENT_CONTINUE_TURNS: '1', CODEX_HOME: join(root, 'home', '.codex') })
+  })
+})
+
+describe('codex step helpers (DM-1102)', () => {
+  const T = '01a237c7-a863-7f73-9160-82ca45e22707'
+  const turnA = 'aaaaaaaa-0000-4000-8000-000000000001'
+  const turnB = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const input = (text) => [{ type: 'text', text }]
+  const controls = [
+    { pid: 2, at: 1, activeTurnId: null, frame: { id: 0, method: 'initialize', params: {} } },
+    { pid: 2, at: 2, activeTurnId: null, frame: { id: 2, method: 'turn/start', params: { threadId: T, input: input('hello'), approvalsReviewer: 'user' } } },
+    { pid: 2, at: 3, activeTurnId: turnA, frame: { id: 0, result: { decision: 'accept' } } },
+    { pid: 2, at: 4, activeTurnId: turnA, frame: { id: 3, method: 'turn/interrupt', params: { threadId: T, turnId: turnA } } },
+    { pid: 2, at: 5, activeTurnId: turnB, frame: { id: 4, method: 'turn/steer', params: { threadId: T, expectedTurnId: turnA, input: input('steer') } } },
+    { pid: 2, at: 6, activeTurnId: null, frame: { id: 5, method: 'turn/start', params: { threadId: T, input: input('hello'), model: 'gpt-6.2-astra', effort: 'high' } } },
+    { pid: 2, at: 7, activeTurnId: turnB, frame: { id: 1, result: { answers: { colour: { answers: ['Blue'] } } } } },
+    { pid: 2, at: 8, activeTurnId: null, frame: { id: 9, error: { code: -1, message: 'no' } } }
+  ].map(line).join('\n')
+
+  it('reads the answers to the fake\'s own requests, in order, leaving out requests and errors', () => {
+    expect(codexAnswers(controls)).toEqual([
+      { pid: 2, id: 0, result: { decision: 'accept' } },
+      { pid: 2, id: 1, result: { answers: { colour: { answers: ['Blue'] } } } }
+    ])
+    expect(codexAnswers('')).toEqual([])
+  })
+
+  it('finds the last turn/start for a message, with its model and effort', () => {
+    expect(codexTurnStart(controls, 'hello')).toEqual({ pid: 2, id: 5, params: { threadId: T, input: input('hello'), model: 'gpt-6.2-astra', effort: 'high' } })
+    expect(codexTurnStart(controls, 'steer')).toBeNull()
+  })
+
+  it('reads interrupts and steers with the turn they named beside the one the fake was running', () => {
+    expect(codexTurnControls(controls, 'turn/interrupt')).toEqual([{ pid: 2, threadId: T, named: turnA, active: turnA, input: null }])
+    expect(codexTurnControls(controls, 'turn/steer')).toEqual([{ pid: 2, threadId: T, named: turnA, active: turnB, input: input('steer') }])
+  })
+
+  it('lists the fake catalog as the models golden records it, hidden models left out', () => {
+    const golden = [
+      { id: 1, result: {} },
+      { id: 2, result: { data: [{ model: 'm-1', displayName: 'M 1' }, { model: 'm-2', displayName: 'M 2', hidden: true }, { model: 'm-3', displayName: 'M 3', hidden: false }] } }
+    ].map(line).join('\n')
+    expect(codexCatalog(golden)).toEqual([{ id: 'm-1', name: 'M 1' }, { id: 'm-3', name: 'M 3' }])
+    const recorded = codexCatalog(readFileSync(resolve('src/main/agentChat/__fixtures__/codex/models.out.jsonl'), 'utf8'))
+    expect(recorded.map((model) => model.id)).toContain('gpt-6.2-astra')
+    expect(recorded[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' })
   })
 })
 

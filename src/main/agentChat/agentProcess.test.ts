@@ -278,11 +278,27 @@ it('escalates a real process tree ignoring EOF and kills both wrapper and fake d
   const logged = JSON.parse(readFileSync(join(scratch, 'fake.jsonl'), 'utf8')) as { pid: number }
   expect(descendant.pid).toBe(logged.pid)
   expect(descendant.pid).not.toBe(runner.pid)
+  let exitedAt: number | null = null
+  const ended = exited(runner).then((exit) => { exitedAt = performance.now(); return exit })
+  const killTree = processTree.killProcessTree
+  const escalations: { at: number; exitedBefore: boolean }[] = []
+  vi.spyOn(processTree, 'killProcessTree').mockImplementation((child, overrides) => {
+    escalations.push({ at: performance.now(), exitedBefore: exitedAt !== null })
+    return killTree(child, overrides)
+  })
   const start = performance.now()
   await runner.stop()
-  expect(performance.now() - start).toBeLessThan(5_000)
+  // stop() is bounded by its own 5 s deadline timer, armed inside stop(); the old `elapsed < 5000` read a second clock
+  // from an earlier origin, so it failed (CI run 47027839490: 5000.51 ms) whenever that deadline fired on time. What
+  // the test means: EOF did not end the wrapper; stop() escalated to one tree kill while it still ran, at its 3 s
+  // escalation timer, and that kill took down the wrapper and its descendant. The tree kill may finish after the
+  // deadline let stop() return, so the exits are awaited, not raced.
+  expect(escalations).toHaveLength(1)
+  expect(escalations[0].exitedBefore).toBe(false)
+  expect(escalations[0].at - start).toBeGreaterThanOrEqual(2_900)
+  await ended
   expect(() => process.kill(runner.pid!, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
-  expect(() => process.kill(logged.pid, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
+  await vi.waitFor(() => expect(() => process.kill(logged.pid, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' })), { timeout: 5_000, interval: 50 })
 })
 
 it('cleans a naturally ended POSIX group immediately and never checks its id again at delayed disposal', async () => {

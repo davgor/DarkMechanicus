@@ -377,13 +377,62 @@ describe('the app-server control log', () => {
     send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('[approval]') } })
     send({ id: 0, result: { decision: 'decline' } })
     send({ method: 'initialized' })
-    const records = readFileSync(log, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as { pid: number; at: number; frame: Frame })
+    const records = readFileSync(log, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as { pid: number; at: number; activeTurnId: string | null; frame: Frame })
     expect(records.map((record) => record.frame)).toEqual([
       { id: 0, method: 'initialize', params: {} }, { id: 1, method: 'thread/start', params: {} },
       { id: 3, method: 'turn/start', params: { threadId: live, input: text('[approval]') } }, { id: 0, result: { decision: 'decline' } }, { method: 'initialized' }
     ])
     expect(records.every((record) => record.pid === process.pid && record.at > 0)).toBe(true)
+    expect(records.map((record) => record.activeTurnId)).toEqual([null, null, null, expect.any(String), null])
     server().send({ id: 1, method: 'model/list', params: {} })
     expect(existsSync(join(scratch, 'none.jsonl'))).toBe(false)
+  })
+})
+
+describe('the app-server in the built-app e2e (DM-1102)', () => {
+  const msgIds = (frames: Frame[]): string[] => [...new Set(JSON.stringify(frames).match(/msg_[^"]*/g) ?? [])]
+
+  it('asks the [questions] form: the recorded colour question, then a second synthetic size question, in one request', () => {
+    const { send, thread } = server()
+    const live = thread()
+    const held = send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('[questions]') } }).at(-1)!
+    const recorded = golden('question').find((frame) => frame.method === 'item/tool/requestUserInput')!.params as unknown as { questions: object[] }
+    expect(held).toMatchObject({ id: 0, method: 'item/tool/requestUserInput' })
+    expect((held.params as unknown as { questions: object[] }).questions).toEqual([...recorded.questions, {
+      id: 'size', header: 'Size', question: 'Which size do you want?', isOther: false, isSecret: false,
+      options: [{ label: 'Small', description: 'Choose small.' }, { label: 'Large', description: 'Choose large.' }]
+    }])
+    const answered = send({ id: 0, result: { answers: { colour: { answers: ['Blue'] }, size: { answers: ['Large'] } } } })
+    expect(answered[0]).toMatchObject({ method: 'serverRequest/resolved', params: { requestId: 0 } })
+    expect(answered.at(-1)!.params!.turn!.status).toBe('completed')
+  })
+
+  it('keeps the recorded item ids by default, and gives each turn its own with FAKE_AGENT_CONTINUE_TURNS', () => {
+    const plain = server()
+    const onPlain = plain.thread()
+    const first = plain.send({ id: 3, method: 'turn/start', params: { threadId: onPlain, input: text('one') } })
+    expect(msgIds(first)).toEqual(msgIds(golden('turn_text')))
+    const { send, thread } = server([], { FAKE_AGENT_CONTINUE_TURNS: '1' })
+    const live = thread()
+    const turns = [4, 5].map((id) => send({ id, method: 'turn/start', params: { threadId: live, input: text('again') } }))
+    const [one, two] = turns.map(msgIds)
+    expect(one).toHaveLength(1)
+    expect(one[0]).toBe(`${msgIds(golden('turn_text'))[0]}-${turns[0][0].result!.turn.id}`)
+    expect(two[0]).not.toBe(one[0])
+    expect(turns[1].filter((frame) => frame.method === 'item/agentMessage/delta').map((frame) => frame.params!.delta).join('')).toBe('pong')
+  })
+
+  it('declines a held command on its own item id with FAKE_AGENT_CONTINUE_TURNS', () => {
+    const { send, thread } = server([], { FAKE_AGENT_CONTINUE_TURNS: '1' })
+    const live = thread()
+    const started = send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('[approval]') } })
+    const turn = started[0].result!.turn.id
+    const itemId = (started.at(-1)!.params as unknown as { itemId: string }).itemId
+    expect(itemId.endsWith(`-${turn}`)).toBe(true)
+    const declined = send({ id: 0, result: { decision: 'decline' } })
+    const completed = declined.filter((frame) => frame.method === 'item/completed').map((frame) => (frame.params as unknown as { item: { id: string; status?: string } }).item)
+    expect(completed.find((item) => item.id === itemId)).toMatchObject({ status: 'declined' })
+    expect(completed.every((item) => item.id.endsWith(`-${turn}`) || !/^(msg_|call_|exec-)/.test(item.id))).toBe(true)
+    expect(declined.at(-1)!.params!.turn!.status).toBe('completed')
   })
 })
