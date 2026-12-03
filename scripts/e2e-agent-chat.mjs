@@ -1532,11 +1532,21 @@ export function assertCodexResumeArgv(argv, threadId) {
   return { model: model[1] ?? null }
 }
 
-/** The `thread/start` and `thread/resume` requests the fake codex received (`FAKE_AGENT_CONTROL_LOG`), in order. */
-export function codexThreadOpens(controlText) {
+/** The frames the fake codex received (`FAKE_AGENT_CONTROL_LOG`) whose method is in `methods`, in order. */
+function controlFrames(controlText, methods) {
   return controlText.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
-    .filter((entry) => entry.frame?.method === 'thread/start' || entry.frame?.method === 'thread/resume')
+    .filter((entry) => methods.includes(entry.frame?.method))
     .map((entry) => ({ pid: entry.pid, method: entry.frame.method, threadId: entry.frame.params?.threadId ?? null }))
+}
+
+/** The `thread/start` and `thread/resume` requests the fake codex received, in order. */
+export function codexThreadOpens(controlText) {
+  return controlFrames(controlText, ['thread/start', 'thread/resume'])
+}
+
+/** The `turn/start` requests the fake codex received, in order, with the thread each ran on. */
+export function codexTurnStarts(controlText) {
+  return controlFrames(controlText, ['turn/start'])
 }
 
 /**
@@ -1606,7 +1616,7 @@ async function codexToggleTerminal(session, signal) {
 
 /**
  * `codex-toggle` phase 3: GUI, confirmed in the app's native dialog, stops the terminal and the GUI resumes the same
- * thread with `thread/resume` (never a second `thread/start`), and a new turn answers there.
+ * thread with `thread/resume` (never a second `thread/start`) in a new app-server, where a new turn runs to its end.
  */
 async function codexToggleBack(session, signal) {
   if (session.dialogs === null) throw new Error('codex-toggle answers a native dialog through Windows UI Automation; it runs on Windows only.')
@@ -1615,17 +1625,24 @@ async function codexToggleBack(session, signal) {
   await session.dialogs.request({ op: 'watch', pid: terminal.pid })
   const confirm = await answerTerminalStop(session, signal, 'Stop terminal and switch', 'e2e-codex-toggle-dialog.png')
   await until(session, signal, guiResumed, session.folderPath, chatId)
-  const shown = await sendInChat(session, signal, { chatId, text: 'again', reply: CODEX_REPLY })
+  // The fake replays one golden turn whose item ids repeat every turn, so its second `pong` updates the first bubble
+  // instead of adding one: the turn's end on the resumed thread is checked, not a new reply bubble.
+  await until(session, signal, composeAndSend, chatId, 'again')
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: 'again' })
   const terminalExit = await session.dialogs.request({ op: 'exitTime', pid: terminal.pid })
   if (!terminalExit.exited) throw new Error('The codex terminal is still running after the switch to the GUI.')
-  const pids = assertCodexSameThread(codexThreadOpens(readControls(session)), threadId)
+  const controls = readControls(session)
+  const pids = assertCodexSameThread(codexThreadOpens(controls), threadId)
+  const turns = codexTurnStarts(controls).filter((start) => start.pid === pids.resumed)
+  if (turns.length !== 1 || turns[0].threadId !== threadId) throw new Error(`The resumed app-server's turns are ${JSON.stringify(turns)}, not one on ${threadId}.`)
   const { gui } = codexLaunches(readLog(session))
   if (gui.length !== 2 || gui[1].pid !== pids.resumed || gui[1].at < terminalExit.exitMs) {
     throw new Error(`The GUI did not resume in a new app-server after the terminal exited: ${JSON.stringify({ gui, terminalExit })}`)
   }
   const record = await page(session, chatRecord, session.folderPath, { id: chatId })
   if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
-  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed: { pid: pids.resumed, at: gui[1].at }, messages: shown.messages,
+  const shown = await page(session, guiShows, chatId, 'again', CODEX_REPLY)
+  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed: { pid: pids.resumed, at: gui[1].at, turn: turns[0] }, messages: shown.messages,
     screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-back') }
 }
 

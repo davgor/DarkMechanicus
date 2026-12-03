@@ -25,6 +25,7 @@ import {
   chatLaunches,
   codexLaunches,
   codexThreadOpens,
+  codexTurnStarts,
   checklistProblems,
   claudeSessionPath,
   consoleText,
@@ -644,6 +645,7 @@ describe('codex-toggle helpers (DM-1101)', () => {
     const opens = codexThreadOpens(controls)
     expect(opens).toEqual([{ pid: 2, method: 'thread/start', threadId: null }, { pid: 5, method: 'thread/resume', threadId: T }])
     expect(assertCodexSameThread(opens, T)).toEqual({ gui: 2, resumed: 5 })
+    expect(codexTurnStarts(controls)).toEqual([{ pid: 2, method: 'turn/start', threadId: T }])
     expect(() => assertCodexSameThread(opens, U)).toThrow(`thread/resume ${U}`)
     expect(() => assertCodexSameThread([opens[0], { ...opens[1], pid: 2 }], T)).toThrow('from two processes')
     expect(() => assertCodexSameThread([opens[0], { pid: 5, method: 'thread/start', threadId: null }], T)).toThrow('Expected')
