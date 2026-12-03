@@ -428,14 +428,15 @@ function selectChip(name) {
 }
 
 function watchShown(name) {
-  const tab = [...document.querySelectorAll('.cult-comms-tab [role="tab"]')].find((entry) => entry.textContent.includes(name))
+  const tab = [...document.querySelectorAll('.cult-comms-tab [role="tab"]')].find((entry) => entry.textContent.includes(name)) ?? null
   const section = document.querySelector('.cult-comms section.agent-chat')
-  return {
-    ok: !!tab && tab.getAttribute('aria-selected') === 'true' && tab.textContent.includes('watch only') &&
-      section?.getAttribute('data-watch-only') === 'true' && section.getAttribute('aria-label') === `${name} chat`,
-    tab: tab?.textContent ?? null, watchOnly: section?.getAttribute('data-watch-only') ?? null, label: section?.getAttribute('aria-label') ?? null,
-    composer: !!section?.querySelector('textarea')
+  const seen = {
+    tab: tab === null ? null : tab.textContent, selected: tab !== null && tab.getAttribute('aria-selected') === 'true',
+    watchOnly: section === null ? null : section.getAttribute('data-watch-only'), label: section === null ? null : section.getAttribute('aria-label'),
+    composer: section !== null && section.querySelector('textarea') !== null
   }
+  const ok = seen.selected && seen.tab.includes('watch only') && seen.watchOnly === 'true' && seen.label === `${name} chat`
+  return { ok, ...seen }
 }
 
 function countdown() {
@@ -521,21 +522,23 @@ async function startRun(session) {
   return { runId: session.runId, workDir: run.run.workDir, magos: session.magos, streamed }
 }
 
+/** The page's roster strip with an acolyte chip: main lists a summoned member before its push reaches the page. */
+function acolyteChip() {
+  const chip = [...document.querySelectorAll('.cult-roster-strip button.cult-chip:not(.is-magos)')][0]
+  return { ok: !!chip, chips: document.querySelectorAll('.cult-roster-strip button.cult-chip').length }
+}
+
 async function pauseAndWatch(session) {
-  const run = await untilPage(session, 'acolyte summoned', 4 * 60_000, async (cultId) => {
-    const found = await (async () => window.dm.cults.runs(cultId))()
-    const members = found.ok ? found.data[0]?.members ?? [] : []
-    return { ok: members.some((member) => member.role === 'acolyte'), members: members.length }
-  }, session.cultId)
+  await untilPage(session, 'acolyte on the roster', 4 * 60_000, acolyteChip)
   await untilPage(session, 'Pause', 10_000, clickIn, '.cult-command-bar', 'Pause')
   await untilPage(session, 'run paused', 15_000, (state) => {
     const badge = document.querySelector('.cult-run-state')?.textContent
     return { ok: badge === state, badge }
   }, 'Paused')
-  log(session, `paused (acolyte joined; roster ${run.members})`)
   const detail = await inPage(session, runOf, session.cultId)
   session.acolyte = detail.members.find((member) => member.role === 'acolyte')
-  await untilPage(session, 'acolyte chip', 10_000, selectChip, session.acolyte.displayName)
+  log(session, `paused (acolyte ${session.acolyte.displayName} joined)`)
+  await untilPage(session, 'acolyte chip', 30_000, selectChip, session.acolyte.displayName)
   await untilPage(session, 'Watch chat', 10_000, clickIn, '.cult-inspector', 'Watch chat')
   const watch = await untilPage(session, 'acolyte watch-only GUI chat', 30_000, watchShown, session.acolyte.displayName)
   await screenshot(session, 'acolyte-watch')
@@ -670,24 +673,38 @@ function watchProcesses(session) {
   return () => clearInterval(timer)
 }
 
-async function cleanup(session) {
-  const sanctum = session.cultId === null ? null : join(session.userData, 'cults', session.cultId)
-  if (session.cultId !== null && session.page !== null && running(session.child)) {
+/** Deletes the cult through the app (its member chats, grants and sanctum); null when it was never founded. */
+async function removeCult(session) {
+  if (session.cultId === null) return null
+  const sanctum = join(session.userData, 'cults', session.cultId)
+  if (session.page !== null && running(session.child)) {
     const deleted = await inPage(session, deleteCult, session.cultId)
     if (!deleted.ok) throw new Error(`cults.delete: ${deleted.error.message}`)
   }
-  const sanctumLeft = sanctum !== null && existsSync(sanctum)
+  if (existsSync(sanctum)) throw new Error(`the sanctum ${sanctum} was not removed by deleting the cult`)
+  return sanctum
+}
+
+/** Asks the app to quit; kills only the app it started, by pid, when it has not exited 20 s later. */
+async function quitApp(session) {
   session.page?.socket.close()
-  if (running(session.child)) {
-    session.child.send('quit')
-    const exit = await Promise.race([session.exited, delay(20_000).then(() => null)])
-    if (exit === null && running(session.child)) process.kill(session.child.pid, 'SIGKILL')
+  if (!running(session.child)) return
+  session.child.send('quit')
+  const exit = await Promise.race([session.exited, delay(20_000).then(() => null)])
+  if (exit === null && running(session.child)) process.kill(session.child.pid, 'SIGKILL')
+}
+
+async function cleanup(session) {
+  let removed
+  try {
+    removed = await removeCult(session)
+  } finally {
+    await quitApp(session)
+    writeFileSync(join(session.out, 'main-output.txt'), `${session.stdout}\n--- stderr ---\n${session.stderr}`)
+    rmSync(session.root, { recursive: true, force: true, maxRetries: 3 })
   }
-  writeFileSync(join(session.out, 'main-output.txt'), `${session.stdout}\n--- stderr ---\n${session.stderr}`)
-  rmSync(session.root, { recursive: true, force: true, maxRetries: 3 })
-  if (sanctumLeft) throw new Error(`the sanctum ${sanctum} was not removed by deleting the cult`)
   if (existsSync(session.root)) throw new Error(`the temp profile ${session.root} could not be removed`)
-  return { cultDeleted: session.cultId !== null, sanctumRemoved: !sanctumLeft, profileRemoved: true }
+  return { cultDeleted: removed !== null, sanctumRemoved: removed, profileRemoved: true }
 }
 
 async function scenario(session) {
