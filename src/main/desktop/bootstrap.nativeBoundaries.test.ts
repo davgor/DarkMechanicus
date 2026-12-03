@@ -1,3 +1,4 @@
+import type * as NetModule from 'node:net'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -86,6 +87,38 @@ it('grants YOLO only after the native confirmation over a live focused window, a
   await expect(yolo('enable')).rejects.toMatchObject({ code: 'unauthorized' })
   expect(await yolo('inspect')).toMatchObject({ live: false, expiresAt: null })
   await expect(f.invoke('dm:yolo', join(f.root, 'untracked'), grantId, 'inspect')).rejects.toMatchObject({ code: 'unauthorized' })
+})
+
+it('reports the signed-in state of a connected OMP from its own offline status probe', async () => {
+  offlineOmp()
+  const f = await bridgeFixture({ seed: connectOmp })
+  expect(await f.invoke('agents:status', 'omp')).toMatchObject({ state: 'signed_in' })
+  await expect(f.invoke('agents:status', 'claude')).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('logs each local transport that cannot listen and records no control pipe address', async () => {
+  offlineOmp()
+  const refusal = Object.assign(new Error('listen EACCES: local sockets are refused'), { code: 'EACCES' })
+  vi.doMock('node:net', async (original) => {
+    const actual = await original<typeof NetModule>()
+    const createServer = ((...args: Parameters<typeof actual.createServer>) => {
+      const server = actual.createServer(...args)
+      server.listen = (() => {
+        process.nextTick(() => server.emit('error', refusal))
+        return server
+      }) as typeof server.listen
+      return server
+    }) as typeof actual.createServer
+    return { ...actual, createServer, default: { ...actual, createServer } }
+  })
+  cleanup(() => { vi.doUnmock('node:net') })
+  const f = await bridgeFixture({ seed: connectOmp })
+  await vi.waitFor(() => {
+    expect(desktopLogger.error).toHaveBeenCalledWith('Chat naming transport failed:', refusal)
+    expect(desktopLogger.error).toHaveBeenCalledWith('YOLO desktop proof transport failed:', refusal)
+    expect(desktopLogger.warn).toHaveBeenCalledWith(`Browser transport failed: ${refusal.message}`)
+  })
+  expect(existsSync(join(f.userData, 'agents', 'desktop-pipe', 'address'))).toBe(false)
 })
 
 it('opens a stored document in the system viewer only from its own folder and reports a viewer failure', async () => {
