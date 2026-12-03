@@ -51,6 +51,7 @@ type Live = FakeMember & { stopRenewal: () => void }
 export class FakeMemberHost implements CultMemberHost {
   /** Every launch, in order; a chat started again has one per launch. */
   readonly members: FakeMember[] = []
+  /** Every chat id each call was asked for, running or not. */
   readonly starts: string[] = []
   readonly ended: string[] = []
   readonly killed: string[] = []
@@ -101,17 +102,17 @@ export class FakeMemberHost implements CultMemberHost {
   }
 
   async endGracefully(chatId: string): Promise<void> {
+    this.ended.push(chatId)
     const live = this.live.get(chatId)
     if (live === undefined) return
-    this.ended.push(chatId)
     live.ended += 1
     if (!live.deaf) live.exit({ exitCode: 0, signal: null })
   }
 
   async kill(chatId: string): Promise<void> {
+    this.killed.push(chatId)
     const live = this.live.get(chatId)
     if (live === undefined) return
-    this.killed.push(chatId)
     live.kills += 1
     live.exit({ exitCode: 137, signal: 9 })
   }

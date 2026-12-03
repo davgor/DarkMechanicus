@@ -289,6 +289,35 @@ describe('cult launcher: ending a member', () => {
   })
 })
 
+describe('cult launcher: ending a member out of step', () => {
+  it('reports a failed shutdown request and still ends the member; one already gone is only killed', async () => {
+    const errors: unknown[] = []
+    const refused = new Error('The disk is full.')
+    const launcher = launcherWith({ control: { send: () => Promise.reject(refused) }, clock: h.rig.clock, onError: (error) => errors.push(error) })
+    const { run } = await launcher.launch(h.cults.createCult(folderCult()).id)
+    const acolyte = await launcher.startAcolyte(run, { name: 'Acolyte Quiet', mission: 'Leave.' })
+    const ending = launcher.endMember(acolyte.chat.id, { graceful: true })
+    await settle()
+    h.rig.clock.advance(EXIT_KEYS_AFTER_MS)
+    await ending
+
+    expect(errors).toEqual([refused])
+    expect([ptyOf(acolyte.chat).ended, ptyOf(acolyte.chat).kills]).toEqual([1, 0])
+    await launcher.endMember(acolyte.chat.id, { graceful: true })
+    expect(h.host.killed).toEqual([acolyte.chat.id])
+  })
+
+  it('deletes the chat again when the membership cannot be recorded, starting nothing', async () => {
+    const { run } = await h.launcher.launch(h.cults.createCult(folderCult({ defaultCap: 1 })).id)
+    const full = new Error('No room.')
+    const launcher = launcherWith({ cults: { ...h.cults, addMember: () => { throw full } } })
+
+    await expect(launcher.startAcolyte(run, { name: 'Acolyte Late', mission: 'x' })).rejects.toBe(full)
+    expect(h.rig.store.listChats(h.rig.repo).filter((chat) => chat.title === 'Acolyte Late')).toEqual([])
+    expect(h.host.members).toHaveLength(1)
+  })
+})
+
 /** A launcher over the harness's pieces with some dependencies replaced, for failures the real ones never produce. */
 function launcherWith(overrides: Partial<Parameters<typeof createCultLauncher>[0]>): CultLauncher {
   return createCultLauncher({
