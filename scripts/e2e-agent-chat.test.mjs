@@ -680,6 +680,18 @@ describe('pngSize', () => {
   })
 })
 
+describe('parseArgs: codex-toggle (DM-1101)', () => {
+  it('runs codex-toggle only when named or with --agent codex, which it implies and which runs nothing else', () => {
+    const phases = ['codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back']
+    expect(parseArgs(['--out', 'x']).keys).not.toContain('codex-toggle')
+    expect(parseArgs(['--out', 'x', '--steps', 'codex-toggle'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
+    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
+    expect(stepPhases(['codex-toggle']).map((phase) => phase.name)).toEqual(phases)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit'])).toThrow('--agent codex runs only ready, codex-toggle; quit drive another fake.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'codex-toggle'])).toThrow('codex-toggle drive the codex fake: use --agent codex.')
+  })
+})
+
 describe('parseArgs', () => {
   it('runs every step in scenario order without --steps, and refuses unknown steps', () => {
     expect(parseArgs(['--out', 'x']).keys).toEqual(['ready', 'new-chat', 'stream', 'tool', 'approval', 'todo', 'toggle', 'epic-agent', 'quit', 'restart-resume'])
@@ -702,16 +714,6 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow('--agent omp runs only ready, new-chat, quit, coord-tabs, coord-mail, coord-wake, coord-close, model-pick, model-busy, model-restart, polish-multiquestion; stream drive the claude fake.')
     expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, not cursor.')
     expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, not nothing.')
-  })
-
-  it('runs codex-toggle only when named or with --agent codex, which it implies and which runs nothing else', () => {
-    const phases = ['codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back']
-    expect(parseArgs(['--out', 'x']).keys).not.toContain('codex-toggle')
-    expect(parseArgs(['--out', 'x', '--steps', 'codex-toggle'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
-    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
-    expect(stepPhases(['codex-toggle']).map((phase) => phase.name)).toEqual(phases)
-    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit'])).toThrow('--agent codex runs only ready, codex-toggle; quit drive another fake.')
-    expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'codex-toggle'])).toThrow('codex-toggle drive the codex fake: use --agent codex.')
   })
 
   it('runs the polish steps only when named, in the order given, after ready; claude only but polish-multiquestion', () => {

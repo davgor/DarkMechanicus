@@ -1615,6 +1615,23 @@ async function codexToggleTerminal(session, signal) {
 }
 
 /**
+ * What the logs show after the switch back: the terminal exited, one `thread/start` then a `thread/resume` of
+ * `threadId` in a new app-server launched after that exit, and that server's one turn on the same thread.
+ */
+function assertResumedAfterTerminal(session, threadId, terminalExit) {
+  if (!terminalExit.exited) throw new Error('The codex terminal is still running after the switch to the GUI.')
+  const controls = readControls(session)
+  const pids = assertCodexSameThread(codexThreadOpens(controls), threadId)
+  const turns = codexTurnStarts(controls).filter((start) => start.pid === pids.resumed)
+  if (turns.length !== 1 || turns[0].threadId !== threadId) throw new Error(`The resumed app-server's turns are ${JSON.stringify(turns)}, not one on ${threadId}.`)
+  const { gui } = codexLaunches(readLog(session))
+  if (gui.length !== 2 || gui[1].pid !== pids.resumed || gui[1].at < terminalExit.exitMs) {
+    throw new Error(`The GUI did not resume in a new app-server after the terminal exited: ${JSON.stringify({ gui, terminalExit })}`)
+  }
+  return { pid: pids.resumed, at: gui[1].at, turn: turns[0] }
+}
+
+/**
  * `codex-toggle` phase 3: GUI, confirmed in the app's native dialog, stops the terminal and the GUI resumes the same
  * thread with `thread/resume` (never a second `thread/start`) in a new app-server, where a new turn runs to its end.
  */
@@ -1630,19 +1647,11 @@ async function codexToggleBack(session, signal) {
   await until(session, signal, composeAndSend, chatId, 'again')
   await until(session, signal, turnDone, session.folderPath, chatId, { text: 'again' })
   const terminalExit = await session.dialogs.request({ op: 'exitTime', pid: terminal.pid })
-  if (!terminalExit.exited) throw new Error('The codex terminal is still running after the switch to the GUI.')
-  const controls = readControls(session)
-  const pids = assertCodexSameThread(codexThreadOpens(controls), threadId)
-  const turns = codexTurnStarts(controls).filter((start) => start.pid === pids.resumed)
-  if (turns.length !== 1 || turns[0].threadId !== threadId) throw new Error(`The resumed app-server's turns are ${JSON.stringify(turns)}, not one on ${threadId}.`)
-  const { gui } = codexLaunches(readLog(session))
-  if (gui.length !== 2 || gui[1].pid !== pids.resumed || gui[1].at < terminalExit.exitMs) {
-    throw new Error(`The GUI did not resume in a new app-server after the terminal exited: ${JSON.stringify({ gui, terminalExit })}`)
-  }
+  const resumed = assertResumedAfterTerminal(session, threadId, terminalExit)
   const record = await page(session, chatRecord, session.folderPath, { id: chatId })
   if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
   const shown = await page(session, guiShows, chatId, 'again', CODEX_REPLY)
-  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed: { pid: pids.resumed, at: gui[1].at, turn: turns[0] }, messages: shown.messages,
+  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed, messages: shown.messages,
     screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-back') }
 }
 
@@ -5220,16 +5229,22 @@ function removeIsolatedState(session) {
   return { removed: session.root }
 }
 
-/**
- * Refuses the steps the selected fake cannot drive: Claude-only ones with the omp fake, Skitarii ones with the claude
- * fake. Browser steps run on the claude default (browser-skitarii starts its own Skitarii chat), so never with `--agent omp`.
- */
-function refuseOtherKind(keys, agent) {
+/** Refuses a codex step without `--agent codex`, and any step but `ready` and the codex ones with it. */
+function refuseCodexKind(keys, agent) {
   const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex)]
   const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key)) : []
   if (notCodex.length > 0) throw new Error(`--agent codex runs only ${codexSteps.join(', ')}; ${notCodex.join(', ')} drive another fake.`)
   const codex = agent === 'codex' ? [] : keys.filter((key) => STEPS[key].codex)
   if (codex.length > 0) throw new Error(`${codex.join(', ')} drive the codex fake: use --agent codex.`)
+}
+
+/**
+ * Refuses the steps the selected fake cannot drive: Claude-only ones with the omp fake, Skitarii ones with the claude
+ * fake, and codex ones with any other (`refuseCodexKind`). Browser steps run on the claude default (browser-skitarii
+ * starts its own Skitarii chat), so never with `--agent omp`.
+ */
+function refuseOtherKind(keys, agent) {
+  refuseCodexKind(keys, agent)
   const browser = agent === 'omp' ? keys.filter((key) => STEPS[key].browser) : []
   if (browser.length > 0) throw new Error(`${browser.join(', ')} run on the claude default: leave out --agent omp.`)
   const ompSteps = [...OMP_STEPS, ...Object.keys(STEPS).filter((key) => STEPS[key].skitarii && !STEPS[key].browser)]
