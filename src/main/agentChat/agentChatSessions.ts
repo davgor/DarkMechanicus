@@ -644,16 +644,11 @@ class SessionManager {
   private cleanupEntry(entry: Entry): Promise<void> {
     if (entry.cleanup) return entry.cleanup
     const child = entry.process
-    const t0 = performance.now(), diag = (what: string) => () => { process.stderr.write(`[diag-1122] cleanup ${what} after=${Math.round(performance.now() - t0)}ms\n`) }
     const revoke = this.revokeEntry(entry)
     // Defer invocation so even a synchronous close callback sees the installed composite barrier.
     entry.transportStopped = Promise.resolve().then(() => child?.stop())
     if (!child) void revoke.then(entry.completeClose, entry.rejectClose)
-    void entry.transportStopped.then(diag('transportStopped'), diag('transportStopped rejected'))
-    void entry.closed.then(diag('closed'), diag('closed rejected'))
-    void revoke.then(diag('revoke'), diag('revoke rejected'))
     entry.cleanup = Promise.all([entry.transportStopped, entry.closed, revoke, this.dropDmClient(entry)]).then(() => {
-      diag('all')()
       entry.cleanupComplete = true
       entry.process = undefined
     })
