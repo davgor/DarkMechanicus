@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CODEX_CONTAINMENT_ARGS as APP_CODEX_CONTAINMENT_ARGS } from '../src/main/agentChat/codexContainment'
 import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
+  CODEX_CONTAINMENT_ARGS,
   RESTART_SEED_SOURCE,
   SEED_SOURCE,
   actionsOf,
   addedView,
+  assertCodexResumeArgv,
+  assertCodexSameThread,
   assertEscalated,
   assertHandoffOrder,
   assertStatus,
@@ -19,6 +23,9 @@ import {
   canAskToQuit,
   castStates,
   chatLaunches,
+  codexLaunches,
+  codexThreadOpens,
+  codexTurnStarts,
   checklistProblems,
   claudeSessionPath,
   consoleText,
@@ -598,6 +605,54 @@ describe('chatLaunches and assertToggleLaunches', () => {
   })
 })
 
+describe('codex-toggle helpers (DM-1101)', () => {
+  const T = '01a237c7-a863-7f73-9160-82ca45e22707'
+  const resume = ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon']
+
+  it('pins the harness containment list to the one every Codex launch carries', () => {
+    expect(CODEX_CONTAINMENT_ARGS).toEqual(APP_CODEX_CONTAINMENT_ARGS)
+  })
+
+  it('splits the fake codex launches into app-server (GUI) and resume (terminal) runs, ignoring other personas', () => {
+    const log = [
+      { mode: 'auth', persona: 'codex', pid: 1, at: 1, argv: ['login', 'status'] },
+      { mode: 'codex', persona: 'codex', pid: 2, at: 10, argv: ['app-server'], grantHash: 'g1' },
+      { mode: 'tui', persona: 'claude', pid: 3, at: 15, argv: ['--resume', U] },
+      { mode: 'tui', persona: 'codex', pid: 4, at: 20, argv: [...resume, T], grantHash: 'g2' },
+      { mode: 'codex', persona: 'codex', pid: 5, at: 30, argv: ['app-server'], grantHash: 'g3' }
+    ].map(line).join('\n')
+    expect(codexLaunches(log)).toEqual({
+      gui: [{ mode: 'codex', pid: 2, at: 10, argv: ['app-server'], grantHash: 'g1' }, { mode: 'codex', pid: 5, at: 30, argv: ['app-server'], grantHash: 'g3' }],
+      terminal: [{ mode: 'tui', pid: 4, at: 20, argv: [...resume, T], grantHash: 'g2' }]
+    })
+  })
+
+  it('accepts only a contained `resume --no-daemon` of the thread, with or without the chat model', () => {
+    expect(assertCodexResumeArgv([...resume, T], T)).toEqual({ model: null })
+    expect(assertCodexResumeArgv([...resume, '-m', 'gpt-6.2-astra', T], T)).toEqual({ model: 'gpt-6.2-astra' })
+    expect(() => assertCodexResumeArgv(['-C', '/repo', ...CODEX_CONTAINMENT_ARGS, '--no-daemon'], T)).toThrow(`did not resume thread ${T}`)
+    expect(() => assertCodexResumeArgv(['resume', '--no-daemon', T], T)).toThrow('contained')
+    expect(() => assertCodexResumeArgv([...resume, U], T)).toThrow('did not resume')
+  })
+
+  it('reads the thread opens from the control log and requires one start, then a resume of that thread in another process', () => {
+    const controls = [
+      { pid: 2, at: 1, frame: { id: 0, method: 'initialize', params: {} } },
+      { pid: 2, at: 2, frame: { id: 1, method: 'thread/start', params: { cwd: '/repo' } } },
+      { pid: 2, at: 3, frame: { id: 2, method: 'turn/start', params: { threadId: T } } },
+      { pid: 5, at: 4, frame: { id: 1, method: 'thread/resume', params: { threadId: T, excludeTurns: true } } }
+    ].map(line).join('\n')
+    const opens = codexThreadOpens(controls)
+    expect(opens).toEqual([{ pid: 2, method: 'thread/start', threadId: null }, { pid: 5, method: 'thread/resume', threadId: T }])
+    expect(assertCodexSameThread(opens, T)).toEqual({ gui: 2, resumed: 5 })
+    expect(codexTurnStarts(controls)).toEqual([{ pid: 2, method: 'turn/start', threadId: T }])
+    expect(() => assertCodexSameThread(opens, U)).toThrow(`thread/resume ${U}`)
+    expect(() => assertCodexSameThread([opens[0], { ...opens[1], pid: 2 }], T)).toThrow('from two processes')
+    expect(() => assertCodexSameThread([opens[0], { pid: 5, method: 'thread/start', threadId: null }], T)).toThrow('Expected')
+    expect(() => assertCodexSameThread(opens.slice(0, 1), T)).toThrow('Expected')
+  })
+})
+
 describe('assertHandoffOrder', () => {
   const order = { confirmedAt: 100, terminalExitedAt: 120, grantRevokedAt: 110, resumedAt: 200 }
 
@@ -625,6 +680,18 @@ describe('pngSize', () => {
   })
 })
 
+describe('parseArgs: codex-toggle (DM-1101)', () => {
+  it('runs codex-toggle only when named or with --agent codex, which it implies and which runs nothing else', () => {
+    const phases = ['codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back']
+    expect(parseArgs(['--out', 'x']).keys).not.toContain('codex-toggle')
+    expect(parseArgs(['--out', 'x', '--steps', 'codex-toggle'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
+    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-toggle'] })
+    expect(stepPhases(['codex-toggle']).map((phase) => phase.name)).toEqual(phases)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit'])).toThrow('--agent codex runs only ready, codex-toggle; quit drive another fake.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'codex-toggle'])).toThrow('codex-toggle drive the codex fake: use --agent codex.')
+  })
+})
+
 describe('parseArgs', () => {
   it('runs every step in scenario order without --steps, and refuses unknown steps', () => {
     expect(parseArgs(['--out', 'x']).keys).toEqual(['ready', 'new-chat', 'stream', 'tool', 'approval', 'todo', 'toggle', 'epic-agent', 'quit', 'restart-resume'])
@@ -645,8 +712,8 @@ describe('parseArgs', () => {
     expect(parseArgs(['--out', 'x', '--agent', 'omp'])).toMatchObject({ agent: 'omp', keys: ['ready', 'new-chat', 'quit'] })
     expect(parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,new-chat']).keys).toEqual(['ready', 'new-chat'])
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow('--agent omp runs only ready, new-chat, quit, coord-tabs, coord-mail, coord-wake, coord-close, model-pick, model-busy, model-restart, polish-multiquestion; stream drive the claude fake.')
-    expect(() => parseArgs(['--out', 'x', '--agent', 'codex'])).toThrow('--agent takes claude or omp, not codex.')
-    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude or omp, not nothing.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, not cursor.')
+    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, not nothing.')
   })
 
   it('runs the polish steps only when named, in the order given, after ready; claude only but polish-multiquestion', () => {

@@ -14,11 +14,19 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-origin,browser-stop,browser-take,quit
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps antics-cast,antics-poke,antics-hidden,antics-toggle,antics-cpu,antics-techmarine
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --agent codex --steps codex-toggle
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
  * coord or model step is named). Both shims are always written, but the omp agent is only connected with `--agent omp`:
  * the app prefers a signed-in OMP for a planner, and the Claude steps after `new-chat` drive Claude-protocol scenarios.
  * So `--agent omp` runs only `ready`, `new-chat`, `quit`, the coord and model steps and `polish-multiquestion`.
+ *
+ * `--agent codex` (implied by a codex step) connects the codex fake (`fake-codex`, the fake CLI's Codex persona) alone,
+ * by path, as the folder's default, and runs only `ready` and the codex steps. `codex-toggle` (DM-1101) opens a New
+ * chat on it (a GUI chat over the fake app-server), switches it to Terminal (the app-server exits first, then the
+ * terminal runs `codex resume <containment> --no-daemon <threadId>` and shows `fake-tui ready <threadId>`) and back
+ * through the native confirmation (the terminal exits, then a new app-server gets `thread/resume` on the same thread
+ * and answers a turn), capturing each side at 1024x768 and 1440x900. The other codex scenarios are DM-1102's.
  *
  * The `polish-*` steps (the polished GUI chat: role picker, composer, Copy, multi-question forms, `Worked for`, untrack)
  * run only when named: `polish-picker` starts the chat the others drive, and `polish-untrack` seeds a second fixture
@@ -126,9 +134,22 @@ const FOLDER_NAME = 'e2e-repo'
 const FAKE_VERSION = '2.1.329'
 /** What the fake's OMP persona prints for `--version` (`omp/18.16.0`), as the app stores it. */
 const FAKE_OMP_VERSION = '18.16.0'
-/** The agent kinds `--agent` takes; with `omp` only these steps run (see the header). */
-const AGENT_KINDS = ['claude', 'omp']
+/** What the fake's Codex persona prints for `--version` (`codex-cli 0.171.0-alpha.13.2`), as the app stores it. */
+const FAKE_CODEX_VERSION = '0.171.0-alpha.13.2'
+/** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` only `ready` and the codex steps (see the header). */
+const AGENT_KINDS = ['claude', 'omp', 'codex']
 const OMP_STEPS = ['ready', 'new-chat', 'quit']
+/** Every turn of the fake codex replays the `turn_text` golden, whose reply is this. */
+const CODEX_REPLY = 'pong'
+/**
+ * The containment `-c` overrides every Codex launch carries (`src/main/agentChat/codexContainment.ts`,
+ * CODEX_CONTAINMENT_ARGS, which the harness test pins this copy to); scripts cannot import TypeScript.
+ */
+export const CODEX_CONTAINMENT_ARGS = Object.freeze([
+  '-c', 'plugins.computer-use@openai-bundled.enabled=false', '-c', 'plugins.unified-computer-use@openai-bundled.enabled=false',
+  '-c', 'plugins.browser@openai-bundled.enabled=false', '-c', 'plugins.chrome@openai-bundled.enabled=false',
+  '-c', 'mcp_servers.node_repl.enabled=false', '-c', 'computer_use.default_app_access="deny"', '-c', 'notify=[]'
+])
 const EPIC_TITLE = 'E2E epic'
 /** The window every chat step is captured at, and the wide one the epic's Agent stage with its open rail is. */
 const WINDOW = { width: 1024, height: 768 }
@@ -139,7 +160,7 @@ const STRIPPED_ENV = /^(?:ELECTRON_.*|NODE_OPTIONS|DM_SESSION_TOKEN|DM_DESKTOP_P
  * The protocol (GUI) and TUI invocations, which run until the app stops them. Version, auth and arbiter runs exit by
  * themselves and the app observes that directly; Windows recycles their pids, so they are not checked.
  */
-const LONG_LIVED_MODES = new Set(['claude', 'omp', 'tui'])
+const LONG_LIVED_MODES = new Set(['claude', 'omp', 'codex', 'tui'])
 const TERMINAL_STOP_TITLE = 'Stop the terminal and switch to the GUI?'
 /** The isolated roots under the system temp folder, and the file in each naming the harness pid that owns it. */
 const ROOT_PREFIX = 'dm-e2e-agent-chat-'
@@ -199,11 +220,11 @@ export function isolatedEnv(base, root, platform = process.platform) {
 
 /**
  * The same shim text as `src/main/agentChat/__mocks__/fakeAgentShim.ts`; scripts cannot import TypeScript. The
- * `fake-omp` shim sets FAKE_AGENT_PERSONA so the fake answers `--version` as OMP.
+ * `fake-omp` and `fake-codex` shims set FAKE_AGENT_PERSONA so the fake answers `--version` as OMP or Codex.
  */
 function shimFiles(fixture, platform, kind) {
   const name = `fake-${kind}`
-  const persona = kind === 'omp' ? `process.env.FAKE_AGENT_PERSONA = 'omp'\n` : ''
+  const persona = kind === 'claude' ? '' : `process.env.FAKE_AGENT_PERSONA = '${kind}'\n`
   if (platform === 'win32') {
     return [
       { name: `${name}.cmd`, text: `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\${name}.js" %*\r\n` },
@@ -211,11 +232,11 @@ function shimFiles(fixture, platform, kind) {
       { name: `${name}.js`, text: `${persona}import(require('node:url').pathToFileURL(${JSON.stringify(fixture)}).href)\n` }
     ]
   }
-  const exported = kind === 'omp' ? 'export FAKE_AGENT_PERSONA=omp\n' : ''
+  const exported = kind === 'claude' ? '' : `export FAKE_AGENT_PERSONA=${kind}\n`
   return [{ name, text: `#!/bin/sh\n${exported}exec node '${fixture.replaceAll("'", "'\\''")}' "$@"\n`, mode: 0o755 }]
 }
 
-/** Writes the fake agent's `kind` shim (`fake-claude` or `fake-omp`) into `directory` and returns the executable to register. */
+/** Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp` or `fake-codex`) into `directory` and returns the executable to register. */
 export function writeShim(directory, fixture, platform = process.platform, kind = 'claude') {
   mkdirSync(directory, { recursive: true })
   const files = shimFiles(fixture, platform, kind)
@@ -229,9 +250,10 @@ export function writeShim(directory, fixture, platform = process.platform, kind 
 
 /**
  * The connected agents a run seeds: always the claude fake, and the omp fake when the fixture chats use OMP or a step
- * starts a Skitarii chat beside the claude default (`omp`).
+ * starts a Skitarii chat beside the claude default (`omp`). `--agent codex` connects the codex fake alone, by path.
  */
 export function seededAgents(shims, agent, omp = agent === 'omp') {
+  if (agent === 'codex') return [{ kind: 'codex', executablePath: shims.codex, version: FAKE_CODEX_VERSION }]
   const claude = { kind: 'claude', executablePath: shims.claude, version: FAKE_VERSION }
   return omp ? [claude, { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }] : [claude]
 }
@@ -435,6 +457,8 @@ function createSession(out, exe, agent = 'claude', keys = []) {
       FAKE_AGENT_CONTROL_LOG: join(root, 'fake-controls.jsonl'), FAKE_AGENT_SLOW_MS: String(MODEL_SLOW_MS)
     })
   }
+  // The fake codex logs every frame it receives, so a codex step can tell `thread/start` from `thread/resume`.
+  if (keys.some((key) => STEPS[key].codex)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
   const browser = keys.some((key) => STEPS[key].browser)
   return {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
@@ -1486,6 +1510,149 @@ async function toggle(session, signal) {
     confirm: { dialog: confirm, grant, order }, messages: shownAgain.messages,
     screenshots: [terminalCapture, cancelledCapture, await capture(session, 'e2e-toggle.png', WINDOW)]
   }
+}
+
+/** The fake codex's GUI (`app-server`) and terminal (`resume`) launches, in launch order, from a `FAKE_AGENT_LOG`. */
+export function codexLaunches(logText) {
+  const codex = fakeAgentLog(logText).filter((entry) => entry.persona === 'codex').map(({ mode, pid, at, argv, grantHash }) => ({ mode, pid, at, argv, grantHash }))
+  return { gui: codex.filter((entry) => entry.mode === 'codex'), terminal: codex.filter((entry) => entry.mode === 'tui') }
+}
+
+/**
+ * A Codex terminal launched from a GUI chat resumes that chat's thread: `resume`, the containment overrides,
+ * `--no-daemon`, the chat's `-m` model when it has one, and the thread id last. Throws on any other argv.
+ */
+export function assertCodexResumeArgv(argv, threadId) {
+  const head = ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon']
+  const model = argv.length === head.length + 3 && argv[head.length] === '-m' ? argv.slice(head.length, head.length + 2) : []
+  const expected = [...head, ...model, threadId]
+  if (JSON.stringify(argv) !== JSON.stringify(expected)) {
+    throw new Error(`The Codex terminal did not resume thread ${threadId} contained: ${JSON.stringify(argv)}`)
+  }
+  return { model: model[1] ?? null }
+}
+
+/** The frames the fake codex received (`FAKE_AGENT_CONTROL_LOG`) whose method is in `methods`, in order. */
+function controlFrames(controlText, methods) {
+  return controlText.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+    .filter((entry) => methods.includes(entry.frame?.method))
+    .map((entry) => ({ pid: entry.pid, method: entry.frame.method, threadId: entry.frame.params?.threadId ?? null }))
+}
+
+/** The `thread/start` and `thread/resume` requests the fake codex received, in order. */
+export function codexThreadOpens(controlText) {
+  return controlFrames(controlText, ['thread/start', 'thread/resume'])
+}
+
+/** The `turn/start` requests the fake codex received, in order, with the thread each ran on. */
+export function codexTurnStarts(controlText) {
+  return controlFrames(controlText, ['turn/start'])
+}
+
+/**
+ * The toggle kept one thread: the first GUI process started it (`gui`), and a later one (`resumed`) resumed exactly
+ * `threadId`, with no second `thread/start`. Throws otherwise.
+ */
+export function assertCodexSameThread(opens, threadId) {
+  const seen = opens.map((open) => `${open.method} ${open.threadId ?? '-'}`)
+  const expected = ['thread/start -', `thread/resume ${threadId}`]
+  if (JSON.stringify(seen) !== JSON.stringify(expected) || opens[0].pid === opens[1].pid) {
+    throw new Error(`Expected ${expected.join(', ')} from two processes; the fake codex got ${JSON.stringify(opens)}.`)
+  }
+  return { gui: opens[0].pid, resumed: opens[1].pid }
+}
+
+function readControls(session) {
+  const log = session.env.FAKE_AGENT_CONTROL_LOG
+  return log && existsSync(log) ? readFileSync(log, 'utf8') : ''
+}
+
+/** Captures `<name>-1024.png` and `<name>-1440.png`, then leaves the window at the chat steps' size. */
+async function captureBothSizes(session, signal, name) {
+  const shots = [await capture(session, `${name}-1024.png`, WINDOW)]
+  await resizeWindow(session, signal, WIDE_WINDOW)
+  shots.push(await capture(session, `${name}-1440.png`, WIDE_WINDOW))
+  await resizeWindow(session, signal, WINDOW)
+  return shots
+}
+
+const CODEX_KICKOFF = 'hello codex'
+
+/** `codex-toggle` phase 1: a New chat with only the fake codex connected opens a GUI chat, whose thread id is stored. */
+async function codexToggleChat(session, signal) {
+  await until(session, signal, clickSelector, `button[aria-label="New chat in ${FOLDER_NAME}"]`)
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', CODEX_KICKOFF)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { firstPrompt: CODEX_KICKOFF })
+  if (chat.surface !== 'gui' || chat.agent !== 'codex') throw new Error(`The new chat is ${chat.agent} on ${chat.surface}, not codex on gui.`)
+  session.chat = { chatId: chat.id, sessionId: chat.sessionId }
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text: CODEX_KICKOFF })
+  const shown = await until(session, signal, guiShows, chat.id, CODEX_KICKOFF, CODEX_REPLY)
+  const { gui, terminal } = codexLaunches(readLog(session))
+  if (gui.length !== 1 || terminal.length !== 0 || !isAlive(gui[0].pid)) throw new Error(`Expected one live codex app-server: ${JSON.stringify({ gui, terminal })}`)
+  return { chat, threadId: chat.sessionId, gui: gui[0], messages: shown.messages, screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-gui') }
+}
+
+/**
+ * `codex-toggle` phase 2: Terminal ends the app-server, then the terminal runs `codex resume … --no-daemon <threadId>`,
+ * contained, and its TUI (the fake's `fake-tui ready <threadId>`) shows in the pane.
+ */
+async function codexToggleTerminal(session, signal) {
+  const { sessionId: threadId } = session.chat
+  const [gui] = codexLaunches(readLog(session)).gui
+  await session.dialogs?.request({ op: 'watch', pid: gui.pid })
+  await until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
+  const terminal = await waitFor(() => codexLaunches(readLog(session)).terminal[0], signal)
+  const argv = assertCodexResumeArgv(terminal.argv, threadId)
+  const shown = await terminalShown(session, signal)
+  const guiExit = session.dialogs === null ? null : await session.dialogs.request({ op: 'exitTime', pid: gui.pid })
+  if (guiExit !== null && (!guiExit.exited || guiExit.exitMs > terminal.at)) {
+    throw new Error(`The codex app-server did not exit before the terminal launched: ${JSON.stringify(guiExit)}`)
+  }
+  if (guiExit === null && isAlive(gui.pid)) throw new Error('The codex app-server is still running beside its terminal.')
+  return { threadId, terminal: { pid: terminal.pid, argv: terminal.argv, ...argv }, guiExitedAt: guiExit?.exitMs ?? null, shown,
+    screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-terminal') }
+}
+
+/**
+ * What the logs show after the switch back: the terminal exited, one `thread/start` then a `thread/resume` of
+ * `threadId` in a new app-server launched after that exit, and that server's one turn on the same thread.
+ */
+function assertResumedAfterTerminal(session, threadId, terminalExit) {
+  if (!terminalExit.exited) throw new Error('The codex terminal is still running after the switch to the GUI.')
+  const controls = readControls(session)
+  const pids = assertCodexSameThread(codexThreadOpens(controls), threadId)
+  const turns = codexTurnStarts(controls).filter((start) => start.pid === pids.resumed)
+  if (turns.length !== 1 || turns[0].threadId !== threadId) throw new Error(`The resumed app-server's turns are ${JSON.stringify(turns)}, not one on ${threadId}.`)
+  const { gui } = codexLaunches(readLog(session))
+  if (gui.length !== 2 || gui[1].pid !== pids.resumed || gui[1].at < terminalExit.exitMs) {
+    throw new Error(`The GUI did not resume in a new app-server after the terminal exited: ${JSON.stringify({ gui, terminalExit })}`)
+  }
+  return { pid: pids.resumed, at: gui[1].at, turn: turns[0] }
+}
+
+/**
+ * `codex-toggle` phase 3: GUI, confirmed in the app's native dialog, stops the terminal and the GUI resumes the same
+ * thread with `thread/resume` (never a second `thread/start`) in a new app-server, where a new turn runs to its end.
+ */
+async function codexToggleBack(session, signal) {
+  if (session.dialogs === null) throw new Error('codex-toggle answers a native dialog through Windows UI Automation; it runs on Windows only.')
+  const { chatId, sessionId: threadId } = session.chat
+  const [terminal] = codexLaunches(readLog(session)).terminal
+  await session.dialogs.request({ op: 'watch', pid: terminal.pid })
+  const confirm = await answerTerminalStop(session, signal, 'Stop terminal and switch', 'e2e-codex-toggle-dialog.png')
+  await until(session, signal, guiResumed, session.folderPath, chatId)
+  // The fake replays one golden turn whose item ids repeat every turn, so its second `pong` updates the first bubble
+  // instead of adding one: the turn's end on the resumed thread is checked, not a new reply bubble.
+  await until(session, signal, composeAndSend, chatId, 'again')
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: 'again' })
+  const terminalExit = await session.dialogs.request({ op: 'exitTime', pid: terminal.pid })
+  const resumed = assertResumedAfterTerminal(session, threadId, terminalExit)
+  const record = await page(session, chatRecord, session.folderPath, { id: chatId })
+  if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
+  const shown = await page(session, guiShows, chatId, 'again', CODEX_REPLY)
+  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed, messages: shown.messages,
+    screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-back') }
 }
 
 function clickEpic(_h, title) {
@@ -4903,6 +5070,15 @@ const STEPS = {
   toggle: { name: 'toggle', run: toggle },
   'epic-agent': { name: 'epic-agent', run: epicAgent },
   quit: { name: 'quit', run: quitApp },
+  // Runs only when named, with `--agent codex` (implied): the codex fake is the only connected agent (DM-1101).
+  'codex-toggle': {
+    codex: true,
+    phases: [
+      { name: 'codex-toggle gui', run: codexToggleChat },
+      { name: 'codex-toggle terminal', run: codexToggleTerminal },
+      { name: 'codex-toggle back', run: codexToggleBack }
+    ]
+  },
   'restart-resume': {
     phases: [
       { name: 'restart-resume seed', run: restartSeed },
@@ -5053,11 +5229,22 @@ function removeIsolatedState(session) {
   return { removed: session.root }
 }
 
+/** Refuses a codex step without `--agent codex`, and any step but `ready` and the codex ones with it. */
+function refuseCodexKind(keys, agent) {
+  const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex)]
+  const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key)) : []
+  if (notCodex.length > 0) throw new Error(`--agent codex runs only ${codexSteps.join(', ')}; ${notCodex.join(', ')} drive another fake.`)
+  const codex = agent === 'codex' ? [] : keys.filter((key) => STEPS[key].codex)
+  if (codex.length > 0) throw new Error(`${codex.join(', ')} drive the codex fake: use --agent codex.`)
+}
+
 /**
  * Refuses the steps the selected fake cannot drive: Claude-only ones with the omp fake, Skitarii ones with the claude
- * fake. Browser steps run on the claude default (browser-skitarii starts its own Skitarii chat), so never with `--agent omp`.
+ * fake, and codex ones with any other (`refuseCodexKind`). Browser steps run on the claude default (browser-skitarii
+ * starts its own Skitarii chat), so never with `--agent omp`.
  */
 function refuseOtherKind(keys, agent) {
+  refuseCodexKind(keys, agent)
   const browser = agent === 'omp' ? keys.filter((key) => STEPS[key].browser) : []
   if (browser.length > 0) throw new Error(`${browser.join(', ')} run on the claude default: leave out --agent omp.`)
   const ompSteps = [...OMP_STEPS, ...Object.keys(STEPS).filter((key) => STEPS[key].skitarii && !STEPS[key].browser)]
@@ -5068,24 +5255,26 @@ function refuseOtherKind(keys, agent) {
 }
 
 /**
- * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair and antics ones
- * (only OMP_STEPS for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list
- * that neither starts the app nor names `ready` gets `ready` first.
+ * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics and codex
+ * ones (only OMP_STEPS for `--agent omp`, every codex step for `--agent codex`); unknown ones are refused, as are those
+ * the selected fake cannot drive. A list that neither starts the app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics
-  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !named(key)))
+  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex
+  const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? Object.keys(STEPS).filter((key) => STEPS[key].codex) : Object.keys(STEPS).filter((key) => !named(key))
+  const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
   refuseOtherKind(keys, agent)
   return APP_STARTING_STEPS.includes(keys[0]) || keys.includes('ready') ? keys : ['ready', ...keys]
 }
 
-/** `--agent`, else `omp` when a coord, model or other Skitarii step is named (they run Skitarii chats), else `claude`. */
+/** `--agent`, else `codex` when a codex step is named, `omp` when a coord, model or other Skitarii step is (they run Skitarii chats), else `claude`. */
 function agentOf(argv, requested) {
-  const skitarii = requested?.split(',').some((key) => STEPS[key]?.skitarii && !STEPS[key].browser) ?? false
-  const agent = argv.includes('--agent') ? argv[argv.indexOf('--agent') + 1] : skitarii ? 'omp' : 'claude'
-  if (!AGENT_KINDS.includes(agent)) throw new Error(`--agent takes ${AGENT_KINDS.join(' or ')}, not ${agent ?? 'nothing'}.`)
+  const named = (test) => requested?.split(',').some((key) => STEPS[key] !== undefined && test(STEPS[key])) ?? false
+  const implied = named((step) => step.codex) ? 'codex' : named((step) => step.skitarii && !step.browser) ? 'omp' : 'claude'
+  const agent = argv.includes('--agent') ? argv[argv.indexOf('--agent') + 1] : implied
+  if (!AGENT_KINDS.includes(agent)) throw new Error(`--agent takes ${AGENT_KINDS.join(', ')}, not ${agent ?? 'nothing'}.`)
   return agent
 }
 

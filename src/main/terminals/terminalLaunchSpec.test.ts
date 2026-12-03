@@ -544,6 +544,40 @@ describe('terminalLaunchSpec: a Codex chat model chosen in the chip', () => {
 
 })
 
+describe('terminalLaunchSpec: a Codex GUI chat toggled to its terminal (DM-1101)', () => {
+  /** The record a Codex GUI chat leaves: the app-server thread id stored and started, its kickoff sent, its chip model. */
+  const THREAD = '01a237c7-a863-7f73-9160-82ca45e22707'
+  const guiChat = (platform: Platform): TerminalLaunchInput => {
+    const base = inputFor('codex', platform, 'resumed')
+    return { ...base, chat: { ...base.chat, sessionId: THREAD, sessionStarted: true, kickoffSent: true, model: 'gpt-6.2-astra' } }
+  }
+
+  it('resumes the stored app-server thread with the containment args and --no-daemon, in the chat folder with a real TERM', () => {
+    const spec = terminalLaunchSpec(guiChat('darwin'))
+    expect(argsOf(spec)).toEqual(['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'gpt-6.2-astra', THREAD])
+    expect(spec).toMatchObject({ cwd: MAC.folder, sessionId: THREAD, resumed: true, pasteFirst: null, kickoffIn: null, dropped: [] })
+    // Observation 12: under TERM=dumb the TUI stops at "Continue anyway?"; the terminal's xterm-256color replaces main's.
+    expect(spec.env).toMatchObject({ TERM: 'xterm-256color', DM_SESSION_TOKEN: 'grant-token-ch_1' })
+  })
+
+  it('builds the same resume line on Windows, never through cmd.exe', () => {
+    const spec = terminalLaunchSpec(guiChat('win32'))
+    expect(spec.file).toBe(WIN.executables.codex)
+    expect(lineOf(spec)).toBe(windowsCommandLine(['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'gpt-6.2-astra', THREAD]))
+    expect(spec).toMatchObject({ cwd: WIN.folder, sessionId: THREAD, resumed: true, pasteFirst: null })
+    expect(spec.env['TERM']).toBe('xterm-256color')
+  })
+
+  it('starts a new contained session for a GUI chat with no thread yet, or one whose stored id is not a UUID (never passed on)', () => {
+    const fresh = guiChat('darwin')
+    const newSession = ['-C', MAC.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'gpt-6.2-astra']
+    expect(argsOf(terminalLaunchSpec({ ...fresh, chat: { ...fresh.chat, sessionId: null, sessionStarted: false } }))).toEqual(newSession)
+    const spec = terminalLaunchSpec({ ...fresh, chat: { ...fresh.chat, sessionId: '--yolo' } })
+    expect(argsOf(spec)).toEqual(newSession)
+    expect(spec.dropped).toEqual([{ field: 'sessionId', value: '--yolo' }])
+  })
+})
+
 describe('terminalLaunchSpec: the Codex Desktop app', () => {
   const shim = { id: 'codex', kind: 'codex' as const, executablePath: 'C:\\npm\\codex.cmd', args: [] }
   it('launches the path it is given: the Codex Desktop app package installed now', () => {

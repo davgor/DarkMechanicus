@@ -2242,6 +2242,55 @@ describe('codex native GUI resume', () => {
   })
 })
 
+describe('codex GUI and terminal toggle on the same thread (DM-1101)', () => {
+  it('GUI → terminal ends the app-server and keeps the thread id; terminal → GUI confirms, stops the terminal, then thread/resume on it', async () => {
+    const order: string[] = [], changed = vi.fn(), r = rig('codex', { onChatChanged: changed }), chat = codexChat(r)
+    await r.sessions.start(chat)
+    const threadId = r.store.getChat(chat)!.sessionId!, pid = r.children[0]!.pid!
+    expect(threadId).toMatch(/^[0-9a-f-]{36}$/)
+    changed.mockClear()
+    expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+    // The app-server held the thread's writer lock; the terminal's `codex resume` can take it only once it is gone.
+    expect([alive(pid), r.sessions.isLive(chat), r.revoked]).toEqual([false, false, ['grant-1']])
+    expect(r.store.getChat(chat)).toMatchObject({ surface: 'terminal', sessionId: threadId, sessionStarted: true })
+    expect(changed).toHaveBeenCalledExactlyOnceWith(chat)
+
+    r.state.terminalLive = true
+    r.deps.stopTerminal = async (_, generation) => { order.push(`stop:${generation}`); r.state.terminalLive = false }
+    const confirm = vi.fn(async () => { order.push('confirm'); return true })
+    expect(await r.sessions.setSurface(chat, 'gui', confirm)).toMatchObject({ surface: 'gui' })
+    expect(order).toEqual(['confirm', 'stop:terminal-1'])
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    expect(sentCodex(r, 'thread/start')).toHaveLength(1)
+    expect(sentCodex(r, 'thread/resume').map(frame => frame.params)).toEqual([expect.objectContaining({ threadId })])
+    expect(r.store.getChat(chat)).toMatchObject({ surface: 'gui', sessionId: threadId })
+  })
+
+  it('refuses the Terminal switch while a turn runs or a prompt is pending, stopping nothing', async () => {
+    for (const firstPrompt of ['[interrupt] essay', '[question]']) {
+      const r = rig('codex'), chat = codexChat(r, firstPrompt), lines = heldLines(r)
+      await r.sessions.start(chat)
+      await eventually(() => firstPrompt === '[question]' ? r.sessions.snapshot(chat).pending !== null : lines.seen.some(raw => raw.includes('"method":"turn/started"')))
+      await expect(r.sessions.setSurface(chat, 'terminal')).rejects.toMatchObject({ code: 'busy' })
+      expect([r.sessions.isLive(chat), r.store.getChat(chat)!.surface, r.revoked]).toEqual([true, 'gui', []])
+    }
+  })
+
+  it('returns a stopped terminal chat with a thread id to the GUI without asking, and a live terminal only once confirmed', async () => {
+    const r = rig('codex'), threadId = '01a237c7-a863-7f73-9160-82ca45e22707'
+    const chat = codexChat(r, undefined, { surface: 'terminal', sessionId: threadId, sessionStarted: true })
+    const confirm = vi.fn(async () => false)
+    r.state.terminalLive = true
+    await expect(r.sessions.setSurface(chat, 'gui', confirm)).rejects.toMatchObject({ code: 'cancelled' })
+    expect([r.store.getChat(chat)!.surface, r.state.terminalLive]).toEqual(['terminal', true])
+    r.state.terminalLive = false
+    confirm.mockClear()
+    expect(await r.sessions.setSurface(chat, 'gui', confirm)).toMatchObject({ surface: 'gui' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(r.store.getChat(chat)).toMatchObject({ sessionId: threadId, sessionStarted: true })
+  })
+})
+
 
 describe('codex model and effort chip (agentChat:models, setModel)', () => {
   /** The Codex catalog as main serves it: the chat's live `model/list` through `codexModels.ts`. */
