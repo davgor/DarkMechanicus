@@ -430,7 +430,7 @@ export class OmpReducer {
       case 'send': return this.send(command)
       case 'interrupt': return { type: 'abort', id: command.id }
       case 'get_subagent_messages': return { type: command.type, id: command.id, subagentId: command.subagentId, fromByte: command.fromByte }
-      case 'get_available_models': case 'get_state': return { type: command.type, id: command.id }
+      case 'get_available_models': case 'get_state': case 'resume': return { type: command.type, id: command.id }
       case 'set_model': return { type: command.type, id: command.id, provider: command.provider, modelId: command.modelId }
       case 'set_thinking_level': return { type: command.type, id: command.id, level: command.level }
       case 'answer': return this.answer(command)

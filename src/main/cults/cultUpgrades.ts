@@ -6,7 +6,7 @@
  *   sees, and its chat record's `allowSave` follows. Revoked by flipping both back.
  * - **Folder access**: a new `orchestrator` grant (without Allow save) in that tracked folder's own database, its token
  *   written to a private file in the Magos's scratch folder (`reachTargets`), and attached to the Magos's running
- *   terminal, which renews it with its own grant and revokes it if it exits. Revoked when the run ends, the token
+ *   process on the member host, which renews it with its own grant and revokes it if it exits. Revoked when the run ends, the token
  *   file deleted.
  *
  * Every upgrade is in the ledger until it is revoked, so the start after a crash revokes what the crash left.
@@ -18,14 +18,14 @@ import type { ChatGrants } from '../agents/chatGrants'
 import { reachTargets } from '../agents/chatReach'
 import type { ChatStore } from '../agents/chatStore'
 import { ensureScratchFolder } from '../agents/scratchFolder'
-import type { TerminalSessions } from '../terminals/terminalSessions'
+import type { CultMemberHost } from './cultMemberHost'
 import type { CultLedger, LedgerGrant } from './cultLedger'
 
 export interface UpgradeDeps {
   userData: string
   chatStore: Pick<ChatStore, 'getChat' | 'updateChat'>
   grants: Pick<ChatGrants, 'setChatGrantAllowSave' | 'issueReachCli' | 'revokeChatGrant'>
-  terminals: Pick<TerminalSessions, 'attachGrant' | 'detachGrant'>
+  host: Pick<CultMemberHost, 'attachGrant' | 'detachGrant'>
   ledger: CultLedger
   /** Revokes a grant through the desktop's own session in its folder: for what a crash left, which no grant registry holds. */
   revokeGrantIn: (folder: string, grantId: string) => Promise<void>
@@ -74,8 +74,8 @@ export async function grantFolderAccess(deps: UpgradeDeps, run: CultRunView, mag
   const grantId = issued.grantIds[0]!
   const entry: LedgerGrant = { runId: run.id, chatId: magos.chatId, kind: 'folder_access', folder, grantId, tokenFile: target!.tokenFile }
   await deps.ledger.addGrant(entry)
-  if (!deps.terminals.attachGrant(magos.chatId, grantId)) {
-    // Never attached, so no terminal stop revokes it: revoked here, or it would stay usable until it expires.
+  if (!deps.host.attachGrant(magos.chatId, grantId)) {
+    // Never attached, so no member stop revokes it: revoked here, or it would stay usable until it expires.
     await deps.grants.revokeChatGrant(grantId)
     await revokeUpgrade(deps, entry)
     fail('invalid_state', `${magos.displayName} is no longer running.`)
@@ -89,8 +89,8 @@ export async function revokeUpgrade(deps: UpgradeDeps, entry: LedgerGrant): Prom
     await deps.grants.setChatGrantAllowSave(entry.grantId, false).catch(ignoreGone)
     setRecordAllowSave(deps, entry, false)
   } else {
-    // Not attached any more: the terminal's stop or exit took it and revoked it.
-    if (deps.terminals.detachGrant(entry.chatId, entry.grantId)) await deps.grants.revokeChatGrant(entry.grantId)
+    // Not attached any more: the member's stop or exit took it and revoked it.
+    if (deps.host.detachGrant(entry.chatId, entry.grantId)) await deps.grants.revokeChatGrant(entry.grantId)
     await rm(entry.tokenFile!, { force: true })
   }
   await deps.ledger.removeGrant(entry.grantId)

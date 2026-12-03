@@ -1,9 +1,11 @@
 /**
  * What the cult supervisor holds outside the store, written down (`userData/cults/ledger.json`, mode 0600) so the start
  * after a crash can undo it: the member processes of active runs, and the grant upgrades their petitions won. A
- * recorded pid is only ended when the process still running under it is the member's own: its command line names the
- * chat's own OMP session folder, which no other process does, so a pid the system handed to another program is left
- * alone.
+ * recorded pid is only ended when the process still running under it is the member's own: its command line is the OMP
+ * rpc-ui launch of a GUI chat (`--mode rpc-ui`, `agentChatLaunch.ts`) naming the chat's own OMP session folder, which no
+ * other process does, so a pid the system handed to another program is left alone. On Windows the pid is the owned job
+ * supervisor's (`windowsAgentJob.ts`), whose child is omp: the lookup reads the command lines of the process and its
+ * children.
  */
 import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -79,16 +81,22 @@ export function createCultLedger(options: { userData: string }): CultLedger {
 
 /** How a leftover member process is found and ended. */
 export interface LeftoverProcesses {
-  /** The command line of the process running as `pid`, or null when none runs. */
+  /** The command line of the process running as `pid` (with its children's on Windows), or null when none runs. */
   commandLine(pid: number): Promise<string | null>
   /** Ends the process tree `pid` leads. */
   killTree(pid: number): Promise<void>
 }
 
-/** Ends `pid` when its command line still names `marker` (the member chat's session folder); true when it did. */
-export async function endLeftover(pid: number, marker: string, processes: LeftoverProcesses): Promise<boolean> {
+/** The flag every GUI chat's OMP launch carries (`agentChatLaunch.ts`). */
+const RPC_UI = '--mode rpc-ui'
+
+/**
+ * Ends `pid` when its command line is still a member's OMP rpc-ui launch naming `sessionDir` (the member chat's session
+ * folder); true when it did.
+ */
+export async function endLeftover(pid: number, sessionDir: string, processes: LeftoverProcesses): Promise<boolean> {
   const command = await processes.commandLine(pid)
-  if (command === null || !command.includes(marker)) return false
+  if (command === null || !command.includes(RPC_UI) || !command.includes(sessionDir)) return false
   await processes.killTree(pid)
   return true
 }
@@ -113,7 +121,8 @@ export function systemLeftovers(platform: NodeJS.Platform = process.platform): L
     return {
       commandLine: (pid) =>
         run(system32('WindowsPowerShell', 'v1.0', 'powershell.exe'), [
-          '-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`
+          '-NoProfile', '-NonInteractive', '-Command',
+          `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CommandLine; (Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}").CommandLine }`
         ]),
       killTree: async (pid) => {
         await run(system32('taskkill.exe'), ['/pid', String(pid), '/t', '/f'])

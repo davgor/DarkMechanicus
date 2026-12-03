@@ -1,5 +1,5 @@
 import type { IpcMainInvokeEvent } from 'electron'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -261,7 +261,7 @@ function forgeSource(m: Machine, suffix = '') {
     renameSync(f.member, movedMember)
     symlinkSync(movedMember, f.member, 'junction')
     expect(await m.invoke('sourceCheckout:get')).toMatchObject({ status: 'unavailable', problem: 'project_mismatch' })
-    rmSync(f.member)
+    unlinkSync(f.member)
     renameSync(movedMember, f.member)
     const moved = join(m.root, 'moved-code')
     renameSync(f.code, moved)
@@ -326,7 +326,7 @@ function forgeSource(m: Machine, suffix = '') {
       m.dialog.push(f.code)
       expect(await m.invoke('sourceCheckout:pick')).toMatchObject({ outcome: 'refused', problem: 'project_mismatch' })
       expect(existsSync(m.associationFile)).toBe(false)
-      rmSync(path)
+      unlinkSync(path)
     }
   })
 
