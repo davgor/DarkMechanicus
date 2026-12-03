@@ -2098,7 +2098,9 @@ const STATES: Record<string, StateDef> = {
       await clickWhenPresent(() => [...document.querySelectorAll<HTMLElement>('.model-picker-item')]
         .find((item) => $('.model-picker-name', item)?.textContent === 'GPT-6.1 Terra') ?? null, 'GPT-6.1 Terra')
       await clickWhenPresent(() => [...document.querySelectorAll<HTMLElement>('.model-picker-segment')].find((item) => item.textContent === 'High') ?? null, 'High')
-      await until(() => $('.model-picker-label')?.textContent === 'GPT-6.1 Terra · High' ? $('.model-picker-label') : null, 'the chip reading GPT-6.1 Terra · High')
+      // The chip reads the pending choice while the switch runs: wait for it to settle before reopening.
+      await until(() => $('.model-picker-label')?.textContent === 'GPT-6.1 Terra · High' && $('.model-picker-chip')?.getAttribute('aria-busy') === 'false'
+        ? $('.model-picker-label') : null, 'the chip reading GPT-6.1 Terra · High once switched')
       // Reopened: the menu now checks the switched model at its effort.
       await clickWhenPresent(() => $('.model-picker-chip') as HTMLButtonElement | null, 'the model chip again')
       await until(() => $('.model-picker-menu [role="group"][aria-label="Effort"] [aria-checked="true"]')?.textContent === 'High'
