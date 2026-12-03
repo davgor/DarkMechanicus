@@ -12,7 +12,7 @@ let nextPid = 60_000
  * with an empty completed turn, and ends only when the desktop stops it or the test ends it. No program, network or
  * provider is involved; the launch spec (its environment carries the chat's grant and desktop pipe) is kept for the test.
  */
-export class OfflineOmpProcess implements AgentProcess {
+class OfflineOmpProcess implements AgentProcess {
   readonly pid = (nextPid += 1)
   /** Every frame the desktop wrote, parsed. */
   readonly frames: Record<string, unknown>[] = []
