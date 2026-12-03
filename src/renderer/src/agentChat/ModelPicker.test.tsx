@@ -234,6 +234,24 @@ function picker({ load, choose = vi.fn<Choose>(async () => ({ ok: true, data: nu
 const ready = (...options: ChatModelOption[]): Load => async () => ({ ok: true, data: options })
 const defaultItem = (): HTMLElement => within(within(menu()).getByRole('group', { name: 'Default' })).getByRole('menuitemradio')
 
+it('reads an empty catalog again when the menu opens (a Codex app-server not ready yet), and a non-empty one only once', async () => {
+  const load = vi.fn<Load>()
+    .mockResolvedValueOnce({ ok: true, data: [] })
+    .mockResolvedValueOnce({ ok: true, data: [PLAIN] })
+  picker({ load, model: 'openrouter/plain', thinking: 'high' })
+  await settle()
+  expect(load).toHaveBeenCalledTimes(1)
+  fireEvent.click(chip())
+  await settle()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(model('Plain')).toBeTruthy()
+  fireEvent.click(chip())
+  fireEvent.click(chip())
+  await settle()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(model('Plain')).toBeTruthy()
+})
+
 it('names the model by its id before the catalog arrives, and reads the catalog again on Retry or reopening after a failure', async () => {
   const load = vi.fn<Load>()
     .mockResolvedValueOnce({ ok: false, error: { code: 'desktop_unavailable', message: 'OMP is not running.' } })
@@ -267,6 +285,8 @@ it('reads Default with no effort for a chat that reports no model, and says when
   await settle()
   expect(chipText()).toBe('Default')
   fireEvent.click(chip())
+  // An empty catalog is read again as the menu opens; still empty, the menu says so.
+  await settle()
   expect(within(menu()).getByText('No models are available.')).toBeTruthy()
 })
 
@@ -437,6 +457,7 @@ describe('a Codex chat: default efforts and the kept list', () => {
     await mountCodex({ ...CODEX_ASTRA_LOW, status: 'exited', model: null, thinking: null }, [])
     expect(chipText()).toBe('Default')
     fireEvent.click(chip())
+    await settle()
     expect(within(menu()).getByText('No models are available.')).toBeTruthy()
   })
 })

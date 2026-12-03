@@ -90,7 +90,10 @@ function chipText(current: ChatModelOption | null, { model, thinking }: { model:
   return effort === null ? name : `${name} · ${EFFORT_LABELS[effort]}`
 }
 
-/** The chat's catalog, read once per chat and again on `retry` after a failure. */
+/**
+ * The chat's catalog, read once per chat and again on `retry`: after a failure, or when it came back empty (a Codex
+ * chat's chip mounts before its app-server is ready, which lists nothing until it is).
+ */
 function useCatalog(load: ModelPickerProps['load']): { catalog: Catalog; retry(): void } {
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' })
   const request = useRef(0)
@@ -178,7 +181,7 @@ export function ModelPicker({ state, load, choose, onDefault, catalog: source = 
   function toggle(): void {
     if (open) return close(false)
     setOpen(true)
-    if (catalog.status === 'failed') retry()
+    if (catalog.status === 'failed' || (catalog.status === 'ready' && catalog.options.length === 0)) retry()
   }
   return (
     <div className="model-picker" ref={anchor}>
