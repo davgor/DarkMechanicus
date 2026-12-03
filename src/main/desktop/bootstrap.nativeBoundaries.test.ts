@@ -47,7 +47,7 @@ async function liveWorkerChat(f: BridgeFixture) {
   const ref = { folder, chatId: chat.id }
   expect(await invoke<AgentChatSnapshot>(gui.start, ref)).toMatchObject({ surface: 'gui' })
   const saved = createChatStore({ root: join(f.userData, 'agents', 'chats') }).getChat({ folder, id: chat.id })
-  const grantId = saved?.grantIds[0]
+  const grantId = saved?.grantIds?.[0]
   if (grantId === undefined) throw new Error('The live chat holds no grant')
   return { folder, ref, grantId }
 }
