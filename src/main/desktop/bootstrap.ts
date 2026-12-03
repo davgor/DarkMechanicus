@@ -1619,7 +1619,8 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const ompModels = skitariiModels(agentChats, agents, store)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
+  // A cult member's GUI chat lives in its run's work folder, which may be a sanctum: the sanctum-aware gates resolve it.
+  startAgentChats(ipc, gates, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }

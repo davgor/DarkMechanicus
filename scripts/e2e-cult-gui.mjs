@@ -64,15 +64,20 @@ export function parseArgs(argv) {
   return options
 }
 
-/** The charter: one acolyte writes and publishes `hello.html`, reports, and the Magos concludes. */
+/**
+ * The charter: one acolyte writes and publishes `hello.html`, mails its Magos and concludes; the Magos concludes the
+ * run once the acolyte has concluded (told by its mail, or seen with `cult_list_acolytes`).
+ */
 export function charterText(model) {
   return [
     'This is an automated end-to-end test run. Keep every step short and do nothing beyond these steps.',
     `1. Summon exactly one acolyte with cult_summon_acolyte, model ${model}, name "Scribe", and this mission:`,
     '   "Write the file hello.html in your current working folder: a small HTML page whose body is <h1>Hello from the cult</h1>.',
-    '   Publish it with cult_shrine (path hello.html). Then call cult_conclude_service with a one-line report, and stop."',
-    '2. Wait for the acolyte to report (mail or the run status). Do not summon anyone else.',
-    '3. Call cult_conclude_run with a one-line chronicle, then stop.'
+    '   Publish it with cult_shrine (path hello.html). Send your Magos a one-line Skitarii message saying it is published.',
+    '   Then call cult_conclude_service with a one-line report, and stop."',
+    '2. Do not summon anyone else. Until Scribe has concluded, call cult_list_acolytes, and when its state is not',
+    '   concluded or left run the bash command `sleep 15` and check again. A message from Scribe also counts as done.',
+    '3. Then call cult_conclude_run with a one-line chronicle, and stop.'
   ].join('\n')
 }
 
@@ -430,12 +435,14 @@ function selectChip(name) {
 function watchShown(name) {
   const tab = [...document.querySelectorAll('.cult-comms-tab [role="tab"]')].find((entry) => entry.textContent.includes(name)) ?? null
   const section = document.querySelector('.cult-comms section.agent-chat')
+  const text = section === null ? '' : section.textContent
   const seen = {
     tab: tab === null ? null : tab.textContent, selected: tab !== null && tab.getAttribute('aria-selected') === 'true',
     watchOnly: section === null ? null : section.getAttribute('data-watch-only'), label: section === null ? null : section.getAttribute('aria-label'),
-    composer: section !== null && section.querySelector('textarea') !== null
+    composer: section !== null && section.querySelector('textarea') !== null,
+    refused: text.includes('is not tracked by Dark Mechanicus'), rows: section === null ? 0 : section.querySelectorAll('.chat-transcript li').length
   }
-  const ok = seen.selected && seen.tab.includes('watch only') && seen.watchOnly === 'true' && seen.label === `${name} chat`
+  const ok = seen.selected && seen.tab.includes('watch only') && seen.watchOnly === 'true' && seen.label === `${name} chat` && !seen.refused && seen.rows > 0
   return { ok, ...seen }
 }
 
