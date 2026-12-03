@@ -39,7 +39,10 @@ const desktop = vi.hoisted(() => ({
   fetch: vi.fn<typeof globalThis.fetch>(() => { throw new Error('Unexpected network operation') }),
   createView: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected browser view') }),
   notifySupported: vi.fn(() => false),
-  showNotification: vi.fn()
+  showNotification: vi.fn(),
+  /** The resume print window (`resumePdf.ts`): a test supplies its own; any other window or partition fails closed. */
+  createWindow: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected window') }),
+  fromPartition: vi.fn<(partition: string) => object>(() => { throw new Error('Unexpected session partition') })
 }))
 
 const desktopLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
@@ -73,14 +76,14 @@ vi.mock('electron', () => ({
     getVersion: () => desktop.version,
     get isPackaged() { return desktop.packaged() }
   },
-  BrowserWindow: {
+  BrowserWindow: Object.assign(function BrowserWindow(options: unknown) { return desktop.createWindow(options) }, {
     getFocusedWindow: desktop.getFocusedWindow,
     fromWebContents: desktop.fromWebContents,
     getAllWindows: () => desktop.getAllWindows() ?? [
       { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: desktop.send } },
       { isDestroyed: () => true, webContents: { isDestroyed: () => true, send: desktop.closedWindowSend } }
     ]
-  },
+  }),
   clipboard: { writeText: desktop.writeClipboard },
   dialog: { showOpenDialog: desktop.showOpenDialog, showMessageBox: desktop.showMessageBox },
   MessageChannelMain: class {
@@ -106,6 +109,7 @@ vi.mock('electron', () => ({
     encryptString: (text: string) => Buffer.from(text, 'utf8'),
     decryptString: (data: Buffer) => data.toString('utf8')
   },
+  session: { fromPartition: desktop.fromPartition },
   shell: { openExternal: desktop.openExternal, openPath: desktop.openPath, trashItem: desktop.trashItem },
   utilityProcess: { fork: desktop.fork },
   WebContentsView: class {

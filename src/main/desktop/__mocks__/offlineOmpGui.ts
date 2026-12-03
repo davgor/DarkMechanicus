@@ -64,6 +64,11 @@ export class OfflineOmpProcess implements AgentProcess {
     for (const cb of this.exits) cb(this.result)
   }
 
+  /** Test-only: the program prints `frame` on its stdout, as OMP would (a thread's progress, an extension request). */
+  send(frame: Record<string, unknown>): void {
+    this.emit(frame)
+  }
+
   private emit(frame: Record<string, unknown>): void {
     if (this.exited) return
     const line = JSON.stringify(frame)
