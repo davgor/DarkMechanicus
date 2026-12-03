@@ -131,6 +131,7 @@ describe('CultMemberHost exit and ending', () => {
     expect(r.exits).toEqual([chat.id])
     expect(r.host.isRunning(chat.id)).toBe(false)
     expect(r.host.attachGrant(chat.id, 'grant-late')).toBe(false)
+    expect(r.host.detachGrant(chat.id, 'grant-upgrade')).toBe(false)
     await eventually(() => r.revoked.includes('grant-upgrade'))
     expect(r.revoked).not.toContain('grant-spare')
     await r.sessions.stop(chat)
