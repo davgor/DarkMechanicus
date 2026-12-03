@@ -6,8 +6,6 @@ import type { CultPetitionView } from '../../../shared/cults/cult'
 import { jobBoardFixture } from '../__mocks__/fakeJobs'
 import { cultView, FakeCults, memberDetail, runDetail } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
-import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
-import { FakeTerminals } from '../__mocks__/fakeTerminals'
 import { chatRecord } from '../__mocks__/fixtures'
 import { createManualClock } from '../__mocks__/manualClock'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -20,8 +18,6 @@ const WORK = '/home/u/code/alpha'
 
 let cults: FakeCults
 let dm: FakeDm
-let terminals: FakeTerminals
-let kit: FakeTerminalKit
 let clock: Clock & { advance(ms: number): void }
 
 class NoObserver {
@@ -32,11 +28,8 @@ class NoObserver {
 beforeEach(() => {
   dm = new FakeDm()
   cults = new FakeCults()
-  terminals = new FakeTerminals()
   dm.cults = cults
-  dm.terminals = terminals
   window.dm = dm
-  kit = new FakeTerminalKit()
   clock = createManualClock(T0)
   vi.stubGlobal('ResizeObserver', NoObserver)
   vi.stubGlobal('IntersectionObserver', NoObserver)
@@ -81,7 +74,7 @@ function seed(runs: CultRunDetail[], cult = cultView()): void {
 async function show(props: { openMember?: { chatId: string } | null } = {}): Promise<void> {
   render(
     <ClockContext.Provider value={clock}>
-      <CultPage cultId="cult_1" agentName="OMP" kit={kit} scheduler={new ManualScheduler()} {...props} />
+      <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} {...props} />
     </ClockContext.Provider>
   )
   await settle()
@@ -280,7 +273,7 @@ describe('CultPage roster and inspector', () => {
       State: 'Working', Report: 'Not reported yet', 'Latest activity': 'Working · edit cults/CultPage.tsx'
     })
     expect(document.activeElement).toBe(inspector)
-    expect(within(inspector).getByRole('button', { name: 'Watch terminal' })).toBeTruthy()
+    expect(within(inspector).getByRole('button', { name: 'Watch chat' })).toBeTruthy()
     expect(within(inspector).getByRole('button', { name: 'Dismiss' })).toBeTruthy()
     fireEvent.keyDown(inspector, { key: 'Escape' })
     expect(screen.queryByRole('region', { name: /^Inspector/ })).toBeNull()
@@ -299,49 +292,50 @@ describe('CultPage roster and inspector', () => {
 })
 
 describe('CultPage comms pane', () => {
-  it('defaults to the Magos’s interactive terminal, headed by its name, and offers the Pipeline tab', async () => {
+  it('defaults to the Magos’s interactive GUI chat, headed by its name, whose composer sends through the API', async () => {
     seed([running()])
     await show()
     const tabs = within(screen.getByRole('tablist', { name: 'Comms channels' })).getAllByRole('tab')
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Magos Vettius', 'Pipeline'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('heading', { level: 1, name: 'Magos Vettius' })).toBeTruthy()
-    expect(terminals.calls).toEqual([[WORK, 'chat_magos']])
-    kit.latest().type('hello')
-    expect(terminals.latest().writes).toEqual(['hello'])
-    expect(screen.queryByText('Watch only')).toBeNull()
+    const chat = within(screen.getByRole('region', { name: 'Magos Vettius chat' }))
+    expect(chat.getByRole('heading', { level: 2, name: 'Magos Vettius' })).toBeTruthy()
+    expect(dm.agentChat.callsOf('snapshot')).toEqual([[{ folder: WORK, chatId: 'chat_magos' }]])
+    expect(chat.queryByRole('button', { name: 'Terminal' })).toBeNull()
+    expect(chat.getByRole('button', { name: /^Agents/ })).toBeTruthy()
+    expect(chat.queryByText('Watch only')).toBeNull()
+    fireEvent.change(chat.getByRole('textbox', { name: 'Message Magos Vettius' }), { target: { value: 'hello' } })
+    fireEvent.click(chat.getByRole('button', { name: 'Send' }))
+    await settle()
+    expect(dm.agentChat.callsOf('send')).toEqual([[{ folder: WORK, chatId: 'chat_magos', text: 'hello' }]])
+    expect(document.querySelector('[data-testid="terminal-host"]')).toBeNull()
 
     fireEvent.click(tabs[1])
     expect(document.querySelector('[data-slot="pipeline"]')).toBeTruthy()
   })
 
-  it('Watch terminal opens a read-only tab headed by the acolyte’s name that sends nothing typed or pasted; closing it returns to the Magos', async () => {
+  it('Watch chat opens a watch-only GUI chat headed by the acolyte’s name with no composer; closing it returns to the Magos', async () => {
     seed([running()])
     await show()
     fireEvent.click(screen.getByRole('button', { name: /^Acolyte Ferrum-3/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Watch terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Watch chat' }))
     await settle()
     const tab = screen.getByRole('tab', { name: /Acolyte Ferrum-3/ })
     expect(tab.getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('heading', { level: 1, name: 'Acolyte Ferrum-3' })).toBeTruthy()
-    expect(screen.getByText('Watch only')).toBeTruthy()
-    expect(terminals.calls.at(-1)).toEqual([WORK, 'chat_a'])
-    const watched = kit.latest()
-    const handle = terminals.latest()
-    expect(watched.options.watchOnly).toBe(true)
-    watched.type('rm -rf /\r')
-    watched.type('\x1b[200~pasted\x1b[201~')
-    expect(handle.writes).toEqual([])
-    expect(handle.resizes).toEqual([])
-    expect(watched.focused).toBe(0)
+    const chat = within(screen.getByRole('region', { name: 'Acolyte Ferrum-3 chat' }))
+    expect(chat.getByRole('heading', { level: 2, name: 'Acolyte Ferrum-3' })).toBeTruthy()
+    expect(chat.getByText('Watch only')).toBeTruthy()
+    expect(chat.queryByRole('textbox')).toBeNull()
+    for (const name of ['Send', 'Stop', 'Terminal']) expect(chat.queryByRole('button', { name })).toBeNull()
+    expect(dm.agentChat.callsOf('snapshot').at(-1)).toEqual([{ folder: WORK, chatId: 'chat_a' }])
+    expect(dm.agentChat.callsOf('start').filter(([request]) => (request as { chatId: string }).chatId === 'chat_a')).toEqual([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Acolyte Ferrum-3' }))
     await settle()
     expect(screen.queryByRole('tab', { name: /Acolyte Ferrum-3/ })).toBeNull()
     expect(screen.getByRole('tab', { name: 'Magos Vettius' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('heading', { level: 1, name: 'Magos Vettius' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Magos Vettius chat' })).toBeTruthy()
   })
-
 })
 
 describe('CultPage Jobs tab (DM-1135 c3)', () => {
@@ -395,16 +389,16 @@ describe('CultPage comms opened from the sidebar', () => {
     await show({ openMember: { chatId: 'chat_b' } })
     expect(screen.getByRole('tab', { name: /Acolyte Vox-4/ }).getAttribute('aria-selected')).toBe('true')
     expect(dm.chats.calls.filter((call) => call.method === 'read').map((call) => call.args[0])).toEqual([{ folder: sanctum, chatId: 'chat_b' }])
-    expect(terminals.calls).toEqual([[sanctum, 'chat_b']])
-    expect(kit.latest().options.watchOnly).toBe(true)
+    expect(dm.agentChat.callsOf('snapshot')).toEqual([[{ folder: sanctum, chatId: 'chat_b' }]])
+    expect(screen.getByRole('region', { name: 'Acolyte Vox-4 chat' }).dataset.watchOnly).toBe('true')
   })
 
   it('opens the Magos asked for from the sidebar in its interactive tab, for a folder cult', async () => {
     seed([running()])
     await show({ openMember: { chatId: 'chat_magos' } })
     expect(screen.getByRole('tab', { name: 'Magos Vettius' }).getAttribute('aria-selected')).toBe('true')
-    expect(terminals.calls).toEqual([[WORK, 'chat_magos']])
-    expect(kit.latest().options.watchOnly).toBeUndefined()
+    expect(dm.agentChat.callsOf('snapshot')).toEqual([[{ folder: WORK, chatId: 'chat_magos' }]])
+    expect(screen.getByRole('region', { name: 'Magos Vettius chat' }).dataset.watchOnly).toBeUndefined()
   })
 })
 
@@ -489,7 +483,7 @@ describe('CultPage Plan Forge council', () => {
     const opened: string[] = []
     render(
       <ClockContext.Provider value={clock}>
-        <CultPage cultId="cult_1" agentName="OMP" kit={kit} scheduler={new ManualScheduler()} onOpenEpic={(folder, id) => opened.push(`${folder}:${id}`)} />
+        <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} onOpenEpic={(folder, id) => opened.push(`${folder}:${id}`)} />
       </ClockContext.Provider>
     )
     await settle()

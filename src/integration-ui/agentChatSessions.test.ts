@@ -347,12 +347,14 @@ it('keeps transport-stop failure authoritative after successful close and revoca
   expect(close.children).toHaveLength(1)
 })
 
-it.each(['stop', 'dispose'] as const)('%s preserves its transport deadline failure but recovers after proven late completion', async operation => {
+// The transport's stop bounds itself (`AgentProcess.stop`), so the session's deadline covers what follows it: here the
+// close notification, held past 5 seconds after the transport stopped.
+it.each(['stop', 'dispose'] as const)('%s preserves its cleanup deadline failure but recovers after proven late completion', async operation => {
   const close = controlledShutdown(), r = agentChatRig('claude', { startProcess: close.start })
   cleanups.push(async () => { close.release.resolve(); close.transport.resolve(undefined); await r.cleanup() })
   const chat = r.newChat()
   await r.sessions.start(chat)
-  close.release.resolve()
+  close.transport.resolve(undefined)
   const original = operation === 'dispose' ? r.sessions.dispose() : r.sessions.stop(chat)
   const failure: unknown = await original.catch(error => error)
   await expect(original).rejects.toThrow('shutdown did not complete within 5 seconds')
@@ -367,7 +369,7 @@ it.each(['stop', 'dispose'] as const)('%s preserves its transport deadline failu
     ])
     expect(close.children).toHaveLength(1)
   }
-  close.transport.resolve(undefined)
+  close.release.resolve()
   await eventually(() => !r.sessions.isLive(chat))
   await expect(r.sessions.stop(chat)).resolves.toBeUndefined()
   if (operation === 'stop') {

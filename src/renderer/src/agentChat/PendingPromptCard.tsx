@@ -6,7 +6,8 @@ import './pendingPrompt.css'
 
 interface Props {
   prompt: PendingPrompt | null
-  answer: (request: AgentChatAnswer) => Promise<CommandResult<null>>
+  /** Answers the prompt; none shows it read-only, with no answer controls (a watch-only chat). */
+  answer?: (request: AgentChatAnswer) => Promise<CommandResult<null>>
 }
 
 type WithoutPromptId<T> = T extends unknown ? Omit<T, 'promptId'> : never
@@ -32,10 +33,25 @@ function heading(prompt: PendingPrompt): string {
 
 /** A new prompt owns new draft/flight state; a late old reply cannot touch its replacement. */
 export function PendingPromptCard({ prompt, answer }: Props): JSX.Element | null {
-  return prompt ? <Prompt key={prompt.id} prompt={prompt} answer={answer} /> : null
+  if (!prompt) return null
+  return answer ? <Prompt key={prompt.id} prompt={prompt} answer={answer} /> : <ReadOnlyPrompt prompt={prompt} />
 }
 
-function useAnswer(prompt: PendingPrompt, answer: Props['answer']) {
+/** The prompt as the person would see it, without any way to answer it. */
+function ReadOnlyPrompt({ prompt }: { prompt: PendingPrompt }): JSX.Element {
+  const title = heading(prompt)
+  return (
+    <section className="agent-prompt agent-prompt-readonly glass" role="region" aria-label={title}>
+      <Progress prompt={prompt} />
+      <h3>{title}</h3>
+      {prompt.tool && <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p>}
+      <Detail text={prompt.detail} />
+      <Arbitration prompt={prompt} />
+    </section>
+  )
+}
+
+function useAnswer(prompt: PendingPrompt, answer: NonNullable<Props['answer']>) {
   const locked = useRef(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -81,7 +97,7 @@ function Detail({ text }: { text: string }): JSX.Element | null {
   return text ? <p className="agent-prompt-detail">{clip(text, 600)}</p> : null
 }
 
-function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: Props['answer'] }): JSX.Element {
+function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: NonNullable<Props['answer']> }): JSX.Element {
   const { busy, notice, closed, submit } = useAnswer(prompt, answer)
   if (closed) return <p className="agent-prompt-notice" role="status">{notice}</p>
   const card = { prompt, title: heading(prompt), busy, notice, submit }

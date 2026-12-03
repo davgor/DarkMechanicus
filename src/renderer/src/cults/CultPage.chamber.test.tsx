@@ -11,7 +11,6 @@ import type { CultPetitionView } from '../../../shared/cults/cult'
 import type { CultMemberDetail, CultPipelineEntry, CultRunDetail, PipelineMember } from '../../../shared/cults/cultApi'
 import { cultView, FakeCults, memberDetail, runDetail } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
-import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
 import { createManualClock } from '../__mocks__/manualClock'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
@@ -83,7 +82,7 @@ async function show(runs: CultRunDetail[], entries: CultPipelineEntry[] = []): P
   cults.pipelines = { run_1: entries }
   render(
     <ClockContext.Provider value={createManualClock(T0)}>
-      <CultPage cultId="cult_1" agentName="OMP" kit={new FakeTerminalKit()} scheduler={scheduler} />
+      <CultPage cultId="cult_1" agentName="OMP" scheduler={scheduler} />
     </ClockContext.Provider>
   )
   await settle()
@@ -105,7 +104,7 @@ describe('CultPage live chamber: inspector and colours', () => {
     expect(screen.queryByRole('region', { name: /^Inspector/ })).toBeNull()
     fireEvent.click(sprite('chat_b'))
     const inspector = screen.getByRole('region', { name: 'Inspector: Acolyte Vox-4' })
-    expect(within(inspector).getByRole('button', { name: 'Watch terminal' })).toBeTruthy()
+    expect(within(inspector).getByRole('button', { name: 'Watch chat' })).toBeTruthy()
     expect(document.querySelector('.cc-acolyte[data-member-id="chat_b"]')?.getAttribute('data-selected')).toBe('true')
     expect(document.querySelector('.cult-chip[data-member-id="chat_b"]')?.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(sprite('chat_a'))

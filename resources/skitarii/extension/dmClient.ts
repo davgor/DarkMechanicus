@@ -363,9 +363,13 @@ const BROWSER_COMMANDS = new Set(['status', 'navigate', 'click', 'type', 'press'
   `browser_${op}`, `browser${op[0]?.toUpperCase() ?? ''}${op.slice(1)}`
 ]))
 
-/** The one live control address a call may receive: naming gets the desktop pipe, browser_* the browser pipe; all other DM addresses remain scrubbed. */
+/**
+ * The one live control address a call may receive: naming and the cult commands (`src/core/commands/cults.ts`, which
+ * main answers over the desktop pipe) get the desktop pipe, browser_* the browser pipe; all other DM addresses remain
+ * scrubbed.
+ */
 function controlAddressFor(cliName: string): 'DM_DESKTOP_PIPE' | 'DM_BROWSER_PIPE' | undefined {
-  if (cliName === 'name_chat' || cliName === 'nameChat') return 'DM_DESKTOP_PIPE'
+  if (cliName === 'name_chat' || cliName === 'nameChat' || /^cult_[a-z_]+$/.test(cliName)) return 'DM_DESKTOP_PIPE'
   return BROWSER_COMMANDS.has(cliName) ? 'DM_BROWSER_PIPE' : undefined
 }
 

@@ -325,7 +325,7 @@ describe('the restricted mailbox-poll mode’s whitelist', () => {
   })
 })
 
-const WORKSPACE = new URL('../workspace.ts', import.meta.url).href
+const WORKSPACE = fileURLToPath(new URL('../workspace.ts', import.meta.url))
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url))
 
 const CHILD_READY = 'DM_AGENT_MAIL_CHILD_READY'
@@ -470,7 +470,8 @@ async function inProcesses(sources: string[]): Promise<unknown[]> {
 function script(token: string, body: string): string {
   return `
     import { once } from 'node:events';
-    import { openWorkspace } from ${JSON.stringify(WORKSPACE)};
+    import { createRequire } from 'node:module';
+    const { openWorkspace } = createRequire(import.meta.url)(${JSON.stringify(WORKSPACE)});
     const open = (extra = {}) => openWorkspace({ repoRoot: ${JSON.stringify(harness.root)}, homeDir: ${JSON.stringify(harness.homeDir)},
       role: 'reader', transport: 'cli', label: 'child', grantToken: ${JSON.stringify(token)}, autoReconcile: false,
       databaseSynchronous: 'off', ...extra });
@@ -594,7 +595,8 @@ function holding(token: string, to: string, announce = ''): string {
   return `
     import { once } from 'node:events';
     import { writeFileSync } from 'node:fs';
-    import { openWorkspace } from ${JSON.stringify(WORKSPACE)};
+    import { createRequire } from 'node:module';
+    const { openWorkspace } = createRequire(import.meta.url)(${JSON.stringify(WORKSPACE)});
     const ws = openWorkspace({ repoRoot: ${JSON.stringify(harness.root)}, homeDir: ${JSON.stringify(harness.homeDir)},
       role: 'reader', transport: 'cli', label: 'child', grantToken: ${JSON.stringify(token)}, autoReconcile: false,
       databaseSynchronous: 'off' });

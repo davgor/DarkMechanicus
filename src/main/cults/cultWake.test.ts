@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CULT_WAKE_REMINDER, CultWakeGate } from '../../../resources/skitarii/extension/cultWake'
 import type { CultMemberView, CultRunView } from '../../shared/cults/cult'
 import { FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
-import { cultHarness, disposeCultHarness, folderCultInput, type CultHarness } from './__mocks__/cultRig'
+import { cultHarness, disposeCultHarness, hearingHost, folderCultInput, type CultHarness } from './__mocks__/cultRig'
 import { createCultLedger } from './cultLedger'
 import { createCultSupervisor, type CultSupervisor } from './cultSupervisor'
 import { createCultWake, cultWakePath, type CultWake } from './cultWake'
@@ -26,16 +26,11 @@ let f: Fixture
 beforeEach(async () => {
   const clock = new FakeClock()
   const now = (): string => new Date(Date.parse('2026-11-26T09:00:00.000Z') + clock.now).toISOString()
-  const h = await cultHarness({ now, exitOnKill: true })
+  const h = await cultHarness({ now })
   const errors: unknown[] = []
   const supervisor = createCultSupervisor({
     cults: h.cults, launcher: h.launcher, control: h.control, ledger: createCultLedger({ userData: h.rig.userData }),
-    terminals: {
-      isRunning: (chatId) => h.rig.sessions.isRunning(chatId),
-      attachGrant: (chatId, grantId) => h.rig.sessions.attachGrant(chatId, grantId),
-      detachGrant: (chatId, grantId) => h.rig.sessions.detachGrant(chatId, grantId),
-      onExit: (listener) => h.rig.sessions.onExit(listener)
-    },
+    host: hearingHost(h, () => true),
     grants: h.grants, chatStore: h.rig.store,
     revokeGrantIn: async (folder, grantId) => { await h.pool.get(folder).revokeGrant({ grantId }) },
     folders: { resolve: (path) => (h.rig.tracked.has(path) ? path : null) },
@@ -44,7 +39,7 @@ beforeEach(async () => {
     onError: (error) => errors.push(error)
   })
   const wake = createCultWake({
-    userData: h.rig.userData, supervisor, chats: h.rig.store, epochOf: (chatId) => h.rig.sessions.generationOf(chatId),
+    userData: h.rig.userData, supervisor, chats: h.rig.store, epochOf: (chatId) => h.host.generationOf(chatId),
     onError: (error) => errors.push(error)
   })
   f = { h, supervisor, wake, errors }
@@ -77,7 +72,7 @@ function chatOf(run: CultRunView, member: CultMemberView) {
 function gateOf(member: CultMemberView): CultWakeGate {
   return new CultWakeGate({
     readFile: (path) => readFile(path, 'utf8'), path: cultWakePath(f.h.rig.userData, member.chatId), chatId: member.chatId,
-    epoch: f.h.rig.sessions.generationOf(member.chatId)!
+    epoch: f.h.host.generationOf(member.chatId)!
   })
 }
 

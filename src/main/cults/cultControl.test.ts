@@ -19,7 +19,7 @@ import type { CultInput, CultMemberView, CultRunView } from '../../shared/cults/
 import { MAGOS_OPERATIONS, MAX_LONG_TEXT_BYTES } from '../../shared/cults/cultControl'
 import { createControlPipe, type ControlPipe, type NamingDispatcher } from '../naming/controlPipe'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
-import { cultHarness, disposeCultHarness, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
+import { cultHarness, disposeCultHarness, hearingHost, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
 import { createCultDispatcher, planTargetRevision, type CultCommandDeps } from './cultCommands'
 import { cultControlPath } from './cultControl'
 import { createCultLedger } from './cultLedger'
@@ -46,12 +46,7 @@ const runTime = (clock: FakeClock) => () => new Date(BASE + clock.now).toISOStri
 function supervisorOver(h: CultHarness, clock: FakeClock): CultSupervisor {
   return createCultSupervisor({
     cults: h.cults, launcher: h.launcher, control: h.control, ledger: createCultLedger({ userData: h.rig.userData }),
-    terminals: {
-      isRunning: (chatId) => h.rig.sessions.isRunning(chatId),
-      attachGrant: (chatId, grantId) => h.rig.sessions.attachGrant(chatId, grantId),
-      detachGrant: (chatId, grantId) => h.rig.sessions.detachGrant(chatId, grantId),
-      onExit: (listener) => h.rig.sessions.onExit(listener)
-    },
+    host: hearingHost(h, () => true),
     grants: h.grants, chatStore: h.rig.store,
     revokeGrantIn: async (folder, grantId) => {
       await h.pool.get(folder).revokeGrant({ grantId })
@@ -78,7 +73,7 @@ function commandDeps(overrides: Partial<CultCommandDeps> = {}): CultCommandDeps 
 
 beforeEach(async () => {
   const clock = new FakeClock()
-  const h = await cultHarness({ now: runTime(clock), exitOnKill: true })
+  const h = await cultHarness({ now: runTime(clock) })
   f = { h, clock, supervisor: supervisorOver(h, clock), pipe: null as never, dispatch: null as never }
   f.dispatch = createCultDispatcher(commandDeps())
   f.pipe = await createControlPipe({ authorize: (token) => h.grants.authorizeNaming(token), dispatch: (operation, context) => f.dispatch(operation, context) })

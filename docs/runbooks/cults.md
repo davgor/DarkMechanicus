@@ -44,17 +44,20 @@ Press **Start** in the command bar. You may override the run's time limit, cap a
 goes `starting` → `running`: the Magos is launched with the charter and its cult rules, and the countdown starts (or
 "Unlimited · … elapsed").
 
-The comms pane on the right opens on the Magos's terminal, which is interactive: type to it as to any chat. The Magos
-summons acolytes itself (`cult_summon_acolyte`), on the cheapest model unless it gives a reason for a higher tier, and
-names each one (for example "Acolyte Ferrum-7").
+The comms pane on the right opens on the **Magos** tab: the Magos's GUI chat (bubbles, tool cards and a composer), which
+is interactive: type to it as to any chat. The Magos summons acolytes itself (`cult_summon_acolyte`), on the cheapest
+model unless it gives a reason for a higher tier, and names each one (for example "Acolyte Ferrum-7"). Every member lives
+only in its chat tab: no separate window opens for any member, and a member's chat offers no button to move it to another
+surface. A cult member always runs where its supervisor started it; a switch is refused (`cult_member_surface`).
 
 ## Watch the acolytes
 
 Each acolyte has a chip in the roster strip under the room. Select a chip to open the **inspector**: name, working or
 idle, model, tier and its reason, worker type with its origin and report state, and latest activity. From there:
 
-- **Watch terminal** opens a watch-only tab in the comms pane. It shows the acolyte's terminal but takes no input and
-  never resizes it: you cannot type into an acolyte. Talk to the Magos instead.
+- **Watch chat** opens a watch-only tab in the comms pane: the acolyte's GUI chat with its bubbles and tool cards, but
+  no composer, Stop or prompt answers. You cannot type to an acolyte; talk to the Magos instead. On the Magos's own chip
+  the button reads **Open chat** and brings up its interactive tab.
 - **Dismiss** (with a confirm) ends that acolyte.
 
 ## Pause, resume, stop, kill
@@ -71,11 +74,11 @@ All controls are in the command bar; each end is confirmed.
 - **Kill now**: every member ends at once; the run ends `killed`.
 - **Raise**: lift the cap by hand (never past 24).
 
-Each member is asked to exit, sent Ctrl+D after 2 s if it did not, and killed after 5 s. When a run ends, every pending
-petition is denied and every right a petition granted is taken back. Ended runs are in **Past runs**, read-only, with
-their pipeline and chronicle.
+Each member is first told to shut down, ended gracefully after 2 s if it is still running, and killed after 5 s. When a
+run ends, every pending petition is denied and every right a petition granted is taken back. Ended runs are in **Past
+runs**, read-only, with their pipeline and chronicle.
 
-If the Magos's terminal exits on its own while the run is running or paused, the run ends `failed` and its acolytes are
+If the Magos's chat process exits on its own while the run is running or paused, the run ends `failed` and its acolytes are
 killed.
 
 ## Petitions
@@ -291,8 +294,8 @@ right a petition granted. A run cannot be resumed after quit; start a new run.
 
 - **OMP signed out or not installed**: the Magos model list is empty with "OMP is not connected, so no model can be
   offered." Sign in to OMP, then press **Refresh models**. There is never a fallback model.
-- **No models**: OMP is signed in but lists no chat model for your providers, or did not answer in time. Check `omp
-  models` in a terminal, then **Refresh models**.
+- **No models**: OMP is signed in but lists no chat model for your providers, or did not answer in time. Run `omp
+  models` from a shell, then **Refresh models**.
 - **Cap reached**: the Magos's summon is refused with `cap_reached`. It petitions for more acolytes; approve the banner,
   or press **Raise**. The cap never exceeds 24.
 - **The Magos is quiet while paused**: a paused run does not wake members; press **Resume**.

@@ -120,7 +120,7 @@ function MemberFacts({ entry, run }: { entry: RosterMember; run: CultRunDetail }
   )
 }
 
-/** The inspector card over the room: the member's facts, Watch terminal and (for an acolyte) Dismiss with a confirm. */
+/** The inspector card over the room: the member's facts, Watch chat (Open chat for the Magos) and (for an acolyte) Dismiss with a confirm. */
 export function MemberInspector({ run, entry, onClose, onWatch }: InspectorProps): JSX.Element {
   const card = useRef<HTMLElement>(null)
   const [dismissing, setDismissing] = useState(false)
@@ -149,7 +149,7 @@ export function MemberInspector({ run, entry, onClose, onWatch }: InspectorProps
       </header>
       <MemberFacts entry={entry} run={run} />
       <div className="button-row">
-        <Button size="sm" variant="primary" onClick={() => onWatch(member.chatId)}>{acolyte ? 'Watch terminal' : 'Open terminal'}</Button>
+        <Button size="sm" variant="primary" onClick={() => onWatch(member.chatId)}>{acolyte ? 'Watch chat' : 'Open chat'}</Button>
         {acolyte && run.run.state === 'running' ? <Button size="sm" variant="danger" onClick={() => setDismissing(true)}>Dismiss</Button> : null}
       </div>
       {refusal === null ? null : <p className="cult-refusal" role="alert">{refusal}</p>}
