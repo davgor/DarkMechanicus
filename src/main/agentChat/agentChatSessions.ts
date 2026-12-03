@@ -17,6 +17,7 @@ import { ensureScratchFolder } from '../agents/scratchFolder'
 import type { SitePromptEvent } from '../browser/browserHost'
 import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
+import { readCultRules } from '../cults/cultRules'
 import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
 import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
@@ -120,6 +121,35 @@ export interface AgentChatSessions {
   isLive(ref: ChatRef): boolean
   busy(): boolean
   dispose(): Promise<void>
+  /**
+   * Ends one chat's GUI process by its id (a cult member's end, `cultMemberHost.ts`): its start is cancelled, stdin
+   * closed and the tree killed 3 s later if it is still running (`AgentProcess.stop`), or at once with `force`; its
+   * grants are revoked. Resolves once that cleanup has settled (bounded at 5 s).
+   */
+  endChat(chatId: string, options: { force: boolean }): Promise<void>
+  /**
+   * Sends rpc `resume` to the chat's live OMP session and resolves true once OMP accepts it: after a pause's
+   * user-interrupt abort only `resume` or a person's prompt starts the next turn (DM-1144 probe, 2b). False when the
+   * chat has no live, initialized OMP session; rejects when OMP refuses it.
+   */
+  resume(chatId: string): Promise<boolean>
+  /** The running launch's generation (its descriptor's and grant bindings'); null while no GUI process of the chat runs. */
+  generationOf(chatId: string): string | null
+  /** The running GUI process's pid; null while none runs. On Windows it is the owned job supervisor's (`windowsAgentJob`). */
+  pidOf(chatId: string): number | null
+  /** True while the chat's GUI process runs (from spawn until its exit). */
+  isRunning(chatId: string): boolean
+  /**
+   * Adds a grant issued while the chat runs (a cult petition's) to its running process, so it is renewed with the
+   * others and revoked when the process ends. False, and nothing held, when none runs on or it is being stopped.
+   */
+  attachGrant(chatId: string, grantId: string): boolean
+  /** Takes an attached grant back from the running process; false when none runs, it is being stopped or lacks the grant. */
+  detachGrant(chatId: string, grantId: string): boolean
+  /** Tells `listener` the chat id of every GUI process that exits, however it ended; the returned function stops that. */
+  onExit(listener: (chatId: string) => void): () => void
+  /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
+  onLaunch(listener: (chatId: string) => void): () => void
 }
 interface Entry {
   chat: ChatRecord
@@ -143,6 +173,8 @@ interface Entry {
   /** Main's own OMP requests awaiting their reply, by command id (`ompRequest`). */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }>
   grantIds: string[]
+  /** The launch generation, minted per start before any file is written; its descriptor and grant bindings name it. */
+  generation?: string
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
   dmClient?: string
   release?: () => void
@@ -274,6 +306,9 @@ class SessionManager {
   /** Chats with a model switch in flight (`setModel`): a second one is refused until it settles. */
   private readonly modelSwitches = new Set<string>()
   private closing = false
+  /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
+  private readonly exitListeners = new Set<(chatId: string) => void>()
+  private readonly launchListeners = new Set<(chatId: string) => void>()
   private disposing?: Promise<void>
 
   constructor(private readonly deps: AgentChatSessionsDeps) {}
@@ -651,6 +686,8 @@ class SessionManager {
         ...(entry.interruptFailure ? { detail: entry.interruptFailure } : detail ? { detail } : {}) })
     })()
     void entry.ending.then(entry.completeClose, entry.rejectClose)
+    // Told once per process, after `ending` is set, so a listener already sees the chat not running.
+    this.tell(this.exitListeners, entry.chat.id)
     // Natural close can precede the transport's retained process-tree cleanup.
     void this.awaitCleanup(entry).catch(() => undefined)
     // Auth may require user/network time; it must never hold process shutdown open.
@@ -816,10 +853,12 @@ class SessionManager {
   private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
+    // A cult member starts only with the rules its launcher wrote (`cultRulesOf` in `terminalSessions.ts`): a missing file fails the start.
+    const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach),
-      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, reach }))
+      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, reach, ...cultRules }))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
@@ -943,7 +982,7 @@ class SessionManager {
     const repairCheckout = await this.repairCheckout(entry)
     this.assertCurrent(entry)
     // The launch generation, minted before any file: its descriptor and every grant binding name it.
-    const generation = randomUUID()
+    const generation = entry.generation = randomUUID()
     const files = await this.startFiles(entry, folder, reach, repairCheckout)
     this.assertCurrent(entry)
     const issued = await this.issue(entry, agent, folder, reach)
@@ -960,8 +999,19 @@ class SessionManager {
     await this.step(entry, entry.ready)
     this.assertCurrent(entry)
     if (entry.ending) await entry.ending
-    else this.firstTurn(entry, firstMessage)
+    else this.launched(entry, firstMessage)
     return this.snapshot(chat)
+  }
+  /** The started launch's first turn, then its `onLaunch` listeners. */
+  private launched(entry: Entry, firstMessage?: string): void {
+    this.firstTurn(entry, firstMessage)
+    this.tell(this.launchListeners, entry.chat.id)
+  }
+  /** A listener that throws never stands in the way of the exit or launch it is told of. */
+  private tell(listeners: ReadonlySet<(chatId: string) => void>, chatId: string): void {
+    for (const listener of listeners) {
+      try { listener(chatId) } catch { /* A listener's failure is its own. */ }
+    }
   }
   async start(ref: ChatRef, options: { firstMessage?: string } = {}): Promise<StartResult> {
     const chat = this.chatFor(ref)
@@ -1093,6 +1143,8 @@ class SessionManager {
     if (chat.forgeResolver !== undefined) throw new DomainError('unsupported', 'Forge World merge resolvers run only in the terminal.')
   }
   private assertSurfaceAllowed(chat: ChatRecord, surface: 'gui' | 'terminal'): void {
+    // A cult member's surface is its supervisor's (`cultMemberHost.ts`): the person never moves it either way.
+    if (chat.cultRunId !== undefined) throw new DomainError('cult_member_surface', 'A cult member runs where its cult supervisor started it.')
     this.assertOpen(chat)
     if (this.confirming.has(chat.id)) throw new DomainError('busy', 'A surface switch is already awaiting confirmation.')
     const agent = this.deps.agentFor(chat.agent)
@@ -1161,6 +1213,46 @@ class SessionManager {
     await Promise.all(stopping.map(entry => this.stopEntry(entry)))
     await Promise.all(stopping.map(entry => entry.starting))
   }
+  /** `AgentChatSessions.endChat`: by id, so a member whose record is already gone is still ended. */
+  async endChat(chatId: string, options: { force: boolean }): Promise<void> {
+    const stopping = [...new Set([this.entries.get(chatId), this.startingEntries.get(chatId)])].filter((entry): entry is Entry => entry !== undefined)
+    if (options.force) for (const entry of stopping) if (!entry.ending) void entry.process?.stop({ force: true }).catch(() => undefined)
+    await Promise.all(stopping.map(entry => this.stopEntry(entry)))
+    await Promise.all(stopping.map(entry => entry.starting))
+  }
+  async resume(chatId: string): Promise<boolean> {
+    const entry = this.entries.get(chatId)
+    if (!this.ompLive(entry)) return false
+    await this.request(entry, { type: 'resume', id: randomUUID() })
+    return true
+  }
+  /** The chat's process from its spawn until its exit, and not being stopped; null otherwise. */
+  private running(chatId: string): Entry | null {
+    const entry = this.entries.get(chatId)
+    return entry?.process !== undefined && !entry.ending ? entry : null
+  }
+  generationOf(chatId: string): string | null { return this.running(chatId)?.generation ?? null }
+  pidOf(chatId: string): number | null { return this.running(chatId)?.process?.pid ?? null }
+  isRunning(chatId: string): boolean { return this.running(chatId) !== null }
+  attachGrant(chatId: string, grantId: string): boolean {
+    const entry = this.running(chatId)
+    if (entry === null || entry.cancelled) return false
+    if (!entry.grantIds.includes(grantId)) entry.grantIds.push(grantId)
+    return true
+  }
+  detachGrant(chatId: string, grantId: string): boolean {
+    const entry = this.running(chatId)
+    const index = entry === null || entry.cancelled ? -1 : entry.grantIds.indexOf(grantId)
+    if (entry === null || index < 0) return false
+    entry.grantIds.splice(index, 1)
+    return true
+  }
+  private listen(listeners: Set<(chatId: string) => void>, listener: (chatId: string) => void): () => void {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  }
+  onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
+  onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
@@ -1225,5 +1317,9 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     setSurface: (ref, surface, confirm) => manager.setSurface(ref, surface, confirm),
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
     siteChanged: event => manager.siteChanged(event),
-    ompRequest: (ref, type) => manager.ompRequest(ref, type), setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog) }
+    ompRequest: (ref, type) => manager.ompRequest(ref, type), setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
+    endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
+    generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
+    attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
 }

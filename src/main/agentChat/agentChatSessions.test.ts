@@ -26,6 +26,7 @@ import { removeScratch } from '../../test/removeScratch'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { skitariiMailGuidance } from '../agents/cliInstructions'
 import { dmClientDescriptorPath } from '../terminals/terminalFiles'
+import { writeCultRules } from '../cults/cultRules'
 
 /** The app logger the main process passes the Magos gate; neither the gate nor its runner imports one. */
 const log = { info: vi.fn<Console['info']>(), warn: vi.fn<Console['warn']>() }
@@ -172,6 +173,22 @@ for (const kind of ['claude', 'omp'] as const) describe(`${kind} surface ownersh
     const launches = readFileSync(r.env.FAKE_AGENT_LOG!, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line)).filter(row => row.mode === kind)
     expect(launches[1].argv.slice(-2)).toEqual(['--resume', session])
     expect(r.store.getChat(chat)!.sessionId).toBe(session)
+  })
+})
+
+describe('cult member surface (DM-1145)', () => {
+  it('refuses either switch for a chat with cultRunId as cult_member_surface, before anything stops or changes', async () => {
+    const r = rig('omp'), stopTerminal = vi.fn(async () => undefined)
+    r.deps.stopTerminal = stopTerminal
+    const member = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'terminal',
+      cultRunId: 'run_1', cultRole: 'acolyte' })
+    r.state.terminalLive = true
+    const confirm = vi.fn(async () => true)
+    await expect(r.sessions.setSurface(member, 'gui', confirm)).rejects.toMatchObject({ code: 'cult_member_surface' })
+    await expect(r.sessions.setSurface(member, 'terminal')).rejects.toMatchObject({ code: 'cult_member_surface' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(stopTerminal).not.toHaveBeenCalled()
+    expect(r.store.getChat(member)!.surface).toBe('terminal')
   })
 })
 
@@ -1980,6 +1997,8 @@ describe('omp GUI launch: what its descriptor and instructions carry per chat (D
     const r = descriptorRig('omp', { endpointId: 'me_gui', pipes: true })
     const member = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', cultRunId: 'cr_gui', cultRole: 'acolyte' })
     const plain = r.newChat()
+    // A member starts only with the rules its launcher wrote (DM-1145).
+    await writeCultRules(r.userData, member.id, 'Acolyte rules.')
     await r.sessions.start(member)
     await r.sessions.start(plain)
     const written = r.specs.map(spec => JSON.parse(readFileSync(spec.env[DM_CLIENT_DESCRIPTOR_ENV]!, 'utf8')) as Record<string, unknown>)
