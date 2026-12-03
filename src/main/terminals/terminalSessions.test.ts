@@ -155,6 +155,23 @@ describe('terminal sessions: confirmed surface handoff', () => {
     expect(rig.host.spawns).toHaveLength(1)
     expect(rig.store.getChat(chat)!.sessionId).toBe(sessionId)
   })
+
+  it('refuses a confirmed stop for a deleted scratch chat without affecting another live owner', async () => {
+    const removed = rig.newProjectless(), kept = rig.newChat()
+    const first = await startTerminal(rig, removed), generation = rig.sessions.owner(removed)!
+    const deleting = rig.sessions.deleteChat(removed, async () => { rig.store.deleteChat(removed) })
+    first.pty.exit()
+    await deleting
+    const second = await startTerminal(rig, kept)
+    const revokedBefore = [...rig.revoked]
+
+    await expect(rig.sessions.stop(removed, generation)).rejects.toMatchObject({
+      code: 'not_found', message: expect.stringContaining('project-less chats')
+    })
+    expect(rig.sessions.owner(kept)).not.toBeNull()
+    expect(rig.revoked).toEqual(revokedBefore)
+    expect(second.pty.kills).toBe(0)
+  })
 })
 
 describe('terminal sessions: failed surface handoff', () => {

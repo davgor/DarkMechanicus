@@ -60,6 +60,7 @@ export const COMMAND_CAPABILITIES: Readonly<Record<CommandName, Capability>> = {
   standardizeProjectWork: 'project.definition_of_done',
   setDeliveryStandards: 'project.definition_of_done',
   setDefinitionOfDone: 'project.definition_of_done',
+  setGamedevSkills: 'project.gamedev',
   rescanRepositories: 'project.repositories',
   initializeRepository: 'repo.init',
   getStorageStatus: 'read',

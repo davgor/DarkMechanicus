@@ -32,7 +32,7 @@ import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'
 
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
-  'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
+  'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
   'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
@@ -868,12 +868,13 @@ class SessionManager {
   private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
+    const gamedev = reach === undefined ? await this.step(entry, deps.gamedevFor(folder)) : undefined
     // A cult member starts only with the rules its launcher wrote (`cultMemberHost.ts`): a missing file fails the start.
     const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach),
-      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, reach, ...cultRules }))
+      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, gamedev, reach, ...cultRules }))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }

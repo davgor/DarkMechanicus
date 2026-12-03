@@ -45,7 +45,7 @@ it('admits a desktop owner only for project work, serves its image, and retires 
   expect(f.owners).toHaveLength(1)
   expect(desktop.fork).toHaveBeenLastCalledWith(
     expect.stringMatching(/workspaceOwner\.js$/),
-    expect.arrayContaining(['1.0.0-test', 'unpackaged']),
+    expect.arrayContaining(['1.0.0-test', 'unpackaged', join(f.root, 'app', 'resources', 'gamedev-skills')]),
     { serviceName: 'Dark Mechanicus project' }
   )
   expect(existsSync(join(lazy.path, '.darkmechanicus'))).toBe(false)
@@ -69,7 +69,20 @@ it('admits a desktop owner only for project work, serves its image, and retires 
   expect(posted.filter(name => name.startsWith('sync:'))).toEqual(['sync:heartbeat'])
 })
 
-it('rejects the running packaged app as a source checkout without tracking it', async () => {
+it('reads only the pack tag from the app resources without opening a project', async () => {
+  const f = await bridgeFixture()
+  const pack = join(f.root, 'app', 'resources', 'gamedev-skills')
+  expect(await f.invoke('dm:getGamedevPackVersion')).toBeNull()
+  mkdirSync(pack, { recursive: true })
+  writeFileSync(join(pack, 'SOURCE.json'), JSON.stringify({
+    repository: 'https://github.com/example/gamedev-skills', tag: 'v2.0.0',
+    commit: 'a'.repeat(40), syncedAt: '2026-11-29T00:00:00Z'
+  }))
+  expect(await f.invoke('dm:getGamedevPackVersion', '/stray/path')).toBe('v2.0.0')
+  expect(f.owners).toHaveLength(0)
+})
+
+it('uses the external pack and rejects the running packaged app as a source checkout without tracking it', async () => {
   const previousResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
   cleanup(() => {
     if (previousResources === undefined) Reflect.deleteProperty(process, 'resourcesPath')
@@ -78,10 +91,13 @@ it('rejects the running packaged app as a source checkout without tracking it', 
   desktop.packaged.mockReturnValue(true)
   const f = await bridgeFixture({ seed: userData => {
     const resources = join(userData, 'Example.app', 'Contents', 'Resources')
-    mkdirSync(resources, { recursive: true })
+    const manifest = { repository: 'https://example.test/gamedev', commit: 'a'.repeat(40), syncedAt: '2026-11-29T00:00:00Z' }
+    put(resources, 'gamedev-skills/SOURCE.json', JSON.stringify({ ...manifest, tag: 'v2.0.0' }))
+    put(join(userData, '..', 'app'), 'resources/gamedev-skills/SOURCE.json', JSON.stringify({ ...manifest, tag: 'wrong-copy' }))
     Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true })
   } })
   const archive = join(f.userData, 'Example.app', 'Contents', 'Resources')
+  expect(await f.invoke('dm:getGamedevPackVersion')).toBe('v2.0.0')
   desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [archive] })
   expect(await f.invoke('sourceCheckout:pick')).toMatchObject({ outcome: 'refused', problem: 'installed_app' })
   expect(await f.invoke('dm:listFolders')).toEqual([])

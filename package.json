@@ -110,6 +110,10 @@
       {
         "from": "resources/skitarii",
         "to": "skitarii"
+      },
+      {
+        "from": "resources/gamedev-skills",
+        "to": "gamedev-skills"
       }
     ],
     "asarUnpack": [

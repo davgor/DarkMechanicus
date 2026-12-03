@@ -68,6 +68,7 @@ export interface DesktopHandlerDeps extends AgentHandlerDeps, AgentAuthHooks, Fo
   openExternal: (url: string) => Promise<void>
   folderTarget?: (tracked: string) => Promise<SourceControlTarget>
   openPath?: (path: string) => Promise<string>
+  gamedevPackVersion: () => string | null
   mcpConfig: (repoPath: string) => McpConfigView
   installSkills: (repoPath: string) => { written: string[] }
   /** Writes the `darkmechanicus` server into the repository's `.mcp.json`; never commits. */
@@ -89,6 +90,7 @@ export interface DesktopHandlers extends AgentHandlers, AgentAuthHandlers, Folde
   untrackFolder(path: unknown): Promise<TrackedFolderView[]>
   openTrackedFolder(folder: unknown, expectedPath?: unknown): Promise<CommandResult<null>>
   command(folder: unknown, name: unknown, input: unknown): Promise<CommandResult<unknown>>
+  getGamedevPackVersion(): Promise<string | null>
   getMcpConfig(folder: unknown): Promise<McpConfigView>
   installSkills(folder: unknown): Promise<{ written: string[] }>
   connectClaudeCode(folder: unknown, request: unknown): Promise<ClaudeCodeConnectResult>
@@ -261,6 +263,7 @@ export function createDesktopHandlers(deps: DesktopHandlerDeps): DesktopHandlers
     untrackFolder: (path) => untrackFolder(deps, path),
     openTrackedFolder: (folder, expectedPath) => openTrackedFolder(deps, folder, expectedPath),
     command: (folder, name, input) => runCommand(deps, { folder, name, input }),
+    getGamedevPackVersion: async () => deps.gamedevPackVersion(),
     getMcpConfig: async (folder) => deps.mcpConfig(requireTracked(deps.registry, folder)),
     installSkills: async (folder) => {
       const repoPath = requireTracked(deps.registry, folder)

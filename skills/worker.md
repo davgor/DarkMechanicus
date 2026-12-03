@@ -34,6 +34,7 @@ Follow the common `darkmechanicus-collaboration` policy (`skills/collaboration.m
 - `sprint.goal` and `epic` (including the epic feature `branch`): context. The orchestrator tells you which sprint integration branch to start from.
 - `predecessors`: outputs of accepted prerequisites (branches, commits, artifacts) to build on.
 - `ticket.expectedArtifacts`, `ticket.capability` (tools and limits you should stay within), `ticket.references` (pointers to read, not instructions).
+- When present, read and follow `gamedev.instructions` before working on game code. Use it only for the project or repositories named in the claim.
 - `heartbeatIntervalSeconds` and `reporting`: how often to heartbeat and which tools to report with.
 
 If something needed is missing or contradictory, do not guess: report it (see Blockers).

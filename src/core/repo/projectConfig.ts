@@ -4,6 +4,7 @@
  * and at initialization, so a person's own edits to it stay the single source of the project's configuration.
  */
 import type { z } from 'zod'
+import type { GamedevSetting } from '../../shared/domain/views'
 import { prettyJson } from '../canonical'
 import { fail } from '../errors'
 import { definitionOfDoneChecks, parseInput } from '../schemas'
@@ -32,43 +33,42 @@ export function writeDefinitionOfDone(
   repo?: string
 ): ProjectRecord {
   const valid = parseInput(definitionOfDoneChecks, checks, 'Definition of Done')
+  return writeProjectScope(env, { definitionOfDone: valid.length === 0 ? undefined : valid }, 'Definition of Done', repo)
+}
+
+/** Store only explicit overrides; putting a scope back in Auto removes its key from the serialized record. */
+export function writeGamedevSkills(env: ProjectEnv, setting: GamedevSetting, repo?: string): void {
+  writeProjectScope(env, { gamedevSkills: setting === 'auto' ? undefined : setting }, 'gamedev skills', repo)
+}
+
+function writeProjectScope(
+  env: ProjectEnv,
+  patch: Pick<RepositoryEntry, 'definitionOfDone' | 'gamedevSkills'>,
+  settingName: string,
+  repo: string | undefined
+): ProjectRecord {
   const project = readProject(env.layout, env.fs)
   if (project === null) {
     fail('not_initialized', `${displayPath(env.layout, env.layout.projectFile)} does not exist. Initialize the repository first.`)
   }
-  const definitionOfDone = valid.length === 0 ? undefined : valid
-  const next = projectRecord.parse(
-    project.repositories === undefined
-      ? { ...project, definitionOfDone: projectLevel(env, repo, definitionOfDone) }
-      : { ...project, repositories: withRepositoryChecks(project.repositories, repo, definitionOfDone) }
-  )
-  writeFileSafely(env, env.layout.projectFile, prettyJson(next))
-  return next
-}
-
-/** The project-level list of a single repository, refusing a `repo`: there is no child repository to name. */
-function projectLevel<T>(env: ProjectEnv, repo: string | undefined, definitionOfDone: T): T {
-  if (repo !== undefined) {
-    fail('invalid_input', `${env.layout.root} is a single repository, not a folder of repositories: set its Definition of Done without repo.`, {
-      repo
-    })
+  let next: ProjectRecord
+  if (project.repositories === undefined) {
+    if (repo !== undefined) {
+      fail('invalid_input', `${env.layout.root} is a single repository, not a folder of repositories: set its ${settingName} without repo.`, { repo })
+    }
+    next = { ...project, ...patch }
+  } else {
+    if (repo === undefined) {
+      fail('invalid_input', `This project is a folder of repositories, which has no ${settingName} of its own: name the repository (repo) to update.`)
+    }
+    if (!project.repositories.some((entry) => entry.name === repo)) {
+      fail('invalid_input', `This folder of repositories has no repository ${JSON.stringify(repo)}.`, { repo })
+    }
+    next = { ...project, repositories: project.repositories.map((entry) => entry.name === repo ? { ...entry, ...patch } : entry) }
   }
-  return definitionOfDone
-}
-
-/** `entries` with repository `repo`'s checks replaced, refusing a missing or unknown `repo`. */
-function withRepositoryChecks(
-  entries: RepositoryEntry[],
-  repo: string | undefined,
-  definitionOfDone: RepositoryEntry['definitionOfDone']
-): RepositoryEntry[] {
-  if (repo === undefined) {
-    fail('invalid_input', 'This project is a folder of repositories, which has no Definition of Done of its own: name the repository (repo) whose checks to set.')
-  }
-  if (!entries.some((entry) => entry.name === repo)) {
-    fail('invalid_input', `This folder of repositories has no repository ${JSON.stringify(repo)}.`, { repo })
-  }
-  return entries.map((entry) => (entry.name === repo ? { ...entry, definitionOfDone } : entry))
+  const validated = projectRecord.parse(next)
+  writeFileSafely(env, env.layout.projectFile, prettyJson(validated))
+  return validated
 }
 
 /** What a rescan changed: the names it appended and the names it found missing, plus the record it wrote. */
@@ -93,7 +93,7 @@ export function rescanRepositories(env: ProjectEnv): RepositoryRescan {
     fail('invalid_input', `${env.layout.root} is a single repository, not a folder of repositories: there is nothing to rescan.`)
   }
   const found = new Set(detectRepositories(env.layout.root, env.fs))
-  // Keep everything else recorded for a repository (its Definition of Done) through a rescan; only `missing` changes.
+  // Keep repository configuration through a rescan; only `missing` changes.
   const kept = recorded.map((entry) => ({ ...entry, missing: found.has(entry.name) ? undefined : (true as const) }))
   const known = new Set(recorded.map((entry) => entry.name))
   const added = [...found].filter((name) => !known.has(name))

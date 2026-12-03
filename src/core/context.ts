@@ -2,7 +2,7 @@ import type { StoredDeliveryPolicy } from '../shared/domain/deliveryPolicy'
 import type { SessionContext } from './authz'
 import type { GitAdapter } from './repo/types'
 import type { Clock } from './clock'
-import type { DefinitionOfDoneCheck } from '../shared/domain/views'
+import type { DefinitionOfDoneCheck, GamedevProjectView } from '../shared/domain/views'
 import type { Db } from './db/database'
 import type { IdGenerator } from './ids'
 import type { RepositoryEntry } from './repo/portable'
@@ -33,6 +33,10 @@ export interface Ctx {
    * Read from the file on every call, so a change made by another session or by hand applies immediately.
    */
   definitionOfDone(): DefinitionOfDoneCheck[]
+  /** Current override and detection for this repository scope, read from disk on every call. */
+  gamedev(repo: string | null): GamedevProjectView
+  /** External gamedev skills directory, when the host knows where its bundled resources live. */
+  gamedevPackRoot?: string
   /**
    * The names of the project's repositories as `project.json` holds them right now when the project is a folder
    * of repositories (missing ones included), or `null` for a single repository. Read from the file on every call.

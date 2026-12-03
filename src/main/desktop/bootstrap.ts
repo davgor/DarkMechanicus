@@ -133,6 +133,7 @@ import { createCultShrines } from '../cults/cultShrine'
 import { createShrineLookup, registerShrineProtocol } from '../cults/shrineProtocol'
 import { cheapest, createOmpModelCatalog } from '../cults/ompModels'
 import { createFolderRegistry, type FolderRegistry } from './folderRegistry'
+import { gamedevPackRoot, readPackSource } from '../gamedev/gamedevPack'
 import { createDesktopHandlers, firstPickedDirectory } from './handlers'
 import {
   createCustomAgents,
@@ -168,6 +169,7 @@ import { startForge } from './forgeService'
 import { discoverGithubForgeSetup } from './forgeSetupGithub'
 import { createWorkspacePool, type WorkspacePool } from './workspacePool'
 import { openUtilityWorkspace } from './utilityWorkspace'
+import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { createNotifyHandlers, registerNotifyIpc } from '../notify/notifyIpc'
@@ -418,6 +420,7 @@ interface ChatProcesses {
 interface TerminalDeps {
   grants: Pick<TerminalSessionsDeps, 'issueChatCli' | 'issueReachCli' | 'revokeChatGrant' | 'renewChatGrant' | 'bindChatGrant' | 'onChatChanged' | 'runs'>
   folders: TerminalSessionsDeps['folders']
+  gamedevFor: TerminalSessionsDeps['gamedevFor']
   /** What a project-less chat reaches: the tracked folders set up for Dark Mechanicus. */
   reachFolders: TerminalSessionsDeps['reachFolders']
   forgeResolverFolders: NonNullable<TerminalSessionsDeps['forgeResolverFolders']>
@@ -445,6 +448,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     forgeResolverFolders: deps.forgeResolverFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
     cliFor: cliConfigFor,
+    gamedevFor: deps.gamedevFor,
     ...deps.grants,
     beforeContextPaste: deps.beforeContextPaste,
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
@@ -569,6 +573,14 @@ function createChatBrowser(
   return browser
 }
 
+function desktopChatGamedev(folders: ChatProcessOptions['folders'], workspaces: ChatProcessOptions['workspaces']): NonNullable<TerminalDeps['gamedevFor']> {
+  return createChatGamedevGuidance({
+    packRoot: gamedevPackRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
+    getProject: folder => desktopWorkspace(folders, workspaces, folder).getProject(),
+    warn: message => { logger.warn(message) }
+  })
+}
+
 /**
  * The agent chats (`userData/agents/chats`) with the connected agents, each run in its terminal. When an
  * orchestrator chat's agent turns out to be signed out, the run it orchestrates is paused with the reason
@@ -601,10 +613,11 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   void yoloRuntime.ready.catch((error: unknown) => logger.error('YOLO desktop proof transport failed:', error))
   const reachFolders = (): string[] => folders.list().flatMap((folder) => (folder.initialized && folder.available ? [folder.path] : []))
   const forgeResolverFolders = (root: string): string[] => folders.list().flatMap(folder => folder.forgeParent === root && folder.available && folder.initialized ? [folder.path] : [])
+  const gamedevFor = desktopChatGamedev(folders, workspaces)
   let recovery: DesktopToolingRecovery
   const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport } = createChatOwners(store, {
     grants: { ...grants, runs: chatRunCommands(folders, workspaces), onChatChanged: (ref) => push({ type: 'chats_changed', folder: ref.folder, chatId: ref.id }) },
-    folders: { trackedFolder: (path) => folders.resolve(path) }, reachFolders, forgeResolverFolders, agents,
+    folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
   recovery = startToolingRecovery(ipc, folders, {
@@ -661,7 +674,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention
@@ -702,7 +715,7 @@ type GuiClaimDeps = Pick<AgentChatSessionsDeps, 'verifyAttemptClaim'>
 /** The one GUI session manager over the same store, grants, agents and repair launch guard as the terminals, and the terminals' ownership. */
 function createGuiChats(
   store: ChatStore,
-  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
+  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks and the one chat image store (`startDesktopBridge`). */
   gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages'>
@@ -719,6 +732,7 @@ function createGuiChats(
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
     cliFor: cliConfigFor,
+    gamedevFor: deps.gamedevFor,
     keepAwake: () => awake.hold(),
     userData: app.getPath('userData'),
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
@@ -860,8 +874,11 @@ function ownerRelease(
 /** The desktop's own workspaces, one per tracked folder, opened on first use; an error in one is logged with its folder. */
 function openDesktopPool(): WorkspacePool {
   const home = darkMechanicusHome()
+  const packRoot = gamedevPackRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath })
   return createWorkspacePool({
-    open: generation => openUtilityWorkspace(generation, home, app.getVersion(), app.isPackaged),
+    open: generation => openUtilityWorkspace(generation, home, {
+      version: app.getVersion(), packaged: app.isPackaged, gamedevPackRoot: packRoot
+    }),
     canonical: path => boundForgeRoot(nodeFs, home, realpathSync.native(path)),
     authority: currentForgeTransfer,
     onError: (path, error) => logger.error('Workspace error for ' + path, error),
@@ -1528,6 +1545,9 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
     openExternal: (url) => shell.openExternal(url),
     folderTarget: tracked => sourceControlTarget(tracked, folderRunner, registry.list()),
     openPath: path => shell.openPath(path),
+    gamedevPackVersion: () => readPackSource(gamedevPackRoot({
+      packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath
+    }))?.tag ?? null,
     mcpConfig: mcpConfigFor,
     installSkills: (repoPath) => ({ written: installClaudeSkills(repoPath, skills) }),
     connectClaudeCode: (repoPath, { role, allowSave, replace }) =>

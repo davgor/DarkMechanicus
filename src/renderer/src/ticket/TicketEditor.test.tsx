@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { installDomShims } from '../epic/__mocks__/domShims'
 import { FakeBackend, scenario } from '../epic/__mocks__/fakeBackend'
-import { bundle as planBundle, draftPlan, epicDetail, projectView } from '../epic/__mocks__/fixtures'
+import { bundle as planBundle, draftPlan, epicDetail, projectView, repositoryView } from '../epic/__mocks__/fixtures'
 import { renderWorkspace, type WorkspaceHarness } from '../epic/__mocks__/renderWorkspace'
 import { allowSlowRendering } from '../epic/__mocks__/testTiming'
 
@@ -244,10 +244,7 @@ describe('ticket editor: header', () => {
 })
 
 describe('ticket editor: repository', () => {
-  const REPOSITORIES = [
-    { name: 'alpha', missing: false },
-    { name: 'beta', missing: false }
-  ]
+  const REPOSITORIES = [repositoryView('alpha'), repositoryView('beta')]
 
   function repoDraft(repo: string | undefined, title: string): ReturnType<typeof draftPlan> {
     const plan = draftPlan()

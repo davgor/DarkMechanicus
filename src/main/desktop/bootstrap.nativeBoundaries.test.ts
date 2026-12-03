@@ -1,5 +1,5 @@
 import type * as NetModule from 'node:net'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS as gui, type AgentChatSnapshot } from '../../shared/agents/agentChat'
@@ -119,6 +119,19 @@ it('logs each local transport that cannot listen and records no control pipe add
     expect(logged.warn).toContainEqual([`Browser transport failed: ${refusal.message}`])
   })
   expect(existsSync(join(f.userData, 'agents', 'desktop-pipe', 'address'))).toBe(false)
+})
+
+it('starts a GUI chat in a Godot folder without game guidance, warning once that the gamedev pack is missing', async () => {
+  offlineOmp()
+  const f = await bridgeFixture({ seed: connectOmp })
+  const invoke = renderer(f)
+  const { path: folder } = await track(f, 'godot-project')
+  writeFileSync(join(folder, 'project.godot'), 'config_version=5\n[application]\nconfig/features=PackedStringArray("4.7")\n')
+  await f.command(folder, 'initializeRepository', { name: 'Godot project' })
+  const chat = await invoke<ChatRecord>('chats:create', { folder, agent: 'omp', role: 'worker', title: 'Game chat' })
+  expect(await invoke<AgentChatSnapshot>(gui.start, { folder, chatId: chat.id })).toMatchObject({ surface: 'gui' })
+  const pack = join(f.root, 'app', 'resources', 'gamedev-skills')
+  expect(logged.warn).toContainEqual([`Gamedev skills pack unavailable at ${pack}; omitting chat gamedev guidance.`])
 })
 
 it('opens a stored document in the system viewer only from its own folder and reports a viewer failure', async () => {

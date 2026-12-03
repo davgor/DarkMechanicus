@@ -318,6 +318,8 @@ export interface DmApi {
    * learnings; resolves to the Done card. A conflict leaves the card in Ready for review and publishes nothing.
    */
   approveLearningCard(folder: string, input: ApproveLearningCardRequest): Promise<CommandResult<KanbanCardView>>
+  /** Version tag of the bundled gamedev pack, or null if its source metadata cannot be read. */
+  getGamedevPackVersion(): Promise<string | null>
   getMcpConfig(folder: string): Promise<McpConfigView>
   installSkills(folder: string): Promise<{ written: string[] }>
   connectClaudeCode(folder: string, request: ClaudeCodeConnectRequest): Promise<ClaudeCodeConnectResult>
@@ -404,6 +406,7 @@ const DESKTOP_COMMANDS = [
   'standardizeProjectWork',
   'setDeliveryStandards',
   'setDefinitionOfDone',
+  'setGamedevSkills',
   'rescanRepositories',
   'initializeRepository',
   'getStorageStatus',

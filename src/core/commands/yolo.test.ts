@@ -64,6 +64,10 @@ async function fixture(role: 'orchestrator' | 'reviewer' = 'orchestrator') {
     await expect(agent.savePlan(save)).rejects.toMatchObject({ code: 'unauthorized' })
     await expect(agent.grantRetry({ runId: run.runId, ticketId: tid(1) })).rejects.toMatchObject({ code: 'unauthorized' })
     approveYolo(ctx, binding)
+    const capabilities = await agent.getCapabilities()
+    expect(capabilities.yolo).toMatchObject({ grantId: issued.grant.id, runId: run.runId })
+    expect(capabilities.capabilities).not.toContain('project.gamedev')
+    await expect(agent.setGamedevSkills({ setting: 'on' })).rejects.toMatchObject({ code: 'unauthorized' })
     const saved = await agent.savePlan(save)
     expect(listYoloAudit(ctx).find((entry) => entry.command === 'savePlan' && entry.result === 'admitted')?.targetId).toBe(run.epicId)
     // Adopt the elevated policy Save so checkpoint assertions test authority, not a stale-plan rejection.

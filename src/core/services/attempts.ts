@@ -42,6 +42,7 @@ import { addSeconds, isBefore } from '../clock'
 import type { Ctx } from '../context'
 import { parseJson, toJson } from '../db/database'
 import { fail } from '../errors'
+import { gamedevPacket } from '../gamedevGuidance'
 import { claimWorkflow, itemWorkflow } from './workflowPolicy'
 import { isAcceptanceTicket } from '../plan/acceptance'
 import { matchProfile } from '../plan/capabilities'
@@ -452,6 +453,12 @@ function sprintPacket(parts: PacketParts, rule?: AppliedStandard): ExecutionPack
   }
 }
 
+function gamedevPart(ctx: Ctx, repositories: RepositoryPart | undefined): Pick<ExecutionPacket, 'gamedev'> {
+  const gamedev = gamedevPacket(ctx, repositories?.repositories?.map(({ name }) => name)
+    ?? [repositories?.repository?.name ?? null])
+  return gamedev === undefined ? {} : { gamedev }
+}
+
 function executionPacket(ctx: Ctx, parts: PacketParts): ExecutionPacket {
   const { context, row, view } = parts
   const epic = ctx.db.get<{ branch_json: string | null }>('SELECT branch_json FROM epics WHERE id = ?', context.run.epic_id)
@@ -482,6 +489,7 @@ function executionPacket(ctx: Ctx, parts: PacketParts): ExecutionPacket {
     predecessors: predecessorsOf(context, view),
     ...reportingPart(ctx, ticket, parts.repositories),
     ...parts.repositories,
+    ...gamedevPart(ctx, parts.repositories),
     ...retryAndLearningPart(ctx, parts, ticket)
   }
 }

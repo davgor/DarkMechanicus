@@ -95,6 +95,7 @@ function machine(): Machine {
       pickDirectory: () => never('the folder dialog of dm:pickFolder'),
       writeClipboard: () => never('the clipboard'),
       openExternal: () => never('opening a link'),
+      gamedevPackVersion: () => never('the gamedev pack version'),
       mcpConfig: () => never('the MCP snippet'),
       installSkills: () => never('installing skills'),
       connectClaudeCode: () => never('connecting Claude Code'),

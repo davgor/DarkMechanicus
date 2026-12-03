@@ -81,6 +81,7 @@ const PROBES: Record<CommandName, unknown> = {
   standardizeProjectWork: { expectedRevision: 1, includeInProgress: false },
   setDeliveryStandards: { expectedRevision: 0, policy: baselineDeliveryPolicy },
   setDefinitionOfDone: { checks: [] },
+  setGamedevSkills: { setting: 'auto' },
   rescanRepositories: undefined,
   initializeRepository: {},
   getStorageStatus: undefined,

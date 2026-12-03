@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanBundle } from '../../../shared/domain/bundle'
-import { attempt, bundle, sprint, ticket } from '../epic/__mocks__/fixtures'
+import { attempt, bundle, repositoryView, sprint, ticket } from '../epic/__mocks__/fixtures'
 import { coverageView, definitionOfDoneRows, repositoryDefinitionGroups } from './acceptanceView'
 
 const DEFINITION = [
@@ -177,10 +177,10 @@ function folderPlan(): PlanBundle {
   return { ...plan, tickets: plan.tickets.map((item) => (repos[item.key] === undefined ? item : { ...item, repo: repos[item.key] })) }
 }
 const REPOSITORIES = [
-  { name: 'api', missing: false, definitionOfDone: DEFINITION.slice(0, 2) },
-  { name: 'cli', missing: false, definitionOfDone: DEFINITION },
-  { name: 'docs', missing: false },
-  { name: 'web', missing: false, definitionOfDone: [DEFINITION[0]] }
+  repositoryView('api', { definitionOfDone: DEFINITION.slice(0, 2) }),
+  repositoryView('cli', { definitionOfDone: DEFINITION }),
+  repositoryView('docs'),
+  repositoryView('web', { definitionOfDone: [DEFINITION[0]] })
 ]
 
 describe('repositoryDefinitionGroups', () => {

@@ -8,3 +8,6 @@ src/main/agentChat/__fixtures__/*.mjs text eol=lf
 
 # Recorded Scorecard worlds (rewritten by src/test/recordScorecardWorlds.ts)
 src/renderer/src/__mocks__/scorecardWorlds/*.json linguist-generated
+
+# Pinned gamedev skills: keep normalized text diffable and mark it as vendored.
+resources/gamedev-skills/** linguist-vendored text=auto eol=lf

@@ -5,7 +5,7 @@ import { createDesktopClient } from '../../core/desktop/desktopClient'
 import { AGENT_CHAT_CHANNELS as gui } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { CultInput, CultView } from '../../shared/cults/cult'
-import type { CultJobExportView, CultRunDetail } from '../../shared/cults/cultApi'
+import type { CultJobExportView, CultPipelinePage, CultRunDetail } from '../../shared/cults/cultApi'
 import type { CommandResult } from '../../shared/desktop/api'
 import { ATTACHMENT_SCHEME } from '../../shared/desktop/attachmentUrl'
 import type { PlanBundle } from '../../shared/domain/bundle'
@@ -284,5 +284,7 @@ it('keeps a Plan Forge council collecting when an earlier Magos of the run has n
   expect((await call<CultRunDetail[]>(f, 'cults:runs', cult.id))[0]).toMatchObject({
     run: { state: 'running' }, members: expect.arrayContaining([expect.objectContaining({ chatId: 'ch_fixture-gone-magos', state: 'left' })])
   })
+  // The pipeline reads only members whose chat this run still owns; the gone Magos has no mailbox to read.
+  expect(await call<CultPipelinePage>(f, 'cults:pipeline', started.run.id, { limit: 50 })).toMatchObject({ entries: expect.any(Array) })
   await call(f, 'cults:killNow', started.run.id)
 })

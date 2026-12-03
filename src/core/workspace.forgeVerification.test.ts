@@ -92,6 +92,22 @@ async function submittedWork(f: Awaited<ReturnType<typeof forgeFixture>>, agent:
   return { attemptId: claim.attempt.id, runId: run.id, nodeId }
 }
 
+it('reads detection from the mapped code checkout and the override from the Forge ticket store', async () => {
+  const f = await forgeFixture()
+  writeFileSync(join(f.code.root, 'project.godot'), 'config/features=PackedStringArray("4.7", "Forward Plus")')
+  writeFileSync(join(f.member, 'NotTheSource.uproject'), '{"EngineAssociation":"5.8"}')
+  const fromCode = h.open('reader', { root: f.code.root, git: f.git })
+  const detected = { engine: 'godot', version: '4.7', confidence: 'high', signal: 'project.godot' }
+
+  expect((await f.desktop.getProject()).gamedev).toEqual({ setting: 'auto', detected, active: true })
+  expect(fromCode.ctx().gamedev(null)).toEqual({ setting: 'auto', detected, active: true })
+  await f.desktop.setGamedevSkills({ setting: 'off' })
+  expect(fromCode.ctx().gamedev(null)).toEqual({ setting: 'off', detected, active: false })
+
+  renameSync(f.code.root, join(h.root, 'code-moved'))
+  expect((await f.desktop.getProject()).gamedev).toEqual({ setting: 'off', detected: null, active: false })
+})
+
 it.each(['member', 'code'] as const)('accepts valid submitted code ancestry from a granted %s session while the ticket store stays on main', async entry => {
   const f = await forgeFixture()
   const { token } = await f.desktop.issueGrant({ role: 'orchestrator', label: 'Forge ancestry verifier', allowSave: true })

@@ -252,9 +252,9 @@ export interface BridgeFixture {
 async function installWorkspaceOwners(): Promise<InProcessUtility[]> {
   const { serveWorkspaceOwner } = await import('../workspaceOwnerRuntime')
   const owners: InProcessUtility[] = []
-  desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged]: string[]) => {
+  desktop.fork.mockImplementation((_file: string, [generation, pid, home, version, packaged, gamedevPackRoot]: string[]) => {
     const child = new InProcessUtility(Number(generation))
-    serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged' }, {
+    serveWorkspaceOwner({ generation: Number(generation), ownerPid: Number(pid), home, version, packaged: packaged === 'packaged', gamedevPackRoot }, {
       on(_event, listener) { child.messages.on('request', listener); return this as Electron.ParentPort },
       postMessage(response: WorkspaceResponse) { child.reply(response) }
     })

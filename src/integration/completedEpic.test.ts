@@ -54,6 +54,7 @@ function createDesktop(repo: string, config: string): Desktop {
     pickDirectory: async () => repo,
     writeClipboard: () => undefined,
     openExternal: async () => undefined,
+    gamedevPackVersion: () => null,
     mcpConfig: (repoPath) => buildMcpConfig({ packaged: false, execPath: 'electron', appPath: '/app', repoPath }),
     installSkills: () => ({ written: [] }),
     connectClaudeCode: () => ({ outcome: 'unchanged' }),

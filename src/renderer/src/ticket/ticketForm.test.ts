@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CapabilityProfile, PlanBundle, TicketContent } from '../../../shared/domain/bundle'
 import type { AttachmentRef } from '../../../shared/domain/views'
-import { draftPlan, profileView } from '../epic/__mocks__/fixtures'
+import { draftPlan, profileView, repositoryView } from '../epic/__mocks__/fixtures'
 import {
   CONFLICT_MESSAGE,
   addCriterion,
@@ -670,11 +670,7 @@ describe('pick', () => {
   })
 })
 
-const REPOSITORIES = [
-    { name: 'alpha', missing: false },
-    { name: 'beta', missing: false },
-    { name: 'gone', missing: true }
-  ]
+const REPOSITORIES = [repositoryView('alpha'), repositoryView('beta'), repositoryView('gone', { missing: true })]
 
   function repoBundle(repo: string | undefined, title: string, kind?: 'acceptance'): typeof BUNDLE {
     const tickets = BUNDLE.tickets.map((item) =>
