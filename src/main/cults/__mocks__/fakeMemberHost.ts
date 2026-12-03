@@ -160,7 +160,8 @@ export class FakeMemberHost implements CultMemberHost {
 
   /** Every member still running ends, as at quit. */
   dispose(): void {
-    for (const chatId of [...this.live.keys()]) this.exit(chatId)
+    // A Map's iteration skips what `exit` deletes and goes on with the rest.
+    for (const chatId of this.live.keys()) this.exit(chatId)
   }
 
   /** Issues and binds the member's grant as the GUI host does (`agentChatSessions.ts` `issue`, `bind`), then runs it. */

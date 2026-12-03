@@ -228,6 +228,25 @@ describe('cult launcher: Plan Forge prompts', () => {
   })
 })
 
+/** A member that ignores the control file and its graceful end: ended gracefully after 2 s, killed at 5 s. */
+async function endsDeafMember(): Promise<void> {
+  const { run } = await h.launcher.launch(h.cults.createCult(folderCult()).id)
+  const deaf = await h.launcher.startAcolyte(run, { name: 'Acolyte Deaf', mission: 'Stay.' })
+  ptyOf(deaf.chat).deaf = true
+  const ending = h.launcher.endMember(deaf.chat.id, { graceful: true })
+  await settle()
+  h.rig.clock.advance(EXIT_KEYS_AFTER_MS - 1)
+  expect(ptyOf(deaf.chat).ended).toBe(0)
+  h.rig.clock.advance(1)
+  await settle()
+
+  expect(ptyOf(deaf.chat).ended).toBe(1)
+  expect(ptyOf(deaf.chat).kills).toBe(0)
+  h.rig.clock.advance(GRACEFUL_EXIT_MS - EXIT_KEYS_AFTER_MS)
+  await ending
+  expect(ptyOf(deaf.chat).kills).toBe(1)
+}
+
 describe('cult launcher: ending a member', () => {
   it('asks a graceful member to shut down through its control file, and lets it exit on its own, revoking its grant', async () => {
     const { run } = await h.launcher.launch(h.cults.createCult(folderCult()).id)
@@ -249,23 +268,7 @@ describe('cult launcher: ending a member', () => {
     expect((await grantsIn(h.rig.repo)).find((grant) => grant.id === grantId)?.active).toBe(false)
   })
 
-  it('ends a member whose extension did not act gracefully on its host, then kills it at the graceful window', async () => {
-    const { run } = await h.launcher.launch(h.cults.createCult(folderCult()).id)
-    const deaf = await h.launcher.startAcolyte(run, { name: 'Acolyte Deaf', mission: 'Stay.' })
-    ptyOf(deaf.chat).deaf = true
-    const ending = h.launcher.endMember(deaf.chat.id, { graceful: true })
-    await settle()
-    h.rig.clock.advance(EXIT_KEYS_AFTER_MS - 1)
-    expect(ptyOf(deaf.chat).ended).toBe(0)
-    h.rig.clock.advance(1)
-    await settle()
-
-    expect(ptyOf(deaf.chat).ended).toBe(1)
-    expect(ptyOf(deaf.chat).kills).toBe(0)
-    h.rig.clock.advance(GRACEFUL_EXIT_MS - EXIT_KEYS_AFTER_MS)
-    await ending
-    expect(ptyOf(deaf.chat).kills).toBe(1)
-  })
+  it('ends a member whose extension did not act gracefully on its host, then kills it at the graceful window', endsDeafMember)
 
   it('kills a member that does not exit within the graceful window, and at once without it', async () => {
     const { run } = await h.launcher.launch(h.cults.createCult(folderCult()).id)

@@ -1326,14 +1326,14 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
 
 /**
  * The cult supervisor (`docs/design/cults.md`, section 3): runs left active by a crash are marked interrupted at once,
- * and the processes and upgrades they left ended.
+ * and the processes and upgrades they left ended. Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos
+ * interactive, acolytes watch-only, no terminals.
  */
 function startCults(deps: CultServiceDeps): CultSupervisor {
   const userData = app.getPath('userData')
   const documents = foundingDocuments(userData)
   const cults = createCultStore({ db: deps.appDb, documents })
   const { chats, store, agentChats, grants } = deps.processes
-  // Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos interactive, acolytes watch-only, no terminals.
   const host = createCultMemberHost({ userData, sessions: agentChats })
   const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
   const models = createOmpModelCatalog({
@@ -1348,8 +1348,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
     cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,
-    bindTarget: (run) => council.bind(run),
-    onError: (error) => logger.error('Cult member shutdown request failed:', error)
+    bindTarget: (run) => council.bind(run), onError: (error) => logger.error('Cult member shutdown request failed:', error)
   })
   const ledger = createCultLedger({ userData })
   const supervisor = createCultSupervisor({

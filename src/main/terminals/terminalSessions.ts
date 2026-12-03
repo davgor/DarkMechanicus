@@ -1344,9 +1344,6 @@ function beginStart(manager: Manager, found: ChatRecord, options: AttachOptions 
   } catch (error) {
     return { state: 'refused', message: messageOf(error) }
   }
-  if (chat.cultRunId !== undefined) {
-    return { state: 'refused', message: CULT_MEMBER }
-  }
   const agent = manager.deps.agentFor(chat.agent)
   if (agent === null) {
     return { state: 'refused', message: `No connected agent has the id ${chat.agent}. Connect it under Agents first.` }
@@ -1382,7 +1379,9 @@ function beginStart(manager: Manager, found: ChatRecord, options: AttachOptions 
   return starting
 }
 
+/** Refusals before any work: a cult member (always a GUI chat, `cultMemberHost.ts`) and a Forge setup chat started wrongly. */
 function refuseSetupStart(manager: Manager, chat: ChatRecord, options: AttachOptions & Partial<StartOptions>): { state: 'refused'; message: string } | undefined {
+  if (chat.cultRunId !== undefined) return { state: 'refused', message: CULT_MEMBER }
   if (manager.deps.agentChatLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in the GUI.')
   assertNotHandingOff(manager, chat.id)
   if (chat.forgeSetup?.mode === 'execution' && options.forgeSetupAuthorization === undefined) {
