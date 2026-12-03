@@ -6,6 +6,8 @@ import {
   ANTICS_SCENE_STATES,
   ANTICS_STATES,
   BUILD_LIMIT_MS,
+  CODEX_CHAT_CAPTURES,
+  CODEX_MODEL_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
@@ -224,7 +226,8 @@ function passingChatStates() {
     'agent-image-evidence': evidenceRecord(),
     'mail-card': mailRecord(),
     'model-picker': modelPickerRecord(),
-    ...codexModelRecords()
+    ...codexModelRecords(),
+    ...codexChatRecords()
   }
 }
 
@@ -313,6 +316,76 @@ function codexModelRecords() {
     [`codex-model-chosen-${size}`, codexModelRecord(`codex-model-chosen-${size}`, 'GPT-6.1 Terra', 'High')]
   ]))
 }
+/** DM-1103's Codex chat states at both sizes, as the page reads them: the chips, the `shell` card, the stream, the docked card. */
+const CODEX_COMMAND = 'npm test -- src/renderer/src/agentChat'
+const CODEX_STREAM = 'All 148 chat tests passed, so nothing failed. The slowest file was AgentChat.test.tsx'
+const CODEX_CHAT = { agent: 'Magos · Codex', model: 'GPT-6.2-Astra · Medium', stream: null, stop: true, approvalButtons: null }
+const codexShell = (status) => ({ name: 'Tool call: shell', summary: CODEX_COMMAND, status })
+const CODEX_FORM = {
+  cards: 1, heading: 'Answer 3 questions', legends: ['Which colour do you prefer?', 'Which branch should the fix land on?', 'Which tests should run first?'],
+  kinds: ['radio', 'radio', 'radio'], checked: [['Red (Recommended)'], ['The sprint branch'], ['The chat tests']], count: '3 of 3 answered',
+  submits: 1, submitEnabled: true
+}
+const CODEX_CHAT_PATCHES = {
+  'codex-transcript': { codex: { ...CODEX_CHAT, tools: [codexShell('Done')], stream: CODEX_STREAM } },
+  'codex-approval': {
+    cardHeading: `The agent wants to run: ${CODEX_COMMAND}`,
+    codex: { ...CODEX_CHAT, tools: [codexShell('Running')], approvalButtons: ['Allow', 'Allow for this chat', 'Deny'] }
+  },
+  'codex-question': { cardHeading: 'Answer 3 questions', formCard: CODEX_FORM, codex: { ...CODEX_CHAT, tools: [] } }
+}
+function codexChatRecord(state, patch = {}) {
+  const base = CODEX_CHAT_PATCHES[state.replace(/-(1024|1440)$/, '')]
+  return ready(state, { ...STANDALONE, ...base, ...patch })
+}
+function codexChatRecords() {
+  return Object.fromEntries(Object.keys(CODEX_CHAT_PATCHES).flatMap((state) => ['1024', '1440']
+    .map((size) => [`${state}-${size}`, codexChatRecord(`${state}-${size}`)])))
+}
+
+describe('capture-agent-chat: Codex chat states (DM-1103)', () => {
+  it('passes each Codex chat state at both sizes', () => {
+    for (const [state, record] of Object.entries(codexChatRecords())) expect(validateObservations(state, record)).toEqual([])
+  })
+
+  it('fails a chat that is not Codex, or a Codex chat off the goldens\' model', () => {
+    const chip = 'codex-transcript-1024: expected the composer chip reads Magos · Codex and the model chip GPT-6.2-Astra · Medium; got '
+    expect(validateObservations('codex-transcript-1024', codexChatRecord('codex-transcript-1024', { codex: null })))
+      .toEqual([`${chip}[null,null]`, expect.stringMatching(/shell card/), expect.stringMatching(/streaming/)])
+    const transcript = CODEX_CHAT_PATCHES['codex-transcript'].codex
+    expect(validateObservations('codex-transcript-1440', codexChatRecord('codex-transcript-1440', { codex: { ...transcript, model: 'GPT-6.2-Astra · Low' } })))
+      .toEqual([`${chip.replace('-1024', '-1440')}["Magos · Codex","GPT-6.2-Astra · Low"]`])
+  })
+
+  it('fails codex-transcript without its finished shell card, its streamed reply or Stop', () => {
+    const codex = CODEX_CHAT_PATCHES['codex-transcript'].codex
+    const failures = (patch) => validateObservations('codex-transcript-1024', codexChatRecord('codex-transcript-1024', { codex: { ...codex, ...patch } }))
+    expect(failures({ tools: [codexShell('Running')] })).toEqual([
+      `codex-transcript-1024: expected the completed shell card of the test run; got ${JSON.stringify([codexShell('Running')])}`
+    ])
+    expect(failures({ stream: null })).toEqual(['codex-transcript-1024: expected the final answer streaming in after it, with Stop in place of Send; got [null,true,null]'])
+    expect(failures({ stop: false })).toHaveLength(1)
+  })
+
+  it('fails codex-approval without the docked card\'s three answers or the command in its heading', () => {
+    const { codex, cardHeading } = CODEX_CHAT_PATCHES['codex-approval']
+    expect(validateObservations('codex-approval-1440', codexChatRecord('codex-approval-1440', { codex: { ...codex, approvalButtons: ['Allow once', 'Deny'] } })))
+      .toEqual([`codex-approval-1440: expected the docked card asks to run ${CODEX_COMMAND} with Allow, Allow for this chat and Deny; got `
+        + JSON.stringify([cardHeading, ['Allow once', 'Deny']])])
+    expect(validateObservations('codex-approval-1024', codexChatRecord('codex-approval-1024', { cardHeading: 'The agent wants to run: shell' })))
+      .toHaveLength(1)
+    expect(validateObservations('codex-approval-1024', codexChatRecord('codex-approval-1024', { codex: { ...codex, tools: [] } })))
+      .toEqual(['codex-approval-1024: expected the running shell card; got []'])
+  })
+
+  it('fails codex-question unless one form holds the three questions answered under one enabled Submit', () => {
+    const form = (patch) => validateObservations('codex-question-1024', codexChatRecord('codex-question-1024', { formCard: { ...CODEX_FORM, ...patch } }))
+    expect(form({ count: '2 of 3 answered', submitEnabled: false })).toEqual([expect.stringMatching(/^codex-question-1024: expected one docked form of the three Codex questions/)])
+    expect(form({ legends: CODEX_FORM.legends.slice(0, 2) })).toHaveLength(1)
+    expect(form({ submits: 3 })).toHaveLength(1)
+    expect(validateObservations('codex-question-1440', codexChatRecord('codex-question-1440', { formCard: null }))).toHaveLength(1)
+  })
+})
 /** The model-picker-epic state: the same chip in the epic Agent tab, More models expanded under the latest groups. */
 const MODEL_PICKER_EPIC = {
   ...MODEL_PICKER,
@@ -652,7 +725,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 133 states once each, in capture order', () => {
+  it('lists the 139 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -672,9 +745,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
       'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
       'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
-      'antics-floor-anchor-docked-epic-1440',
-      'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440', 'codex-model-chosen-1024',
-      'codex-model-chosen-1440', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
+      'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
+      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -683,7 +756,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([133, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([139, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -700,6 +773,19 @@ describe('capture-agent-chat: state list and bounds', () => {
     }
     // The states this set superseded are gone.
     expect(STATES.filter((state) => /^antics-(?:stage|cast)-/.test(state))).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: Codex capture sizes', () => {
+  it('captures the Codex chat states (DM-1103) and its model chip (DM-1100) at 1024x768 and at 1440x900 only', () => {
+    expect(CODEX_CHAT_CAPTURES).toEqual(['codex-transcript', 'codex-approval', 'codex-question'])
+    expect(Object.isFrozen(CODEX_CHAT_CAPTURES)).toBe(true)
+    expect(STATES.filter((state) => state.startsWith('codex-'))).toEqual([...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES]
+      .flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of ['codex-model-picker', ...CODEX_CHAT_CAPTURES]) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+    }
   })
 })
 
@@ -721,9 +807,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2010 s overall bound: 133 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2100 s overall bound: 139 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_010_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_100_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

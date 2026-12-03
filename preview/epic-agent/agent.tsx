@@ -457,6 +457,62 @@ function singleQuestion(): AgentChatSnapshot {
   }
 }
 
+// DM-1103: a Codex GUI chat's snapshots, shaped as `codexProtocol.ts` translates the app-server goldens (a `shell` card
+// per `commandExecution`, the `Run a command` approval with its three answers, a multi-question `requestUserInput` as
+// one form of required single-choice fields), on GPT-6.2-Astra at Medium as the goldens' `thread/start` reports.
+const CODEX_COMMAND = 'npm test -- src/renderer/src/agentChat'
+const CODEX_CWD = 'C:/fixture'
+const codexChat = (items: ChatItem[], pending: PendingPrompt | null = null): AgentChatSnapshot =>
+  ({ items, status: 'busy', pending, queued: 0, surface: 'gui', todos: [], model: 'gpt-6.2-astra', thinking: 'medium' })
+const codexAsk = (text: string): ChatItem[] => [
+  { id: 'codex-user', at: AT, kind: 'user_message', text },
+  { id: 'codex-commentary', at: AT, kind: 'assistant_text', text: 'I’ll run the targeted chat tests once.' }
+]
+const codexShell = (status: 'running' | 'completed', resultSummary: string | null): ChatItem =>
+  ({ id: 'exec-codex-1', at: AT, kind: 'tool_call', name: 'shell', input: { command: CODEX_COMMAND, cwd: CODEX_CWD }, status, resultSummary })
+/** The reply's text the codex-transcript state streams in as `item/agentMessage/delta`s after its `shell` card. */
+const CODEX_STREAM = 'All **148** chat tests passed, so nothing failed. The slowest file was `AgentChat.test.tsx`'
+
+/** A busy Codex turn: the ask, the commentary and the completed `shell` card; the final answer streams in on reach. */
+function codexTranscript(): AgentChatSnapshot {
+  return codexChat([...codexAsk('Run the chat tests and tell me what failed.'),
+    codexShell('completed', ' Test Files  12 passed (12)\n      Tests  148 passed (148)')])
+}
+
+/** The `approval_command` golden's moment: the `shell` card running, its approval record, and the approval docked. */
+function codexApproval(): AgentChatSnapshot {
+  const id = 'codex:request:0'
+  return codexChat([
+    ...codexAsk('Run the chat tests and tell me what failed.'), codexShell('running', null),
+    { id: `approval:${id}`, at: AT, kind: 'approval_request', requestId: id, category: 'command', tool: 'shell', summary: 'Run a command',
+      input: { command: CODEX_COMMAND, cwd: CODEX_CWD } }
+  ], {
+    id, kind: 'approval', title: 'Run a command', detail: CODEX_COMMAND, threadId: null, callsign: null, attributed: true,
+    arbitration: { state: 'off', reason: null }, tool: { name: 'shell', input: { command: CODEX_COMMAND, cwd: CODEX_CWD } },
+    options: [{ id: 'allow_once', label: 'Allow' }, { id: 'allow_chat', label: 'Allow for this chat' }, { id: 'deny', label: 'Deny' }]
+  })
+}
+
+/** Codex's three `requestUserInput` questions (the first as the `question` golden asks it), docked as one form. */
+function codexQuestion(): AgentChatSnapshot {
+  const id = 'codex:request:0'
+  const fields = [
+    { title: 'Which colour do you prefer?', text: 'other' as const, options: [['Red (Recommended)', 'Choose red.'], ['Blue', 'Choose blue.']] },
+    { title: 'Which branch should the fix land on?', text: 'none' as const, options: [['The sprint branch', 'Merged at acceptance.'], ['A new branch', 'Reviewed on its own.']] },
+    { title: 'Which tests should run first?', text: 'other' as const, options: [['The chat tests', 'Vitest for agentChat.'], ['Everything', 'The whole suite.']] }
+  ].map(({ title, text, options }, index) => ({
+    id: `field_${index}`, title, multi: false, text, required: true,
+    options: options.map(([label, description], option) => ({ id: `option_${option}`, label, description }))
+  }))
+  return codexChat([
+    ...codexAsk('Ask me what you need to know before you fix the chat tests.'),
+    { id: `approval:${id}`, at: AT, kind: 'approval_request', requestId: id, category: 'other', tool: 'codex', summary: 'Answer 3 questions', question: true }
+  ], {
+    id, kind: 'question', title: 'Answer 3 questions', detail: '', threadId: null, callsign: null, attributed: false,
+    arbitration: { state: 'off', reason: null }, options: [], form: { fields }
+  })
+}
+
 function magosDecided(): AgentChatSnapshot {
   return {
     ...scenarios.empty.snapshot,
@@ -2107,6 +2163,48 @@ const STATES: Record<string, StateDef> = {
         ? $('.model-picker-menu') : null, 'the reopened menu with High checked')
     }
   },
+  // DM-1103: a Codex chat's turn: its completed `shell` card, then the final answer streaming in as deltas.
+  'codex-transcript': {
+    mount: 'codexModels',
+    seed: (context) => {
+      context.chatApi.snapshotResult = { ok: true, data: codexTranscript() }
+      context.chatApi.modelsResult = { ok: true, data: codexCatalog }
+    },
+    reach: async (context) => {
+      await until(() => $('.agent-chat li.chat-tool[aria-label="Tool call: shell"]'), 'the completed shell card')
+      for (const chunk of [CODEX_STREAM.slice(0, 48), CODEX_STREAM.slice(48)]) {
+        context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'delta', itemId: 'codex-final', kind: 'text', text: chunk })
+      }
+      await until(() => text($('.agent-chat-stream'))?.includes('AgentChat.test.tsx') ? $('.agent-chat-stream') : null, 'the streamed reply')
+    }
+  },
+  // DM-1103: the command approval Codex asks for, docked above the composer with Allow, Allow for this chat and Deny.
+  'codex-approval': {
+    mount: 'codexModels',
+    seed: (context) => {
+      context.chatApi.snapshotResult = { ok: true, data: codexApproval() }
+      context.chatApi.modelsResult = { ok: true, data: codexCatalog }
+    },
+    reach: async () => {
+      await until(() => $('.agent-chat li.chat-tool[aria-label="Tool call: shell"]'), 'the running shell card')
+      await until(() => $('.agent-prompt[role="alertdialog"]'), 'the docked command approval')
+    }
+  },
+  // DM-1103: Codex's three questions as one docked form, each answered by a real click, so the one Submit is enabled.
+  'codex-question': {
+    mount: 'codexModels',
+    seed: (context) => {
+      context.chatApi.snapshotResult = { ok: true, data: codexQuestion() }
+      context.chatApi.modelsResult = { ok: true, data: codexCatalog }
+    },
+    reach: async () => {
+      const form = await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked form of three Codex questions')
+      for (const field of form.querySelectorAll<HTMLElement>('fieldset.agent-prompt-field')) {
+        click(await until(() => field.querySelector<HTMLInputElement>('input[type="radio"]'), `the first answer to ${text(field.querySelector('legend'))}`))
+      }
+      await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -2900,6 +2998,26 @@ function modelPickerObservations(): Record<string, unknown> | null {
   return { chip: text($('.model-picker-label', chip)), ...modelMenuPlacement(chip, menu), ...modelMenuContents(menu) }
 }
 
+/**
+ * DM-1103's Codex chat states: the composer's agent chip, the closed model chip, the tool cards (name, summary and
+ * status), the streaming reply's text, whether Stop shows, and the docked approval card's buttons; null outside a Codex chat.
+ */
+function codexObservations(): Record<string, unknown> | null {
+  const agent = $('.chat-composer-chip[aria-label^="Agent: "]')
+  if (text(agent) !== 'Magos · Codex') return null
+  const card = $('.agent-prompt[role="alertdialog"]')
+  return {
+    agent: text(agent),
+    model: text($('.model-picker-label')),
+    tools: [...document.querySelectorAll<HTMLElement>('.agent-chat li.chat-tool')].map((tool) => ({
+      name: tool.getAttribute('aria-label'), summary: text($('.chat-tool-summary', tool)), status: text($('.pill', tool))
+    })),
+    stream: [...($('.agent-chat-stream')?.children ?? [])].filter((part) => !part.matches('.chat-msg-who, .agent-chat-thinking')).map(text).join(' ') || null,
+    stop: $('form.chat-composer button[aria-label="Stop"]') !== null,
+    approvalButtons: card === null ? null : [...card.querySelectorAll('button')].map(text)
+  }
+}
+
 /** A start surface's Model field (`CatalogModelChoice`): its label, the dialog it is in (null outside one) and its hint. */
 function modelChoiceObservations(): Record<string, unknown> | null {
   const field = $('[role="dialog"] .model-choice') ?? $('.model-choice')
@@ -3054,7 +3172,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
-    modelPicker: modelPickerObservations(),
+    modelPicker: modelPickerObservations(), codex: codexObservations(),
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
@@ -3213,7 +3331,7 @@ const SIZED_STATES: Record<string, true> = {
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
-  'codex-model-picker': true, 'codex-model-chosen': true
+  'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
