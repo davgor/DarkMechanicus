@@ -15,9 +15,9 @@ Cults are verified on **Windows only**. Precisely:
   `src/shared/cults/*.test.ts`, the renderer `src/renderer/src/cults/**` tests). That checks logic, not the Windows runtime.
 - Windows CI runs the test shards (`.github/workflows/pr-checks.yml`, job `test-shards`, `runs-on: windows-latest`).
 - The packaged Windows app is verified at the epic's acceptance node, **DM-621**.
-- The Windows-specific runtime paths are verified there, not on macOS: ConPTY exit (the `ctx.shutdown()`, Ctrl+D and kill
-  sequence below), `taskkill /t /f` for member trees and leftover processes (`cultLedger.ts`), and the CIM command-line
-  lookup (`Get-CimInstance Win32_Process`) that decides whether a recorded pid is still a member's.
+- The Windows-specific runtime paths are verified there, not on macOS: the member end sequence below (the `shutdown`
+  write, the host's graceful end and the kill), `taskkill /t /f` for member trees and leftover processes (`cultLedger.ts`),
+  and the CIM command-line lookup (`Get-CimInstance Win32_Process`) that decides whether a recorded pid is still a member's.
 
 macOS is not a verified platform for Cults. The DM-622 probes in the appendix ran on macOS arm64 against OMP 19.2.1.
 
@@ -28,8 +28,8 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Definition | `src/shared/cults/cult.ts`, `archetypes.ts`; store `src/main/cults/cultStore.ts`, `cultRecords.ts`, `cultRuns.ts` | A cult: name, charter, scope (`folder` or `sanctum`), folder, archetype, roster slots, Plan Forge target epic, Magos name and model, default cap, time limit and shutdown timings. Cults are app-level (app database v5 tables), not per folder. Every write is one transaction with its pipeline event. |
 | Run | `cultRuns.ts`, `src/shared/cults/runState.ts` | One active run at a time per cult (`cult_runs_one_active`). Holds the state, end reason, time limit, banked running time, cap, work dir, chronicle and Shrine. |
 | Members | `cultMembers.ts` | The Magos and acolytes of a run. States `joining`, `active` (live), `concluded`, `dismissed`, `left`. Display names are unique in a run, case-insensitively. |
-| Launcher | `cultLauncher.ts` | Creates the workspace (tracked folder or sanctum) and each member as an ordinary OMP chat with `cultRunId`/`cultRole`, its model (`--model`, `isSafeModelId`), its grant and its cult rules. Ends a member gracefully or by killing its tree. |
-| Supervisor | `cultSupervisor.ts`, `runTimer.ts` | One per app. Drives the state machine, the timer, pause/resume, shutdown, Kill now, quit and startup reconciliation; decides petitions and applies upgrades (`cultUpgrades.ts`); records processes and upgrades in the crash ledger (`cultLedger.ts`, `userData/cults/ledger.json`, mode 0600). Emits `cult_changed` with a run snapshot. |
+| Launcher | `cultLauncher.ts`, `cultMemberHost.ts` | Creates the workspace (tracked folder or sanctum) and each member as an ordinary OMP chat with `cultRunId`/`cultRole`, its model (`--model`, `isSafeModelId`), its grant and its cult rules. Every member runs as a GUI chat (`omp --mode rpc-ui`) through `CultMemberHost` (`createCultMemberHost` over `AgentChatSessions`): `start`, `endGracefully`, `kill`, `resume`, `isRunning`, `onExit`, `onLaunch`, plus grant attach and detach. Ends a member gracefully or by killing its tree (below). |
+| Supervisor | `cultSupervisor.ts`, `runTimer.ts` | One per app. Drives the state machine, the timer, pause/resume, shutdown, Kill now, quit and startup reconciliation; decides petitions and applies upgrades (`cultUpgrades.ts`); records processes and upgrades in the crash ledger (`cultLedger.ts`, `userData/cults/ledger.json`, mode 0600). Emits `cult_changed` with a run snapshot. Talks to members only through `CultMemberHost` and the control files. |
 | Commands | core `src/core/commands/cults.ts`; main `src/main/cults/cultCommands.ts`; schemas `src/shared/cults/cultControl.ts` | The `cult_*` operations members send over the desktop control pipe (below). |
 | Control file | `src/main/cults/cultControl.ts`; extension `resources/skitarii/extension/cultControl.ts` | `cult-control.json` per member: fixed actions `interrupt`, `resume`, `wind_down`, `conclude`, `shutdown`, `petition`. |
 | Standing wake | `src/main/cults/cultWake.ts`; extension `cultWake.ts` | `cult-wake.json` per member: wakes an idle member on mail from its own running run. |
@@ -146,7 +146,7 @@ petition or Raise cap lifts it, never past 24.
 | Acolyte grace (`DEFAULT_ACOLYTE_GRACE_MS`) | 3 minutes, customizable 30 s to 60 min | `runState.ts` |
 | Magos window (`DEFAULT_MAGOS_WINDOW_MS`) | 2 minutes, customizable 30 s to 60 min | `runState.ts` |
 | Backstop (`backstopMs`) | grace + window + 1 minute (`BACKSTOP_MARGIN_MS`); derived, never stored | `runState.ts` |
-| Ctrl+D (`EXIT_KEYS_AFTER_MS`) | 2 s after the `shutdown` action | `cultLauncher.ts` |
+| Graceful end (`EXIT_KEYS_AFTER_MS`) | 2 s after the `shutdown` action: `CultMemberHost.endGracefully` closes stdin, kills the tree 3 s later if it still runs, bounded at 5 s | `cultLauncher.ts`, `cultMemberHost.ts` |
 | Kill (`GRACEFUL_EXIT_MS`) | 5 s after the `shutdown` action | `cultLauncher.ts` |
 | Extension control poll (`CULT_CONTROL_POLL_MS`) | 1 s | extension `cultControl.ts` |
 
@@ -160,18 +160,33 @@ Shutdown (Stop, expiry, or the Magos concluding the run with `cult_conclude_run`
 4. At the **backstop**, every member still running is killed. The run ends with its reason; its pending petitions are
    denied in the same transaction; every petition upgrade is revoked.
 
-Ending one member (`endMember`): write `shutdown` to its control file (the extension calls `ctx.shutdown()`), type Ctrl+D
-after 2 s for a CLI whose extension did not act, and kill its tree after 5 s. Its grants are revoked by the terminal on
-every way out.
+Ending one member (`endMember`, `gracefulEnd`): write `shutdown` to its control file; if it still runs 2 s later, call
+`CultMemberHost.endGracefully` (close the rpc-ui process's stdin; its tree is killed if it still runs 3 s later, and the
+call resolves within 5 s); if it still runs 5 s after the write, `kill` its tree. The `shutdown` write alone is not relied
+on: rpc mode carries out `ctx.shutdown()` only after its next serial command
+([GUI probe](../reports/cult-gui-probe.md), mechanisms 3 and 7). Its grants are revoked by the chat host on every way out.
 
 **Kill now** ends every member at once (`killed`). **Quit** (`dispose`; a live run keeps the app's quit busy) does the
 same with `interrupted`. **Startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member
-process that survived through the ledger (a pid is ended only when its command line still names the chat's own OMP session
-folder: `ps` on macOS/Linux, CIM and `taskkill` on Windows) and revokes the upgrades it left. A Magos whose terminal exits
-on its own (`left`) during a running or paused run ends the run `failed` and kills every acolyte.
+process that survived through the ledger (a pid is ended only when its command line is still a member's OMP rpc-ui launch,
+`--mode rpc-ui`, naming the chat's own OMP session folder: `ps` on macOS/Linux, CIM and `taskkill` on Windows) and revokes
+the upgrades it left. A Magos whose chat process exits on its own (`left`) during a running or paused run ends the run
+`failed` and kills every acolyte.
 
 **Pause** writes `interrupt` (the extension calls `ctx.abort()` and shows the fixed "paused" notice) and closes the
-standing wake; **Resume** sends the fixed "resumed" notice. No process restarts.
+standing wake; **Resume** writes `resume` to each member's control file (the fixed "resumed" notice) and then sends rpc
+`resume` through `CultMemberHost.resume`: a pause's abort holds every later turn back (OMP's `autoResumeSuppressed`), so
+the control file alone starts none ([GUI probe](../reports/cult-gui-probe.md), mechanism 2). No process restarts.
+
+**Member surface.** A cult member's chat runs only where its supervisor started it: `AgentChatSessions` refuses any
+surface switch for a chat with a `cultRunId` (`cult_member_surface`). The comms pane shows the Magos as an interactive
+`AgentChat` and each acolyte as a watch-only one (`watchOnly`); the inspector's button reads **Open chat** for the Magos
+and **Watch chat** for an acolyte, and no member chat shows the Terminal button (`terminal={false}`).
+
+**Terminal transport: superseded.** Members first ran in PTY terminals, ended with Ctrl+D typed at 2 s and watched in a
+watch-only terminal pane. Sprint 2 of the Job hunt epic (DM-1144 to DM-1148) replaced that path with GUI chats and
+deleted it; the appendix's PTY decisions (Q3 graceful exit, Q6 watch-only terminal) record that history only. The
+evidence for the GUI path is the [DM-1144 probe report](../reports/cult-gui-probe.md).
 
 ## Control, wake and status files
 
@@ -454,8 +469,9 @@ separate team runtime.
 
 The rest of this record is the DM-622 investigation as written before the build. Its decisions were implemented as
 described above; where the build differs, the sections above are correct. Notable differences: the extension polls the
-control file every 1 s (`CULT_CONTROL_POLL_MS`), not through `MailWatcher`'s timer; the Ctrl+D fallback is typed after 2 s
-and the kill follows at 5 s; the control file carries an `epoch` and an `actions` list rather than a single `action`; the
+control file every 1 s (`CULT_CONTROL_POLL_MS`), not through `MailWatcher`'s timer; members run as GUI chats, not PTYs
+(the terminal transport, its Ctrl+D fallback and the watch-only terminal are superseded: see Shutdown above); the
+control file carries an `epoch` and an `actions` list rather than a single `action`; the
 standing wake uses its own `cult-wake.json`; the pipeline is the `cults:pipeline` channel over the app-database
 `cult_pipeline` table rather than `cultMail:read`; and the Q10 `runSave` opt-out was built (schema v38). The "Limits" below
 describe the investigation only; current verification is in [Verification status](#verification-status-verified-on-windows-only).
