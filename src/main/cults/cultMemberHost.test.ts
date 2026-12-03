@@ -187,6 +187,31 @@ describe('CultMemberHost ending', () => {
   })
 })
 
+describe('CultMemberHost ending bound', () => {
+  it('endGracefully resolves when the process stop takes its whole 5 s bound, with no second deadline to tie it', async () => {
+    const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member(), start = r.deps.startProcess!
+    // As the transport settles when its own 5 s deadline ends the stop (measured on a loaded Windows runner): the
+    // member is killed at 3 s, and the stop settles at 5 s from its start. Real time on purpose: the child's exit and
+    // the session's deadline are both real timers here, and the race between them is what is pinned.
+    r.deps.startProcess = spec => {
+      const child = start(spec)
+      return { ...child, stop: async options => {
+        await Promise.all([child.stop(options), new Promise(resolve => setTimeout(resolve, 5000))])
+      } }
+    }
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const pid = r.host.pidOf(chat.id)!, started = Date.now()
+    await r.host.endGracefully(chat.id)
+    const elapsed = Date.now() - started
+    expect(elapsed).toBeGreaterThanOrEqual(4900)
+    expect(elapsed).toBeLessThan(5500)
+    expect(alive(pid)).toBe(false)
+    expect(r.exits).toEqual([chat.id])
+    expect(r.host.isRunning(chat.id)).toBe(false)
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+})
+
 describe('CultMemberHost kill and listeners', () => {
   it('kill still ends the member when the forced tree kill rejects', async () => {
     const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member(), start = r.deps.startProcess!
