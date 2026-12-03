@@ -126,7 +126,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { startFixtureServers } from './browser-fixture-server.mjs'
-import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, containmentSummary, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
+import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
