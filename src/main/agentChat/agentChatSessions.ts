@@ -866,8 +866,9 @@ class SessionManager {
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this
+    // A cult Magos stays out of the run-ownership Save exception, as on the terminal path (`GrantOptions.runSave`).
     const grant = { role: chat.role, allowSave: chat.allowSave, label: `${agent.displayName} · ${chat.title}`.slice(0, 120),
-      ...(chat.cultRunId === undefined ? {} : { cultMember: true }) }
+      ...(chat.cultRunId === undefined ? {} : { cultMember: true }), ...(chat.cultRole === 'magos' ? { runSave: false } : {}) }
     const identity = { ...mailboxChat(chat), kind: agent.kind }
     const issuing = reach === undefined
       ? deps.issueChatCli(cwd, grant, identity).then(value => ({ cli: value.cli, grantIds: [value.grantId], endpointId: value.endpointId }))
