@@ -124,7 +124,8 @@ export interface AgentChatSessions {
   /**
    * Ends one chat's GUI process by its id (a cult member's end, `cultMemberHost.ts`): its start is cancelled, stdin
    * closed and the tree killed 3 s later if it is still running (`AgentProcess.stop`), or at once with `force`; its
-   * grants are revoked. Resolves once that cleanup has settled (bounded at 5 s).
+   * grants are revoked. Resolves once that cleanup has settled: the process stop bounds itself at 5 s, and the close
+   * and revocation are bounded at 5 s from then (`awaitCleanup`).
    */
   endChat(chatId: string, options: { force: boolean }): Promise<void>
   /**
@@ -278,7 +279,7 @@ function newEntry(chat: ChatRecord, previous?: Entry): Entry {
     imageWork: previous?.imageWork }
 }
 
-/** A missing close is a failure, not proof that the process or its authority was cleaned up. */
+/** A missing close is a failure, not proof that the process or its authority was cleaned up. Never wraps a process stop. */
 async function boundedShutdown(work: Promise<void>): Promise<void> {
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<never>((_, reject) => {
@@ -660,9 +661,23 @@ class SessionManager {
     entry.dmClient = undefined
     return path === undefined ? Promise.resolve() : removeDmClientDescriptor(path).catch(() => undefined)
   }
+  /**
+   * The transport's stop bounds itself (`AgentProcess.stop`: tree killed at 3 s, settled by 5 s), so it is awaited and
+   * never raced: a second 5 s bound started beside it ties that one, and on a loaded runner the outer timer won the
+   * tie and failed a stop whose kill was landing. The rest of the cleanup (close notification, grant revocation) runs
+   * from the start and is bounded from the moment the stop settles.
+   */
+  private async boundedCleanup(entry: Entry): Promise<void> {
+    const cleanup = this.cleanupEntry(entry)
+    // A revocation can fail while the stop runs; that failure is awaited (and rethrown) below, not lost.
+    void cleanup.catch(() => undefined)
+    // A failed stop is reported through `cleanup`, which joins it.
+    await entry.transportStopped?.catch(() => undefined)
+    await boundedShutdown(cleanup)
+  }
   private awaitCleanup(entry: Entry): Promise<void> {
     if (entry.cleanupComplete) return entry.cleanup!
-    entry.stopResult ??= boundedShutdown(this.cleanupEntry(entry)).catch(error => {
+    entry.stopResult ??= this.boundedCleanup(entry).catch(error => {
       this.clearPrompts(entry)
       this.emit(entry, { type: 'status', status: 'failed', detail: message(error) })
       throw error
@@ -1289,11 +1304,14 @@ class SessionManager {
     if (this.disposing) return this.disposing
     this.closing = true
     const entries = [...new Set([...this.entries.values(), ...this.startingEntries.values()])]
-    this.disposing = boundedShutdown((async () => {
+    this.disposing = (async () => {
+      // Each stop is bounded by `awaitCleanup`; one more bound over it would tie the transport's own.
       await Promise.all(entries.map(entry => this.stopEntry(entry)))
-      await Promise.all(entries.map(entry => entry.starting))
-      await Promise.all(this.cleanup)
-    })()).catch(error => {
+      await boundedShutdown((async () => {
+        await Promise.all(entries.map(entry => entry.starting))
+        await Promise.all(this.cleanup)
+      })())
+    })().catch(error => {
       // A later explicit dispose may observe late cleanup; the failed caller remains rejected.
       this.disposing = undefined
       throw error
