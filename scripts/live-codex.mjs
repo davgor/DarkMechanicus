@@ -259,6 +259,11 @@ export function allowedCommand(command) {
   return /\bgit(?:\.exe)?\s+(?:ls-files|status|log)\b|\bGet-ChildItem\b|(?:^|[\s"'])(?:ls|dir)(?:$|[\s"'])|\bget_capabilities\b|\bname_chat\b/i.test(command)
 }
 
+/** The turn's `dm … call get_capabilities` shell call (judged on its whole, unmasked input); null when it ran none. */
+export function capabilitiesCall(tools) {
+  return tools.findLast((tool) => /\bcall\s+get_capabilities\b/.test(JSON.stringify(tool.input ?? ''))) ?? null
+}
+
 const TOOL_PATTERN = /computer[_-]?use|browser|chrome|\bcua\b|cua_|playwright|screenshot|mouse|keyboard/i
 
 function toolNames(server) {

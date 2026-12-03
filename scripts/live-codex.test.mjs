@@ -10,6 +10,7 @@ import {
   LIVE_DISABLED_PLUGIN_IDS,
   allowedCommand,
   assertContainedLaunch,
+  capabilitiesCall,
   containmentSummary,
   CodexTap,
   liveTapSource,
@@ -139,6 +140,15 @@ describe('CodexTap RPC', () => {
     childProcess.spawn('C:\\x\\codex.exe', ['app-server'], {})
     proc.emit('message', { type: 'codex-rpc', seq: 1, method: 'config/read' })
     expect(proc.sent).toEqual([{ type: 'codex-rpc-result', seq: 1, pid: null, result: null, error: { message: 'No live Codex app-server.' } }])
+  })
+})
+
+describe('capabilitiesCall', () => {
+  it('finds the get_capabilities call on its whole input, however long the dm line before it', () => {
+    const long = { name: 'shell', status: 'completed', input: { command: `bash -lc "ELECTRON_RUN_AS_NODE=1 '${'C:\\\\long\\\\path'.repeat(60)}' call get_capabilities '{}'"` } }
+    const naming = { name: 'shell', status: 'failed', input: { command: 'bash -lc "dm call name_chat \'{}\'"' } }
+    expect(capabilitiesCall([naming, long])).toBe(long)
+    expect(capabilitiesCall([naming])).toBeNull()
   })
 })
 

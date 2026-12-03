@@ -2166,8 +2166,12 @@ async function answerApproval(session, signal, state, run) {
 async function liveTurnTools(session, signal, chatId, text) {
   const { home, user } = liveState(session).mask
   const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
+  // Judged on the whole input: the masked copy below cuts a long command line (DM-1104's live run cut its
+  // `call get_capabilities` off and failed the step on a command that had run).
+  const capabilities = capabilitiesCall(turn.tools)
+  const masked = (tool) => ({ name: tool.name, status: tool.status, input: maskLine(JSON.stringify(tool.input), home, user, 600), result: maskLine(String(tool.resultSummary ?? ''), home, user, 600) })
   return {
-    tools: turn.tools.map((tool) => ({ name: tool.name, status: tool.status, input: maskLine(JSON.stringify(tool.input), home, user, 600), result: maskLine(String(tool.resultSummary ?? ''), home, user, 600) })),
+    tools: turn.tools.map(masked), capabilities: capabilities === null ? null : masked(capabilities),
     reply: turn.reply === null ? null : maskLine(turn.reply, home, user, 600)
   }
 }
@@ -2273,8 +2277,8 @@ async function liveCapabilities(session, signal) {
   const { approvals, cardShots } = await answerLiveTurn(session, signal, { chatId, text: LIVE_CAPABILITIES_PROMPT, shot: 'live-codex-capabilities' })
   const turn = await liveTurnTools(session, signal, chatId, LIVE_CAPABILITIES_PROMPT)
   const turns = assertTurnBudget(session)
-  const call = turn.tools.find((tool) => tool.input.includes('get_capabilities'))
-  if (call === undefined) throw new Error(`The chat ran no get_capabilities: ${JSON.stringify(turn.tools)}`)
+  const call = turn.capabilities
+  if (call === null || call.status !== 'completed') throw new Error(`The chat ran no completed get_capabilities: ${JSON.stringify(turn.tools)}`)
   return { approvals, call, ...turn, turns, screenshots: [...cardShots, ...await captureBothSizes(session, signal, 'live-codex-capabilities')] }
 }
 
