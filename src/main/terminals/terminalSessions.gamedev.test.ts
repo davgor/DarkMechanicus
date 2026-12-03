@@ -112,7 +112,7 @@ it('does not let a cancelled lookup overwrite a replacement terminal’s current
   const starting = rig.sessions.start(chat, { kickoff: 'Cancelled startup' })
   await reading.promise
   const lateGuidance = gamedevFor.mock.results[0].value
-  await rig.sessions.endChat(chat.id)
+  await rig.sessions.endAgent(chat.agent)
   expect(await starting).toMatchObject({ state: 'failed' })
   expect(rig.grantsAsked).toBe(0)
   expect(rig.host.spawns).toEqual([])

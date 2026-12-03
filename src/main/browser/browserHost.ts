@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto'
 import type { BrowserState } from '../../shared/browser/browserApi'
 import type { BrowserErrorCode } from '../../shared/browser/browserControl'
 import { folderStoreId } from '../agentChat/folderStoreId'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import type { BrowserOwnership } from './browserOwnership'
 import {
   agentPartition,

@@ -1,5 +1,5 @@
 import type * as NetModule from 'node:net'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS as gui, type AgentChatSnapshot } from '../../shared/agents/agentChat'
@@ -7,6 +7,7 @@ import type { ChatRecord } from '../../shared/agents/chat'
 import type { CommandResult, YoloStatus } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, SETTINGS_CHANNELS } from '../../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
+import { pdfBytes, pngBytes } from '../../test/images'
 import { createChatStore } from '../agents/chatStore'
 import { bridgeFixture, cleanup, data, desktop, logged, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { installOfflineOmpGui } from './__mocks__/offlineOmpGui'
@@ -131,6 +132,31 @@ it('starts a GUI chat in a Godot folder without game guidance, warning once that
   expect(await invoke<AgentChatSnapshot>(gui.start, { folder, chatId: chat.id })).toMatchObject({ surface: 'gui' })
   const pack = join(f.root, 'app', 'resources', 'gamedev-skills')
   expect(logged.warn).toContainEqual([`Gamedev skills pack unavailable at ${pack}; omitting chat gamedev guidance.`])
+})
+
+it('opens a stored document in the system viewer only from its own folder and reports a viewer failure', async () => {
+  const f = await bridgeFixture()
+  const project = await track(f, 'documents')
+  const other = await track(f, 'other-documents')
+  await f.command(project.path, 'initializeRepository', { name: 'Documents' })
+  await f.command(other.path, 'initializeRepository', { name: 'Other documents' })
+  const pdf = await f.command<{ id: string }>(project.path, 'uploadAttachment', { data: pdfBytes('fixture brief').toString('base64') })
+  const image = await f.command<{ id: string }>(project.path, 'uploadAttachment', { data: pngBytes(4, 4).toString('base64') })
+  const open = (key: string, id: string) => f.invoke<CommandResult<null>>('attachments:openExternal', key, id)
+
+  desktop.openPath.mockResolvedValueOnce('')
+  expect(await open(project.attachmentKey, pdf.id)).toEqual({ ok: true, data: null })
+  const opened = desktop.openPath.mock.lastCall?.[0]
+  if (opened === undefined) throw new Error('The document was not handed to the system viewer')
+  expect(readFileSync(opened, 'latin1')).toContain('fixture brief')
+
+  desktop.openPath.mockResolvedValueOnce('No application is associated with PDF files')
+  expect(await open(project.attachmentKey, pdf.id)).toMatchObject({
+    ok: false, error: { code: 'invalid_state', message: 'No application is associated with PDF files' }
+  })
+  expect(await open(project.attachmentKey, image.id)).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  expect(await open(other.attachmentKey, pdf.id)).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  expect(desktop.openPath).toHaveBeenCalledTimes(2)
 })
 
 it('answers an internal failure for a settings or notification request that cannot be served, and keeps the saved settings', async () => {

@@ -214,9 +214,12 @@ function PendingDialog({ pending, model, folders, onClose }: { pending: Pending;
   if (pending.kind === 'delete') return <DeleteCultDialog entry={pending.entry} onConfirm={() => model.remove(pending.entry.cult.id)} onClose={onClose} />
   if (pending.kind === 'edit') {
     const { cult } = pending
-    return <FoundCultDialog folders={folders} cult={cult} onSubmit={(input) => model.update(cult.id, input)} onClose={onClose} />
+    // The latest runs, so a run that starts or ends while the dialog is open locks or frees its documents.
+    const runs = model.state.status === 'ready' ? model.state.cults.find((entry) => entry.cult.id === cult.id)?.runs ?? [] : []
+    return <FoundCultDialog folders={folders} cult={cult} pickers={model.pickers} locked={activeRun({ cult, runs }) !== null}
+      onSubmit={(input) => model.update(cult.id, input)} onClose={onClose} />
   }
-  return <FoundCultDialog folders={folders} onSubmit={model.create} onClose={onClose} />
+  return <FoundCultDialog folders={folders} pickers={model.pickers} onSubmit={model.create} onClose={onClose} />
 }
 
 function CultList({ model, props, onAsk }: { model: CultsModel; props: CultsSectionProps; onAsk(pending: Pending): void }): JSX.Element {

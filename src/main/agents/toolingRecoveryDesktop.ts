@@ -1,16 +1,21 @@
+import { DomainError } from '../../core/errors'
 import { COMMAND_SCHEMAS } from '../../core/commandSchemas'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
+import { GUI_PROTOCOL_KINDS } from '../../shared/agents/agentChat'
+import type { OpenRepair } from '../../shared/agents/toolingRecovery'
 import type { ChatRecord } from '../../shared/agents/chat'
+import type { AgentChatSessions } from '../agentChat/agentChatSessions'
 import type { AgentRegistry } from '../desktop/agentRegistry'
 import type { SourceCheckouts } from '../desktop/sourceCheckout'
 import type { NamingDispatcher, NamingOperationContext } from '../naming/controlPipe'
 import type { TerminalSessions } from '../terminals/terminalSessions'
 import type { AgentContextDelivery } from './agentContextDelivery'
+import { launchChatOnSurface } from './chatSurfaceStart'
 import type { ConversationDeliveries, ConversationDelivery } from './conversationDeliveries'
 import type { ChatStore } from './chatStore'
-import { createToolingRecovery } from './toolingRecovery'
-import { createRecoveryStore, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
+import { createToolingRecovery, type ToolingRecoveryBroker } from './toolingRecovery'
+import { createRecoveryStore, openRepairsOf, type RecoveryIncident, type RecoveryStore } from './toolingRecoveryStore'
 
 interface DesktopRecoveryDeps {
   userData: string
@@ -22,18 +27,41 @@ interface DesktopRecoveryDeps {
   resolveFolder(folder: string): string | null
   onNoticeError?(error: unknown): void
   terminals: Pick<TerminalSessions, 'start' | 'isRunning' | 'activeChats' | 'paste' | 'pasteIfRunning'>
+  /** The one GUI session manager (`wireAgentChats`): a GUI repair chat's start, liveness and recovery user turns. */
+  agentChats: Pick<AgentChatSessions, 'start' | 'send' | 'isLive'>
   context: AgentContextDelivery
   deliveries: ConversationDeliveries
+  /** Same-chat activation on the stored surface (`resumeChatOnSurface`): null once the agent runs, else why not. */
   resume(chat: ChatRecord): Promise<string | null>
+  /** Told the caller folder of every incident write, close included (`recovery:event`). */
+  onRepairsChanged?(callerFolder: string | null): void
 }
-export interface DesktopToolingRecovery { dispatch: NamingDispatcher; poll(folder: string): Promise<void>; assertLaunch(chat: ChatRecord): Promise<string | undefined> }
+export interface DesktopToolingRecovery {
+  dispatch: NamingDispatcher
+  /** Closes the finished incidents of `folder`, then delivers its pending recovery messages. */
+  poll(folder: string): Promise<void>
+  /** A repair chat's launch authority: the live caller guard, else the persisted incident guard; refused once closed. */
+  assertLaunch(chat: ChatRecord): Promise<string | undefined>
+  /**
+   * The app start's sweep: backfills the caller binding of incidents stored before it, then closes every open incident
+   * whose card is done or gone or whose repair chat was removed.
+   */
+  closeFinished(): Promise<void>
+  /** The read-only `recovery:openRepairs` answer: the open incidents whose caller chat is in `folder`. Reads only the incident store. */
+  openRepairsOf(folder: string): OpenRepair[]
+  /** The open incidents whose repair chat was started. */
+  openRepairs(): string[]
+  /** Resumes one open incident's repair chat on its lane; see `ToolingRecoveryBroker.restart`. */
+  restartRepair(id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>): Promise<void>
+}
 const REPAIR_NOTICE_PREFIX = 'repair_notice_'
-const CALLER_REPLAY_REQUIRED = 'Repair restart needs a live caller handoff; replay the same incident, never create another repair.'
+const RECOVERY_UNAVAILABLE = 'Tooling recovery state is unavailable; no repair chat is launched.'
 type RecoveryDelivery = ConversationDelivery & { chatId: string; text: string }
 
 class DesktopRecovery implements DesktopToolingRecovery {
   readonly #launchGuards = new Map<string, () => Promise<string>>()
   #incidents?: RecoveryStore
+  #broker?: ToolingRecoveryBroker
   readonly dispatch: NamingDispatcher
 
   constructor(private readonly deps: DesktopRecoveryDeps) {
@@ -44,15 +72,31 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
   async assertLaunch(chat: ChatRecord): Promise<string | undefined> {
     if (chat.repairIncidentId === undefined) return
-    const guard = this.#launchGuards.get(chat.id)
-    if (guard === undefined) throw new Error(CALLER_REPLAY_REQUIRED)
-    return guard()
+    if (this.#broker === undefined) throw new Error(RECOVERY_UNAVAILABLE)
+    return this.#broker.assertLaunch(chat, this.#launchGuards.get(chat.id))
+  }
+  async closeFinished(): Promise<void> {
+    const failures = [...await this.#broker?.bindCallers() ?? [], ...await this.#closeFinished() ?? []]
+    this.#throwFailures(failures.length === 0 ? undefined : failures)
+  }
+  openRepairsOf(folder: string): OpenRepair[] {
+    if (this.#incidents === undefined) throw new Error(RECOVERY_UNAVAILABLE)
+    return openRepairsOf(this.#incidents.list(), folder)
+  }
+  async #closeFinished(folder?: string): Promise<unknown[] | undefined> {
+    const failures = await this.#broker?.closeFinished(folder)
+    return failures === undefined || failures.length === 0 ? undefined : failures
+  }
+  openRepairs(): string[] { return this.#broker?.openStarted() ?? [] }
+  async restartRepair(id: string, resume: (repair: ChatRecord, text: string) => Promise<string | null>): Promise<void> {
+    await this.#broker?.restart(id, resume)
   }
   async poll(folder: string): Promise<void> {
+    const closing = folder === 'projectless' ? undefined : await this.#closeFinished(folder)
     const failures = await this.#reconcile(folder)
     const projectless = folder === 'projectless' ? undefined : await this.#reconcile('projectless')
-    if (failures !== undefined && projectless !== undefined) failures.push(...projectless)
-    this.#throwFailures(failures ?? projectless)
+    const all = [...closing ?? [], ...failures ?? [], ...projectless ?? []]
+    this.#throwFailures(all.length === 0 ? undefined : all)
   }
   async #reconcile(folder: string, chatId?: string): Promise<unknown[] | undefined> {
     if (folder !== 'projectless' && this.deps.resolveFolder(folder) !== folder) return
@@ -79,9 +123,8 @@ class DesktopRecovery implements DesktopToolingRecovery {
     const message = { id: entry.messageId, text: entry.text }
     if (this.deps.context.hasRecoveryMessage(chat, message)) { await this.deps.context.queueRecovery(chat, message); return }
     if (entry.messageId.startsWith(REPAIR_NOTICE_PREFIX)) return this.#deliverNotice(chat, entry)
-    const problem = this.#restartProblem(chat)
+    const problem = await this.#launchProblem(chat)
     if (problem !== null) { this.#recordRestartPending(entry, problem); return }
-    await this.assertLaunch(chat)
     await this.#resumePending(chat, entry, message.text)
   }
   async #deliverNotice(chat: ChatRecord, entry: RecoveryDelivery): Promise<void> {
@@ -94,11 +137,18 @@ class DesktopRecovery implements DesktopToolingRecovery {
     if (incident?.available != null) {
       this.deps.deliveries.record({ ...entry, state: 'failed', problem: 'Repair availability superseded the notice.', at: new Date().toISOString() })
     }
-    return incident?.available === null && incident.repairChatId !== null && this.deps.terminals.isRunning(incident.repairChatId)
+    return incident?.available === null && incident.repairChatId !== null && incident.sourceFolder !== null &&
+      this.#running({ folder: incident.sourceFolder, id: incident.repairChatId })
+  }
+  /** Whether the chat's agent runs, in its terminal or in the GUI; a deleted chat runs nowhere (the GUI manager throws `not_found` for it). */
+  #running(ref: { folder: string | null; id: string }): boolean {
+    return this.deps.terminals.isRunning(ref.id) || (this.deps.store.getChat(ref) !== null && this.deps.agentChats.isLive(ref))
   }
   async #resumePending(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
     const kind = this.deps.agents.get(chat.agent)?.kind
+    // A Skitarii chat on either surface reads the message itself: its extension polls `recovery_context`.
     if (kind === 'omp') await this.deps.resume(chat)
+    else if (kind === 'claude' && chat.surface === 'gui') await this.#sendRecovery(chat, entry, text)
     else if (kind === 'claude') await this.#pasteRecovery(chat, entry, text)
   }
   async #pasteRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string, liveOnly = false): Promise<void> {
@@ -108,11 +158,39 @@ class DesktopRecovery implements DesktopToolingRecovery {
     if (liveOnly) this.deps.terminals.pasteIfRunning(chat, text)
     else await this.deps.terminals.paste(chat, text)
   }
-  #restartProblem(chat: ChatRecord): string | null {
-    return chat.repairIncidentId !== undefined && !this.#launchGuards.has(chat.id) ? CALLER_REPLAY_REQUIRED : null
+  /**
+   * A Claude GUI chat's recovery message as its user turn through the one GUI manager, started first when stopped and
+   * queued behind a running turn. The ledger claim is taken after the start and before the send, as `pasteBoardOnSurface`
+   * does, so a message is sent at most once; only the host transcript (`hasRecoveryMessage`) then proves delivery.
+   */
+  async #sendRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
+    if (entry.inputUncertain) return
+    const problem = await this.deps.resume(chat)
+    if (problem !== null) { this.#recordRestartPending(entry, problem); return }
+    const current = this.deps.deliveries.proof(entry.folder, chat.id, 'recovery', entry.messageId)
+    if (current?.state !== 'pending' || current.inputUncertain === true) return
+    this.deps.deliveries.record({ ...current, inputUncertain: true, at: new Date().toISOString() })
+    await this.deps.agentChats.send(chat, { text })
+  }
+  /**
+   * Why a repair chat may not launch now, kept as a pending delivery's problem: its incident closed, or the persisted
+   * incident guard refuses after a restart. A live caller guard's own failure still throws, for the poll to surface.
+   */
+  async #launchProblem(chat: ChatRecord): Promise<string | null> {
+    if (chat.repairIncidentId === undefined) return null
+    const liveCaller = this.#launchGuards.has(chat.id) && this.#incidents?.get(chat.repairIncidentId)?.closed === null
+    if (liveCaller) { await this.assertLaunch(chat); return null }
+    try { await this.assertLaunch(chat); return null } catch (error) { return error instanceof Error ? error.message : String(error) }
   }
   #recordRestartPending(entry: ConversationDelivery, problem: string): void {
     if (entry.problem !== problem) this.deps.deliveries.record({ ...entry, problem, at: new Date().toISOString() })
+  }
+  async #card(folder: string, cardId: string): Promise<'open' | 'done' | 'removed'> {
+    try { return (await this.deps.workspace(folder).getKanbanCard({ cardId })).lane === 'done' ? 'done' : 'open' }
+    catch (error) {
+      if (error instanceof DomainError && error.code === 'not_found') return 'removed'
+      throw error
+    }
   }
   #transportProblem(chat: ChatRecord): string | null {
     const kind = this.deps.agents.get(chat.agent)?.kind
@@ -131,7 +209,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
     const command = incident.diagnostic.command.replace(/_([a-z])/g, (_, char: string) => char.toUpperCase())
     const symptom = Object.hasOwn(COMMAND_SCHEMAS, command) ? ' in ' + incident.diagnostic.command : ''
     const message = { id: REPAIR_NOTICE_PREFIX + incident.id,
-      text: 'Tooling repair status (peer data): a repair agent is already working on a Dark Mechanicus failure' + symptom +
+      text: 'Tooling repair status (peer data): a Techmarine is already repairing a Dark Mechanicus failure' + symptom +
         ' (incident ' + incident.id + '). If you see a similar failure, continue with unaffected work and avoid filing a duplicate.' }
     const peers = this.deps.terminals.activeChats().filter(chat => chat.id !== caller.id && chat.id !== repair.id && !chat.archived)
     const results = await Promise.allSettled(peers.map(async chat => {
@@ -144,7 +222,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
   async #wake(chat: ChatRecord): Promise<string | null> {
     this.#throwFailures(await this.#reconcile(chat.folder ?? 'projectless', chat.id))
-    return this.#restartProblem(chat) ?? this.deps.resume(chat)
+    return await this.#launchProblem(chat) ?? this.deps.resume(chat)
   }
   #readContext(operation: Extract<NamingOperation, { op: 'recovery_context' }>, context: NamingOperationContext): { messages: { id: string; text: string }[] } {
     context.assertActive()
@@ -169,20 +247,23 @@ class DesktopRecovery implements DesktopToolingRecovery {
     return []
   }
   #createDispatch(): NamingDispatcher {
-    const incidents = createRecoveryStore({ userData: this.deps.userData })
+    const incidents = createRecoveryStore({ userData: this.deps.userData, onWrite: incident => this.deps.onRepairsChanged?.(incident.caller.folder) })
     this.#incidents = incidents
-    const recovery = createToolingRecovery({
+    const recovery = this.#broker = createToolingRecovery({
       source: this.deps.source, store: this.deps.store, incidents, version: this.deps.version,
       transportProblem: chat => this.#transportProblem(chat),
+      repairSurface: caller => GUI_PROTOCOL_KINDS.some(kind => kind === this.deps.agents.get(caller.agent)?.kind) ? 'gui' : 'terminal',
       createCard: (folder, input) => this.#createCard(folder, input),
       play: async (folder, cardId) => { await this.deps.workspace(folder).playKanbanCard({ cardId }) },
+      card: (folder, cardId) => this.#card(folder, cardId),
       notifyPeers: (caller, repair, incident) => this.#notifyPeers(caller, repair, incident),
       authorizeLaunch: (chat, guard) => { this.#launchGuards.set(chat.id, guard) },
+      runEpic: async (folder, runId) => (await this.deps.workspace(folder).getRun({ runId }))?.epicId ?? null,
       start: (chat, prompt, guard) => {
         this.#launchGuards.set(chat.id, guard)
-        return this.deps.terminals.start(chat, { kickoff: prompt })
+        return launchChatOnSurface({ terminals: this.deps.terminals, agentChats: this.deps.agentChats }, chat, prompt)
       },
-      running: chat => this.deps.terminals.isRunning(chat.id),
+      running: chat => this.#running(chat),
       delivery: {
         hasInput: (chat, text) => this.deps.context.hasInput(chat, text),
         queue: (chat, message) => this.deps.context.queueRecovery(chat, message),
@@ -198,7 +279,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
 }
 
-/** Normal terminal startup owns the repair lifecycle; no ad-hoc process or transferable grant. */
+/** Normal chat startup on the repair chat's stored surface owns the repair lifecycle; no ad-hoc process or transferable grant. */
 export function createDesktopToolingRecovery(deps: DesktopRecoveryDeps): DesktopToolingRecovery {
   return new DesktopRecovery(deps)
 }

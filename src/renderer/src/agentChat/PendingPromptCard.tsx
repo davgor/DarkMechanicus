@@ -6,7 +6,8 @@ import './pendingPrompt.css'
 
 interface Props {
   prompt: PendingPrompt | null
-  answer: (request: AgentChatAnswer) => Promise<CommandResult<null>>
+  /** Answers the prompt; none shows it read-only, with no answer controls (a watch-only chat). */
+  answer?: (request: AgentChatAnswer) => Promise<CommandResult<null>>
 }
 
 type WithoutPromptId<T> = T extends unknown ? Omit<T, 'promptId'> : never
@@ -32,10 +33,25 @@ function heading(prompt: PendingPrompt): string {
 
 /** A new prompt owns new draft/flight state; a late old reply cannot touch its replacement. */
 export function PendingPromptCard({ prompt, answer }: Props): JSX.Element | null {
-  return prompt ? <Prompt key={prompt.id} prompt={prompt} answer={answer} /> : null
+  if (!prompt) return null
+  return answer ? <Prompt key={prompt.id} prompt={prompt} answer={answer} /> : <ReadOnlyPrompt prompt={prompt} />
 }
 
-function useAnswer(prompt: PendingPrompt, answer: Props['answer']) {
+/** The prompt as the person would see it, without any way to answer it. */
+function ReadOnlyPrompt({ prompt }: { prompt: PendingPrompt }): JSX.Element {
+  const title = heading(prompt)
+  return (
+    <section className="agent-prompt agent-prompt-readonly glass" role="region" aria-label={title}>
+      <Progress prompt={prompt} />
+      <h3>{title}</h3>
+      {prompt.tool && <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p>}
+      <Detail text={prompt.detail} />
+      <Arbitration prompt={prompt} />
+    </section>
+  )
+}
+
+function useAnswer(prompt: PendingPrompt, answer: NonNullable<Props['answer']>) {
   const locked = useRef(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -81,7 +97,7 @@ function Detail({ text }: { text: string }): JSX.Element | null {
   return text ? <p className="agent-prompt-detail">{clip(text, 600)}</p> : null
 }
 
-function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: Props['answer'] }): JSX.Element {
+function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: NonNullable<Props['answer']> }): JSX.Element {
   const { busy, notice, closed, submit } = useAnswer(prompt, answer)
   if (closed) return <p className="agent-prompt-notice" role="status">{notice}</p>
   const card = { prompt, title: heading(prompt), busy, notice, submit }
@@ -172,16 +188,12 @@ function MultiChoice({ prompt, title, choices, freeText, busy, submit }: ChoiceP
       <fieldset disabled={busy}>
         <legend>{title}</legend>
         <Detail text={prompt.detail} />
-        <div className="agent-prompt-choices">
-          {choices.map((option) => (
-            <OptionRow key={option.id} type="checkbox" option={option} checked={checked.has(option.id)} onChange={(on) => toggle(option.id, on)} />
-          ))}
-          {freeText && <div className="agent-prompt-other">
+        <Checklist options={choices} checked={(id) => checked.has(id)} toggle={toggle}
+          other={freeText && <div className="agent-prompt-other">
             <label htmlFor={`prompt-answer-${prompt.id}`}>{clip(freeText.label, 120)}</label>
             <textarea className="input" id={`prompt-answer-${prompt.id}`} value={text} maxLength={20_000} rows={2}
               onChange={(event) => setText(event.target.value)} />
-          </div>}
-        </div>
+          </div>} />
         <div className="agent-prompt-submit">
           {/* A multi question's progress shares the Submit row, leaving the docked card's height to its options. */}
           <Progress prompt={prompt} />
@@ -190,6 +202,25 @@ function MultiChoice({ prompt, title, choices, freeText, busy, submit }: ChoiceP
         </div>
       </fieldset>
     </form>
+  )
+}
+
+/**
+ * A checkbox group as a checklist: one line per option, its native checkbox first, and the Other box (when offered) as
+ * the last line. The list scrolls inside the card when it outgrows it.
+ */
+function Checklist({ options, checked, toggle, other }: {
+  options: Option[]; checked: (id: string) => boolean; toggle: (id: string, on: boolean) => void; other?: JSX.Element | false
+}): JSX.Element {
+  return (
+    <ul className="agent-prompt-choices agent-prompt-checklist" role="list">
+      {options.map((option) => (
+        <li key={option.id}>
+          <OptionRow type="checkbox" option={option} checked={checked(option.id)} onChange={(on) => toggle(option.id, on)} />
+        </li>
+      ))}
+      {other && <li>{other}</li>}
+    </ul>
   )
 }
 
@@ -302,8 +333,9 @@ function toggled(draft: FieldDraft, optionId: string, on: boolean): Partial<Fiel
 }
 
 /**
- * One question: a text box for a text field, else its options as checkboxes (multi) or radios (single, with an Other
- * radio where it takes free text), and the Other box; typing a single choice's Other answer picks Other.
+ * One question: a text box for a text field, else its options as a checklist (multi, with its Other box last) or radios
+ * (single, with an Other radio where it takes free text), and the Other box; typing a single choice's Other answer
+ * picks Other.
  */
 function FormFieldset({ name, field, draft, busy, update }: {
   name: string; field: FormField; draft: FieldDraft; busy: boolean; update: (change: (draft: FieldDraft) => Partial<FieldDraft>) => void
@@ -314,21 +346,27 @@ function FormFieldset({ name, field, draft, busy, update }: {
       {field.text === 'only'
         ? <textarea className="input" aria-label={clip(field.title, 300)} value={draft.text} maxLength={20_000} rows={1}
           onChange={(event) => update(() => ({ text: event.target.value }))} />
-        : <div className="agent-prompt-choices">
-          {field.options.map((option) => field.multi
-            ? <OptionRow key={option.id} type="checkbox" option={option} checked={draft.chosen.has(option.id)}
-              onChange={(on) => update((current) => toggled(current, option.id, on))} />
-            : <OptionRow key={option.id} type="radio" name={name} option={option} checked={!draft.other && draft.chosen.has(option.id)}
-              onChange={() => update(() => ({ chosen: new Set([option.id]), other: false }))} />)}
-          {field.text === 'other' && !field.multi &&
-            <OptionRow type="radio" name={name} option={{ id: 'other', label: 'Other' }} checked={draft.other}
-              onChange={() => update(() => ({ chosen: new Set(), other: true }))} />}
-          {field.text === 'other' && <div className="agent-prompt-other">
-            <label htmlFor={`${name}-other`}>{field.multi ? 'Other' : 'Other answer'}</label>
-            <textarea className="input" id={`${name}-other`} value={draft.text} maxLength={20_000} rows={1}
-              onChange={(event) => update(() => field.multi ? { text: event.target.value } : { text: event.target.value, chosen: new Set(), other: true })} />
+        : field.multi
+          ? <Checklist options={field.options} checked={(id) => draft.chosen.has(id)} toggle={(id, on) => update((current) => toggled(current, id, on))}
+            other={field.text === 'other' && <div className="agent-prompt-other">
+              <label htmlFor={`${name}-other`}>Other</label>
+              <textarea className="input" id={`${name}-other`} value={draft.text} maxLength={20_000} rows={1}
+                onChange={(event) => update(() => ({ text: event.target.value }))} />
+            </div>} />
+          : <div className="agent-prompt-choices">
+            {field.options.map((option) => (
+              <OptionRow key={option.id} type="radio" name={name} option={option} checked={!draft.other && draft.chosen.has(option.id)}
+                onChange={() => update(() => ({ chosen: new Set([option.id]), other: false }))} />
+            ))}
+            {field.text === 'other' &&
+              <OptionRow type="radio" name={name} option={{ id: 'other', label: 'Other' }} checked={draft.other}
+                onChange={() => update(() => ({ chosen: new Set(), other: true }))} />}
+            {field.text === 'other' && <div className="agent-prompt-other">
+              <label htmlFor={`${name}-other`}>Other answer</label>
+              <textarea className="input" id={`${name}-other`} value={draft.text} maxLength={20_000} rows={1}
+                onChange={(event) => update(() => ({ text: event.target.value, chosen: new Set(), other: true }))} />
+            </div>}
           </div>}
-        </div>}
     </fieldset>
   )
 }

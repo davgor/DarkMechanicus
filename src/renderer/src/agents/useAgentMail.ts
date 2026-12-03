@@ -31,6 +31,8 @@ interface FolderEntry {
 export interface AgentMailStore {
   /** Makes exactly these folders active: new ones are caught up, dropped ones forgotten with what is in flight for them. */
   track(paths: readonly string[]): void
+  /** Keeps one folder active beside the tracked ones until the returned function is called; watches are counted. */
+  watch(folder: string): () => void
   /** Asks a tracked folder's snapshot again (a missed push, a chat created or deleted); nothing for any other folder. */
   refresh(folder: string): Promise<void>
   /** A push or an answer: kept when its folder is active and it is newer than what is known of its chat. */
@@ -45,6 +47,10 @@ export interface AgentMailStore {
 interface MailData {
   api: ChatMailApi
   folders: Map<string, FolderEntry>
+  /** The active folders `track` last named. */
+  tracked: ReadonlySet<string>
+  /** Folders a view keeps active beside them (a Techmarine tab's source folder), with how many views watch each. */
+  watched: Map<string, number>
   /** The version at which each chat's mailbox was removed: an older view of it is a late one. */
   removed: Map<string, number>
   views: Map<string, ChatMailView>
@@ -94,8 +100,9 @@ async function refresh(data: MailData, folder: string): Promise<void> {
   changed(data)
 }
 
-function track(data: MailData, paths: readonly string[]): void {
-  const next = new Set(paths)
+/** Makes the tracked and watched folders exactly the active ones: new ones are caught up, dropped ones forgotten. */
+function sync(data: MailData): void {
+  const next = new Set([...data.tracked, ...data.watched.keys()])
   let dropped = false
   for (const folder of data.folders.keys()) {
     if (!next.has(folder)) {
@@ -110,6 +117,17 @@ function track(data: MailData, paths: readonly string[]): void {
     }
   }
   if (dropped) changed(data)
+}
+
+function watch(data: MailData, folder: string): () => void {
+  data.watched.set(folder, (data.watched.get(folder) ?? 0) + 1)
+  sync(data)
+  return () => {
+    const count = data.watched.get(folder) ?? 0
+    if (count <= 1) data.watched.delete(folder)
+    else data.watched.set(folder, count - 1)
+    sync(data)
+  }
 }
 
 function apply(data: MailData, state: ChatMailState): void {
@@ -142,9 +160,13 @@ function view(data: MailData, folder: string, chatId: string): ChatMailView {
 }
 
 export function createAgentMailStore(api: ChatMailApi): AgentMailStore {
-  const data: MailData = { api, folders: new Map(), removed: new Map(), views: new Map(), listeners: new Set() }
+  const data: MailData = { api, folders: new Map(), tracked: new Set(), watched: new Map(), removed: new Map(), views: new Map(), listeners: new Set() }
   return {
-    track: (paths) => track(data, paths),
+    track: (paths) => {
+      data.tracked = new Set(paths)
+      sync(data)
+    },
+    watch: (folder) => watch(data, folder),
     refresh: (folder) => refresh(data, folder),
     apply: (state) => apply(data, state),
     push: (event) => (event.type === 'mail_state' ? apply(data, event.state) : remove(data, event.folder, event.chatId, event.version)),
@@ -156,6 +178,8 @@ export function createAgentMailStore(api: ChatMailApi): AgentMailStore {
       }
     },
     dispose: () => {
+      data.tracked = new Set()
+      data.watched.clear()
       data.folders.clear()
       changed(data)
     }
@@ -171,6 +195,19 @@ const NO_CHANGES = (): (() => void) => () => {}
 export function useChatMail(folder: string | null, chatId: string): ChatMailView {
   const store = useContext(AgentMailContext)
   return useSyncExternalStore(store?.subscribe ?? NO_CHANGES, () => (folder === null ? undefined : store?.view(folder, chatId)) ?? INACTIVE)
+}
+
+/** Keeps `folders` active in the page's store while the calling view shows their chats, beside the shell's own folders. */
+export function useWatchedMailFolders(folders: readonly string[]): void {
+  const store = useContext(AgentMailContext)
+  const joined = folders.join('\0')
+  useEffect(() => {
+    if (store === null || joined === '') return
+    const stops = joined.split('\0').map((folder) => store.watch(folder))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [store, joined])
 }
 
 /** The page's mail store, given the active folders: subscribed to main's pushes, and caught up again after a chat changes. */

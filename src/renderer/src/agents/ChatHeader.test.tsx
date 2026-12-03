@@ -33,7 +33,6 @@ describe('ChatHeader GUI switch', () => {
 
   it.each([
     ['Forge setup', chatRecord({ id: 'f', title: 'Set up', forgeSetup })],
-    ['tooling repair', chatRecord({ id: 'r', title: 'Repair', repairIncidentId: 'ti_1' })],
     ['Forge World merge resolver', chatRecord({ id: 'm', title: 'Resolve Forge World merge', forgeResolver: '/home/u/code/world' })]
   ])('renders no GUI switch for a %s chat', (_kind, terminalOnly) => {
     render(<ChatHeader chat={terminalOnly} agentName="Claude Code" fact="Running" surfaceTarget={target} />)
@@ -44,5 +43,40 @@ describe('ChatHeader GUI switch', () => {
   it('keeps the GUI switch for a chat that can switch', () => {
     render(<ChatHeader chat={chat} agentName="Claude Code" fact="Running" surfaceTarget={target} />)
     expect(gui()).not.toBeNull()
+  })
+
+  it.each(['claude', 'omp'] as const)('offers the GUI switch for a %s tooling repair (Techmarine) chat', (agentKind) => {
+    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Techmarine: get_ticket', role: 'orchestrator', agent: agentKind, repairIncidentId: 'ti_1' })}
+      agentName="Agent" fact="Running" surfaceTarget={{ ...target, agentKind }} />)
+    expect(gui()).not.toBeNull()
+  })
+
+  it('renders no GUI switch for a tooling repair chat whose agent has no GUI protocol', () => {
+    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Repair', agent: 'codex', repairIncidentId: 'ti_1' })}
+      agentName="Codex" fact="Running" surfaceTarget={{ ...target, agentKind: 'codex' }} />)
+    expect(gui()).toBeNull()
+  })
+})
+
+describe('ChatHeader role chip', () => {
+  const chip = (): HTMLElement => screen.getByRole('list', { name: 'Chat details' }).querySelector<HTMLElement>('.chat-chip')!
+
+  it('reads Techmarine, with its icon and role colour hook, for a tooling repair chat', () => {
+    render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Techmarine: get_ticket', role: 'orchestrator', repairIncidentId: 'ti_1' })} agentName="Skitarii" fact="Running" />)
+    expect(chip().textContent).toBe('Techmarine')
+    expect(chip().dataset.role).toBe('Techmarine')
+    expect(chip().querySelector('svg.role-art')?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.queryByText('Orchestrator')).toBeNull()
+  })
+
+  it.each([
+    ['orchestrator', 'run-1', 'Orchestrator'],
+    ['orchestrator', undefined, 'Orchestrator'],
+    ['planner', undefined, 'Planner']
+  ] as const)('keeps the %s role label without the Techmarine icon (run %s)', (role, runId, label) => {
+    render(<ChatHeader chat={chatRecord({ id: 'o', role, ...(runId === undefined ? {} : { runId }) })} agentName="Skitarii" fact="Running" />)
+    expect(chip().textContent).toBe(label)
+    expect(chip().dataset.role).toBeUndefined()
+    expect(chip().querySelector('svg')).toBeNull()
   })
 })

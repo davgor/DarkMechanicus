@@ -33,7 +33,7 @@ import type { ChatMailConversation, ChatMailPage, ChatMailParty, ChatMailPushEve
 import type { CommandResult } from '../../shared/desktop/api'
 import type { AgentMailMessageView } from '../../shared/domain/agentMail'
 import type { FolderRegistry } from '../desktop/folderRegistry'
-import { maskAgentChatSecretsDeep } from '../agentChat/secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { answer, chatFolder, folderSchema } from './chatHandlers'
 import { hasMailbox } from './chatMailboxes'
 import type { ChatStore } from './chatStore'
@@ -129,7 +129,7 @@ function fingerprint(state: ChatMailState): string {
 }
 
 /**
- * How a mail card names a side: the callsign the chat record gives (Magos, Lexmechanic) when the chat is one of this
+ * How a mail card names a side: the callsign the chat record gives (Magos, Lexmechanic, Techmarine) when the chat is one of this
  * folder's and not bound to another epic than `self`; otherwise the mailbox's stored name, labelled as a name.
  */
 function mailParty(self: ChatRecord, chat: ChatRecord | undefined, name: string): ChatMailParty {

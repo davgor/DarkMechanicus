@@ -10,6 +10,8 @@ export const DOMAIN_ERROR_CODES = [
   'busy',
   /** Another surface owns this chat's live process or its cleanup. */
   'busy_elsewhere',
+  /** A cult member's chat stays on the surface its supervisor started it on (`src/main/cults/cultMemberHost.ts`). */
+  'cult_member_surface',
   /** The selected agent kind has no protocol for the requested surface. */
   'unsupported',
   /** The request needs another agent kind: switching a chat's model is for Skitarii (OMP) chats only. */
@@ -54,6 +56,8 @@ export const DOMAIN_ERROR_CODES = [
   'unsupported_capability',
   'completed_epic',
   'active_run_exists',
+  /** `set_epic_branch` named a start commit the epic branch's repository does not have (git found no such commit). */
+  'start_commit_not_found',
   'run_not_active',
   'run_not_owned',
   'approval_required',
@@ -101,6 +105,28 @@ export const DOMAIN_ERROR_CODES = [
   'worker_type_assigned',
   'worker_type_unknown',
   'shrine_refused',
+  /** The Job hunt board (`src/main/cults/cultJobs.ts`): a URL already recorded in the run, a verdict after a reject, a second keep. */
+  'job_duplicate',
+  'job_rejected',
+  'verdict_exists',
+  /** A targeted resume that is no UTF-8 .md file of the work dir, one for a job never kept, a fact check of an older revision. */
+  'resume_refused',
+  'job_not_kept',
+  'resume_stale',
+  /** A Job hunt conclusion while a job is candidate, resume_pending, fact_check_pending or refuted (`jobHuntCouncil.ts`). */
+  'jobs_unsettled',
+  // Cult founding documents (`src/main/cults/cultDocuments.ts`).
+  'document_type',
+  'document_too_large',
+  'document_limit',
+  'document_unreadable',
+  'portfolio_refused',
+  /** A cult's documents or portfolio folders cannot change while it has an active run. */
+  'run_active',
+  /** A Job hunt cult must keep at least one founding document, its resume (`src/shared/cults/cult.ts`). */
+  'resume_required',
+  /** A Job hunt job a saved export already holds (`src/main/cults/cultJobExport.ts`); details name that epic. */
+  'already_exported',
   'internal'
 ] as const
 

@@ -11,9 +11,10 @@ import { recordDesktopPipe } from '../naming/desktopPipeFile'
 import { NamingControlError } from '../../shared/agents/chatNaming'
 import { isCultOperation } from '../../shared/cults/cultControl'
 import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
-import { announcingDispatcher, createCultHandlers, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
+import { announcingDispatcher, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
+import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
 import { existsSync, realpathSync } from 'node:fs'
 import {
   app,
@@ -92,6 +93,7 @@ import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } fr
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
+import { resumeOpenRepairs } from '../agents/repairResume'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
 import { getAgentAuthStatus } from './agentAuth'
@@ -117,10 +119,12 @@ import { previewBoardRemoval, removeBoardFiles } from './boardRemovalFiles'
 import { createCrossRepoCorrectionHandlers, registerCrossRepoCorrectionIpc } from './crossRepoCorrections'
 import { createFolderAgentDefaults, type FolderAgentDefaults } from './folderAgentDefaults'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../cults/sanctumRegistry'
-import { createCultStore, type CultStore } from '../cults/cultStore'
-import { createCultPipeline, type CultPipeline } from '../cults/cultPipeline'
+import { createCultDocuments, type CultDocuments } from '../cults/cultDocuments'
+import { renderResumePdf } from '../cults/resumePdf'
+import { createCultStore } from '../cults/cultStore'
 import { createCultControl } from '../cults/cultControl'
 import { createCultLedger, systemLeftovers } from '../cults/cultLedger'
+import { createCultMemberHost } from '../cults/cultMemberHost'
 import { createCultLauncher } from '../cults/cultLauncher'
 import { createPlanForgeCouncil } from '../cults/planForgeCouncil'
 import { createCultSupervisor, type CultSupervisor } from '../cults/cultSupervisor'
@@ -142,7 +146,9 @@ import {
 import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from './ipc'
 import { createYoloHandlers } from './yoloHandlers'
 import { createKnowledgeHandlers } from './knowledgeHandlers'
-import { createAttachmentLookup, registerAttachmentProtocol } from './attachmentProtocol'
+import { registerAttachmentProtocol } from './attachmentProtocol'
+import { registerAttachmentOpenIpc } from './attachmentOpenIpc'
+import { attachmentWiring, cultHandlers, cultPipeline, endingCults, overFocused } from './cultWiring'
 import { createChatImages, type ChatImages } from '../agentChat/chatImages'
 import { createChatImageLookup, registerChatImageProtocol } from '../agentChat/chatImageProtocol'
 import { createBrowserPush } from '../browser/browserIpc'
@@ -404,6 +410,8 @@ interface ChatProcesses {
   /** The standing cult wake the mail monitor offers undelivered mail to, once the cult supervisor has started. */
   setCultWake(wake: CultWake): void
   deliveries: ConversationDeliveries
+  /** The tooling-recovery broker of the control pipe: repair chats' launch authority and their resume at each start. */
+  recovery: DesktopToolingRecovery
   contextDelivery: AgentContextDelivery
   resumeChat: (chat: ChatRecord) => Promise<string | null>
 }
@@ -612,12 +620,10 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
-  recovery = createDesktopToolingRecovery({
-    userData: app.getPath('userData'), version: () => app.getVersion(),
-    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals,
+  recovery = startToolingRecovery(ipc, folders, {
+    source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
-    context: contextDelivery, deliveries, resume: resumeChat,
-    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    context: contextDelivery, deliveries, resume: resumeChat
   })
   let cults: NamingDispatcher | null = null
   namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), () => recovery, () => cults), pipe => { namingPipe = pipe })
@@ -626,9 +632,26 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   let cultWake: CultWake | null = null
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
-  return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat,
+  return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
+}
+
+type RecoveryOptions = Omit<Parameters<typeof createDesktopToolingRecovery>[0], 'userData' | 'version' | 'onNoticeError' | 'onRepairsChanged'>
+
+/**
+ * The tooling-recovery broker of the control pipe, with its read-only `recovery:openRepairs` channel and the
+ * `recovery:event` push of every incident write (DM-1113): the channel lists a caller folder's open repairs from the
+ * incident store and adds no grant, capability or launch path.
+ */
+function startToolingRecovery(ipc: Pick<IpcMain, 'handle'>, folders: Pick<FolderRegistry, 'resolve'>, options: RecoveryOptions): DesktopToolingRecovery {
+  const push = createRecoveryPush(() => BrowserWindow.getAllWindows())
+  const recovery = createDesktopToolingRecovery({ ...options, userData: app.getPath('userData'), version: () => app.getVersion(),
+    onNoticeError: error => logger.error('Tooling repair notice failed:', error),
+    onRepairsChanged: folder => push({ type: 'repairs_changed', folder })
+  })
+  registerRecoveryIpc(ipc, createRecoveryIpcHandlers({ registry: folders, repairs: recovery, onUnexpectedError: error => logger.error('Open repairs failed:', error) }))
+  return recovery
 }
 
 /** What owns a chat's live process (`wireAgentChats`): the terminals with their context delivery, and the GUI manager. */
@@ -651,7 +674,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, options, owned, { ...gui.claims, chatImages: gui.chatImages }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention
@@ -689,10 +712,10 @@ function startNotifications(
 /** How GUI chats verify a worker's claim token; the bindings and ticket-key lookup come with the Magos wiring. */
 type GuiClaimDeps = Pick<AgentChatSessionsDeps, 'verifyAttemptClaim'>
 
-/** The one GUI session manager over the same store, grants and agents as the terminals, and the terminals' ownership. */
+/** The one GUI session manager over the same store, grants, agents and repair launch guard as the terminals, and the terminals' ownership. */
 function createGuiChats(
   store: ChatStore,
-  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents'>,
+  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks and the one chat image store (`startDesktopBridge`). */
   gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages'>
@@ -704,6 +727,7 @@ function createGuiChats(
     ...gui,
     store,
     agentFor: (id) => deps.agents.get(id),
+    assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
@@ -731,6 +755,7 @@ function skitariiModels(sessions: AgentChatSessions, agents: Pick<AgentRegistry,
  * chat's session or the registered OMP executable (`models`, shared with Start run's worker catalog). Only an explicit
  * `agentChat:setSurface` from the app window may stop a live terminal, after the native confirmation modal to that
  * window; no other path passes one. Evidence from a chat's images goes through the folder's own desktop workspace.
+ * `registry` is the sanctum-aware gates: a cult member's GUI chat lives in its run's work folder, which may be a sanctum.
  */
 function startAgentChats(
   ipc: Pick<IpcMain, 'handle'>,
@@ -1153,15 +1178,14 @@ function startGithub(ipc: Pick<IpcMain, 'handle'>): GithubBridge {
   registerGithubIpc(ipc, handlers)
   return { getAccount: session.getAccount, getToken: session.getToken, client }
 }
-/** Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace. */
-function startAttachmentProtocol(registry: FolderRegistry, pool: WorkspacePool): void {
-  registerAttachmentProtocol(
-    protocol,
-    createAttachmentLookup({
-      pathForKey: (key) => registry.pathForKey(key),
-      read: (path, id) => pool.get(path).call('attachment', id)
-    })
-  )
+/**
+ * Serves stored images to the window (`dm-attachment:`), each read through its folder's own workspace, and opens stored
+ * documents in the system viewer over the same lookup (`attachments:openExternal`, DM-1139).
+ */
+function startAttachmentProtocol(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool): void {
+  const { lookup, open } = attachmentWiring(registry, pool, (path) => shell.openPath(path))
+  registerAttachmentProtocol(protocol, lookup)
+  registerAttachmentOpenIpc(ipc, open)
 }
 
 /**
@@ -1294,7 +1318,7 @@ function drainingApprovals(chats: DesktopBridge['chats'], approvals: LearningApp
   }
 }
 
-/** What the cult runs are supervised over: the chat processes' records, terminals and grants, the sanctum-aware gates. */
+/** What the cult runs are supervised over: the chat processes' records, GUI chat sessions and grants, the sanctum-aware gates. */
 interface CultServiceDeps {
   appDb: Db
   registry: FolderRegistry
@@ -1302,31 +1326,34 @@ interface CultServiceDeps {
   sanctums: SanctumRegistry
   agents: AgentRegistry
   pool: WorkspacePool
-  processes: Pick<ChatProcesses, 'chats' | 'store' | 'terminals' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
+  processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
   ipc: Pick<IpcMain, 'handle'>
 }
 
 /** The `cults:*` channels over the supervisor, the store and the launcher, and the `cults:event` push of every run change. */
-function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline'>): void {
-  const handlers = createCultHandlers({
-    ...services,
-    folders: deps.registry,
-    epicIn: (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId }),
-    onUnexpectedError: (error) => logger.error('Cult request failed:', error)
-  })
+function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cults' | 'supervisor' | 'launcher' | 'models' | 'pipeline' | 'documents'>): void {
+  const handlers = cultHandlers({
+    appDb: deps.appDb, registry: deps.registry, renderPdf: (markdown) => renderResumePdf(markdown),
+    gateWorkspace: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
+    // The person's own export, through the tracked folder's desktop commands; a sanctum is never a target.
+    folderWorkspace: (folder) => desktopWorkspace(deps.registry, deps.pool, folder)
+  }, services)
   registerCultIpc(deps.ipc, handlers)
   forwardCultEvents(services, () => BrowserWindow.getAllWindows())
 }
 
 /**
  * The cult supervisor (`docs/design/cults.md`, section 3): runs left active by a crash are marked interrupted at once,
- * and the processes and upgrades they left ended.
+ * and the processes and upgrades they left ended. Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos
+ * interactive, acolytes watch-only, no terminals.
  */
 function startCults(deps: CultServiceDeps): CultSupervisor {
   const userData = app.getPath('userData')
-  const cults = createCultStore({ db: deps.appDb })
-  const { chats, store, terminals, grants } = deps.processes
-  const control = createCultControl({ userData, epochOf: (chatId) => terminals.generationOf(chatId) })
+  const documents = foundingDocuments(userData)
+  const cults = createCultStore({ db: deps.appDb, documents })
+  const { chats, store, agentChats, grants } = deps.processes
+  const host = createCultMemberHost({ userData, sessions: agentChats })
+  const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
   const models = createOmpModelCatalog({
     ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
   })
@@ -1335,15 +1362,15 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
   })
   const launcher = createCultLauncher({
-    cults, folders: deps.registry, sanctums: deps.sanctums, chats, terminals, control, userData, dmHome: darkMechanicusHome(),
+    cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
     cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,
-    bindTarget: (run) => council.bind(run)
+    bindTarget: (run) => council.bind(run), onError: (error) => logger.error('Cult member shutdown request failed:', error)
   })
   const ledger = createCultLedger({ userData })
   const supervisor = createCultSupervisor({
-    cults, launcher, terminals, control, ledger, grants, chatStore: store, userData,
+    cults, launcher, host, control, ledger, grants, chatStore: store, userData,
     revokeGrantIn: async (folder, grantId) => {
       await desktopWorkspace(deps.gates, deps.pool, folder).revokeGrant({ grantId })
     },
@@ -1352,12 +1379,12 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   })
   void supervisor.reconcileOnStartup().catch((error: unknown) => logger.error('Cult startup recovery failed:', error))
   deps.processes.setCultWake(createCultWake({
-    userData, supervisor, chats: store, epochOf: (chatId) => terminals.generationOf(chatId),
+    userData, supervisor, chats: store, epochOf: (chatId) => host.generationOf(chatId),
     onError: (error) => logger.error('Cult wake failed:', error)
   }))
   const shrines = createCultShrines({ cults, supervisor, onError: (error) => logger.error('Cult Shrine watch failed:', error) })
   registerShrineProtocol(protocol, createShrineLookup((runId) => cults.getRun(runId)))
-  const pipeline = cultPipeline(deps, cults)
+  const pipeline = cultPipeline(deps.appDb, cults, deps.processes.store, (folder) => desktopWorkspace(deps.gates, deps.pool, folder))
   deps.processes.setCultDispatcher(announcingDispatcher(createCultDispatcher({
     supervisor, cults, council, shrines, pipeline,
     models: async () => (await models.list()).options,
@@ -1365,36 +1392,23 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
       grant.runId === runId && grant.chatId === chatId && grant.kind === 'folder_access' && grant.tokenFile !== null ? [{ folder: grant.folder, tokenFile: grant.tokenFile }] : []),
-    onError: (error) => logger.error('Cult member conclusion failed:', error)
   }), supervisor))
-  serveCults(deps, { cults, supervisor, launcher, models, pipeline })
+  serveCults(deps, { cults, supervisor, launcher, models, pipeline, documents })
   // Quitting ends every run (which stops its Shrine watch), then closes what is left.
   return { ...supervisor, dispose: async () => { await supervisor.dispose(); shrines.dispose() } }
 }
 
-/** The run pipeline: member inboxes read through the human read path in the run's work folder, merged with its events. */
-function cultPipeline(deps: CultServiceDeps, cults: CultStore): CultPipeline {
-  return createCultPipeline({
-    db: deps.appDb, cults,
-    // Only main's own record of a member chat of this run names its mailbox.
-    endpointOf: (run, chatId) => {
-      const chat = deps.processes.store.getChat({ folder: run.workDir, id: chatId })
-      return chat?.cultRunId === run.id ? (chat.endpointId ?? null) : null
-    },
-    readInbox: (run, endpointId, window) => desktopWorkspace(deps.gates, deps.pool, run.workDir).call('cultMailRead', endpointId, window),
-    onError: (error) => logger.error('Cult pipeline read failed:', error)
+/**
+ * Founding documents live outside every sanctum; unclaimed staged files from an earlier start are pruned here. The
+ * native dialog opens over the focused window when there is one.
+ */
+function foundingDocuments(userData: string): CultDocuments {
+  return createCultDocuments({
+    userData,
+    dialog: overFocused(() => BrowserWindow.getFocusedWindow(), {
+      parented: (parent, options) => dialog.showOpenDialog(parent, options), alone: (options) => dialog.showOpenDialog(options)
+    })
   })
-}
-
-/** The quit also ends every cult run first: it is recorded interrupted and its upgrades revoked before the chats end. */
-function endingCults(chats: DesktopBridge['chats'], cults: Pick<CultSupervisor, 'busy' | 'dispose'>): DesktopBridge['chats'] {
-  return {
-    busy: () => chats.busy() || cults.busy(),
-    dispose: async () => {
-      await cults.dispose()
-      await chats.dispose()
-    }
-  }
 }
 
 /** Serves the `knowledge:*` channels: layer status for a tracked folder, and the overall repository chosen only with the native picker. */
@@ -1549,10 +1563,11 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
 /**
  * Restart resume: Restart now lists each live run's Magos chat in `userData/agents/restart-resume.json`, beside the
  * chat store; this start consumes the marker and, after an update, resumes each one that still qualifies on its session.
+ * Every start, not only an update, also resumes each open tooling incident's started Techmarine chat on its session.
  */
-function startRestartResume({ registry, pool, store, terminals, agentChats }: {
+function startRestartResume({ registry, pool, store, terminals, agentChats, recovery }: {
   registry: Pick<FolderRegistry, 'resolve' | 'list'>; pool: Pick<WorkspacePool, 'get' | 'background'>
-  store: ChatStore; terminals: Pick<TerminalSessions, 'isLive'>; agentChats: AgentChatSessions
+  store: ChatStore; terminals: Pick<TerminalSessions, 'isLive'>; agentChats: AgentChatSessions; recovery: DesktopToolingRecovery
 }): void {
   const file = join(app.getPath('userData'), 'agents', 'restart-resume.json')
   setBeforeInstall(restartMarkerHook({
@@ -1568,6 +1583,7 @@ function startRestartResume({ registry, pool, store, terminals, agentChats }: {
     },
     sessions: agentChats, log: logger
   })
+  void resumeOpenRepairs({ recovery, sessions: agentChats, terminals, log: logger })
 }
 
 /** The settings channels over the main store's settings; an unexpected failure is logged. */
@@ -1598,7 +1614,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
-  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
+  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
     folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
@@ -1617,16 +1633,16 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmYolo }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
-  startAttachmentProtocol(registry, pool)
+  startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
   const ompModels = skitariiModels(agentChats, agents, store)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, registry, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
-  startRestartResume({ registry, pool, store, terminals, agentChats })
-  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, terminals, grants, setCultDispatcher, setCultWake } })
+  startAgentChats(ipc, gates, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
+  startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
+  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
 }

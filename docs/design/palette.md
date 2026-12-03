@@ -134,6 +134,14 @@ Tokens marked (DM-3) were added by the token-consolidation ticket for colors tha
 |---|---|---|---|
 | `--lens` (new) | — | `#84c20a` | Brand glow only (mascot, brand mark) |
 
+### Role colours (DM-1110)
+
+The Techmarine (the tooling repair chat `recover_tooling` starts) wears this lit Mars red on its role chips, with brass (`--accent`) trim, in the chat header, the agent tree, the epic's agent tabs and the Kanban card panel; its icon's armour uses the crimson ramp. `agentRoles/roleColours.test.ts` holds it to 4.5:1 on `--panel`, `--panel-2`, `--panel-3`, `--sidebar` and on each glass tint over the brightest backdrop glow.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--role-techmarine` (new) | — | `#f07a60` | Techmarine role chip text and tab mark |
+
 ### States, attention and danger
 
 | Token | Today | Proposed | Role |
@@ -196,11 +204,20 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 | `--glass-bg` (new) | — | `rgba(33, 27, 24, 0.7)` | Frosted panel: `--panel` at 70% |
 | `--glass-bg-strong` (new) | — | `rgba(21, 18, 17, 0.9)` | Near-solid reading surface: `--bg` at 90% |
 | `--glass-bg-pane` (new) | — | `rgba(21, 18, 17, 0.5)` | Transcript pane tint: `--bg` at 50% |
+| `--glass-bg-pane-antics` (new, DM-1079; DM-1174) | — | `rgba(21, 18, 17, 0.86)` | Transcript pane tint while Antics is on: `--bg` at 86%, the lowest alpha that keeps `--ink` and `--muted` at 4.5:1 by the blurred-display rule over every scene layer, actor atlas and the bubble fill (derivation in docs/antics/art-bible.md) |
 | `--glass-edge` (new) | — | `rgba(242, 215, 174, 0.12)` | Glass 1 px light edge: `--ink-display` at 12% |
 | `--glow-brass` (new) | — | `rgba(214, 155, 74, 0.28)` | Backdrop glow: `--accent` at 28% |
 | `--glow-crimson` (new) | — | `rgba(181, 26, 31, 0.3)` | Backdrop glow: `--primary` at 30% |
 
 `rgba(236, 230, 218, 0.04)` (the sidebar row hover wash, `--ink` at 4%) is not a hex literal. `--ink` keeps its value, so it can stay as it is.
+
+### Antics speech bubble (DM-1085)
+
+The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn above the panes' glass with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--antics-bubble` (new) | — | `#2e2419` | Antics speech bubble fill |
 
 ### Cult chamber (DM-664)
 

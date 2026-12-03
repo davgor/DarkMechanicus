@@ -184,7 +184,7 @@ export interface AgentChatAttention {
   onError(error: unknown): void
 }
 
-/** The chat's own name: its title, else its root callsign (`Magos`, `Lexmechanic`), else a generic one. */
+/** The chat's own name: its title, else its root callsign (`Magos`, `Lexmechanic`, `Techmarine`), else a generic one. */
 function chatName(chat: ChatRecord | null): string {
   const title = chat?.title.trim()
   if (title) return title

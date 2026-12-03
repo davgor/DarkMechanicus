@@ -453,7 +453,7 @@ describe('attachment import', () => {
     f.target.fs.putBytes(named, junk)
     f.target.db.run('UPDATE attachments SET sha256 = ?, bytes = ? WHERE id = ?', sha(junk), junk.length, f.ids.card)
     const result = f.reconcile()
-    expect(result.rejected[0]?.message).toContain('Unsupported image type')
+    expect(result.rejected[0]?.message).toContain('Unsupported attachment type')
     expect(stored(f.target, f.ids.card)).toEqual({ missing: 1, data: null })
   })
 

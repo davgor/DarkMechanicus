@@ -126,4 +126,13 @@ describe('nodeFs directories and links', () => {
     expect(nodeFs.isSymlink(repo.outside)).toBe(false)
     expect(nodeFs.realpath(link)).toBe(repo.outside)
   })
+
+  it('removes a directory link itself and leaves its target untouched', () => {
+    writeFileSync(join(repo.outside, 'keep.txt'), 'kept')
+    const link = join(repo.root, 'escape')
+    linkDirectory(repo.outside, link)
+    nodeFs.remove(link)
+    expect(existsSync(link)).toBe(false)
+    expect(readFileSync(join(repo.outside, 'keep.txt'), 'utf8')).toBe('kept')
+  })
 })

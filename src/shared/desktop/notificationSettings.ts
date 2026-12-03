@@ -1,10 +1,12 @@
 /**
  * The "Notifications & approvals" settings. Main owns them: it stores them in the app database, reads them at every
  * decision and never trusts a renderer copy. The renderer reads and edits them only through the two
- * `settings:*Notifications` channels; loosening a security setting needs the person at a native dialog in main.
+ * `settings:*Notifications` channels; loosening a security setting needs the person at a native dialog in main. The
+ * same `window.dm.settings` bridge carries the Appearance settings (`appearanceSettings.ts`) on `settings:*Appearance`.
  */
 import { z } from 'zod'
 import type { CommandResult } from './api'
+import type { AppearanceSettings } from './appearanceSettings'
 
 /** The events that can raise an OS notification. */
 export const NOTIFICATION_EVENTS = ['approval_needed', 'question', 'checkpoint_ready', 'run_failed', 'run_stalled', 'browser_site'] as const
@@ -50,7 +52,9 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
 
 export const SETTINGS_CHANNELS = {
   getNotifications: 'settings:getNotifications',
-  setNotifications: 'settings:setNotifications'
+  setNotifications: 'settings:setNotifications',
+  getAppearance: 'settings:getAppearance',
+  setAppearance: 'settings:setAppearance'
 } as const
 
 /**
@@ -64,4 +68,7 @@ export interface SettingsApi {
    * declines at the native confirmation is refused with `cancelled` and changes nothing.
    */
   setNotifications(next: NotificationSettings): Promise<CommandResult<NotificationSettings>>
+  getAppearance(): Promise<CommandResult<AppearanceSettings>>
+  /** Saves and returns the Appearance settings; an invalid shape is refused with `invalid_input`. No confirmation. */
+  setAppearance(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>>
 }

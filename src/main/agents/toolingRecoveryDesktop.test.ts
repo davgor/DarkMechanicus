@@ -1,12 +1,15 @@
 import { testWorkspace } from '../desktop/__mocks__/projectWorkspaceFixture'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
+import { DomainError } from '../../core/errors'
+import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { RECOVERY_DATA_NOTE } from '../../../resources/skitarii/extension/contextDelivery'
-import { createChatStore } from './chatStore'
+import { createChatStore, type ChatStore } from './chatStore'
 import { createConversationDeliveries } from './conversationDeliveries'
 import { createAgentContextDelivery } from './agentContextDelivery'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from './toolingRecoveryDesktop'
@@ -20,6 +23,35 @@ function context(chat: ChatRecord, generation = 'fixture-start'): NamingOperatio
   return { binding: { grantId: 'gr_fixture', folder: chat.folder, chatId: chat.id, generation, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), signal: new AbortController().signal, assertCurrent() {}, assertRecovery() {} }, signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: action => action() }
 }
 
+const GUI_SNAPSHOT: AgentChatSnapshot = { items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] }
+
+/** An OMP host's session entry for `chat`, as the host persists a user or agent-attributed message. */
+function ompTranscript(userData: string) {
+  let entry = 0
+  return (chat: ChatRecord, content: string, attribution: 'user' | 'agent'): void => {
+    const sessions = join(userData, 'agents', 'omp', chat.id, 'sessions'); mkdirSync(sessions, { recursive: true })
+    appendFileSync(join(sessions, '2026-11-21T00-00-00-000Z_01234567-89ab-4cde-8123-456789abcdef.jsonl'), JSON.stringify({ type: 'message', id: `fixture-entry-${++entry}`, message: { role: 'user', attribution, content } }) + '\n')
+  }
+}
+
+/**
+ * The terminal start and the one GUI manager over one launch, which takes the chat's kickoff as its first input. Like
+ * the real manager (`chatFor`), `isLive` refuses `not_found` for a chat the store no longer has.
+ */
+function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>, store: Pick<ChatStore, 'getChat'>) {
+  return {
+    terminalStart: async (chat: ChatRecord, options: { kickoff: string }) => { await start(chat, options.kickoff); return { state: 'running' as const, pid: 123 } },
+    agentChats: {
+      start: vi.fn(async (chat: ChatRecord, options: { firstMessage?: string } = {}) => { await start(chat, options.firstMessage); return GUI_SNAPSHOT }),
+      send: vi.fn(async (_chat: ChatRecord, _input: { text: string }) => {}),
+      isLive: (ref: { folder: string | null; id: string }) => {
+        if (store.getChat(ref) === null) throw new DomainError('not_found', 'No such chat.')
+        return live.has(ref.id)
+      }
+    }
+  }
+}
+
 async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'codex' = 'omp') {
   const source = createHarness(); const customer = createHarness(); harnesses.push(source, customer)
   const sourceWs = source.open('desktop'); const customerWs = customer.open('desktop')
@@ -29,24 +61,24 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
   const caller = store.createChat({ folder: projectless ? null : customer.root, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, title: 'Unfinished original work' })
   const ledger = createConversationDeliveries({ userData, onChanged() {} })
   const agentKind = (id: string) => id === 'claude' || id === 'codex' ? id : kind
-  const delivery = createAgentContextDelivery({ userData, deliveries: ledger, agentKind: chat => agentKind(chat.agent) })
+  // Claude Code's session files live under this fixture's own config folder, never the person's.
+  const claudeEnv = { CLAUDE_CONFIG_DIR: join(userData, 'claude-config') }
+  const delivery = createAgentContextDelivery({ userData, deliveries: ledger, agentKind: chat => agentKind(chat.agent), env: claudeEnv })
   const live = new Set([caller.id])
-  let entry = 0
-  const persist = (chat: ChatRecord, content: string, attribution: 'user' | 'agent'): void => {
-    const sessions = join(userData, 'agents', 'omp', chat.id, 'sessions'); mkdirSync(sessions, { recursive: true })
-    appendFileSync(join(sessions, '2026-11-21T00-00-00-000Z_01234567-89ab-4cde-8123-456789abcdef.jsonl'), JSON.stringify({ type: 'message', id: `fixture-entry-${++entry}`, message: { role: 'user', attribution, content } }) + '\n')
-  }
+  const persist = ompTranscript(userData)
   let desktop: DesktopToolingRecovery
-  const start = vi.fn(async (chat: ChatRecord, options: { kickoff: string }) => {
+  /** One launch on either surface, with the chat's kickoff as its first input. */
+  const start = vi.fn(async (chat: ChatRecord, kickoff: string | undefined) => {
     await desktop.assertLaunch(chat)
-    persist(chat, options.kickoff, 'user'); store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }); live.add(chat.id)
-    return { state: 'running' as const, pid: 123 }
+    if (kickoff !== undefined) { persist(chat, kickoff, 'user'); store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
+    live.add(chat.id)
   })
+  const { terminalStart, agentChats } = launchers(start, live, store)
   const sourceCheckout = { requireAvailable: vi.fn(() => ({ path: source.root, target: { kind: 'darkmechanicus_source' as const, projectId: sourceWs.ctx().projectId, projectName: 'Source fixture' } })) }
   const resolveFolder = vi.fn((folder: string) => folder === source.root || folder === customer.root ? folder : null)
-  const paste = vi.fn()
-  const pasteIfRunning = vi.fn()
-  const onNoticeError = vi.fn()
+  const [paste, pasteIfRunning, onNoticeError] = [vi.fn(), vi.fn(), vi.fn()]
+  const onRepairsChanged = vi.fn<(folder: string | null) => void>()
+  const workspace = vi.fn((folder: string) => testWorkspace(folder === source.root ? sourceWs : customerWs))
   const resume = vi.fn(async (chat: ChatRecord) => {
     await desktop.assertLaunch(chat)
     const received = await desktop.dispatch({ op: 'recovery_context', args: { chatId: chat.id, generation: 'fixture-start' } }, context(chat)) as { messages: { id: string; text: string }[] }
@@ -57,17 +89,17 @@ async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'c
     desktop = createDesktopToolingRecovery({ userData, version: () => '1.0.0',
       source: sourceCheckout,
       store, agents: { get: id => builtInAgent(agentKind(id)) },
-      workspace: folder => testWorkspace(folder === source.root ? sourceWs : customerWs),
+      workspace,
       resolveFolder,
       context: delivery, deliveries: ledger,
-      terminals: { start, isRunning: id => live.has(id), paste, pasteIfRunning,
+      terminals: { start: terminalStart, isRunning: id => live.has(id), paste, pasteIfRunning,
         activeChats: () => [null, source.root, customer.root].flatMap(folder => store.listChats(folder)).filter(chat => live.has(chat.id)) },
-      resume, onNoticeError
+      agentChats, resume, onNoticeError, onRepairsChanged
     })
     return desktop
   }
   const initialDesktop = restart()
-  return { source, sourceWs, customer, customerWs, store, caller, start, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError }
+  return { source, sourceWs, customer, customerWs, store, caller, start, agentChats, claudeEnv, desktop: initialDesktop, ledger, delivery, persist, resume, paste, pasteIfRunning, resolveFolder, sourceCheckout, restart, live, onNoticeError, onRepairsChanged, workspace }
 }
 
 describe('connected desktop recovery with durable workspaces and host receipts', () => {
@@ -111,7 +143,7 @@ it('advises only active peers once and exposes no project diagnostic or incident
   const result = await f.desktop.dispatch(escalation, context(f.caller)) as { incidentId: string }
   const read = (chat: ChatRecord) => f.desktop.dispatch({ op: 'recovery_context', args: { chatId: chat.id, generation: 'fixture-start' } }, context(chat)) as { messages: { id: string; text: string }[] }
   const notice = read(peer).messages[0]!
-  expect(notice.text).toContain('already working on a Dark Mechanicus failure in get_ticket')
+  expect(notice.text).toContain('a Techmarine is already repairing a Dark Mechanicus failure in get_ticket')
   expect(notice.text).toContain(result.incidentId)
   expect(notice.text).not.toContain(diagnostic.message)
   expect(read(idle)).toEqual({ messages: [] })
@@ -121,6 +153,25 @@ it('advises only active peers once and exposes no project diagnostic or incident
   expect(read(peer)).toEqual({ messages: [] })
   expect(f.ledger.proof(f.source.root, peer.id, 'recovery', notice.id)?.state).toBe('delivered')
   await expect(f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: result.incidentId } }, context(peer))).rejects.toMatchObject({ code: 'unauthorized' })
+})
+
+it('keeps polling and recovery_context working once the Techmarine chat is deleted while its notice is pending', async () => {
+  const f = await recoveryFixture(false)
+  const peer = f.store.createChat({ folder: f.customer.root, agent: 'omp', model: null, role: 'worker', allowSave: false })
+  f.live.add(peer.id)
+  const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'deleted-repair', diagnostic } }, context(f.caller)) as { incidentId: string; repairChatId: string }
+  const notice = `repair_notice_${result.incidentId}`
+  expect(f.ledger.proof(f.customer.root, peer.id, 'recovery', notice)?.state).toBe('pending')
+  const repair = { folder: f.source.root, id: result.repairChatId }
+  f.live.delete(repair.id)
+  f.store.deleteChat(repair)
+  expect(() => f.agentChats.isLive(repair)).toThrow(expect.objectContaining({ code: 'not_found' }))
+  const message = { id: 'after-delete', text: 'Recovery fixture body for the caller' }
+  await f.delivery.queueRecovery(f.caller, message)
+  await expect(f.desktop.poll(f.customer.root)).resolves.toBeUndefined()
+  await expect(f.desktop.poll(f.customer.root)).resolves.toBeUndefined()
+  expect(f.desktop.dispatch({ op: 'recovery_context', args: { chatId: peer.id, generation: 'fixture-start' } }, context(peer))).toEqual({ messages: [] })
+  expect(f.ledger.proof(f.customer.root, f.caller.id, 'recovery', message.id)?.state).toBe('delivered')
 })
 
 it('isolates notice delivery failures and pastes a generic advisory once to a live projectless Claude peer', async () => {
@@ -140,7 +191,7 @@ it('isolates notice delivery failures and pastes a generic advisory once to a li
     diagnostic: { ...diagnostic, command: privateCommand } } }
   expect(await f.desktop.dispatch(escalation, context(f.caller))).toMatchObject({ connection: 'connected', problem: null })
   expect(f.onNoticeError).toHaveBeenCalledExactlyOnceWith(failure)
-  expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(claude, expect.stringContaining('already working on a Dark Mechanicus failure'))
+  expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(claude, expect.stringContaining('a Techmarine is already repairing a Dark Mechanicus failure'))
   expect(f.pasteIfRunning.mock.calls[0]![1]).not.toContain(privateCommand)
   expect(f.ledger.pending().some(entry => entry.chatId === unsupported.id)).toBe(false)
   await f.desktop.poll('projectless')
@@ -167,7 +218,7 @@ it('stops advertising a repair once its repair agent reports availability', asyn
     op: 'recover_tooling', args: { action: 'escalate', incidentId: 'resolved-notice', diagnostic }
   }, context(f.caller)) as { incidentId: string; repairChatId: string }
   const read = { op: 'recovery_context', args: { chatId: peer.id, generation: 'fixture-start' } } as const
-  expect(f.desktop.dispatch(read, context(peer))).toMatchObject({ messages: [{ text: expect.stringContaining('already working') }] })
+  expect(f.desktop.dispatch(read, context(peer))).toMatchObject({ messages: [{ text: expect.stringContaining('a Techmarine is already repairing') }] })
   f.live.delete(repairChatId)
   expect(f.desktop.dispatch(read, context(peer))).toEqual({ messages: [] })
   f.live.add(repairChatId)
@@ -279,6 +330,90 @@ it('marks Claude input uncertain before paste and never replays unreceipted phys
   expect(f.ledger.proof(f.customer.root, f.caller.id, 'recovery', message.id)).toMatchObject({ state: 'pending', inputUncertain: true })
 })
 
+/** Claude Code's own session entry for a user turn, as the host writes it: the only receipt of a Claude GUI input. */
+function persistClaude(f: RecoveryFixture, chat: ChatRecord, text: string): void {
+  const sessionId = f.store.getChat(chat)!.sessionId!
+  const dir = join(f.claudeEnv.CLAUDE_CONFIG_DIR, 'projects', 'C--code-checkout'); mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: 'user', sessionId, uuid: randomUUID(), message: { role: 'user', content: text } }) + '\n')
+}
+
+/** Claude GUI chats on both sides: launches write the kickoff to the host transcript; sends are recorded with their ledger claim. */
+async function claudeGuiFixture() {
+  const f = await recoveryFixture(false, 'claude')
+  const caller = f.store.updateChat(f.caller, { surface: 'gui', sessionId: randomUUID() })!
+  f.start.mockImplementation(async (chat, kickoff) => {
+    await f.desktop.assertLaunch(chat)
+    const stored = f.store.updateChat(chat, { sessionId: f.store.getChat(chat)!.sessionId ?? randomUUID() })!
+    if (kickoff !== undefined) { persistClaude(f, stored, kickoff); f.store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
+    f.live.add(chat.id)
+  })
+  // A running GUI chat: activation is a no-op, and a Claude chat has no recovery_context poll.
+  f.resume.mockImplementation(async () => null)
+  const turns: { chatId: string; text: string; claimed: boolean }[] = []
+  let receipted = true
+  f.agentChats.send.mockImplementation(async (chat, input) => {
+    const claim = f.ledger.pending().find(entry => entry.source === 'recovery' && entry.chatId === chat.id && entry.text === input.text)
+    turns.push({ chatId: chat.id, text: input.text, claimed: claim?.inputUncertain === true })
+    if (receipted) persistClaude(f, f.store.getChat(chat)!, input.text)
+  })
+  const escalate = async (generation?: string) => await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'gui', diagnostic } }, context(caller, generation)) as { incidentId: string; repairChatId: string; connection: string; prompt: string }
+  const sent = async (from: ChatRecord, incidentId: string, messageId: string, text: string) => await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId, messageId, text } }, context(from)) as { messageDelivery: string }
+  return { f, caller, turns, escalate, sent, unreceipted: () => { receipted = false } }
+}
+
+describe('Techmarine repair chats on the GUI surface (DM-1111)', () => {
+  it('creates a GUI repair chat for a Claude GUI caller, launched once through the GUI manager with its kickoff, and a replay creates no second chat', async () => {
+    const { f, escalate } = await claudeGuiFixture()
+    const first = await escalate()
+    expect(first).toMatchObject({ connection: 'connected', prompt: 'delivered' })
+    const repair = f.store.getChat({ folder: f.source.root, id: first.repairChatId })!
+    expect(repair).toMatchObject({ surface: 'gui', role: 'orchestrator', repairIncidentId: first.incidentId })
+    expect(f.agentChats.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: repair.id }), { firstMessage: repair.firstPrompt })
+    expect(await escalate('replayed-generation')).toMatchObject({ repairChatId: repair.id, connection: 'connected' })
+    expect([f.store.listChats(f.source.root).length, f.start.mock.calls.length, f.agentChats.start.mock.calls.length]).toEqual([1, 1, 1])
+  })
+
+  it('delivers caller-to-repair and repair-to-caller messages as one ledger-claimed GUI user turn each, receipted only from the host transcript', async () => {
+    const { f, caller, turns, escalate, sent } = await claudeGuiFixture()
+    const { incidentId, repairChatId } = await escalate()
+    const repair = f.store.getChat({ folder: f.source.root, id: repairChatId })!
+    expect(await sent(repair, incidentId, 'question', 'Which saved ticket failed?')).toMatchObject({ messageDelivery: 'delivered' })
+    expect(await sent(caller, incidentId, 'answer', 'The fixture ticket.')).toMatchObject({ messageDelivery: 'delivered' })
+    // The two handshake messages, then the question to the caller and the answer to the Techmarine.
+    expect(turns.map(turn => [turn.chatId, turn.claimed])).toEqual([[caller.id, true], [repair.id, true], [caller.id, true], [repair.id, true]])
+    expect(turns[2]!.text).toContain('Which saved ticket failed?')
+    expect(turns[3]!.text).toContain('The fixture ticket.')
+    // The ledger records a message delivered only once a reconcile reads it in the recipient's host transcript.
+    for (const folder of [f.customer.root, f.source.root]) await f.desktop.poll(folder)
+    expect(f.ledger.pending().filter(entry => entry.source === 'recovery')).toEqual([])
+    expect(f.ledger.proof(f.source.root, repair.id, 'recovery', `recovery_${incidentId}_caller_answer`)).toMatchObject({ state: 'delivered' })
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_question`)).toMatchObject({ state: 'delivered' })
+    expect(turns).toHaveLength(4)
+    expect(f.paste).not.toHaveBeenCalled()
+  })
+
+  it('never sends an unreceipted GUI turn twice; the ledger keeps it pending and uncertain', async () => {
+    const { f, caller, turns, escalate, sent, unreceipted } = await claudeGuiFixture()
+    const { incidentId } = await escalate()
+    unreceipted()
+    expect(await sent(caller, incidentId, 'lost', 'Still need the packet')).toMatchObject({ messageDelivery: 'pending' })
+    for (const folder of [f.customer.root, f.source.root]) await f.desktop.poll(folder)
+    expect(turns.filter(turn => turn.text.includes('Still need the packet'))).toHaveLength(1)
+    expect(f.ledger.proof(f.source.root, turns.at(-1)!.chatId, 'recovery', `recovery_${incidentId}_caller_lost`)).toMatchObject({ state: 'pending', inputUncertain: true })
+  })
+
+  it('keeps a Skitarii GUI repair chat on its recovery_context poll and never sends it a GUI turn', async () => {
+    const f = await recoveryFixture(false)
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'omp-gui', diagnostic } }, context(f.caller)) as { incidentId: string; repairChatId: string }
+    const repair = f.store.getChat({ folder: f.source.root, id: result.repairChatId })!
+    expect(repair.surface).toBe('gui')
+    expect(f.agentChats.start).toHaveBeenCalledOnce()
+    expect(await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: result.incidentId, messageId: 'q', text: 'Which ticket?' } }, context(f.caller))).toMatchObject({ messageDelivery: 'delivered' })
+    expect(f.resume).toHaveBeenCalledWith(expect.objectContaining({ id: repair.id }))
+    expect(f.agentChats.send).not.toHaveBeenCalled()
+  })
+})
+
 it('starts the repair without opening the caller workspace during its Forge transfer', async () => {
   const f = await recoveryFixture(false)
   let entered!: () => void
@@ -323,55 +458,86 @@ async function twoIncidentRestart(receipted: boolean) {
   return { f, desktop, cold, active }
 }
 
-describe('independent pending recovery incidents after desktop restart', () => {
-  it.each([false, true])('delivers a valid live-incident message without an unrelated cold restart failure (receipted=%s)', async receipted => {
-    const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'live-answer', text: 'Live incident answer' } }, context(active.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
-    await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
-    expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_live-answer`)).toMatchObject({ state: 'delivered', problem: null })
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-  })
+it.each([false, true])('delivers a live-incident message and resumes the open cold incident through its incident guard, without a replay (receipted=%s)', async receipted => {
+  const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'live-answer', text: 'Live incident answer' } }, context(active.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  await expect(desktop.assertLaunch(cold.repair)).resolves.toBe(f.source.root)
+  // The first poll wakes the cold Techmarine, which reads the message; the next one acknowledges its host receipt.
+  for (let poll = 0; poll < 2; poll++) await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_live-answer`)).toMatchObject({ state: 'delivered', problem: null })
+  expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)).toMatchObject({ state: 'delivered', problem: null })
+  // Only an unreceipted message wakes the cold Techmarine; a receipted one is only acknowledged.
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(!receipted)
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
 
-  it.each([false, true])('reconciles actual receipts or retains an explicit pending cold incident without stopping later deliveries (receipted=%s)', async receipted => {
-    const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
-    const deliver = f.resume.getMockImplementation()!
-    f.resume.mockImplementation(async () => null)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'later-live-entry', text: 'Later live data' } }, context(active.repair))).resolves.toMatchObject({ messageDelivery: 'pending' })
-    f.resume.mockImplementation(deliver)
-    const pending = desktop.dispatch({ op: 'recovery_context', args: { chatId: active.caller.id, generation: 'fixture-start' } }, context(active.caller)) as { messages: { id: string; text: string }[] }
-    expect(pending.messages).toHaveLength(1)
-    expect(pending.messages[0]!.text).toContain('Later live data')
-    await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
-    const proof = f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)
-    expect(proof).toMatchObject({
-      messageId: `recovery_${cold.incidentId}_caller_cold-answer`,
-      chatId: cold.repair.id,
-      text: expect.stringContaining('Retained cold incident answer'),
-      state: receipted ? 'delivered' : 'pending',
-      problem: receipted ? null : expect.stringContaining('live caller handoff')
-    })
-    expect(f.delivery.hasRecoveryMessage(cold.repair, { id: proof!.messageId, text: proof!.text! })).toBe(receipted)
-    expect(f.delivery.hasRecoveryMessage(active.caller, pending.messages[0]!)).toBe(true)
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-  })
+it.each([false, true])('reconciles actual receipts of the cold incident without stopping later deliveries (receipted=%s)', async receipted => {
+  const { f, desktop, cold, active } = await twoIncidentRestart(receipted)
+  const deliver = f.resume.getMockImplementation()!
+  f.resume.mockImplementation(async () => null)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'later-live-entry', text: 'Later live data' } }, context(active.repair))).resolves.toMatchObject({ messageDelivery: 'pending' })
+  f.resume.mockImplementation(deliver)
+  const pending = desktop.dispatch({ op: 'recovery_context', args: { chatId: active.caller.id, generation: 'fixture-start' } }, context(active.caller)) as { messages: { id: string; text: string }[] }
+  expect(pending.messages).toHaveLength(1)
+  expect(pending.messages[0]!.text).toContain('Later live data')
+  for (let poll = 0; poll < 2; poll++) await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  const proof = f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)
+  expect(proof).toMatchObject({ chatId: cold.repair.id, text: expect.stringContaining('Retained cold incident answer'), state: 'delivered', problem: null })
+  expect(f.delivery.hasRecoveryMessage(cold.repair, { id: proof!.messageId, text: proof!.text! })).toBe(true)
+  expect(f.delivery.hasRecoveryMessage(active.caller, pending.messages[0]!)).toBe(true)
+})
 
-  it('returns explicit pending state instead of starting an unreplayed repair', async () => {
-    const { f, desktop, cold } = await twoIncidentRestart(false)
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'waiting-for-replay', text: 'Keep this diagnostic pending' } }, context(cold.caller))).resolves.toMatchObject({ messageDelivery: 'pending', problem: expect.stringContaining('live caller handoff') })
-    expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_waiting-for-replay`)).toMatchObject({ state: 'pending', problem: expect.stringContaining('live caller handoff') })
-    expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
-    await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('live caller handoff')
-  })
+it('routes both ways to and from the open cold incident after a restart, with no replayed escalate', async () => {
+  const { f, desktop, cold } = await twoIncidentRestart(true)
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'after-restart', text: 'Caller data after the restart' } }, context(cold.caller))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'reply', text: 'Techmarine reply after the restart' } }, context(cold.repair))).resolves.toMatchObject({ messageDelivery: 'delivered', problem: null })
+  expect([...new Set(f.resume.mock.calls.map(([chat]) => chat.id))]).toEqual([cold.repair.id, cold.caller.id])
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
 
-  it('still surfaces an unexpected current-recipient source guard failure', async () => {
-    const { f, desktop, active } = await twoIncidentRestart(false)
-    f.sourceCheckout.requireAvailable.mockImplementation(() => { throw new Error('Source inspection failed') })
-    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'source-failure', text: 'Retain this pending diagnostic' } }, context(active.caller))).rejects.toThrow('Source inspection failed')
-    expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_source-failure`)).toMatchObject({ state: 'pending' })
-    expect(f.resume).not.toHaveBeenCalled()
-  })
+it.each(['closed', 'source identity', 'deleted caller'] as const)('keeps a pending cold message with the refusal as its problem and launches nothing for a %s incident', async change => {
+  const { f, desktop, cold } = await twoIncidentRestart(false)
+  let text = ''
+  if (change === 'closed') {
+    f.live.add(cold.repair.id)
+    await desktop.dispatch({ op: 'recover_tooling', args: { action: 'available', incidentId: cold.incidentId, version: '1.0.1', evidence: 'Reviewed fixture repair' } }, context(cold.repair))
+    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'resume', incidentId: cold.incidentId } }, context(cold.caller))).resolves.toMatchObject({ closed: { reason: 'caller_resumed' } })
+    f.live.delete(cold.repair.id)
+    await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: cold.incidentId, messageId: 'too-late', text: 'After close' } }, context(cold.caller))).rejects.toThrow('is closed (caller_resumed)')
+    text = 'is closed (caller_resumed)'
+  } else if (change === 'source identity') {
+    f.sourceCheckout.requireAvailable.mockReturnValue({ path: f.source.root, target: { kind: 'darkmechanicus_source', projectId: 'pj_replaced', projectName: 'Replaced fixture' } })
+    text = 'identity changed'
+  } else {
+    f.store.deleteChat(cold.caller)
+    text = 'caller chat no longer exists'
+  }
+  f.resume.mockClear()
+  await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(f.ledger.proof(f.source.root, cold.repair.id, 'recovery', `recovery_${cold.incidentId}_caller_cold-answer`)).toMatchObject({ state: 'pending', problem: expect.stringContaining(text) })
+  await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow(text)
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
+
+it('closes the incident on the poll once its card is deleted, and never launches its repair chat again', async () => {
+  const { f, desktop, cold } = await twoIncidentRestart(false)
+  const { cardId } = await desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: cold.incidentId } }, context(cold.caller)) as { cardId: string }
+  await f.sourceWs.deleteKanbanCard({ cardId })
+  f.resume.mockClear()
+  await expect(desktop.poll(f.source.root)).resolves.toBeUndefined()
+  expect(await desktop.dispatch({ op: 'recover_tooling', args: { action: 'status', incidentId: cold.incidentId } }, context(cold.caller))).toMatchObject({ closed: { reason: 'card_removed' } })
+  expect(desktop.openRepairs()).not.toContain(cold.incidentId)
+  await expect(desktop.assertLaunch(cold.repair)).rejects.toThrow('is closed (card_removed)')
+  expect(f.resume.mock.calls.some(([chat]) => chat.id === cold.repair.id)).toBe(false)
+})
+
+it('still surfaces an unexpected current-recipient source guard failure', async () => {
+  const { f, desktop, active } = await twoIncidentRestart(false)
+  f.sourceCheckout.requireAvailable.mockImplementation(() => { throw new Error('Source inspection failed') })
+  await expect(desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: active.incidentId, messageId: 'source-failure', text: 'Retain this pending diagnostic' } }, context(active.caller))).rejects.toThrow('Source inspection failed')
+  expect(f.ledger.proof(f.source.root, active.repair.id, 'recovery', `recovery_${active.incidentId}_caller_source-failure`)).toMatchObject({ state: 'pending' })
+  expect(f.resume).not.toHaveBeenCalled()
 })
 
 async function installStaleCallerGuard(fixture: Awaited<ReturnType<typeof twoIncidentRestart>>, failure: Error) {
@@ -425,5 +591,53 @@ describe('surfacing recovery failures after unrelated polling progress', () => {
     })
     await expect(desktop.poll(f.source.root)).rejects.toMatchObject({ message: 'Tooling recovery delivery reconciliation failed.', errors: [stale, host] })
     expect(f.ledger.proof('projectless', active.caller.id, 'recovery', `recovery_${active.incidentId}_repair_failing-host`)).toMatchObject({ state: 'pending' })
+  })
+})
+
+describe('open repairs per caller folder (DM-1113)', () => {
+  it('pushes the caller folder on every incident write and lists the open repair from the incident store alone', async () => {
+    const f = await recoveryFixture(false)
+    f.store.updateChat(f.caller, { epicId: 'ep_customer' })
+    const caller = f.store.getChat(f.caller)!
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'listed', diagnostic } }, context(caller)) as { incidentId: string; repairChatId: string; cardId: string }
+    expect(f.onRepairsChanged.mock.calls.length).toBeGreaterThan(0)
+    expect(new Set(f.onRepairsChanged.mock.calls.map(([folder]) => folder))).toEqual(new Set([f.customer.root]))
+    // Reading the list touches no chat, card, run, terminal or GUI session, and writes nothing.
+    const reads = { chats: vi.spyOn(f.store, 'getChat'), listChats: vi.spyOn(f.store, 'listChats'), create: vi.spyOn(f.store, 'createChat'), update: vi.spyOn(f.store, 'updateChat') }
+    for (const spy of [f.workspace, f.start, f.resume, f.onRepairsChanged, f.agentChats.start, f.agentChats.send, f.paste, f.pasteIfRunning]) spy.mockClear()
+    expect(f.desktop.openRepairsOf(f.customer.root)).toEqual([{ incidentId: result.incidentId, callerChatId: f.caller.id,
+      callerBinding: { role: 'orchestrator', runId: null, epicId: 'ep_customer' }, cardId: result.cardId, cardTitle: 'Techmarine repair: get_ticket',
+      command: 'get_ticket', repair: { folder: f.source.root, chatId: result.repairChatId }, startup: 'running', available: null }])
+    expect(f.desktop.openRepairsOf(f.source.root)).toEqual([])
+    for (const spy of Object.values(reads)) expect(spy).not.toHaveBeenCalled()
+    expect([f.workspace, f.start, f.resume, f.onRepairsChanged, f.agentChats.start, f.agentChats.send, f.paste, f.pasteIfRunning].map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+  })
+
+  it('backfills an incident stored before the caller binding in the app start sweep, reading the run epic through the workspace', async () => {
+    const f = await recoveryFixture(false)
+    f.store.updateChat(f.caller, { epicId: 'ep_sweep' })
+    const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'swept', diagnostic } }, context(f.store.getChat(f.caller)!)) as { incidentId: string }
+    const file = join(f.source.root, 'userData', 'agents', 'tooling-recovery.json')
+    writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>[]).map(({ callerBinding: _dropped, ...record }) => record)))
+    const restarted = f.restart()
+    expect(restarted.openRepairsOf(f.customer.root)[0]?.callerBinding).toBeNull()
+    f.onRepairsChanged.mockClear()
+    await restarted.closeFinished()
+    expect(restarted.openRepairsOf(f.customer.root)[0]).toMatchObject({ incidentId: result.incidentId, callerBinding: { role: 'orchestrator', runId: null, epicId: 'ep_sweep' } })
+    expect(f.onRepairsChanged.mock.calls).toEqual([[f.customer.root]])
+  })
+
+  it('records an unknown epic when the caller run cannot be read', async () => {
+    const f = await recoveryFixture(false)
+    const caller = f.store.createChat({ folder: f.customer.root, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, runId: 'rn_missing' })
+    await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'no-run', diagnostic } }, { ...context(caller), binding: { ...context(caller).binding, runId: 'rn_missing' } })
+    expect(f.workspace).toHaveBeenCalledWith(f.customer.root)
+    expect(f.desktop.openRepairsOf(f.customer.root)[0]?.callerBinding).toEqual({ role: 'orchestrator', runId: 'rn_missing', epicId: null })
+  })
+
+  it('refuses the list while the recovery state is corrupt', () => {
+    const h = createHarness(); harnesses.push(h)
+    mkdirSync(join(h.root, 'agents')); writeFileSync(join(h.root, 'agents', 'tooling-recovery.json'), 'corrupt fixture')
+    expect(() => createDesktopToolingRecovery({ userData: h.root } as never).openRepairsOf(h.root)).toThrow('Tooling recovery state is unavailable')
   })
 })

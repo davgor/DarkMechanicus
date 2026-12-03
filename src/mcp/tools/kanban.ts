@@ -31,7 +31,7 @@ const CARD_CONTENT_TOOLS = [
       ...CREATE,
       title: CREATE.title.describe('Short title of the one change.'),
       body: CREATE.body.describe('Markdown: what to change and why.'),
-      attachments: CREATE.attachments.describe('Staged image ids (from add_attachment, purpose reference) to attach as mockups or reference images, at most 20.'),
+      attachments: CREATE.attachments.describe('Staged image or document ids (from add_attachment, purpose reference) to attach as mockups or reference files, at most 20.'),
       idempotencyKey
     },
     run: (api, input) => api.createKanbanCard(input)
@@ -44,7 +44,7 @@ const CARD_CONTENT_TOOLS = [
       ...UPDATE,
       cardId,
       expectedRevision: UPDATE.expectedRevision.describe('The card revision you last read; a stale value fails with `conflict`.'),
-      attachments: UPDATE.attachments.describe('Image ids that replace the reference images of the card (keep the ids you want to keep; a dropped image is deleted). Omit to keep them. New ids are staged images (from add_attachment, purpose reference).'),
+      attachments: UPDATE.attachments.describe('Image or document ids that replace the reference attachments of the card (keep the ids you want to keep; a dropped attachment is deleted). Omit to keep them. New ids are staged images or documents (from add_attachment, purpose reference).'),
       idempotencyKey
     },
     run: (api, input) => api.updateKanbanCard(input)
@@ -75,7 +75,7 @@ const CARD_CONTENT_TOOLS = [
       cardId,
       body: ADD_MESSAGE.body.describe('Markdown, at most 20,000 characters.'),
       attachments: ADD_MESSAGE.attachments.describe(
-        'Staged image ids (from add_attachment) to attach to this message, at most 20. Either purpose is allowed.'
+        'Staged image or document ids (from add_attachment) to attach to this message, at most 20. Either purpose is allowed.'
       ),
       idempotencyKey,
       claimToken: claimToken.optional().describe('Your card claim token while you hold the card: the call also renews that lease.')

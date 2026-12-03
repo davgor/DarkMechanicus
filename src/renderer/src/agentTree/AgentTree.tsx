@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { Icon } from '../components/Icon'
 import { formatElapsed } from '../epic/time'
 import { elapsedMs, headerText, type AgentTreeNode, type AgentTreeModel } from './agentTreeModel'
@@ -133,7 +134,9 @@ function NodeDetails({ node, now, progress }: { node: AgentTreeNode; now: number
   return <>
     <span className="at-dot" data-hue={node.hue} aria-hidden="true" />
     <span className="at-name">{node.name}</span>
-    {node.chip !== null && <span className="at-chip">{node.chip}</span>}
+    {node.chip === 'Techmarine'
+      ? <span className="at-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
+      : node.chip !== null && <span className="at-chip">{node.chip}</span>}
     <TicketKey node={node} />
     <span className="at-status" data-status={node.status} aria-label={status.text}>{status.glyph}</span>
     {elapsed !== null && <span className="at-elapsed">{formatElapsed(elapsed)}</span>}

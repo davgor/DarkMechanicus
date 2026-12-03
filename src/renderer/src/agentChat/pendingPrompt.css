@@ -114,7 +114,10 @@
   border: 0;
 }
 
-/* A form's options flow into as many columns as fit, so every question shows in a docked card of modest height. */
+/*
+ * A form's radio options flow into as many columns as fit, so every question shows in a docked card of modest height;
+ * its checklists keep one option per line (below).
+ */
 .agent-prompt-field .agent-prompt-choices {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
   overflow: visible;
@@ -235,6 +238,79 @@
   width: 100%;
   min-width: 0;
   resize: vertical;
+}
+
+/*
+ * A multi-select question is a checklist: one option per line, its native checkbox first and the description in muted
+ * text under the label. No border, pill or fill: the checked state is the box's own tick in the theme accent, hover
+ * tints the line lightly and keyboard focus rings the box. The Other box is the last line, indented to the labels.
+ */
+.agent-prompt-checklist {
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-prompt-field .agent-prompt-checklist {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.agent-prompt-checklist > li {
+  min-width: 0;
+}
+
+.agent-prompt-checklist .agent-prompt-check,
+.agent-prompt-checklist .agent-prompt-check:has(input:checked) {
+  align-items: flex-start;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  line-height: 17px;
+}
+
+.agent-prompt-checklist .agent-prompt-check:hover,
+.agent-prompt-checklist .agent-prompt-check:hover:has(input:checked) {
+  background: var(--accent-soft);
+}
+
+.agent-prompt-checklist .agent-prompt-check:has(input:focus-visible) {
+  outline: none;
+}
+
+.agent-prompt-checklist .agent-prompt-check input {
+  appearance: auto;
+}
+
+.agent-prompt-checklist .agent-prompt-check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-prompt-checklist .agent-prompt-check-text {
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.agent-prompt-checklist .agent-prompt-check-description {
+  flex: none;
+  line-height: 14px;
+}
+
+/* The row's padding, box and gap: 6 + 16 + 10 px. */
+.agent-prompt-checklist > li > .agent-prompt-other {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 3px 6px 3px 32px;
+}
+
+.agent-prompt-checklist > li > .agent-prompt-other label {
+  color: inherit;
+  font-size: inherit;
 }
 
 .agent-prompt-submit {

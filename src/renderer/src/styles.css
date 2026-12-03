@@ -57,6 +57,14 @@
   /* Lens green: brand glow only; the running state shares it */
   --lens: #84c20a;
 
+  /* Techmarine: the tooling repair chat's role colour, a lit Mars red its chips pair with brass trim. roleColours.test.ts
+     holds it at 4.5:1 on --panel and on every glass tint over the brightest backdrop glow. */
+  --role-techmarine: #f07a60;
+
+  /* Antics speech bubble (DM-1085): an opaque warm gunmetal a shade browner than --panel-3, so a bubble reads as the
+     scene's, not a menu. --ink on it is 12.22:1; it is the bubble fill in the Antics contrast set (check-atlas --contrast-set). */
+  --antics-bubble: #2e2419;
+
   /* Glass: frosted panels over a brass/crimson glow on the Agent surface. --glass-bg is a --panel tint for the chat
      header, rail, docked prompt cards and composer; --glass-bg-strong is a near-solid --bg tint for menus and cards that
      float over the transcript; --glass-bg-pane is the transcript pane's --bg tint, the lowest that keeps --muted at
@@ -65,8 +73,17 @@
   --glass-bg: rgba(33, 27, 24, 0.7);
   --glass-bg-strong: rgba(21, 18, 17, 0.9);
   --glass-bg-pane: rgba(21, 18, 17, 0.5);
+  /* The transcript pane's --bg tint while Antics is on: the lowest two-decimal alpha that keeps --ink and --muted at
+     4.5:1 by the blurred-display rule (revision 24): every scene layer, actor atlas and the bubble fill at its largest
+     display size, through --glass-blur-antics, under this tint; the maximum over every pixel, never a percentile. The
+     blur spreads ImageGen's lone white specular dots, so they no longer set the tint; the brightest blurred areas do.
+     `node scripts/antics/check-atlas.mjs --contrast-set` computes it; docs/antics/art-bible.md records the derivation. */
+  --glass-bg-pane-antics: rgba(21, 18, 17, 0.86);
   --glass-edge: rgba(242, 215, 174, 0.12);
   --glass-blur: 16px;
+  /* The panes' backdrop blur while Antics is on (revision 19: at most 4 px, so the scene reads through). The Antics
+     contrast rule (scripts/antics/contrast.mjs) blurs every scene and actor layer by it. */
+  --glass-blur-antics: 4px;
   --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   --glow-brass: rgba(214, 155, 74, 0.28);
   --glow-crimson: rgba(181, 26, 31, 0.3);
@@ -453,6 +470,23 @@ code {
 
 .glass-strong {
   background: var(--glass-bg-strong);
+}
+
+/* The Appearance backdrop of an Agent surface (a folder GUI chat, the epic Agent tab: `data-backdrop`, from
+   settings/appearance.tsx). Gradient paints the brass and crimson glow and mounts no stage. Antics draws the scene
+   behind the glass, so every text-bearing tint on the surface becomes the Antics pane tint and the blur drops to
+   --glass-blur-antics: the transcript pane (which sets --glass-bg-strong to --glass-bg-pane), the header, rail, tabs,
+   composer and docked cards (--glass-bg); menus keep the darker --glass-bg-strong. sceneContrast.test.ts proves --ink and
+   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so each stays a stacking
+   context (the bubble layer and the open-popup lift in anticsStage.css rely on it). */
+:where(.agent-chat, .eap)[data-backdrop='gradient'] {
+  background: var(--agent-backdrop);
+}
+
+:where(.agent-chat, .eap)[data-backdrop='antics'] {
+  --glass-bg: var(--glass-bg-pane-antics);
+  --glass-bg-pane: var(--glass-bg-pane-antics);
+  --glass-blur: var(--glass-blur-antics);
 }
 
 /* Without a blur, or when the person asks for less transparency, every glass surface is a solid panel. */
@@ -1581,6 +1615,14 @@ textarea.input {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* A tooling repair chat's Techmarine icon, before its title. */
+.chat-row-role {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .chat-row-title {

@@ -105,7 +105,8 @@ export function createStubGit(initial: string | null = 'main'): StubGit {
     changedPaths: async () => null,
     diffPaths: () => ({ ok: false, reason: 'git_failed' }),
     statusPaths: () => ({ ok: false, reason: 'git_failed' }),
-    branchCommit: () => null
+    branchCommit: () => null,
+    resolveCommit: () => ({ status: 'git_failed' })
   }
 }
 

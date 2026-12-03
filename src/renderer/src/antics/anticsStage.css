@@ -1,0 +1,115 @@
+/* The Antics stage fills its surface (a folder GUI chat, or the epic Agent tab's stage) behind every pane. The surface
+   is positioned but makes no stacking context of its own (no isolation, no z-index), so a dialog rendered inside it
+   (the tab strip's Stop and Start-or-reopen dialogs) still stacks against the whole page. The stage is the surface's
+   first child at z-index 0; every later child is positioned with z-index auto, so it paints after the stage, and any
+   z-index inside a pane (menus, popovers, docked cards) keeps its place in the page as before. The backdrop sits on the
+   floor line the scene map lays out (`layoutScene`: cover, bottom-aligned). */
+.antics-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background-color: var(--bg);
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/* Zero specificity: a pane that positions itself (absolute, sticky) keeps its own rule. */
+:where(.agent-chat, .eap) > :where(:not(.antics-stage)) {
+  position: relative;
+}
+
+/* The scene's column on the stage (DM-1084): the epic Agent tab's centre column, the whole stage elsewhere. Props and
+   dooders are laid out from its left edge; it never clips them. */
+.antics-scene {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.antics-prop,
+.antics-actor {
+  position: absolute;
+  background-repeat: no-repeat;
+}
+
+/* A dooder sits at the scene column's origin and is moved by a 2D `transform: translate(...)` (no layout per frame),
+   painted into the stage like a positioned box: no compositor layer of its own (`will-change` would raster the sprite
+   apart and resample its pixel art soft). The offset is snapped to whole device pixels and a mirrored dooder is flipped
+   about its snapped right edge (the origin is its top-left corner), so the art is never drawn at a fractional offset
+   (`snappedTransform`). */
+.antics-actor {
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+/* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
+   the stage's floor and its dooders show in it. A mounted stage sets --antics-band on its surface (0 when the band would
+   leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. */
+.antics-band {
+  flex: 0 0 var(--antics-band, 0px);
+  pointer-events: none;
+}
+
+/* The speech bubble layer (DM-1085): the stage's sibling, over the whole surface like the stage but above the panes'
+   glass (z-index 1 beats every z-index auto pane), so a line is never blurred. Decoration like the stage: aria-hidden,
+   no pointer events, nothing in it focusable. A popup's own z-index does not reach it: a glass pane's backdrop-filter
+   makes the pane a stacking context, so a menu inside (the composer's model menu, the Browser rail's Sites and camera
+   popovers) stacks only within its pane, which sits at z-index auto. The rule below lifts that pane over the layer. */
+.antics-bubbles {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* A glass pane on an Antics surface whose popup is open (its trigger: aria-haspopup with aria-expanded="true") paints
+   above the bubble layer, so a bubble never covers the open menu or popover. Dialogs render outside the panes and keep
+   their own stacking. */
+:where(.agent-chat, .eap) :is(.glass, .glass-strong):has([aria-haspopup][aria-expanded='true']) {
+  position: relative;
+  z-index: 2;
+}
+
+/* One line, placed over its speaker's head by AnticsBubble.tsx (`placeBubble`), its tail at --antics-tail-x. */
+.antics-bubble {
+  position: absolute;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--antics-bubble);
+  box-shadow: 0 4px 12px rgba(9, 7, 6, 0.45);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.antics-bubble::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--antics-tail-x, 50%) - 6px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--line-strong);
+  background: var(--antics-bubble);
+  transform: rotate(45deg);
+}
+
+.antics-bubble[data-placement='above']::after {
+  bottom: -6px;
+  border-width: 0 1px 1px 0;
+}
+
+.antics-bubble[data-placement='below']::after {
+  top: -6px;
+  border-width: 1px 0 0 1px;
+}

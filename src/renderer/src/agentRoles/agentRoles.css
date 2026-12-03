@@ -172,6 +172,7 @@
 .role-art .ra-stroke-ink { stroke: var(--ink); }
 .role-art .ra-stroke-steel { stroke: var(--line-strong); }
 .role-art .ra-stroke-void { stroke: var(--code-bg); }
+.role-art .ra-stroke-techmarine { stroke: var(--role-techmarine); }
 .role-art .ra-stop-crimson { stop-color: var(--primary); }
 .role-art .ra-stop-crimson-lit { stop-color: var(--primary-hover); }
 .role-art .ra-stop-void { stop-color: var(--code-bg); }

@@ -103,10 +103,11 @@ function failureText(error: unknown): string {
 /** A git command slower than this is reported, so a stalled CI run shows which command stalled. */
 const SLOW_GIT_MS = 2_000
 
-function runGit(deps: GitRepoDeps, root: string, args: string[]): string {
+function runGit(deps: GitRepoDeps, root: string, args: string[], input?: string): string {
   const started = performance.now()
   try {
-    return deps.execFileSync('git', ['-C', root, ...CONFIG, ...args], { encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    const stdin = input === undefined ? 'ignore' : 'pipe'
+    return deps.execFileSync('git', ['-C', root, ...CONFIG, ...args], { encoding: 'utf8', env: gitEnv(), stdio: [stdin, 'pipe', 'pipe'], ...(input === undefined ? {} : { input }) }).trim()
   } finally {
     const ms = Math.round(performance.now() - started)
     if (ms > SLOW_GIT_MS) {
@@ -252,4 +253,84 @@ export function copyGitRepo(template: GitRepo, options: { root?: string } = {}):
 /** A repository already on disk at `root`, as `createGitRepo` would give it, whose `commit` has written `files` files. */
 export function openGitRepo(root: string, files: number, cleanup: () => void): GitRepo {
   return openRepo(DEFAULT_DEPS, root, files, cleanup)
+}
+
+/**
+ * One step of a history `importGitRepo` writes, as `GitRepo` would take it: `commit` (on the current branch, writing the
+ * next `file-<n>.txt` like `GitRepo.commit`, or exactly `files` when given), `branch` (create at the current commit and
+ * switch to it) or `switchTo`.
+ */
+type HistoryStep = { commit: string; files?: Record<string, string> } | { branch: string } | { switchTo: string }
+
+/** The `git fast-import` stream of `createGitRepo`'s initial commit followed by `steps`; ends on `current`. */
+function historyStream(steps: HistoryStep[]): { stream: string; current: string; files: number } {
+  const tips = new Map<string, number>()
+  const parts: string[] = []
+  let current = 'main'
+  let files = 0
+  let marks = 0
+  const commit = (message: string, written: Record<string, string>): void => {
+    marks += 1
+    const text = `${message}\n`
+    const parent = tips.get(current)
+    parts.push(
+      `commit refs/heads/${current}\nmark :${marks}\ncommitter Test <test@example.com> ${1_700_000_000 + marks} +0000\n`,
+      `data ${Buffer.byteLength(text)}\n${text}`,
+      parent === undefined ? '' : `from :${parent}\n`,
+      ...Object.entries(written).map(([path, content]) => `M 100644 inline ${path}\ndata ${Buffer.byteLength(content)}\n${content}\n`),
+      '\n'
+    )
+    tips.set(current, marks)
+  }
+  const counted = (message: string): void => {
+    files += 1
+    commit(message, { [`file-${files}.txt`]: `${message}\n${files}\n` })
+  }
+  counted('initial commit')
+  for (const step of steps) {
+    if ('commit' in step) {
+      if (step.files === undefined) counted(step.commit)
+      else commit(step.commit, step.files)
+    } else if ('branch' in step) {
+      parts.push(`reset refs/heads/${step.branch}\nfrom :${tips.get(current)}\n\n`)
+      tips.set(step.branch, tips.get(current) ?? 0)
+      current = step.branch
+    } else {
+      current = step.switchTo
+    }
+  }
+  return { stream: parts.join(''), current, files }
+}
+
+/**
+ * What `createGitRepo` followed by `steps` would build (and `origin`, when given, as `git remote add origin` writes it),
+ * with three git processes however long the history: `git init`, one `git fast-import` and one `git reset --hard` that
+ * checks out the branch the steps end on. On a loaded Windows runner each git process can take seconds, so a fixture
+ * with many commits builds this way. Returns the repository and the id of each `commit` step, in order.
+ */
+export function importGitRepo(
+  steps: HistoryStep[],
+  options: { root?: string; origin?: string } & Partial<GitRepoDeps> = {}
+): { repo: GitRepo; commits: string[] } {
+  const { root: at, origin, ...overrides } = options
+  const deps: GitRepoDeps = { ...DEFAULT_DEPS, ...overrides }
+  const temp = at === undefined ? initFolder(deps) : null
+  const root = at ?? temp?.root ?? ''
+  if (temp === null) {
+    mkdirSync(root)
+    initRepository(deps, root)
+  }
+  if (origin !== undefined) {
+    appendFileSync(join(root, '.git', 'config'), `[remote "origin"]\n\turl = ${origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`)
+  }
+  const { stream, current, files } = historyStream(steps)
+  const marks = join(root, '.git', 'dm-import-marks')
+  runGit(deps, root, ['fast-import', '--quiet', `--export-marks=${marks}`], stream)
+  const ids = new Map(readFileSync(marks, 'utf8').trim().split('\n').map((line) => line.split(' ') as [string, string]))
+  rmSync(marks)
+  // HEAD of a new repository names refs/heads/main; pointing it at another branch is what `git symbolic-ref` writes.
+  writeFileSync(join(root, '.git', 'HEAD'), `ref: refs/heads/${current}\n`)
+  runGit(deps, root, ['reset', '-q', '--hard'])
+  const commits = steps.filter((step) => 'commit' in step).map((_, index) => ids.get(`:${index + 2}`) ?? '')
+  return { repo: openRepo(deps, root, files, temp?.cleanup ?? removeAt(root)), commits }
 }

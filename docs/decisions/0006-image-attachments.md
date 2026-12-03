@@ -54,3 +54,22 @@ giving an agent a way to read arbitrary files or to fill the repository with lar
   opening the image instead of trusting a sentence.
 - Repositories grow by the images they keep; the 10 MiB and 20 per record limits bound each record, not the total.
 - The skills version is 1.8.0: the role guides and the CLI instructions now describe attaching and reading images.
+
+## Superseded in part: documents (DM-1137, 2026-12-02)
+
+The **Limits** bullet above no longer holds in full. An attachment may now also be a PDF (`application/pdf`) or a
+Markdown document (`text/markdown`); everything else in this decision applies to documents unchanged.
+
+- **Types.** PNG, JPEG and PDF are still judged by their bytes: a PDF starts with `%PDF-` and must hold `%%EOF` in
+  its last 1 KiB, or it is refused as truncated. Markdown has no magic bytes, so it is accepted only when declared: an
+  `add_attachment` path ending `.md` or `.markdown`, or the app's `uploadAttachment` with `mime: "text/markdown"`. It
+  must be valid UTF-8 with no NUL byte. The 10 MiB and 20 per record limits apply to every type; the pixel limit only
+  to images. The browser screenshot path stays image-only.
+- **Refs.** A document has no pixels, so `width` and `height` are absent from its `AttachmentRef` (and NULL in the
+  table, rebuilt in project schema v42 with `CHECK ((mime LIKE 'image/%') = (width IS NOT NULL AND height IS NOT
+  NULL))`). Image refs keep exactly their earlier shape, so saved plans keep their content hashes.
+- **Purpose.** Tickets and cards still accept only `reference` attachments; documents use `reference` there.
+- `get_attachment` with `as: "file"` names the temp copy `<sha256>.pdf` or `<sha256>.md`.
+- A stored document opens in the system viewer (DM-1139): `attachments:openExternal` copies it to the temp folder and
+  calls `shell.openPath`; images still open in the in-app lightbox.
+- The skills version is 1.25.0: the role guides, MCP descriptions and CLI instructions say "image or document".

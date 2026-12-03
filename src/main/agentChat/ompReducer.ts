@@ -3,7 +3,7 @@ import { pendingPromptSchema } from '../../shared/agents/agentChat'
 import type { FormFieldAnswer } from './pendingPrompts'
 import { thinkingLevelSchema, type ChatItem } from '../../shared/agents/chat'
 import type { OmpCommand, OmpEvent, OmpState } from './ompProtocol'
-import { maskAgentChatSecretsDeep } from './secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { ompTodoPhases } from './todoLists'
 import { askDesired, askDriveStep, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
 import { ompAnswerForm, ompAnswerPrompt, ompFormSummary, ompHoldPrompt } from './ompPrompts'
@@ -430,7 +430,7 @@ export class OmpReducer {
       case 'send': return this.send(command)
       case 'interrupt': return { type: 'abort', id: command.id }
       case 'get_subagent_messages': return { type: command.type, id: command.id, subagentId: command.subagentId, fromByte: command.fromByte }
-      case 'get_available_models': case 'get_state': return { type: command.type, id: command.id }
+      case 'get_available_models': case 'get_state': case 'resume': return { type: command.type, id: command.id }
       case 'set_model': return { type: command.type, id: command.id, provider: command.provider, modelId: command.modelId }
       case 'set_thinking_level': return { type: command.type, id: command.id, level: command.level }
       case 'answer': return this.answer(command)

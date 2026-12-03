@@ -189,22 +189,19 @@
     linear-gradient(var(--code-bg), var(--bg));
 }
 
-/* Scroll banners over the room's top edge, newest first. */
+/* Scroll banners, newest first, in the chamber's banner area (top-left beside the viewscreen's window, or below it). */
 .cult-petitions {
-  position: absolute;
-  z-index: 3;
-  top: 8px;
-  left: 50%;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: min(520px, calc(100% - 24px));
-  max-height: calc(100% - 16px);
+  width: 100%;
+  max-height: 100%;
   margin: 0;
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  transform: translateX(-50%);
+  pointer-events: auto;
+  user-select: text;
 }
 
 .cult-petition {

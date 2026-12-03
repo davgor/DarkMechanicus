@@ -7,10 +7,10 @@
  */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CultPetitionView } from '../../../shared/cults/cult'
 import type { CultMemberDetail, CultPipelineEntry, CultRunDetail, PipelineMember } from '../../../shared/cults/cultApi'
 import { cultView, FakeCults, memberDetail, runDetail } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
-import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
 import { createManualClock } from '../__mocks__/manualClock'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
@@ -65,6 +65,12 @@ function running(members: CultMemberDetail[] = [MAGOS, FERRUM, VOX], patch: Part
 
 const who = (member: CultMemberDetail): PipelineMember => ({ chatId: member.chatId, displayName: member.displayName, role: member.role })
 
+/** An element's laid-out rect from its inline px style (jsdom lays nothing out; the chamber positions by style). */
+function styledRect(element: HTMLElement): { x: number; y: number; width: number; height: number } {
+  const { left, top, width, height } = element.style
+  return { x: parseFloat(left), y: parseFloat(top), width: parseFloat(width), height: parseFloat(height) }
+}
+
 function mail(seq: number, from: CultMemberDetail, to: CultMemberDetail[], text: string): CultPipelineEntry {
   return { seq, at: at(seq * 1000), kind: 'message', eventKind: null, sender: who(from), recipients: to.map(who), orderId: null,
     messageIds: [`m${seq}`], inReplyTo: null, text, truncated: false }
@@ -76,7 +82,7 @@ async function show(runs: CultRunDetail[], entries: CultPipelineEntry[] = []): P
   cults.pipelines = { run_1: entries }
   render(
     <ClockContext.Provider value={createManualClock(T0)}>
-      <CultPage cultId="cult_1" agentName="OMP" kit={new FakeTerminalKit()} scheduler={scheduler} />
+      <CultPage cultId="cult_1" agentName="OMP" scheduler={scheduler} />
     </ClockContext.Provider>
   )
   await settle()
@@ -98,7 +104,7 @@ describe('CultPage live chamber: inspector and colours', () => {
     expect(screen.queryByRole('region', { name: /^Inspector/ })).toBeNull()
     fireEvent.click(sprite('chat_b'))
     const inspector = screen.getByRole('region', { name: 'Inspector: Acolyte Vox-4' })
-    expect(within(inspector).getByRole('button', { name: 'Watch terminal' })).toBeTruthy()
+    expect(within(inspector).getByRole('button', { name: 'Watch chat' })).toBeTruthy()
     expect(document.querySelector('.cc-acolyte[data-member-id="chat_b"]')?.getAttribute('data-selected')).toBe('true')
     expect(document.querySelector('.cult-chip[data-member-id="chat_b"]')?.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(sprite('chat_a'))
@@ -138,6 +144,22 @@ describe('CultPage live chamber: the viewscreen and the dark room', () => {
     await show([running()])
     const viewscreen = document.querySelector('.cc-viewscreen-window') as HTMLElement
     expect(within(viewscreen).getByRole('status').textContent).toBe('No offering yet')
+  })
+
+  it('hangs pending petition banners clear of the viewscreen window showing an HTML Shrine', async () => {
+    const shrine = { path: '/w/gerry/index.html', revision: '2', kind: 'html' as const, publishedBy: 'Acolyte Vox-4', updatedAt: at(-1000) }
+    const petition: CultPetitionView = { id: 'pt_1', runId: 'run_1', kind: 'allow_save', additional: null, folderPath: null,
+      reason: 'Save the plan.', state: 'pending', granted: null, createdAt: at(-5000), decidedAt: null }
+    await show([running(undefined, { shrine, petitions: [petition] })])
+    const area = document.querySelector('.cult-room .cc-chamber .cc-banners') as HTMLElement
+    expect(within(area).getByRole('list', { name: 'Pending petitions' })).toBeTruthy()
+    const window = styledRect(document.querySelector('.cc-viewscreen-window') as HTMLElement)
+    const banners = styledRect(area)
+    expect(window.width).toBeGreaterThanOrEqual(960 * 0.5)
+    expect(banners.width).toBeGreaterThan(0)
+    const apart = banners.x + banners.width <= window.x || window.x + window.width <= banners.x
+      || banners.y + banners.height <= window.y || window.y + window.height <= banners.y
+    expect(apart).toBe(true)
   })
 
   it('shows the dark empty room with no active run, and past runs keep only the drawer\'s read-only pipeline', async () => {

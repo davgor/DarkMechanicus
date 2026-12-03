@@ -1,0 +1,39 @@
+.antics { max-width: 1400px; }
+.antics code { font-family: var(--font-mono); color: var(--accent); }
+.antics-role { margin-bottom: 28px; }
+.antics-role h2 { font-size: 18px; }
+.antics-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.antics-meta { display: flex; flex-direction: column; gap: 4px; width: 170px; flex: none; font: 11px var(--font-mono); color: var(--ink-2); }
+.antics-meta strong, .antics-missing strong { color: var(--accent); font-size: 13px; text-transform: uppercase; }
+.antics-missing { gap: 16px; color: var(--ink-soft); font: 12px var(--font-mono); }
+.antics-tile { position: relative; flex: none; width: 140px; height: 140px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.antics-tile-light { background: #efe6d8; color: #2a211c; }
+.antics-tile-dark { background: var(--bg); }
+.antics-tile-backdrop { background: var(--agent-backdrop); }
+.antics-sprite { position: absolute; background-repeat: no-repeat; pointer-events: none; }
+.antics-grid { position: relative; flex: none; border: 1px solid var(--line); border-radius: 6px; background-color: #3a302b; background-size: 100% 100%; }
+.antics-cell { position: absolute; box-sizing: border-box; border: 1px dashed rgba(242, 215, 174, 0.35); }
+.antics-cell span { position: absolute; top: 2px; left: 4px; font: 9px var(--font-mono); color: var(--ink-display); }
+.antics-cell i { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid #48e05a; }
+.antics-masters { display: flex; flex-wrap: wrap; gap: 18px; padding: 18px; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; }
+.antics-masters figure { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0; }
+.antics-masters img { object-fit: contain; }
+.antics-masters figcaption { font: 12px var(--font-mono); }
+.antics-scene { position: fixed; inset: 0; overflow: hidden; background-color: var(--bg); background-size: cover; background-position: center bottom; background-repeat: no-repeat; }
+.antics-scene-layer { position: absolute; background-repeat: no-repeat; pointer-events: none; }
+.antics-scene-pane { --glass-bg-strong: var(--glass-bg-pane-antics); position: absolute; left: 22%; right: 22%; top: 8%; bottom: 4%; padding: 20px 24px; color: var(--ink); font: 14px/1.6 var(--font-sans); }
+.antics-scene-muted { color: var(--muted); }
+.antics-scene-sidebar { position: fixed; top: 0; bottom: 0; left: 0; background: var(--bg-canvas); border-right: 1px solid var(--line); }
+.antics-scene-overlay { position: absolute; inset: 0; pointer-events: none; font: 11px var(--font-mono); }
+.antics-overlay-box { fill: none; stroke: rgba(242, 215, 174, 0.55); stroke-dasharray: 4 3; }
+.antics-overlay-surface line { stroke: #48e05a; stroke-width: 3; }
+.antics-overlay-surface text { fill: #48e05a; }
+.antics-overlay-ladder line { stroke: #3cc8ff; stroke-width: 3; stroke-dasharray: 8 4; }
+.antics-overlay-ladder text { fill: #3cc8ff; }
+.antics-overlay-station circle { fill: #ffd23c; stroke: #151211; }
+.antics-overlay-gap { fill: rgba(255, 210, 60, 0.22); stroke: rgba(255, 210, 60, 0.7); }
+.antics-overlay-station text { fill: #ffd23c; text-anchor: middle; }
+.antics-overlay-door circle { fill: #ff5ad2; stroke: #151211; }
+.antics-overlay-door text, .antics-overlay-herd text { fill: #ff5ad2; text-anchor: middle; }
+.antics-overlay-herd circle { fill: none; stroke: #ff5ad2; stroke-width: 3; }
+.antics-overlay-legend { fill: var(--ink); paint-order: stroke; stroke: #151211; stroke-width: 3; }

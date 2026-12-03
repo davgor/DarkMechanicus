@@ -6,7 +6,7 @@
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -99,7 +99,8 @@ function cli(overrides: Partial<DarkMechanicusCli> = {}): DarkMechanicusCli {
 }
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), 'dm-client-'))
+  // The real path, so the folder matches the cwd the child reports (macOS /private/var).
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-client-')))
   folder = join(root, `repo ${AWKWARD}`)
   home = join(root, 'dm home')
   const bin = join(root, `app ${AWKWARD}`, 'out', 'main')
@@ -339,9 +340,10 @@ describe('the DM client child', () => {
     for (const hidden of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'NODE_OPTIONS', 'BUN_INSPECT', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'DM_DESKTOP_PIPE', DM_CLIENT_DESCRIPTOR_ENV, 'PI_CODING_AGENT_DIR']) {
       expect(names).not.toContain(hidden)
     }
-    // libuv fills these in on Windows from the system when an environment lacks them; the client passes none of them on.
-    const libuvRequired = process.platform === 'win32' ? ['LOGONSERVER', 'USERDOMAIN'] : []
-    const allowed = new Set([...JSON.parse(readFileSync(descriptor, 'utf8')).inherit.map((name: string) => name.toUpperCase()), ...libuvRequired, 'DM_SESSION_TOKEN', 'ELECTRON_RUN_AS_NODE', 'DARKMECHANICUS_HOME'])
+    // The system fills these in when an environment lacks them (libuv on Windows, CoreFoundation at process start on
+    // macOS, as `env -i node` shows); the client passes none of them on.
+    const systemFilled = { win32: ['LOGONSERVER', 'USERDOMAIN'], darwin: ['__CF_USER_TEXT_ENCODING'] }[process.platform as string] ?? []
+    const allowed = new Set([...JSON.parse(readFileSync(descriptor, 'utf8')).inherit.map((name: string) => name.toUpperCase()), ...systemFilled, 'DM_SESSION_TOKEN', 'ELECTRON_RUN_AS_NODE', 'DARKMECHANICUS_HOME'])
     expect(names.filter((name) => !allowed.has(name))).toEqual([])
     expectAllGone(deps.children)
   })
@@ -498,6 +500,22 @@ describe('native naming route isolation', () => {
 
   it('does not pass the desktop address to an unrelated general command', async () => {
     const result = await createDmClient(realDeps()).run('get_capabilities', {})
+    expect(result.ok).toBe(true)
+    if (result.ok) expect((result.data as Echo).env).not.toHaveProperty('DM_DESKTOP_PIPE')
+  })
+
+  it.each(['cult_status', 'cult_summon_acolyte', 'cult_publish_shrine', 'cult_conclude_service', 'cult_conclude_run'])(
+    'passes the desktop address to the cult command %s, which main answers over it (DM-1149)', async command => {
+      const result = await createDmClient(realDeps(chatEnv({ DM_BROWSER_PIPE: 'browser-address' }))).run(command, {})
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const echo = result.data as Echo
+      expect(echo.env['DM_DESKTOP_PIPE']).toBe('naming-address')
+      expect(echo.env).not.toHaveProperty('DM_BROWSER_PIPE')
+    })
+
+  it.each(['cult', 'cult_', 'cultstatus', 'cult_Status', 'xcult_status'])('does not pass the desktop address to %s', async command => {
+    const result = await createDmClient(realDeps()).run(command, {})
     expect(result.ok).toBe(true)
     if (result.ok) expect((result.data as Echo).env).not.toHaveProperty('DM_DESKTOP_PIPE')
   })

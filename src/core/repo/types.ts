@@ -63,6 +63,12 @@ export type GitStatusPaths =
   | { ok: true; head: string | null; branch: string | null; paths: GitPathChange[] }
   | { ok: false; reason: GitPathsFailure }
 
+/**
+ * What git said about a commit name: the full id it resolves to, a clean "names no commit" (`not_found`), or
+ * `git_failed` when git could not be asked (no repository, git unavailable).
+ */
+export type CommitResolution = { status: 'found'; commit: string } | { status: 'not_found' } | { status: 'git_failed' }
+
 export interface GitAdapter {
   /** A routed checkout can recheck its local mapping before a Git verdict is stored. */
   assertCurrent?(): void
@@ -126,6 +132,12 @@ export interface GitAdapter {
    * so a database transaction can read it. Throws `unsafe_path` for a name git could read as an option. Read-only.
    */
   branchCommit(name: string): string | null
+  /**
+   * Resolves `ref` to the full id of the commit it names (`git rev-parse --verify --quiet <ref>^{commit}`). Exit 1 is a
+   * clean `not_found`; any other failure is `git_failed`. Synchronous, so a database transaction can ask it. Throws
+   * `unsafe_path` for a name git could read as an option. Read-only.
+   */
+  resolveCommit(ref: string): CommitResolution
 }
 
 export interface RepoLayout {

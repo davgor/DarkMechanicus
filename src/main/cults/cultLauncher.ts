@@ -1,6 +1,6 @@
 /**
  * Launching a cult run (`docs/design/cults.md`): its workspace, and its members as Skitarii (OMP) chats made through the
- * ordinary chat records and terminal sessions, so mailbox binding works unchanged.
+ * ordinary chat records and hosted on GUI chat sessions (`cultMemberHost.ts`), so mailbox binding works unchanged.
  *
  * **Workspace.** A folder cult works in its tracked folder, checked again at each launch. A project-less cult works in
  * its sanctum (`sanctumRegistry.ts`), created and registered here, then set up as a **db-mode** workspace: its records
@@ -14,10 +14,11 @@
  * its start and appended to its instructions; its first prompt is the charter (Magos) or its mission (acolyte).
  *
  * **Ending.** `endMember` asks a member's CLI to exit through its trusted control file (`cultControl.ts`: the Skitarii
- * extension calls `ctx.shutdown()`), types Ctrl+D after `EXIT_KEYS_AFTER_MS` for a CLI whose extension did not act, and
- * kills its tree (`killPtyTree`) when it has not exited within 5 s; its grant is
- * revoked by the terminal on every way out. Deleting a cult deletes its member chats (records, transcripts, mailboxes,
- * own folders, and grants with their terminals), then the cult, then its sanctum and the sanctum's database project.
+ * extension calls `ctx.shutdown()`), ends it gracefully (stdin closed, `CultMemberHost.endGracefully`) after
+ * `EXIT_KEYS_AFTER_MS` when it still runs, and kills its tree when it has not exited within `GRACEFUL_EXIT_MS`; its
+ * grants are revoked by the host on every way out. Deleting a cult deletes its member chats (records, transcripts,
+ * mailboxes, own folders, and grants with their processes), then the cult, then its sanctum and the sanctum's database
+ * project.
  * The supervisor (`cultSupervisor.ts`) times, pauses and shuts runs down through this module.
  */
 import { rm } from 'node:fs/promises'
@@ -30,29 +31,29 @@ import type { CultMemberView, CultRunView, CultView, MemberRole, RunStartInput }
 import { cultistName } from '../../shared/cults/names'
 import type { ChatRecords } from '../agents/chatRecords'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
-import type { GracefulEnd, TerminalSessions, TerminalStart } from '../terminals/terminalSessions'
 import type { CultControl } from './cultControl'
-import { acolyteMission, acolyteRules, magosRules, writeCultRules, type CultRunContext, type MemberWorkerType, type PlanTarget } from './cultRules'
+import type { CultMemberHost, CultMemberLaunch } from './cultMemberHost'
+import { acolyteMission, acolyteRules, magosRules, type CultRunContext, type MemberWorkerType, type PlanTarget } from './cultRules'
 import type { CultStore } from './cultStore'
+import { type SupervisorClock, systemClock } from './runTimer'
 import type { SanctumRegistry } from './sanctumRegistry'
 
 /** The agent every cult member runs: Skitarii (OMP), whose chats have mailboxes. */
 const CULT_AGENT = 'omp'
-/** The fallback exit keys: Ctrl+D, which closes an idle OMP editor (`cults.md`, section 3). */
-const EXIT_KEYS = '\x04'
-/** How long the control file's `shutdown` gets before the exit keys are typed: the extension polls it every second. */
+/** How long the control file's `shutdown` gets before the member is ended gracefully: the extension polls it every second. */
 export const EXIT_KEYS_AFTER_MS = 2_000
 /** How long a member's CLI gets to exit on its own before its tree is killed. */
 export const GRACEFUL_EXIT_MS = 5_000
 
 interface CultLauncherDeps {
-  cults: Pick<CultStore, 'getCult' | 'getRun' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult'>
+  cults: Pick<CultStore, 'getCult' | 'getRun' | 'runFounding' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult'>
   /** The Folders registry: what a folder cult's folder must still be tracked in. */
   folders: { resolve(path: string): string | null }
   sanctums: Pick<SanctumRegistry, 'create' | 'remove' | 'pathOf'>
-  /** The chat records, with deleting a chat also ending its terminal (`endingTerminals`). */
+  /** The chat records, with deleting a chat also ending its process. */
   chats: Pick<ChatRecords, 'createChat' | 'deleteChat'>
-  terminals: Pick<TerminalSessions, 'start' | 'endChat'>
+  /** Where the members run: GUI chat sessions. */
+  host: Pick<CultMemberHost, 'start' | 'endGracefully' | 'kill' | 'isRunning' | 'onExit'>
   /** The members' trusted control files, through which a graceful end asks the CLI to exit. */
   control: Pick<CultControl, 'send'>
   /** The desktop's own workspace of a tracked folder or a registered sanctum (the sanctum-aware `desktopWorkspace`). */
@@ -66,6 +67,10 @@ interface CultLauncherDeps {
   dmHome: string
   /** Binds a Plan Forge run to its target's revisions before its Magos starts (`PlanForgeCouncil.bind`). */
   bindTarget?: (run: CultRunView) => Promise<void>
+  /** The timeouts of a graceful end; the system's by default. */
+  clock?: Pick<SupervisorClock, 'after'>
+  /** Told of a control write that failed during a graceful end. */
+  onError?: (error: unknown) => void
 }
 
 /** An acolyte as the Magos (or the person) summons it; the name is generated when absent. */
@@ -79,11 +84,11 @@ export interface AcolyteRequest {
   runWorkerTypeId?: string | null
 }
 
-/** A member started: its chat, its membership, and how its terminal start went. */
+/** A member started: its chat, its membership, and how its start on the member host went. */
 export interface LaunchedMember {
   chat: ChatRecord
   member: CultMemberView
-  start: TerminalStart
+  start: CultMemberLaunch
 }
 
 export interface CultLauncher {
@@ -136,7 +141,8 @@ async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunVi
     acolyteGraceMs: run.acolyteGraceMs,
     magosWindowMs: run.magosWindowMs,
     slots: cult.slots,
-    target: await planTarget(deps, cult, run.workDir)
+    target: await planTarget(deps, cult, run.workDir),
+    founding: deps.cults.runFounding(run.id)
   }
 }
 
@@ -152,7 +158,7 @@ interface MemberLaunch {
 
 const GRANT_ROLE: Readonly<Record<MemberRole, ChatRole>> = { magos: 'orchestrator', acolyte: 'worker' }
 
-/** Creates the member's chat and membership, writes its rules, then starts its terminal with its first prompt. */
+/** Creates the member's chat and membership, then starts it on the host with its first prompt, role and rules. */
 async function startMember(deps: CultLauncherDeps, launch: MemberLaunch): Promise<LaunchedMember> {
   const { run, role, name } = launch
   const chat = await deps.chats.createChat({
@@ -160,14 +166,15 @@ async function startMember(deps: CultLauncherDeps, launch: MemberLaunch): Promis
     title: name, firstPrompt: launch.firstPrompt, cultRunId: run.id, cultRole: role
   })
   let member: CultMemberView
+  let rules: string
   try {
     member = deps.cults.addMember(run.id, { chatId: chat.id, role, displayName: name, model: launch.model, ...launch.membership })
-    await writeCultRules(deps.userData, chat.id, launch.rules(member.displayName))
+    rules = launch.rules(member.displayName)
   } catch (error) {
     await deps.chats.deleteChat(chat)
     throw error
   }
-  const start = await deps.terminals.start(chat, { kickoff: launch.firstPrompt })
+  const start = await deps.host.start(chat, { kickoff: launch.firstPrompt, cultRole: role, rules })
   return { chat, member, start }
 }
 
@@ -225,9 +232,9 @@ async function launch(deps: CultLauncherDeps, launcher: CultLauncher, cultId: st
   }
 }
 
-/** Ends the member's terminal (its grants revoked), then deletes its chat; one already gone is not an error. */
+/** Ends the member's process (its grants revoked), then deletes its chat; one already gone is not an error. */
 async function deleteMemberChat(deps: CultLauncherDeps, ref: Pick<ChatRecord, 'folder' | 'id'>): Promise<void> {
-  await deps.terminals.endChat(ref.id)
+  await deps.host.kill(ref.id)
   try {
     await deps.chats.deleteChat(ref)
   } catch (error) {
@@ -250,13 +257,38 @@ async function deleteCult(deps: CultLauncherDeps, cultId: string): Promise<void>
   await rm(dbProjectDir(sanctum, deps.dmHome), { recursive: true, force: true })
 }
 
-function gracefulEnd(deps: CultLauncherDeps, chatId: string): GracefulEnd {
-  return {
-    request: () => deps.control.send(chatId, { action: 'shutdown' }),
-    input: EXIT_KEYS,
-    inputAfterMs: EXIT_KEYS_AFTER_MS,
-    withinMs: GRACEFUL_EXIT_MS
-  }
+/** Resolves `ms` from now on the launcher's clock, or as soon as the member exits; `cancel` drops both. */
+function exitOrAfter(deps: CultLauncherDeps, chatId: string, ms: number): { done: Promise<void>; cancel: () => void } {
+  const cancels: (() => void)[] = []
+  const done = new Promise<void>((resolve) => {
+    cancels.push((deps.clock ?? systemClock).after(resolve, ms))
+    cancels.push(deps.host.onExit((exited) => {
+      if (exited === chatId) resolve()
+    }))
+  })
+  return { done, cancel: () => cancels.forEach((cancel) => cancel()) }
+}
+
+/** Waits up to `ms` for the member to exit; true when it still runs. */
+async function stillRunningAfter(deps: CultLauncherDeps, chatId: string, ms: number): Promise<boolean> {
+  if (!deps.host.isRunning(chatId)) return false
+  const wait = exitOrAfter(deps, chatId, ms)
+  await wait.done
+  wait.cancel()
+  return deps.host.isRunning(chatId)
+}
+
+/**
+ * The control file's `shutdown`, then the host's graceful end (stdin closed) after `EXIT_KEYS_AFTER_MS`, then a kill
+ * when the member still runs `GRACEFUL_EXIT_MS` after the request.
+ */
+async function gracefulEnd(deps: CultLauncherDeps, chatId: string): Promise<void> {
+  if (!deps.host.isRunning(chatId)) return deps.host.kill(chatId)
+  deps.control.send(chatId, { action: 'shutdown' }).catch((error: unknown) => deps.onError?.(error))
+  let ending: Promise<void> = Promise.resolve()
+  if (await stillRunningAfter(deps, chatId, EXIT_KEYS_AFTER_MS)) ending = deps.host.endGracefully(chatId)
+  if (await stillRunningAfter(deps, chatId, GRACEFUL_EXIT_MS - EXIT_KEYS_AFTER_MS)) await deps.host.kill(chatId)
+  await ending
 }
 
 export function createCultLauncher(deps: CultLauncherDeps): CultLauncher {
@@ -265,7 +297,7 @@ export function createCultLauncher(deps: CultLauncherDeps): CultLauncher {
     launch: (cultId, options = {}) => launch(deps, launcher, cultId, options),
     startMagos: (run) => startMagos(deps, run),
     startAcolyte: (run, request) => startAcolyte(deps, run, request),
-    endMember: (chatId, { graceful }) => deps.terminals.endChat(chatId, graceful ? gracefulEnd(deps, chatId) : undefined),
+    endMember: (chatId, { graceful }) => (graceful ? gracefulEnd(deps, chatId) : deps.host.kill(chatId)),
     deleteCult: (cultId) => deleteCult(deps, cultId)
   }
   return launcher

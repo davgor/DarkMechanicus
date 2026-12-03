@@ -1,11 +1,12 @@
 import { fork, spawn } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { Session, type Profiler } from 'node:inspector'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, utilityProcess, type BrowserWindow, type UtilityProcess } from 'electron'
+import { replaceForgeFile } from '../../src/core/repo/forgeManifest'
 import { ownedPaths } from '../../src/core/repo/paths'
 import { resolveLayout } from '../../src/core/repo/layout'
 import { epicStateRecord, parseRecord } from '../../src/core/repo/portable'
@@ -256,6 +257,12 @@ async function cliWrite(window: BrowserWindow, project: ProfileProject): Promise
   return result
 }
 
+/**
+ * Changes the first epic's portable state as an external writer (a pull) would: written whole under a temporary name and
+ * renamed over the record. The desktop is live meanwhile, so on Windows a git or scanner handle on the record can refuse
+ * the rename for a moment (EPERM, seen in the CI harness smoke); `replaceForgeFile` asks again on such a busy refusal,
+ * as the product's own writers do, and throws if the record stays locked.
+ */
 function stagePortableChange(project: ProfileProject): string {
   const layout = resolveLayout(project.root)
   const id = readdirSync(layout.epicsDir)[0]!
@@ -265,7 +272,7 @@ function stagePortableChange(project: ProfileProject): string {
   writeFileSync(tmp, JSON.stringify({
     ...original, generation: original.generation + 1, updatedAt: '2026-01-02T00:00:00.000Z'
   }))
-  renameSync(tmp, target)
+  replaceForgeFile(tmp, target)
   return id
 }
 

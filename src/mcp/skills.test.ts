@@ -289,6 +289,20 @@ describe('the in-app browser guidance', () => {
   })
 })
 
+describe('the Techmarine in the collaboration policy', () => {
+  it('moved past 1.22.0 when the collaboration policy named the tooling repair chat the Techmarine', () => {
+    const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && minor >= 23)).toBe(true)
+  })
+
+  it('names the repair chat the Techmarine, started only by recover_tooling and never by a label', () => {
+    const body = skill('collaboration').body
+    expect(body).toContain('starts the **Techmarine**, the dedicated repair orchestrator')
+    expect(body).toContain('a subagent label never makes one')
+    expect(body).toContain('The Techmarine delegates implementation and independent review')
+  })
+})
+
 /** The orchestrator's rules live in its kernel guide plus the built-in orchestrator knowledge facts (those whose id starts with `idPrefix`). */
 function orchestratorFactBodies(idPrefix = 'orchestrator.'): string[] {
   return BUILTIN_KNOWLEDGE.flatMap(({ path, source }) => {
