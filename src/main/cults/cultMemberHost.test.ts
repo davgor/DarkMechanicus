@@ -162,12 +162,18 @@ describe('CultMemberHost ending', () => {
     expect(r.revoked).toEqual(['grant-1'])
   })
 
-  it('endGracefully kills a member that ignores the stdin close after the 3 s timeout, and onExit fires once', async () => {
+  it.each(Array.from({ length: 8 }, (_, i) => i))('endGracefully kills a member that ignores the stdin close after the 3 s timeout, and onExit fires once (diag %i)', async (i) => {
     const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member()
     await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
     const pid = r.host.pidOf(chat.id)!, started = Date.now()
-    await r.host.endGracefully(chat.id)
+    process.stderr.write(`[diag-1122] test ${i} endGracefully start pid=${pid}\n`)
+    let failure: unknown
+    await r.host.endGracefully(chat.id).catch((error: unknown) => { failure = error })
     const elapsed = Date.now() - started
+    process.stderr.write(`[diag-1122] test ${i} endGracefully settled after=${elapsed}ms failure=${String(failure)} alive=${alive(pid)}\n`)
+    await eventually(() => r.exits.length > 0).catch(() => undefined)
+    process.stderr.write(`[diag-1122] test ${i} exits=${r.exits.length} after=${Date.now() - started}ms\n`)
+    expect(failure).toBeUndefined()
     expect(elapsed).toBeGreaterThanOrEqual(2900)
     expect(elapsed).toBeLessThan(5500)
     expect(alive(pid)).toBe(false)

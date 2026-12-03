@@ -60,12 +60,18 @@ function taskkillPath(): string {
 }
 
 function runTaskkill(pid: number): Promise<number | null> {
+  const t0 = performance.now()
+  process.stderr.write(`[diag-1122] taskkill start pid=${pid} at=${Date.now()}\n`)
   return new Promise((resolve) => {
     const killer = spawn(taskkillPath(), ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true })
+    killer.once('spawn', () => {
+      process.stderr.write(`[diag-1122] taskkill spawned pid=${pid} after=${Math.round(performance.now() - t0)}ms\n`)
+    })
     killer.once('error', () => {
       resolve(null)
     })
     killer.once('exit', (code) => {
+      process.stderr.write(`[diag-1122] taskkill exit pid=${pid} code=${code} after=${Math.round(performance.now() - t0)}ms\n`)
       resolve(code)
     })
   })

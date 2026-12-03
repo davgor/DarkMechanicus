@@ -149,24 +149,32 @@ class JsonlProcess implements AgentProcess {
   }
 
   private async shutdown(): Promise<void> {
+    const t0 = performance.now(), diag = (what: string) => process.stderr.write(`[diag-1122] pid=${this.pid} ${what} after=${Math.round(performance.now() - t0)}ms\n`)
+    diag('shutdown start')
+    this.child.once('exit', () => diag('child exit'))
+    this.child.once('close', () => diag('child close'))
     let escalation: NodeJS.Timeout | undefined
     let deadline: NodeJS.Timeout | undefined
     const bounded = new Promise<void>((resolve) => {
       deadline = setTimeout(() => {
+        diag('inner deadline fired')
         this.diagnostic(Buffer.from('Agent process shutdown exceeded 5 seconds.\n'))
         resolve()
       }, 5_000)
     })
     const shutdown = async (): Promise<void> => {
       if (!this.ended) {
-        escalation = setTimeout(() => { void this.killTree() }, 3_000)
+        escalation = setTimeout(() => { diag('escalation fired'); void this.killTree().then((gone) => diag(`killTree settled gone=${gone}`)) }, 3_000)
         this.writable = false
         try { this.child.stdin?.end() } catch (error) { this.writeError(error as Error) }
         await this.whenEnded
+        diag('whenEnded')
       }
       await this.treeCleanup
+      diag('treeCleanup awaited')
     }
     try { await Promise.race([shutdown(), bounded]) } finally {
+      diag('shutdown done')
       clearTimeout(escalation)
       clearTimeout(deadline)
     }
