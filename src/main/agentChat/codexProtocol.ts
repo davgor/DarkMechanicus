@@ -39,6 +39,11 @@ export type CodexProtocolState = {
   /** Stop pressed before the turn id was known: sent once `turn/started` or the `turn/start` response gives it. */
   stopPending: boolean
   overrides: { model?: string; effort?: string }
+  /**
+   * `model/list` (`list_models`): `done` counts finished listings; `data` is the last one's models across its pages,
+   * `error` its refusal; `pages` gathers a listing still following `nextCursor`, null when none runs.
+   */
+  models: { done: number; data: JsonObject[]; error: string | null; pages: JsonObject[] | null }
   /** Turn inputs waiting for the running turn to end (a refused steer, or one sent before the turn id was known). */
   queue: JsonObject[][]
   streams: Map<string, Stream>
@@ -57,6 +62,8 @@ export type CodexCommand =
   | ({ type: 'answer' } & AgentChatAnswer)
   /** Stored for the next `turn/start`; nothing is written. */
   | { type: 'set_model'; model: string; effort?: string }
+  /** `model/list` (hidden models left out), unless a listing already runs; the result lands in `state.models`. */
+  | { type: 'list_models' }
 type Translation = { state: CodexProtocolState; events: CodexProtocolEvent[]; lines: string[] }
 type Reduction = Translation & { at: string }
 
@@ -74,7 +81,8 @@ const OUTPUT_KEEP = OUTPUT_LIMIT + 512
 
 export function createCodexProtocolState(idNamespace = ''): CodexProtocolState {
   return { namespace: idNamespace, nextId: 1, sent: new Map(), thread: {}, ready: false, threadId: null, turnId: null,
-    turnActive: false, turnFailed: false, stopPending: false, overrides: {}, queue: [], streams: new Map(), tools: new Map(),
+    turnActive: false, turnFailed: false, stopPending: false, overrides: {}, models: { done: 0, data: [], error: null, pages: null },
+    queue: [], streams: new Map(), tools: new Map(),
     outputs: new Map(), pending: new Map(), sequence: 0, skipped: 0 }
 }
 
@@ -433,6 +441,7 @@ function requestFailed(context: Reduction, sent: Sent, message: string): void {
     state.threadId = null
     context.lines.push(threadRequest(state, false))
   } else if (['initialize', 'thread/start', 'thread/resume'].includes(sent.method)) failStart(context, message)
+  else if (sent.method === 'model/list') state.models = { done: state.models.done + 1, data: [], error: mask(message).slice(0, 2048), pages: null }
   else if (sent.method === 'turn/steer') steerRefused(context, sent)
   else {
     errorItem(context, message)
@@ -441,11 +450,20 @@ function requestFailed(context: Reduction, sent: Sent, message: string): void {
     nextTurn(context)
   }
 }
+/** One `model/list` page: the next one is asked for while `nextCursor` names one; the last one finishes the listing. */
+function modelPage(context: Reduction, result: JsonObject): void {
+  const { state } = context, data = [...(state.models.pages ?? []), ...objects(result.data)], cursor = string(result.nextCursor)
+  if (cursor) {
+    state.models.pages = data
+    context.lines.push(request(state, 'model/list', { cursor }))
+  } else state.models = { done: state.models.done + 1, data, error: null, pages: null }
+}
 const RESULTS: Record<string, (context: Reduction, result: JsonObject) => void> = {
   'initialize': context => context.lines.push(JSON.stringify({ method: 'initialized' }), threadRequest(context.state, context.state.threadId !== null)),
   'thread/start': threadReady,
   'thread/resume': threadReady,
-  'turn/start': (context, result) => turnKnown(context, string(object(result.turn)?.id))
+  'turn/start': (context, result) => turnKnown(context, string(object(result.turn)?.id)),
+  'model/list': modelPage
 }
 function response(context: Reduction, frame: JsonObject): void {
   const { state } = context, sent = typeof frame.id === 'number' ? state.sent.get(frame.id) : undefined
@@ -555,6 +573,12 @@ function encodeSend(context: Reduction, command: Extract<CodexCommand, { type: '
     events.push({ type: 'queued', count: state.queue.length })
   }
 }
+/** One listing at a time: a `list_models` while one runs waits for that one's result. */
+function listModels(context: Reduction): void {
+  if (context.state.models.pages !== null) return
+  context.state.models.pages = []
+  context.lines.push(request(context.state, 'model/list', {}))
+}
 /** Main-to-CLI wire lines only. With no active or starting turn, Stop sends nothing. */
 export function encodeCodexCommand(command: CodexCommand, previous: CodexProtocolState, at: string): Translation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], at }
@@ -562,6 +586,7 @@ export function encodeCodexCommand(command: CodexCommand, previous: CodexProtoco
   if (command.type === 'send') encodeSend(context, command)
   else if (command.type === 'answer') encodeAnswer(context, command)
   else if (command.type === 'set_model') state.overrides = { model: command.model, ...(command.effort ? { effort: command.effort } : {}) }
+  else if (command.type === 'list_models') listModels(context)
   else if (state.turnActive && state.turnId) interrupt(context)
   else if (state.turnActive) state.stopPending = true
   return { state, events: mask(context.events), lines: context.lines }

@@ -223,7 +223,8 @@ function passingChatStates() {
     'agent-image-viewer': imageRecord('agent-image-viewer'),
     'agent-image-evidence': evidenceRecord(),
     'mail-card': mailRecord(),
-    'model-picker': modelPickerRecord()
+    'model-picker': modelPickerRecord(),
+    ...codexModelRecords()
   }
 }
 
@@ -298,6 +299,19 @@ const MODEL_PICKER = {
 }
 function modelPickerRecord(patch = {}) {
   return ready('model-picker', { ...STANDALONE, modelPicker: { ...MODEL_PICKER, ...patch } })
+}
+/** The DM-1100 Codex chip states at both sizes: the flat `model/list` menu, the default marked, Low to Max, no `codex/` prefix. */
+const CODEX_MODELS = ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna']
+function codexModelRecord(state, model, effort, patch = {}) {
+  return ready(state, { ...STANDALONE, modelPicker: { ...MODEL_PICKER, chip: `${model} · ${effort}`, groups: [{ label: 'Codex', models: CODEX_MODELS }],
+    checked: [model], more: null, defaults: ['GPT-6.2-Sol'], codexPrefix: false,
+    efforts: ['Low', 'Medium', 'High', 'XHigh', 'Max'].map((label) => ({ label, checked: label === effort })), ...patch } })
+}
+function codexModelRecords() {
+  return Object.fromEntries(['1024', '1440'].flatMap((size) => [
+    [`codex-model-picker-${size}`, codexModelRecord(`codex-model-picker-${size}`, 'GPT-6.2-Astra', 'Low')],
+    [`codex-model-chosen-${size}`, codexModelRecord(`codex-model-chosen-${size}`, 'GPT-6.1 Terra', 'High')]
+  ]))
 }
 /** The model-picker-epic state: the same chip in the epic Agent tab, More models expanded under the latest groups. */
 const MODEL_PICKER_EPIC = {
@@ -638,7 +652,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 129 states once each, in capture order', () => {
+  it('lists the 133 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -659,7 +673,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
       'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
       'antics-floor-anchor-docked-epic-1440',
-      'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440', 'codex-model-chosen-1024',
+      'codex-model-chosen-1440', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
       'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -668,7 +683,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([129, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([133, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -706,9 +721,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1950 s overall bound: 129 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2010 s overall bound: 133 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_950_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_010_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

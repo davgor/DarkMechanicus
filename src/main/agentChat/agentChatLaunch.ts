@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DomainError } from '../../core/errors'
-import type { ChatRecord, DarkMechanicusCli, ThinkingLevel } from '../../shared/agents/chat'
-import { isSafeModelId } from '../../shared/agents/models'
+import type { ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
+import { CODEX_EFFORTS, isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { pinnedCliScript } from '../terminals/dmLauncher'
 import { terminalEnv } from '../terminals/terminalEnv'
@@ -120,13 +120,6 @@ function firstMessageFor(input: AgentChatLaunchInput, resumed: boolean): string 
   if (resumed || chat.kickoffSent || chat.firstPromptDelivery === 'submitted' || chat.firstPromptDelivery === 'uncertain') return null
   return chat.firstPrompt ?? input.kickoff
 }
-
-/**
- * The reasoning efforts every Codex model offers (`docs/reports/codex-app-server.md`, 11, golden `models`: low, medium,
- * high, xhigh, max, ultra) that a chat's thinking level can name; `ultra` has no thinking level. Any other level
- * (`off`, `minimal`) leaves Codex its default.
- */
-const CODEX_EFFORTS: Partial<Record<ThinkingLevel, true>> = { low: true, medium: true, high: true, xhigh: true, max: true }
 
 /**
  * The params of Codex's `thread/start` (or `thread/resume` with `excludeTurns`) and every `turn/start`. Approvals

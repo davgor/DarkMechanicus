@@ -111,11 +111,18 @@ export interface AgentChatSessions {
    */
   ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null
   /**
-   * Switches a Skitarii chat to `choice`, checked against `catalog` (the chat's current one, `OmpModels.chatModels`, asked
-   * only once the chat is known to be a Skitarii chat): a live session gets `set_model`, then `set_thinking_level` with
-   * an effort, then `get_state`; a stopped one only its record. A busy session takes the switch at once and uses it
-   * from its next model request (omp 18.20.2 accepts `set_model` mid-turn); the turn is never interrupted. The record
-   * keeps the model and thinking level for every later launch, and a changed model appends a `model_change` item.
+   * Lists the chat's live Codex models (`model/list`, every page) and resolves with Codex's raw `Model` objects
+   * (rejecting on a refusal, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, ready Codex thread.
+   */
+  codexModelList(ref: ChatRef): Promise<unknown[]> | null
+  /**
+   * Switches a Skitarii or Codex chat to `choice`, checked against `catalog` (the chat's current one, asked only once
+   * the chat is known to be one of those): a live Skitarii session gets `set_model`, then `set_thinking_level` with an
+   * effort, then `get_state`; a live Codex session uses the bare model id and effort from its next `turn/start`; a
+   * stopped chat only its record. A busy session takes the switch at once and uses it from its next model request (omp
+   * 18.20.2 accepts `set_model` mid-turn); the turn is never interrupted. The record keeps the model (a Codex chat's
+   * bare id, which its launch passes on) and thinking level for every later launch, and a changed model appends a
+   * `model_change` item.
    */
   setModel(ref: ChatRef, choice: AgentChatModelChoice, catalog: () => Promise<readonly ChatModelOption[]>): Promise<AgentChatSnapshot>
   /** Stops the GUI process (refusing new starts meanwhile), then runs `remove`, which deletes the record. */
@@ -151,8 +158,8 @@ interface Entry {
   claude: ClaudeProtocolState
   omp: OmpState
   codex: CodexProtocolState
-  /** Main's own OMP requests awaiting their reply, by command id (`ompRequest`). */
-  requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }>
+  /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
+  requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
   dmClient?: string
@@ -512,41 +519,87 @@ class SessionManager {
   private ompLive(entry: Entry | undefined): entry is Entry {
     return entry?.process !== undefined && entry.protocol === 'omp' && entry.omp.initialized && !entry.cancelled && !entry.ending
   }
+  /** A live Codex session whose thread is ready and that is neither stopping nor ending. */
+  private codexLive(entry: Entry | undefined): entry is Entry {
+    return entry?.process !== undefined && entry.protocol === 'codex' && entry.codex.ready && !entry.cancelled && !entry.ending
+  }
   ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.ompLive(entry) ? this.request(entry, { type, id: randomUUID() }) : null
+  }
+  codexModelList(ref: ChatRef): Promise<unknown[]> | null {
+    const entry = this.entries.get(this.chatFor(ref).id)
+    if (!this.codexLive(entry)) return null
+    const listing = entry.codex.models.done
+    const encoded = encodeCodexCommand({ type: 'list_models' }, entry.codex, this.now())
+    this.write(entry, encoded.lines)
+    entry.codex = encoded.state
+    return this.awaitReply(entry, `codex-models:${randomUUID()}`, listing) as Promise<unknown[]>
+  }
+  /** Settles each `codexModelList` waiting on a listing that has now finished: with its models, or its refusal. */
+  private settleCodexModels(entry: Entry): void {
+    const { done, data, error } = entry.codex.models
+    for (const [id, request] of entry.requests) {
+      if (request.listing === undefined || request.listing >= done) continue
+      entry.requests.delete(id)
+      clearTimeout(request.timer)
+      if (error === null) request.resolve(data)
+      else request.reject(new DomainError('operation_unavailable', `Codex could not list its models: ${error}`))
+    }
   }
   /** Writes main's own request to the live session and resolves with its reply's `data`; see `ompRequest`. */
   private request(entry: Entry, command: OmpRequest): Promise<unknown> {
     const encoded = encodeOmpCommand(command, entry.omp, this.now())
     this.write(entry, encoded.lines)
     entry.omp = encoded.state
+    return this.awaitReply(entry, command.id)
+  }
+  /** A reply main awaits under `id`, failed after `OMP_REQUEST_TIMEOUT_MS`; `listing` marks a Codex `model/list` one. */
+  private awaitReply(entry: Entry, id: string, listing?: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        entry.requests.delete(command.id)
+        entry.requests.delete(id)
         reject(new DomainError('timeout', `The agent did not answer within ${OMP_REQUEST_TIMEOUT_MS / 1000} seconds.`))
       }, OMP_REQUEST_TIMEOUT_MS)
       timer.unref()
-      entry.requests.set(command.id, { resolve, reject, timer })
+      entry.requests.set(id, { resolve, reject, timer, ...(listing === undefined ? {} : { listing }) })
     })
   }
   async setModel(ref: ChatRef, choice: AgentChatModelChoice, catalog: () => Promise<readonly ChatModelOption[]>): Promise<AgentChatSnapshot> {
-    const chat = this.chatFor(ref)
-    if (this.deps.agentFor(chat.agent)?.kind !== 'omp') throw new DomainError('unsupported_agent', 'Only a Skitarii chat can switch its model.')
+    const chat = this.chatFor(ref), kind = this.deps.agentFor(chat.agent)?.kind
+    if (kind !== 'omp' && kind !== 'codex') throw new DomainError('unsupported_agent', 'Only a Skitarii or Codex chat can switch its model.')
     if (this.modelSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its model.')
     this.modelSwitches.add(chat.id)
     try {
-      const to = `${choice.provider}/${choice.modelId}`, option = catalogChoice(await catalog(), choice, to)
+      // A Codex chat keeps and sends the bare model id: its launch passes the record's model to `-m` and `turn/start`.
+      const to = kind === 'codex' ? choice.modelId : `${choice.provider}/${choice.modelId}`, option = catalogChoice(await catalog(), choice, to)
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
-      const entry = this.entries.get(chat.id)
-      if (entry?.process === undefined && !this.startingEntries.has(chat.id)) this.switchStored(this.chatFor(ref), choice, option, to)
-      else if (this.ompLive(entry)) await this.switchLive(entry, choice, to)
-      else throw new DomainError('busy', 'The chat is starting or stopping.')
+      await this.applySwitch(ref, choice, option, to)
       return this.snapshot(ref)
     } finally {
       this.modelSwitches.delete(chat.id)
     }
+  }
+  /** A stopped chat switches its record; a live Skitarii or Codex session its own way; a starting or stopping one not at all. */
+  private async applySwitch(ref: ChatRef, choice: AgentChatModelChoice, option: ChatModelOption, to: string): Promise<void> {
+    const chat = this.chatFor(ref), entry = this.entries.get(chat.id)
+    if (entry?.process === undefined && !this.startingEntries.has(chat.id)) this.switchStored(chat, choice, option, to)
+    else if (this.ompLive(entry)) await this.switchLive(entry, choice, to)
+    else if (this.codexLive(entry)) this.switchCodex(entry, choice, option)
+    else throw new DomainError('busy', 'The chat is starting or stopping.')
+  }
+  /**
+   * A live Codex session takes the bare model id and effort from its next `turn/start` (a running turn keeps its own);
+   * nothing is written now. The record keeps both for a relaunch, as `switchStored` would.
+   */
+  private switchCodex(entry: Entry, choice: AgentChatModelChoice, option: ChatModelOption): void {
+    const kept = entry.chat.thinking && option.efforts.includes(entry.chat.thinking) ? entry.chat.thinking : null
+    const from = entry.chat.model, thinking = choice.effort ?? kept
+    const encoded = encodeCodexCommand({ type: 'set_model', model: option.id, ...(thinking === null ? {} : { effort: thinking }) }, entry.codex, this.now())
+    entry.codex = encoded.state
+    this.update(entry, { model: option.id, thinking })
+    if (from !== option.id) this.emit(entry, { type: 'item', item: this.modelChange(from, option.id) })
   }
   /**
    * `set_model`, then `set_thinking_level` with an effort, each awaited; a refused model changes nothing. `get_state`
@@ -745,6 +798,7 @@ class SessionManager {
   private codexLine(entry: Entry, raw: string): void {
     const result = translateCodexLine(raw, entry.codex, this.now())
     entry.codex = result.state
+    this.settleCodexModels(entry)
     this.write(entry, result.lines)
     for (const event of result.events) this.emit(entry, event)
     entry.prompts?.update(this.stampedPrompts(entry))
@@ -1319,5 +1373,6 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     setSurface: (ref, surface, confirm) => manager.setSurface(ref, surface, confirm),
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
     siteChanged: event => manager.siteChanged(event),
-    ompRequest: (ref, type) => manager.ompRequest(ref, type), setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog) }
+    ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
+    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog) }
 }
