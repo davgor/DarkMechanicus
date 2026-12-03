@@ -10,8 +10,9 @@ import type { GrantView } from '../../shared/domain/views'
 import type { CommandResult } from '../../shared/desktop/api'
 import { cultControlPath } from '../cults/cultControl'
 import { createCultStore } from '../cults/cultStore'
+import type * as ProcessTreeModule from '../agents/processTree'
+import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
-import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type { ProcessRunner } from './agentProbe'
 import type * as AgentProbeNodeModule from './agentProbeNode'
 import { createAgentRegistry } from './agentRegistry'
@@ -85,8 +86,8 @@ it('recovers a run left active on disk without launching a replacement Magos', a
 
 const MODEL = 'anthropic/archive-test'
 
-function offlineOmp(): OfflineOmpHost {
-  // Replace only executable stdout and the GUI process transport; no provider, credential, or native consent is involved.
+function offlineOmp(host: FakePtyHost): void {
+  // Replace only executable stdout and OS-level termination; no provider, credential, or native consent is involved.
   const probe: ProcessRunner = async (launch) => {
     if (launch.file !== process.execPath) throw new Error('Unexpected probe executable')
     const [action] = launch.args
@@ -99,12 +100,20 @@ function offlineOmp(): OfflineOmpHost {
     throw new Error('Unexpected OMP probe')
   }
   vi.doMock('./agentProbeNode', async (original) => ({ ...await original<typeof AgentProbeNodeModule>(), runProcess: probe }))
-  const { host, restore } = installOfflineOmpGui()
+  vi.doMock('../agents/processTree', async (original) => ({
+    ...await original<typeof ProcessTreeModule>(),
+    killPtyTree: async ({ pid }: { pid: number }) => {
+      const pty = host.spawns.find(candidate => candidate.pid === pid)
+      if (pty === undefined) throw new Error('Cannot stop an unrelated process')
+      await Promise.resolve()
+      if (!pty.exited) { pty.kill(); pty.exit() }
+      return true
+    }
+  }))
   cleanup(() => {
     vi.doUnmock('./agentProbeNode')
-    restore()
+    vi.doUnmock('../agents/processTree')
   })
-  return host
 }
 
 function connectOmp(userData: string): void {
@@ -113,12 +122,14 @@ function connectOmp(userData: string): void {
   finally { db.close() }
 }
 
-async function cultArchive(): Promise<{ f: BridgeFixture; host: OfflineOmpHost; path: string }> {
-  const host = offlineOmp()
+async function cultArchive(): Promise<{ f: BridgeFixture; host: FakePtyHost; path: string }> {
+  const host = new FakePtyHost()
+  offlineOmp(host)
   const f = await bridgeFixture()
   vi.stubEnv('PI_CODING_AGENT_DIR', join(f.root, 'omp-agent'))
   connectOmp(f.userData)
   desktop.keepAwake.mockReturnValue(12)
+  desktop.startPty.mockResolvedValue(host)
   const { path } = await track(f, 'archive')
   await f.command(path, 'initializeRepository', { name: 'Archive' })
   return { f, host, path }
@@ -198,7 +209,7 @@ it('exposes approved folder access only to its live Magos and revokes it on stop
   expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
 })
 
-function memberControl(f: BridgeFixture, host: OfflineOmpHost, started: CultRunDetail, cultId: string) {
+function memberControl(f: BridgeFixture, host: FakePtyHost, started: CultRunDetail, cultId: string) {
   const { id: runId } = started.run
   const [magos] = started.members
   const request = createDesktopClient({ env: host.last().spec.env }).request
@@ -208,7 +219,7 @@ function memberControl(f: BridgeFixture, host: OfflineOmpHost, started: CultRunD
   return { runId, magos, request, runs, pipeline }
 }
 
-async function checkMemberOrders(f: BridgeFixture, host: OfflineOmpHost, context: ReturnType<typeof memberControl>): Promise<void> {
+async function checkMemberOrders(f: BridgeFixture, host: FakePtyHost, context: ReturnType<typeof memberControl>): Promise<void> {
   const { runId, magos, request, runs, pipeline } = context
 
   expect(await request({ op: 'cult_summon_acolyte', args: { mission: 'Sort records.', model: 'anthropic/unlisted' } }))

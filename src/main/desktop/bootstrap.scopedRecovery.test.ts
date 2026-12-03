@@ -8,12 +8,13 @@ import type { CultInput, CultView } from '../../shared/cults/cult'
 import type { CultRunDetail } from '../../shared/cults/cultApi'
 import type { CommandResult } from '../../shared/desktop/api'
 import type { GrantView } from '../../shared/domain/views'
+import type * as ProcessTreeModule from '../agents/processTree'
 import { createCultControl, cultControlPath } from '../cults/cultControl'
 import { createCultLedger } from '../cults/cultLedger'
 import { createCultStore } from '../cults/cultStore'
+import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
 import { writePrivateFile } from '../terminals/privateFile'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
-import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type { ProcessRunner } from './agentProbe'
 import type * as AgentProbeNodeModule from './agentProbeNode'
 import { createAgentRegistry } from './agentRegistry'
@@ -73,15 +74,26 @@ const probeOmp: ProcessRunner = async ({ file, args: [action] }) => {
   throw new Error('Unexpected OMP probe')
 }
 
-function installOmpGui(): OfflineOmpHost {
+function installOmpPty(): FakePtyHost {
+  const host = new FakePtyHost()
   vi.doMock('./agentProbeNode', async (original) => ({ ...await original<typeof AgentProbeNodeModule>(), runProcess: probeOmp }))
-  const { host, restore } = installOfflineOmpGui()
-  cleanup(() => { vi.doUnmock('./agentProbeNode'); restore() })
+  vi.doMock('../agents/processTree', async (original) => ({
+    ...await original<typeof ProcessTreeModule>(),
+    killPtyTree: async ({ pid }: { pid: number }) => {
+      const pty = host.spawns.find(candidate => candidate.pid === pid)
+      if (pty === undefined) throw new Error('Refusing to stop a process not owned by the fixture')
+      await Promise.resolve()
+      if (!pty.exited) { pty.kill(); pty.exit() }
+      return true
+    }
+  }))
+  cleanup(() => { vi.doUnmock('./agentProbeNode'); vi.doUnmock('../agents/processTree') })
+  desktop.startPty.mockResolvedValue(host)
   desktop.keepAwake.mockReturnValue(17)
   return host
 }
 
-async function sendSanctumOrder(f: BridgeFixture, host: OfflineOmpHost, body: string) {
+async function sendSanctumOrder(f: BridgeFixture, host: FakePtyHost, body: string) {
   const invoke = renderer(f)
   const cult = await invoke<CultView>('cults:create', { ...CULT, scope: 'sanctum', folderPath: null })
   const started = await invoke<CultRunDetail>('cults:start', cult.id, {})
@@ -99,7 +111,7 @@ async function sendSanctumOrder(f: BridgeFixture, host: OfflineOmpHost, body: st
 it('discovers hidden Sanctum mail, serves it to the renderer, and closes access when the cult is deleted', async () => {
   isolateNativeBoundaries()
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  const host = installOmpGui()
+  const host = installOmpPty()
   const f = await bridgeFixture({ seed: seedOmp })
   const invoke = renderer(f)
   const body = 'Inventory the synthetic index cards.'
@@ -122,7 +134,7 @@ it('discovers hidden Sanctum mail, serves it to the renderer, and closes access 
 
   await invoke('cults:killNow', runId)
   await invoke('cults:delete', cultId)
-  expect(host.spawns.map(child => child.exited)).toEqual([true, true])
+  expect(host.spawns.map(pty => pty.exited)).toEqual([true, true])
   expect(existsSync(ref.folder)).toBe(false)
   // Re-creating the directory cannot re-register the deleted Sanctum.
   mkdirSync(ref.folder)
