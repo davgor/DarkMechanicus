@@ -853,7 +853,7 @@ class SessionManager {
   private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
-    // A cult member starts only with the rules its launcher wrote (`cultRulesOf` in `terminalSessions.ts`): a missing file fails the start.
+    // A cult member starts only with the rules its launcher wrote (`cultMemberHost.ts`): a missing file fails the start.
     const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
