@@ -9,7 +9,7 @@ import { DEFAULT_NOTIFICATION_SETTINGS, SETTINGS_CHANNELS } from '../../shared/d
 import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
 import { pdfBytes, pngBytes } from '../../test/images'
 import { createChatStore } from '../agents/chatStore'
-import { bridgeFixture, cleanup, data, desktop, desktopLogger, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, cleanup, data, desktop, logged, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { installOfflineOmpGui } from './__mocks__/offlineOmpGui'
 import type * as AgentProbeNodeModule from './agentProbeNode'
 import { createAgentRegistry } from './agentRegistry'
@@ -114,9 +114,9 @@ it('logs each local transport that cannot listen and records no control pipe add
   cleanup(() => { vi.doUnmock('node:net') })
   const f = await bridgeFixture({ seed: connectOmp })
   await vi.waitFor(() => {
-    expect(desktopLogger.error).toHaveBeenCalledWith('Chat naming transport failed:', refusal)
-    expect(desktopLogger.error).toHaveBeenCalledWith('YOLO desktop proof transport failed:', refusal)
-    expect(desktopLogger.warn).toHaveBeenCalledWith(`Browser transport failed: ${refusal.message}`)
+    expect(logged.error).toContainEqual(['Chat naming transport failed:', refusal])
+    expect(logged.error).toContainEqual(['YOLO desktop proof transport failed:', refusal])
+    expect(logged.warn).toContainEqual([`Browser transport failed: ${refusal.message}`])
   })
   expect(existsSync(join(f.userData, 'agents', 'desktop-pipe', 'address'))).toBe(false)
 })
@@ -153,14 +153,14 @@ it('answers an internal failure for a settings or notification request that cann
   desktop.fork.mockImplementationOnce(() => { throw failure })
   const request = { folder: folder.path, kind: 'run_failed', epicId: 'ep_01j0000000000000000000000e', runId: 'rn_01j0000000000000000000000e' }
   expect(await f.invoke(NOTIFICATION_CHANNELS.raise, request)).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Notification request failed:', failure)
+  expect(logged.error).toContainEqual(['Notification request failed:', failure])
   expect(desktop.showNotification).not.toHaveBeenCalled()
 
   const loosened = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, autoHandleNotes: 'Routine formatting fixes.' } }
   const dialogFailure = new Error('The native dialog is unavailable')
   desktop.showMessageBox.mockRejectedValueOnce(dialogFailure)
   expect(await f.invoke(SETTINGS_CHANNELS.setNotifications, loosened)).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Settings request failed:', dialogFailure)
+  expect(logged.error).toContainEqual(['Settings request failed:', dialogFailure])
   expect(await data(f.invoke<CommandResult<unknown>>(SETTINGS_CHANNELS.getNotifications))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
 })
 

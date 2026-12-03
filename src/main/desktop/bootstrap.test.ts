@@ -24,7 +24,7 @@ import { createChatStore } from '../agents/chatStore'
 import type * as ProcessTreeModule from '../agents/processTree'
 import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
 import { windowsCommandLine } from '../terminals/windowsCommandLine'
-import { bridgeFixture, cleanup, data, desktop, desktopLogger as logger, postedNames, TestMessagePort, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, cleanup, data, desktop, logged, postedNames, TestMessagePort, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
 
@@ -95,7 +95,7 @@ it('leaves unreadable legacy agent data intact and permits a fresh connection in
   } })
   const file = join(f.userData, 'agents.json')
   expect(await f.invoke('agents:list')).toEqual([])
-  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('imported no agents'))
+  expect(logged.warn).toContainEqual([expect.stringContaining('imported no agents')])
 
   desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
   desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true })
@@ -106,7 +106,7 @@ it('leaves unreadable legacy agent data intact and permits a fresh connection in
   const reopened = await bridgeFixture({ home: f.root })
   expect(await reopened.invoke('agents:list')).toMatchObject([{ displayName: 'Recovered agent' }])
   expect(readFileSync(file, 'utf8')).toBe(corrupted)
-  expect(logger.warn).toHaveBeenCalledTimes(1)
+  expect(logged.warn).toHaveLength(1)
 })
 
 it('makes an untracked attachment key unusable without opening a replacement owner', async () => {
@@ -287,7 +287,7 @@ it('a start after an update consumes the marker and skips a chat of an untracked
     }))
   } })
   expect(existsSync(join(desktop.userData, 'agents', 'restart-resume.json'))).toBe(false)
-  await vi.waitFor(() => expect(vi.mocked(logger.warn)).toHaveBeenCalledWith('Restart resume skipped chat magos-1: its folder is no longer tracked.'))
+  await vi.waitFor(() => expect(logged.warn).toContainEqual(['Restart resume skipped chat magos-1: its folder is no longer tracked.']))
 })
 
 /** Leaves an open learning integration this machine owns in the project's database, as an interrupted approval does. */
@@ -498,7 +498,7 @@ it('reopens the same project after a utility launch failure without retrying the
   })
   expect(desktop.fork).toHaveBeenCalledTimes(1)
   expect(existsSync(join(folder.path, '.darkmechanicus', 'project.json'))).toBe(false)
-  expect(logger.error).toHaveBeenCalledWith('Desktop command failed:', forkFailure)
+  expect(logged.error).toContainEqual(['Desktop command failed:', forkFailure])
 
   await f.command(folder.path, 'initializeRepository', { name: 'Recovered' })
   expect(await f.command(folder.path, 'getProject')).toMatchObject({ name: 'Recovered' })
@@ -528,7 +528,7 @@ it('checks the actual saved run after an update and does not reopen a cancelled 
   }))
 
   const restarted = await bridgeFixture({ home: first.root, version: '0.84.0' })
-  await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledWith(`Restart resume skipped chat ${chat.id}: its run is no longer active.`))
+  await vi.waitFor(() => expect(logged.warn).toContainEqual([`Restart resume skipped chat ${chat.id}: its run is no longer active.`]))
   expect(existsSync(marker)).toBe(false)
   expect(restarted.owners.flatMap(postedNames)).toContain('getRun')
   expect(await data(restarted.invoke<CommandResult<ChatRecord[]>>('chats:list', folder.path))).toMatchObject([{ id: chat.id, surface: 'terminal' }])

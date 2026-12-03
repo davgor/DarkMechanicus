@@ -15,7 +15,7 @@ import { createCultDocuments } from '../cults/cultDocuments'
 import { createCultStore } from '../cults/cultStore'
 import { cultWakePath } from '../cults/cultWake'
 import { RESUME_PDF_PARTITION } from '../cults/resumePdf'
-import { bridgeFixture, cleanup, data, desktop, desktopLogger, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, cleanup, data, desktop, logged, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type { ProcessRunner } from './agentProbe'
 import type * as AgentProbeNodeModule from './agentProbeNode'
@@ -98,16 +98,16 @@ it('logs failed member control and wake writes while the run carries on, and the
   // Mail from the Magos arms the acolyte's wake; its wake file cannot be written.
   blockFile(cultWakePath(f.userData, acolyteId))
   expect(await magos.request({ op: 'cult_order_all', args: { body: 'Sort the drawer.' } })).toMatchObject({ ok: true })
-  await vi.waitFor(() => expect(desktopLogger.error).toHaveBeenCalledWith('Cult wake failed:', expect.anything()), { timeout: 8_000 })
+  await vi.waitFor(() => expect(logged.error).toContainEqual(['Cult wake failed:', expect.anything()]), { timeout: 8_000 })
 
   blockFile(cultControlPath(f.userData, magosId))
   expect(await call<CultRunDetail>(f, 'cults:pause', runId)).toMatchObject({ run: { state: 'paused' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Cult supervision failed:', expect.anything())
+  expect(logged.error).toContainEqual(['Cult supervision failed:', expect.anything()])
   await call(f, 'cults:resume', runId)
 
   blockFile(cultControlPath(f.userData, acolyteId))
   const dismissing = f.invoke<CommandResult<unknown>>('cults:dismissAcolyte', runId, acolyteId)
-  await vi.waitFor(() => expect(desktopLogger.error).toHaveBeenCalledWith('Cult member shutdown request failed:', expect.anything()))
+  await vi.waitFor(() => expect(logged.error).toContainEqual(['Cult member shutdown request failed:', expect.anything()]))
   acolyteProcess.exit()
   expect(await dismissing).toMatchObject({ ok: true, data: { chatId: acolyteId, state: 'dismissed' } })
   expect((await call<CultRunDetail[]>(f, 'cults:runs', cult.id))[0]).toMatchObject({
@@ -260,9 +260,9 @@ it('fails closed on a corrupt tooling-recovery journal: open repairs are refused
   const folder = await track(f, 'caller-project')
   expect(await f.invoke('recovery:openRepairs', { folder: join(f.root, 'untracked') })).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
   expect(await f.invoke('recovery:openRepairs', { folder: folder.path })).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Open repairs failed:', expect.objectContaining({
+  expect(logged.error).toContainEqual(['Open repairs failed:', expect.objectContaining({
     message: 'Tooling recovery state is unavailable; no repair chat is launched.'
-  }))
+  })])
 })
 
 it('keeps a Plan Forge council collecting when an earlier Magos of the run has no chat record left', async () => {

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it, vi } from 'vitest'
@@ -15,7 +15,7 @@ import type { KanbanCardView } from '../../shared/domain/kanban'
 import { createChatStore } from '../agents/chatStore'
 import type * as ProcessTreeModule from '../agents/processTree'
 import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
-import { bridgeFixture, cleanup, data, desktop, desktopLogger, track, type BridgeFixture, type TestMessagePort } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, cleanup, data, desktop, logged, track, type BridgeFixture, type TestMessagePort } from './__mocks__/desktopBridgeFixture'
 import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type * as AgentProbeNodeModule from './agentProbeNode'
 import { createAgentRegistry } from './agentRegistry'
@@ -76,7 +76,7 @@ it('reads transfers, bound threads and Skitarii catalogs through the folder work
   expect(await f.invoke(gui.models, { folder, chatId: 'unknown-chat' })).toMatchObject({ ok: false, error: { code: 'not_found' } })
   const chat = await invoke<ChatRecord>('chats:create', { folder, agent: 'omp', role: 'worker', title: 'Catalog chat' })
   expect(await f.invoke(gui.models, { folder, chatId: chat.id })).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Agent chat request failed:', expect.objectContaining({ message: 'Unexpected OMP probe' }))
+  expect(logged.error).toContainEqual(['Agent chat request failed:', expect.objectContaining({ message: 'Unexpected OMP probe' })])
 })
 
 it('plays a Kanban card into a GUI chat, refuses a kick-back before review, and starts a planner over built-in and custom agents', async () => {
@@ -124,11 +124,11 @@ it('answers an internal failure and logs it when a chat or mail request cannot r
 
   desktop.fork.mockImplementationOnce(() => { throw failure })
   expect(await f.invoke('chats:transferPrompt', { folder, epicId: 'ep_01j0000000000000000000000e' })).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Chat request failed:', failure)
+  expect(logged.error).toContainEqual(['Chat request failed:', failure])
 
   desktop.fork.mockImplementationOnce(() => { throw failure })
   expect(await f.invoke('chatMail:state', { folder, chatId: mail.id })).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Chat mail request failed:', failure)
+  expect(logged.error).toContainEqual(['Chat mail request failed:', failure])
 
 })
 
@@ -155,7 +155,7 @@ it('logs a frame that cannot take the terminal port, and a chat and sign-in term
   const gone = new Error('The frame was disposed')
   const closedFrame = { postMessage: () => { throw gone } } as unknown as Electron.WebFrameMain
   expect(await f.invokeFrom({ senderFrame: closedFrame }, 'terminals:attach', { folder, chatId: chat.id })).toMatchObject({ ok: true, data: { state: 'failed' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Terminal request failed:', gone)
+  expect(logged.error).toContainEqual(['Terminal request failed:', gone])
   expect(host.spawns).toHaveLength(1)
 
   const ports: TestMessagePort[] = []
@@ -166,8 +166,8 @@ it('logs a frame that cannot take the terminal port, and a chat and sign-in term
   host.spawns[1]?.exit()
   host.spawns[0]?.exit()
   await vi.waitFor(() => {
-    expect(desktopLogger.error).toHaveBeenCalledWith('Sign-in terminal failed:', refusal)
-    expect(desktopLogger.error).toHaveBeenCalledWith('Chat terminal failed:', refusal)
+    expect(logged.error).toContainEqual(['Sign-in terminal failed:', refusal])
+    expect(logged.error).toContainEqual(['Chat terminal failed:', refusal])
   })
 })
 
@@ -179,12 +179,12 @@ it('logs the heartbeat of a project utility that stopped, a mailbox it could not
 
   f.owners.at(-1)?.kill()
   await vi.advanceTimersByTimeAsync(15_000)
-  await vi.waitFor(() => expect(desktopLogger.error).toHaveBeenCalledWith('Workspace error for ' + folder, expect.objectContaining({ details: expect.objectContaining({ ownerStopped: true }) })))
+  await vi.waitFor(() => expect(logged.error).toContainEqual(['Workspace error for ' + folder, expect.objectContaining({ details: expect.objectContaining({ ownerStopped: true }) })]))
 
   desktop.fork.mockImplementationOnce(() => { throw new Error('Project utility is unavailable') })
   const chat = await renderer(f)<ChatRecord>('chats:create', { folder, agent: 'omp', role: 'worker', title: 'Unrecorded mailbox' })
   expect(chat.endpointId).toBeUndefined()
-  expect(desktopLogger.warn).toHaveBeenCalledWith(expect.stringContaining('Project utility is unavailable'))
+  expect(logged.warn).toContainEqual([expect.stringContaining('Project utility is unavailable')])
 })
 
 it('warns that a stopped GUI chat’s YOLO binding keeps its fixed expiry when its project utility stopped before the stop', async () => {
@@ -201,7 +201,7 @@ it('warns that a stopped GUI chat’s YOLO binding keeps its fixed expiry when i
 
   for (const owner of f.owners) owner.kill()
   await invoke(gui.stop, ref)
-  await vi.waitFor(() => expect(desktopLogger.warn).toHaveBeenCalledWith(`Could not end YOLO binding for ${grantId}; its fixed expiry still applies.`))
+  await vi.waitFor(() => expect(logged.warn).toContainEqual([`Could not end YOLO binding for ${grantId}; its fixed expiry still applies.`]))
 })
 
 /** A saved one-ticket epic with its orchestrator GUI chat started, and that chat's agent session over its own grant. */
@@ -272,23 +272,24 @@ it('leaves the run untouched when a signed-out orchestrator’s folder is untrac
   expect(await reader.getRun({ runId: run.id })).toMatchObject({ state: 'running', pauseReason: null })
 })
 
-it('logs a chat deletion left unfinished in the mailbox ledger that cannot finish removing its OMP folder', async () => {
+it('logs a chat deletion left unfinished in the mailbox ledger that cannot finish removing its transcript', async () => {
   const f = await bridgeFixture({ seed: connectAgents })
   const folder = await project(f, 'deleting-project')
-  const chat = createChatStore({ root: join(f.userData, 'agents', 'chats') }).createChat({
+  const agents = join(f.userData, 'agents')
+  const chats = join(agents, 'chats')
+  const chat = createChatStore({ root: chats }).createChat({
     folder, agent: 'omp', role: 'worker', model: null, allowSave: false, surface: 'gui', title: 'Half deleted'
   })
-  // An earlier deletion recorded its intent, then stopped; the chat's OMP folder sits under a folder it cannot write.
-  const agents = join(f.userData, 'agents')
+  // An earlier deletion recorded its intent, then stopped; a folder now stands where the chat's transcript file belongs,
+  // which a file removal refuses on every platform.
   writeFileSync(join(agents, 'mailboxes.jsonl'), JSON.stringify({ folder, chatId: chat.id, owner: folder, deleted: true }) + '\n')
-  const omp = join(agents, 'omp')
-  mkdirSync(join(omp, chat.id, 'config'), { recursive: true })
-  chmodSync(omp, 0o500)
-  cleanup(() => { chmodSync(omp, 0o700) })
+  const index = readdirSync(chats).map(key => join(chats, key, 'index.jsonl')).find(file => existsSync(file) && readFileSync(file, 'utf8').includes(chat.id))
+  if (index === undefined) throw new Error('The chat has no index line')
+  mkdirSync(join(dirname(index), chat.id + '.jsonl', 'kept'), { recursive: true })
 
   expect(await renderer(f)<ChatRecord[]>('chats:list', folder)).toEqual([])
-  await vi.waitFor(() => expect(desktopLogger.error).toHaveBeenCalledWith('Finishing a chat deletion failed:', expect.objectContaining({ code: 'EACCES' })))
-  expect(createChatStore({ root: agents + '/chats' }).getChat({ folder, id: chat.id })).toMatchObject({ id: chat.id })
+  await vi.waitFor(() => expect(logged.error).toContainEqual(['Finishing a chat deletion failed:', expect.objectContaining({ code: 'ERR_FS_EISDIR' })]))
+  expect(createChatStore({ root: chats }).getChat({ folder, id: chat.id })).toMatchObject({ id: chat.id })
 })
 
 it('keeps a board message pending, saved on the record, for a conversation chat whose agent is no longer connected', async () => {
@@ -319,7 +320,7 @@ it('treats an unreadable browser site list as empty and warns once with its file
   writeFileSync(file, '{ not a site list')
 
   expect(await renderer(f)<string[]>(BROWSER_CHANNELS.sites, { folder })).toEqual([])
-  expect(desktopLogger.warn).toHaveBeenCalledWith(`Browser site list ${file} is unreadable or not a version 1 site list; treating it as empty.`)
+  expect(logged.warn).toContainEqual([`Browser site list ${file} is unreadable or not a version 1 site list; treating it as empty.`])
   expect(readFileSync(file, 'utf8')).toBe('{ not a site list')
 })
 

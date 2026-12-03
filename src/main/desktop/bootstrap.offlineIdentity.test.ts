@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { GITHUB_ACCOUNT_CHANGED_CHANNEL } from '../../shared/github/api'
 import type * as GhCli from '../github/ghCli'
-import { bridgeFixture, desktop, desktopLogger } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, desktop, logged } from './__mocks__/desktopBridgeFixture'
 import type * as AgentProbeNode from './agentProbeNode'
 
 const gh = vi.hoisted(() => ({
@@ -106,9 +106,9 @@ it('leaves the previous GitHub sign-in usable when saving refreshed account deta
   expect(f.bridge.github.getToken()).toBe(token)
   const file = join(f.userData, accountFile)
   expect(readFileSync(file, 'utf8')).toBe(previous)
-  expect(desktopLogger.error).toHaveBeenCalledWith('GitHub request failed:', expect.objectContaining({
+  expect(logged.error).toContainEqual(['GitHub request failed:', expect.objectContaining({
     message: expect.stringContaining(`${file}.tmp`)
-  }))
+  })])
   expect(accountChanges()).toEqual([])
 })
 

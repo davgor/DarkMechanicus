@@ -11,7 +11,7 @@ import type * as ProcessTreeModule from '../agents/processTree'
 import { createChatStore } from '../agents/chatStore'
 import type * as GhCli from '../github/ghCli'
 import { FakePtyHost } from '../terminals/__mocks__/fakePtyHost'
-import { bridgeFixture, cleanup, desktop, desktopLogger, track, type BridgeFixture, type TestMessagePort } from './__mocks__/desktopBridgeFixture'
+import { bridgeFixture, cleanup, desktop, logged, track, type BridgeFixture, type TestMessagePort } from './__mocks__/desktopBridgeFixture'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
 import type * as AgentProbeNode from './agentProbeNode'
@@ -52,7 +52,7 @@ it('moves a discarded untracked file to the trash, and answers git_failed with a
   desktop.trashItem.mockRejectedValueOnce(refusal)
   expect(await discard()).toEqual({ ok: false, error: { code: 'git_failed', message: 'Git failed unexpectedly.' } })
   expect(readFileSync(join(path, 'scratch.txt'), 'utf8')).toBe('kept this time\n')
-  expect(desktopLogger.error).toHaveBeenCalledWith('Git request failed:', refusal)
+  expect(logged.error).toContainEqual(['Git request failed:', refusal])
 })
 
 it('broadcasts fetch progress from a local file-path remote to the live window', async () => {
@@ -154,7 +154,7 @@ it('logs an unexpected cross-repository correction failure and answers it as int
   const failure = new Error('Project utility is unavailable')
   desktop.fork.mockImplementationOnce(() => { throw failure })
   expect(await f.invoke('corrections:listCrossRepo', path, {})).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(desktopLogger.error).toHaveBeenCalledWith('Cross-repository correction failed:', failure)
+  expect(logged.error).toContainEqual(['Cross-repository correction failed:', failure])
 })
 
 it('refuses to publish a Forge World when GitHub rejects the repository, cloning nothing', async () => {
