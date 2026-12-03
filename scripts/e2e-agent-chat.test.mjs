@@ -9,6 +9,8 @@ import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
   CODEX_CONTAINMENT_ARGS,
+  LIVE_CAPABILITIES_PROMPT,
+  LIVE_FIRST_PROMPT,
   RESTART_SEED_SOURCE,
   SEED_SOURCE,
   actionsOf,
@@ -47,6 +49,7 @@ import {
   isAlive,
   isolatedEnv,
   launchModelFlags,
+  liveCodexHome,
   loopEnd,
   mark,
   newChatLaunch,
@@ -721,6 +724,43 @@ describe('parseArgs: codex steps (DM-1101, DM-1102)', () => {
     for (const key of CODEX) expect(sessionEnv({}, root, ['ready', key]).FAKE_AGENT_CONTROL_LOG).toBe(join(root, 'fake-controls.jsonl'))
     expect(sessionEnv({}, root, ['ready', 'new-chat', 'stream', 'quit']).FAKE_AGENT_CONTROL_LOG).toBeUndefined()
     expect(sessionEnv({}, root, ['ready', 'codex-stream'])).toMatchObject({ FAKE_AGENT_CONTINUE_TURNS: '1', CODEX_HOME: join(root, 'home', '.codex') })
+  })
+})
+
+describe('parseArgs: live Codex steps (DM-1104)', () => {
+  const LIVE = ['live-codex-find', 'live-codex-chat', 'live-codex-containment', 'live-codex-capabilities', 'live-codex-toggle', 'live-codex-quit']
+
+  it('runs every live step, in order, with --live alone, and never by default or with --agent codex', () => {
+    expect(parseArgs(['--out', 'x', '--live'])).toMatchObject({ agent: 'codex', keys: ['ready', ...LIVE] })
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('live-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--agent', 'codex']).keys.filter((key) => key.startsWith('live-'))).toEqual([])
+  })
+
+  it('refuses a live step without --live, and a fake step with it', () => {
+    expect(() => parseArgs(['--out', 'x', '--steps', 'live-codex-find'])).toThrow('live-codex-find run the person\'s real Codex: add --live.')
+    expect(() => parseArgs(['--out', 'x', '--live', '--steps', 'live-codex-find,codex-stream'])).toThrow('--live runs only the live-codex steps; codex-stream drive a fake.')
+  })
+
+  it('bounds each live step within the run\'s 30 minutes', () => {
+    const phases = stepPhases(LIVE)
+    expect(phases.every((phase) => Number.isInteger(phase.deadlineMs))).toBe(true)
+    expect(phases.reduce((total, phase) => total + phase.deadlineMs, 0)).toBeLessThanOrEqual(30 * 60_000)
+  })
+
+  it('passes the person\'s CODEX_HOME to a live run alone, and no fake control log', () => {
+    const root = 'C:\\tmp\\run'
+    const env = sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', ...LIVE])
+    expect(env.CODEX_HOME).toBe(join('C:\\Users\\someone', '.codex'))
+    expect(env.FAKE_AGENT_CONTROL_LOG).toBeUndefined()
+    expect(sessionEnv({ codex_home: 'D:\\codex' }, root, ['ready', 'live-codex-find']).CODEX_HOME).toBe('D:\\codex')
+    expect(liveCodexHome({}, 'C:\\h')).toBe(join('C:\\h', '.codex'))
+    expect(sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', 'codex-stream']).CODEX_HOME).toBe(join(root, 'home', '.codex'))
+  })
+
+  it('asks for an escalated read-only command first, then the grant check, in two fixed prompts', () => {
+    expect(LIVE_FIRST_PROMPT).toContain('`git ls-files`')
+    expect(LIVE_FIRST_PROMPT).toContain('require_escalated')
+    expect(LIVE_CAPABILITIES_PROMPT).toContain('call get_capabilities \'{}\'')
   })
 })
 

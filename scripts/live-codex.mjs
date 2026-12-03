@@ -1,0 +1,354 @@
+/**
+ * The pure parts of the built-app live Codex smoke (`e2e-agent-chat.mjs` `--live`, the `live-codex-*` steps, DM-1104):
+ * the main-process tap the harness's Electron wrapper installs, the masking every logged frame goes through, and the
+ * checks the steps make on what the tap saw.
+ *
+ * The tap wraps `child_process.spawn` before the app's main loads. A Codex `app-server` the app starts (directly, or
+ * inside the Windows job supervisor, whose real command is the `DMJ1` bootstrap on its stdin) is then logged frame by
+ * frame, masked, to the run's log; and the harness can ask that same process for `config/read`, `plugin/list` and
+ * `mcpServerStatus/list` over the wrapper's IPC channel. Those requests carry string ids (`dm-live-<n>`) that the app
+ * never uses, and their responses are taken out of the app-server's stdout before the app reads it, so the chat never
+ * sees them.
+ */
+
+/** The prefix of the ids of the tap's own requests; the app's ids are integers. */
+export const LIVE_RPC_PREFIX = 'dm-live-'
+
+/** The longest a masked frame is kept in the log. */
+export const MASKED_FRAME_CHARS = 4_000
+
+/** The four bundled plugins and the MCP server every DM-launched Codex runs without (`codexContainment.ts`). */
+export const LIVE_DISABLED_PLUGIN_IDS = Object.freeze([
+  'computer-use@openai-bundled',
+  'unified-computer-use@openai-bundled',
+  'browser@openai-bundled',
+  'chrome@openai-bundled'
+])
+
+/**
+ * One JSON frame (or any line) with everything personal masked: string values under secret-like keys, the person's
+ * home folder and user name (in every escaping a JSON line holds), e-mail addresses, Dark Mechanicus grants, JWTs,
+ * API keys and any long unbroken token-like run. A frame's long strings (developer instructions, listings) are cut to
+ * a quarter of `limit` so it stays parseable JSON; the whole line is cut to `limit` only past that. Self-contained:
+ * the tap runs its source in the app's main.
+ */
+export function maskLine(line, home, user, limit = 4_000) {
+  const secretKey = /token|secret|password|apikey|api_key|email|accountid|account_id|userid|user_id|installationid|plantype|authmode|cookie|bearer|authorization/i
+  const cut = Math.max(80, Math.floor(limit / 4))
+  const walk = (value, key) => {
+    if (typeof value === 'string') {
+      if (key !== null && secretKey.test(key)) return '<masked>'
+      return value.length > cut ? `${value.slice(0, cut)}…[+${value.length - cut} chars]` : value
+    }
+    if (Array.isArray(value)) return value.map((entry) => walk(entry, key))
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, walk(entry, name)]))
+    return value
+  }
+  let text = String(line)
+  try {
+    text = JSON.stringify(walk(JSON.parse(text), null))
+  } catch {
+    // Not JSON: masked as text only.
+  }
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (typeof home === 'string' && home.length > 3) {
+    const forms = new Set([home, home.replaceAll('\\', '/'), home.replaceAll('\\', '\\\\'), home.replaceAll('\\', '\\\\\\\\')])
+    for (const form of [...forms].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(escape(form), 'gi'), '<home>')
+  }
+  if (typeof user === 'string' && user.length >= 3) text = text.replace(new RegExp(escape(user), 'gi'), '<user>')
+  text = text
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w=@-])/g, '<email>')
+    .replace(/dmg_[A-Za-z0-9_-]+/g, 'dmg_<masked>')
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '<jwt>')
+    .replace(/\bsk-[A-Za-z0-9_-]{10,}/g, '<api-key>')
+    .replace(/[A-Za-z0-9+_-]{40,}={0,2}/g, '<masked-long>')
+  return text.length > limit ? `${text.slice(0, limit)}…[+${text.length - limit} chars]` : text
+}
+
+/**
+ * The tap in the app's main: `require` and `proc` are main's, `config` is `{log, home, user}` and `mask` is `maskLine`.
+ * Self-contained (the wrapper runs its source): it uses only its constructor's arguments.
+ */
+export class CodexTap {
+  constructor(require, proc, config, mask) {
+    this.fs = require('node:fs')
+    this.path = require('node:path')
+    this.StringDecoder = require('node:string_decoder').StringDecoder
+    Object.assign(this, { proc, config, mask, prefix: 'dm-live-', taps: [], pending: new Map(), nextId: 0 })
+    const childProcess = require('node:child_process')
+    const original = childProcess.spawn
+    const tap = this
+    childProcess.spawn = function spawn(file, args, options) {
+      const child = original.call(this, file, args, options)
+      tap.spawned(child, String(file), Array.isArray(args) ? args.map(String) : [])
+      return child
+    }
+    proc.on('message', (message) => { if (message?.type === 'codex-rpc') this.rpc(message) })
+  }
+
+  masked(text) {
+    return this.mask(text, this.config.home, this.config.user)
+  }
+
+  log(entry) {
+    this.fs.appendFileSync(this.config.log, `${JSON.stringify({ at: Date.now(), ...entry })}\n`)
+  }
+
+  isCodex(file) {
+    return /^codex(?:\.exe)?$/i.test(this.path.win32.basename(file))
+  }
+
+  reply(message) {
+    if (typeof this.proc.send === 'function') this.proc.send(message)
+  }
+
+  /** A direct `codex app-server` spawn, or the Windows job supervisor whose first stdin write names the real command. */
+  spawned(child, file, args) {
+    if (this.isCodex(file) && args[0] === 'app-server') return this.attach(child, file, args.join(' '))
+    if (!/powershell(?:\.exe)?$/i.test(file) || !args.includes('-EncodedCommand') || !child.stdin) return undefined
+    const write = child.stdin.write
+    const tap = this
+    child.stdin.write = function (chunk, ...rest) {
+      child.stdin.write = write
+      tap.bootstrap(child, chunk)
+      return write.call(this, chunk, ...rest)
+    }
+    return undefined
+  }
+
+  /** The supervisor's bootstrap: 'DMJ1', the file's and the command's byte lengths, then both. */
+  bootstrap(child, chunk) {
+    if (!Buffer.isBuffer(chunk) || chunk.length < 12 || chunk.toString('latin1', 0, 4) !== 'DMJ1') return
+    const fileEnd = 12 + chunk.readUInt32LE(4)
+    const file = chunk.toString('utf8', 12, fileEnd)
+    const command = chunk.toString('utf8', fileEnd, fileEnd + chunk.readUInt32LE(8))
+    if (this.isCodex(file) && /(?:^|[\s"])app-server(?:["\s]|$)/.test(command)) this.attach(child, file, command)
+  }
+
+  /** Logs the app-server's frames both ways, and takes the tap's own responses out of its stdout. */
+  attach(child, file, command) {
+    const entry = { pid: child.pid, child, rest: '', decoder: new this.StringDecoder('utf8'), write: null }
+    this.taps.push(entry)
+    this.log({ pid: entry.pid, kind: 'launch', file: this.masked(file), command: this.masked(command) })
+    child.once('exit', (code, signal) => this.log({ pid: entry.pid, kind: 'exit', code, signal }))
+    const tap = this
+    const write = child.stdin.write
+    entry.write = (line) => write.call(child.stdin, `${line}\n`)
+    child.stdin.write = function (chunk, ...rest) {
+      const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      for (const line of text.split('\n')) if (line.trim() !== '') tap.log({ pid: entry.pid, dir: 'in', frame: tap.masked(line) })
+      return write.call(this, chunk, ...rest)
+    }
+    const emit = child.stdout.emit
+    child.stdout.emit = function (event, ...args) {
+      if (event === 'end' && entry.rest !== '') emit.call(this, 'data', Buffer.from(tap.flush(entry), 'utf8'))
+      if (event !== 'data') return emit.call(this, event, ...args)
+      const kept = tap.lines(entry, args[0])
+      return kept.length === 0 ? true : emit.call(this, 'data', Buffer.from(`${kept.join('\n')}\n`, 'utf8'))
+    }
+  }
+
+  flush(entry) {
+    const rest = entry.rest
+    entry.rest = ''
+    return rest
+  }
+
+  /** The complete lines of `chunk` the app gets: every one but the answers to the tap's own requests, each logged. */
+  lines(entry, chunk) {
+    const lines = (entry.rest + entry.decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))).split('\n')
+    entry.rest = lines.pop()
+    return lines.filter((line) => {
+      const frame = this.parse(line)
+      if (frame !== null && typeof frame.id === 'string' && frame.method === undefined && this.pending.has(frame.id)) {
+        this.answer(entry, frame)
+        return false
+      }
+      if (line.trim() !== '') this.log({ pid: entry.pid, dir: 'out', frame: this.masked(line) })
+      return true
+    })
+  }
+
+  parse(line) {
+    try {
+      return JSON.parse(line)
+    } catch {
+      return null
+    }
+  }
+
+  answer(entry, frame) {
+    const waiting = this.pending.get(frame.id)
+    this.pending.delete(frame.id)
+    clearTimeout(waiting.timer)
+    this.log({ pid: entry.pid, dir: 'rpc-out', frame: this.masked(JSON.stringify(frame)) })
+    this.reply({ type: 'codex-rpc-result', seq: waiting.seq, pid: entry.pid, result: frame.result ?? null, error: frame.error ?? null })
+  }
+
+  /** Sends the harness's request to the newest live app-server under an id of the tap's own. */
+  rpc(message) {
+    const entry = this.taps.findLast((tap) => tap.child.exitCode === null && tap.child.signalCode === null)
+    if (entry === undefined) return this.reply({ type: 'codex-rpc-result', seq: message.seq, pid: null, result: null, error: { message: 'No live Codex app-server.' } })
+    this.nextId += 1
+    const id = `${this.prefix}${this.nextId}`
+    const timer = setTimeout(() => {
+      this.pending.delete(id)
+      this.reply({ type: 'codex-rpc-result', seq: message.seq, pid: entry.pid, result: null, error: { message: `${message.method} got no answer.` } })
+    }, message.timeoutMs ?? 60_000)
+    this.pending.set(id, { seq: message.seq, timer })
+    const line = JSON.stringify({ id, method: message.method, params: message.params ?? {} })
+    this.log({ pid: entry.pid, dir: 'rpc-in', frame: this.masked(line) })
+    entry.write(line)
+    return undefined
+  }
+}
+
+/** The wrapper line that installs the tap, logging to `log` and masking `home` and `user`; it goes before main loads. */
+export function liveTapSource({ log, home, user }) {
+  return [
+    `;new (${CodexTap.toString()})(require, process, ${JSON.stringify({ log, home, user })}, ${maskLine.toString()})`
+  ]
+}
+
+/** The tap's log entries, in order. */
+export function tapEntries(logText) {
+  return logText.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+}
+
+function parsed(frame) {
+  try {
+    return JSON.parse(frame)
+  } catch {
+    return null
+  }
+}
+
+/** The app-server launches the tap saw: `{pid, at, command}`, in order. */
+export function tapLaunches(entries) {
+  return entries.filter((entry) => entry.kind === 'launch').map(({ pid, at, command }) => ({ pid, at, command }))
+}
+
+/** The frames the app sent (`in`) whose method is `method`, parsed: `{pid, at, params}`. */
+export function sentFrames(entries, method) {
+  return entries.filter((entry) => entry.dir === 'in').map((entry) => ({ ...entry, frame: parsed(entry.frame) }))
+    .filter((entry) => entry.frame?.method === method).map(({ pid, at, frame }) => ({ pid, at, id: frame.id ?? null, params: frame.params ?? null }))
+}
+
+/** The model turns the app started (`turn/start` frames), each with its text and the containment it carried. */
+export function liveTurns(entries) {
+  return sentFrames(entries, 'turn/start').map(({ pid, at, params }) => ({
+    pid, at: new Date(at).toISOString(), threadId: params?.threadId ?? null,
+    text: (params?.input ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('\n'),
+    approvalsReviewer: params?.approvalsReviewer ?? null, disabledPluginIds: params?.disabledPluginIds ?? null
+  }))
+}
+
+/** Every launch carries the four plugin overrides (unquoted) and node_repl off; throws on the first that does not. */
+export function assertContainedLaunch(command) {
+  const flags = [...LIVE_DISABLED_PLUGIN_IDS.map((id) => `plugins.${id}.enabled=false`), 'mcp_servers.node_repl.enabled=false', 'notify=[]']
+  const plain = String(command).replaceAll('"', '')
+  const missing = flags.filter((flag) => !plain.includes(` ${flag}`))
+  if (!/(?:^|\s)app-server(?:\s|$)/.test(plain) || missing.length > 0) throw new Error(`The app-server ran uncontained (missing ${missing.join(', ') || 'app-server'}): ${command}`)
+  return { flags }
+}
+
+/** Commands the live run's approvals Allow: listing or reading the temp repo, and the chat's `dm` naming and capability calls. */
+export function allowedCommand(command) {
+  if (typeof command !== 'string' || command.trim() === '') return false
+  if (/\b(?:rm|del|erase|rmdir|Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|Copy-Item)\b|git\s+(?:commit|push|reset|checkout|clean|add|rm)\b|>/i.test(command)) return false
+  return /\bgit(?:\.exe)?\s+(?:ls-files|status|log)\b|\bGet-ChildItem\b|(?:^|[\s"'])(?:ls|dir)(?:$|[\s"'])|\bget_capabilities\b|\bname_chat\b/i.test(command)
+}
+
+const TOOL_PATTERN = /computer[_-]?use|browser|chrome|\bcua\b|cua_|playwright|screenshot|mouse|keyboard/i
+
+function toolNames(server) {
+  if (Array.isArray(server.tools)) return server.tools.map((tool) => (typeof tool === 'string' ? tool : tool?.name ?? '')).filter(Boolean)
+  return server.tools !== null && typeof server.tools === 'object' ? Object.keys(server.tools) : []
+}
+
+/**
+ * Server-side containment from one app-server's `config/read` (with layers), `plugin/list` and `mcpServerStatus/list`
+ * results: the session-flag layer and the effective config turn the four plugins and node_repl off, `plugin/list`
+ * reports each of the four disabled, and no MCP server of theirs (nor `node_repl` or `cua_repl`) runs, nor is any
+ * computer-use or browser tool listed. `ok` only when every check holds; the rest names what each saw (never a
+ * connector's tool list).
+ */
+export function containmentSummary({ config, plugins, mcp }) {
+  const layer = (config?.layers ?? []).find((entry) => entry?.name?.type === 'sessionFlags') ?? null
+  const pluginStates = pluginStatesOf(plugins, layer?.config ?? {}, config?.config ?? {})
+  const servers = serversOf(mcp)
+  const forbidden = servers.filter(forbiddenServer)
+  const toolMatches = servers.flatMap((server) => server.tools.filter((tool) => TOOL_PATTERN.test(tool)).map((tool) => `${server.name}/${tool}`))
+  const nodeRepl = servers.find((server) => server.name === 'node_repl') ?? null
+  const checks = { ...flagChecks(layer), ...serverChecks(pluginStates, forbidden, toolMatches) }
+  return {
+    ok: Object.values(checks).every(Boolean), checks, plugins: pluginStates,
+    nodeRepl: nodeRepl && { runtimeStatus: nodeRepl.runtimeStatus, tools: nodeRepl.tools.length },
+    servers: servers.map(({ name, pluginId, runtimeStatus, tools }) => ({ name, pluginId, runtimeStatus, toolCount: tools.length })),
+    forbidden: forbidden.map(({ name, pluginId, runtimeStatus }) => ({ name, pluginId, runtimeStatus })), toolMatches
+  }
+}
+
+/** The session-flag layer the `-c` overrides make: node_repl off, app access denied, no notify hook. */
+function flagChecks(layer) {
+  const flags = layer?.config ?? {}
+  return {
+    sessionFlagLayer: layer !== null,
+    nodeReplOffInSessionFlags: flags.mcp_servers?.node_repl?.enabled === false,
+    appAccessDenied: flags.computer_use?.default_app_access === 'deny',
+    notifyEmpty: Array.isArray(flags.notify) && flags.notify.length === 0
+  }
+}
+
+/** The four plugins off in the flags, the effective config and `plugin/list`, and no server or tool of theirs. */
+function serverChecks(pluginStates, forbidden, toolMatches) {
+  return {
+    pluginsOffInSessionFlags: pluginStates.every((plugin) => plugin.sessionFlag),
+    pluginsOffEffective: pluginStates.every((plugin) => plugin.effective),
+    pluginListDisabled: pluginStates.every((plugin) => plugin.listed && plugin.enabled === false),
+    noForbiddenServer: forbidden.length === 0,
+    noComputerOrBrowserTool: toolMatches.length === 0
+  }
+}
+
+/** Each of the four plugins: listed by `plugin/list` and enabled or not, and off in the session flags and the effective config. */
+function pluginStatesOf(plugins, flags, effective) {
+  const listed = (plugins?.marketplaces ?? []).flatMap((marketplace) => marketplace.plugins ?? [])
+  return LIVE_DISABLED_PLUGIN_IDS.map((id) => {
+    const plugin = listed.find((entry) => entry.id === id)
+    return { id, listed: plugin !== undefined, enabled: plugin === undefined ? null : plugin.enabled, sessionFlag: flags.plugins?.[id]?.enabled === false, effective: effective.plugins?.[id]?.enabled === false }
+  })
+}
+
+function serversOf(mcp) {
+  return (mcp?.data ?? []).map((server) => ({ name: server.name, pluginId: server.pluginId ?? null, runtimeStatus: server.runtimeStatus ?? null, tools: toolNames(server) }))
+}
+
+/** A server of the four plugins, or node_repl or cua_repl, that is not disabled or offers tools. */
+function forbiddenServer(server) {
+  const theirs = LIVE_DISABLED_PLUGIN_IDS.includes(server.pluginId) || /^(?:node_repl|cua_repl)$/.test(server.name)
+  return theirs && (server.runtimeStatus !== 'disabled' || server.tools.length > 0)
+}
+
+/** The pids of `rows` under `rootPid`, the root included. */
+function descendants(rows, rootPid) {
+  const tree = new Set(rows.some((row) => row.ProcessId === rootPid) ? [rootPid] : [])
+  let size = -1
+  while (tree.size !== size) {
+    size = tree.size
+    for (const row of rows) if (tree.has(row.ParentProcessId) && row.ProcessId !== row.ParentProcessId) tree.add(row.ProcessId)
+  }
+  return tree
+}
+
+/**
+ * The processes in `table` (`Win32_Process` rows: ProcessId, ParentProcessId, Name, CommandLine) under `rootPid`,
+ * the root included, plus any Codex process whose command line names `threadId` (a terminal's `codex resume`).
+ */
+export function processTree(table, rootPid, threadId = null) {
+  const rows = Array.isArray(table) ? table : [table]
+  const tree = descendants(rows, rootPid)
+  const resumes = (row) => threadId !== null && /^codex(?:\.exe)?$/i.test(row.Name ?? '') && (row.CommandLine ?? '').includes(threadId)
+  return rows.filter((row) => tree.has(row.ProcessId) || resumes(row))
+    .map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId, name: row.Name, commandLine: row.CommandLine ?? null }))
+}
