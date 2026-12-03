@@ -27,10 +27,20 @@
   pointer-events: none;
 }
 
+/* The viewscreen's window and the banner area sit above the scene (sprites, bubbles, effects, shade), so nothing in
+   the room covers the Shrine. The banner area itself lets clicks through to the room except on its banners. */
 .cc-chamber .cc-viewscreen-window {
   position: absolute;
+  z-index: 1;
   overflow: hidden;
   border-radius: 4px;
+}
+
+.cc-chamber .cc-banners {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  pointer-events: none;
 }
 
 /* A glowing noosphere conduit from the helm's cogitator to the comms pane at the room's right edge. */

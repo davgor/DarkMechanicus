@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { checkDraft, chooseArchetype, moveSlot, newDraft, type FoundCultDraft } from './foundCultForm'
+import { cultView } from '../__mocks__/fakeCults'
+import { JOB_HUNT_CHARTER_TEMPLATE } from '../../../shared/cults/archetypes'
+import { checkDraft, chooseArchetype, draftOf, insertTemplate, moveSlot, newDraft, offersTemplate, type FoundCultDraft } from './foundCultForm'
 
 const ready = (patch: Partial<FoundCultDraft> = {}): FoundCultDraft => ({ ...newDraft('Magos Cawl', null), name: 'Shrine Builders', charter: 'Build it.', ...patch })
 
@@ -32,5 +34,53 @@ describe('checkDraft refusals', () => {
 
   it('saves the parsed timings once nothing is refused', () => {
     expect(checkDraft(ready({ acolyteGrace: '45s', magosWindow: '10m' })).input).toMatchObject({ acolyteGraceMs: 45_000, magosWindowMs: 600_000 })
+  })
+})
+
+describe('checkDraft documents and portfolio folders', () => {
+  const kept = { id: 'cd_01m8kept0000000000000000000', name: 'resume.pdf', mime: 'application/pdf' as const, bytes: 1024 }
+
+  it('starts a new cult with none, and sends them through the definition in order', () => {
+    expect(checkDraft(ready()).input).toMatchObject({ documents: [], portfolioFolders: [] })
+    const second = { ...kept, id: 'cd_01m8second000000000000000' }
+    expect(checkDraft(ready({ documents: [kept, second], portfolioFolders: ['/b', '/a'] })).input)
+      .toMatchObject({ documents: [kept.id, second.id], portfolioFolders: ['/b', '/a'] })
+  })
+
+  it('loads an edited cult’s documents and folders as copies, and omits a removed document', () => {
+    const cult = cultView({ documents: [kept], portfolioFolders: ['/home/u/work'] })
+    const draft = draftOf(cult)
+    expect(draft.documents).toEqual([kept])
+    expect(draft.documents[0]).not.toBe(cult.documents[0])
+    expect(draft.portfolioFolders).not.toBe(cult.portfolioFolders)
+    expect(checkDraft({ ...draft, documents: [] }).input).toMatchObject({ documents: [], portfolioFolders: ['/home/u/work'] })
+  })
+})
+
+describe('Job hunt drafts', () => {
+  const resume = { id: 'cd_01m8resume00000000000000000', name: 'resume.pdf', mime: 'application/pdf' as const, bytes: 1024 }
+
+  it('fills an empty charter with the template and starts with No folder', () => {
+    const draft = chooseArchetype({ ...newDraft('Magos Cawl', '/home/u/code/alpha'), charter: '  ' }, 'job_hunt')
+    expect(draft.charter).toBe(JOB_HUNT_CHARTER_TEMPLATE)
+    expect(draft.folderPath).toBeNull()
+    expect(offersTemplate(draft)).toBe(false)
+  })
+
+  it('never overwrites a written charter, and offers Insert template instead', () => {
+    const draft = chooseArchetype(ready(), 'job_hunt')
+    expect(draft.charter).toBe('Build it.')
+    expect(offersTemplate(draft)).toBe(true)
+    expect(insertTemplate(draft.charter)).toBe(`Build it.\n\n${JOB_HUNT_CHARTER_TEMPLATE}`)
+    expect(offersTemplate({ ...draft, charter: insertTemplate(draft.charter) })).toBe(false)
+    expect(offersTemplate(chooseArchetype(draft, 'general'))).toBe(false)
+  })
+
+  it('refuses Save without a resume, and accepts one with it', () => {
+    const draft = chooseArchetype(ready(), 'job_hunt')
+    const refused = checkDraft(draft)
+    expect(refused.input).toBeNull()
+    expect(refused.errors.documents).toBe('Add your resume (PDF, DOCX, TXT or Markdown).')
+    expect(checkDraft({ ...draft, documents: [resume] }).input).toMatchObject({ archetype: 'job_hunt', scope: 'sanctum', documents: [resume.id] })
   })
 })

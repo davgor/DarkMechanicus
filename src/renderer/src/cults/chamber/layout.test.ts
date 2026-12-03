@@ -4,6 +4,35 @@ import { chamberLayout, MAX_CONSOLES, spriteScaleFor, type ChamberLayout, type R
 import { PROPS, ROOMS } from './testFixtures'
 
 const right = (rect: Rect): number => rect.x + rect.width
+const intersects = (a: Rect, b: Rect): boolean =>
+  a.x < right(b) && b.x < right(a) && a.y < b.y + b.height && b.y < a.y + a.height
+
+/** The window is at least half the room wide when W/H ≤ 1.9, else at least 0.45 of the floor line tall. */
+function expectReadableWindow(layout: ChamberLayout): void {
+  const { size, floorY, viewscreen: { window } } = layout
+  if (size.width / size.height <= 1.9) expect(window.width).toBeGreaterThanOrEqual(size.width * 0.5)
+  else expect(window.height).toBeGreaterThanOrEqual(floorY * 0.45)
+}
+
+/** The window lies inside the room and the frame's art overlaps no door, console, pad or helm. */
+function expectWindowClear(layout: ChamberLayout): void {
+  const { size, viewscreen: { window } } = layout
+  expect(window.x).toBeGreaterThanOrEqual(0)
+  expect(window.y).toBeGreaterThanOrEqual(0)
+  expect(right(window)).toBeLessThanOrEqual(size.width + 1e-6)
+  expect(window.y + window.height).toBeLessThanOrEqual(layout.floorY)
+  const fixed = [layout.door, layout.teleportPad, layout.helm, ...layout.consoles].map((prop) => prop.bounds)
+  for (const bounds of fixed) expect(intersects(layout.viewscreen.window, bounds)).toBe(false)
+}
+
+/** The banner area is inside the room and never over the window. */
+function expectBannersClear(layout: ChamberLayout): void {
+  const { banners, size, viewscreen: { window } } = layout
+  expect(intersects(banners, window)).toBe(false)
+  expect(banners.x).toBeGreaterThanOrEqual(0)
+  expect(banners.y + banners.height).toBeLessThanOrEqual(size.height)
+  expect(right(banners)).toBeLessThanOrEqual(size.width)
+}
 
 /** Door, consoles with their operator spots, pad and the helm's Magos reserve, left to right, never overlapping. */
 function expectSpacedLeftToRight(layout: ChamberLayout): void {
@@ -78,17 +107,46 @@ describe('chamberLayout with the measured props.json', () => {
   })
 })
 
-describe('chamberLayout surfaces and scale', () => {
+describe('chamberLayout viewscreen and banners', () => {
+  const readableRooms = [...ROOMS, { width: 840, height: 650 }, { width: 605, height: 486 }, { width: 989, height: 892 },
+    { width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 400, height: 300 }, { width: 3840, height: 1600 }]
 
-  it.each(ROOMS)('puts the viewscreen in the back wall upper middle third at %o', (size) => {
-    const { viewscreen, floorY } = chamberLayout(size, PROPS, 6)
-    expect(viewscreen.rect.x).toBeGreaterThanOrEqual(size.width / 3)
-    expect(viewscreen.rect.x + viewscreen.rect.width).toBeLessThanOrEqual(size.width * 2 / 3)
-    expect(viewscreen.rect.y).toBeGreaterThanOrEqual(0)
-    expect(viewscreen.rect.y + viewscreen.rect.height).toBeLessThanOrEqual(floorY / 3)
-    expect(viewscreen.window.x).toBeGreaterThan(viewscreen.rect.x)
-    expect(viewscreen.window.x + viewscreen.window.width).toBeLessThan(viewscreen.rect.x + viewscreen.rect.width)
+  it.each(readableRooms)('makes the viewscreen window readable, inside the room and clear of every prop at %o', (size) => {
+    for (const props of [PROPS, measured]) {
+      for (const count of [1, 6, 24]) {
+        const layout = chamberLayout(size, props, count)
+        expectReadableWindow(layout)
+        expectWindowClear(layout)
+        expectBannersClear(layout)
+      }
+    }
   })
+
+  it('gives the 840x650 fixture room a window at least 420 px wide', () => {
+    expect(chamberLayout({ width: 840, height: 650 }, PROPS, 6).viewscreen.window.width).toBeGreaterThanOrEqual(420)
+    expect(chamberLayout({ width: 840, height: 650 }, measured, 6).viewscreen.window.width).toBeGreaterThanOrEqual(420)
+  })
+
+  it('puts banners top-left beside a window that leaves room, else below it', () => {
+    const wide = chamberLayout({ width: 1920, height: 800 }, measured, 6)
+    expect(wide.banners).toMatchObject({ x: 8, y: 8 })
+    expect(right(wide.banners)).toBeLessThanOrEqual(wide.viewscreen.window.x - 8)
+    const narrow = chamberLayout({ width: 840, height: 650 }, measured, 6)
+    expect(narrow.banners.x).toBe(8)
+    expect(narrow.banners.y).toBeCloseTo(narrow.viewscreen.window.y + narrow.viewscreen.window.height + 8, 6)
+  })
+
+  it('keeps the viewscreen frame no wider than the room and centred on a window inside its art', () => {
+    for (const size of ROOMS) {
+      const { viewscreen } = chamberLayout(size, PROPS, 6)
+      expect(viewscreen.window.x).toBeGreaterThan(viewscreen.rect.x)
+      expect(right(viewscreen.window)).toBeLessThan(right(viewscreen.rect))
+      expect(viewscreen.rect.width).toBeLessThanOrEqual(size.width)
+    }
+  })
+})
+
+describe('chamberLayout surfaces and scale', () => {
 
   it.each(ROOMS)('gives the motion engine only the console tops as platforms, never the helm, at %o', (size) => {
     const layout = chamberLayout(size, PROPS, 6)

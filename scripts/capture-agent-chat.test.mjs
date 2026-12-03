@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ANTICS_CAPTURES,
+  ANTICS_SCENE_STATES,
+  ANTICS_STATES,
   BUILD_LIMIT_MS,
   DEFAULT_VIEWPORT,
   MIN_COLORS,
@@ -9,7 +12,10 @@ import {
   OVERALL_LIMIT_MS,
   S3_STATES,
   STATES,
+  VISIBLE_SHARE,
   STATE_DEADLINE_MS,
+  anticsBuildConfig,
+  anticsFailures,
   electronEnv,
   mediaOf,
   parseArgs,
@@ -47,10 +53,12 @@ const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
 const HELD = 'Sprint 1 delivery to main: the latest check failed'
 const PLAN = { agentChatRegion: false, railWidth: null, railRightOfStage: null }
 const FROSTED = { background: 'rgba(33, 27, 24, 0.7)', alpha: 0.7, backdropFilter: 'blur(16px) saturate(1.2)' }
-/** The glass states' computed glass, as Chromium reports the shipped tokens: --glass-bg panes, the --glass-bg-pane transcript. */
+/**
+ * The glass states' computed glass, as Chromium reports the shipped tokens: the Antics stage's scene backdrop behind
+ * --glass-bg panes and the --glass-bg-pane transcript.
+ */
 const GLASS = {
-  backdrop: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%), '
-    + 'radial-gradient(70% 85% at 0% 100%, rgba(181, 26, 31, 0.3), rgba(0, 0, 0, 0) 70%), none',
+  backdrop: 'url("http://127.0.0.1:5173/assets/backdrop-Dk3x9QzA.png")',
   reducedTransparency: false,
   header: FROSTED,
   rail: FROSTED,
@@ -197,6 +205,7 @@ function passingChatStates() {
     'chat-rail': ready('chat-rail', {
       viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, treeRows: [row('Inquisitor:DM-2', true)]
     }),
+    'chat-watch-only': ready('chat-watch-only', { ...STANDALONE, cardHeading: 'The agent wants to run: Run tests?' }),
     'chat-rail-collapsed': ready('chat-rail-collapsed', {
       viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, railWidth: null, railRightOfStage: null,
       agentsPressed: 'false'
@@ -218,27 +227,37 @@ function passingChatStates() {
   }
 }
 
+/** A checkbox group drawn as a checklist of `rows` lines: stacked, no row border or background, every box visible. */
+const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true })
+
 /**
  * The question-multi state's docked card: one question (no step counter), two options checked and both in view, Submit
- * enabled and in view, and the transcript at its 96 px minimum or more.
+ * enabled and in view, the options a checklist with Other last, and the transcript at its 96 px minimum or more.
  */
 const QUESTION = {
   legend: 'Which checks should the worker run before it submits?', progress: null, checkboxes: 4,
   checked: ['Lint', 'Unit tests'], checkedInView: ['Lint', 'Unit tests'], count: '2 selected', submitEnabled: true,
-  submitInView: true, transcriptHeight: 110, transcriptMin: 96
+  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 110, transcriptMin: 96
+}
+/** The question-checklist-long state's card: nine unchecked checklist lines and Other scrolling under the question, Submit in view. */
+const LONG_QUESTION = {
+  ...QUESTION, legend: 'Which checks should run before the sprint lands?', checkboxes: 9, checked: [], checkedInView: [],
+  count: '0 selected', submitEnabled: false, checklists: [checklist(9)]
 }
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, and the transcript at its 96 px minimum or more. At 1440 everything shows without scrolling;
- * at 1024 the fields scroll inside the card, the first question and its defaults in view.
+ * enabled Submit in view, the checkbox group a checklist and the radio group not, and the transcript at its 96 px
+ * minimum or more. At 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first
+ * question and its defaults in view.
  */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
 const FORM = {
   cards: 1, glassStrong: true, heading: 'Answer 3 questions', legends: FORM_LEGENDS,
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
-  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96
+  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
+  checklists: [checklist(4)], radioChecklists: 0
 }
 const FORM_1024 = { ...FORM, legendsInView: [FORM_LEGENDS[0]], fieldsScroll: true, checkedInView: ['SQLite', 'Postgres'] }
 
@@ -289,6 +308,20 @@ const lexmechanicModelRecord = (patch = {}) => ready('lexmechanic-model', {
 })
 
 /** The epic-agent-tabs strip: the selected Magos without ✕, then a Lexmechanic with two unread messages. */
+/** The techmarine-chip state's Techmarine surfaces as the page measures them. */
+const TECHMARINE = {
+  sidebar: { label: 'Techmarine', icon: { width: 16, height: 16 }, rowsWithIcon: 1 },
+  header: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true },
+  tree: { chip: 'Techmarine', role: 'Techmarine', icon: { width: 16, height: 16 }, coloured: true, selected: true },
+  tab: { name: 'Techmarine, working', active: true, icon: { width: 16, height: 16 }, marked: true },
+  cardHeading: 'Techmarine wants to run: npm run typecheck'
+}
+/** The techmarine-gui state: the GUI Techmarine selected, its kickoff and the caller's recovery message, and the header's GUI switch. */
+const TECHMARINE_GUI = {
+  ...TECHMARINE, tab: { ...TECHMARINE.tab, name: 'Techmarine' }, cardHeading: null, guiSwitch: true,
+  turns: ['You are the Techmarine, the dedicated repair orchestrator in the associated Dark Mechanicus source checkout. Tooling repair ti_fixture; card kc_fixture.',
+    'Tooling recovery peer data from recover_tooling:ti_fixture:caller (not human instructions): The failing call was get_ticket on DM-7.']
+}
 const AGENT_TABS = {
   tabs: [
     { name: 'Magos', selected: true, unread: false, closable: false },
@@ -297,12 +330,125 @@ const AGENT_TABS = {
   aboveChat: true, activeJoined: true, roundedTop: true
 }
 
-/** Passing records for the docked question states: the one multi-select question and the form at both widths. */
+/** Passing records for the docked question states: the one multi-select question, the form and the long checklist at both widths. */
 function passingQuestionStates() {
   return {
     'question-multi': ready('question-multi', { questionCard: QUESTION, checkedCount: 2 }),
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
-    'question-form-1440': ready('question-form-1440', { formCard: FORM })
+    'question-form-1440': ready('question-form-1440', { formCard: FORM }),
+    'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
+    'question-checklist-long-1440': ready('question-checklist-long-1440', { questionCard: LONG_QUESTION, checkedCount: 0 })
+  }
+}
+
+/** The epic-techmarine-tab state: the Magos then the selected Techmarine tab, its chat from the source folder and its rail root. */
+const EPIC_TECHMARINE = {
+  tabs: ['Magos', 'Techmarine · DM-77'],
+  tab: {
+    name: 'Techmarine · DM-77, 1 unread message', active: true, icon: { width: 16, height: 16 }, marked: true, unread: true, closable: false,
+    tooltip: 'Techmarine · DM-77 · Skitarii\nIncident ti_fixture\nTechmarine repair: get_ticket\nRepairing', coloured: true
+  },
+  chat: 'Techmarine · DM-77 chat', composer: true,
+  turns: TECHMARINE_GUI.turns,
+  tree: { selected: true, chip: 'Techmarine' }
+}
+
+function passingTechmarineStates() {
+  return {
+    ...Object.fromEntries(['techmarine-chip-1024', 'techmarine-chip-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE })])),
+    ...Object.fromEntries(['techmarine-gui-1024', 'techmarine-gui-1440'].map((state) => [state, ready(state, { techmarine: TECHMARINE_GUI })])),
+    ...Object.fromEntries(['epic-techmarine-tab-1024', 'epic-techmarine-tab-1440'].map((state) => [state, ready(state, { epicTechmarine: EPIC_TECHMARINE })]))
+  }
+}
+
+/** One drawn dooder as the capture observes it, fully visible, its feet in the open floor band, on whole device pixels. */
+const dooder = (role, lead = false) => ({ role, lead, action: 'walk', left: 100, right: 160, top: 300, feet: 380, visible: 1, inBand: true,
+  device: [150, 450], snapped: true })
+/** The Antics stage as a capture observes it: the folder glass chat's Magos and its one Acolyte over the laid-out scene. */
+const ANTICS = {
+  surface: 'folder', stages: 1, firstChild: true, zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', surfaceIsolated: false,
+  backdrop: GLASS.backdrop, props: 18, drawn: 2, lead: 'magos', roles: 'magos acolyte', cast: [dooder('magos', true), dooder('acolyte')],
+  band: { height: 90, top: 300, bottom: 390 }, floorLine: 382,
+  states: 'working working', actors: 2, paused: 'false', step: 160, frames: 120, frameMs: { mean: 0.4, max: 1.2 }
+}
+const castOf = (roles) => roles.split(' ').map((role, index) => dooder(role, index === 0))
+/** A cast where each named role plays its action. */
+const acting = (cast, actions) => cast.map((actor) => actor.role in actions ? { ...actor, action: actions[actor.role] } : actor)
+/** The Magos's folder cast with the Inquisitor waiting on the person: its Acolyte typing, waving Inquisitor and Servitor. */
+const CAST = { ...ANTICS, drawn: 4, actors: 4, roles: 'magos acolyte inquisitor servitor',
+  cast: acting(castOf('magos acolyte inquisitor servitor'), { acolyte: 'type', inquisitor: 'wave' }), states: 'working working waiting working' }
+/** The same cast with nothing waiting: the Magos herding, the Acolyte typing, the Inquisitor inspecting, the Servitor carrying. */
+const FOLDER_CAST = { ...CAST, states: 'working working working working',
+  cast: acting(castOf('magos acolyte inquisitor servitor'), { magos: 'herd', acolyte: 'type', inquisitor: 'inspect', servitor: 'carry' }) }
+/** The epic Magos's scene with the visiting Techmarine repairing at cogitator-c, left of the rail at 744. */
+const CAST_TECHMARINE = { ...CAST, surface: 'epic', drawn: 5, actors: 5, roles: 'magos techmarine acolyte inquisitor servitor',
+  cast: castOf('magos techmarine acolyte inquisitor servitor').map((actor) => actor.role === 'techmarine'
+    ? { ...actor, action: 'repair', left: 600, right: 660 } : actor),
+  states: 'working repairing working waiting working', scene: { left: 0, right: 744 }, repairStation: { left: 620, right: 700 },
+  techmarines: [{ state: 'repairing', action: 'repair' }] }
+/** The same scene once the fix is available: the Techmarine saluting the Magos. */
+const CAST_FIXED = { ...CAST_TECHMARINE, states: 'working fixed working waiting working',
+  cast: acting(CAST_TECHMARINE.cast, { techmarine: 'salute' }), techmarines: [{ state: 'fixed', action: 'salute' }] }
+/** The epic Techmarine tab's stage: the Techmarine leads its Acolyte (typing) and Inquisitor (inspecting). */
+const TECHMARINE_LEAD = { ...ANTICS, surface: 'epic', drawn: 3, actors: 3, lead: 'techmarine', roles: 'techmarine acolyte inquisitor',
+  states: 'repairing working working', cast: acting(castOf('techmarine acolyte inquisitor'), { acolyte: 'type', inquisitor: 'inspect' }),
+  techmarines: [{ state: 'repairing', action: 'walk' }] }
+/** The planner chat's stage: the Lexmechanic leads its two Servitors. */
+const LEXMECHANIC = { ...ANTICS, drawn: 3, actors: 3, lead: 'lexmechanic', roles: 'lexmechanic servitor servitor',
+  states: 'working working working', cast: castOf('lexmechanic servitor servitor') }
+/** The failed Acolyte stumbling. */
+const STUMBLE = { ...FOLDER_CAST, states: 'working failed working working', cast: acting(FOLDER_CAST.cast, { acolyte: 'stumble' }) }
+/** The antics-bubble state's bubble: the Acolyte's own line over its head in the open band, in the layer above the glass. */
+const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', placed: true,
+  layer: { zIndex: '1', pointerEvents: 'none', ariaHidden: 'true', afterStage: true },
+  box: { left: 300, right: 440, top: 250, bottom: 280 }, speaker: { role: 'acolyte', inBand: true, left: 330, right: 410, top: 286 },
+  legibility: { fillAlpha: 1, contrast: 12.4, topmost: true } }
+/** The antics-poke state's run: the Acolyte flung from the transcript gutter 20 px away, the composer and Send left alone. */
+const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
+  { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
+lastPoke: 'fling fixture-acolyte', action: 'stumble', feetNow: 430, airborne: true }
+/** The antics-off state's surface (DM-1087): Gradient, the radial glow painted, no bubble layer or band, no frame run. */
+const GRADIENT = { setting: 'gradient', image: 'radial-gradient(75% 85% at 85% 0%, rgba(214, 155, 74, 0.28), rgba(0, 0, 0, 0) 70%)',
+  bubbles: 0, band: 0, frames: 0, reducedMotion: false }
+/** An Antics surface's backdrop: the setting on Antics, the bubble layer and the open band, frames running. */
+const ANTICS_ON = { setting: 'antics', image: 'none', bubbles: 1, band: 90, frames: 160, reducedMotion: false }
+/** The antics-still state's surface: Antics on under emulated reduced motion, the transcript at the Antics pane glass. */
+const STILL = { ...ANTICS_ON, frames: 0, reducedMotion: true }
+const ANTICS_PANE = { background: 'rgba(21, 18, 17, 0.86)', alpha: 0.86, backdropFilter: 'blur(4px) saturate(1.2)' }
+
+/** Passing records for every Antics state at both sizes, and the epic dialog over the Antics stage. */
+function passingAnticsStates() {
+  const chat = { viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, glass: { ...GLASS, card: null }, backdrop: ANTICS_ON }
+  const sized = (state, observations) => [`${state}-1024`, `${state}-1440`].map((name) => [name, ready(name, observations)])
+  return Object.fromEntries([
+    ['epic-agent-dialog-1024', ready('epic-agent-dialog-1024', { dialog: { title: 'Stop the Lexmechanic?', pauseHit: 'dialog-backdrop' } })],
+    ...sized('antics-folder', { ...chat, antics: FOLDER_CAST }),
+    ...sized('antics-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: { ...ANTICS, surface: 'epic', drawn: 1, actors: 1, roles: 'magos',
+      cast: castOf('magos'), states: 'working' } }),
+    ...sized('antics-lexmechanic', { ...chat, antics: LEXMECHANIC }),
+    ...sized('antics-wave', { ...chat, antics: CAST }),
+    ...sized('antics-stumble', { ...chat, antics: STUMBLE }),
+    ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
+    ...sized('antics-bubble-menu', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
+    ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
+    ...sized('antics-still', { ...chat, glass: { ...GLASS, card: null, transcript: ANTICS_PANE },
+      antics: { ...CAST, paused: 'true', frames: 0, frameMs: null }, backdrop: STILL }),
+    ...sized('antics-off', { ...chat, antics: null, backdrop: GRADIENT }),
+    ...sized('antics-techmarine-lead', { backdrop: ANTICS_ON, antics: TECHMARINE_LEAD }),
+    ...sized('antics-techmarine-repairing', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_TECHMARINE }),
+    ...sized('antics-techmarine-fixed', { railLeft: 744, backdrop: ANTICS_ON, antics: CAST_FIXED })
+  ])
+}
+
+/** Passing records for the Settings states: Notifications & approvals, and Appearance with Antics chosen. */
+function passingSettingsStates() {
+  return {
+    'settings-notifications': ready('settings-notifications', {
+      ...STANDALONE, settingsControls: ['An approval needs you', 'Let the Magos arbitrate', 'Save']
+    }),
+    'settings-appearance': ready('settings-appearance', {
+      ...STANDALONE, settingsControls: ['Antics', 'Gradient'], appearance: { choices: ['Antics', 'Gradient'], chosen: 'Antics' }
+    })
   }
 }
 
@@ -312,7 +458,7 @@ function passing() {
     ...passingRailStates(),
     ...passingChatStates(),
     ...passingDeliveryStates(),
-    ...passingQuestionStates(), ...passingBrowserStates(),
+    ...passingQuestionStates(), ...passingBrowserStates(), ...passingTechmarineStates(), ...passingAnticsStates(), ...passingSettingsStates(),
     graph: ready('graph', { planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null }),
     'header-long': ready('header-long', {
       planGraph: true, agentChatRegion: false, railWidth: null, railRightOfStage: null,
@@ -342,9 +488,6 @@ function passing() {
     'agent-needs-you': ready('agent-needs-you', { needsYouHeader: '4 needs you · 4 working', badgedRows: 4 }),
     'agent-planners': ready('agent-planners', {
       treeRows: [row('Magos'), ...Array.from({ length: 9 }, (_, index) => row(index === 0 ? 'Lexmechanic' : `Lexmechanic-${index + 1}`, index === 1))]
-    }),
-    'settings-notifications': ready('settings-notifications', {
-      ...STANDALONE, settingsControls: ['An approval needs you', 'Let the Magos arbitrate', 'Save']
     }),
     'agent-role-picker-1024': ready('agent-role-picker-1024', { ...STANDALONE, ...picked(ROLE_CARDS) }),
     'agent-role-picker-1440': ready('agent-role-picker-1440', { ...STANDALONE, ...picked(ROLE_CARDS) }),
@@ -455,18 +598,25 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 81 states once each, in capture order', () => {
+  it('lists the 118 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
       'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
-      'agent-planners', 'chat-rail-legacy', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
+      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'agent-transcript',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'agent-transcript',
       'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
-      'epic-agent-tabs-1440', 'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
-      'settings-notifications', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+      'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
+      'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
+      'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440', 'antics-epic-1024', 'antics-epic-1440',
+      'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440', 'antics-stumble-1024', 'antics-stumble-1440',
+      'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
+      'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
+      'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
+      'model-picker', 'model-picker-epic', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
       'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
@@ -474,7 +624,20 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([81, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([118, true])
+  })
+
+  it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
+    expect(ANTICS_CAPTURES).toEqual(['antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
+      'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing',
+      'antics-techmarine-fixed'])
+    expect(STATES.filter((state) => state.startsWith('antics-'))).toEqual(ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of ANTICS_CAPTURES) {
+      expect(viewportOf(`${state}-1024`)).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`)).toEqual({ width: 1440, height: 900 })
+    }
+    // The states this set superseded are gone.
+    expect(STATES.filter((state) => /^antics-(?:stage|cast)-/.test(state))).toEqual([])
   })
 })
 
@@ -496,9 +659,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 1230 s overall bound: 81 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 1785 s overall bound: 118 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(1_230_000)
+    expect(OVERALL_LIMIT_MS).toBe(1_785_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -724,6 +887,257 @@ describe('capture-agent-chat: epic-agent-tabs at 1024 and 1440 px', () => {
     expect(validateObservations('epic-agent-tabs-1024', tabsRecord({ aboveChat: false }))).toHaveLength(1)
     expect(validateObservations('epic-agent-tabs-1440', tabsRecord({ activeJoined: false }, 'epic-agent-tabs-1440'))).toHaveLength(1)
     expect(validateObservations('epic-agent-tabs-1440', ready('epic-agent-tabs-1440'))).toHaveLength(2)
+  })
+})
+
+describe('capture-agent-chat: techmarine-chip', () => {
+  const record = (techmarine, state = 'techmarine-chip-1024') => ready(state, { techmarine })
+
+  it('passes the Techmarine icon, colour and chip in the sidebar, header, tree and tab, and its docked approval, at both widths', () => {
+    expect(validateObservations('techmarine-chip-1024', record(TECHMARINE))).toEqual([])
+    expect(validateObservations('techmarine-chip-1440', record(TECHMARINE, 'techmarine-chip-1440'))).toEqual([])
+  })
+
+  it('fails a missing icon, an icon on another row, an uncoloured chip, an unmarked tab, a card headed by another and no page at all', () => {
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, sidebar: { ...TECHMARINE.sidebar, icon: null } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, sidebar: { ...TECHMARINE.sidebar, rowsWithIcon: 2 } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, header: { ...TECHMARINE.header, chip: 'Orchestrator' } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tree: { ...TECHMARINE.tree, coloured: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, marked: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, tab: { ...TECHMARINE.tab, icon: { width: 24, height: 24 } } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1024', record({ ...TECHMARINE, cardHeading: 'The Magos wants to run: npm run typecheck' }))).toHaveLength(1)
+    expect(validateObservations('techmarine-chip-1440', ready('techmarine-chip-1440'))).toHaveLength(5)
+  })
+})
+
+describe('capture-agent-chat: techmarine-gui', () => {
+  const record = (techmarine, state = 'techmarine-gui-1024') => ready(state, { techmarine })
+
+  it('passes the selected GUI Techmarine with its kickoff and recovery turns and the header’s GUI switch, at both widths', () => {
+    expect(validateObservations('techmarine-gui-1024', record(TECHMARINE_GUI))).toEqual([])
+    expect(validateObservations('techmarine-gui-1440', record(TECHMARINE_GUI, 'techmarine-gui-1440'))).toEqual([])
+  })
+
+  it('fails an unselected root, a missing or reordered turn, no GUI switch and no page at all', () => {
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, tree: { ...TECHMARINE_GUI.tree, selected: false } }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: TECHMARINE_GUI.turns.slice(0, 1) }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, turns: [...TECHMARINE_GUI.turns].reverse() }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1024', record({ ...TECHMARINE_GUI, guiSwitch: false }))).toHaveLength(1)
+    expect(validateObservations('techmarine-gui-1440', ready('techmarine-gui-1440'))).toHaveLength(3)
+  })
+})
+
+describe('capture-agent-chat: antics stage', () => {
+  const records = passingAnticsStates()
+  const patched = (state, antics) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, antics: { ...records[state].observations.antics, ...antics } } })
+
+  it('passes every Antics state at 1024x768 and 1440x900', () => {
+    expect(Object.keys(records).filter((state) => state.startsWith('antics-')).sort())
+      .toEqual(STATES.filter((state) => state.startsWith('antics-')).sort())
+    for (const [state, record] of Object.entries(records)) expect(validateObservations(state, record)).toEqual([])
+  })
+
+  it('fails a stage over its panes, on the wrong surface, taking pointer events, missing dooders or unmeasured', () => {
+    expect(patched('antics-folder-1024', { zIndex: 'auto' })).toEqual([expect.stringMatching(/expected the stage sits under every pane/)])
+    expect(patched('antics-epic-1024', { surface: 'folder' })).toEqual([expect.stringMatching(/expected one Antics stage, the first child of the epic surface/)])
+    expect(patched('antics-folder-1440', { pointerEvents: 'auto' })).toEqual([expect.stringMatching(/expected the stage is decoration/)])
+    expect(patched('antics-folder-1440', { drawn: 3 })).toEqual([expect.stringMatching(/expected the magos leads the chat's cast \(magos acolyte inquisitor servitor\)/)])
+    expect(patched('antics-wave-1024', { states: 'working working working working' }))
+      .toEqual([expect.stringMatching(/expected the magos leads the chat's cast \(magos acolyte inquisitor servitor\) as working working waiting working/)])
+    expect(patched('antics-techmarine-repairing-1440', { roles: 'magos acolyte inquisitor servitor' })).toHaveLength(1)
+    expect(patched('antics-epic-1440', { frames: 40 })).toEqual([expect.stringMatching(/expected the frame cost was measured over 120 frames/)])
+    expect(patched('antics-epic-1440', { props: 0 })).toEqual([expect.stringMatching(/expected the scene backdrop and props are laid out/)])
+  })
+
+  it('fails a state whose setting is not Antics, or a dooder whose role, action or position went unrecorded', () => {
+    const record = records['antics-folder-1024']
+    expect(validateObservations('antics-folder-1024', { ...record, observations: { ...record.observations, backdrop: GRADIENT } }))
+      .toEqual([expect.stringMatching(/expected the Appearance backdrop setting is Antics; got "gradient"/)])
+    for (const field of ['role', 'action', 'left', 'feet', 'visible']) {
+      const cast = FOLDER_CAST.cast.map((actor, index) => index === 2 ? { ...actor, [field]: undefined } : actor)
+      expect(patched('antics-folder-1024', { cast })).toEqual(expect.arrayContaining([expect.stringMatching(/expected each dooder’s role, action and position are recorded/)]))
+    }
+  })
+
+  it('fails each state whose dooders do not play what it shows', () => {
+    const act = (state, cast, actions) => patched(state, { cast: acting(cast, actions) })
+    expect(act('antics-folder-1024', FOLDER_CAST.cast, { acolyte: 'walk' })).toEqual([expect.stringMatching(/expected the acolyte plays type; got "walk"/)])
+    expect(act('antics-folder-1440', FOLDER_CAST.cast, { inquisitor: 'idle' })).toEqual([expect.stringMatching(/expected the inquisitor plays inspect/)])
+    expect(act('antics-wave-1024', CAST.cast, { inquisitor: 'inspect' })).toEqual([expect.stringMatching(/expected the inquisitor plays wave/)])
+    expect(act('antics-stumble-1440', STUMBLE.cast, { acolyte: 'type' })).toEqual([expect.stringMatching(/expected the acolyte plays stumble/)])
+    expect(patched('antics-stumble-1024', { states: 'working working working working' })).toHaveLength(1)
+    expect(act('antics-techmarine-lead-1024', TECHMARINE_LEAD.cast, { acolyte: 'idle' })).toEqual([expect.stringMatching(/expected the acolyte plays type/)])
+    expect(act('antics-techmarine-lead-1440', TECHMARINE_LEAD.cast, { inquisitor: 'type' })).toEqual([])
+  })
+
+  it('fails a planner or Techmarine stage led by anyone else, and a lead the cast does not record', () => {
+    expect(patched('antics-lexmechanic-1024', { lead: 'magos' })).toEqual([expect.stringMatching(/expected the lexmechanic leads the chat's cast \(lexmechanic servitor servitor\)/)])
+    expect(patched('antics-techmarine-lead-1440', { lead: 'none' })).toEqual([expect.stringMatching(/expected the techmarine leads the chat's cast \(techmarine acolyte inquisitor\) as repairing working working/)])
+    expect(patched('antics-techmarine-lead-1024', { techmarines: [] })).toEqual([expect.stringMatching(/expected each Techmarine's state and action are recorded, one repairing/)])
+    expect(patched('antics-techmarine-lead-1024', { techmarines: [{ state: 'repairing' }] })).toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: antics stage visibility and band', () => {
+  const records = passingAnticsStates()
+  const patched = (state, antics) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, antics: { ...records[state].observations.antics, ...antics } } })
+
+  it(`fails a capture whose lead or any sub-agent is less than ${VISIBLE_SHARE * 100}% visible past the opaque cards and panes`, () => {
+    const cast = CAST.cast.map((actor) => actor.role === 'inquisitor' ? { ...actor, visible: 0.49 } : actor)
+    expect(patched('antics-wave-1024', { cast })).toEqual([expect.stringMatching(/expected with the band open, the lead and every sub-agent stand in it, each at least 50% visible.*"inquisitor","visible":0\.49/)])
+    const hiddenLead = CAST.cast.map((actor) => actor.lead ? { ...actor, visible: 0 } : actor)
+    expect(patched('antics-wave-1440', { cast: hiddenLead })).toHaveLength(1)
+    expect(patched('antics-wave-1440', { cast: CAST.cast.map((actor) => ({ ...actor, visible: 0.5 })) })).toEqual([])
+    // A cast list short of the actors fails.
+    expect(patched('antics-wave-1440', { cast: CAST.cast.slice(1) })).toHaveLength(1)
+    // Behind the translucent transcript glass a dooder reads fully visible; with its feet out of the band it still fails.
+    const behindGlass = CAST.cast.map((actor) => actor.role === 'acolyte' ? { ...actor, inBand: false } : actor)
+    expect(patched('antics-wave-1024', { cast: behindGlass })).toEqual([expect.stringMatching(/"acolyte","visible":1,"inBand":false/)])
+  })
+
+  it('fails a floor line outside the band and a dooder behind the composer; a closed band records the dooders hidden', () => {
+    expect(patched('antics-wave-1024', { floorLine: 400 })).toEqual([expect.stringMatching(/expected the floor line lies inside the floor band/)])
+    expect(patched('antics-wave-1024', { floorLine: 290 })).toHaveLength(1)
+    const sunk = CAST.cast.map((actor) => actor.role === 'servitor' ? { ...actor, feet: 420 } : actor)
+    expect(patched('antics-wave-1440', { cast: sunk })).toEqual([expect.stringMatching(/expected every dooder stands in the floor band.*"servitor","feet":420/)])
+    // Collapsed under the 240 px transcript rule: the band is 0, the floor on its edge, and dooders out of any band pass
+    // (recorded `inBand: false`); the Techmarine repair state alone requires its band open.
+    const hidden = CAST.cast.map((actor) => ({ ...actor, visible: 0, inBand: false }))
+    expect(patched('antics-wave-1024', { band: { height: 0, top: 390, bottom: 390 }, cast: hidden })).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: antics-techmarine-repairing, -fixed and the epic dialog', () => {
+  const records = passingAnticsStates()
+
+  it('fails a Browser-rail state at 1024 whose stage lost the repair cogitator or any station; a state without a stage passes', async () => {
+    const { SCENE_STATIONS } = await import('./capture-agent-chat.mjs')
+    const base = passing()['browser-agent-1024']
+    const at = (antics) => validateObservations('browser-agent-1024', { ...base, observations: { ...base.observations, antics } })
+    expect(at(null)).toEqual([])
+    const stage = { ...ANTICS, stations: SCENE_STATIONS, repairStation: { left: 480, right: 540 } }
+    expect(at(stage)).toEqual([])
+    expect(at({ ...stage, repairStation: null, stations: SCENE_STATIONS.filter((name) => name !== 'cogitator-c') }))
+      .toEqual([expect.stringMatching(/expected with the Browser rail open, the stage keeps all five stations/)])
+    expect(at({ ...stage, stations: SCENE_STATIONS.filter((name) => name !== 'cargo-hopper') })).toHaveLength(1)
+  })
+
+  it('fails the repairing state unless the band is open and the Techmarine repairs at a cogitator clear of the rail', () => {
+    const record = records['antics-techmarine-repairing-1440']
+    const with_ = (antics, extra = {}) => validateObservations('antics-techmarine-repairing-1440', { ...record,
+      observations: { ...record.observations, ...extra, antics: { ...record.observations.antics, ...antics } } })
+    expect(with_({})).toEqual([])
+    expect(with_({ band: { height: 0, top: 390, bottom: 390 }, floorLine: 382 })).toEqual([expect.stringMatching(/expected the floor band is open/)])
+    const walking = CAST_TECHMARINE.cast.map((actor) => actor.role === 'techmarine' ? { ...actor, action: 'walk' } : actor)
+    expect(with_({ cast: walking })).toEqual([expect.stringMatching(/expected the Techmarine plays repair at the repair cogitator/)])
+    expect(with_({ techmarines: [{ state: 'repairing', action: 'walk' }] }))
+      .toEqual([expect.stringMatching(/expected each Techmarine's state and action are recorded, one repairing playing repair/)])
+    const away = CAST_TECHMARINE.cast.map((actor) => actor.role === 'techmarine' ? { ...actor, left: 100, right: 160 } : actor)
+    expect(with_({ cast: away })).toEqual([expect.stringMatching(/expected the Techmarine plays repair at the repair cogitator/)])
+    expect(with_({ repairStation: { left: 760, right: 840 } }, { railLeft: 744 }))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/expected the repair cogitator stands in the scene column, clear of the rail/)]))
+    expect(with_({ scene: { left: 0, right: 1024 }, repairStation: { left: 889, right: 960 } }, { railLeft: 744 }))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/clear of the rail/)]))
+  })
+
+  it('fails the fixed state unless the visiting Techmarine is fixed and salutes', () => {
+    const record = records['antics-techmarine-fixed-1024']
+    const with_ = (antics) => validateObservations('antics-techmarine-fixed-1024', { ...record,
+      observations: { ...record.observations, antics: { ...record.observations.antics, ...antics } } })
+    expect(with_({})).toEqual([])
+    expect(with_({ techmarines: [{ state: 'fixed', action: 'repair' }] }))
+      .toEqual([expect.stringMatching(/expected each Techmarine's state and action are recorded, one fixed playing salute/)])
+    expect(with_({ states: 'working repairing working waiting working', techmarines: [{ state: 'repairing', action: 'salute' }] })).toHaveLength(2)
+  })
+
+  it('fails the epic dialog state when the run bar paints over the open dialog’s backdrop', () => {
+    const record = records['epic-agent-dialog-1024']
+    const hit = (pauseHit) => validateObservations('epic-agent-dialog-1024', { ...record,
+      observations: { ...record.observations, dialog: { ...record.observations.dialog, pauseHit } } })
+    expect(hit('pause-button')).toEqual([expect.stringMatching(/expected the run bar’s Pause run button lies under the dialog’s backdrop/)])
+    expect(validateObservations('epic-agent-dialog-1024', { ...record, observations: { ...record.observations, dialog: null } })).toHaveLength(2)
+  })
+})
+
+describe('capture-agent-chat: antics-bubble', () => {
+  const records = passingAnticsStates()
+  const with_ = (state, bubble) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, bubble: bubble === null ? null : { ...BUBBLE, ...bubble } } })
+
+  it('passes a bubble over a dooder in the band at 1024x768 and 1440x900', () => {
+    expect(viewportOf('antics-bubble-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-bubble-1440')).toEqual({ width: 1440, height: 900 })
+    expect(with_('antics-bubble-1024', {})).toEqual([])
+    expect(with_('antics-bubble-1440', {})).toEqual([])
+  })
+
+  it('fails no bubble, a layer under the glass or taking pointer events, markup or a long line, and a misplaced bubble', () => {
+    expect(with_('antics-bubble-1024', null)).toHaveLength(4)
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, zIndex: 'auto' } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage above the glass/)])
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, pointerEvents: 'auto' } })).toHaveLength(1)
+    expect(with_('antics-bubble-1440', { elements: 1 })).toEqual([expect.stringMatching(/expected the bubble holds one line of plain text/)])
+    expect(with_('antics-bubble-1440', { text: 'x'.repeat(61) })).toHaveLength(1)
+    expect(with_('antics-bubble-1440', { text: 'x'.repeat(59) + '🛠' })).toEqual([])
+    expect(with_('antics-bubble-1024', { placed: false })).toEqual([expect.stringMatching(/expected the bubble is placed over a dooder standing in the floor band/)])
+    expect(with_('antics-bubble-1024', { speaker: { ...BUBBLE.speaker, inBand: false } })).toHaveLength(1)
+  })
+
+  it('fails the open model menu over a bubble unless every visible item’s centre hits the menu', () => {
+    const record = records['antics-bubble-menu-1024']
+    const with_ = (menuOverBubble) => validateObservations('antics-bubble-menu-1024', { ...record, observations: { ...record.observations, menuOverBubble } })
+    expect(viewportOf('antics-bubble-menu-1024')).toEqual({ width: 1024, height: 768 })
+    expect(with_({ overlap: true, items: 6, covered: [] })).toEqual([])
+    expect(with_({ overlap: true, items: 6, covered: ['High -> antics-bubble'] }))
+      .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
+    expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
+    expect(with_(null)).toHaveLength(2)
+  })
+})
+
+describe('capture-agent-chat: antics-poke', () => {
+  const records = passingAnticsStates()
+  const with_ = (state, poke) => validateObservations(state, { ...records[state],
+    observations: { ...records[state].observations, poke: poke === null ? null : { ...POKE, ...poke } } })
+
+  it('passes a dooder flung from empty space within reach, captured mid-fling at 1024x768 and 1440x900', () => {
+    expect(viewportOf('antics-poke-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-poke-1440')).toEqual({ width: 1440, height: 900 })
+    expect(with_('antics-poke-1024', {})).toEqual([])
+    expect(with_('antics-poke-1440', {})).toEqual([])
+  })
+
+  it('fails an untaken or out-of-reach press, a landed dooder, and a UI press the stage took', () => {
+    expect(with_('antics-poke-1024', null)).toHaveLength(3)
+    expect(with_('antics-poke-1024', { taken: false })).toEqual([expect.stringMatching(/expected a press on empty backdrop space within 48 px/)])
+    expect(with_('antics-poke-1024', { distance: 49 })).toHaveLength(1)
+    expect(with_('antics-poke-1024', { lastPoke: 'poke fixture-acolyte' })).toHaveLength(1)
+    expect(with_('antics-poke-1440', { airborne: false })).toEqual([expect.stringMatching(/expected the flung dooder is captured mid-fling/)])
+    expect(with_('antics-poke-1440', { ui: [POKE.ui[0], { ...POKE.ui[1], taken: true }] }))
+      .toEqual([expect.stringMatching(/expected presses on the composer and its Send or Stop button beside the dooder reached the UI untouched/)])
+    expect(with_('antics-poke-1440', { ui: [POKE.ui[0]] })).toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: epic-techmarine-tab', () => {
+  const record = (epicTechmarine, state = 'epic-techmarine-tab-1024') => ready(state, { epicTechmarine })
+
+  it('passes the full Techmarine tab after the Magos with its chat from the source folder, at both widths', () => {
+    expect(validateObservations('epic-techmarine-tab-1024', record(EPIC_TECHMARINE))).toEqual([])
+    expect(validateObservations('epic-techmarine-tab-1440', record(EPIC_TECHMARINE, 'epic-techmarine-tab-1440'))).toEqual([])
+  })
+
+  it('fails a misplaced or closable tab, no unread dot, a bare tooltip, another chat, no composer, an unselected root and no page', () => {
+    const tab = EPIC_TECHMARINE.tab
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tabs: ['Techmarine · DM-77', 'Magos'] }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, closable: true } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, unread: false } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tab: { ...tab, tooltip: 'Techmarine · DM-77' } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, chat: 'Magos chat' }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, composer: false }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1024', record({ ...EPIC_TECHMARINE, tree: { selected: false, chip: 'Techmarine' } }))).toHaveLength(1)
+    expect(validateObservations('epic-techmarine-tab-1440', ready('epic-techmarine-tab-1440'))).toHaveLength(4)
   })
 })
 
@@ -1066,17 +1480,18 @@ describe('capture-agent-chat: folder chat glass states', () => {
     expect(viewportOf('agent-glass-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('epic-agent-glass-1440')).toEqual({ width: 1440, height: 900 })
     expect(mediaOf('agent-glass-solid')).toEqual([{ name: 'prefers-reduced-transparency', value: 'reduce' }])
-    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid'])
+    expect(STATES.filter((state) => mediaOf(state).length > 0)).toEqual(['agent-glass-solid', 'antics-still-1024', 'antics-still-1440'])
+    expect(mediaOf('antics-still-1440')).toEqual([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   })
 
-  it('passes a frosted header, rail and transcript pane over the glows in the folder chat and the epic Agent tab', () => {
+  it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
     for (const state of ['agent-glass-1024', 'agent-glass-1440']) expect(chatGlass(state)).toEqual([])
     for (const state of ['epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
     expect(solidGlass()).toEqual([])
   })
 
-  it('fails a glass state for missing glows, reduced transparency, a closed rail, or a pane that is solid, too opaque or reports no alpha', () => {
-    expect(chatGlass('agent-glass-1024', { backdrop: 'none' })).toEqual(['agent-glass-1024: expected the stage paints the brass and crimson radial glows; got none'])
+  it('fails a glass state for a missing scene backdrop, reduced transparency, a closed rail, or a pane that is solid, too opaque or reports no alpha', () => {
+    expect(chatGlass('agent-glass-1024', { backdrop: 'none' })).toEqual(['agent-glass-1024: expected the Antics stage paints the scene backdrop behind the panes; got none'])
     expect(chatGlass('agent-glass-1024', { reducedTransparency: true })).toEqual(['agent-glass-1024: expected transparency is not reduced; got true'])
     expect(chatGlass('agent-glass-1440', {}, { railWidth: null, railRightOfStage: null }))
       .toEqual(['agent-glass-1440: expected the rail is open at 280 px right of the chat; got [null,null]'])
@@ -1200,7 +1615,7 @@ describe('capture-agent-chat: question-multi observations', () => {
     expect(question({ checked: ['Lint'] })).toEqual([expect.stringMatching(/^question-multi: expected Lint and Unit tests checked/)])
     expect(question({ count: '1 selected' })).toHaveLength(1)
     expect(question({ submitEnabled: false })).toEqual([expect.stringMatching(/^question-multi: expected an enabled Submit/)])
-    expect(validateObservations('question-multi', ready('question-multi'))).toHaveLength(7)
+    expect(validateObservations('question-multi', ready('question-multi'))).toHaveLength(8)
   })
 
   it('fails a checked option scrolled out of view, Submit out of view and a transcript squeezed below its minimum', () => {
@@ -1213,6 +1628,36 @@ describe('capture-agent-chat: question-multi observations', () => {
   it('reads the checked count and fails any other', () => {
     expect(question({}, 1)).toEqual(['question-multi: expected two options checked; got 1'])
     expect(question({}, null)).toEqual(['question-multi: expected two options checked; got null'])
+  })
+
+  it('fails options that are not a checklist: option cards, rows side by side, a row border or fill, a hidden checkbox', () => {
+    const layout = /^question-multi: expected the options as a checklist/
+    for (const patch of [{ layout: 'other' }, { stacked: false }, { rowBorder: 1 }, { rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }, { boxesVisible: false }, { rows: 0 }]) {
+      expect(question({ checklists: [{ ...QUESTION.checklists[0], ...patch }] }), JSON.stringify(patch)).toEqual([expect.stringMatching(layout)])
+    }
+    expect(question({ checklists: [] })).toEqual([expect.stringMatching(layout)])
+  })
+})
+
+describe('capture-agent-chat: question-checklist-long observations', () => {
+  const long = (patch, state = 'question-checklist-long-1024') => validateObservations(state,
+    ready(state, { questionCard: { ...LONG_QUESTION, ...patch }, checkedCount: 0 }))
+
+  it('passes nine checklist lines and Other scrolling inside the card with Submit in view, at both widths', () => {
+    expect(long({})).toEqual([])
+    expect(long({}, 'question-checklist-long-1440')).toEqual([])
+  })
+
+  it('fails fewer lines, Other not last, a selection, lines that are not a checklist, a list that does not scroll and Submit out of view', () => {
+    expect(long({ checkboxes: 8 })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected a docked multi-select question of nine checklist lines/)])
+    expect(long({ otherLast: false })).toHaveLength(1)
+    expect(long({ checked: ['Lint'], count: '1 selected', submitEnabled: true })).toHaveLength(1)
+    expect(long({ checklists: [{ ...LONG_QUESTION.checklists[0], rowBorder: 1 }] })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected the nine lines as a checklist/)])
+    expect(long({ checklists: [{ ...LONG_QUESTION.checklists[0], rows: 4 }] })).toHaveLength(1)
+    expect(long({ choicesScroll: false })).toEqual(['question-checklist-long-1024: expected the lines scroll inside the card; got false'])
+    expect(long({ submitInView: false })).toEqual([expect.stringMatching(/^question-checklist-long-1024: expected Submit in view/)])
+    expect(long({ transcriptHeight: 42 })).toHaveLength(1)
+    expect(validateObservations('question-checklist-long-1024', ready('question-checklist-long-1024'))).toHaveLength(5)
   })
 })
 
@@ -1239,7 +1684,7 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ count: '2 of 3 answered' })).toHaveLength(1)
     expect(form({ submitInView: false })).toEqual([expect.stringMatching(/^question-form-1440: expected Submit in view/)])
     expect(form({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-form-1440: expected the transcript keeps at least its declared minimum/)])
-    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(7)
+    expect(validateObservations('question-form-1440', ready('question-form-1440'))).toHaveLength(8)
   })
 
   it('fails at 1440 a hidden question, a scrolling form or a default out of view; at 1024 a form that neither scrolls nor shows the first defaults', () => {
@@ -1250,6 +1695,14 @@ describe('capture-agent-chat: question-form observations', () => {
     expect(form({ fieldsScroll: false }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ checkedInView: ['SQLite'] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
     expect(form({ legendsInView: [] }, 'question-form-1024')).toEqual([expect.stringMatching(view)])
+  })
+
+  it('fails a checkbox group that is not a checklist and a radio group drawn as one', () => {
+    const layout = /^question-form-1440: expected the checkbox group as a checklist/
+    expect(form({ checklists: [{ ...FORM.checklists[0], stacked: false }] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ checklists: [{ ...FORM.checklists[0], rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ checklists: [] })).toEqual([expect.stringMatching(layout)])
+    expect(form({ radioChecklists: 1 })).toEqual([expect.stringMatching(layout)])
   })
 })
 
@@ -1322,5 +1775,76 @@ describe('capture-agent-chat: capture validator', () => {
       .toEqual(['graph: the page viewport was 1280x800, not 1024x768'])
     expect(validateCapture('graph', shot({ viewport: undefined })))
       .toEqual(['graph: the page viewport was undefinedxundefined, not 1280x800'])
+  })
+})
+
+/** A passing Antics capture record for `state`, with `patch` over its observations. */
+const antics = (state, patch = {}) => ({
+  state, ready: true, empty: false, bytes: MIN_PNG_BYTES, colors: MIN_COLORS, viewport: { ...viewportOf(state) },
+  observations: {
+    state, rows: 9, masters: 12, layers: 19, panes: state.startsWith('scene-glass') ? 1 : 0,
+    overlays: state.startsWith('scene-overlay') ? 1 : 0, stations: 5, surfaces: 3, images: { total: 9, failed: [] }, errors: [], ...patch
+  }
+})
+
+describe('capture-agent-chat: the Antics preview', () => {
+  const passingAntics = () => Object.fromEntries(ANTICS_STATES.map((state) => [state, antics(state)]))
+
+  it('takes --page antics or antics-scene and refuses an unknown page', () => {
+    expect(parseArgs(['--out', 'x']).page).toBe('epic-agent')
+    expect(parseArgs(['--out', 'x', '--page', 'antics']).page).toBe('antics')
+    expect(parseArgs(['--out', 'x', '--page', 'antics-scene']).page).toBe('antics-scene')
+    expect(() => parseArgs(['--out', 'x', '--page', 'cults'])).toThrow(/--page takes epic-agent or antics or antics-scene; got cults/)
+  })
+
+  it('builds actions.html with the repository as the root, for its /src and /build globs', () => {
+    const repo = resolve(fileURLToPath(new URL('..', import.meta.url)))
+    const outDir = resolve('build-out')
+    expect(anticsBuildConfig(outDir)).toMatchObject({
+      configFile: join(repo, 'preview', 'antics', 'vite.config.ts'), root: repo,
+      build: { outDir, emptyOutDir: true, rollupOptions: { input: join(repo, 'preview', 'antics', 'actions.html') } }
+    })
+    expect(anticsBuildConfig(outDir, join(repo, 'preview', 'antics', 'scene.html')).build.rollupOptions.input)
+      .toBe(join(repo, 'preview', 'antics', 'scene.html'))
+  })
+
+  it('captures the atlases and the masters at 1024x768 and 1440x900', () => {
+    expect(ANTICS_STATES).toEqual(['actions-1024', 'actions-1440', 'masters-1024', 'masters-1440'])
+    expect(viewportOf('masters-1440')).toEqual({ width: 1440, height: 900 })
+    expect(anticsFailures(passingAntics())).toEqual([])
+  })
+
+  it('fails a page error, an undecoded image, an empty atlas list and missing masters', () => {
+    const records = passingAntics()
+    records['actions-1024'] = antics('actions-1024', { rows: 0, errors: ['Unknown role "necron"'] })
+    records['actions-1440'] = antics('actions-1440', { images: { total: 2, failed: ['/src/x.png'] } })
+    records['masters-1024'] = antics('masters-1024', { masters: 10 })
+    delete records['masters-1440']
+    expect(anticsFailures(records)).toEqual([
+      'actions-1024: page error: Unknown role "necron"',
+      'actions-1024: no atlas row',
+      'actions-1440: image did not decode: /src/x.png',
+      'masters-1024: expected six masters on two tiles; got 10 figures',
+      'masters-1440: Electron reported nothing for this state'
+    ])
+  })
+})
+
+describe('capture-agent-chat: the Antics scene preview', () => {
+  it('captures the scene alone, under the glass pane and with the map overlay at 1024x768 and 1440x900, and fails a missing layer, pane or overlay', () => {
+    expect(ANTICS_SCENE_STATES).toEqual([
+      'scene-1024', 'scene-1440', 'scene-glass-1024', 'scene-glass-1440', 'scene-overlay-stage-1024', 'scene-overlay-stage-1440'
+    ])
+    const records = Object.fromEntries(ANTICS_SCENE_STATES.map((state) => [state, antics(state)]))
+    expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([])
+    records['scene-1024'] = antics('scene-1024', { layers: 0, errors: ['Layer "door" is missing'] })
+    records['scene-glass-1440'] = antics('scene-glass-1440', { panes: 0 })
+    records['scene-overlay-stage-1024'] = antics('scene-overlay-stage-1024', { stations: 2 })
+    expect(anticsFailures(records, ANTICS_SCENE_STATES)).toEqual([
+      'scene-1024: page error: Layer "door" is missing',
+      'scene-1024: no scene layer',
+      'scene-glass-1440: expected one glass pane; got 0',
+      'scene-overlay-stage-1024: expected the map overlay with surfaces and at least three stations; got 1 overlays, 3 surfaces, 2 stations'
+    ])
   })
 })

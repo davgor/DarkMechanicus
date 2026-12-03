@@ -11,8 +11,6 @@ import type { CultPetitionView, CultView } from '../../../shared/cults/cult'
 import { deferred } from '../__mocks__/deferred'
 import { cultView, FakeCults, memberDetail, runDetail } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
-import { FakeTerminalKit } from '../__mocks__/fakeTerminalKit'
-import { FakeTerminals } from '../__mocks__/fakeTerminals'
 import { chatRecord } from '../__mocks__/fixtures'
 import { createManualClock } from '../__mocks__/manualClock'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -35,7 +33,6 @@ beforeEach(() => {
   dm = new FakeDm()
   cults = new FakeCults()
   dm.cults = cults
-  dm.terminals = new FakeTerminals()
   window.dm = dm
   vi.stubGlobal('ResizeObserver', NoObserver)
   vi.stubGlobal('IntersectionObserver', NoObserver)
@@ -81,7 +78,7 @@ function seed(runs: CultRunDetail[], cult: CultView = cultView()): void {
 function page(openMember: { chatId: string } | null = null): JSX.Element {
   return (
     <ClockContext.Provider value={createManualClock(T0)}>
-      <CultPage cultId="cult_1" agentName="OMP" kit={new FakeTerminalKit()} scheduler={new ManualScheduler()} openMember={openMember} />
+      <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} openMember={openMember} />
     </ClockContext.Provider>
   )
 }
@@ -248,7 +245,7 @@ describe('CultPage roster of Magos-created types', () => {
 })
 
 describe('CultPage inspector edges', () => {
-  it('inspects the Magos with no type or report, and Open terminal returns the comms to its tab', async () => {
+  it('inspects the Magos with no type or report, and Open chat returns the comms to its tab', async () => {
     seed([running()])
     await show()
     fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }))
@@ -256,7 +253,7 @@ describe('CultPage inspector edges', () => {
     expect(facts('Magos Vettius')).toMatchObject({ Role: 'Magos', 'Worker type': '—', Tier: '—', Report: '—' })
     const inspector = within(screen.getByRole('region', { name: 'Inspector: Magos Vettius' }))
     expect(inspector.queryByRole('button', { name: 'Dismiss' })).toBeNull()
-    fireEvent.click(inspector.getByRole('button', { name: 'Open terminal' }))
+    fireEvent.click(inspector.getByRole('button', { name: 'Open chat' }))
     expect(selectedTab()).toBe('Magos Vettius')
   })
 
@@ -321,13 +318,13 @@ describe('CultPage watch tabs', () => {
     expect(screen.queryByRole('tab', { name: /Ferrum/ })).toBeNull()
   })
 
-  it('opens one watch tab however often Watch terminal is pressed, and drops it when the run ends', async () => {
+  it('opens one watch tab however often Watch chat is pressed, and drops it when the run ends', async () => {
     seed([running()])
     await show()
     fireEvent.click(chip('Acolyte Ferrum-3'))
-    fireEvent.click(screen.getByRole('button', { name: 'Watch terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Watch chat' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Watch terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Watch chat' }))
     await settle()
     expect(screen.getAllByRole('tab', { name: /Ferrum/ })).toHaveLength(1)
     expect(selectedTab()).toBe('Acolyte Ferrum-3watch only')
@@ -355,7 +352,7 @@ describe('CultPage comms without a Magos or a run', () => {
     expect(screen.getByText('Start the cult to see its pipeline.')).toBeTruthy()
   })
 
-  it('shows why a member\'s terminal could not be opened: a refused read or a failed call', async () => {
+  it('shows why a member\'s chat could not be opened: a refused read or a failed call', async () => {
     seed([running()])
     dm.chats.failures.read = { code: 'not_found', message: 'No chat chat_magos.' }
     const view = await show()

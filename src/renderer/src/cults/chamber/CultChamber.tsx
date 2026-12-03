@@ -30,6 +30,8 @@ interface CultChamberProps {
   seed: number
   /** Shown inside the viewscreen's window; it stays outside the decorative scene so its controls remain reachable. */
   viewscreen?: ReactNode
+  /** Banners over the room (the run's petitions): placed top-left beside the viewscreen's window, or below it. */
+  banners?: ReactNode
   selectedMemberId?: string | null
   onSelectMember: (id: string) => void
   members: readonly ChamberMember[]
@@ -290,12 +292,18 @@ function DarkScene({ layout }: { layout: ChamberLayout }): JSX.Element {
   </div>
 }
 
+/** The banner area beside or below the viewscreen's window; unplaced until the room has a size. */
+function BannerArea({ layout, ready, children }: { layout: ChamberLayout; ready: boolean; children: ReactNode }): JSX.Element | null {
+  if (children === undefined) return null
+  return <div className="cc-banners" style={ready ? rectStyle(layout.banners) : undefined}>{children}</div>
+}
+
 /**
  * The cult chamber: backdrop, viewscreen, props, the Magos at the helm and a tinted, name-plated acolyte per member,
  * with speech bubbles, order and report effects and the run-state theatrics, all driven by the chamber simulation.
  * Decorative: the Cult page's roster carries every fact and control.
  */
-export function CultChamber({ events, seed, viewscreen, selectedMemberId, onSelectMember, members, dark = false }: CultChamberProps): JSX.Element {
+export function CultChamber({ events, seed, viewscreen, banners, selectedMemberId, onSelectMember, members, dark = false }: CultChamberProps): JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const size = useRoomSize(root)
   const onScreen = useOnScreen(root)
@@ -315,5 +323,6 @@ export function CultChamber({ events, seed, viewscreen, selectedMemberId, onSele
         selectedMemberId={selectedMemberId} reduced={reduced} outlined={outlined} onSelectMember={onSelectMember} />}
       <div className="cc-viewscreen-window" style={rectStyle(layout.viewscreen.window)}>{viewscreen}</div>
     </>}
+    <BannerArea layout={layout} ready={ready}>{banners}</BannerArea>
   </div>
 }

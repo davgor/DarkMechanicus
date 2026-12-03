@@ -55,6 +55,7 @@ import type { FolderTab } from './app/folderTabs'
 import { Sidebar } from './sidebar/Sidebar'
 import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
+import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
@@ -97,7 +98,8 @@ function orchestrationFor(shell: ShellModel, folder: TrackedFolderView): Orchest
     onAddAgent: actions.openAddAgent,
     onAgentStatus: shell.agents.recordStatus,
     onOpenSourceFile: (absolutePath) => actions.openSourceFile(folder.path, absolutePath),
-    onOpenChat: (chatId, threadId) => (threadId === undefined ? actions.selectChat(folder.path, chatId) : actions.openThread(folder.path, chatId, threadId))
+    onOpenChat: (chatId, threadId) => (threadId === undefined ? actions.selectChat(folder.path, chatId) : actions.openThread(folder.path, chatId, threadId)),
+    onOpenChatIn: (chatFolder, chatId) => actions.selectChat(chatFolder, chatId)
   }
 }
 
@@ -307,7 +309,7 @@ function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
   if (view.kind === 'settings') return <SettingsView />
   if (view.kind === 'cult') {
-    return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} kit={props.terminalKit} scheduler={props.scheduler}
+    return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
   }
   if ((view.kind === 'epic' || view.kind === 'kanban' || view.kind === 'metrics' || view.kind === 'learnings') && view.folder.forgeParent) {
@@ -619,7 +621,9 @@ export function App({ scheduler = browserScheduler, EpicView = EpicWorkspace, te
       <LiveTerminalsContext.Provider value={liveTerminals}>
         <GithubAccountProvider>
           <ViewMemoryContext.Provider value={viewMemory}>
-            <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+            <AppearanceProvider>
+              <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+            </AppearanceProvider>
           </ViewMemoryContext.Provider>
         </GithubAccountProvider>
       </LiveTerminalsContext.Provider>

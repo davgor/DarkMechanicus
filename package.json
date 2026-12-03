@@ -1,6 +1,6 @@
 {
   "name": "dark-mechanicus",
-  "version": "0.98.0",
+  "version": "0.104.0",
   "private": true,
   "description": "Dark factory desktop app for coding projects",
   "author": "davgor",
@@ -19,6 +19,7 @@
     "lint": "oxlint src scripts preview resources/skitarii/extension",
     "test": "vitest run && vitest run --config fireguard/vitest.config.ts",
     "test:contracts": "node scripts/contractTests.mjs",
+    "capture:cults": "node scripts/capture-cult-page.mjs",
     "test:fireguard": "vitest run --config fireguard/vitest.config.ts",
     "coverage": "vitest run --coverage",
     "coverage:changed": "node scripts/changedCoverage.mjs",
@@ -78,7 +79,13 @@
   "overrides": {
     "app-builder-lib": {
       "@electron/get": "^5.1.0",
-      "@electron/universal": "^3.0.6"
+      "@electron/universal": "^3.0.6",
+      "tar": "^8.0.5",
+      "@electron/rebuild": {
+        "node-gyp": {
+          "tar": "^7.5.24"
+        }
+      }
     },
     "@electron/asar": "^4.3.1",
     "filelist": "^2.0.2",

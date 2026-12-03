@@ -34,12 +34,16 @@ import * as petitions from './cultPetitions'
 import { findCult, type StoreContext } from './cultRecords'
 import * as runs from './cultRuns'
 import * as plans from './cultPlanRecords'
+import type { FoundingFiles } from './cultRules'
+import * as jobs from './cultJobs'
+import type { CultJobDetail, JobState } from '../../shared/cults/jobs'
+import type { CultRecordFactCheckArgs, CultRecordJobArgs, CultRecordVerdictArgs } from '../../shared/cults/cultControl'
 
 export interface CultStore {
   createCult(input: CultInput): CultView
-  /** Replaces the definition; omitted `slots` keep the roster while the archetype is unchanged. */
+  /** Replaces the definition; omitted `slots` keep the roster while the archetype is unchanged. A documents or folders change is refused with `run_active` during a run. */
   updateCult(cultId: string, input: CultInput): CultView
-  /** Cascades to the cult's runs and everything they hold; refused while a run is active. */
+  /** Cascades to the cult's documents, runs and everything they hold, then removes its document files; refused while a run is active. */
   deleteCult(cultId: string): void
   getCult(cultId: string): CultView | null
   listCults(): CultView[]
@@ -56,6 +60,8 @@ export interface CultStore {
   latestShrineEvent(runId: string): { memberName: string | null; at: string } | null
   /** Raises a running or paused run's cap (never lowers it). */
   raiseCap(runId: string, cap: number): CultRunView
+  /** The founding documents and portfolio folders the run froze at its start. */
+  runFounding(runId: string): FoundingFiles
   getRun(runId: string): CultRunView | null
   /** Newest first. */
   listRuns(cultId?: string): CultRunView[]
@@ -86,10 +92,38 @@ export interface CultStore {
   /** Plan Forge: the Magos's synthesis of the reports, as inert JSON. */
   recordSynthesis(runId: string, memberChatId: string, input: CultRecordSynthesisArgs): plans.SynthesisView
   latestSynthesis(runId: string): plans.SynthesisView | null
+  /** Job hunt: the run's job board, oldest job first, each with its verdicts, resumes and derived state. */
+  listJobs(runId: string): CultJobDetail[]
+  /** Job hunt: a job a member found, with its `job_recorded` event; a URL the run holds is `job_duplicate`. */
+  recordJob(runId: string, chatId: string, job: CultRecordJobArgs): { jobId: string }
+  /** Job hunt: a recruiter keep or reject with its event; after a reject `job_rejected`, a second keep `verdict_exists`. */
+  recordVerdict(runId: string, chatId: string, verdict: CultRecordVerdictArgs): { jobId: string; verdict: 'keep' | 'reject'; state: JobState }
+  /** Job hunt: takes a job off the board with a reason and its `job_withdrawn` event. */
+  withdrawJob(runId: string, chatId: string, withdrawal: { jobId: string; reason: string }): { jobId: string; state: 'withdrawn' }
+  /** Job hunt: the next resume revision of a kept job (`job_not_kept`), its bytes kept as an immutable copy, with its event. */
+  recordResume(runId: string, chatId: string, resume: jobs.ResumeInput): { revision: number; sha256: string }
+  /** Job hunt: a fact check of the job's latest resume revision, named by its sha256 (`resume_stale` else), with its event. */
+  recordFactCheck(runId: string, chatId: string, check: CultRecordFactCheckArgs): { jobId: string; verdict: 'verified' | 'refuted'; state: JobState }
 }
 
-export function createCultStore(options: { db: Db; now?: () => string }): CultStore {
-  const ctx: StoreContext = { db: options.db, now: options.now ?? (() => new Date().toISOString()) }
+/** The Job hunt board's half of the store (`cultJobs.ts`). */
+function jobBoard(ctx: StoreContext): Pick<CultStore, 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> {
+  return {
+    listJobs: (runId) => jobs.listJobs(ctx, runId),
+    recordJob: (runId, chatId, job) => jobs.recordJob(ctx, runId, chatId, job),
+    recordVerdict: (runId, chatId, verdict) => jobs.recordVerdict(ctx, runId, chatId, verdict),
+    withdrawJob: (runId, chatId, withdrawal) => jobs.withdrawJob(ctx, runId, chatId, withdrawal),
+    recordResume: (runId, chatId, resume) => jobs.recordResume(ctx, runId, chatId, resume),
+    recordFactCheck: (runId, chatId, check) => jobs.recordFactCheck(ctx, runId, chatId, check)
+  }
+}
+
+export function createCultStore(options: { db: Db; now?: () => string; documents?: StoreContext['documents'] }): CultStore {
+  const ctx: StoreContext = {
+    db: options.db,
+    now: options.now ?? (() => new Date().toISOString()),
+    ...(options.documents === undefined ? {} : { documents: options.documents })
+  }
   return {
     createCult: (input) => runs.createCult(ctx, input),
     updateCult: (cultId, input) => runs.updateCult(ctx, cultId, input),
@@ -104,6 +138,7 @@ export function createCultStore(options: { db: Db; now?: () => string }): CultSt
     latestShrineEvent: (runId) => runs.latestShrineEvent(ctx, runId),
     raiseCap: (runId, cap) => runs.raiseCap(ctx, runId, cap),
     getRun: (runId) => runs.getRun(ctx, runId),
+    runFounding: (runId) => runs.runFounding(ctx, runId),
     listRuns: (cultId) => runs.listRuns(ctx, cultId),
     activeRunsOnStartup: () => runs.activeRunsOnStartup(ctx),
     addMember: (runId, input) => members.addMember(ctx, runId, input),
@@ -125,6 +160,7 @@ export function createCultStore(options: { db: Db; now?: () => string }): CultSt
     bindPlanTarget: (runId, input) => plans.bindPlanTarget(ctx, runId, input),
     getPlanBinding: (runId) => plans.getPlanBinding(ctx, runId),
     recordSynthesis: (runId, memberChatId, input) => plans.recordSynthesis(ctx, runId, memberChatId, input),
-    latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId)
+    latestSynthesis: (runId) => plans.latestSynthesis(ctx, runId),
+    ...jobBoard(ctx)
   }
 }

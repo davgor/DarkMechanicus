@@ -13,7 +13,26 @@ import type { MotionAction, MotionFacing } from './motion'
 
 interface Point { x: number; y: number }
 interface SpriteFrame { x: number; y: number; width: number; height: number; footAnchor?: Point }
-export interface SpriteClip { fps: number; loop: boolean; renderScale: number; footAnchor: Point; frames: SpriteFrame[] }
+/**
+ * One action's atlas. `cell` overrides the atlas's cell for a clip whose sheet is drawn at another resolution (a
+ * display-size sheet beside full-size ones in the same atlas, docs/antics/art-originals.md). `facing` is the atlas's
+ * text for the way the clip's art faces (`left; mirror …`, `right; …`, `center`, `viewer (front)`); a clip without one
+ * faces the sheet's way.
+ */
+export interface SpriteClip {
+  fps: number; loop: boolean; renderScale: number; footAnchor: Point; frames: SpriteFrame[]
+  cell?: { width: number; height: number }
+  facing?: string
+}
+
+/** The way a clip's art faces: left or right art is mirrored for the other way; centre (front or back) art never is. */
+type ArtFacing = MotionFacing | 'center'
+
+/** The way a clip's art faces, read from its atlas `facing` text: `left…` or `right…`; any other text is centre. */
+export function clipFacing(clip: Pick<SpriteClip, 'facing'>, sheetFacing: MotionFacing): ArtFacing {
+  if (clip.facing === undefined) return sheetFacing
+  return clip.facing.startsWith('left') ? 'left' : clip.facing.startsWith('right') ? 'right' : 'center'
+}
 
 /** One character's atlases: the shared 3×2-cell contract (`docs/mascot-sprites.md`) plus its sheet images. */
 export interface SpriteSheet<A extends string> {
@@ -90,10 +109,12 @@ export function spritePlacement<A extends string>(pose: SpritePose<A>, sheet: Sp
 export function spritePlacement(pose: SpritePose<string>, sheet: SpriteSheet<string> = MASCOT_SHEET): SpritePlacement {
   const { action, elapsed, progress, facing, x, y } = pose
   const { clip, frame, index } = frameForMotion(action, elapsed, progress, sheet)
-  const { cell } = sheet.atlas
+  const cell = clip.cell ?? sheet.atlas.cell
   const scale = sheet.cellSize / cell.width * clip.renderScale * (pose.scale ?? 1)
   const anchor = frame.footAnchor ?? clip.footAnchor
-  const mirrored = facing !== sheet.facing
+  // Per clip: left or right art mirrors for the other way; centre (front- or back-facing) art is drawn as it is.
+  const art = clipFacing(clip, sheet.facing)
+  const mirrored = art !== 'center' && facing !== art
   const anchorX = (mirrored ? frame.width - anchor.x : anchor.x) * scale
   return {
     clip, frame, index, image: sheet.images[action]!, scale, mirrored, anchorX,

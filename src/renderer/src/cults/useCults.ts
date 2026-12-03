@@ -3,7 +3,7 @@
  * push (each event replaces its run's snapshot, or adds a run not seen before), and reloaded after a change made here.
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { CultDefinitionInput, CultPushEvent, CultRunDetail } from '../../../shared/cults/cultApi'
+import type { CultDefinitionInput, CultPushEvent, CultRunDetail, CultsApi } from '../../../shared/cults/cultApi'
 import type { CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 
@@ -15,12 +15,16 @@ export interface CultEntry {
 
 type CultsState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; cults: CultEntry[] }
 
+/** Main's native pickers for a cult's founding documents and portfolio folders. */
+export type CultPickers = Pick<CultsApi, 'pickDocuments' | 'pickPortfolioFolder'>
+
 export interface CultsModel {
   state: CultsState
   /** Each resolves with null once done, or the reason it was refused. */
   create(input: CultDefinitionInput): Promise<string | null>
   update(cultId: string, input: CultDefinitionInput): Promise<string | null>
   remove(cultId: string): Promise<string | null>
+  pickers: CultPickers
 }
 
 const unwrap = <T>(result: CommandResult<T>): T => {
@@ -76,6 +80,10 @@ export function useCults(): CultsModel {
     state,
     create: (input) => after(window.dm.cults.create(input)),
     update: (cultId, input) => after(window.dm.cults.update(cultId, input)),
-    remove: (cultId) => after(window.dm.cults.delete(cultId))
+    remove: (cultId) => after(window.dm.cults.delete(cultId)),
+    pickers: {
+      pickDocuments: (held) => window.dm.cults.pickDocuments(held),
+      pickPortfolioFolder: (held) => window.dm.cults.pickPortfolioFolder(held)
+    }
   }
 }

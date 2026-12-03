@@ -9,6 +9,7 @@ import type { AgentChatApi } from '../agents/agentChat'
 import type { TerminalColors } from '../agents/terminalColors'
 import type { TerminalsApi } from '../agents/terminalApi'
 import type { BrowserApi } from '../browser/browserApi'
+import type { RecoveryApi } from '../agents/toolingRecovery'
 import type { CommandApi, CommandName } from '../domain/api'
 import type { DomainErrorShape } from '../domain/errors'
 import type { KanbanCardView } from '../domain/kanban'
@@ -288,6 +289,8 @@ export interface DmApi {
   agentChat: AgentChatApi
   /** The chat's in-app browser: validated `browser:*` requests and `browser:event` state pushes. */
   browser: BrowserApi
+  /** Read-only open repairs per caller folder: `recovery:openRepairs` and its `recovery:event` change push. */
+  recovery: RecoveryApi
   /** Chat terminals: `terminals:attach`, and the port main posts for a running one. */
   terminals: TerminalsApi
   /** The local Dark Mechanicus source checkout: the `sourceCheckout:*` channels. */
@@ -326,6 +329,8 @@ export interface DmApi {
   removeBoardFiles(folder: string, paths: string[]): Promise<BoardRemovalResultView>
   copyText(text: string): Promise<void>
   openExternal(url: string): Promise<boolean>
+  /** DM-1139: opens a stored PDF or Markdown attachment in the system viewer (`attachments:openExternal`); refuses images. */
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>>
   /** Connected agents, at most one per id. */
   listAgents(): Promise<AgentView[]>
   /**

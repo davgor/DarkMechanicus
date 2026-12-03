@@ -456,6 +456,40 @@ for (const scenario of ['subagent', 'subagent_tree']) {
   })
 }
 
+/** The `[antics]` golden's subagents by callsign role, with the status each one ends in. */
+function anticsEnds(protocol: Protocol, stdout: string): Record<string, string> {
+  const ends: Record<string, string> = {}
+  const roleOf = (description: string): string => /^(Acolyte|Inquisitor|Servitor)/.exec(description)?.[1] ?? 'unknown'
+  const frames = lines(stdout).map((line) => JSON.parse(line) as Record<string, any>)
+  if (protocol === 'omp') {
+    for (const frame of frames.filter((item) => item.type === 'subagent_lifecycle')) ends[roleOf(frame.payload.description)] = frame.payload.status
+    return ends
+  }
+  const spawned = new Map<string, string>()
+  for (const frame of frames.filter((item) => item.type === 'assistant')) {
+    for (const block of frame.message.content) if (block.name === 'Agent') spawned.set(block.id, roleOf(block.input.description))
+  }
+  for (const frame of frames.filter((item) => item.subtype === 'task_notification')) ends[spawned.get(frame.tool_use_id) ?? 'unknown'] = frame.status
+  return ends
+}
+
+for (const protocol of protocols) {
+  it(`${protocol} antics spawns an Acolyte, an Inquisitor and a Servitor, holds one approval, then fails the Servitor and finishes the rest`, async () => {
+    const harness = await initialize(protocol)
+    harness.send(prompt(protocol, '[antics] Spawn the horde'))
+    const request = lines(golden(protocol, 'antics')).find((line) => /"(control_request|extension_ui_request)"/.test(line))!
+    await harness.until(() => harness.stdout.includes(request))
+    // Held: all three are running and nothing has finished while the approval waits.
+    expect(completed(protocol, harness.stdout)).toBe(false)
+    expect(Object.keys(anticsEnds(protocol, harness.stdout)).sort()).toEqual(protocol === 'omp' ? ['Acolyte', 'Inquisitor', 'Servitor'] : [])
+    harness.send(lines(golden(protocol, 'antics', 'in'))[1])
+    await harness.until(() => completed(protocol, harness.stdout))
+    expect(await finish(harness)).toBe(0)
+    expect(harness.stdout).toBe(golden(protocol, 'antics'))
+    expect(anticsEnds(protocol, harness.stdout)).toEqual({ Acolyte: 'completed', Inquisitor: 'completed', Servitor: 'failed' })
+  })
+}
+
 for (const type of ['follow_up', 'steer']) {
   it(`OMP acknowledges actual ${type} admission during slow and replays its queued turn without a false prompt acknowledgement`, async () => {
     const harness = await initialize('omp')
@@ -693,6 +727,69 @@ it('OMP [mail] acknowledges the prompt, finds the role\'s peer in the epic and m
   expect(dmCalls(calls)).toHaveLength(3)
   expect(await finish(harness)).toBe(0)
   expect(harness.stderr).toBe('')
+})
+
+/**
+ * Instructions whose `dm` line runs a Node stand-in for the dm CLI: it appends each call (command, arguments and
+ * whether the run's grant reached it) to `calls` and answers `recover_tooling` with its arguments echoed, or a
+ * `conflict` refusal for an incident named `closed`.
+ */
+function recoveryInstructions(): { file: string; calls: string } {
+  const calls = join(scratch, 'recovery-calls.jsonl')
+  const stub = join(scratch, 'dm-recovery-stub.mjs')
+  writeFileSync(stub, [
+    "import { appendFileSync } from 'node:fs'",
+    "const args = process.argv.slice(2), at = args.indexOf('call'), command = args[at + 1], input = JSON.parse(args[at + 2])",
+    `appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ command, input, grant: process.env.DM_SESSION_TOKEN !== undefined }) + '\\n')`,
+    "if (input.incidentId === 'closed') { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'conflict', message: 'Tooling incident closed is closed.' } })); process.exitCode = 1 }",
+    "else process.stdout.write(JSON.stringify({ ok: true, data: { incidentId: input.incidentId, action: input.action } }))",
+    ''
+  ].join('\n'))
+  const line = `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${stub}' --repo ${scratch.replaceAll('\\', '/')}`
+  const file = join(scratch, 'instructions.md')
+  writeFileSync(file, ['```sh', `${line} call get_capabilities '{}'  # run a command`, '```'].join('\n'))
+  return { file, calls }
+}
+
+it('claude [repair-*] makes one recover_tooling call per turn with its own grant and replies with the outcome', async () => {
+  const { file, calls } = recoveryInstructions()
+  const harness = await initialize('claude', ['--append-system-prompt-file', file], cli, { DM_SESSION_TOKEN: grant })
+  const turns = [
+    ['[repair-escalate] inc-1', { action: 'escalate', incidentId: 'inc-1', diagnostic: expect.objectContaining({ command: 'list_runs', code: 'internal_error' }) },
+      'recover_tooling escalate ok {"incidentId":"inc-1","action":"escalate"}'],
+    ['[repair-message] abc q-1 A question\nover two lines.', { action: 'message', incidentId: 'abc', messageId: 'q-1', text: 'A question\nover two lines.' },
+      'recover_tooling message ok {"incidentId":"abc","action":"message"}'],
+    ['[repair-available] abc 0.83.0', { action: 'available', incidentId: 'abc', version: '0.83.0', evidence: expect.any(String) },
+      'recover_tooling available ok {"incidentId":"abc","action":"available"}'],
+    ['[repair-resume] closed', { action: 'resume', incidentId: 'closed' }, 'recover_tooling resume failed conflict: Tooling incident closed is closed.']
+  ] as const
+  for (const [index, [text, input, reply]] of turns.entries()) {
+    harness.stdout = ''
+    harness.send(prompt('claude', text, index + 1))
+    await harness.until(() => completed('claude', harness.stdout))
+    expect(replyText('claude', harness.stdout)).toBe(reply)
+    expect(dmCalls(calls).at(-1)).toEqual({ command: 'recover_tooling', input, grant: true })
+  }
+  expect(dmCalls(calls)).toHaveLength(4)
+  harness.stdout = ''
+  harness.send(prompt('claude', '[repair-available] abc', 5))
+  await harness.until(() => completed('claude', harness.stdout))
+  expect(replyText('claude', harness.stdout)).toBe('recover_tooling available failed invalid_prompt: the prompt names no [repair-available] <incidentId> <version>')
+  expect(dmCalls(calls)).toHaveLength(4)
+  expect(await finish(harness)).toBe(0)
+  expect(harness.stdout).not.toContain(grant)
+  expect(harness.stderr).toBe('')
+})
+
+it('claude with FAKE_AGENT_CONTINUE_TURNS records each received user message in its session file, as the app\'s receipts read it', async () => {
+  // With session files the init output names the session id, not the golden's placeholder: launched without `initialize`.
+  const harness = launch([...argsFor('claude'), '--session-id', sessionId], { FAKE_AGENT_SESSION_FILES: '1', FAKE_AGENT_CONTINUE_TURNS: '1' })
+  for (const line of lines(golden('claude', 'init', 'in'))) harness.send(line)
+  harness.send({ ...prompt('claude', 'Tooling recovery peer data'), uuid: 'u-1' })
+  await harness.until(() => completed('claude', harness.stdout))
+  expect(await finish(harness)).toBe(0)
+  const file = join(scratch, 'config', 'projects', scratch.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+  expect([...contextReceipts(readFileSync(file, 'utf8'), sessionId).people.entries()]).toEqual([['Tooling recovery peer data', 'u-1']])
 })
 
 const browserPipe = '\\\\.\\pipe\\dm-browser-fixture'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { jpegBytes, pngBytes } from '../../test/images'
+import { jpegBytes, pdfBytes, pngBytes } from '../../test/images'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { DomainError } from '../errors'
 
@@ -94,3 +94,35 @@ describe('uploadAttachment refusals', () => {
     expect(error.code).toBe('invalid_input')
   })
 })
+
+// ─── DM-1137: the Markdown mime hint ───
+describe('uploadAttachment documents', () => {
+  it('stages Markdown declared with mime text/markdown, labelled "Pasted document" by default, with no dimensions', async () => {
+    const markdown = Buffer.from('# Resume\n', 'utf8')
+    const view = await desktop().uploadAttachment({ data: markdown.toString('base64'), mime: 'text/markdown' })
+    expect(view).toMatchObject({ mime: 'text/markdown', bytes: markdown.length, label: 'Pasted document', purpose: 'reference' })
+    expect(view).not.toHaveProperty('width')
+    expect(view).not.toHaveProperty('height')
+  })
+
+  it('refuses the same Markdown without the hint, and Markdown holding a NUL byte with it', async () => {
+    const plain = await failureOf(desktop().uploadAttachment({ data: Buffer.from('# Resume\n').toString('base64') }))
+    expect(plain).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('Unsupported attachment type') })
+    const nul = await failureOf(desktop().uploadAttachment({ data: Buffer.from('# a\0b', 'latin1').toString('base64'), mime: 'text/markdown' }))
+    expect(nul).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('NUL byte') })
+  })
+
+  it('sniffs a PDF without a hint, and types a PNG from its bytes even with the Markdown hint', async () => {
+    const pdf = await desktop().uploadAttachment({ data: pdfBytes().toString('base64'), label: 'resume.pdf' })
+    expect(pdf).toMatchObject({ mime: 'application/pdf', label: 'resume.pdf' })
+    expect(pdf).not.toHaveProperty('width')
+    const png = await desktop().uploadAttachment({ data: pngBytes(4, 3).toString('base64'), mime: 'text/markdown' })
+    expect(png).toMatchObject({ mime: 'image/png', width: 4, height: 3, label: 'Pasted document' })
+  })
+
+  it('refuses a mime hint other than text/markdown', async () => {
+    const input = { data: pdfBytes().toString('base64'), mime: 'application/pdf' } as unknown as { data: string }
+    expect((await failureOf(desktop().uploadAttachment(input))).code).toBe('invalid_input')
+  })
+})
+// ─── End DM-1137 ───

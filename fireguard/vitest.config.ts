@@ -11,5 +11,7 @@ export default defineConfig({
     environment: 'node',
     include: ['test/**/*.test.ts'],
     restoreMocks: true,
+    // On Windows, git without Git for Windows' launcher process in front of each call (see test/realGit.ts).
+    globalSetup: ['test/realGit.ts'],
   },
 });

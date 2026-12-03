@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { pendingPromptSchema, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { FormFieldAnswer } from './pendingPrompts'
-import { maskAgentChatSecretsDeep } from './secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
 type ObjectValue = Record<string, unknown>
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {}

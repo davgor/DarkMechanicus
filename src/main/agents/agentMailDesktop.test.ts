@@ -588,6 +588,20 @@ describe('the GUI transcript’s mail cards', () => {
   })
 })
 
+describe('the Techmarine on mail cards', () => {
+  it('names a tooling repair chat’s side of a mail card the Techmarine, from its record', async () => {
+    const state = await rig()
+    const planner = await state.records.createChat({ folder: repoA, agent: 'omp', role: 'planner', title: 'Plan the epic', epicId: MAIL_EPIC })
+    // Only main's tooling recovery creates a repair chat, straight in the store; listing provisions its mailbox.
+    const stored = state.store.createChat({ folder: repoA, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, title: 'Techmarine: get_ticket', repairIncidentId: 'ti_mailcards' })
+    const repair = (await state.records.listChats(repoA)).find((chat) => chat.id === stored.id)!
+    await (await state.agentOf(repair)).sendAgentMessage({ to: planner.endpointId ?? '', clientMessageId: 'notice', body: 'Repair underway.' })
+    const forPlanner = data(await state.mail.handlers.conversation({ folder: repoA, chatId: planner.id }))
+    expect(forPlanner.entries.map(cardLine)).toEqual(['received: Techmarine → Lexmechanic: Repair underway.'])
+    expect(forPlanner.entries[0]).toMatchObject({ from: { label: 'Techmarine', kind: 'callsign' } })
+  })
+})
+
 
 describe('the central mail monitor', () => {
   it('catches up on mail that arrived before it started, then pushes only changed metadata and never a body', async () => {

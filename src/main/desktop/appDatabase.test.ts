@@ -84,23 +84,29 @@ afterEach(() => {
 })
 
 describe('openAppDatabase', () => {
-  it('creates app.sqlite at user_version 7 with the agent and cult tables', () => {
+  it('creates app.sqlite at user_version 11 with the agent and cult tables', () => {
     const dir = tempDir()
     const db = open(dir)
     expect(existsSync(join(dir, 'app.sqlite'))).toBe(true)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     const tables = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'sqlite_sequence' ORDER BY name")
       .map((row) => row.name)
     expect(tables).toEqual([
       'agents',
       'app_meta',
+      'cult_documents',
       'cult_events',
+      'cult_job_exports',
+      'cult_job_resumes',
+      'cult_job_verdicts',
+      'cult_jobs',
       'cult_members',
       'cult_petitions',
       'cult_pipeline',
       'cult_pipeline_cursors',
       'cult_plan_bindings',
+      'cult_portfolio_folders',
       'cult_role_slots',
       'cult_run_worker_types',
       'cult_runs',
@@ -135,13 +141,13 @@ describe('openAppDatabase on a file already there', () => {
     open(dir).close()
     openDbs.length = 0
     const db = open(dir)
-    expect(migrate(db, APP_MIGRATIONS)).toEqual({ from: 8, to: 8 })
+    expect(migrate(db, APP_MIGRATIONS)).toEqual({ from: 11, to: 11 })
   })
 
   it('refuses a database at a newer user_version with incompatible_schema', () => {
     const dir = tempDir()
     const raw = openDatabase(join(dir, 'app.sqlite'))
-    raw.exec('PRAGMA user_version = 9')
+    raw.exec('PRAGMA user_version = 12')
     raw.close()
     const error = thrownBy(() => open(dir))
     expect(error).toBeInstanceOf(DomainError)
@@ -158,7 +164,7 @@ describe('openAppDatabase on a file already there', () => {
     )
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(db.get('SELECT id, args_json, needs_review FROM agents')).toEqual({ id: 'cu_1', args_json: '["{folder}"]', needs_review: 1 })
   })
 })
@@ -166,7 +172,7 @@ describe('openAppDatabase on a file already there', () => {
 describe('upgrading an app.sqlite at today’s schema (v2): the protocol goes, ACP and Codex custom rows need review', () => {
   it('drops the protocol column, and the agent name the handshake reported', () => {
     const db = upgraded()
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(columnsOf(db, 'agents')).not.toContain('protocol')
     expect(columnsOf(db, 'agents')).not.toContain('reported_name')
     expect(db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'agents'")?.sql).not.toMatch(/protocol|reported_name/)
@@ -235,7 +241,7 @@ describe('upgrading an app.sqlite at v3: omp becomes a kind', () => {
     const dir = tempDir()
     writeV3(dir)
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(columnsOf(db, 'agents')).toEqual(['id', 'kind', 'display_name', 'executable_path', 'args_json', 'version', 'connected_via', 'connected_at', 'last_probed', 'needs_review'])
     expect(db.all('SELECT * FROM agents ORDER BY rowid')).toEqual([
       { id: 'autonomous', kind: 'autonomous', display_name: 'Autonomous', executable_path: '/bin/a8s', args_json: '[]', version: '0.79.0', connected_via: 'found', connected_at: 't1', last_probed: 't2', needs_review: 0 },
@@ -311,7 +317,7 @@ describe('upgrading an app.sqlite at v4: the cult tables arrive', () => {
     raw.run("INSERT INTO app_meta (key, value) VALUES ('k', 'v')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(db.all('SELECT id, kind FROM agents')).toEqual([{ id: 'omp', kind: 'omp' }])
     expect(db.all('SELECT folder, agent_id FROM folder_agent_defaults')).toEqual([{ folder: '/repos/a', agent_id: 'omp' }])
     expect(db.all('SELECT key, value FROM app_meta')).toEqual([{ key: 'k', value: 'v' }])
@@ -329,7 +335,7 @@ describe('upgrading an app.sqlite at v5: cult events gain structured data', () =
     expect(columnsOf(raw, 'cult_events')).not.toContain('data')
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(columnsOf(db, 'cult_events')).toEqual(['run_id', 'seq', 'at', 'member_name', 'kind', 'summary', 'data'])
   })
 })
@@ -345,7 +351,7 @@ describe('upgrading an app.sqlite at v6: Plan Forge bindings, syntheses and run-
     raw.run("INSERT INTO cult_specialist_reports (run_id, member_chat_id, slot_id, text, target_revision, submitted_at) VALUES ('cr_1', 'ch_1', 'security', 'Ok.', 'saved 0, draft 1', 't')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(db.all('SELECT id, slot_id, run_worker_type_id, text, target_revision FROM cult_specialist_reports')).toEqual([
       { id: 1, slot_id: 'security', run_worker_type_id: null, text: 'Ok.', target_revision: 'saved 0, draft 1' }
     ])
@@ -367,7 +373,7 @@ describe('upgrading an app.sqlite at v7: the cult pipeline (DM-634)', () => {
     raw.run("INSERT INTO cult_events (run_id, seq, at, member_name, kind, summary) VALUES ('cr_1', 1, 't', 'M', 'summoned', 'M was summoned.')")
     raw.close()
     const db = open(dir)
-    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(8)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
     expect(db.all('SELECT run_id, seq, kind FROM cult_events')).toEqual([{ run_id: 'cr_1', seq: 1, kind: 'summoned' }])
     expect(columnsOf(db, 'cult_pipeline')).toEqual(['run_id', 'seq', 'at', 'event_seq', 'message_id', 'sender_chat_id', 'recipient_chat_id', 'in_reply_to', 'body'])
     expect(columnsOf(db, 'cult_pipeline_cursors')).toEqual(['run_id', 'chat_id', 'endpoint_id', 'through_seq'])
@@ -378,5 +384,162 @@ describe('upgrading an app.sqlite at v7: the cult pipeline (DM-634)', () => {
     db.run(insert, 1, 1, null)
     db.run("DELETE FROM cult_runs WHERE id = 'cr_1'")
     expect(db.all('SELECT * FROM cult_pipeline')).toEqual([])
+  })
+})
+
+describe('upgrading an app.sqlite at v8: founding documents and portfolio folders (DM-1124)', () => {
+  it('keeps every cult with its slots and runs, adds the empty document tables and the run documents column', () => {
+    const dir = tempDir()
+    const raw = openDatabase(join(dir, 'app.sqlite'))
+    migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 8))
+    raw.run("INSERT INTO cults (id, name, charter, scope, folder_path, archetype, magos_name, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at) VALUES ('ct_1', 'C', 'c', 'folder', '/f', 'general', 'M', 6, 60000, 60000, 't', 't')")
+    raw.run("INSERT INTO cult_role_slots (cult_id, slot_id, worker_type, label, mission, required, ordinal) VALUES ('ct_1', 'security', 'security', 'Security', 'Guard.', 1, 0), ('ct_1', 'qa', 'qa', 'QA', 'Test.', 0, 1)")
+    raw.run("INSERT INTO cult_runs (id, cult_id, state, grace_ms, magos_window_ms, cap, work_dir, started_at, running_since) VALUES ('cr_1', 'ct_1', 'running', 60000, 60000, 6, '/f', 't', 't')")
+    raw.close()
+    const db = open(dir)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
+    expect(db.all('SELECT id, name, folder_path FROM cults')).toEqual([{ id: 'ct_1', name: 'C', folder_path: '/f' }])
+    expect(db.all('SELECT slot_id, ordinal FROM cult_role_slots ORDER BY ordinal')).toEqual([{ slot_id: 'security', ordinal: 0 }, { slot_id: 'qa', ordinal: 1 }])
+    expect(db.all('SELECT id, state, documents_json FROM cult_runs')).toEqual([{ id: 'cr_1', state: 'running', documents_json: null }])
+    expect(columnsOf(db, 'cult_documents')).toEqual(['id', 'cult_id', 'name', 'mime', 'bytes', 'sha256', 'position', 'created_at'])
+    expect(columnsOf(db, 'cult_portfolio_folders')).toEqual(['cult_id', 'path', 'position'])
+    const insert = "INSERT INTO cult_documents (id, cult_id, name, mime, bytes, sha256, position, created_at) VALUES (?, 'ct_1', 'r.pdf', ?, ?, ?, ?, 't')"
+    const sha = 'a'.repeat(64)
+    expect(thrownBy(() => db.run(insert, 'cd_1', 'application/x-msdownload', 10, sha, 0))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(insert, 'cd_1', 'application/pdf', 0, sha, 0))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(insert, 'cd_1', 'application/pdf', 10_485_761, sha, 0))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(insert, 'xx_1', 'application/pdf', 10, sha, 0))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run("UPDATE cult_runs SET documents_json = 'not json'"))).toBeInstanceOf(Error)
+    db.run(insert, 'cd_1', 'application/pdf', 10_485_760, sha, 0)
+    db.run("INSERT INTO cult_portfolio_folders (cult_id, path, position) VALUES ('ct_1', '/repos/site', 0)")
+    db.run("DELETE FROM cults WHERE id = 'ct_1'")
+    expect(db.all('SELECT * FROM cult_documents')).toEqual([])
+    expect(db.all('SELECT * FROM cult_portfolio_folders')).toEqual([])
+  })
+})
+
+/** A V9 file holding a Plan Forge cult with its six slots, a past run with a member and event, a document and a portfolio folder. */
+function writeV9PlanForge(dir: string): void {
+  const raw = openDatabase(join(dir, 'app.sqlite'))
+  migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= 9))
+  raw.run("INSERT INTO cults (id, name, charter, scope, folder_path, archetype, target_epic_id, magos_name, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at) VALUES ('ct_pf', 'Forge', 'Plan it.', 'folder', '/f', 'plan_forge', 'ep_1', 'M', 6, 60000, 60000, 't0', 't1')")
+  const slots = ['ui_ux', 'implementation_engineering', 'delivery_scrum', 'security', 'quality', 'architecture_team_lead']
+  slots.forEach((slot, ordinal) => raw.run("INSERT INTO cult_role_slots (cult_id, slot_id, worker_type, label, mission, required, ordinal) VALUES ('ct_pf', ?, ?, ?, 'Review.', 1, ?)", slot, slot, slot, ordinal))
+  raw.run("INSERT INTO cult_runs (id, cult_id, state, end_reason, grace_ms, magos_window_ms, cap, work_dir, started_at, ended_at, documents_json) VALUES ('cr_past', 'ct_pf', 'ended', 'completed', 60000, 60000, 6, '/f', 't2', 't3', '[]')")
+  raw.run("INSERT INTO cult_members (run_id, chat_id, role, display_name, state, joined_at, left_at) VALUES ('cr_past', 'chat_m', 'magos', 'M', 'concluded', 't2', 't3')")
+  raw.run("INSERT INTO cult_events (run_id, seq, at, kind, summary) VALUES ('cr_past', 1, 't2', 'summoned', 'M joined.')")
+  raw.run(`INSERT INTO cult_documents (id, cult_id, name, mime, bytes, sha256, position, created_at) VALUES ('cd_1', 'ct_pf', 'r.pdf', 'application/pdf', 10, '${'a'.repeat(64)}', 0, 't0')`)
+  raw.run("INSERT INTO cult_portfolio_folders (cult_id, path, position) VALUES ('ct_pf', '/repos/site', 0)")
+  raw.close()
+}
+
+/** Every row the V9 fixture wrote, table by table. */
+function v9Rows(db: Db): Record<string, unknown[]> {
+  const tables = ['cults', 'cult_role_slots', 'cult_runs', 'cult_members', 'cult_events', 'cult_documents', 'cult_portfolio_folders']
+  return Object.fromEntries(tables.map((table) => [table, db.all(`SELECT * FROM ${table} ORDER BY rowid`)]))
+}
+
+const JOB_HUNT_CULT = "INSERT INTO cults (id, name, charter, scope, folder_path, archetype, magos_name, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at) VALUES ('ct_jh', 'Hunt', 'Find work.', 'sanctum', NULL, ?, 'M', 6, 60000, 60000, 't', 't')"
+
+describe('upgrading an app.sqlite at v9: the Job hunt archetype and job board (DM-1129)', () => {
+  it('keeps the Plan Forge cult, its six slots, its past run and everything they hold', () => {
+    const dir = tempDir()
+    writeV9PlanForge(dir)
+    const before = openDatabase(join(dir, 'app.sqlite'))
+    const rows = v9Rows(before)
+    before.close()
+    expect(rows.cult_role_slots).toHaveLength(6)
+    const db = open(dir)
+    expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(11)
+    expect(v9Rows(db)).toEqual(rows)
+    expect(db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys).toBe(1)
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  it('still cascades a cult delete to its slots, runs, documents and folders after the rebuild', () => {
+    const dir = tempDir()
+    writeV9PlanForge(dir)
+    const db = open(dir)
+    db.run("DELETE FROM cults WHERE id = 'ct_pf'")
+    for (const rows of Object.values(v9Rows(db))) expect(rows).toEqual([])
+  })
+
+  it('accepts a job_hunt cult, keeps the other archetype checks and refuses an unknown archetype', () => {
+    const db = open(tempDir())
+    db.run(JOB_HUNT_CULT, 'job_hunt')
+    expect(db.get("SELECT archetype FROM cults WHERE id = 'ct_jh'")).toEqual({ archetype: 'job_hunt' })
+    expect(thrownBy(() => db.run(JOB_HUNT_CULT.replace('ct_jh', 'ct_x'), 'astrology'))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(JOB_HUNT_CULT.replace('ct_jh', 'ct_y'), 'plan_forge'))).toBeInstanceOf(Error)
+  })
+
+  it('refuses the rebuild with foreign keys on while cults exist, rather than cascading them away', () => {
+    const dir = tempDir()
+    writeV9PlanForge(dir)
+    const raw = openDatabase(join(dir, 'app.sqlite'))
+    openDbs.push(raw)
+    expect((thrownBy(() => migrate(raw, APP_MIGRATIONS)) as DomainError).code).toBe('internal')
+    expect(raw.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(9)
+    expect(raw.all('SELECT id FROM cults')).toEqual([{ id: 'ct_pf' }])
+  })
+})
+
+describe('upgrading an app.sqlite at v9: a rebuild that cannot keep every reference (DM-1129)', () => {
+  it('refuses to commit a rebuild that leaves a reference to no cult, keeping the file at v9', () => {
+    const dir = tempDir()
+    writeV9PlanForge(dir)
+    const raw = openDatabase(join(dir, 'app.sqlite'))
+    raw.exec('PRAGMA foreign_keys = OFF')
+    raw.run("INSERT INTO cult_portfolio_folders (cult_id, path, position) VALUES ('ct_gone', '/repos/x', 0)")
+    raw.close()
+    expect((thrownBy(() => open(dir)) as DomainError).code).toBe('internal')
+    const after = openDatabase(join(dir, 'app.sqlite'))
+    openDbs.push(after)
+    expect(after.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(9)
+    expect(after.all('SELECT id FROM cults')).toEqual([{ id: 'ct_pf' }])
+  })
+})
+
+/** A run of a fresh job_hunt cult, for the job board tables. */
+function jobBoard(): Db {
+  const db = open(tempDir())
+  db.run(JOB_HUNT_CULT, 'job_hunt')
+  db.run("INSERT INTO cult_runs (id, cult_id, state, grace_ms, magos_window_ms, cap, work_dir, started_at, running_since) VALUES ('cr_1', 'ct_jh', 'running', 60000, 60000, 6, '/w', 't', 't')")
+  return db
+}
+
+const JOB = "INSERT INTO cult_jobs (id, run_id, recorded_by, company, title, url, location, remote, salary_text, source, match_rationale, evidence, created_at) VALUES (?, 'cr_1', 'chat_h', 'Acme', 'Engineer', 'https://acme.example/jobs/1', 'Berlin', ?, '', 'board', 'Fits.', 'Posting.', 't')"
+const VERDICT = "INSERT INTO cult_job_verdicts (id, job_id, member_id, kind, verdict, resume_sha256, reason, created_at) VALUES (?, 'cj_1', 'chat_r', ?, ?, NULL, 'Why.', 't')"
+const RESUME = "INSERT INTO cult_job_resumes (id, job_id, member_id, revision, sha256, path, change_summary, created_at) VALUES (?, 'cj_1', 'chat_o', ?, 'abc', '/w/r.md', 'Tuned.', 't')"
+
+describe('the job board tables (DM-1129)', () => {
+  it('has the job, verdict and resume columns', () => {
+    const db = open(tempDir())
+    expect(columnsOf(db, 'cult_jobs')).toEqual(['id', 'run_id', 'recorded_by', 'company', 'title', 'url', 'location', 'remote', 'salary_text', 'salary_min', 'salary_max', 'currency', 'source', 'match_rationale', 'evidence', 'withdrawn_reason', 'created_at'])
+    expect(columnsOf(db, 'cult_job_verdicts')).toEqual(['id', 'job_id', 'member_id', 'kind', 'verdict', 'resume_sha256', 'reason', 'created_at'])
+    expect(columnsOf(db, 'cult_job_resumes')).toEqual(['id', 'job_id', 'member_id', 'revision', 'sha256', 'path', 'change_summary', 'created_at'])
+  })
+
+  it('checks the job id, remote kind, verdict kind and value, and one resume per revision', () => {
+    const db = jobBoard()
+    expect(thrownBy(() => db.run(JOB, 'xx_1', 'remote'))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(JOB, 'cj_1', 'moon'))).toBeInstanceOf(Error)
+    db.run(JOB, 'cj_1', 'hybrid')
+    expect(thrownBy(() => db.run(VERDICT, 'v1', 'boss', 'keep'))).toBeInstanceOf(Error)
+    expect(thrownBy(() => db.run(VERDICT, 'v1', 'recruiter', 'maybe'))).toBeInstanceOf(Error)
+    db.run(VERDICT, 'v1', 'recruiter', 'keep')
+    db.run(RESUME, 'r1', 1)
+    expect(thrownBy(() => db.run(RESUME, 'r2', 1))).toBeInstanceOf(Error)
+    db.run(RESUME, 'r2', 2)
+  })
+
+  it('cascades a run delete to its jobs, and a job delete to its verdicts and resumes', () => {
+    const db = jobBoard()
+    db.run(JOB, 'cj_1', 'remote')
+    db.run(VERDICT, 'v1', 'recruiter', 'keep')
+    db.run(RESUME, 'r1', 1)
+    db.run("DELETE FROM cult_runs WHERE id = 'cr_1'")
+    expect(db.all('SELECT id FROM cult_jobs')).toEqual([])
+    expect(db.all('SELECT id FROM cult_job_verdicts')).toEqual([])
+    expect(db.all('SELECT id FROM cult_job_resumes')).toEqual([])
   })
 })

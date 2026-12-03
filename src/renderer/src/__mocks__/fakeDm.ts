@@ -5,6 +5,7 @@ import { FakeChats } from './fakeChats'
 import { knowledgeStatus } from './fixtures'
 import { idleCrossRepoCorrections } from './idleCrossRepoCorrections'
 import { idleSourceCheckout } from './idleSourceCheckout'
+import { idleRecovery } from './idleRecovery'
 import { idleTerminals } from './idleTerminals'
 import { idleCults } from './idleCults'
 import { FakeAgentChat } from './fakeAgentChat'
@@ -74,6 +75,7 @@ export class FakeDm implements DmApi {
   agentChat = new FakeAgentChat()
   browser = new FakeBrowser()
   sourceCheckout = idleSourceCheckout()
+  recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
   notifications = new FakeNotifications()
@@ -191,6 +193,14 @@ export class FakeDm implements DmApi {
   openExternal(url: string): Promise<boolean> {
     this.opened.push(url)
     return Promise.resolve(true)
+  }
+
+  /** Attachments passed to openAttachment, oldest first, and the answer each gets. */
+  openedAttachments: Array<{ folderKey: string; attachmentId: string }> = []
+  openAttachmentResult: CommandResult<null> = { ok: true, data: null }
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>> {
+    this.openedAttachments.push({ folderKey, attachmentId })
+    return Promise.resolve(this.openAttachmentResult)
   }
 
   /** Connected agents, as listAgents answers them. */

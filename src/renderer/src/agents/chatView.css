@@ -113,6 +113,20 @@
   white-space: nowrap;
 }
 
+/* The Techmarine (a tooling repair chat): its icon, then the callsign in the role colour inside brass trim. */
+.chat-chip[data-role="Techmarine"] {
+  gap: 5px;
+  padding-left: 4px;
+  border-color: var(--accent);
+  color: var(--role-techmarine);
+  font-weight: 600;
+}
+
+.chat-chip[data-role="Techmarine"] .role-art {
+  width: 16px;
+  height: 16px;
+}
+
 /* ---------- Transcript ---------- */
 
 .chat-transcript {

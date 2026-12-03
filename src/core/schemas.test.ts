@@ -16,6 +16,7 @@ import { COMMAND_SCHEMAS } from './commandSchemas'
 import { DomainError } from './errors'
 import {
   artifactRef,
+  attachmentRef,
   attemptEvidenceInput,
   attemptOutputsInput,
   capabilityPatch,
@@ -1559,3 +1560,25 @@ describe('submitTransferReadback part size', () => {
     })
   })
 })
+
+// ─── DM-1137: document refs ───
+describe('attachmentRef', () => {
+  const base = { id: 'im_00000000000000000000000001', sha256: 'a'.repeat(64), bytes: 10, label: 'x', purpose: 'reference' }
+
+  it('accepts an image ref with both dimensions and a PDF or Markdown ref with neither', () => {
+    expect(accepts(attachmentRef, { ...base, mime: 'image/png', width: 4, height: 3 })).toBe(true)
+    expect(accepts(attachmentRef, { ...base, mime: 'application/pdf' })).toBe(true)
+    expect(accepts(attachmentRef, { ...base, mime: 'text/markdown' })).toBe(true)
+  })
+
+  it.each([
+    ['an image without dimensions', { mime: 'image/jpeg' }],
+    ['an image with one dimension', { mime: 'image/png', width: 4 }],
+    ['a document with dimensions', { mime: 'application/pdf', width: 4, height: 3 }],
+    ['a document with one dimension', { mime: 'text/markdown', height: 3 }],
+    ['another mime', { mime: 'text/plain' }]
+  ])('rejects %s', (_label, change) => {
+    expect(accepts(attachmentRef, { ...base, ...change })).toBe(false)
+  })
+})
+// ─── End DM-1137 ───

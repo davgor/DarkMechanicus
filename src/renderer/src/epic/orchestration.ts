@@ -55,6 +55,8 @@ export interface OrchestrationHost {
   onAgentStatus(id: AgentId, status: AgentAuthStatus): void
   /** Opens a chat; with a thread (a `thread` item's id) the chat opens with that thread expanded and scrolled into view. */
   onOpenChat(chatId: string, threadId?: string): void
+  /** Opens a chat of another folder in its own folder's page: an epic's Techmarine lives in the source folder. */
+  onOpenChatIn(folder: string, chatId: string): void
   /** Opens this folder's Source control at a Git-reported file. */
   onOpenSourceFile(absolutePath: string): void
 }

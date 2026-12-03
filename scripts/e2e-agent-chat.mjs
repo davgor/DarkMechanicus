@@ -12,6 +12,8 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps model-pick,model-busy,model-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-drive,browser-skitarii,browser-shot,browser-guard,browser-signin,quit
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-origin,browser-stop,browser-take,quit
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --steps antics-cast,antics-poke,antics-hidden,antics-toggle,antics-cpu,antics-techmarine
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
  * coord or model step is named). Both shims are always written, but the omp agent is only connected with `--agent omp`:
@@ -53,7 +55,30 @@
  * and hands back; each opens its own chat. They run on the claude default (`--agent omp` is refused). Each also saves
  * `e2e-<step>-view.png` from the view's own DevTools target, which the renderer capture never contains.
  *
- * Without `--steps` every step but the polish, image, coord, model and browser ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
+ * The `repair-restart` step (an epic Magos's tooling repair, its Techmarine tab and the repair across app restarts)
+ * also runs only when named, on the claude default (`--agent omp` is refused). The harness seeds a Dark Mechanicus
+ * source checkout (`<root>/dm-source`: a Git clone with the package and source marker files, set up, tracked and
+ * associated in `<userData>/source-checkout.json`). Its phases, each under its own deadline: Start run makes the
+ * seeded epic's Magos; its fake escalates (`[repair-escalate]`, `dm call recover_tooling` with its own grant) and the
+ * Techmarine tab appears right after the Magos with its kickoff answered; the Magos messages it; a quit and relaunch
+ * resumes the repair chat on its same session with the restart message and no replayed escalate, and a message typed
+ * into the Techmarine tab reaches the Magos; available then the Magos's resume close the incident and the tab leaves;
+ * a last quit and relaunch shows no tab and launches no repair chat within the no-resume window.
+ *
+ * The `antics-*` steps (the Antics stage behind GUI chats) also run only when named, on the claude default, and read
+ * the stage's `data-antics-*` observation surface. `antics-cast` starts a Lexmechanic folder chat (its lead) and sends
+ * the fake's `[antics]` scenario: an Acolyte, an Inquisitor and a Servitor come in, the Acolyte waits on its approval
+ * and waves at the lead, Allow once fails the Servitor (it stumbles) and finishes the others, and all three walk out.
+ * `antics-poke` clicks (CDP) empty backdrop space found by DM-1086's scan within reach of a dooder and pokes it, then
+ * selects transcript text, focuses the composer and sends with Send, none of which pokes. `antics-hidden` minimizes
+ * the window: the stage pauses and its step counter stays still; restoring resumes it. `antics-toggle` picks Gradient
+ * in Settings (no stage, no floor band), which survives a quit and relaunch, then Antics again, live. `antics-cpu`
+ * reads renderer CPU (`Performance.getMetrics`) at 1440x900 with Antics against Gradient. `antics-techmarine` runs
+ * the `repair-restart` escalation: the visiting Techmarine repairs at cogitator-c on the Magos's stage, leads the
+ * Techmarine tab's, is fixed and salutes once the repair is available, and leaves after the Magos's resume. Steps
+ * after `antics-cast` (but `antics-techmarine`) drive its chat.
+ *
+ * Without `--steps` every step but the polish, image, coord, model, browser, repair and antics ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
  * invocation log; a failed step leaves `<out>/e2e-<step>-failed.png` and its detail carries the run's latest
  * wall-clock marks (quit asked, app exited, a restart launch, the no-resume window). The verdict is written even when
@@ -415,9 +440,10 @@ function createSession(out, exe, agent = 'claude', keys = []) {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
     userData: join(root, 'user-data'), folder: join(root, FOLDER_NAME), wrapper: join(root, 'app.cjs'),
     second: keys.includes('polish-untrack') ? join(root, SECOND_FOLDER_NAME) : null,
+    source: keys.some((key) => STEPS[key].repair) ? join(root, SOURCE_FOLDER_NAME) : null, sourceCheckout: null, repair: null,
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
-    store: null, restart: null, console: [], coord: null, model: null, browser: browser ? { servers: null } : null
+    store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null
   }
 }
 
@@ -430,7 +456,12 @@ function seedRepository(session, folder) {
   mkdirSync(folder)
   git(session, folder, ['init', '-q'])
   writeFileSync(join(folder, 'README.md'), '# e2e fixture\n')
-  git(session, folder, ['add', 'README.md'])
+  commitSeed(session, folder, ['README.md'])
+}
+
+/** Adds `files` (relative to `folder`) and commits them as the run's seed. */
+function commitSeed(session, folder, files) {
+  git(session, folder, ['add', ...files])
   git(session, folder, ['-c', 'user.name=DM e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Seed'])
 }
 
@@ -446,7 +477,8 @@ function fixtureFolders(session) {
  * folder (`polish-untrack`) is set up and tracked the same way, without an epic.
  * Notifications are on while the window is focused, as an unattended run's window is.
  */
-const SEED_SOURCE = `
+export const SEED_SOURCE = `
+import { writeFileSync } from 'node:fs'
 import { openWorkspace } from './src/core/workspace'
 import { openAppDatabase } from './src/main/desktop/appDatabase'
 import { createAgentRegistry } from './src/main/desktop/agentRegistry'
@@ -479,8 +511,24 @@ async function main() {
       second.close()
     }
   }
+  let target = null
+  if (seed.source !== null) {
+    const source = openWorkspace({ repoRoot: seed.source.path, homeDir: seed.dmHome, role: 'desktop', transport: 'desktop', label: 'e2e seed' })
+    try {
+      const project = await source.initializeRepository({ name: seed.source.name, keyPrefix: 'DM', mode: 'db' })
+      target = { kind: 'darkmechanicus_source', projectId: project.projectId, projectName: project.name }
+    } finally {
+      source.close()
+    }
+  }
   const folders = createFolderRegistry({ file: seed.folders, homeDir: seed.home, dmHome: seed.dmHome })
-  const tracked = [seed.folder, ...(seed.second === null ? [] : [seed.second])].map((path) => folders.track(path).folder)
+  const paths = [seed.folder, ...(seed.second === null ? [] : [seed.second]), ...(seed.source === null ? [] : [seed.source.path])]
+  const tracked = paths.map((path) => folders.track(path).folder)
+  // The association the source checkout chooser writes (sourceCheckout.ts), at the tracked canonical path.
+  if (target !== null) {
+    const local = { path: tracked.at(-1).path, associatedAt: new Date().toISOString() }
+    writeFileSync(seed.source.association, JSON.stringify({ version: 1, checkout: { target, local } }, null, 2) + '\\n')
+  }
   const db = openAppDatabase(seed.userData)
   try {
     const registry = createAgentRegistry({ db })
@@ -491,7 +539,7 @@ async function main() {
   } finally {
     db.close()
   }
-  process.stdout.write(JSON.stringify({ epicId }))
+  process.stdout.write(JSON.stringify({ epicId, source: target === null ? null : { ...target, path: tracked.at(-1).path } }))
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
 `
@@ -505,19 +553,23 @@ function seedStores(session) {
   const seed = {
     userData: session.userData, agents: seededAgents(session.shims, session.agent, session.omp), defaultAgent: session.agent,
     folders: join(session.userData, 'folders.json'), home: session.env.HOME, dmHome: session.env.DARKMECHANICUS_HOME,
-    folder: session.folder, second: session.second, epicTitle: EPIC_TITLE
+    folder: session.folder, second: session.second, epicTitle: EPIC_TITLE,
+    source: session.source === null ? null : { path: session.source, name: SOURCE_PROJECT_NAME, association: join(session.userData, 'source-checkout.json') }
   }
   const result = spawnSync(process.execPath, [bundle, JSON.stringify(seed)], { env: session.env, encoding: 'utf8', windowsHide: true })
   if (result.status !== 0) throw new Error(`Seeding the app stores failed: ${result.stderr || result.error}`)
-  session.epicId = JSON.parse(result.stdout).epicId
+  const seeded = JSON.parse(result.stdout)
+  session.epicId = seeded.epicId
+  session.sourceCheckout = seeded.source
 }
 
 /**
  * The Electron entry the harness launches: the app's own `home` path is the isolated one (Electron reads the real
  * profile otherwise), its version is the package's (an unpackaged entry file otherwise reports Electron's own), a
- * `quit` message asks for a normal quit, with the app's process disposal, on every platform, and a `resize` message
- * sets the app window's content size. A harness that goes away (crash, kill) closes the IPC channel: the app then
- * quits the same way, so it never outlives the run.
+ * `quit` message asks for a normal quit, with the app's process disposal, on every platform, a `resize` message
+ * sets the app window's content size, and `minimize` and `restore` minimize the app window and restore it (the
+ * `antics-hidden` step). A harness that goes away (crash, kill) closes the IPC channel: the app then quits the same
+ * way, so it never outlives the run.
  *
  * Windows' native occlusion tracking is off. An unattended run's window is often covered by other windows. Chromium
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
@@ -538,6 +590,8 @@ export function wrapperSource({ repo, main, home, version }) {
     `    if (window?.isMaximized()) window.unmaximize()`,
     `    window?.setContentSize(message.width, message.height)`,
     `  }`,
+    `  if (message === 'minimize') BrowserWindow.getAllWindows()[0]?.minimize()`,
+    `  if (message === 'restore') BrowserWindow.getAllWindows()[0]?.restore()`,
     `})`,
     `require(${JSON.stringify(main)})`,
     ''
@@ -591,10 +645,7 @@ async function setup(session) {
   for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.CLAUDE_CONFIG_DIR, env.DARKMECHANICUS_HOME, session.userData]) {
     mkdirSync(directory, { recursive: true })
   }
-  const shimDirectory = join(session.root, 'shim')
-  session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
-  for (const folder of fixtureFolders(session)) seedRepository(session, folder)
-  seedStores(session)
+  seedFixtures(session)
   if (session.exe === null) {
     const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
     session.version = version
@@ -604,8 +655,18 @@ async function setup(session) {
   const browser = await setupBrowser(session)
   return {
     shims: session.shims, agent: session.agent, folder: session.folder, second: session.second, userData: session.userData, epicId: session.epicId, home: session.env.HOME,
+    sourceCheckout: session.sourceCheckout,
     app: session.exe ?? BUILT_MAIN, ...browser
   }
+}
+
+/** The shims, the Git folders (the fixture folders, and the source checkout for `repair-restart`) and the app stores. */
+function seedFixtures(session) {
+  const shimDirectory = join(session.root, 'shim')
+  session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
+  for (const folder of fixtureFolders(session)) seedRepository(session, folder)
+  if (session.source !== null) seedSourceCheckout(session)
+  seedStores(session)
 }
 
 async function freePort() {
@@ -770,13 +831,20 @@ async function startPackagedMain(session, signal) {
   await session.main.call('Debugger.disable')
 }
 
-/** Asks the app to resize its window or to quit: over the wrapper's IPC, or in the packaged app's main. */
+/** The packaged app's main-process command for each named message `tellApp` sends (a resize is an object). */
+const MAIN_COMMANDS = {
+  quit: 'app.quit()',
+  minimize: 'BrowserWindow.getAllWindows()[0]?.minimize()',
+  restore: 'BrowserWindow.getAllWindows()[0]?.restore()'
+}
+
+/** Asks the app to resize, minimize or restore its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
 function tellApp(session, message) {
   if (session.exe === null) {
     return sendToChild(session.child, message)
   }
-  const command = message === 'quit'
-    ? 'app.quit()'
+  const command = typeof message === 'string'
+    ? MAIN_COMMANDS[message]
     : `(() => { const [window] = BrowserWindow.getAllWindows(); if (window?.isMaximized()) window.unmaximize(); window?.setContentSize(${message.width}, ${message.height}) })()`
   return evaluateMain(session, `(${command}, true)`)
 }
@@ -866,6 +934,122 @@ function installHelpers(_h) {
       }))
     }
   }
+  return { ok: true }
+}
+
+/**
+ * The Antics page helpers (the `antics-*` steps), added to `window.__e2e` beside `installHelpers`'. A surface spec is
+ * `{chatId}` for a folder GUI chat's section, `{selector}` for any other (the epic Agent tab's `section.eap`).
+ */
+function installAnticsHelpers(h) {
+  const surfaceOf = (spec) => (spec.chatId === undefined ? document.querySelector(spec.selector) : h.chatSection(spec.chatId))
+  const words = (value) => (value ? value.split(' ') : [])
+  const stageState = (element) => ({
+    paused: element.dataset.anticsPaused, lead: element.dataset.anticsLead, roles: words(element.dataset.anticsRoles),
+    states: words(element.dataset.anticsStates), step: Number(element.dataset.anticsStep ?? -1), actors: Number(element.dataset.anticsActors ?? 0),
+    floor: element.dataset.anticsFloor, band: Number(element.dataset.anticsBand), lastPoke: element.dataset.anticsLastPoke, seed: element.dataset.anticsSeed,
+    pokeSeq: Number(element.dataset.anticsPokeSeq ?? -1),
+    props: [...element.querySelectorAll('.antics-prop')].map((prop) => ({
+      prop: prop.dataset.prop, centre: Math.round(parseFloat(prop.style.left) + parseFloat(prop.style.width) / 2)
+    })),
+    drawn: [...element.querySelectorAll('.antics-actor')].map((actor) => ({
+      id: actor.dataset.id, role: actor.dataset.role, action: actor.dataset.action, feetX: Number(actor.dataset.feetX),
+      feet: Number(actor.dataset.feet), shown: actor.style.display !== 'none' && actor.getBoundingClientRect().width > 0
+    }))
+  })
+  Object.assign(window.__e2e, {
+    /** The surface's backdrop, floor band and Antics observation surface (`data-antics-*`): its stage and every drawn dooder. */
+    antics(spec) {
+      const surface = surfaceOf(spec)
+      if (!surface) return { surface: false }
+      const element = surface.querySelector(':scope > .antics-stage')
+      const band = surface.querySelector('.antics-band')
+      return {
+        surface: true, backdrop: surface.dataset.backdrop ?? null, bandHeight: band === null ? null : band.getBoundingClientRect().height,
+        stage: element === null ? null : stageState(element)
+      }
+    },
+    /** From now on records the surface's stage (`anticsLog`), so a short clip (a stumble, a salute) is seen however briefly it plays. */
+    watchAntics(spec) {
+      const stage = surfaceOf(spec)?.querySelector(':scope > .antics-stage') ?? null
+      if (stage === null) return false
+      window.__e2e.anticsWatch?.disconnect()
+      const { log, batch } = h.anticsRecorder(stage)
+      const observer = new MutationObserver(batch)
+      observer.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-action', 'data-feet-x', 'data-antics-states', 'data-antics-roles', 'data-antics-step'] })
+      Object.assign(window.__e2e, { anticsWatch: observer, anticsLog: log })
+      return true
+    }
+  })
+  return { ok: true }
+}
+
+/**
+ * The Antics stage recorder `h.watchAntics` starts (`h.anticsRecorder`). It logs every action each dooder is drawn in,
+ * every cast the stage reports, each dooder's feet x as it moves (`trails`, a sample per 4 px, per scene `epoch`) and
+ * each removal (`removals`: the dooder, its last feet x, the stage step, the scene epoch, whether the same batch also
+ * removed the lead or the step went back, either of which is a scene restart, and whether the lead is still drawn).
+ * `batch` takes one MutationObserver callback's records, which one drawn frame produces together.
+ */
+function installAnticsRecorder(_h) {
+  window.__e2e.anticsRecorder = (stage) => {
+    const log = { actions: {}, states: [], gone: [], removals: [], trails: {}, epoch: 0, step: Number(stage.dataset.anticsStep ?? 0) }
+    const keyOf = (actor) => `${actor.dataset.role}:${actor.dataset.id}`
+    const seen = (actor) => {
+      const list = log.actions[keyOf(actor)] ??= []
+      if (actor.dataset.action && list.at(-1) !== actor.dataset.action) list.push(actor.dataset.action)
+      const trail = log.trails[keyOf(actor)] ??= []
+      const x = Number(actor.dataset.feetX)
+      const last = trail.at(-1)
+      if (Number.isFinite(x) && (last === undefined || last.epoch !== log.epoch || Math.abs(last.x - x) >= 4)) trail.push({ x, epoch: log.epoch })
+    }
+    const cast = () => {
+      const states = `${stage.dataset.anticsRoles}|${stage.dataset.anticsStates}`
+      if (log.states.at(-1) !== states) log.states.push(states)
+      const step = Number(stage.dataset.anticsStep ?? 0)
+      if (step < log.step) log.epoch += 1
+      log.step = step
+    }
+    const isActor = (node) => node.classList?.contains('antics-actor') === true
+    const batch = (records) => {
+      const epoch = log.epoch
+      for (const { type, target, addedNodes } of records) {
+        if (type === 'attributes') (target === stage ? cast : seen)(target)
+        for (const node of [...addedNodes].filter(isActor)) seen(node)
+      }
+      const removed = records.flatMap((record) => [...record.removedNodes].filter(isActor))
+      const restart = log.epoch !== epoch || removed.some((node) => node.dataset.id === 'lead')
+      if (restart && log.epoch === epoch && removed.length > 0) log.epoch += 1
+      const leadDrawn = stage.querySelector('.antics-actor[data-id="lead"]') !== null
+      for (const node of removed) {
+        log.gone.push(keyOf(node))
+        log.removals.push({ key: keyOf(node), x: Number(node.dataset.feetX), step: log.step, epoch, restart, leadDrawn })
+      }
+    }
+    for (const actor of stage.querySelectorAll('.antics-actor')) seen(actor)
+    cast()
+    return { log, batch }
+  }
+  return { ok: true }
+}
+
+/** The poke scan's page geometry (`antics-poke`): empty backdrop space as `poke.ts` reads it, and an element's centre. */
+function installAnticsGeometry(_h) {
+  Object.assign(window.__e2e, {
+    /** Whether `hit`, the topmost element at (x, y), is empty backdrop space as `poke.ts` (`isEmptySpace`) reads it. */
+    emptySpace(hit, x, y) {
+      if (hit === null || !hit.matches('.agent-chat, .agent-chat-body, .agent-chat-main, .eap, .eap-centre, [data-antics-empty]')) return false
+      const box = hit.getBoundingClientRect()
+      if (x >= box.left + hit.clientLeft + hit.clientWidth || y >= box.top + hit.clientTop + hit.clientHeight) return false
+      return !hit.matches('.agent-chat-scroll') || [...hit.children].every((child) => y >= child.getBoundingClientRect().bottom)
+    },
+    /** The centre of `element` in client px; null without one. */
+    centre(element) {
+      if (!element) return null
+      const box = element.getBoundingClientRect()
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+    }
+  })
   return { ok: true }
 }
 
@@ -1021,6 +1205,9 @@ async function appReady(session, signal) {
     return session.lastProbe.header === session.version && session.lastProbe.header
   }, signal)
   await page(session, installHelpers)
+  await page(session, installAnticsHelpers)
+  await page(session, installAnticsRecorder)
+  await page(session, installAnticsGeometry)
   // The matchers the unit tests cover run in the page as they are, serialized from this module.
   await evaluate(session, `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} }), true`)
   await resizeWindow(session, signal, WINDOW)
@@ -1589,7 +1776,7 @@ export function restartTurn(items, text, reply) {
 }
 
 /** Starts a run of the seeded epic, then creates its Magos through the app's chat store and gives it its session. */
-const RESTART_SEED_SOURCE = `
+export const RESTART_SEED_SOURCE = `
 import { openWorkspace } from './src/core/workspace'
 import { createChatStore } from './src/main/agents/chatStore'
 const seed = JSON.parse(process.argv[2])
@@ -1769,6 +1956,339 @@ async function restartEqualVersion(session, signal) {
   return { waitedMs: NO_RESUME_WINDOW_MS, launches: launches.length, markerRemoved: true, turn, ...exited, ...await fakeProcessesExited(session, signal) }
 }
 
+/**
+ * The source checkout `repair-restart` seeds (`<root>/dm-source`), as a person's Dark Mechanicus clone: a Git
+ * checkout with the package and source marker files (`sourceCheckout.ts` SOURCE_FILES, as `markerCheckout` lays them
+ * out), set up in database mode, tracked and associated in `<userData>/source-checkout.json`.
+ */
+const SOURCE_FOLDER_NAME = 'dm-source'
+const SOURCE_PROJECT_NAME = 'Dark Mechanicus'
+const SOURCE_MARKER_FILES = [['src', 'core', 'workspace.ts'], ['src', 'main', 'index.ts'], ['src', 'preload', 'index.ts'], ['src', 'mcp', 'server.ts'], ['electron.vite.config.ts']]
+
+/** Writes the files that make `folder` the Dark Mechanicus source (beside its `.git`); answers their relative paths. */
+export function writeSourceMarkers(folder) {
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'dark-mechanicus', version: '0.0.0' }))
+  for (const parts of SOURCE_MARKER_FILES) {
+    mkdirSync(dirname(join(folder, ...parts)), { recursive: true })
+    writeFileSync(join(folder, ...parts), '// marker\n')
+  }
+  return ['package.json', ...SOURCE_MARKER_FILES.map((parts) => parts.join('/'))]
+}
+
+/** The source checkout as a Git clone with its marker files committed; the seed sets it up, tracks and associates it. */
+function seedSourceCheckout(session) {
+  mkdirSync(session.source)
+  git(session, session.source, ['init', '-q'])
+  commitSeed(session, session.source, writeSourceMarkers(session.source))
+}
+
+/** The Magos's stable incident id for its escalation, and the texts the two sides exchange. */
+const REPAIR_INCIDENT = 'e2e-repair-1'
+const CALLER_QUESTION = 'Caller question for the Techmarine.'
+const TECHMARINE_ANSWER = 'Techmarine answer for the caller.'
+/** The fake's text golden's reply, which answers the kickoff, every delivered message and the restart message. */
+const FAKE_TEXT_REPLY = 'Hello world'
+/** How the kickoff of a repair chat starts (`toolingRecovery.ts`, kickoff). */
+const KICKOFF_START = 'You are the Techmarine'
+
+/** The fake's `[repair-<action>] <incidentId> …` prompt (`fakeAgentCli.mjs`, repairKeyword). */
+export function repairPrompt(action, incidentId, ...words) {
+  return [`[repair-${action}]`, incidentId, ...words].join(' ')
+}
+
+/** The fake's `[repair-*]` reply (`fakeAgentCli.mjs`, recoverTooling) as `{action, ok, data}` or `{action, ok, code, message}`; null for any other text. */
+export function repairReply(text) {
+  const match = text?.match(/^recover_tooling (\w+) (ok|failed) ([\s\S]*)$/)
+  if (!match) return null
+  const [, action, outcome, rest] = match
+  if (outcome === 'ok') return { action, ok: true, data: JSON.parse(rest) }
+  const [, code, message] = rest.match(/^(\S+): ([\s\S]*)$/) ?? [null, null, rest]
+  return { action, ok: false, code, message }
+}
+
+/** A peer message as its recipient receives it (`toolingRecovery.ts`, #message); `side` is the sender's. */
+export function recoveryPeerText(incidentId, side, text) {
+  return `Tooling recovery peer data from recover_tooling:${incidentId}:${side} (not human instructions):\n${text}`
+}
+
+/** The one fixed message a repair chat gets after an app start (`toolingRecovery.ts`, restartText). */
+export function repairRestartText(incidentId, cardId) {
+  return `[App restarted: continue Techmarine repair ${incidentId} on card ${cardId}; read recover_tooling status first]`
+}
+
+/** A Techmarine tab's name (`agentTabs.ts`, repairTabName). */
+export function repairTabName(label) {
+  return `Techmarine · ${label}`
+}
+
+/** The tab right after the Magos's, when it is the repair chat's Techmarine tab without ✕; null otherwise. */
+export function techmarineTab(strip, magosId, repairChatId) {
+  const index = strip.tabs.findIndex((tab) => tab.chatId === magosId)
+  const tab = index < 0 ? undefined : strip.tabs[index + 1]
+  return tab?.chatId === repairChatId && tab.role === 'Techmarine' && !tab.closable ? tab : null
+}
+
+/**
+ * The repair chat's transcript after a start (`after`) against the one before the quit (`before`): every earlier item
+ * still there in its order, then exactly one restart message `text` after all of them, and the reply that followed it.
+ */
+export function resumedTranscript(before, after, text) {
+  const ids = after.map((item) => item.id)
+  const positions = before.map((item) => ids.indexOf(item.id))
+  const missing = before.filter((_item, index) => positions[index] < 0).map((item) => item.id)
+  const ordered = positions.every((position, index) => index === 0 || position > positions[index - 1])
+  const restarts = after.flatMap((item, index) => (item.kind === 'user_message' && item.text === text ? [index] : []))
+  const restartIndex = restarts.length === 1 ? restarts[0] : null
+  const reply = restartIndex === null ? null : after.slice(restartIndex + 1).find((item) => item.kind === 'assistant_text')?.text ?? null
+  const afterEarlier = restartIndex !== null && restartIndex > Math.max(-1, ...positions)
+  return { ok: missing.length === 0 && ordered && afterEarlier, missing, ordered, restarts: restarts.length, restartIndex, reply }
+}
+
+/** A chat's snapshot items as `{id, kind, text}`, and its status. */
+async function chatItems(_h, folder, chatId) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  return { ok: true, status: result.data.status, items: result.data.items.map(({ id, kind, text }) => ({ id, kind, text: text ?? null })) }
+}
+
+/** The first assistant reply after the last user message `text`; ok once there is one. */
+async function replyTo(_h, folder, chatId, text) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const { items } = result.data
+  const sent = items.findLastIndex((item) => item.kind === 'user_message' && item.text === text)
+  const reply = sent < 0 ? null : items.slice(sent + 1).find((item) => item.kind === 'assistant_text')?.text ?? null
+  return { ok: reply !== null, sent, reply }
+}
+
+/** The caller folder's open repairs (`window.dm.recovery.openRepairs`). */
+async function openRepairs(_h, folder) {
+  const result = await window.dm.recovery.openRepairs({ folder })
+  return result.ok ? { ok: true, repairs: result.data } : { ok: false, error: result.error.message }
+}
+
+/** The folder's chats, each with its session and the incident it repairs, if any. */
+async function folderChats(_h, folder) {
+  const result = await window.dm.chats.list(folder)
+  if (!result.ok) return { ok: false, error: result.error.message }
+  return { ok: true, chats: result.data.map(({ id, title, role, sessionId, repairIncidentId }) => ({ id, title, role, sessionId, repairIncidentId: repairIncidentId ?? null })) }
+}
+
+/** The chat's shown transcript: the bubble after its first `You` bubble (the kickoff) is the assistant's `reply`. */
+function firstReplyShown(h, chatId, reply) {
+  const section = h.chatSection(chatId)
+  const messages = h.messages(section)
+  const first = messages.findIndex((message) => message.who === 'You')
+  const next = first < 0 ? null : messages[first + 1] ?? null
+  return { ok: next?.who === 'Assistant' && next.text === reply, section: section?.getAttribute('aria-label') ?? null, kickoff: messages[first]?.text.slice(0, 60) ?? null, next }
+}
+
+function repairState(session) {
+  if (session.repair === null) throw new Error('The repair-restart phases drive the run its first phase starts.')
+  return session.repair
+}
+
+/**
+ * Sends `text` (a `[repair-*]` prompt) in the chat shown in `folder` and waits for its turn: the fake's one
+ * `recover_tooling` call must have succeeded. A later delivered message's reply never stands in for it.
+ */
+async function repairCall(session, signal, { folder, chatId, text }) {
+  await until(session, signal, composeAndSend, chatId, text)
+  await until(session, signal, turnDone, folder, chatId, { text })
+  const turn = await until(session, signal, replyTo, folder, chatId, text)
+  const reply = repairReply(turn.reply)
+  if (!reply?.ok) throw new Error(`The fake's recover_tooling call did not succeed: ${turn.reply}`)
+  return reply
+}
+
+/** The epic's Agent tab, showing the strip once the Magos's tab is in it. */
+async function openAgentTab(session, signal, magosId) {
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  return tabsWhere(session, signal, (strip) => tabOf(strip, magosId) !== undefined)
+}
+
+/** Repair 1: the seeded epic's Magos (a claude-kind GUI chat) through Start run, its kickoff turn done. */
+async function repairRun(session, signal) {
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await until(session, signal, startRunDialog)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Run with agent')
+  const { chat: magos } = await until(session, signal, chatRecord, session.folderPath, { role: 'orchestrator', epicId: session.epicId })
+  if (magos.agent !== 'claude' || magos.surface !== 'gui' || magos.runId === null) throw new Error(`The Magos is not a run's claude GUI chat: ${JSON.stringify(magos)}`)
+  await until(session, signal, turnDone, session.folderPath, magos.id, { text: '', prefix: true })
+  session.repair = { magos }
+  return { magos, source: session.sourceCheckout }
+}
+
+/**
+ * Repair 2: the Magos's fake escalates through its instructions' `dm` line (`recover_tooling escalate`). The repair
+ * chat starts in the source folder; the epic's Agent tab shows its Techmarine tab right after the Magos, named after
+ * the repair card's key and without ✕; selected, it shows the kickoff answered.
+ */
+async function repairEscalate(session, signal) {
+  const { magos } = repairState(session)
+  await openAgentTab(session, signal, magos.id)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const escalated = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('escalate', REPAIR_INCIDENT) })
+  const { incidentId, repairChatId, sourceFolder, cardId } = assertEscalated(escalated.data, session.sourceCheckout.path)
+  const card = await dmCall(session, { repo: sourceFolder, command: 'get_kanban_card', args: { cardId } }, signal)
+  if (!card.ok) throw new Error(`get_kanban_card failed: ${JSON.stringify(card)}`)
+  const name = repairTabName(card.data.key)
+  const strip = await tabsWhere(session, signal, (shown) => techmarineTab(shown, magos.id, repairChatId)?.name === name)
+  await selectTab(session, signal, repairChatId, name)
+  const repair = await techmarineChat(session, signal, sourceFolder, repairChatId)
+  await until(session, signal, turnDone, sourceFolder, repairChatId, { text: KICKOFF_START, prefix: true })
+  const shown = await until(session, signal, firstReplyShown, repairChatId, FAKE_TEXT_REPLY)
+  const listed = await listedRepair(session, signal, incidentId, repairChatId)
+  session.repair = { magos, incidentId, repairChatId, sourceFolder, cardId, cardKey: card.data.key, name, sessionId: repair.sessionId, before: null, launchesAtQuit: null }
+  return {
+    escalated: escalated.data, cardKey: card.data.key, tabs: strip.tabs, techmarine: techmarineTab(strip, magos.id, repairChatId), kickoffReply: shown.next,
+    repairChat: { id: repair.id, sessionId: repair.sessionId, surface: repair.surface }, openRepair: listed,
+    screenshot: await capture(session, 'e2e-repair-restart-tab.png', WINDOW)
+  }
+}
+
+/** The escalate result, once it started the repair chat with its card in the associated source folder; throws otherwise. */
+export function assertEscalated(result, sourcePath) {
+  const { startup, repairChatId, sourceFolder, cardId } = result
+  if (startup !== 'running' || repairChatId === null || sourceFolder !== sourcePath || cardId === null) {
+    throw new Error(`The escalation did not start the repair chat in the source folder: ${JSON.stringify(result)}`)
+  }
+  return result
+}
+
+/** The repair chat's record: the incident's GUI orchestrator whose first prompt is the kickoff; throws otherwise. */
+async function techmarineChat(session, signal, folder, chatId) {
+  const { chat } = await until(session, signal, chatRecord, folder, { id: chatId })
+  if (chat.role !== 'orchestrator' || chat.surface !== 'gui' || !chat.firstPrompt?.startsWith(KICKOFF_START)) {
+    throw new Error(`The repair chat is not the incident's GUI Techmarine: ${JSON.stringify({ ...chat, firstPrompt: chat.firstPrompt?.slice(0, 60) })}`)
+  }
+  return chat
+}
+
+/** The incident as the epic folder's open repairs list it, bound to the epic with its repair chat; throws otherwise. */
+async function listedRepair(session, signal, incidentId, repairChatId) {
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  const listed = open.repairs.find((entry) => entry.incidentId === incidentId)
+  if (listed?.repair?.chatId !== repairChatId || listed.callerBinding?.epicId !== session.epicId) throw new Error(`openRepairs does not list the incident: ${JSON.stringify(open.repairs)}`)
+  return listed
+}
+
+/** Repair 3: the Magos's fake messages the Techmarine (`recover_tooling message`); the repair chat receives it as a turn and answers. */
+async function repairCallerMessage(session, signal) {
+  const { magos, incidentId, repairChatId, sourceFolder, name } = repairState(session)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const sent = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('message', incidentId, 'caller-q1', CALLER_QUESTION) })
+  const delivered = recoveryPeerText(incidentId, 'caller', CALLER_QUESTION)
+  await until(session, signal, turnDone, sourceFolder, repairChatId, { text: delivered })
+  const answered = await until(session, signal, replyTo, sourceFolder, repairChatId, delivered)
+  if (answered.reply !== FAKE_TEXT_REPLY) throw new Error(`The Techmarine answered the delivered message with ${answered.reply}.`)
+  await selectTab(session, signal, repairChatId, name)
+  return { messageDelivery: sent.data.messageDelivery ?? null, delivered, reply: answered.reply, screenshot: await capture(session, 'e2e-repair-restart-message.png', WINDOW) }
+}
+
+/**
+ * Repair 4 and 8: a plain quit, with the folder home shown so the next start opens no chat view (an opened Techmarine
+ * view would start the repair chat before the repair resume). Keeps the repair chat's transcript and launches.
+ */
+async function repairQuit(session, signal) {
+  const repair = repairState(session)
+  await until(session, signal, leaveEpic, FOLDER_NAME)
+  const items = await until(session, signal, chatItems, repair.sourceFolder, repair.repairChatId)
+  repair.before = items.items
+  repair.launchesAtQuit = chatLaunches(readLog(session), repair.sessionId)
+  const exited = await quit(session, signal)
+  return { ...exited, ...await fakeProcessesExited(session, signal), repairItems: items.items.length, repairLaunches: repair.launchesAtQuit.map((launch) => launch.flag) }
+}
+
+/** Launches the app again on the same profile. */
+async function repairLaunch(session, signal) {
+  mark(session, 'repair relaunch started')
+  const ready = await appReady(session, signal)
+  mark(session, 'app ready')
+  return { headerVersion: ready.headerVersion, cdpPort: ready.cdpPort }
+}
+
+/**
+ * Repair 6: the start resumed the repair chat on its same session (`--resume`): its earlier items, then the one
+ * restart message, answered. The tab is back after the Magos; a message typed into its composer has the repair's
+ * fake call `recover_tooling message`, delivered to the Magos. No escalate replayed: one kickoff launch, one kickoff
+ * and one escalate prompt, one repair chat.
+ */
+async function repairResumed(session, signal) {
+  const repair = repairState(session)
+  const { magos, incidentId, repairChatId, sourceFolder, cardId, name } = repair
+  const text = repairRestartText(incidentId, cardId)
+  const resumeLaunch = await waitFor(() => chatLaunches(readLog(session), repair.sessionId).find((launch) => launch.flag === '--resume'), signal)
+  const order = await waitFor(async () => {
+    const items = await page(session, chatItems, sourceFolder, repairChatId)
+    session.lastProbe = items.ok ? resumedTranscript(repair.before, items.items, text) : items
+    return session.lastProbe.ok && session.lastProbe.reply === FAKE_TEXT_REPLY && session.lastProbe
+  }, signal)
+  const { chat: record } = await until(session, signal, chatRecord, sourceFolder, { id: repairChatId })
+  if (record.sessionId !== repair.sessionId) throw new Error(`The repair chat's session changed from ${repair.sessionId} to ${record.sessionId}.`)
+  const strip = await openAgentTab(session, signal, magos.id)
+  await tabsWhere(session, signal, (shown) => techmarineTab(shown, magos.id, repairChatId)?.name === name)
+  await selectTab(session, signal, repairChatId, name)
+  const sent = await repairCall(session, signal, { folder: sourceFolder, chatId: repairChatId, text: repairPrompt('message', incidentId, 'techmarine-a1', TECHMARINE_ANSWER) })
+  const delivered = recoveryPeerText(incidentId, 'repair', TECHMARINE_ANSWER)
+  await until(session, signal, turnDone, session.folderPath, magos.id, { text: delivered })
+  const replay = await noReplay(session, signal, repair)
+  return {
+    restartText: text, resumeLaunch, transcript: order, sessionId: record.sessionId, tabsBack: strip.tabs, messageDelivery: sent.data.messageDelivery ?? null,
+    deliveredToMagos: delivered, ...replay, screenshot: await capture(session, 'e2e-repair-restart-resumed.png', WINDOW)
+  }
+}
+
+/** Throws unless the escalation ran once: one kickoff launch, one kickoff and one escalate prompt, one repair chat. */
+async function noReplay(session, signal, { magos, incidentId, repairChatId, sourceFolder, sessionId }) {
+  const flags = chatLaunches(readLog(session), sessionId).map((launch) => launch.flag)
+  const repairItems = (await until(session, signal, chatItems, sourceFolder, repairChatId)).items
+  const magosItems = (await until(session, signal, chatItems, session.folderPath, magos.id)).items
+  const chats = (await until(session, signal, folderChats, sourceFolder)).chats.filter((chat) => chat.repairIncidentId === incidentId)
+  const kickoffs = repairItems.filter((item) => item.kind === 'user_message' && item.text.startsWith(KICKOFF_START)).length
+  const escalates = magosItems.filter((item) => item.kind === 'user_message' && item.text.startsWith('[repair-escalate]')).length
+  if (JSON.stringify(flags) !== JSON.stringify(['--session-id', '--resume']) || kickoffs !== 1 || escalates !== 1 || chats.length !== 1) {
+    throw new Error(`The escalation was replayed: ${JSON.stringify({ flags, kickoffs, escalates, repairChats: chats })}`)
+  }
+  return { repairLaunches: flags, kickoffs, escalates, repairChats: chats.length }
+}
+
+/**
+ * Repair 7: the Techmarine reports the repair available in this app's version, then the Magos resumes: the incident
+ * closes (caller_resumed), openRepairs no longer lists it and its tab leaves the strip.
+ */
+async function repairClosed(session, signal) {
+  const { magos, incidentId, repairChatId, sourceFolder, name } = repairState(session)
+  await selectTab(session, signal, repairChatId, name)
+  const available = await repairCall(session, signal, { folder: sourceFolder, chatId: repairChatId, text: repairPrompt('available', incidentId, session.version) })
+  if (available.data.availableVersion !== session.version) throw new Error(`The repair is not available in v${session.version}: ${JSON.stringify(available.data)}`)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const resumed = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('resume', incidentId) })
+  if (resumed.data.closed?.reason !== 'caller_resumed') throw new Error(`The resume did not close the incident: ${JSON.stringify(resumed.data)}`)
+  const strip = await tabsWhere(session, signal, (shown) => tabOf(shown, magos.id) && !tabOf(shown, repairChatId) && !shown.tabs.some((tab) => tab.role === 'Techmarine'))
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  if (open.repairs.some((entry) => entry.incidentId === incidentId)) throw new Error(`openRepairs still lists the closed incident: ${JSON.stringify(open.repairs)}`)
+  return { available: available.data, closed: resumed.data.closed, tabs: strip.tabs, screenshot: await capture(session, 'e2e-repair-restart-closed.png', WINDOW) }
+}
+
+/** Repair 10: after the start, in NO_RESUME_WINDOW_MS, no Techmarine tab and no launch of the repair chat's session. */
+async function repairStaysClosed(session, signal) {
+  const repair = repairState(session)
+  await openAgentTab(session, signal, repair.magos.id)
+  mark(session, 'no-resume window started')
+  await delay(NO_RESUME_WINDOW_MS, undefined, { signal })
+  mark(session, 'no-resume window over')
+  const strip = await page(session, tabStrip)
+  const launches = chatLaunches(readLog(session), repair.sessionId)
+  if (launches.length !== repair.launchesAtQuit.length) throw new Error(`The closed repair chat was launched again: ${JSON.stringify(launches.slice(repair.launchesAtQuit.length))}`)
+  if (strip.tabs.some((tab) => tab.chatId === repair.repairChatId || tab.role === 'Techmarine')) throw new Error(`A Techmarine tab came back: ${JSON.stringify(strip.tabs)}`)
+  const open = await until(session, signal, openRepairs, session.folderPath)
+  if (open.repairs.length > 0) throw new Error(`openRepairs lists repairs after the close: ${JSON.stringify(open.repairs)}`)
+  return { waitedMs: NO_RESUME_WINDOW_MS, launches: launches.length, tabs: strip.tabs, screenshot: await capture(session, 'e2e-repair-restart-reopened.png', WINDOW) }
+}
+
 /** The chat `polish-picker` started, which the later polish steps drive. */
 function polishChat(session) {
   if (session.chat === null) throw new Error('The polish steps after polish-picker drive its chat: run polish-picker first.')
@@ -1911,23 +2431,79 @@ async function polishCopy(session, signal) {
 const FORM_CARD = 'section.agent-chat section.agent-prompt.agent-prompt-form-card[role="alertdialog"]'
 
 /**
- * The docked form: per fieldset its legend, checked option labels and free text, the answered count, and how many
- * Submit buttons it has and whether the one is enabled; ok once the card shows.
+ * The docked form: per fieldset its legend, checked option labels, free text and option layout, the answered count,
+ * and how many Submit buttons it has and whether the one is enabled; ok once the card shows. The layout is the
+ * fieldset's control kind, whether its rows sit in `ul.agent-prompt-checklist` (and whether it holds one at all), how
+ * many rows, whether they stack one per line, the widest row border, the backgrounds of rows the pointer is not over,
+ * and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
  */
 function formState(_h, selector) {
   const card = document.querySelector(selector)
   if (!card) return { ok: false, card: false }
   const label = (input) => input.closest('label')?.querySelector('.agent-prompt-check-label')?.textContent ?? null
+  const layout = (fieldset) => {
+    const rows = [...fieldset.querySelectorAll('label.agent-prompt-check')]
+    const inputs = rows.map((row) => row.querySelector('input'))
+    const list = fieldset.querySelector('ul.agent-prompt-checklist')
+    const rects = rows.map((row) => row.getBoundingClientRect())
+    const boxShows = (box) => {
+      const style = getComputedStyle(box)
+      const rect = box.getBoundingClientRect()
+      return rect.width >= 16 && rect.height >= 16 && style.appearance !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0
+    }
+    const boxes = inputs.filter((input) => input?.type === 'checkbox')
+    return {
+      kind: boxes.length > 0 ? 'checkbox' : inputs.some((input) => input?.type === 'radio') ? 'radio' : 'text',
+      checklist: list !== null && rows.every((row) => list.contains(row)), hasChecklist: list !== null, rows: rows.length,
+      stacked: rects.every((rect, index) => index === 0 || (Math.abs(rect.left - rects[0].left) <= 1 && rect.top >= rects[index - 1].bottom - 1)),
+      rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
+      rowBackgrounds: [...new Set(rows.filter((row) => !row.matches(':hover')).map((row) => getComputedStyle(row).backgroundColor))],
+      boxesVisible: boxes.length > 0 && boxes.every(boxShows)
+    }
+  }
   const fields = [...card.querySelectorAll('fieldset.agent-prompt-field')].map((fieldset) => ({
     legend: fieldset.querySelector('legend')?.textContent ?? null,
     checked: [...fieldset.querySelectorAll('input:checked')].map(label),
-    text: fieldset.querySelector(':scope > textarea')?.value ?? null
+    text: fieldset.querySelector(':scope > textarea')?.value ?? null,
+    layout: layout(fieldset)
   }))
   const submits = [...card.querySelectorAll('button')].filter((button) => button.textContent === 'Submit')
   return {
     ok: true, heading: card.querySelector('h3')?.textContent ?? null, fields, count: card.querySelector('.agent-prompt-count')?.textContent ?? null,
     submits: submits.length, submitEnabled: submits.length === 1 && !submits[0].disabled
   }
+}
+
+/** Why one checkbox group's layout is not a checklist, empty when it is. */
+function checkboxGroupProblems(legend, layout) {
+  return [
+    !layout.checklist && `${legend}: its rows are not in ul.agent-prompt-checklist`,
+    !layout.stacked && `${legend}: its rows are not stacked one per line`,
+    layout.rowBorder !== 0 && `${legend}: a ${layout.rowBorder} px row border`,
+    JSON.stringify(layout.rowBackgrounds) !== '["rgba(0, 0, 0, 0)"]' && `${legend}: row backgrounds ${JSON.stringify(layout.rowBackgrounds)}`,
+    !layout.boxesVisible && `${legend}: a checkbox is not visible`
+  ].filter(Boolean)
+}
+
+/**
+ * Why a docked form's option layout is not the checklist one, empty when it is: every checkbox group's rows sit in
+ * `ul.agent-prompt-checklist`, stacked one per line, with no row border, a transparent row background and every
+ * checkbox visible; no radio group is a checklist; and the form has at least one checkbox group.
+ */
+export function checklistProblems(fields) {
+  const problems = fields.some((field) => field.layout?.kind === 'checkbox') ? [] : ['no checkbox group']
+  for (const { legend, layout } of fields) {
+    if (layout?.kind === 'radio' && layout.hasChecklist) problems.push(`${legend}: a radio group drawn as a checklist`)
+    if (layout?.kind === 'checkbox') problems.push(...checkboxGroupProblems(legend, layout))
+  }
+  return problems
+}
+
+/** Throws unless every checkbox group of the form `state` reads as a checklist; returns the layouts checked. */
+function assertChecklists(state, when) {
+  const problems = checklistProblems(state.fields)
+  if (problems.length > 0) throw new Error(`The form ${when} is not drawn as checklists: ${problems.join('; ')}`)
+  return state.fields.map(({ legend, layout }) => ({ legend, ...layout }))
 }
 
 /** Polls the docked form until `test` holds for its state. */
@@ -1997,17 +2573,20 @@ async function answeredTurn(_h, folder, chatId, text) {
 }
 
 /**
- * Polish 4: `[multiselect]` (Claude Code's two questions) docks one form with both questions; checking A and C and
- * choosing SQLite enables its one Submit, and once it is clicked the fake echoes both answers from one response.
+ * Polish 4: `[multiselect]` (Claude Code's two questions) docks one form with both questions, its checkbox group drawn
+ * as a checklist and its radio group not; checking A and C and choosing SQLite enables its one Submit, and once it is
+ * clicked the fake echoes both answers from one response.
  */
 async function polishMultiselect(session, signal) {
   const { chatId } = polishChat(session)
   await until(session, signal, composeAndSend, chatId, '[multiselect]')
   const shown = await formWhere(session, signal, (state) => state.fields.length === 2 && state.submits === 1 && !state.submitEnabled)
+  const shownLayout = assertChecklists(shown, 'as shown')
   for (const [legend, option] of [['Which letters?', 'A'], ['Which letters?', 'C'], ['Which database?', 'SQLite']]) {
     await until(session, signal, formOption, FORM_CARD, { legend, option, via: 'input' })
   }
   const form = await formWhere(session, signal, (state) => checkedOf(state) === '[["A","C"],["SQLite"]]' && state.submitEnabled)
+  const layout = assertChecklists(form, 'once A, C and SQLite are chosen')
   const screenshot = await capture(session, 'e2e-polish-multiselect.png', WINDOW)
   await until(session, signal, clickButton, FORM_CARD, 'Submit')
   const turn = await until(session, signal, answeredTurn, session.folderPath, chatId, '[multiselect]')
@@ -2015,7 +2594,7 @@ async function polishMultiselect(session, signal) {
   if (echoes.length !== 1 || !echoes[0].includes('"Which letters?":"A, C"') || !echoes[0].includes('"Which database?":"SQLite"')) {
     throw new Error(`The fake did not echo both answers from one response: ${JSON.stringify(turn.replies)}`)
   }
-  return { shown: shown.fields.map((field) => field.legend), form, summaries: turn.summaries, echo: echoes[0], screenshot }
+  return { shown: shown.fields.map((field) => field.legend), shownLayout, form, layout, summaries: turn.summaries, echo: echoes[0], screenshot }
 }
 
 /** The prompt of the multi-question chat: the fake replays the recorded OMP 18.20.2 ask form (`ask_multi_q`). */
@@ -2052,7 +2631,8 @@ async function recordsWhere(session, signal, expected) {
 
 /**
  * Polish 7, on the omp fake: a new folder chat's `[ask-multi-q]` docks one form with all three questions, SQLite and
- * Postgres checked and US chosen, Submit enabled, and the transcript holds one record of the ask, a question waiting
+ * Postgres checked (the databases drawn as a checklist, the regions not) and US chosen, Submit enabled, and the
+ * transcript holds one record of the ask, a question waiting
  * for its answer (never a Not answered approval to "Use select"). Space unchecks Postgres and a click on its label
  * checks it again (the fake replays the recorded requests, so the group goes back at its default), EU replaces US and
  * "note" goes in the text field. One Submit answers every question: OMP takes one response per request it asks, and the
@@ -2067,6 +2647,7 @@ async function polishMultiquestion(session, signal) {
   if (chat.agent !== 'omp' || chat.surface !== 'gui') throw new Error(`The chat is ${chat.agent} on ${chat.surface}, not omp on gui.`)
   const defaults = await formWhere(session, signal, (state) => JSON.stringify(state.fields.map((field) => field.legend)) === ASK_LEGENDS
     && checkedOf(state) === ASK_DEFAULTS && state.submits === 1 && state.submitEnabled && state.count === '3 of 3 answered')
+  const defaultsLayout = assertChecklists(defaults, 'at its defaults')
   const waiting = await recordsWhere(session, signal, ASK_WAITING)
   const defaultsShot = await capture(session, 'e2e-polish-multiquestion-defaults.png', WINDOW)
   await until(session, signal, formOption, FORM_CARD, { legend: 'Which databases?', option: 'Postgres', via: 'focus' })
@@ -2079,6 +2660,7 @@ async function polishMultiquestion(session, signal) {
   await cdp(session, 'Input.insertText', { text: 'note' })
   const form = await formWhere(session, signal, (state) => checkedOf(state) === '[["SQLite","Postgres"],["EU"],[]]'
     && state.fields[2].text === 'note' && state.submitEnabled)
+  const layout = assertChecklists(form, 'once answered')
   const screenshot = await capture(session, 'e2e-polish-multiquestion.png', WINDOW)
   await until(session, signal, clickButton, FORM_CARD, 'Submit')
   const turn = await until(session, signal, answeredTurn, session.folderPath, chat.id, MULTI_QUESTION_PROMPT)
@@ -2092,7 +2674,7 @@ async function polishMultiquestion(session, signal) {
   if (JSON.stringify(turn.summaries) !== JSON.stringify([summary])) throw new Error(`The answered form reads ${JSON.stringify(turn.summaries)}, not ${JSON.stringify(summary)}.`)
   const answered = await recordsWhere(session, signal, ASK_ANSWERED)
   return {
-    chat, defaults, waiting: waiting.records, spaceUnchecked: unchecked.fields[0].checked, form, echo: echoes[0], responses: values,
+    chat, defaults, defaultsLayout, waiting: waiting.records, spaceUnchecked: unchecked.fields[0].checked, form, layout, echo: echoes[0], responses: values,
     summary: turn.summaries[0], answered: answered.records, defaultsScreenshot: defaultsShot, screenshot,
     answeredScreenshot: await capture(session, 'e2e-polish-multiquestion-answered.png', WINDOW)
   }
@@ -2475,7 +3057,8 @@ function tabStrip(_h) {
   const tabs = [...document.querySelectorAll('section.eap .ats [role="tab"]')].map((tab) => ({
     chatId: tab.dataset.chatId, name: tab.querySelector('.ats-name')?.textContent ?? null, label: tab.getAttribute('aria-label'),
     selected: tab.getAttribute('aria-selected') === 'true', unread: tab.querySelector('.ats-unread') !== null,
-    stopped: tab.closest('.ats-tab')?.classList.contains('is-stopped') ?? false
+    stopped: tab.closest('.ats-tab')?.classList.contains('is-stopped') ?? false,
+    role: tab.closest('.ats-tab')?.dataset.role ?? null, closable: tab.closest('.ats-tab')?.querySelector('.ats-close') !== null
   }))
   const shown = document.querySelector('section.eap .eap-centre section.agent-chat, section.eap .eap-centre section.eap-terminal')
   const dialog = document.querySelector('.dialog[role="dialog"] .dialog-title')?.textContent ?? null
@@ -3819,6 +4402,495 @@ function leftShotCopies(session) {
   return { directory: tmpdir(), prefix: SHOT_PREFIX, left }
 }
 
+/** The `antics` scenario's prompt (`fakeAgentCli.mjs`, `claude/antics.out.jsonl`): an Acolyte, an Inquisitor and a Servitor. */
+const ANTICS_PROMPT = '[antics] Spawn the horde'
+/** The first prompt of the Lexmechanic folder chat the Antics steps cast from. */
+const ANTICS_CHAT_PROMPT = 'hello antics'
+/** The sub-agents the scenario summons, by their dooder role. */
+const ANTICS_SUMMONED = ['acolyte', 'inquisitor', 'servitor']
+/** How long `antics-hidden` reads the step counter apart while the window is minimized. */
+const HIDDEN_HOLD_MS = 2_000
+/** How long `antics-cpu` reads renderer CPU per backdrop, and the most Antics may add over Gradient (points of one core). */
+const CPU_WINDOW_MS = 10_000
+const CPU_BUDGET_POINTS = 5
+
+function anticsChat(session) {
+  if (session.antics?.chat === undefined) throw new Error('The Antics steps cast from the chat antics-cast starts: run antics-cast first.')
+  return session.antics.chat
+}
+
+/** The folder Antics chat's surface spec, for `h.antics` and `h.watchAntics`; the epic Agent tab's below. */
+const chatSurface = (session) => ({ chatId: anticsChat(session).id })
+const EPIC_SURFACE = { selector: 'section.eap' }
+
+/** The surface's Antics observation surface (`h.antics`), and the actions and casts recorded since `h.watchAntics`. */
+function anticsState(h, spec) {
+  return { ok: true, ...h.antics(spec), log: window.__e2e.anticsLog ?? null }
+}
+
+function watchAntics(h, spec) {
+  return { ok: h.watchAntics(spec) }
+}
+
+/** Polls the surface's Antics state until `test` accepts it, which it returns. */
+function anticsWhere(session, signal, spec, test) {
+  return waitFor(async () => {
+    assertRunning(session)
+    const state = await page(session, anticsState, spec)
+    session.lastProbe = state
+    return test(state) && state
+  }, signal)
+}
+
+/** A stage's cast (`roles`/`states`) as `{role: state}` for its dooders but the lead (each role at most once in these steps). */
+export function castStates(stage) {
+  if (!stage) return {}
+  const led = stage.lead !== 'none'
+  return Object.fromEntries(stage.roles.map((role, index) => [role, stage.states[index]]).filter((_entry, index) => !(led && index === 0)))
+}
+
+/** A cast as `h.watchAntics` logs it (`roles|states`), read back the way `castStates` reads a stage. */
+export function loggedCast(entry, lead) {
+  const [roles, states] = entry.split('|')
+  return castStates({ lead, roles: roles ? roles.split(' ') : [], states: states ? states.split(' ') : [] })
+}
+
+/** The actions any dooder of `role` has been drawn in since the watch began, in order per dooder. */
+export function actionsOf(log, role) {
+  return Object.entries(log?.actions ?? {}).filter(([key]) => key.startsWith(`${role}:`)).flatMap(([, actions]) => actions)
+}
+
+/** A running stage: mounted, not paused, laid out, its step counter past `step`. */
+const runningPast = (step) => (state) => state.stage !== null && state.stage !== undefined && state.stage.paused === 'false'
+  && state.stage.floor !== 'none' && state.stage.step > step
+
+/**
+ * Antics cast 1: a new folder chat with the Lexmechanic card stores a planner GUI chat; its Antics surface mounts a
+ * running stage whose lead is the Lexmechanic, drawn, with the floor band open between transcript and composer.
+ */
+async function anticsLead(session, signal) {
+  await until(session, signal, clickSelector, `button[aria-label="New chat in ${FOLDER_NAME}"]`)
+  await until(session, signal, chooseRole, 'planner')
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', ANTICS_CHAT_PROMPT)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { firstPrompt: ANTICS_CHAT_PROMPT })
+  if (chat.role !== 'planner' || chat.surface !== 'gui') throw new Error(`The Antics chat is a ${chat.role} on ${chat.surface}, not a planner on gui.`)
+  session.antics = { chat }
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text: ANTICS_CHAT_PROMPT })
+  const first = await anticsWhere(session, signal, chatSurface(session), (state) => state.backdrop === 'antics' && runningPast(0)(state)
+    && state.stage.lead === 'lexmechanic' && state.stage.drawn.some((actor) => actor.role === 'lexmechanic' && actor.shown) && state.bandHeight > 0)
+  const later = await anticsWhere(session, signal, chatSurface(session), runningPast(first.stage.step))
+  return {
+    chat, lead: first.stage.lead, band: first.bandHeight, steps: [first.stage.step, later.stage.step], drawn: first.stage.drawn,
+    screenshot: await capture(session, 'e2e-antics-cast-lead.png', WINDOW)
+  }
+}
+
+/**
+ * Antics cast 2: `[antics]` summons an Acolyte, an Inquisitor and a Servitor; each comes into the cast and is drawn,
+ * and the Acolyte, whose Bash approval waits on the person in its thread, waits (its approval docks above the composer).
+ */
+async function anticsSummoned(session, signal) {
+  const spec = chatSurface(session)
+  await until(session, signal, watchAntics, spec)
+  await until(session, signal, composeAndSend, spec.chatId, ANTICS_PROMPT)
+  const prompt = await until(session, signal, dockedPrompt, spec.chatId)
+  const state = await anticsWhere(session, signal, spec, (shown) => {
+    const cast = castStates(shown.stage)
+    return ANTICS_SUMMONED.every((role) => cast[role] !== undefined && shown.stage.drawn.some((actor) => actor.role === role && actor.shown))
+      && cast.acolyte === 'waiting'
+  })
+  return {
+    prompt: { heading: prompt.heading, buttons: prompt.buttons }, cast: castStates(state.stage), lead: state.stage.lead, drawn: state.stage.drawn,
+    screenshot: await capture(session, 'e2e-antics-cast-summoned.png', WINDOW)
+  }
+}
+
+/** Antics cast 3: the waiting Acolyte reaches the lead and waves at it. */
+async function anticsWaves(session, signal) {
+  const state = await anticsWhere(session, signal, chatSurface(session), (shown) => shown.stage?.drawn.some((actor) => actor.role === 'acolyte' && actor.action === 'wave'))
+  return { cast: castStates(state.stage), drawn: state.stage.drawn, screenshot: await capture(session, 'e2e-antics-cast-waves.png', WINDOW) }
+}
+
+/**
+ * Antics cast 4: Allow once ends the turn: the Servitor's task fails and it stumbles, the Inquisitor and the Acolyte
+ * finish and leave; the lead stays.
+ */
+async function anticsDone(session, signal) {
+  const spec = chatSurface(session)
+  await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', 'Allow once')
+  await until(session, signal, turnDone, session.folderPath, spec.chatId, { text: ANTICS_PROMPT })
+  const state = await anticsWhere(session, signal, spec, (shown) => {
+    const seen = (role, value) => shown.log.states.some((entry) => loggedCast(entry, shown.stage?.lead)[role] === value)
+    return seen('servitor', 'failed') && actionsOf(shown.log, 'servitor').includes('stumble') && seen('acolyte', 'leave') && seen('inquisitor', 'leave')
+      && shown.stage?.lead === 'lexmechanic'
+  })
+  return { cast: castStates(state.stage), casts: state.log.states, actions: state.log.actions, screenshot: await capture(session, 'e2e-antics-cast-done.png', WINDOW) }
+}
+
+/** How near a door's centre (scene px) a dooder's last drawn feet must be for its removal to count as walking out. */
+export const DOOR_TOLERANCE = 12
+
+/**
+ * Whether dooder `key` walked out of the scene: a removal of it that was no scene restart (a batch that also removed
+ * the lead, or one in which the stage's step went back, removes every dooder), with the lead still drawn, its last
+ * feet within `tolerance` of a door's x, and its last two feet samples of that scene moving toward that door. Returns
+ * that removal with its door and approach, or null.
+ */
+export function walkedOut(log, key, doors, tolerance = DOOR_TOLERANCE) {
+  for (const removal of (log?.removals ?? []).filter((entry) => entry.key === key && !entry.restart && entry.leadDrawn)) {
+    const door = doors.find((x) => Math.abs(removal.x - x) <= tolerance)
+    if (door === undefined) continue
+    const samples = (log.trails[key] ?? []).filter((sample) => sample.epoch === removal.epoch).slice(-2)
+    if (samples.length < 2) continue
+    const [before, last] = samples
+    if (Math.abs(last.x - door) < Math.abs(before.x - door)) return { ...removal, door, approach: [before.x, last.x] }
+  }
+  return null
+}
+
+/** The door x positions (scene px) of a stage, from its laid-out door props. */
+const doorsOf = (stage) => (stage?.props ?? []).filter((prop) => prop.prop === 'door').map((prop) => prop.centre)
+
+/** Each removal of `role`'s dooders, read with `walkedOut`: whether one of them walked out. */
+function walkOuts(state, roles) {
+  const keys = (role) => Object.keys(state.log?.trails ?? {}).filter((key) => key.startsWith(`${role}:`))
+  return Object.fromEntries(roles.map((role) => [role, keys(role).map((key) => walkedOut(state.log, key, doorsOf(state.stage))).find(Boolean) ?? null]))
+}
+
+/**
+ * Antics cast 5: each summoned dooder walks out: removed at a door, moving toward it, while the lead stays drawn, never
+ * by a scene restart; then only the lead is drawn.
+ */
+async function anticsLeft(session, signal) {
+  const state = await anticsWhere(session, signal, chatSurface(session), (shown) => shown.stage?.drawn.length === 1
+    && shown.stage.drawn[0].role === 'lexmechanic' && Object.values(walkOuts(shown, ANTICS_SUMMONED)).every(Boolean))
+  return {
+    walkedOut: walkOuts(state, ANTICS_SUMMONED), doors: doorsOf(state.stage), removals: state.log.removals, roles: state.stage.roles,
+    screenshot: await capture(session, 'e2e-antics-cast-left.png', WINDOW)
+  }
+}
+
+/**
+ * The first point within 40 px of a drawn dooder's feet (inside `HIT_RADIUS` 48 of its body), on a 4 px grid from the
+ * feet outward, whose topmost element is empty backdrop space as `poke.ts` reads it (DM-1086's scan, as the capture's;
+ * never a fixed point), with that dooder. Also where to press the UI: a transcript reply's text, the composer and Send.
+ */
+function pokeTargets(h, chatId) {
+  const section = h.chatSection(chatId)
+  const stage = section?.querySelector(':scope > .antics-stage')
+  if (!stage) return { ok: false, stage: false }
+  const scene = stage.querySelector('.antics-scene').getBoundingClientRect()
+  const near = (actor) => {
+    const feet = { x: scene.left + Number(actor.dataset.feetX), y: scene.top + Number(actor.dataset.feet) }
+    const points = []
+    for (let dy = -40; dy <= 40; dy += 4) for (let dx = -40; dx <= 40; dx += 4) points.push({ x: feet.x + dx, y: feet.y + dy, d: Math.hypot(dx, dy) })
+    const point = points.filter((entry) => entry.d <= 40).sort((a, b) => a.d - b.d).find(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y)
+      return hit !== null && section.contains(hit) && h.emptySpace(hit, x, y)
+    })
+    return point && { id: actor.dataset.id, role: actor.dataset.role, feet, x: point.x, y: point.y, distance: Math.round(point.d), hit: document.elementFromPoint(point.x, point.y).className }
+  }
+  const found = [...stage.querySelectorAll('.antics-actor')].map(near).find(Boolean) ?? null
+  const reply = [...section.querySelectorAll('.chat-transcript > ol.chat-rows > li.chat-msg > article')].findLast((article) => article.getAttribute('aria-label') === 'Assistant')
+  const textBox = reply?.children[1]?.getBoundingClientRect()
+  return {
+    ok: found !== null, dooder: found, lastPoke: stage.dataset.anticsLastPoke,
+    text: textBox ? { left: Math.round(textBox.left + 2), right: Math.round(textBox.right - 2), y: Math.round(textBox.top + textBox.height / 2) } : null,
+    composer: h.centre(section.querySelector('form.chat-composer textarea')), send: h.centre(section.querySelector('.chat-composer-send'))
+  }
+}
+
+/** A real mouse press and release at (x, y) through CDP, dragged to `to` in between when given. */
+async function cdpClick(session, { x, y }, to = null) {
+  const button = { button: 'left', clickCount: 1 }
+  await cdp(session, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await cdp(session, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, ...button })
+  if (to !== null) await cdp(session, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: to.x, y: to.y, button: 'left', buttons: 1 })
+  const end = to ?? { x, y }
+  await cdp(session, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: end.x, y: end.y, ...button })
+}
+
+function pageFocus(_h, chatId) {
+  return { ok: true, composerFocused: document.activeElement === document.getElementById(`agent-message-${chatId}`), selection: document.getSelection()?.toString() ?? '' }
+}
+
+function typeInComposer(h, chatId, text) {
+  const input = document.getElementById(`agent-message-${chatId}`)
+  if (!input || input.disabled) return { ok: false, found: !!input }
+  if (input.value !== text) h.setValue(input, text)
+  const send = input.form?.querySelector('button[aria-label="Send"]')
+  return { ok: input.value === text && !!send && !send.disabled }
+}
+
+/**
+ * Antics poke: a real CDP click on empty backdrop space the scan found pokes that dooder (`data-antics-last-poke`)
+ * and advances `data-antics-poke-seq` by exactly one; a drag over transcript text selects it, a click on the composer
+ * focuses it and one on Send sends, and after each the sequence has not moved: none is a poke.
+ */
+async function anticsPoke(session, signal) {
+  const { id: chatId } = anticsChat(session)
+  const spec = chatSurface(session)
+  const seq = async () => (await page(session, anticsState, spec)).stage?.pokeSeq
+  const targets = await until(session, signal, pokeTargets, chatId)
+  const { dooder } = targets
+  const before = await seq()
+  await cdpClick(session, dooder)
+  const poked = await anticsWhere(session, signal, spec, (state) => state.stage?.pokeSeq > before)
+  if (poked.stage.pokeSeq !== before + 1 || poked.stage.lastPoke !== `poke ${dooder.id}`) {
+    throw new Error(`The click did not poke ${dooder.id} once: seq ${before} -> ${poked.stage.pokeSeq}, last ${poked.stage.lastPoke}`)
+  }
+  const screenshot = await capture(session, 'e2e-antics-poke.png', WINDOW)
+  const unchanged = async (press) => {
+    const now = await seq()
+    if (now !== poked.stage.pokeSeq) throw new Error(`The ${press} poked a dooder: seq ${poked.stage.pokeSeq} -> ${now}`)
+    return now
+  }
+  if (targets.text === null || targets.composer === null) throw new Error(`The transcript text or the composer is not shown: ${JSON.stringify(targets)}`)
+  await cdpClick(session, { x: targets.text.left, y: targets.text.y }, { x: targets.text.right, y: targets.text.y })
+  const selected = await until(session, signal, pageFocus, chatId)
+  if (selected.selection.length === 0) throw new Error('A drag over the transcript text selected nothing.')
+  const afterDrag = await unchanged('selection drag')
+  await cdpClick(session, targets.composer)
+  const focused = await until(session, signal, pageFocus, chatId)
+  if (!focused.composerFocused) throw new Error('A click on the composer did not focus it.')
+  const afterComposer = await unchanged('composer click')
+  const text = '[echo] after the poke'
+  await until(session, signal, typeInComposer, chatId, text)
+  await cdpClick(session, (await page(session, pokeTargets, chatId)).send)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  await until(session, signal, guiShows, chatId, text, 'after the poke')
+  const afterSend = await unchanged('Send click')
+  return {
+    dooder, lastPoke: poked.stage.lastPoke, pokeSeq: { before, poked: poked.stage.pokeSeq, afterDrag, afterComposer, afterSend },
+    selection: selected.selection.slice(0, 60), composerFocused: focused.composerFocused, sent: text, screenshot
+  }
+}
+
+/**
+ * Antics hidden: minimizing the window pauses the stage (`data-antics-paused` true) and its step counter stays still
+ * across `HIDDEN_HOLD_MS`; restoring resumes it.
+ */
+async function anticsHidden(session, signal) {
+  const spec = chatSurface(session)
+  const before = await anticsWhere(session, signal, spec, runningPast(0))
+  await tellApp(session, 'minimize')
+  mark(session, 'window minimized')
+  const paused = await anticsWhere(session, signal, spec, (state) => state.stage?.paused === 'true')
+  const first = paused.stage.step
+  await delay(HIDDEN_HOLD_MS, undefined, { signal })
+  const second = (await page(session, anticsState, spec)).stage
+  if (second.paused !== 'true' || second.step !== first) throw new Error(`The stage stepped while minimized: ${first} then ${second.step} (paused ${second.paused}).`)
+  await tellApp(session, 'restore')
+  mark(session, 'window restored')
+  const resumed = await anticsWhere(session, signal, spec, runningPast(second.step))
+  await resizeWindow(session, signal, WINDOW)
+  return {
+    runningAt: before.stage.step, pausedSteps: [first, second.step], heldMs: HIDDEN_HOLD_MS, resumedAt: resumed.stage.step,
+    screenshot: await capture(session, 'e2e-antics-hidden-restored.png', WINDOW)
+  }
+}
+
+/** Opens Settings and picks the Appearance backdrop labelled `label`; ok once main has saved `backdrop`. */
+async function chooseBackdrop(_h, label, backdrop) {
+  if (!document.querySelector('section.settings')) {
+    [...document.querySelectorAll('button.footer-link')].find((button) => button.textContent.trim() === 'Settings')?.click()
+    return { ok: false, settings: false }
+  }
+  const choice = [...document.querySelectorAll('label.settings-check')]
+    .find((entry) => entry.querySelector('span')?.firstChild?.textContent === label)?.querySelector('input[type="radio"]')
+  if (!choice) return { ok: false, choice: false }
+  if (!choice.checked && !choice.disabled) choice.click()
+  const saved = await window.dm.settings.getAppearance()
+  return { ok: choice.checked && saved.ok && saved.data.backdrop === backdrop, saved: saved.ok ? saved.data : null }
+}
+
+/** Shows the folder chat from its sidebar row, expanding the folder while the row is not listed. */
+function showFolderChat(_h, chatId, title, folder) {
+  if (document.getElementById(`agent-message-${chatId}`)) return { ok: true }
+  const row = [...document.querySelectorAll('.chat-row button.chat-row-main')].find((button) => button.querySelector('.chat-row-title')?.textContent === title)
+  if (row) row.click()
+  else document.querySelector(`button[aria-label="Expand ${folder}"]`)?.click()
+  return { ok: false, row: !!row }
+}
+
+async function showAnticsChat(session, signal) {
+  const { id } = anticsChat(session)
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { id })
+  await until(session, signal, showFolderChat, id, chat.title, FOLDER_NAME)
+}
+
+/** No stage, no art and a closed floor band: the surface is on Gradient. */
+const onGradient = (state) => state.surface && state.backdrop === 'gradient' && state.stage === null && (state.bandHeight ?? 0) === 0
+
+/** Antics toggle 1: Settings → Gradient; back on the chat there is no stage and no floor band. */
+async function anticsGradient(session, signal) {
+  const saved = await until(session, signal, chooseBackdrop, 'Gradient', 'gradient')
+  const settings = await capture(session, 'e2e-antics-toggle-settings.png', WINDOW)
+  await showAnticsChat(session, signal)
+  const state = await anticsWhere(session, signal, chatSurface(session), onGradient)
+  return { saved: saved.saved, backdrop: state.backdrop, band: state.bandHeight, screenshots: [settings, await capture(session, 'e2e-antics-toggle-gradient.png', WINDOW)] }
+}
+
+/** Antics toggle 2: a plain quit with the app's fakes gone. */
+async function anticsQuit(session, signal) {
+  const exited = await quit(session, signal)
+  return { ...exited, ...await fakeProcessesExited(session, signal) }
+}
+
+/** Antics toggle 4: after the restart main still reads Gradient and the chat shows no stage and no floor band. */
+async function anticsRestarted(session, signal) {
+  const saved = await evaluate(session, 'window.dm.settings.getAppearance()')
+  if (!saved.ok || saved.data.backdrop !== 'gradient') throw new Error(`The restarted app reads ${JSON.stringify(saved)}, not Gradient.`)
+  await showAnticsChat(session, signal)
+  const state = await anticsWhere(session, signal, chatSurface(session), onGradient)
+  return { saved: saved.data, backdrop: state.backdrop, band: state.bandHeight, screenshot: await capture(session, 'e2e-antics-toggle-restarted.png', WINDOW) }
+}
+
+/** Antics toggle 5: Settings → Antics; back on the chat, live (no restart), its stage runs again with the band open. */
+async function anticsBack(session, signal) {
+  const saved = await until(session, signal, chooseBackdrop, 'Antics', 'antics')
+  await showAnticsChat(session, signal)
+  const first = await anticsWhere(session, signal, chatSurface(session), (state) => state.backdrop === 'antics' && runningPast(0)(state)
+    && state.bandHeight > 0 && state.stage.lead === 'lexmechanic')
+  const later = await anticsWhere(session, signal, chatSurface(session), runningPast(first.stage.step))
+  return { saved: saved.saved, band: first.bandHeight, steps: [first.stage.step, later.stage.step], screenshot: await capture(session, 'e2e-antics-toggle-antics.png', WINDOW) }
+}
+
+/**
+ * Renderer main-thread CPU over `CPU_WINDOW_MS`, in percent of one core: CDP `ThreadTime` (the main thread's own CPU
+ * time, which a host that takes the core away does not inflate, unlike `TaskDuration`) over the wall time between the
+ * two reads (`Timestamp`).
+ */
+async function rendererCpu(session, signal) {
+  const metrics = async () => Object.fromEntries((await cdp(session, 'Performance.getMetrics')).metrics.map(({ name, value }) => [name, value]))
+  const start = await metrics()
+  if (typeof start.ThreadTime !== 'number') throw new Error('This renderer reports no ThreadTime metric.')
+  await delay(CPU_WINDOW_MS, undefined, { signal })
+  const end = await metrics()
+  return Math.round(((end.ThreadTime - start.ThreadTime) / (end.Timestamp - start.Timestamp)) * 1000) / 10
+}
+
+/** How many alternating windows `antics-cpu` reads per backdrop. */
+const CPU_ROUNDS = 3
+
+/** The median and spread (max - min) of CPU samples, one decimal. */
+export function cpuSummary(samples) {
+  if (samples.length === 0) throw new Error('No CPU samples.')
+  const sorted = [...samples].sort((a, b) => a - b)
+  const middle = sorted.length >> 1
+  const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  const round = (value) => Math.round(value * 10) / 10
+  return { samples: [...samples], median: round(median), spread: round(sorted.at(-1) - sorted[0]) }
+}
+
+/** Antics over Gradient from their samples: the medians' difference, against `budget` points of one core. */
+export function cpuVerdict(antics, gradient, budget = CPU_BUDGET_POINTS) {
+  const a = cpuSummary(antics)
+  const g = cpuSummary(gradient)
+  const addedPoints = Math.round((a.median - g.median) * 10) / 10
+  return { antics: a, gradient: g, addedPoints, budget, ok: addedPoints <= budget }
+}
+
+/**
+ * Switches the chat to `backdrop` and waits for it: on Antics a freshly mounted stage (the chat's own seed and its
+ * cast, the lead alone once antics-cast's horde has left) running from its first step, so every Antics window starts
+ * from the same scene; on Gradient no stage.
+ */
+async function showBackdrop(session, signal, backdrop) {
+  await until(session, signal, chooseBackdrop, backdrop === 'antics' ? 'Antics' : 'Gradient', backdrop)
+  await showAnticsChat(session, signal)
+  const state = await anticsWhere(session, signal, chatSurface(session), backdrop === 'antics' ? runningPast(0) : onGradient)
+  return backdrop === 'antics' ? { roles: state.stage.roles, states: state.stage.states, seed: state.stage.seed } : null
+}
+
+/**
+ * Antics CPU: at 1440x900, `CPU_ROUNDS` alternating `CPU_WINDOW_MS` windows (Antics, Gradient, ...), each Antics window
+ * on a fresh stage of the same cast and seed; Antics may add at most `CPU_BUDGET_POINTS` points of one core, median
+ * against median. Every sample and the spreads go to the verdict. Ends back on Antics at 1024x768.
+ */
+async function anticsCpu(session, signal) {
+  await resizeWindow(session, signal, WIDE_WINDOW)
+  await cdp(session, 'Performance.enable', { timeDomain: 'timeTicks' })
+  const samples = { antics: [], gradient: [] }
+  const scenes = []
+  let screenshot = null
+  for (let round = 0; round < CPU_ROUNDS; round++) {
+    await showBackdrop(session, signal, 'gradient')
+    scenes.push(await showBackdrop(session, signal, 'antics'))
+    samples.antics.push(await rendererCpu(session, signal))
+    screenshot ??= await capture(session, 'e2e-antics-cpu.png', WIDE_WINDOW)
+    await showBackdrop(session, signal, 'gradient')
+    samples.gradient.push(await rendererCpu(session, signal))
+  }
+  await cdp(session, 'Performance.disable')
+  await showBackdrop(session, signal, 'antics')
+  await resizeWindow(session, signal, WINDOW)
+  if (new Set(scenes.map((scene) => JSON.stringify(scene))).size !== 1) throw new Error(`The Antics windows ran different scenes: ${JSON.stringify(scenes)}`)
+  const result = cpuVerdict(samples.antics, samples.gradient)
+  if (!result.ok) throw new Error(`Antics adds ${result.addedPoints} points of one core over Gradient (medians), past ${CPU_BUDGET_POINTS}: ${JSON.stringify(result)}`)
+  return { window: `${WIDE_WINDOW.width}x${WIDE_WINDOW.height}`, windowMs: CPU_WINDOW_MS, metric: 'ThreadTime', scene: scenes[0], ...result, screenshot }
+}
+
+/** The visiting Techmarine's dooder on a stage (`techmarine-<incidentId>`), as drawn; null when none is. */
+const visitorOf = (state) => state.stage?.drawn.find((actor) => actor.role === 'techmarine' && actor.id.startsWith('techmarine-')) ?? null
+
+/**
+ * Antics Techmarine 3: with the Magos's tab selected, the Techmarine visiting for the open repair is cast `repairing`
+ * and works the `repair` action at cogitator-c, the scene's one repair station.
+ */
+async function anticsRepairing(session, signal) {
+  const { magos } = repairState(session)
+  await selectTab(session, signal, magos.id, 'Magos')
+  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => {
+    const visitor = visitorOf(shown)
+    const station = shown.stage?.props.find((prop) => prop.prop === 'cogitator-c')
+    return shown.stage?.lead === 'magos' && castStates(shown.stage).techmarine === 'repairing' && visitor?.action === 'repair' && visitor.shown
+      && station !== undefined && Math.abs(visitor.feetX - station.centre) <= 40
+  })
+  return {
+    lead: state.stage.lead, cast: castStates(state.stage), visitor: visitorOf(state), station: state.stage.props.find((prop) => prop.prop === 'cogitator-c'),
+    screenshot: await capture(session, 'e2e-antics-techmarine-repairing.png', WINDOW)
+  }
+}
+
+/** Antics Techmarine 4: the Techmarine tab's own stage is led by the Techmarine, repairing. */
+async function anticsTechmarineLead(session, signal) {
+  const { repairChatId, name } = repairState(session)
+  await selectTab(session, signal, repairChatId, name)
+  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => shown.stage?.lead === 'techmarine' && shown.stage.states[0] === 'repairing'
+    && shown.stage.drawn.some((actor) => actor.id === 'lead' && actor.role === 'techmarine' && actor.shown))
+  return { lead: state.stage.lead, roles: state.stage.roles, states: state.stage.states, screenshot: await capture(session, 'e2e-antics-techmarine-lead.png', WINDOW) }
+}
+
+/** Antics Techmarine 5: the repair is available; on the Magos's stage the visitor is `fixed` and salutes the lead. */
+async function anticsFixed(session, signal) {
+  const { magos, incidentId, sourceFolder, repairChatId, name } = repairState(session)
+  await selectTab(session, signal, repairChatId, name)
+  const available = await repairCall(session, signal, { folder: sourceFolder, chatId: repairChatId, text: repairPrompt('available', incidentId, session.version) })
+  await selectTab(session, signal, magos.id, 'Magos')
+  await until(session, signal, watchAntics, EPIC_SURFACE)
+  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => castStates(shown.stage).techmarine === 'fixed'
+    && actionsOf(shown.log, 'techmarine').includes('salute'))
+  return { available: available.data, cast: castStates(state.stage), actions: actionsOf(state.log, 'techmarine'), screenshot: await capture(session, 'e2e-antics-techmarine-fixed.png', WINDOW) }
+}
+
+/**
+ * Antics Techmarine 6: the Magos's resume closes the incident; the visitor is cast leaving and walks out of the scene
+ * (`walkedOut`: at a door, moving toward it, the Magos still drawn, never by a scene restart).
+ */
+async function anticsTechmarineLeft(session, signal) {
+  const { magos, incidentId } = repairState(session)
+  const resumed = await repairCall(session, signal, { folder: session.folderPath, chatId: magos.id, text: repairPrompt('resume', incidentId) })
+  if (resumed.data.closed?.reason !== 'caller_resumed') throw new Error(`The resume did not close the incident: ${JSON.stringify(resumed.data)}`)
+  const state = await anticsWhere(session, signal, EPIC_SURFACE, (shown) => visitorOf(shown) === null && walkOuts(shown, ['techmarine']).techmarine !== null
+    && shown.log.states.some((entry) => loggedCast(entry, 'magos').techmarine === 'leave'))
+  return {
+    closed: resumed.data.closed, casts: state.log.states, walkedOut: walkOuts(state, ['techmarine']).techmarine, removals: state.log.removals,
+    screenshot: await capture(session, 'e2e-antics-techmarine-left.png', WINDOW)
+  }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -3871,7 +4943,60 @@ const STEPS = {
   'browser-signin': { name: 'browser-signin', run: browserSignin, browser: true, deadlineMs: 20_000 },
   'browser-origin': { name: 'browser-origin', run: browserOrigin, browser: true, deadlineMs: 45_000 },
   'browser-stop': { name: 'browser-stop', run: browserStop, browser: true, deadlineMs: 30_000 },
-  'browser-take': { name: 'browser-take', run: browserTake, browser: true, deadlineMs: 30_000 }
+  'browser-take': { name: 'browser-take', run: browserTake, browser: true, deadlineMs: 30_000 },
+  // Each phase keeps the default deadline but the relaunches and the turns that run a `dm` call, whose bounds are fixed.
+  'repair-restart': {
+    repair: true,
+    phases: [
+      { name: 'repair-restart run', run: repairRun },
+      { name: 'repair-restart escalate', run: repairEscalate, deadlineMs: 30_000 },
+      { name: 'repair-restart caller message', run: repairCallerMessage, deadlineMs: 20_000 },
+      { name: 'repair-restart quit', run: repairQuit },
+      { name: 'repair-restart relaunch', run: repairLaunch, deadlineMs: 20_000 },
+      { name: 'repair-restart resumed', run: repairResumed, deadlineMs: 30_000 },
+      { name: 'repair-restart closed', run: repairClosed, deadlineMs: 20_000 },
+      { name: 'repair-restart final quit', run: repairQuit },
+      { name: 'repair-restart final relaunch', run: repairLaunch, deadlineMs: 20_000 },
+      { name: 'repair-restart stays closed', run: repairStaysClosed }
+    ]
+  },
+  // The Antics steps run only when named. A phase that waits on dooders walking (into the scene, to the lead or a
+  // station, out through the door) has a fixed 20 s bound: the widest walk, 1440 px at the engine's 90 px/s walk, is 16 s.
+  'antics-cast': {
+    antics: true,
+    phases: [
+      { name: 'antics-cast lead', run: anticsLead },
+      { name: 'antics-cast summoned', run: anticsSummoned },
+      { name: 'antics-cast waves', run: anticsWaves, deadlineMs: 20_000 },
+      { name: 'antics-cast done', run: anticsDone },
+      { name: 'antics-cast left', run: anticsLeft, deadlineMs: 20_000 }
+    ]
+  },
+  'antics-poke': { name: 'antics-poke', run: anticsPoke, antics: true },
+  'antics-hidden': { name: 'antics-hidden', run: anticsHidden, antics: true },
+  'antics-toggle': {
+    antics: true,
+    phases: [
+      { name: 'antics-toggle gradient', run: anticsGradient },
+      { name: 'antics-toggle quit', run: anticsQuit },
+      { name: 'antics-toggle relaunch', run: repairLaunch, deadlineMs: 20_000 },
+      { name: 'antics-toggle restarted', run: anticsRestarted },
+      { name: 'antics-toggle antics', run: anticsBack }
+    ]
+  },
+  // Six fixed 10 s CPU windows (three per backdrop, alternating) and the switches between them.
+  'antics-cpu': { name: 'antics-cpu', run: anticsCpu, antics: true, deadlineMs: 90_000 },
+  'antics-techmarine': {
+    antics: true, repair: true,
+    phases: [
+      { name: 'antics-techmarine run', run: repairRun },
+      { name: 'antics-techmarine escalate', run: repairEscalate, deadlineMs: 30_000 },
+      { name: 'antics-techmarine repairing', run: anticsRepairing, deadlineMs: 20_000 },
+      { name: 'antics-techmarine lead', run: anticsTechmarineLead },
+      { name: 'antics-techmarine fixed', run: anticsFixed, deadlineMs: 20_000 },
+      { name: 'antics-techmarine left', run: anticsTechmarineLeft, deadlineMs: 20_000 }
+    ]
+  }
 }
 
 async function captureFailure(session, step) {
@@ -3941,12 +5066,13 @@ function refuseOtherKind(keys, agent) {
 }
 
 /**
- * The steps to run: `--steps`, else every step but the polish, image, coord, model and browser ones (only OMP_STEPS
- * for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither
- * starts the app nor names `ready` gets `ready` first.
+ * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair and antics ones
+ * (only OMP_STEPS for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list
+ * that neither starts the app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !STEPS[key].polish && !STEPS[key].image && !STEPS[key].skitarii && !STEPS[key].browser))
+  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics
+  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !named(key)))
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
   refuseOtherKind(keys, agent)

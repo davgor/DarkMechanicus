@@ -264,6 +264,10 @@ describe('the Agent backdrop, glass contrast and placement', () => {
     expect({ ...crimson, a: 1 }).toEqual(parseColor(tokens['--primary']))
     expect(Math.max(brass.a, crimson.a)).toBeLessThanOrEqual(0.3)
   })
+})
+
+describe('the glass contrast over the backdrop, and the stage under the panes', () => {
+  const tokens = rootTokens(SHEETS[THEME_SHEET] ?? '')
 
   // --ink is the body text; --muted is the quietest text the rail and transcript keep at body contrast.
   it.each([
@@ -284,10 +288,21 @@ describe('the Agent backdrop, glass contrast and placement', () => {
     expect(contrastRatio(parseColor(glaring['--ink']), ground)).toBeLessThan(4.5)
   })
 
-  it('lays the backdrop under the Agent stage and glass on its rail, prompt cards, composer and transcript', () => {
+  it('lays the Antics stage under the Agent stage and glass on its rail, prompt cards, composer and transcript', () => {
     const rule = (sheet: string, selector: string): Record<string, string> | undefined => rulesOf(SHEETS[sheet] ?? '').get(selector)
-    expect(rule('./agentChat/agentChat.css', '.agent-chat')?.background).toBe('var(--agent-backdrop)')
-    expect(rule('./epic/epicAgentPanel.css', '.eap')?.background).toBe('var(--agent-backdrop)')
+    // The chat and the epic stage paint no backdrop of their own and make no stacking context (a dialog rendered inside
+    // must still stack against the page): the Antics stage fills each at z-index 0 and its other children paint after.
+    for (const [sheet, selector] of [['./agentChat/agentChat.css', '.agent-chat'], ['./epic/epicAgentPanel.css', '.eap']] as const) {
+      expect(rule(sheet, selector), selector).toMatchObject({ position: 'relative' })
+      expect(rule(sheet, selector), selector).not.toHaveProperty('isolation')
+      expect(rule(sheet, selector), selector).not.toHaveProperty('z-index')
+      expect(rule(sheet, selector)?.background, selector).toBeUndefined()
+    }
+    expect(rule('./antics/anticsStage.css', '.antics-stage')).toMatchObject({
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none', 'background-color': 'var(--bg)'
+    })
+    // Every other child of the surface is positioned (z-index auto), so it paints after the stage.
+    expect(SHEETS['./antics/anticsStage.css']).toMatch(/:where\(\.agent-chat, \.eap\) > :where\(:not\(\.antics-stage\)\) \{\s*position: relative;\s*\}/)
     // The glass classes bring their own surface; a component background or border here would cover them.
     for (const [sheet, selector] of [
       ['./components/rightRail.css', '.rr'],
@@ -422,12 +437,32 @@ describe('the chat composer card', () => {
 })
 
 describe('the docked multi-select card beside the transcript', () => {
-  it('keeps the transcript at its declared minimum and the options to one line each', () => {
+  const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
+
+  it('keeps the transcript at its declared minimum and each description to one line', () => {
     const chat = rulesOf(SHEETS['./agentChat/agentChat.css'] ?? '')
     expect(chat.get('.agent-chat')?.['--agent-transcript-min']).toBe('96px')
     expect(chat.get('.agent-chat-scroll')?.['min-height']).toBe('var(--agent-transcript-min)')
-    const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
     expect(prompt.get('.agent-prompt-check-description')).toMatchObject({ 'white-space': 'nowrap', 'text-overflow': 'ellipsis' })
-    expect(prompt.get('.agent-prompt-check-text')?.display).toBe('flex')
+  })
+
+  it('draws a multi-select question as a checklist: bare stacked lines, no border, pill or fill, checked or not', () => {
+    expect(prompt.get('.agent-prompt-checklist')).toMatchObject({ margin: '0', padding: '0', 'list-style': 'none' })
+    expect(prompt.get('.agent-prompt-field .agent-prompt-checklist')?.['grid-template-columns']).toBe('minmax(0, 1fr)')
+    for (const row of ['.agent-prompt-checklist .agent-prompt-check', '.agent-prompt-checklist .agent-prompt-check:has(input:checked)']) {
+      expect(prompt.get(row), row).toMatchObject({ border: '0', background: 'transparent' })
+    }
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check-text')?.['flex-direction']).toBe('column')
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:hover')?.background).toBe('var(--accent-soft)')
+  })
+
+  it('shows a native checkbox of at least 16 px in the theme accent, with a keyboard focus ring on the box', () => {
+    const box = { ...prompt.get('.agent-prompt-check input'), ...prompt.get('.agent-prompt-checklist .agent-prompt-check input') }
+    expect(box.appearance).not.toBe('none')
+    expect(parseFloat(box.width)).toBeGreaterThanOrEqual(16)
+    expect(parseFloat(box.height)).toBeGreaterThanOrEqual(16)
+    expect(box['accent-color']).toBe('var(--accent)')
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check input:focus-visible')).toMatchObject({ outline: '2px solid var(--accent)' })
+    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:has(input:focus-visible)')?.outline).toBe('none')
   })
 })

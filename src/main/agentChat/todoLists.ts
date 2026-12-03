@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { AgentTodoPhase, AgentTodoTask } from '../../shared/agents/agentChat'
-import { maskAgentChatSecretsDeep } from './secretMask'
+import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
 const claudeStatus = z.enum(['pending', 'in_progress', 'completed'])
 const taskFields = {

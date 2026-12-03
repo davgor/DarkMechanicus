@@ -1,0 +1,167 @@
+/* ---------- Job hunt board (Jobs tab, past runs) ---------- */
+
+.cult-jobs-slot {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.cult-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 12px;
+}
+
+.cult-jobs-counts {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.cult-jobs-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--ink-display);
+  font-size: 13px;
+}
+
+.cult-jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cult-job {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.cult-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cult-job-title {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.cult-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cult-job-reason {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cult-job-toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cult-job-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.cult-job-details {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.cult-job-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.cult-job-fields dt {
+  color: var(--muted);
+}
+
+.cult-job-fields dd {
+  margin: 0;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cult-job-resume {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.cult-job-resume h4 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* ---------- Export to epic ---------- */
+
+.cult-jobs-export {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cult-job-exported {
+  color: var(--ink-display);
+}
+
+.cult-job-export-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--attention);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.cult-job-export-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cult-job-export-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}

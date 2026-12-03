@@ -143,3 +143,16 @@ describe('useCults failures and ordering', () => {
     expect(screen.getByText('Renamed:')).toBeTruthy()
   })
 })
+
+describe('useCults pickers', () => {
+  it('asks main for documents and a portfolio folder with the count the form holds', async () => {
+    const staged = { stagedId: 'cd_01m8resume00000000000000000', name: 'resume.pdf', mime: 'application/pdf' as const, bytes: 10 }
+    cults.documentPicks = [{ ok: true, data: [staged] }]
+    cults.folderPicks = [{ ok: true, data: '/home/u/portfolio' }]
+    render(<Probe />)
+    await settle()
+    expect(await model.pickers.pickDocuments(3)).toEqual({ ok: true, data: [staged] })
+    expect(await model.pickers.pickPortfolioFolder(1)).toEqual({ ok: true, data: '/home/u/portfolio' })
+    expect(cults.pickCalls).toEqual([['pickDocuments', 3], ['pickPortfolioFolder', 1]])
+  })
+})

@@ -1,12 +1,14 @@
 /**
- * The two `settings:*Notifications` channels, the only way the renderer reads or edits the notification and
- * approval settings. `ipc` is the sender-guarded registrar; `next` arrives untrusted and `setNotifications`
- * validates it strictly before main decides whether the person must confirm it. Both answer `{ ok, data }` or
- * `{ ok: false, error }` like `chats:*`, so the renderer sees `cancelled` and `invalid_input` by their codes.
+ * The `settings:*` channels, the only way the renderer reads or edits the app-wide settings: `*Notifications` for the
+ * notification and approval settings, `*Appearance` for the Appearance settings. `ipc` is the sender-guarded
+ * registrar; `next` arrives untrusted and each setter validates it strictly (`setNotifications` before main decides
+ * whether the person must confirm it). All answer `{ ok, data }` or `{ ok: false, error }` like `chats:*`, so the
+ * renderer sees `cancelled` and `invalid_input` by their codes.
  */
 import type { IpcMain } from 'electron'
 import type { CommandResult } from '../../shared/desktop/api'
 import { SETTINGS_CHANNELS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
+import type { AppearanceSettings } from '../../shared/desktop/appearanceSettings'
 import { answer } from '../agents/chatHandlers'
 import type { AppSettings } from './appSettings'
 
@@ -14,6 +16,8 @@ import type { AppSettings } from './appSettings'
 export interface SettingsHandlers {
   getNotifications(): Promise<CommandResult<NotificationSettings>>
   setNotifications(next: unknown): Promise<CommandResult<NotificationSettings>>
+  getAppearance(): Promise<CommandResult<AppearanceSettings>>
+  setAppearance(next: unknown): Promise<CommandResult<AppearanceSettings>>
 }
 
 interface SettingsHandlerDeps {
@@ -25,11 +29,15 @@ interface SettingsHandlerDeps {
 export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandlers {
   return {
     getNotifications: () => answer(deps, () => deps.settings.notifications()),
-    setNotifications: (next) => answer(deps, () => deps.settings.setNotifications(next))
+    setNotifications: (next) => answer(deps, () => deps.settings.setNotifications(next)),
+    getAppearance: () => answer(deps, () => deps.settings.appearance()),
+    setAppearance: (next) => answer(deps, () => deps.settings.setAppearance(next))
   }
 }
 
 export function registerSettingsIpc(ipc: Pick<IpcMain, 'handle'>, handlers: SettingsHandlers): void {
   ipc.handle(SETTINGS_CHANNELS.getNotifications, () => handlers.getNotifications())
   ipc.handle(SETTINGS_CHANNELS.setNotifications, (_event, next: unknown) => handlers.setNotifications(next))
+  ipc.handle(SETTINGS_CHANNELS.getAppearance, () => handlers.getAppearance())
+  ipc.handle(SETTINGS_CHANNELS.setAppearance, (_event, next: unknown) => handlers.setAppearance(next))
 }

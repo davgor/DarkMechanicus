@@ -1,12 +1,14 @@
+/* The Antics stage (antics/anticsStage.css) paints the backdrop: it fills the chat behind every pane. No stacking
+   context here, so a dialog or popover inside the chat still stacks against the whole page. */
 .agent-chat {
   /* The transcript's least height beside a docked prompt card, which shrinks (its options scroll) before it does. */
   --agent-transcript-min: 96px;
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   min-width: 0;
-  background: var(--agent-backdrop);
   color: var(--ink);
 }
 

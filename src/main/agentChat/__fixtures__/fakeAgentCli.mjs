@@ -82,7 +82,8 @@ function claudeSessionFile(sessionId) {
 /**
  * With FAKE_AGENT_CONTINUE_TURNS, a Claude-protocol run records its turns in its session file, and a resumed session
  * goes on from them, as Claude Code's does: a later process never reuses an earlier turn's message ids, which the app
- * upserts items by. Unit goldens leave it unset and keep T1.
+ * upserts items by. It also records each user message it receives there as Claude Code does (`type: user` with the
+ * session id and the message's uuid), which the app's delivery receipts read. Unit goldens leave it unset and keep T1.
  */
 function continuedSessionFile() {
   return mode === 'claude' && sessionIdentity && process.env.FAKE_AGENT_CONTINUE_TURNS === '1' ? claudeSessionFile(sessionIdentity) : null
@@ -105,6 +106,12 @@ function runInteractive() {
   const stop = () => { input.close(); process.stdin.destroy() }
   process.on('SIGTERM', stop)
   process.on('SIGHUP', stop)
+  if (process.env.FAKE_AGENT_IGNORE_STDIN_CLOSE === '1') {
+    // A CLI that never exits on its own once stdin closes: an open message port keeps it alive until it is killed.
+    const { port1, port2 } = new MessageChannel()
+    port1.on('message', () => {})
+    process.on('exit', () => { port1.close(); port2.close() })
+  }
   if (mode === 'tui') {
     emit(`fake-tui ready ${sessionId}`)
     input.on('line', emit)
@@ -419,6 +426,61 @@ async function mailPeer(prompt) {
   return `mailed the ${role} at ${peer.endpointId}`
 }
 
+/** The diagnostic `[repair-escalate]` reports: a fixed, sanitized tooling failure with no arguments. */
+const REPAIR_DIAGNOSTIC = {
+  command: 'list_runs', code: 'internal_error', message: 'Fake tooling failure for the repair e2e.',
+  reproduction: 'Run dm call list_runs from the Magos.', expected: 'list_runs answers the runs of the epic.'
+}
+/** The evidence `[repair-available]` reports with its version. */
+const REPAIR_EVIDENCE = 'Fake regression test, independent review and merge for the repair e2e.'
+
+/**
+ * A `[repair-<action>] <incidentId> …` keyword as `recover_tooling` arguments, or null without one: `escalate <id>`
+ * (with REPAIR_DIAGNOSTIC), `message <id> <messageId> <text>`, `available <id> <version>` (with REPAIR_EVIDENCE),
+ * `resume <id>` and `status <id>`. A keyword missing its words answers `{ action, problem }`.
+ */
+function repairKeyword(prompt) {
+  const match = prompt.match(/\[repair-(escalate|message|available|resume|status)\][ \t]*([^\s\]]*)[ \t]*(.*)/s)
+  if (match === null) return null
+  const [, action, incidentId, rest] = match
+  if (incidentId === '') return repairProblem(action, '<incidentId>')
+  return REPAIR_ARGS[action](incidentId, rest.trim()) ?? repairProblem(action, REPAIR_SHAPES[action])
+}
+
+const repairProblem = (action, shape) => ({ action, problem: `the prompt names no [repair-${action}] ${shape}` })
+
+/** The words each `[repair-<action>]` takes after its incident id, for a keyword missing them. */
+const REPAIR_SHAPES = {
+  escalate: '<incidentId>', message: '<incidentId> <messageId> <text>', available: '<incidentId> <version>', resume: '<incidentId>', status: '<incidentId>'
+}
+
+/** Each action's `recover_tooling` arguments from its incident id and the rest of the prompt (trimmed), or null when the rest does not fit. */
+const REPAIR_ARGS = {
+  escalate: (incidentId, rest) => rest === '' ? { action: 'escalate', incidentId, diagnostic: REPAIR_DIAGNOSTIC } : null,
+  message: (incidentId, rest) => {
+    const [, messageId, text] = rest.match(/^(\S+)\s+(\S.*)$/s) ?? []
+    return messageId === undefined ? null : { action: 'message', incidentId, messageId, text }
+  },
+  available: (incidentId, rest) => /^\S+$/.test(rest) ? { action: 'available', incidentId, version: rest, evidence: REPAIR_EVIDENCE } : null,
+  resume: (incidentId, rest) => rest === '' ? { action: 'resume', incidentId } : null,
+  status: (incidentId, rest) => rest === '' ? { action: 'status', incidentId } : null
+}
+
+/**
+ * The `[repair-*]` scenarios, as a planner or orchestrator and its Techmarine use tooling recovery: one real
+ * `dm call recover_tooling` through the instructions' `dm` line with this run's own grant. Answers the turn's reply:
+ * `recover_tooling <action> ok <result JSON>`, or `recover_tooling <action> failed <code>: <message>` with the refusal.
+ */
+async function recoverTooling(args) {
+  if (args.problem !== undefined) return `recover_tooling ${args.action} failed invalid_prompt: ${args.problem}`
+  const dm = instructionsDm()
+  if (dm === null) return `recover_tooling ${args.action} failed no_dm: the instructions give no dm command line`
+  const reply = await dmCall(dm, 'recover_tooling', args)
+  return reply.ok
+    ? `recover_tooling ${args.action} ok ${JSON.stringify(reply.data)}`
+    : `recover_tooling ${args.action} failed ${reply.error.code}: ${reply.error.message}`
+}
+
 /** The callsign the `[browser]` scenario navigates as, as a worker labels its browser use. */
 const BROWSER_AS = 'Acolyte:DM-442'
 /** `[browser-loop]` reads this often, at most this many times. */
@@ -693,11 +755,9 @@ class ProtocolReplay {
     const content = mode === 'claude' ? message.message?.content : message.message
     const prompt = typeof content === 'string' ? content : JSON.stringify(content)
     if (prompt?.includes('[crash]')) { crash(); this.stop(); return }
-    const browser = browserKeyword(promptText(content))
-    if (browser !== null) { this.browser(message, browser); return }
+    if (this.startDm(message, promptText(content), prompt)) return
     const echo = receivedImages(message)
     const name = scenario(prompt, echo.length > 0)
-    if (name === 'mail') { this.mail(message, prompt); return }
     const replay = { slow: 'text', hung: 'text', leak: 'tool', multiselect: 'question_multi', echo: 'text', markdown: 'text' }[name] ?? name
     let lines = scriptedReply(name, echoImages(this.turnLines(replay, message), echo, replay, message), content)
     if (name === 'leak') lines = leakToken(lines)
@@ -706,20 +766,32 @@ class ProtocolReplay {
     this.pump()
   }
 
+  /** Starts a turn that runs `dm` calls (`[browser…]`, `[repair-*]`, `[mail]`) and answers true; false for any other prompt. */
+  startDm(message, text, prompt) {
+    const browser = browserKeyword(text)
+    if (browser !== null) { this.browser(message, browser); return true }
+    const repair = repairKeyword(text)
+    if (repair !== null) { this.held(message, 'repair', () => recoverTooling(repair)); return true }
+    if (scenario(prompt, false) !== 'mail') return false
+    this.held(message, 'mail', () => mailPeer(prompt))
+    return true
+  }
+
   /**
-   * `[mail]` on the text golden: the prompt is acknowledged at once, then the turn waits for the two `dm` calls and
-   * replies with their outcome (`mailPeer`). A turn stopped meanwhile drops the late outcome.
+   * `[mail]` and `[repair-*]` on the text golden: the prompt is acknowledged at once, then the turn waits for the
+   * `dm` calls (`run`: `mailPeer`, `recoverTooling`) and replies with their outcome. A turn stopped meanwhile drops
+   * the late outcome.
    */
-  mail(message, prompt) {
+  held(message, waiting, run) {
     const lines = this.turnLines('text', message)
     const accepted = lines.findIndex((line) => JSON.parse(line).command === 'prompt') + 1
     for (const line of lines.slice(0, accepted)) emit(line)
-    const held = { lines: [], index: 0, waiting: 'mail', promptId: message.id, tails: new Map() }
+    const held = { lines: [], index: 0, waiting, promptId: message.id, tails: new Map() }
     this.tailQueries.clear()
     this.active = held
-    void mailPeer(prompt).then((text) => {
+    void run().then((text) => {
       if (this.active !== held) return
-      this.active = { ...held, lines: withReply(lines.slice(accepted), text), waiting: null }
+      this.active = { ...held, lines: withReply(lines.slice(accepted), withoutToken(text)), waiting: null }
       this.pump()
     })
   }
@@ -838,6 +910,11 @@ class ProtocolReplay {
   query(message) {
     if (message.type === 'get_subagent_messages') { this.tail(message); return true }
     if (this.control(message)) return true
+    if (message.type === 'resume') {
+      // OMP's rpc `resume`: starts the turn a user-interrupt abort held back; nothing to replay here.
+      emit({ id: message.id, type: 'response', command: message.type, success: true })
+      return true
+    }
     if (message.type !== 'get_available_models') return false
     emit({ id: message.id, type: 'response', command: message.type, success: true, data: modelCatalog(false) })
     return true
@@ -867,9 +944,17 @@ class ProtocolReplay {
     const user = message.type === (mode === 'claude' ? 'user' : 'prompt')
     if (user) {
       if (!this.named) { this.named = true; nameChat() }
+      this.recordUser(message)
       if (this.active) this.queue.push(message)
       else this.start(message)
     }
+  }
+
+  /** A received Claude user message, in the continued session file as Claude Code keeps it (`continuedSessionFile`). */
+  recordUser(message) {
+    if (mode !== 'claude' || !this.sessionFile) return
+    const uuid = typeof message.uuid === 'string' ? message.uuid : randomUUID()
+    appendFileSync(this.sessionFile, `${JSON.stringify({ type: 'user', sessionId: sessionIdentity, uuid, message: message.message })}\n`)
   }
 }
 if (mode === 'arbiter') {

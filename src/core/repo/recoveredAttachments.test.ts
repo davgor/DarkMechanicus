@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { openDatabase } from '../db/database'
-import { pngBytes, jpegBytes } from '../../test/images'
+import { pdfBytes, pngBytes, jpegBytes } from '../../test/images'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { createFileHashCache } from './fileHashes'
 import { nodeFs } from './nodeFs'
@@ -157,3 +157,36 @@ it('leaves an absent archive absent and ignores unrelated files without importin
   expect(importRecoveredAttachments(f.env)).toEqual([])
   expect(f.env.db.get('SELECT total_changes() AS count')).toEqual(before)
 })
+
+// ─── DM-1138: documents go through portable recovery as .pdf and .md files ───
+async function documentFixture(bytes: Buffer, mime?: 'text/markdown') {
+  const source = h.open('desktop', { transport: 'desktop' })
+  await source.initializeRepository({ name: 'Recovery archive' })
+  const doc = await source.uploadAttachment({ data: bytes.toString('base64'), label: 'Resume', purpose: 'reference', ...(mime ? { mime } : {}) })
+  const db = source.ctx().db
+  db.run("UPDATE attachments SET owner_kind = 'ticket', owner_id = ? WHERE id = ?", source.ctx().ids.next('ticket'), doc.id)
+  return { doc, env: { db, fs: nodeFs, layout: resolveLayout(h.root) } }
+}
+
+it.each([
+  ['pdf', pdfBytes('cv'), undefined],
+  ['md', Buffer.from('# Resume\n'), 'text/markdown']
+] as const)('recovers a %s document with no width or height, byte for byte', async (extension, bytes, mime) => {
+  const f = await documentFixture(bytes, mime)
+  const before = f.env.db.get('SELECT * FROM attachments WHERE id = ?', f.doc.id)
+  exportRecoveredAttachment(f.env, f.doc.id)
+  const binary = join(h.root, '.darkmechanicus/recovered-attachments', `${f.doc.sha256}.${extension}`)
+  expect(readFileSync(binary)).toEqual(bytes)
+  const record = JSON.parse(readFileSync(join(h.root, '.darkmechanicus/recovered-attachments', `${f.doc.id}.json`), 'utf8')) as { attachment: object }
+  expect(Object.keys(record.attachment)).not.toContain('width')
+  f.env.db.run('DELETE FROM attachments WHERE id = ?', f.doc.id)
+  expect(importRecoveredAttachments(f.env)).toEqual([])
+  expect(f.env.db.get('SELECT * FROM attachments WHERE id = ?', f.doc.id)).toEqual(before)
+})
+
+it('refuses a recovered document whose stored metadata names another type', async () => {
+  const f = await documentFixture(pdfBytes('cv'))
+  f.env.db.run("UPDATE attachments SET mime = 'text/markdown' WHERE id = ?", f.doc.id)
+  expect(() => exportRecoveredAttachment(f.env, f.doc.id)).toThrow('do not match its metadata')
+})
+// ─── End DM-1138 ───

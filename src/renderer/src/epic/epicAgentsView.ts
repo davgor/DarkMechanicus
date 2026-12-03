@@ -47,6 +47,7 @@ export function defaultAgentChatId(chats: readonly ChatRecord[], run: RunView | 
 
 /** What the chat is to the epic, shown under its name. */
 function chatKindLabel(chat: ChatRecord, run: RunView | null): string {
+  if (chat.repairIncidentId !== undefined) return 'Techmarine repair'
   if (chat.transferEpicId !== undefined) return 'Transfer'
   if (chat.conversation !== undefined) return 'Conversation'
   if (chat.role === 'planner') return 'Planner'
@@ -85,34 +86,40 @@ export interface EpicAgentNodesInput {
   chats: readonly ChatRecord[]
   run: RunView | null
   epicId: string
+  /** The Techmarine chats of the epic Magos's open repairs (in the source folder), listed as roots after the epic's own. */
+  repairChats?: readonly ChatRecord[]
   transcripts: ReadonlyMap<string, LoadedTranscript>
   savedTickets: readonly { key: string; title: string }[]
   needsYou?: ReadonlySet<string>
 }
 
-export function epicAgentNodes({ chats, run, epicId, transcripts, savedTickets, needsYou }: EpicAgentNodesInput): AgentTreeNodeInput[] {
+/** One root chat's node inputs, then those of each thread in its loaded transcript. */
+function rootNodes(chat: ChatRecord, ordinal: number | undefined, { run, transcripts, savedTickets, needsYou }: EpicAgentNodesInput): AgentTreeNodeInput[] {
+  const transcript = transcripts.get(chat.id)
+  return chatAgentNodes({
+    root: {
+      id: chat.id,
+      chat,
+      fallbackName: chat.title,
+      ordinal,
+      secondary: chatKindLabel(chat, run),
+      status: needsYou?.has(chat.id) ? 'needs_you' : transcript?.busy ? 'running' : 'idle',
+      startedAt: Date.parse(chat.createdAt),
+      endedAt: null
+    },
+    items: transcript?.items ?? [],
+    savedTickets,
+    needsYou
+  })
+}
+
+export function epicAgentNodes(input: EpicAgentNodesInput): AgentTreeNodeInput[] {
   const seen = new Set<string>()
   const nodes: AgentTreeNodeInput[] = []
-  const bound = epicChats(chats, run, epicId)
+  const bound = [...epicChats(input.chats, input.run, input.epicId), ...input.repairChats ?? []]
   const ordinals = rootOrdinals(bound)
   for (const chat of bound) {
-    const transcript = transcripts.get(chat.id)
-    const derived = chatAgentNodes({
-      root: {
-        id: chat.id,
-        chat,
-        fallbackName: chat.title,
-        ordinal: ordinals.get(chat.id),
-        secondary: chatKindLabel(chat, run),
-        status: needsYou?.has(chat.id) ? 'needs_you' : transcript?.busy ? 'running' : 'idle',
-        startedAt: Date.parse(chat.createdAt),
-        endedAt: null
-      },
-      items: transcript?.items ?? [],
-      savedTickets,
-      needsYou
-    })
-    for (const node of derived) {
+    for (const node of rootNodes(chat, ordinals.get(chat.id), input)) {
       if (seen.has(node.id)) continue
       seen.add(node.id)
       nodes.push(node)

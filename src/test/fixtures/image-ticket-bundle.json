@@ -1,0 +1,170 @@
+{
+  "bundle": {
+    "edges": [
+      {
+        "from": "tk_00000000000000000000000004",
+        "to": "tk_00000000000000000000000005"
+      }
+    ],
+    "epic": {
+      "intent": "Ship it",
+      "ownerRole": null,
+      "successCriteria": [
+        {
+          "id": "s1",
+          "text": "Customers can pay"
+        }
+      ],
+      "title": "Checkout"
+    },
+    "formatVersion": 1,
+    "policies": {
+      "leaseSeconds": 3600,
+      "maxConcurrency": null,
+      "onTicketFailure": "continue_independent",
+      "retryLimit": 3
+    },
+    "rationale": "",
+    "relations": [],
+    "sprints": [
+      {
+        "checkpoint": {
+          "mode": "human"
+        },
+        "concurrencyCap": null,
+        "entryCriteria": [],
+        "exitCriteria": [],
+        "goal": "",
+        "id": "sp_00000000000000000000000002",
+        "ordinal": 1,
+        "ticketIds": [
+          "tk_00000000000000000000000004",
+          "tk_00000000000000000000000005"
+        ]
+      }
+    ],
+    "tickets": [
+      {
+        "acceptanceCriteria": [
+          {
+            "id": "c1",
+            "text": "Alpha works"
+          }
+        ],
+        "attachments": [
+          {
+            "bytes": 38,
+            "height": 480,
+            "id": "im_00000000000000000000000007",
+            "label": "Checkout mockup",
+            "mime": "image/png",
+            "purpose": "reference",
+            "sha256": "129a5af821a7e9d61f76aa9355ffeceff93da92260dd958ce7f5f435139a183a",
+            "width": 640
+          },
+          {
+            "bytes": 23,
+            "height": 768,
+            "id": "im_00000000000000000000000008",
+            "label": "Receipt screenshot",
+            "mime": "image/jpeg",
+            "purpose": "reference",
+            "sha256": "0e9b40b9b3d4febccd1c1ccadc1be90b9f2572c97a9e9791069163cc41b77645",
+            "width": 1024
+          }
+        ],
+        "body": "",
+        "capability": {
+          "constraints": {
+            "dataLocation": null,
+            "environments": [],
+            "maxCostUsd": null,
+            "maxDurationMinutes": null
+          },
+          "context": {
+            "estimatedInputTokens": null,
+            "requiredArtifacts": []
+          },
+          "modalities": [
+            "text"
+          ],
+          "preferences": {
+            "autonomy": null,
+            "cost": null,
+            "latency": null,
+            "modelOverride": null,
+            "quality": null
+          },
+          "reasoning": {
+            "level": "multi_step",
+            "rationale": ""
+          },
+          "skills": [],
+          "tools": [
+            "repo_read",
+            "repo_write"
+          ],
+          "workType": "implementation"
+        },
+        "expectedArtifacts": [],
+        "id": "tk_00000000000000000000000004",
+        "key": "DM-1",
+        "optional": false,
+        "priority": "normal",
+        "references": [],
+        "tags": [],
+        "title": "Alpha"
+      },
+      {
+        "acceptanceCriteria": [
+          {
+            "id": "c1",
+            "text": "Beta works"
+          }
+        ],
+        "body": "",
+        "capability": {
+          "constraints": {
+            "dataLocation": null,
+            "environments": [],
+            "maxCostUsd": null,
+            "maxDurationMinutes": null
+          },
+          "context": {
+            "estimatedInputTokens": null,
+            "requiredArtifacts": []
+          },
+          "modalities": [
+            "text"
+          ],
+          "preferences": {
+            "autonomy": null,
+            "cost": null,
+            "latency": null,
+            "modelOverride": null,
+            "quality": null
+          },
+          "reasoning": {
+            "level": "multi_step",
+            "rationale": ""
+          },
+          "skills": [],
+          "tools": [
+            "repo_read",
+            "repo_write"
+          ],
+          "workType": "implementation"
+        },
+        "expectedArtifacts": [],
+        "id": "tk_00000000000000000000000005",
+        "key": "DM-2",
+        "optional": false,
+        "priority": "normal",
+        "references": [],
+        "tags": [],
+        "title": "Beta"
+      }
+    ]
+  },
+  "contentHash": "sha256:54168e5b51f9d0b982c8d34669c4fc4e4d19a79945a8cdfaba0e545af971159a"
+}

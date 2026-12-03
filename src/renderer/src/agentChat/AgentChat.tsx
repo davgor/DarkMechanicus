@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
-import type { AgentChatAnswer, AgentChatApi } from '../../../shared/agents/agentChat'
+import type { AgentChatAnswer, AgentChatApi, AttentionItem } from '../../../shared/agents/agentChat'
 import type { BrowserApi } from '../../../shared/browser/browserApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { OriginPromptCard } from '../browser/OriginPromptCard'
 import { ChatTranscript } from '../agents/ChatTranscript'
 import { RevealThreadContext } from '../agents/revealThread'
 import type { Scheduler } from '../app/scheduler'
+import { AnticsBand, AnticsStage } from '../antics/AnticsStage'
+import { bubbleLines } from '../antics/bubbles'
+import { folderCastInput, useAnticsCast } from '../antics/useAnticsCast'
+import { useOpenRepairs } from '../epic/useEpicRepairs'
+import { useBackdrop } from '../settings/appearance'
+import type { Backdrop } from '../../../shared/desktop/appearanceSettings'
+import { useNeedsYou } from './useNeedsYou'
 import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
@@ -54,6 +61,18 @@ interface Props {
    * chips); called with null once the chat closes. The chat's own rail gets them from context without it.
    */
   shareImages?(images: ChatImagesHandle | null): void
+  /**
+   * Whether the chat draws its own Antics stage behind its panes (default). The epic Agent tab passes false: its one
+   * stage sits behind the tabs, the chat and the rail together.
+   */
+  backdrop?: boolean
+  /**
+   * Watch the chat without steering it: it is read, never started, and shows no composer, model chip, Terminal, Stop or
+   * prompt answers, only a Watch only badge. The Agents rail stays available.
+   */
+  watchOnly?: boolean
+  /** Whether the header offers the Terminal button (default). A cult member's chat passes false: it cannot switch surface. */
+  terminal?: boolean
 }
 
 /** Key local drafts and in-flight UI state to the chat, just like the model subscription. */
@@ -106,11 +125,49 @@ function useComposerImages(stage: StageImage, shareImages: Props['shareImages'])
   return images
 }
 
+/** Only a planner's or an orchestrator's chat can escalate a tooling repair, so only theirs reads the open repairs. */
+const CALLER_ROLES: Partial<Record<RailChat['role'], true>> = { planner: true, orchestrator: true }
+const NO_ATTENTION: readonly AttentionItem[] = []
+
+/**
+ * The chat's own Antics stage behind its panes, cast from its record and live agent state: its sub-agents, the prompts
+ * waiting on the person (its pending card and the folder's needs-you list) and the repairs it escalated.
+ */
+function LiveChatStage({ folder, chatId, chat, state, api }: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined }): JSX.Element {
+  const { role, runId, repairIncidentId } = chat
+  const attention = useNeedsYou(folder, api).get(chatId) ?? NO_ATTENTION
+  const open = useOpenRepairs(CALLER_ROLES[role] ? folder : null)
+  const repairs = useMemo(() => open.filter((repair) => repair.callerChatId === chatId), [open, chatId])
+  const input = folderCastInput({ chat: { role, runId, repairIncidentId }, items: state.items, pending: state.pending, attention, repairs })
+  const stage = useAnticsCast(folder, chatId, input)
+  const lines = useMemo(() => bubbleLines(state.items), [state.items])
+  return <AnticsStage cast={stage.cast} seed={stage.seed} lines={lines} />
+}
+
+/** A chat surface's `data-backdrop`: the Appearance backdrop, `pending` while it is read, undefined with no stage of its own. */
+type SurfaceBackdrop = Backdrop | 'pending' | undefined
+
+/**
+ * The chat surface's backdrop: undefined when it draws none of its own (`own` false: the epic Agent tab's chat, which
+ * sits on the tab's one stage), else the Appearance backdrop, `pending` while it is being read.
+ */
+function useChatBackdrop(own: boolean | undefined): SurfaceBackdrop {
+  const backdrop = useBackdrop()
+  if (own === false) return undefined
+  return backdrop ?? 'pending'
+}
+
+/** The chat's own stage, only on an Antics surface: Gradient, pending or none mounts no loop, no art and no floor band. */
+function ChatStage(props: { folder: string | null; chatId: string; chat: RailChat; state: ChatState; api: AgentChatApi | undefined; backdrop: SurfaceBackdrop }): JSX.Element | null {
+  const { backdrop, ...stage } = props
+  return backdrop === 'antics' ? <LiveChatStage {...stage} /> : null
+}
+
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, skitarii, browser, shareImages
+  epic, skitarii, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
-  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler })
+  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
   const images = useComposerImages(stageImage, shareImages)
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
@@ -121,19 +178,15 @@ function ChatView({
   const railId = useId()
   const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
-  function stop(): void {
-    if (busy) void command.run(interrupt)
-  }
-  const showRail = rail === 'toggle' && agentsOpen
+  const controls = chatControls({ watchOnly, terminal }, busy, command, { interrupt, setSurface, answer })
+  const { stop } = controls
+  const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
-    <section className="agent-chat" aria-label={`${agentLabel} chat`} onKeyDown={(event) => {
-      if (event.key === 'Escape' && busy) {
-        event.preventDefault()
-        stop()
-      }
-    }}>
+    <section className="agent-chat" aria-label={`${agentLabel} chat`} data-backdrop={surface} data-watch-only={controls.watchOnly}
+      onKeyDown={(event) => escapeStops(event, stop)}>
+      <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
-        terminal={() => { void command.run(() => setSurface('terminal')) }}
+        terminal={controls.terminal} watchOnly={controls.watchOnly === true}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">
         <div className="agent-chat-main">
@@ -141,12 +194,13 @@ function ChatView({
           <RevealThreadContext.Provider value={reveal}><ChatEvidenceProvider value={evidence}>
             <Messages state={state} transcript={transcript} folder={folder} agentLabel={agentLabel} imageSrc={imageSrc} />
           </ChatEvidenceProvider></RevealThreadContext.Provider>
+          <AnticsBand />
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
-          <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={answer} browser={browser} />
+          <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={controls.answer} browser={browser} />
           <TodoCard chatId={chatId} state={state} />
-          <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
+          {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
-            model={skitarii ? <ModelPicker state={state} load={models} choose={setModel} /> : null} />
+            model={skitarii ? <ModelPicker state={state} load={models} choose={setModel} /> : null} />}
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}
@@ -157,12 +211,42 @@ function ChatView({
   )
 }
 
+/** Escape stops the turn (`stop` acts only while busy); a watch-only chat (no `stop`) ignores it. */
+function escapeStops(event: React.KeyboardEvent, stop: (() => void) | undefined): void {
+  if (event.key !== 'Escape' || !stop) return
+  event.preventDefault()
+  stop()
+}
+
+/** The commands a chat steers its agent with, as `useAgentChat` returns them. */
+interface Steering {
+  interrupt(): Promise<CommandResult<unknown>>
+  setSurface(surface: 'terminal'): Promise<CommandResult<unknown>>
+  answer(request: AgentChatAnswer): Promise<CommandResult<null>>
+}
+
+/**
+ * The chat's steering controls: Stop, Terminal and prompt answers. A watch-only chat gets none of them, so it can never
+ * interrupt, switch surface or answer (and, with no Stop, mounts no Composer to send from); `terminal: false` drops only
+ * the Terminal switch.
+ */
+function chatControls({ watchOnly, terminal }: Pick<Props, 'watchOnly' | 'terminal'>, busy: boolean, command: ChatCommand, steering: Steering) {
+  if (watchOnly) return { watchOnly: true, stop: undefined, terminal: null, answer: undefined }
+  return {
+    watchOnly: undefined,
+    stop: (): void => { if (busy) void command.run(steering.interrupt) },
+    terminal: terminal === false ? null : (): void => { void command.run(() => steering.setSurface('terminal')) },
+    answer: steering.answer
+  }
+}
+
 /** The prompt slot above the composer: the agent's approval or question, then the chat's browser site prompt below it. */
 function PromptSlot({ folder, chatId, pending, answer, browser }: {
   folder: string | null
   chatId: string
   pending: ChatState['pending']
-  answer(request: AgentChatAnswer): Promise<CommandResult<null>>
+  /** Answers the agent's prompt; none shows it read-only (a watch-only chat). */
+  answer: ((request: AgentChatAnswer) => Promise<CommandResult<null>>) | undefined
   browser: BrowserApi | undefined
 }): JSX.Element {
   return (
@@ -214,8 +298,9 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
   )
 }
 
-function ChatHeader({ state, agentLabel, acting, terminal, agents }: {
-  state: ChatState; agentLabel: string; acting: boolean; terminal: () => void
+/** The chat's header: the Terminal button when `terminal` is given, or a Watch only badge for a watch-only chat. */
+function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, agents }: {
+  state: ChatState; agentLabel: string; acting: boolean; terminal: (() => void) | null; watchOnly: boolean
   agents: { open: boolean; toggle(): void; controls: string } | null
 }): JSX.Element {
   const disabled = state.status !== 'idle' || state.pending !== null || acting
@@ -229,9 +314,10 @@ function ChatHeader({ state, agentLabel, acting, terminal, agents }: {
         aria-controls={agents.controls} onClick={agents.toggle}>
         Agents <span className="chat-chip" aria-label={`${threads} threads`}>{threads}</span>
       </button>}
-      <span title={disabled ? 'Terminal is available when the agent is idle with no pending prompt or command.' : 'Continue this session in Terminal'}>
+      {terminal ? <span title={disabled ? 'Terminal is available when the agent is idle with no pending prompt or command.' : 'Continue this session in Terminal'}>
         <button className="btn btn-sm" type="button" disabled={disabled} onClick={terminal}>Terminal</button>
-      </span>
+      </span> : null}
+      {watchOnly ? <span className="chat-chip agent-chat-watch-only">Watch only</span> : null}
     </header>
   )
 }
@@ -255,7 +341,8 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
     return () => observer.disconnect()
   }, [transcript, state.streaming])
   return (
-    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" onScroll={(event) => {
+    // The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not.
+    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
       const node = event.currentTarget
       pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 32
     }}>

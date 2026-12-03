@@ -1,7 +1,7 @@
 import { DomainError } from '../../core/errors'
 import type { AgentChatAnswer, PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatRef } from '../agents/chatStore'
-import { maskAgentChatSecretsDeep as mask } from './secretMask'
+import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 
 /** A form prompt's fields, and one field's answer of the `fields` answer that settles it (both translators). */
 export type PromptForm = NonNullable<Extract<PendingPrompt, { kind: 'question' }>['form']>
