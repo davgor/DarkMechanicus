@@ -1,0 +1,229 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
+import type { ChatRecord } from '../../shared/agents/chat'
+import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
+import { ompFilePaths } from '../terminals/ompSession'
+import { dmClientDescriptorPath } from '../terminals/terminalFiles'
+import { createCultMemberHost } from './cultMemberHost'
+
+const KICKOFF = '[text] Begin the hunt.'
+const RULES = 'CULT-RULES-MARKER-DM1145: you are the magos of this run.'
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+/** The GUI rig over the fake agent CLI, its grants issued with a mailbox (so the launch writes a full DM client descriptor), and a host over it. */
+function memberRig(env: NodeJS.ProcessEnv = {}) {
+  const r = agentChatRig('omp')
+  cleanups.push(r.cleanup)
+  Object.assign(r.env, env)
+  const issue = r.deps.issueChatCli, specs: NodeJS.ProcessEnv[] = [], start = r.deps.startProcess!
+  r.deps.issueChatCli = async (folder, options, chat) => ({ ...await issue(folder, options, chat), endpointId: 'me_cult' })
+  r.deps.startProcess = spec => { specs.push(spec.env ?? {}); return start(spec) }
+  const host = createCultMemberHost({ userData: r.userData, sessions: r.sessions })
+  const exits: string[] = [], launches: string[] = []
+  host.onExit(chatId => { exits.push(chatId) })
+  host.onLaunch(chatId => { launches.push(chatId) })
+  const member = (): ChatRecord => r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: false,
+    firstPrompt: KICKOFF, cultRunId: 'run_1', cultRole: 'magos' })
+  return { ...r, host, exits, launches, specs, member }
+}
+
+/** Real child stdout and exit delivery (the fake agent CLI) cannot be advanced by a fake clock. */
+async function eventually(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 3000
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error('Expected condition was not reached within 3 seconds.')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+const prompts = (writes: readonly string[]) => writes.map(line => JSON.parse(line)).filter(frame => frame.type === 'prompt')
+
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
+/** The member's rules file, its instructions and its launch descriptor naming its `cultRole` and running generation. */
+function expectMemberFiles(r: ReturnType<typeof memberRig>, chat: ChatRecord): void {
+  const folder = join(ompFilePaths(r.userData, chat.id).sessionDir, '..')
+  expect(readFileSync(join(folder, 'cult-rules.md'), 'utf8')).toBe(RULES)
+  expect(readFileSync(join(r.userData, 'agents', 'instructions', `${chat.id}.md`), 'utf8')).toContain(RULES)
+  const generation = r.host.generationOf(chat.id)!
+  const path = dmClientDescriptorPath(r.userData, chat.id, generation)
+  expect(r.specs[0]![DM_CLIENT_DESCRIPTOR_ENV]).toBe(path)
+  expect(parseDmClientDescriptor(path, readFileSync(path, 'utf8'))).toMatchObject({ ok: true, value: { chatId: chat.id, generation, cultRole: 'magos' } })
+}
+
+describe('CultMemberHost start', () => {
+  it('writes the rules and the cultRole descriptor, sends the kickoff first and reports the GUI pid', async () => {
+    const r = memberRig(), chat = r.member()
+    const launch = await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(launch).toEqual({ state: 'running', pid: r.children[0]!.pid })
+    expect(r.host.pidOf(chat.id)).toBe(r.children[0]!.pid)
+    expect(r.host.isRunning(chat.id)).toBe(true)
+    expectMemberFiles(r, chat)
+    expect(prompts(r.writes).map(frame => frame.message)).toEqual([KICKOFF])
+    expect(r.launches).toEqual([chat.id])
+  })
+
+  it('mints a new generation per start, told by onLaunch, and none while stopped', async () => {
+    const r = memberRig(), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const first = r.host.generationOf(chat.id)
+    await r.host.endGracefully(chat.id)
+    expect(r.host.generationOf(chat.id)).toBeNull()
+    expect(r.host.pidOf(chat.id)).toBeNull()
+    await r.host.start(r.store.getChat(chat)!, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const second = r.host.generationOf(chat.id)
+    expect(first).toEqual(expect.any(String))
+    expect(second).toEqual(expect.any(String))
+    expect(second).not.toBe(first)
+    expect(r.launches).toEqual([chat.id, chat.id])
+    // The kickoff went once: a relaunched member resumes its session.
+    expect(prompts(r.writes)).toHaveLength(1)
+  })
+})
+
+describe('CultMemberHost start refusals', () => {
+  it('refuses a chat that is not a member in that role, and reports a refused or signed-out start', async () => {
+    const r = memberRig(), chat = r.member()
+    await expect(r.host.start(chat, { kickoff: KICKOFF, cultRole: 'acolyte', rules: RULES })).rejects.toMatchObject({ code: 'invalid_input' })
+    const plain = r.newChat()
+    await expect(r.host.start(plain, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })).rejects.toMatchObject({ code: 'invalid_input' })
+    r.state.terminalLive = true
+    expect(await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })).toMatchObject({ state: 'refused' })
+    r.state.terminalLive = false
+    r.state.signedOut = true
+    expect(await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })).toMatchObject({ state: 'signed_out' })
+    expect(r.children).toHaveLength(0)
+  })
+
+  it('fails a member start whose rules file is missing, before any grant or process', async () => {
+    const r = memberRig(), chat = r.member()
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(r.state.grantCount).toBe(0)
+    expect(r.children).toHaveLength(0)
+  })
+
+  it('reports a start that failed after its rules were written, and tells no launch', async () => {
+    const r = memberRig(), chat = r.member()
+    r.deps.issueChatCli = async () => { throw new Error('The grant could not be issued.') }
+    expect(await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })).toEqual({ state: 'failed', message: "The member's chat did not start (failed)." })
+    expect(r.launches).toEqual([])
+    expect(r.host.generationOf(chat.id)).toBeNull()
+  })
+})
+
+describe('CultMemberHost exit and ending', () => {
+  it('tells onExit once when the child exits on its own, and revokes an attached grant with it', async () => {
+    const r = memberRig(), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(r.host.attachGrant(chat.id, 'grant-upgrade')).toBe(true)
+    expect(r.host.attachGrant(chat.id, 'grant-spare')).toBe(true)
+    expect(r.host.detachGrant(chat.id, 'grant-spare')).toBe(true)
+    expect(r.host.detachGrant(chat.id, 'grant-spare')).toBe(false)
+    await r.sessions.send(chat, { text: '[crash]' })
+    await eventually(() => r.exits.length > 0)
+    expect(r.exits).toEqual([chat.id])
+    expect(r.host.isRunning(chat.id)).toBe(false)
+    expect(r.host.attachGrant(chat.id, 'grant-late')).toBe(false)
+    await eventually(() => r.revoked.includes('grant-upgrade'))
+    expect(r.revoked).not.toContain('grant-spare')
+    await r.sessions.stop(chat)
+    expect(r.exits).toEqual([chat.id])
+  })
+})
+
+describe('CultMemberHost ending', () => {
+  it('endGracefully closes stdin and the member exits well before the kill timeout', async () => {
+    const r = memberRig(), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const pid = r.host.pidOf(chat.id)!, started = Date.now()
+    await r.host.endGracefully(chat.id)
+    expect(Date.now() - started).toBeLessThan(3000)
+    expect(alive(pid)).toBe(false)
+    expect(r.exits).toEqual([chat.id])
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+
+  it('endGracefully kills a member that ignores the stdin close after the 3 s timeout, and onExit fires once', async () => {
+    const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const pid = r.host.pidOf(chat.id)!, started = Date.now()
+    await r.host.endGracefully(chat.id)
+    const elapsed = Date.now() - started
+    expect(elapsed).toBeGreaterThanOrEqual(2900)
+    expect(elapsed).toBeLessThan(5500)
+    expect(alive(pid)).toBe(false)
+    expect(r.exits).toEqual([chat.id])
+    expect(r.host.isRunning(chat.id)).toBe(false)
+  })
+
+  it('kill ends a member that ignores the stdin close at once', async () => {
+    const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const pid = r.host.pidOf(chat.id)!, started = Date.now()
+    await r.host.kill(chat.id)
+    expect(Date.now() - started).toBeLessThan(2900)
+    expect(alive(pid)).toBe(false)
+    expect(r.exits).toEqual([chat.id])
+    expect(r.revoked).toEqual(['grant-1'])
+  })
+})
+
+describe('CultMemberHost kill and listeners', () => {
+  it('kill still ends the member when the forced tree kill rejects', async () => {
+    const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }), chat = r.member(), start = r.deps.startProcess!
+    r.deps.startProcess = spec => {
+      const child = start(spec)
+      return { ...child, stop: options => options?.force ? child.stop(options).then(() => { throw new Error('tree kill failed') }) : child.stop(options) }
+    }
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    await r.host.kill(chat.id)
+    expect(r.exits).toEqual([chat.id])
+  })
+
+  it('stops telling a listener once it unsubscribes', async () => {
+    const r = memberRig(), chat = r.member(), exits: string[] = [], launches: string[] = []
+    r.host.onExit(chatId => { exits.push(chatId) })()
+    r.host.onLaunch(chatId => { launches.push(chatId) })()
+    r.host.onExit(() => { throw new Error('A listener failure is its own.') })
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    await r.host.endGracefully(chat.id)
+    expect([exits, launches]).toEqual([[], []])
+    expect(r.exits).toEqual([chat.id])
+  })
+})
+
+describe('CultMemberHost resume', () => {
+  it('sends rpc resume to the live session and resolves once OMP accepts it', async () => {
+    const r = memberRig(), chat = r.member()
+    expect(await r.host.resume(chat.id)).toBe(false)
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(await r.host.resume(chat.id)).toBe(true)
+    expect(r.writes.map(line => JSON.parse(line)).filter(frame => frame.type === 'resume')).toEqual([{ type: 'resume', id: expect.any(String) }])
+    await r.host.endGracefully(chat.id)
+    expect(await r.host.resume(chat.id)).toBe(false)
+  })
+
+  it('rejects when OMP refuses the resume', async () => {
+    const r = memberRig(), chat = r.member(), start = r.deps.startProcess!
+    r.deps.startProcess = spec => {
+      const child = start(spec)
+      let reply: (line: string) => void = () => undefined
+      return { ...child, onLine: listener => { reply = listener; return child.onLine(listener) },
+        write: line => {
+          const frame = JSON.parse(line)
+          if (frame.type !== 'resume') return child.write(line)
+          setImmediate(() => reply(JSON.stringify({ id: frame.id, type: 'response', command: 'resume', success: false, error: 'Nothing to resume' })))
+          return true
+        } }
+    }
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    await expect(r.host.resume(chat.id)).rejects.toMatchObject({ code: 'operation_unavailable' })
+  })
+})

@@ -51,9 +51,11 @@ export type OmpCommand =
   | { type: 'get_state'; id: string }
   | { type: 'set_model'; id: string; provider: string; modelId: string }
   | { type: 'set_thinking_level'; id: string; level: ThinkingLevel }
+  /** Starts the next turn of a session a user-interrupt abort left paused (OMP's `autoResumeSuppressed`; DM-1144 probe, 2b). */
+  | { type: 'resume'; id: string }
 /** The commands whose reply settles main's own awaiting request (`ompRequest`) instead of reaching the transcript. */
-export type OmpRequest = Extract<OmpCommand, { type: 'get_available_models' | 'get_state' | 'set_model' | 'set_thinking_level' }>
-const REQUESTS: Readonly<Record<OmpRequest['type'], true>> = { get_available_models: true, get_state: true, set_model: true, set_thinking_level: true }
+export type OmpRequest = Extract<OmpCommand, { type: 'get_available_models' | 'get_state' | 'set_model' | 'set_thinking_level' | 'resume' }>
+const REQUESTS: Readonly<Record<OmpRequest['type'], true>> = { get_available_models: true, get_state: true, set_model: true, set_thinking_level: true, resume: true }
 type Result = { events: OmpEvent[]; state: OmpState }
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {}
 const string = (value: unknown): string => typeof value === 'string' ? value : ''

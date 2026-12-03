@@ -10,6 +10,8 @@ export const DOMAIN_ERROR_CODES = [
   'busy',
   /** Another surface owns this chat's live process or its cleanup. */
   'busy_elsewhere',
+  /** A cult member's chat stays on the surface its supervisor started it on (`src/main/cults/cultMemberHost.ts`). */
+  'cult_member_surface',
   /** The selected agent kind has no protocol for the requested surface. */
   'unsupported',
   /** The request needs another agent kind: switching a chat's model is for Skitarii (OMP) chats only. */
