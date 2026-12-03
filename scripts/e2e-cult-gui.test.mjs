@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   charterText,
@@ -21,7 +22,7 @@ describe('cultEnv', () => {
   it('scrubs the shell session variables and points the Dark Mechanicus home at the temp root', () => {
     const env = cultEnv({ HOME: '/Users/me', PATH: '/bin', OMP_BASH_SESSION: '1', PI_SESSION_FILE: 'x', DM_SESSION_TOKEN: 't',
       dm_desktop_pipe: 'p', ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--x', DARKMECHANICUS_HOME: '/real', GONE: undefined }, '/tmp/root')
-    expect(env).toEqual({ HOME: '/Users/me', PATH: '/bin', DARKMECHANICUS_HOME: '/tmp/root/dm-home' })
+    expect(env).toEqual({ HOME: '/Users/me', PATH: '/bin', DARKMECHANICUS_HOME: join('/tmp/root', 'dm-home') })
   })
 })
 
@@ -29,7 +30,7 @@ describe('parseArgs', () => {
   it('defaults the model to Haiku 5.5 and resolves --out', () => {
     expect(parseArgs([]).model).toBe('anthropic/claude-haiku-5-5')
     const parsed = parseArgs(['--out', 'some/dir', '--model', 'openai-codex/gpt-6-luna'])
-    expect(parsed.out.endsWith('some/dir')).toBe(true)
+    expect(parsed.out).toBe(resolve('some/dir'))
     expect(parsed.model).toBe('openai-codex/gpt-6-luna')
   })
 
