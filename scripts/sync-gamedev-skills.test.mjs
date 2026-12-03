@@ -81,3 +81,55 @@ test('peels an annotated tag before requesting the commit archive', async () => 
     `${api}/git/ref/tags/v2.0.0`, `${api}/git/tags/${tagObject}`, archiveUrl
   ])
 })
+
+const readTree = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => join(entry.parentPath, entry.name))
+  .sort()
+  .map((path) => [path, readFileSync(path, 'base64')]))
+
+const syncOnce = (archive) => runSyncCli(argv, options(vi.fn()
+  .mockResolvedValueOnce(tagResponse(commit))
+  .mockResolvedValueOnce(new Response(archive))))
+
+test('a second refresh of the same pin leaves every tracked byte, including SOURCE.json, unchanged', async () => {
+  const archive = fixtureArchive()
+  expect(await syncOnce(archive)).toBe(0)
+  const first = readTree(destination)
+  vi.useFakeTimers({ now: new Date('2030-01-01T00:00:00.000Z'), toFake: ['Date'] })
+  try {
+    expect(await syncOnce(archive)).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(readTree(destination)).toEqual(first)
+})
+
+test('records a new timestamp when the prior SOURCE.json is invalid', async () => {
+  writeFileSync(join(destination, 'SOURCE.json'), JSON.stringify({ repository, tag: 'v2.0.0', commit, syncedAt: 'yesterday' }))
+  vi.useFakeTimers({ now: new Date('2030-01-01T00:00:00.000Z'), toFake: ['Date'] })
+  try {
+    expect(await syncOnce(fixtureArchive())).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(JSON.parse(readFileSync(join(destination, 'SOURCE.json'), 'utf8')).syncedAt).toBe('2030-01-01T00:00:00.000Z')
+})
+
+test('a changed pin records the new commit and a new timestamp; a mismatched pin leaves the old pack untouched', async () => {
+  const prior = { repository, tag: 'v1.0.0', commit: 'c'.repeat(40), syncedAt: '2026-01-01T00:00:00.000Z' }
+  writeFileSync(join(destination, 'SOURCE.json'), `${JSON.stringify(prior, null, 2)}\n`)
+  const before = readTree(destination)
+  expect(await runSyncCli(argv, options(vi.fn().mockResolvedValueOnce(tagResponse('d'.repeat(40)))))).toBe(1)
+  expect(readTree(destination)).toEqual(before)
+
+  vi.useFakeTimers({ now: new Date('2030-01-01T00:00:00.000Z'), toFake: ['Date'] })
+  try {
+    expect(await syncOnce(fixtureArchive())).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(JSON.parse(readFileSync(join(destination, 'SOURCE.json'), 'utf8')))
+    .toEqual({ repository, tag: 'v2.0.0', commit, syncedAt: '2030-01-01T00:00:00.000Z' })
+  expect(readdirSync(destination)).not.toContain('old.txt')
+})

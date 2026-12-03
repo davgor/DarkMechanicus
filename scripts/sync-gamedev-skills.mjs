@@ -1,7 +1,7 @@
 // Maintainer-only updater. No network access or execution of pack contents at app runtime.
 // node scripts/sync-gamedev-skills.mjs --source gamedev --tag v2.0.0 --commit 2ee85183666929223cc8b1bdb53da5e7d3fb4804
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -61,6 +61,20 @@ function extractPack(archive, staged, source, commit) {
   checkPackData(staged)
 }
 
+// A same-pin refresh keeps the prior valid timestamp, so the committed pack does not change.
+function syncedAtFor(destination, pin) {
+  try {
+    const prior = JSON.parse(readFileSync(join(destination, 'SOURCE.json'), 'utf8'))
+    const { syncedAt } = prior
+    const valid = typeof syncedAt === 'string' && !Number.isNaN(Date.parse(syncedAt)) &&
+      new Date(syncedAt).toISOString() === syncedAt
+    if (valid && prior.repository === pin.repository && prior.tag === pin.tag && prior.commit === pin.commit) return syncedAt
+  } catch {
+    // Missing or unreadable metadata records a new timestamp.
+  }
+  return new Date().toISOString()
+}
+
 async function syncPack(source, tag, expectedCommit, { root, fetch, log }) {
   const { slug } = source
   const commit = await resolveTag(fetch, slug, tag)
@@ -80,7 +94,8 @@ async function syncPack(source, tag, expectedCommit, { root, fetch, log }) {
     const staged = join(scratch, 'pack')
     mkdirSync(staged)
     extractPack(archive, staged, source, commit)
-    const metadata = { repository: `https://github.com/${slug}`, tag, commit, syncedAt: new Date().toISOString() }
+    const pin = { repository: `https://github.com/${slug}`, tag, commit }
+    const metadata = { ...pin, syncedAt: syncedAtFor(destination, pin) }
     writeFileSync(join(staged, 'SOURCE.json'), `${JSON.stringify(metadata, null, 2)}\n`)
     rmSync(destination, { recursive: true, force: true })
     renameSync(staged, destination)
