@@ -20,8 +20,8 @@ function memberRig(env: NodeJS.ProcessEnv = {}) {
   const r = agentChatRig('omp')
   cleanups.push(r.cleanup)
   Object.assign(r.env, env)
-  const issue = r.deps.issueChatCli, specs: NodeJS.ProcessEnv[] = [], start = r.deps.startProcess!
-  r.deps.issueChatCli = async (folder, options, chat) => ({ ...await issue(folder, options, chat), endpointId: 'me_cult' })
+  const issue = r.deps.issueChatCli, specs: NodeJS.ProcessEnv[] = [], start = r.deps.startProcess!, grants: object[] = []
+  r.deps.issueChatCli = async (folder, options, chat) => { grants.push(options); return { ...await issue(folder, options, chat), endpointId: 'me_cult' } }
   r.deps.startProcess = spec => { specs.push(spec.env ?? {}); return start(spec) }
   const host = createCultMemberHost({ userData: r.userData, sessions: r.sessions })
   const exits: string[] = [], launches: string[] = []
@@ -29,7 +29,7 @@ function memberRig(env: NodeJS.ProcessEnv = {}) {
   host.onLaunch(chatId => { launches.push(chatId) })
   const member = (): ChatRecord => r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: false,
     firstPrompt: KICKOFF, cultRunId: 'run_1', cultRole: 'magos' })
-  return { ...r, host, exits, launches, specs, member }
+  return { ...r, host, exits, launches, specs, member, grants }
 }
 
 /** Real child stdout and exit delivery (the fake agent CLI) cannot be advanced by a fake clock. */
@@ -68,6 +68,17 @@ describe('CultMemberHost start', () => {
     expectMemberFiles(r, chat)
     expect(prompts(r.writes).map(frame => frame.message)).toEqual([KICKOFF])
     expect(r.launches).toEqual([chat.id])
+  })
+
+  it('issues the Magos grant out of the run Save exception, and an acolyte grant with it', async () => {
+    const r = memberRig(), magos = r.member()
+    await r.host.start(magos, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const acolyte = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false,
+      firstPrompt: KICKOFF, cultRunId: 'run_1', cultRole: 'acolyte' })
+    await r.host.start(acolyte, { kickoff: KICKOFF, cultRole: 'acolyte', rules: RULES })
+    expect(r.grants[0]).toMatchObject({ role: 'orchestrator', allowSave: false, cultMember: true, runSave: false })
+    expect(r.grants[1]).toMatchObject({ role: 'worker', allowSave: false, cultMember: true })
+    expect(r.grants[1]).not.toHaveProperty('runSave')
   })
 
   it('mints a new generation per start, told by onLaunch, and none while stopped', async () => {

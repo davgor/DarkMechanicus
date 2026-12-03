@@ -438,15 +438,15 @@ describe('terminal sessions: the Skitarii mail client descriptor of an OMP launc
     expect(readdirSync(dmClientDir(chat))).toEqual([`${bound[1]?.generation}.json`])
   })
 
-  it('writes a cult member’s role into its descriptor and none into a plain chat’s (DM-1118)', async () => {
+  it('refuses to start a cult member in a terminal, spawning nothing: members run as GUI chats (DM-1146)', async () => {
     const member = rig.store.createChat({ folder: rig.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, title: 'Acolyte', cultRunId: 'cr_terminal', cultRole: 'acolyte' })
     await writeCultRules(rig.userData, member.id, '# Cult rules')
-    await startTerminal(rig, member)
-    await startTerminal(rig, rig.newChat('omp'))
 
+    expect(await rig.sessions.attach(member)).toEqual({ state: 'refused', message: 'A cult member runs as a GUI chat, never in a terminal.' })
+    await startTerminal(rig, rig.newChat('omp'))
     const written = atSpawn.map((spawn) => JSON.parse(spawn.text as string) as Record<string, unknown>)
-    expect(written.map((descriptor) => descriptor['cultRole'])).toEqual(['acolyte', undefined])
-    expect(written[1]).not.toHaveProperty('cultRole')
+    expect(written).toHaveLength(1)
+    expect(written[0]).not.toHaveProperty('cultRole')
   })
 })
 

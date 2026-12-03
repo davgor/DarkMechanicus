@@ -1,6 +1,6 @@
 /**
  * The cult supervisor over the real pieces (`__mocks__/cultRig.ts`): the cult store on a real app database, real chat
- * grants in real workspaces, the members' control files on disk and the terminal session manager on the fake PTY host.
+ * grants in real workspaces, the members' control files on disk and the members on the fake GUI member host.
  * Run time is a fake clock (`FakeClock`), shared by the supervisor and the store; nothing waits on wall time.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import type { CultMemberView, CultRunView } from '../../shared/cults/cult'
 import { DEFAULT_ACOLYTE_GRACE_MS, DEFAULT_MAGOS_WINDOW_MS, remainingMs, type RunState } from '../../shared/cults/runState'
 import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import { ompFilePaths } from '../terminals/ompSession'
-import { cultHarness, disposeCultHarness, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
+import { cultHarness, disposeCultHarness, folderCultInput, hearingHost, ptyOf, type CultHarness } from './__mocks__/cultRig'
 import { cultControlPath } from './cultControl'
 import { createCultLedger, type CultLedger, type LeftoverProcesses } from './cultLedger'
 import { createCultSupervisor, CULT_CHANGED, requireRunningRun, type CultRunSnapshot, type CultSupervisor } from './cultSupervisor'
@@ -53,11 +53,11 @@ function clockOver(clock: FakeClock): Fixture['supervisorClock'] {
   return supervisorClock
 }
 
-/** The leftovers a startup finds: a process runs only as a fake PTY of the rig that has not exited. */
+/** The leftovers a startup finds: a process runs only as a fake member of the host that has not exited. */
 function rigLeftovers(h: CultHarness, reaped: number[]): LeftoverProcesses {
-  const running = (pid: number) => h.rig.host.spawns.find((pty) => pty.pid === pid && !pty.exited)
+  const running = (pid: number) => h.host.members.find((member) => member.pid === pid && !member.exited)
   return {
-    commandLine: async (pid) => (running(pid)?.spec.args as string[] | undefined)?.join(' ') ?? null,
+    commandLine: async (pid) => running(pid)?.spec.args.join(' ') ?? null,
     killTree: async (pid) => {
       reaped.push(pid)
       running(pid)?.exit({ exitCode: 137, signal: 9 })
@@ -71,12 +71,7 @@ function supervisorOver(fixture: Omit<Fixture, 'supervisor' | 'snapshots'>, over
   const { h } = fixture
   return createCultSupervisor({
     cults: h.cults, launcher: h.launcher, control: h.control, ledger: fixture.ledger,
-    terminals: {
-      isRunning: (chatId) => h.rig.sessions.isRunning(chatId),
-      attachGrant: (chatId, grantId) => h.rig.sessions.attachGrant(chatId, grantId),
-      detachGrant: (chatId, grantId) => h.rig.sessions.detachGrant(chatId, grantId),
-      onExit: (listener) => h.rig.sessions.onExit((chatId) => fixture.hearing.on && listener(chatId))
-    },
+    host: hearingHost(h, () => fixture.hearing.on),
     grants: h.grants, chatStore: h.rig.store,
     revokeGrantIn: async (folder, grantId) => {
       await h.pool.get(folder).revokeGrant({ grantId })
@@ -94,7 +89,7 @@ function supervisorOver(fixture: Omit<Fixture, 'supervisor' | 'snapshots'>, over
 beforeEach(async () => {
   const clock = new FakeClock()
   const supervisorClock = clockOver(clock)
-  const h = await cultHarness({ now: supervisorClock.now, exitOnKill: true })
+  const h = await cultHarness({ now: supervisorClock.now })
   const ledger = createCultLedger({ userData: h.rig.userData })
   const base = { h, clock, supervisorClock, activityClock: new FakeClock(), ledger, errors: [], reaped: [], hearing: { on: true } }
   const supervisor = supervisorOver(base)
@@ -142,7 +137,12 @@ async function controlled(member: Pick<CultMemberView, 'chatId'>, action: string
 }
 
 function running(member: Pick<CultMemberView, 'chatId'>): boolean {
-  return f.h.rig.sessions.isRunning(member.chatId)
+  return f.h.host.isRunning(member.chatId)
+}
+
+/** Whether every member launch has ended. */
+function allExited(): boolean {
+  return f.h.host.members.every((member) => member.exited)
 }
 
 async function summon(runId: string, name?: string) {
@@ -211,12 +211,22 @@ describe('cult supervisor: pause and resume', () => {
     expect([actionsOf(magos), actionsOf(acolyte)]).toEqual([['interrupt'], ['interrupt']])
     // No restart: the same processes run on.
     expect([running(magos), running(acolyte)]).toEqual([true, true])
-    expect(f.h.rig.host.spawns).toHaveLength(2)
+    expect(f.h.host.members).toHaveLength(2)
 
     await f.supervisor.resume(run.id)
     expect(f.supervisor.isWakeOpen(run.id)).toBe(true)
     expect([actionsOf(magos), actionsOf(acolyte)]).toEqual([['interrupt', 'resume'], ['interrupt', 'resume']])
     expect(f.snapshots.map((snapshot) => snapshot.run.state)).toEqual(expect.arrayContaining(['running', 'paused']))
+  })
+
+  it('resumes every live member on its host after the control file, so a turn the pause aborted can start again', async () => {
+    const { run, magos } = await startRun()
+    const acolyte = await summon(run.id, 'Acolyte Tests')
+    await f.supervisor.pause(run.id)
+    expect(f.h.host.resumed).toEqual([])
+
+    await f.supervisor.resume(run.id)
+    expect(f.h.host.resumed.sort()).toEqual([magos.chatId, acolyte.chatId].sort())
   })
 })
 
@@ -257,8 +267,8 @@ describe('cult supervisor: graceful shutdown', () => {
     await eventually(() => runOf(run.id).state === 'ended', 'the run to end')
 
     expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'stopped' })
-    expect(f.h.rig.host.spawns.every((pty) => pty.exited)).toBe(true)
-    expect(f.h.rig.sessions.activeChats()).toEqual([])
+    expect(allExited()).toBe(true)
+    expect([running(magos), running(concluding), running(stubborn)]).toEqual([false, false, false])
     expect([ptyOf(f.h, magos).kills, ptyOf(f.h, stubborn).kills]).toEqual([1, 1])
     expect(f.h.cults.listMembers(run.id).map((member) => [member.displayName, member.state])).toEqual([
       ['Magos Ferrum', 'left'], ['Acolyte Swift', 'concluded'], ['Acolyte Stubborn', 'left']
@@ -355,7 +365,7 @@ async function approveFolderAccess(run: CultRunView, magos: CultMemberView, othe
   expect(await grantOf(other, folderGrant!.grantId)).toMatchObject({ role: 'orchestrator', allowSave: false, active: true })
   expect(readFileSync(folderGrant!.tokenFile!, 'utf8')).toMatch(/\S/)
   // Live: the same Magos process runs on, and its terminal renews the new grant with its own.
-  expect(f.h.rig.host.spawns).toHaveLength(1)
+  expect(f.h.host.members).toHaveLength(1)
   f.h.rig.clock.advance(60 * MINUTE)
   await eventually(() => f.h.rig.renewed.includes(folderGrant!.grantId), 'the renewal')
   return folderGrant!
@@ -492,7 +502,7 @@ describe('cult supervisor: quit and restart', () => {
 
     expect(interrupted.map((candidate) => [candidate.id, candidate.state, candidate.endReason])).toEqual([[run.id, 'ended', 'interrupted']])
     expect(f.reaped.sort()).toEqual([ptyOf(f.h, magos).pid, ptyOf(f.h, acolyte).pid].sort())
-    expect(f.h.rig.host.spawns.every((pty) => pty.exited)).toBe(true)
+    expect(allExited()).toBe(true)
     expect(f.h.cults.listMembers(run.id).every((member) => member.state === 'left')).toBe(true)
     expect(await grantOf(run.workDir, magosGrant)).toMatchObject({ active: false })
     expect(f.h.rig.store.getChat({ folder: run.workDir, id: magos.chatId })!.allowSave).toBe(false)
@@ -601,7 +611,7 @@ describe('cult supervisor: refusals', () => {
 
   it('marks an acolyte that did not start as left, and refuses its summon', async () => {
     const { run } = await startRun()
-    f.h.rig.host.failNextSpawn(new Error('posix_spawnp failed.'))
+    f.h.host.failNextStart('posix_spawnp failed.')
 
     await expect(summon(run.id, 'Acolyte Stillborn')).rejects.toMatchObject({ code: 'internal_error', message: expect.stringContaining('Acolyte Stillborn did not start') })
     expect(f.h.cults.listMembers(run.id).find((member) => member.displayName === 'Acolyte Stillborn')!.state).toBe('left')
@@ -627,8 +637,8 @@ describe('cult supervisor: the Magos concluding and leaving', () => {
   })
 
   it('fails a run whose Magos exits before it is watched, leaving no timer', async () => {
-    f.h.rig.host.onSpawn = (pty) => {
-      queueMicrotask(() => pty.exit({ exitCode: 1, signal: null }))
+    f.h.host.onStart = (member) => {
+      queueMicrotask(() => member.exit({ exitCode: 1, signal: null }))
     }
     const { run } = await startRun()
 
@@ -923,15 +933,7 @@ describe('cult supervisor: upgrade refusals and revocation failures', () => {
 describe('cult supervisor: folder access upgrades', () => {
   it('revokes a folder grant the Magos terminal could not take, and refuses the approval', async () => {
     const other = await otherFolder()
-    const sessions = f.h.rig.sessions
-    await superviseWith({
-      terminals: {
-        isRunning: (chatId) => sessions.isRunning(chatId),
-        attachGrant: () => false,
-        detachGrant: (chatId, grantId) => sessions.detachGrant(chatId, grantId),
-        onExit: (listener) => sessions.onExit(listener)
-      }
-    })
+    await superviseWith({ host: { ...hearingHost(f.h, () => true), attachGrant: () => false } })
     const { run, magos } = await startRun()
     const access = f.supervisor.petition(run.id, { kind: 'folder_access', folderPath: other, reason: 'Read.' }, magos.chatId)
 

@@ -853,7 +853,7 @@ class SessionManager {
   private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
-    // A cult member starts only with the rules its launcher wrote (`cultRulesOf` in `terminalSessions.ts`): a missing file fails the start.
+    // A cult member starts only with the rules its launcher wrote (`cultMemberHost.ts`): a missing file fails the start.
     const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
@@ -866,8 +866,9 @@ class SessionManager {
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this
+    // A cult Magos stays out of the run-ownership Save exception, as on the terminal path (`GrantOptions.runSave`).
     const grant = { role: chat.role, allowSave: chat.allowSave, label: `${agent.displayName} · ${chat.title}`.slice(0, 120),
-      ...(chat.cultRunId === undefined ? {} : { cultMember: true }) }
+      ...(chat.cultRunId === undefined ? {} : { cultMember: true }), ...(chat.cultRole === 'magos' ? { runSave: false } : {}) }
     const identity = { ...mailboxChat(chat), kind: agent.kind }
     const issuing = reach === undefined
       ? deps.issueChatCli(cwd, grant, identity).then(value => ({ cli: value.cli, grantIds: [value.grantId], endpointId: value.endpointId }))
