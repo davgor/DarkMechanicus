@@ -43,7 +43,7 @@ import { listAttachmentRefs } from '../services/attachments'
 import { metricObservationSchema } from '../space/contract'
 import { parseScorecardSnapshot } from '../space/snapshot'
 import { ledgerProblem } from '../space/ledger'
-import { assertContained, displayPath } from './paths'
+import { assertContained, type ContainmentMemo, displayPath } from './paths'
 // DM-935: learning records
 import {
   LEARNING_EVIDENCE_KINDS,
@@ -875,6 +875,8 @@ export function parseRecord<T>(schema: z.ZodType<T>, text: string, path: string)
 interface RecordEnv {
   layout: RepoLayout
   fs: FsAdapter
+  /** Components this flush already found contained (`assertContained`); reads only. */
+  contained?: ContainmentMemo
 }
 
 /**
@@ -882,7 +884,7 @@ interface RecordEnv {
  * file is missing; rejects empty (including FIFOs and devices) and oversized files unread.
  */
 export function readOwnedText(env: RecordEnv, path: string): string | null {
-  assertContained(env.layout, env.fs, path)
+  assertContained(env.layout, env.fs, path, env.contained)
   const size = env.fs.fileSize(path)
   if (size < 0) {
     return null

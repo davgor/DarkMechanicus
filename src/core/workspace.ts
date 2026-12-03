@@ -254,6 +254,8 @@ export class RepositoryWorkspace implements WorkspaceCore {
   }
   private store: Store | null = null
   private readonly forgeEpoch: string | null
+  /** Set while the storage checks passed in the current synchronous stretch (`assertCurrentStorage`). */
+  private storageChecked = false
   private readonly boundCodeRoot: string | undefined
   private readonly forgeCodeMember: boolean
   private readonly commandContext = new AsyncLocalStorage<Ctx>()
@@ -391,12 +393,31 @@ export class RepositoryWorkspace implements WorkspaceCore {
     assertForgeStorage(this.fs, this.homeDir, this.repoRoot, this.forgeEpoch)
   }
 
+  /**
+   * The storage fence of a depth-0 transaction. A write transaction always runs it under the write lock; a read
+   * snapshot reuses the checks that already passed in the same synchronous stretch (`assertCurrentStorage`), since
+   * it writes nothing and the write transaction after it checks again.
+   */
+  private guardTransaction(mode: 'read' | undefined): void {
+    if (mode === 'read' && this.storageChecked) return
+    this.assertForgeStorage()
+  }
+
+  /**
+   * The storage checks every command, flush and context lookup starts with. Once they pass, the further calls of the
+   * same synchronous stretch (a command's lookups, its flush's branch guard) reuse that result; the first `await`
+   * (a microtask) ends it, so nothing that runs after another task had a turn relies on an earlier check. Each write
+   * transaction still runs the storage fence itself under the write lock (`guardTransactions`).
+   */
   private assertCurrentStorage(): void {
+    if (this.storageChecked) return
     this.assertForgeStorage()
     assertStorageMigrationIdle({ repoRoot: this.repoRoot, homeDir: this.homeDir, fs: this.fs })
     if (this.store !== null && this.resolvedMode() !== this.layout.mode) {
       fail('conflict', 'This folder’s storage mode changed in another session. Close and reconnect this session before continuing.')
     }
+    this.storageChecked = true
+    queueMicrotask(() => { this.storageChecked = false })
   }
 
   private requireStore(): Store {
@@ -474,7 +495,7 @@ export class RepositoryWorkspace implements WorkspaceCore {
   }
 
   private createStore(db: Db, project: ProjectRecord): Store {
-    db = guardTransactions(db, () => this.assertForgeStorage())
+    db = guardTransactions(db, (mode) => this.guardTransaction(mode))
     if (this.options.mailRead === true) {
       if (readSchemaVersion(db) !== SCHEMA_VERSION) fail('incompatible_schema', 'Open the project in the desktop app to update its database before listing peers.')
       if (getMeta(db, META_KEYS.projectId) !== project.projectId) fail('project_mismatch', mismatchAdvice(this.layout))
@@ -761,7 +782,7 @@ export class RepositoryWorkspace implements WorkspaceCore {
       detach: () => { store.db.close() },
       attach: (layout: RepoLayout, db: Db) => {
         this.layout = layout
-        store.db = guardTransactions(db, () => this.assertForgeStorage())
+        store.db = guardTransactions(db, (mode) => this.guardTransaction(mode))
         store.ctx.db = store.db
       }
     }

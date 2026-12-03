@@ -133,13 +133,30 @@ function unsafe(layout: RepoLayout, path: string, reason: string): never {
   return fail('unsafe_path', `Unsafe repository path ${shown}: ${reason}.`, { path: shown })
 }
 
-function checkComponent(check: ContainmentCheck, component: string): void {
+/** Refuses a linked or escaping component; true when it exists (and is contained). */
+function checkComponent(check: ContainmentCheck, component: string): boolean {
   if (check.fs.isSymlink(component)) {
     unsafe(check.layout, component, `symbolic links and junctions are not allowed inside ${baseLabel(check.layout)}`)
   }
-  if (check.fs.exists(component) && !isStrictlyInside(check.realBase, check.fs.realpath(component))) {
+  if (!check.fs.exists(component)) return false
+  if (!isStrictlyInside(check.realBase, check.fs.realpath(component))) {
     unsafe(check.layout, component, `it resolves outside ${baseLabel(check.layout)}`)
   }
+  return true
+}
+
+/**
+ * The existing components one flush already found contained, with the real base they were checked against. Only reads
+ * and staging decisions consult it; a check without a memo, right before each write, rename or removal, still looks
+ * at every component, so a folder swapped for a link since is refused before anything is written through it.
+ */
+export interface ContainmentMemo {
+  realBase: string | null
+  checked: Set<string>
+}
+
+export function newContainmentMemo(): ContainmentMemo {
+  return { realBase: null, checked: new Set() }
 }
 
 /**
@@ -147,19 +164,26 @@ function checkComponent(check: ContainmentCheck, component: string): void {
  * (`.darkmechanicus/`, or the project directory in `db` mode), no component from that base down to
  * it is a link (symlink or junction), and every existing component's real path stays inside the
  * real base. Call before each owned read or write so a path replaced since the last check is
- * caught at use.
+ * caught at use. With a `memo`, components it already holds are not looked at again, and every existing component
+ * found contained is added to it; a missing component is always looked at.
  */
-export function assertContained(layout: RepoLayout, fs: FsAdapter, target: string): void {
+export function assertContained(layout: RepoLayout, fs: FsAdapter, target: string, memo?: ContainmentMemo): void {
   const base = resolve(layout.dmDir)
   const resolved = resolve(target)
   if (!isStrictlyInside(base, resolved)) {
     unsafe(layout, resolved, `it is outside ${baseLabel(layout)}`)
   }
+  const check: ContainmentCheck = { layout, fs, realBase: memo?.realBase ?? realBaseOf(layout, fs, base) }
+  if (memo !== undefined) memo.realBase = check.realBase
+  for (const component of componentsBelow(base, resolved)) {
+    if (memo?.checked.has(component) === true) continue
+    if (checkComponent(check, component)) memo?.checked.add(component)
+  }
+}
+
+function realBaseOf(layout: RepoLayout, fs: FsAdapter, base: string): string {
   if (fs.isSymlink(base) || !fs.isDirectory(base)) {
     unsafe(layout, base, `${baseLabel(layout)} must be a real directory, not a link`)
   }
-  const check: ContainmentCheck = { layout, fs, realBase: fs.realpath(base) }
-  for (const component of componentsBelow(base, resolved)) {
-    checkComponent(check, component)
-  }
+  return fs.realpath(base)
 }

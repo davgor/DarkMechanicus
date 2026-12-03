@@ -963,6 +963,22 @@ describe('flushOutbox orphaned staging temps', () => {
     expect(flush(env)).toMatchObject({ flushed: 0, failed: 0 })
     expect([env.fs.get(dead), env.fs.get(live)]).toEqual([undefined, 'staged by a running process'])
   })
+
+  it('keeps a file under staging that no process named, and a later flush checks the folder again', () => {
+    const env = seedSavedFirstRevision()
+    const stray = join(env.layout.localDir, 'staging', 'notes.txt')
+    env.fs.put(stray, 'not a temp')
+    expect(flush(env)).toMatchObject({ flushed: 0, failed: 0 })
+    expect(flush(env)).toMatchObject({ flushed: 0, failed: 0 })
+    expect(env.fs.get(stray)).toBe('not a temp')
+  })
+
+  it('flushes only the kinds a scoped flush names, leaving the rest of the epic pending', () => {
+    const env = createRepoEnv()
+    stageRevision(env, { epicId: EPIC, revisionId: R1, number: 1 })
+    expect(flushOutbox(env, env.hook, { epicId: EPIC, kinds: ['comment'] })).toMatchObject({ flushed: 0, failed: 0 })
+    expect(flush(env)).toMatchObject({ failed: 0 })
+  })
 })
 
 describe('flushOutbox path safety', () => {

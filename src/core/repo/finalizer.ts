@@ -37,7 +37,7 @@ import {
   type StoredAttachment,
   unexportedAttachments
 } from './attachmentFiles'
-import { type AttachmentFolder, assertContained, displayPath, ownedPaths } from './paths'
+import { type AttachmentFolder, assertContained, type ContainmentMemo, displayPath, newContainmentMemo, ownedPaths } from './paths'
 import {
   buildCommentRecord,
   buildEpicPointerRecord,
@@ -80,6 +80,11 @@ export interface FinalizerDeps {
   layout: RepoLayout
   fs: FsAdapter
   clock: Clock
+  /**
+   * The folders this flush already found contained: reads and staging decisions skip them, while the check right
+   * before each write, rename or removal still looks at every component (`assertContained`).
+   */
+  contained?: ContainmentMemo
 }
 
 export interface FinalizerHooks {
@@ -221,7 +226,7 @@ interface ExportDeps extends FinalizerDeps {
 function collect(deps: ExportDeps, change: FileChange): void {
   // Staging checks containment; the commit checks it again right before each rename (`putInPlace`).
   if (deps.planning) {
-    assertContained(deps.layout, deps.fs, change.target)
+    assertContained(deps.layout, deps.fs, change.target, deps.contained)
   }
   const repeated = deps.changes.some(
     (known) => known.kind !== 'remove' && change.kind !== 'remove' && known.target === change.target && known.identity === change.identity
@@ -288,8 +293,9 @@ function stageWrite(deps: FinalizerDeps, entryId: number, staging: Staging, chan
   const name = relative(deps.layout.dmDir, change.target).split(sep).join('~')
   const temp = join(deps.layout.localDir, 'staging', `${entryId}-${staging.count}-${name}.tmp-${process.pid}`)
   try {
-    assertContained(deps.layout, deps.fs, temp)
+    assertContained(deps.layout, deps.fs, temp, deps.contained)
     deps.fs.mkdirp(dirname(temp))
+    // Right before the write, every component is looked at again.
     assertContained(deps.layout, deps.fs, temp)
     if (typeof data === 'string') {
       deps.fs.writeFile(temp, data)
@@ -341,8 +347,8 @@ interface CommitRun {
 
 /**
  * Inside the commit's transaction: renames each staged temp over its target, or removes the file, in the order the
- * export collected them; an image its target already holds is left. Containment is re-checked right before each, so a
- * directory swapped for a link meanwhile is caught.
+ * export collected them; an image its target already holds is left. Containment is re-checked in full right before
+ * each rename or removal, so a directory swapped for a link meanwhile is caught.
  */
 function putInPlace(deps: FinalizerDeps, changes: FileChange[], run: CommitRun, placed: Set<number>): void {
   changes.forEach((change, index) => {
@@ -350,10 +356,11 @@ function putInPlace(deps: FinalizerDeps, changes: FileChange[], run: CommitRun, 
     if (change.kind !== 'remove' && temp === null) {
       return
     }
-    assertContained(deps.layout, deps.fs, change.target)
     if (temp === null) {
+      assertContained(deps.layout, deps.fs, change.target)
       deps.fs.remove(change.target)
     } else {
+      assertContained(deps.layout, deps.fs, change.target, deps.contained)
       deps.fs.mkdirp(dirname(change.target))
       assertContained(deps.layout, deps.fs, change.target)
       deps.fs.rename(temp, change.target)
@@ -444,7 +451,7 @@ function recordExport(deps: ExportDeps, entry: { kind: ExportKind; entityId: str
 function writeAttachmentSidecar(deps: ExportDeps, attachment: StoredAttachment, folder: AttachmentFolder): void {
   const target = ownedPaths(deps.layout).attachmentSidecarFile(folder, attachment.id)
   const text = prettyJson({ id: attachment.id, sha256: attachment.sha256, createdBy: attachment.createdBy, createdAt: attachment.createdAt })
-  assertContained(deps.layout, deps.fs, target)
+  assertContained(deps.layout, deps.fs, target, deps.contained)
   if (deps.fs.exists(target) && readOwnedText(deps, target) === text) {
     return
   }
@@ -496,7 +503,7 @@ function exportAttachment(deps: ExportDeps, attachmentId: string): void {
   const placement = placementOfAttachment(deps.db, attachment)
   if (placement.folder.kind === 'epic') {
     const pointer = ownedPaths(deps.layout).epicPointerFile(placement.folder.id)
-    assertContained(deps.layout, deps.fs, pointer)
+    assertContained(deps.layout, deps.fs, pointer, deps.contained)
     if (!deps.fs.exists(pointer)) {
       fail(
         'not_found',
@@ -514,7 +521,7 @@ function exportAttachment(deps: ExportDeps, attachmentId: string): void {
  */
 function pruneCardAttachmentFiles(deps: ExportDeps, cardId: string): void {
   const dir = ownedPaths(deps.layout).attachmentsDir({ kind: 'kanban_card', id: cardId })
-  assertContained(deps.layout, deps.fs, dir)
+  assertContained(deps.layout, deps.fs, dir, deps.contained)
   if (!deps.fs.exists(dir) || !deps.fs.isDirectory(dir)) {
     return
   }
@@ -759,7 +766,7 @@ function writeOnce<T>(deps: ExportDeps, target: string, record: OnceRecord<T>): 
  */
 function requireEpicRecords(deps: FinalizerDeps, epicId: string, what: string): void {
   const pointer = ownedPaths(deps.layout).epicPointerFile(epicId)
-  assertContained(deps.layout, deps.fs, pointer)
+  assertContained(deps.layout, deps.fs, pointer, deps.contained)
   if (!deps.fs.exists(pointer)) {
     fail(
       'not_found',
@@ -820,7 +827,7 @@ function exportScorecards(deps: ExportDeps, runId: string): void {
   for (const { reportId, text } of scorecardRecordTexts(deps.db, runId)) {
     const target = paths.scorecardFile(runId, reportId)
     const shown = displayPath(deps.layout, target)
-    assertContained(deps.layout, deps.fs, target)
+    assertContained(deps.layout, deps.fs, target, deps.contained)
     if (deps.fs.exists(target)) {
       const size = deps.fs.fileSize(target)
       if (size <= 0 || size > MAX_RECORD_BYTES || !sameScorecard(deps.fs.readFile(target), text)) {
@@ -885,7 +892,7 @@ function exportKanbanEvent(deps: ExportDeps, eventId: string): void {
   const record = buildKanbanEventRecord(deps.db, eventId)
   const paths = ownedPaths(deps.layout)
   const cardFile = paths.kanbanCardFile(record.cardId)
-  assertContained(deps.layout, deps.fs, cardFile)
+  assertContained(deps.layout, deps.fs, cardFile, deps.contained)
   if (!deps.fs.exists(cardFile)) {
     fail('not_found', `Kanban event ${eventId} is not exported: the record of card ${record.cardId} is not in this checkout.`)
   }
@@ -1072,7 +1079,7 @@ function newMemo(): ExportMemo {
 }
 
 function exportDeps(deps: FinalizerDeps, clock: Clock, memo: ExportMemo, planning: boolean): ExportDeps {
-  return { db: deps.db, layout: deps.layout, fs: deps.fs, clock, changes: [], memo, planning }
+  return { db: deps.db, layout: deps.layout, fs: deps.fs, clock, contained: deps.contained, changes: [], memo, planning }
 }
 
 /** `db` mode, in one transaction: no file is written. Skips an entry another process completed meanwhile. */
@@ -1393,7 +1400,7 @@ function processAlive(pid: number): boolean {
 function sweepOrphanedStaging(deps: FinalizerDeps): void {
   try {
     const dir = join(deps.layout.localDir, 'staging')
-    assertContained(deps.layout, deps.fs, dir)
+    assertContained(deps.layout, deps.fs, dir, deps.contained)
     if (!deps.fs.exists(dir) || !deps.fs.isDirectory(dir)) {
       return
     }
@@ -1417,7 +1424,8 @@ function sweepOrphanedStaging(deps: FinalizerDeps): void {
  * up by a further pass (bounded). Flush failures never throw: they are counted, and the entry keeps its last error.
  * A `repo` flush first removes the staged temps of processes that died before their commit.
  */
-export function flushOutbox(deps: FinalizerDeps, hooks: FinalizerHooks, scope?: FlushScope, mode: FlushMode = 'explicit'): FlushOutcome {
+export function flushOutbox(flushing: FinalizerDeps, hooks: FinalizerHooks, scope?: FlushScope, mode: FlushMode = 'explicit'): FlushOutcome {
+  const deps: FinalizerDeps = { ...flushing, contained: newContainmentMemo() }
   const state: FlushState = {
     outcome: { flushed: 0, failed: 0, errors: [], savedRevisionIds: [], failedRevisionIds: [] },
     blocked: new Set<string>(),
