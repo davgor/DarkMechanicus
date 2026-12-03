@@ -1,0 +1,2 @@
+{"type":"user","session_id":"session_T1","uuid":"uuid_T1_35","parent_tool_use_id":null,"message":{"role":"user","content":"Edit the outside notes"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"req_T1_outside_edit","response":{"behavior":"allow","updatedInput":{"file_path":"/outside-fixture/notes.txt","old_string":"alpha","new_string":"beta"}}}}
