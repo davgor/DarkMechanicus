@@ -52,7 +52,7 @@ function brightestBackdrop(tokens: Record<string, string>): Rgba {
   return layers.slice(0, -1).reverse().reduce((below, glow) => over(parseColor(tokens[glow]), below), parseColor(tokens[base]))
 }
 
-/** Every ground a Techmarine chip's text sits on: the opaque panels, then each text-bearing glass tint over the brightest glow. */
+/** Every ground a role chip's text sits on: the opaque panels, then each text-bearing glass tint over the brightest glow. */
 function grounds(tokens: Record<string, string>): [string, Rgba][] {
   const opaque = ['--panel', '--panel-2', '--panel-3', '--sidebar', '--bg'].map((name): [string, Rgba] => [name, parseColor(tokens[name])])
   const glass = ['--glass-bg', '--glass-bg-strong', '--glass-bg-pane']
@@ -60,28 +60,39 @@ function grounds(tokens: Record<string, string>): [string, Rgba][] {
   return [...opaque, ...glass]
 }
 
-function failures(tokens: Record<string, string>): string[] {
-  const text = parseColor(tokens['--role-techmarine'])
+function failures(tokens: Record<string, string>, token: string): string[] {
+  const text = parseColor(tokens[token])
   return grounds(tokens)
     .map(([name, ground]) => [name, contrastRatio(text, ground)] as const)
     .filter(([, ratio]) => ratio < 4.5)
-    .map(([name, ratio]) => `--role-techmarine on ${name}: ${ratio.toFixed(2)}`)
+    .map(([name, ratio]) => `${token} on ${name}: ${ratio.toFixed(2)}`)
 }
 
-describe('the Techmarine role colour', () => {
+describe.each([
+  ['Techmarine', '--role-techmarine'],
+  ['Artis', '--role-artis']
+])('the %s role colour', (_role, token) => {
   it('is an opaque token in the theme sheet', () => {
-    expect(parseColor(TOKENS['--role-techmarine']).a).toBe(1)
+    expect(parseColor(TOKENS[token]).a).toBe(1)
   })
 
   it('keeps chip text at 4.5:1 or more on --panel and every text-bearing glass tint', () => {
     expect(grounds(TOKENS).map(([name]) => name)).toContain('--panel')
-    expect(failures(TOKENS)).toEqual([])
+    expect(failures(TOKENS, token)).toEqual([])
+  })
+})
+
+describe('the role colour rule', () => {
+  it('fails a deep red that only reads as a fill', () => {
+    expect(failures({ ...TOKENS, '--role-techmarine': '#b51a1f' }, '--role-techmarine')).toContain('--role-techmarine on --panel: 2.54')
   })
 
-  it('fails the rule for a deep red that only reads as a fill', () => {
-    expect(failures({ ...TOKENS, '--role-techmarine': '#b51a1f' })).toContain('--role-techmarine on --panel: 2.54')
+  it('fails a deep violet that only reads as a fill', () => {
+    expect(failures({ ...TOKENS, '--role-artis': '#5b2a86' }, '--role-artis')).toContain('--role-artis on --panel: 1.72')
   })
+})
 
+describe('the Techmarine chips', () => {
   it('paints every Techmarine chip in the role colour inside brass trim, and marks its tab with it', () => {
     const chips = [
       [sheet('agentTree/agentTree.css'), '.at-chip[data-role="Techmarine"]'],
