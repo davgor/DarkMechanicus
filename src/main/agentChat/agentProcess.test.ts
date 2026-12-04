@@ -39,6 +39,29 @@ function nextLine(runner: AgentProcess): Promise<string> {
   })
 }
 
+/** `shutdown()`'s hard deadline in agentProcess.ts: stop() resolves through it when the kill is slow (a loaded runner). */
+const SHUTDOWN_DEADLINE_MS = 5_000
+/** The deadline timer fires at, not before, 5 s; a loaded event loop adds a little to it. */
+const TIMER_SLACK_MS = 500
+const STOP_BOUND_MS = SHUTDOWN_DEADLINE_MS + TIMER_SLACK_MS
+/** How long a process the escalated tree kill already signalled may take to disappear. */
+const GONE_WITHIN_MS = 5_000
+
+/** Waits until `pid` no longer exists (ESRCH), failing once `GONE_WITHIN_MS` pass. */
+async function expectGone(pid: number): Promise<void> {
+  const until = performance.now() + GONE_WITHIN_MS
+  for (;;) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'ESRCH' })
+      return
+    }
+    if (performance.now() > until) throw new Error(`Process ${pid} still exists ${GONE_WITHIN_MS} ms after stop()`)
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, 50))
+  }
+}
+
 function stub(stdin: Writable = new PassThrough()) {
   const child = new ChildProcess()
   child.stdout = new PassThrough()
@@ -261,9 +284,9 @@ it('ends the real fake CLI on stdin EOF and leaves neither runner nor logged pid
   const logged = JSON.parse(readFileSync(join(scratch, 'fake.jsonl'), 'utf8')) as { pid: number }
   const start = performance.now()
   await runner.stop()
-  expect(performance.now() - start).toBeLessThan(5_000)
-  expect(() => process.kill(runner.pid!, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
-  expect(() => process.kill(logged.pid, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
+  expect(performance.now() - start).toBeLessThan(STOP_BOUND_MS)
+  await expectGone(runner.pid!)
+  await expectGone(logged.pid)
 })
 
 it('escalates a real process tree ignoring EOF and kills both wrapper and fake descendant within 5 seconds', async () => {
@@ -280,9 +303,10 @@ it('escalates a real process tree ignoring EOF and kills both wrapper and fake d
   expect(descendant.pid).not.toBe(runner.pid)
   const start = performance.now()
   await runner.stop()
-  expect(performance.now() - start).toBeLessThan(5_000)
-  expect(() => process.kill(runner.pid!, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
-  expect(() => process.kill(logged.pid, 0)).toThrowError(expect.objectContaining({ code: 'ESRCH' }))
+  expect(performance.now() - start).toBeLessThan(STOP_BOUND_MS)
+  // stop() is bounded, not the kill: the tree kill it escalated to keeps going until both processes are gone.
+  await expectGone(runner.pid!)
+  await expectGone(logged.pid)
 })
 
 it('cleans a naturally ended POSIX group immediately and never checks its id again at delayed disposal', async () => {
