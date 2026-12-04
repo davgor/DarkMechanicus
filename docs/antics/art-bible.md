@@ -21,6 +21,7 @@ chamber assets, so Antics reuses them.
 | Inquisitor | reviewers | `build/antics/inquisitor-master.png` | generated here |
 | Servitor | helpers and scouts | `build/antics/servitor-master.png` | generated here |
 | Techmarine | `recover_tooling` repair lead; visitor in its caller's scene | `build/antics/techmarine-master.png` | generated here |
+| Artis | modelling lead (`3d-art` tickets and its own chats) | `build/antics/artis-master.png` | generated here (DM-1198) |
 
 No Acolyte or Magos master is generated. The Magos's identity spec is the canonical one in
 [docs/mascot-sprites.md](../mascot-sprites.md#canonical-magos-and-identity-spec): every new Magos atlas attaches
@@ -93,6 +94,19 @@ gunmetal joints, an enclosed helm with two round green lenses under a stern brow
 brass wrench in one gauntlet, a gunmetal backpack generator with two vents. Upright, squared stance; never comedic, no
 skull, no chapter badge, no emblem. Its armour red is a plate red (`#b0201c` range with brass), darker and flatter than
 the mascot's cloth red; the UI token `--role-techmarine` (DM-1110) is taken from this master.
+
+### Artis (modelling lead)
+
+A sculptor tech-priest of the Forge. Silhouette: a tall rounded deep-violet hood with ivory step trim and a brass rim,
+and two thin brass sculpting mechadendrites spread wide from behind the shoulders like a pair of raised arms, one
+ending in a brass calliper and one in a wire sculpting loop. The 64 px tell is the bright violet-white wireframe
+geodesic sphere cupped in both hands at chest height, a glowing see-through model with the two arms aimed at it.
+Colours: deep violet (amethyst, about hue 300) robe and hood with ivory step-pattern trim and brass piping, gunmetal
+faceplate with a vox-grille, one large round violet lens in a brass rim and a small brass projector lens on the brow
+of the hood glowing violet; brass belt with a buckle, a hanging set of sculpting tools and a leather pouch; dark boots
+with brass toe caps. Calm, focused, quietly delighted at its work. It is the only violet figure in the cast and the
+only one with violet lenses. The UI token `--role-artis` (`#dc78ec`) is the lit violet of the wireframe glow, the
+lightest form of the cloth hue that keeps chip text at 4.5:1.
 
 ## Action table
 
@@ -417,3 +431,33 @@ Inspection notes: the servo-arm and claw, the scroll rack, the hat brim and the 
 64 px; the Lexmechanic and Techmarine masters reach 48 px and 35 px from the canvas edge (the request asked for 96 px,
 see the quirks above), which is fine for a master. Despite “1024x1024” in the prompt, ImageGen returned 1254×1254, the
 mascot master's size.
+
+### Artis master (DM-1198)
+
+Generated on 2026-12-04 on the person's Mac by `scripts/antics/imagegen.mjs --codex
+/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` (macOS Codex `codex-cli 0.173.0-alpha.4.1`, the
+ChatGPT app's bundled CLI, signed in with ChatGPT), with `build/mechanicus-cute-master.png` (sha256 `7d30eed5e3e9…`)
+as the only reference and the identity-master template above. The first generation was kept: one generation, no
+edits. The file is the ImageGen output copied unchanged (1254×1254 RGBA, C2PA manifest present, corner alpha 0).
+
+| Master | ImageGen output (session / file) | sha256 | Run |
+| --- | --- | --- | --- |
+| `artis-master.png` | `01a24320-6965-7553-a505-11f0c67e4a24/exec-2a5cba65-c004-48e9-a7e1-b30b859d28fb.png` | `4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172` | 62.3 s |
+
+`<HEAD>` named “the "Artis" (the 3D modelling lead, a sculptor tech-priest of the Forge)”. Identity paragraph:
+
+- **Artis:** “Artis identity, chosen to read apart from the red mascot at 64 px: a deep VIOLET (amethyst purple, not
+  red, not blue) rounded hooded robe with ivory step-pattern trim and thin brass piping; under the hood a dark gunmetal
+  faceplate with a small vox-grille, one round glowing VIOLET lens on the right and a small round brass projector lens
+  on the brow of the hood glowing soft violet; held up in front of the chest in both small gloved hands, a small
+  glowing VIOLET-WHITE WIREFRAME 3D model (a bright line-drawn faceted geodesic sphere made only of thin glowing lines,
+  see-through, hovering just above the palms; the key silhouette feature); two thin brass sculpting mechadendrite arms
+  rising from behind the shoulders, one ending in a brass calliper and one ending in a small sculpting loop tool, both
+  pointing at the wireframe model; a brass belt with a small hanging set of sculpting tools; dark boots with brass toe
+  caps. Calm, focused, quietly delighted maker. Palette: deep violet cloth, ivory trim, polished brass, gunmetal,
+  violet-white glow.”
+
+Inspection notes: the wireframe sphere and the two spread brass arms survive at 64 px, and the violet hood reads apart
+from the mascot's red, the Lexmechanic's teal and the Techmarine's plate red. The opaque figure (alpha > 8) sits 189,
+76, 199 and 52 px from the left, top, right and bottom edges; as with the earlier masters, a faint alpha 1–8 fringe
+reaches nearer the edge, while the four corners are alpha 0.
