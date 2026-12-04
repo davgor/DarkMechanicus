@@ -131,7 +131,8 @@ export function ompSessionId(sessionDir: string): string | null {
   }
   const found = names.filter((name) => SESSION_FILE.test(name)).sort()
   const newest = found[found.length - 1]
-  return newest === undefined ? null : (SESSION_FILE.exec(newest)?.[1] ?? null)
+  // `<timestamp>_<uuid>.jsonl`: the timestamp holds no `_`, so the id runs from the first `_` to the extension.
+  return newest === undefined ? null : newest.slice(newest.indexOf('_') + 1, -'.jsonl'.length)
 }
 
 /**

@@ -177,7 +177,7 @@ describe('writeOmpFiles: worker-model grants', () => {
     expect((await overlay('orchestrator', true)).modelRoles).toEqual({ [OMP_WORKER_MODELS_ROLE]: MODELS })
   })
 
-  it('grants no model to an orchestrator with no catalog, or with one that is not a register_host input', async () => {
+  it('grants no model to an orchestrator with no catalog, or with one that is not a register_host input or lists none', async () => {
     expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
 
     const path = ompWorkerCatalogPath(root, CHAT)
@@ -185,6 +185,14 @@ describe('writeOmpFiles: worker-model grants', () => {
     expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
     writeFileSync(path, 'not json')
     expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+    catalog([])
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+  })
+
+  it('fails the start when the catalog is there but cannot be read, rather than leaving the Magos a catalog it may not use', async () => {
+    mkdirSync(ompWorkerCatalogPath(root, CHAT), { recursive: true })
+
+    await expect(writeOmpFiles(root, CHAT, { fresh: false, role: 'orchestrator' })).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
   it('grants no model to a planner, worker or reviewer chat, even beside a catalog', async () => {
