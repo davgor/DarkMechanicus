@@ -60,7 +60,7 @@ package `OpenAI.Codex` 26.1120.6357.0) on the Windows host: [`codex-app-server.m
   `currentCodexPath` resolves it again before each sign-in check and each GUI or terminal launch, updates the row when
   the folder changed, and refuses with "Codex Desktop app not found…" rather than run a stale path.
 - **The terminal toggle keeps the same thread.** The GUI stores Codex's thread id as the chat's `sessionId`; the
-  terminal resumes it with `codex resume … --no-daemon <threadId>`, and the GUI resumes it again with `thread/resume`
+  terminal resumes it with `codex resume <containment> --no-daemon [-m <model>] <threadId>`, and the GUI resumes it again with `thread/resume`
   (`excludeTurns: true`, since Dark Mechanicus keeps its own transcript).
 
 ## Consequences
@@ -78,7 +78,7 @@ package `OpenAI.Codex` 26.1120.6357.0) on the Windows host: [`codex-app-server.m
   are synthetic), the permissions request, MCP elicitation, `item/tool/call` and the other server requests. The
   translator handles them from the schema.
 - Known gaps, accepted for this sprint:
-  - **Chat naming fails inside Codex's Windows sandbox,** so a Codex chat's title stays **Naming chat…** until the
+  - **Chat naming fails inside Codex's Windows sandbox** (seen in DM-1104's live smoke), so a Codex chat's title stays **Naming chat…** until the
     person renames it.
   - **The `codex_apps` connector tools stay reachable.** The person's ChatGPT connectors (298 tools in the live smoke)
     are left on as Codex ships them; containment removes only desktop and browser control.

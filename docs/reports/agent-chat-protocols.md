@@ -66,7 +66,7 @@ The Windows supervisor command is fixed-size. Executable and quoted command-line
 
 ### Surface ownership (DM-780)
 
-`ChatRecords.createChat` chooses GUI for the connected Claude/OMP kind and terminal for every other kind, centrally for every caller. Forge setup records stay terminal whatever the kind, and the GUI start and `setSurface(ref, 'gui')` refuse them with `unsupported`, so they keep the terminal's setup-action gate, no-new-session rule and checkout verification. Tooling-repair records (`repairIncidentId`) are refused the same way, so they keep the terminal's live-caller handoff and repair-checkout verification. Authentication is still checked at launch. A record without `surface` remains terminal.
+`ChatRecords.createChat` chooses GUI for a connected Claude, OMP or Codex kind (`GUI_PROTOCOL_KINDS`) and terminal for every other kind, centrally for every caller. Forge setup records stay terminal whatever the kind, and the GUI start and `setSurface(ref, 'gui')` refuse them with `unsupported`, so they keep the terminal's setup-action gate, no-new-session rule and checkout verification. Tooling-repair records (`repairIncidentId`) are refused the same way, so they keep the terminal's live-caller handoff and repair-checkout verification. Authentication is still checked at launch. A record without `surface` remains terminal.
 
 `setSurface` preserves the vendor session identity and starts no replacement process. GUI turns, queued turns, pending prompts and starts refuse with `busy`; unsupported GUI kinds refuse with `unsupported`. A successful change waits for process close, transport/tree cleanup and grant revocation before storing the surface and calling `onChatChanged` once. Both owners expose reservations through `isLive`; a competing start refuses with `busy_elsewhere`. Bootstrap connection of these dependencies belongs to DM-781.
 
@@ -421,7 +421,7 @@ Every server request becomes a docked `PendingPrompt` held in main, or a visible
 
 ### Resume
 
-A stored thread id resumes with `thread/resume` and `excludeTurns: true`; Dark Mechanicus keeps its own transcript and ignores any `thread.turns`. Every resume error is `-32600`, so only a message starting `no rollout found for thread id` starts a new thread (with the error item "Previous Codex thread not found; started a new one."); an active-writer error fails the start instead (report §15). The terminal toggle resumes the same thread with `codex resume … --no-daemon <threadId>` and a real `TERM` (`xterm-256color`; report §12), and the GUI resumes it back with `thread/resume`. A legacy terminal Codex chat with no stored thread id cannot be resumed on the GUI: switching starts a new thread, after a native confirmation (`startsNewCodexThread`).
+A stored thread id resumes with `thread/resume` and `excludeTurns: true`; Dark Mechanicus keeps its own transcript and ignores any `thread.turns`. Every resume error is `-32600`, so only a message starting `no rollout found for thread id` starts a new thread (with the error item "Previous Codex thread not found; started a new one."); an active-writer error fails the start instead (report §15). The terminal toggle resumes the same thread with `codex resume <containment> --no-daemon [-m <model>] <threadId>` and a real `TERM` (`xterm-256color`; report §12), and the GUI resumes it back with `thread/resume`. A legacy terminal Codex chat with no stored thread id cannot be resumed on the GUI: switching starts a new thread, after a native confirmation (`startsNewCodexThread`).
 
 ### Models
 
