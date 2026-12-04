@@ -126,7 +126,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { startFixtureServers } from './browser-fixture-server.mjs'
-import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, dmPrefixOf, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
+import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, dmPrefixOf, gitBashOf, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -2183,10 +2183,18 @@ function dockedApproval(state, answered) {
   return state.pending?.kind === 'approval' && state.docked && state.allow && !answered.has(state.pending.id)
 }
 
-/** The `dm` invocation the chat's own instructions give it (`userData/agents/instructions/<chatId>.md`); null without one. */
-function chatDmPrefix(session, chatId) {
+/**
+ * What the live allowlist checks a command against: the chat's own `dm` invocation from its instructions
+ * (`userData/agents/instructions/<chatId>.md`), the app's `SystemRoot` for the system PowerShell, and the Git Bash of
+ * the Git install first on the app's PATH.
+ */
+function allowlistContext(session, chatId) {
   const file = join(session.userData, 'agents', 'instructions', `${chatId}.md`)
-  return existsSync(file) ? dmPrefixOf(readFileSync(file, 'utf8')) : null
+  const env = (name) => Object.entries(session.env).find(([key]) => key.toUpperCase() === name)?.[1] ?? null
+  return {
+    dmPrefix: existsSync(file) ? dmPrefixOf(readFileSync(file, 'utf8')) : null,
+    systemRoot: env('SYSTEMROOT'), gitBash: gitBashOf(env('PATH'), existsSync)
+  }
 }
 
 /** Captures the first card (`<run.shot>-card`), then answers it: Allow for an `allowedCommand`, Deny otherwise. */
@@ -2197,7 +2205,7 @@ async function answerApproval(session, signal, { state, run, chatId }) {
   if (run.cardShots.length === 0) run.cardShots = await captureBothSizes(session, signal, `${run.shot}-card`)
   // Judged on the approval's own command (its tool input), never the detail text a reason line leads.
   const command = state.pending.tool?.input?.command
-  const button = allowedCommand(typeof command === 'string' ? command : null, chatDmPrefix(session, chatId)) ? 'Allow' : 'Deny'
+  const button = allowedCommand(typeof command === 'string' ? command : null, allowlistContext(session, chatId)) ? 'Allow' : 'Deny'
   const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
   if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
   run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })

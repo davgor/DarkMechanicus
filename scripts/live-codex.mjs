@@ -266,17 +266,20 @@ export function assertContainedLaunch(command) {
 const SHELL_META = /[;&|`<>\r\n]|\$/
 /** The flags a read-only listing may carry: none writes a file or runs a program. */
 const SAFE_FLAG = /^(?:--oneline|--short|--porcelain|--stat|--name-only|--cached|--others|--exclude-standard|--no-color|-s|-b|-a|-l|-la|-[0-9]+|-n[0-9]+|--max-count=[0-9]+|-Name|-Force|-File|-Directory)$/
-/** A plain path argument: no quotes, spaces or shell characters. */
-const PLAIN_PATH = /^[A-Za-z0-9._\\/:-]+$/
+/** A relative plain path inside the working folder: no quotes, spaces, drive or provider (`Env:`, `HKCU:`), UNC or `..`. */
+function isRelativePath(word) {
+  if (!/^[A-Za-z0-9._\\/-]+$/.test(word) || word.startsWith('\\\\') || word.startsWith('//') || /^[\\/]/.test(word)) return false
+  return !word.split(/[\\/]/).includes('..')
+}
 
-/** One listing exactly: `git ls-files|status|log` with safe flags, or `ls`, `dir` or `Get-ChildItem` with safe flags and paths. */
+/** One listing exactly: `git ls-files|status|log` with safe flags, or `ls`, `dir` or `Get-ChildItem` with safe flags and relative paths. */
 function isListing(text) {
   const [program, ...rest] = text.trim().split(/\s+/)
   if (/^git(?:\.exe)?$/i.test(program)) {
     const [subcommand, ...flags] = rest
     return ['ls-files', 'status', 'log'].includes(subcommand) && flags.every((flag) => SAFE_FLAG.test(flag))
   }
-  return /^(?:ls|dir|Get-ChildItem)$/i.test(program) && rest.every((word) => SAFE_FLAG.test(word) || (!word.startsWith('-') && PLAIN_PATH.test(word)))
+  return /^(?:ls|dir|Get-ChildItem)$/i.test(program) && rest.every((word) => SAFE_FLAG.test(word) || (!word.startsWith('-') && isRelativePath(word)))
 }
 
 /** Codex shows a command's quoted parts shell-escaped: `\\` for `\`, `\"` for `"`. */
@@ -284,17 +287,39 @@ function unescaped(text) {
   return text.replace(/\\(["\\])/g, '$1')
 }
 
-/** A listing alone, or wrapped whole in `"<…\powershell.exe>" -Command '<listing>'` and nothing else. */
-function isListingCommand(command) {
-  const wrapped = /^"([^"]+)" -Command '([^']*)'$/.exec(command)
-  if (wrapped === null) return isListing(command)
-  return /\\powershell\.exe$/i.test(unescaped(wrapped[1])) && isListing(wrapped[2])
+/** The system PowerShell under `systemRoot`: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`. */
+function systemPowerShell(systemRoot) {
+  return `${String(systemRoot).replace(/[\\/]+$/, '')}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
 }
 
-/** The script of `"<…\bash.exe>" -lc "<script>"` (unescaped), or null for any other shape. */
-function bashScript(command) {
+/** A listing alone, or wrapped whole in `"<system powershell.exe>" -Command '<listing>'` and nothing else. */
+function isListingCommand(command, systemRoot) {
+  const wrapped = /^"([^"]+)" -Command '([^']*)'$/.exec(command)
+  if (wrapped === null) return isListing(command)
+  const shell = unescaped(wrapped[1])
+  return typeof systemRoot === 'string' && systemRoot !== '' && shell.toLowerCase() === systemPowerShell(systemRoot).toLowerCase() && isListing(wrapped[2])
+}
+
+/** The script of `"<gitBash>" -lc "<script>"` (unescaped) when the shell is exactly `gitBash`; null for any other shape. */
+function bashScript(command, gitBash) {
   const match = /^"([^"]+)" -lc "((?:[^"\\]|\\.)*)"$/.exec(command)
-  return match !== null && /\\bash\.exe$/i.test(unescaped(match[1])) ? unescaped(match[2]) : null
+  if (match === null) return null
+  const shell = unescaped(match[1])
+  return typeof gitBash === 'string' && shell.toLowerCase() === gitBash.toLowerCase() ? unescaped(match[2]) : ''
+}
+
+/**
+ * The Git Bash of the Git install the app runs (`git.exe` first on `path`, in Git's `cmd` or `bin` folder):
+ * `<Git>\bin\bash.exe`; null without one. `exists` says whether a file is there.
+ */
+export function gitBashOf(path, exists) {
+  for (const folder of String(path ?? '').split(';').map((entry) => entry.replaceAll('"', '').replace(/[\\/]+$/, '')).filter(Boolean)) {
+    if (!exists(`${folder}\\git.exe`)) continue
+    if (!/[\\/](?:cmd|bin)$/i.test(folder)) return null
+    const bash = `${folder.replace(/[\\/](?:cmd|bin)$/i, '')}\\bin\\bash.exe`
+    return exists(bash) ? bash : null
+  }
+  return null
 }
 
 /** Exactly `<dmPrefix> call get_capabilities '{}'` or `<dmPrefix> call name_chat '<one JSON object>'`. */
@@ -319,15 +344,21 @@ export function dmPrefixOf(instructions) {
 }
 
 /**
- * Whether the live run's approval Allows `command`, matched whole: one read-only listing (`isListingCommand`), or the
- * chat's own `dm` line (`dmPrefix`, from its instructions) run through Git Bash for `get_capabilities` or `name_chat`.
+ * Whether the live run's approval Allows `command`, matched whole: one read-only listing of the working folder
+ * (`isListingCommand`, bare or in the system PowerShell under `systemRoot`), or the chat's own `dm` line (`dmPrefix`,
+ * from its instructions) run through the app's Git Bash (`gitBash`) for `get_capabilities` or `name_chat`.
  * Anything that chains, pipes, substitutes or redirects is refused; so is everything else.
  */
-export function allowedCommand(command, dmPrefix = null) {
+export function allowedCommand(command, { dmPrefix = null, systemRoot = null, gitBash = null } = {}) {
   if (typeof command !== 'string' || command.trim() === '') return false
-  const script = bashScript(command)
-  if (script !== null) return typeof dmPrefix === 'string' && dmPrefix !== '' && !SHELL_META.test(script) && isDmCall(script, dmPrefix)
-  return !SHELL_META.test(command) && isListingCommand(command)
+  const script = bashScript(command, gitBash)
+  if (script === null) return !SHELL_META.test(command) && isListingCommand(command, systemRoot)
+  return isAllowedDmScript(script, dmPrefix)
+}
+
+/** A Git Bash script that is exactly the chat's own dm call (`isDmCall`); '' (another shell) never is. */
+function isAllowedDmScript(script, dmPrefix) {
+  return script !== '' && typeof dmPrefix === 'string' && dmPrefix !== '' && !SHELL_META.test(script) && isDmCall(script, dmPrefix)
 }
 
 /** The turn's `dm … call get_capabilities` shell call (judged on its whole, unmasked input); null when it ran none. */
