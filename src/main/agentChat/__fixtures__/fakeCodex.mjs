@@ -3,6 +3,7 @@
  * `login status` and the terminal's `resume --no-daemon <id>`. `fakeAgentCli.mjs` dispatches here; the goldens in
  * `codex/` are authoritative.
  */
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -43,6 +44,94 @@ const SECOND_QUESTION = Object.freeze({
 /** The approval requests a decision answers, and the decisions that refuse it: `cancel` also ends the turn. */
 const APPROVALS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'])
 const DECLINES = new Set(['decline', 'cancel'])
+/** The shell the real Codex Desktop CLI ran the instructions' `dm` line with on Windows (DM-1104's live runs). */
+const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe'
+const POWERSHELL = 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+/** The longest a rehearsed command may run: the dm CLI starts Electron as Node on a loaded host. */
+const REHEARSAL_COMMAND_MS = 120_000
+
+/**
+ * The one command a live smoke prompt (`scripts/e2e-agent-chat.mjs` `--live-rehearse`, DM-1104) asks for, as the real
+ * Codex ran it: `git ls-files` through PowerShell, and the grant check as the instructions' own `dm` line with
+ * `call get_capabilities '{}'` through Git Bash. `command` is what the approval shows, `file` and `args` what runs;
+ * null for any other prompt, or a grant check whose instructions hold no `dm` line.
+ */
+export function rehearsalCommand(text, instructions = '', platform = process.platform) {
+  if (text.includes('get_capabilities')) {
+    const line = instructions.split(/\r?\n/).find((entry) => entry.includes(" call get_capabilities '{}'"))
+    if (line === undefined) return null
+    const script = `${line.slice(0, line.indexOf(' call get_capabilities')).trim()} call get_capabilities '{}'`
+    const shell = platform === 'win32' ? GIT_BASH : 'sh'
+    // Shown as Codex shows it: the script's backslashes and quotes escaped inside the double-quoted `-lc` argument.
+    const shown = script.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+    return { file: shell, args: ['-lc', script], command: `"${shell.replaceAll('\\', '\\\\')}" -lc "${shown}"`, action: script, kind: 'capabilities' }
+  }
+  if (text.includes('`git ls-files`')) {
+    return { file: 'git', args: ['ls-files'], command: `"${POWERSHELL.replaceAll('\\', '\\\\')}" -Command 'git ls-files'`, action: 'git ls-files', kind: 'listing' }
+  }
+  return null
+}
+
+/** The rehearsed command's reply: the files `git ls-files` listed, or whether `get_capabilities` answered ok. */
+function rehearsalReply(planned, run) {
+  if (run.exitCode !== 0) return `The command failed with exit code ${run.exitCode}.`
+  if (planned.kind === 'listing') return `git ls-files listed ${run.stdout.split(/\r?\n/).filter(Boolean).join(', ') || 'no files'}.`
+  try {
+    return `get_capabilities answered ok ${JSON.parse(run.stdout).ok}.`
+  } catch {
+    return 'get_capabilities printed no JSON.'
+  }
+}
+
+/** Runs `planned` in `cwd` with this run's environment (the app's, grant included), as an allowed Codex command does. */
+function runRehearsed(planned, cwd) {
+  const result = spawnSync(planned.file, planned.args, { cwd, env: process.env, encoding: 'utf8', windowsHide: true, timeout: REHEARSAL_COMMAND_MS })
+  const exitCode = result.status ?? -1
+  return { exitCode, stdout: result.stdout ?? '', output: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? String(result.error.message) : ''}` }
+}
+
+/**
+ * The approval_command turn as a rehearsal of `planned`: its held command item and approval show `planned.command`;
+ * the item's output, status and the final reply are set once the command ran (`rehearsedRest`).
+ */
+function rehearsalTurn(planned) {
+  const turn = goldenTurn('approval_command')
+  const commandItem = (line) => {
+    const frame = JSON.parse(line)
+    const item = frame.params?.item
+    if (item?.type === 'commandExecution') Object.assign(item, { command: planned.command, commandActions: [{ type: 'unknown', command: planned.action }] })
+    if (frame.method === 'item/commandExecution/requestApproval') {
+      Object.assign(frame.params, { command: planned.command, commandActions: [{ type: 'unknown', command: planned.action }], reason: 'DM-1104 live smoke rehearsal' })
+      delete frame.params.proposedExecpolicyAmendment
+      frame.params.availableDecisions = ['accept', 'decline', 'cancel']
+    }
+    return JSON.stringify(frame)
+  }
+  return { ...turn, lines: turn.lines.map(commandItem), rehearsal: planned }
+}
+
+/**
+ * The rest of a rehearsal turn after its approval was accepted: `planned` runs now in `cwd`, the held item completes
+ * with its real output and exit code (its recorded output deltas give way to one of the real output), and the final
+ * answer says what the command gave.
+ */
+function rehearsedRest(rest, held, planned, cwd) {
+  const run = runRehearsed(planned, cwd)
+  const reply = rehearsalReply(planned, run)
+  const finalId = rest.map((line) => JSON.parse(line).params?.item).find((item) => item?.type === 'agentMessage' && item.phase === 'final_answer')?.id
+  const lines = []
+  for (const line of rest) {
+    const frame = JSON.parse(line)
+    if (frame.method === 'item/commandExecution/outputDelta') {
+      if (!lines.some((kept) => kept.includes('"method":"item/commandExecution/outputDelta"'))) lines.push(JSON.stringify({ ...frame, params: { ...frame.params, delta: run.output } }))
+      continue
+    }
+    if (frame.method === 'item/agentMessage/delta' && frame.params.itemId === finalId) frame.params.delta = reply
+    lines.push(patchItem(patchItem(JSON.stringify(frame), held.itemId, { status: run.exitCode === 0 ? 'completed' : 'failed', aggregatedOutput: run.output, exitCode: run.exitCode }), finalId, { text: reply }))
+  }
+  return lines
+}
+
 
 /** The words of a Codex command line that are not options: `app-server`, `login status`, `resume <id>`. */
 function codexWords(argv) {
@@ -208,6 +297,7 @@ function withSecondQuestion(turn) {
  */
 export class CodexAppServer {
   threads = new Set()
+  threadParams = new Map()
   nextRequestId = 0
   active = null
 
@@ -220,8 +310,8 @@ export class CodexAppServer {
         const [response, status] = golden('turn_text')
         return { result: JSON.parse(response).result, notice: emittedNow(JSON.parse(status)) }
       }],
-      ['thread/start', () => this.openThread(randomUUID(), 'turn_text', 2)],
-      ['thread/resume', (params) => this.openThread(params.threadId, 'resume', 6)],
+      ['thread/start', (params) => this.openThread(randomUUID(), 'turn_text', 2, params)],
+      ['thread/resume', (params) => this.openThread(params.threadId, 'resume', 6, params)],
       ['model/list', () => ({ result: JSON.parse(golden('models')[2]).result })],
       ['config/read', (params) => ({ result: { config: this.flags, origins: {}, layers: params.includeLayers ? [{ name: { type: 'sessionFlags' }, version: 'fake', config: this.flags, disabledReason: null }] : null } })],
       ['plugin/list', () => ({ result: { marketplaces: [{ name: 'openai-bundled', path: null, interface: null, plugins: BUNDLED_PLUGINS.map((id) => this.plugin(id)) }], marketplaceLoadErrors: [], featuredPluginIds: [] } })],
@@ -250,11 +340,15 @@ export class CodexAppServer {
     if (answer.notice) this.write(answer.notice)
   }
 
-  /** Opens thread `threadId` with golden `name`'s `thread/start` or `thread/resume` result at line `index`; a start also announces it. */
-  openThread(threadId, name, index) {
+  /**
+   * Opens thread `threadId` with golden `name`'s `thread/start` or `thread/resume` result at line `index`; a start also
+   * announces it. The thread keeps the `cwd` and `developerInstructions` it was opened with, for a rehearsal turn.
+   */
+  openThread(threadId, name, index, params = {}) {
     const lines = golden(name)
     const recorded = JSON.parse(lines[index]).result.thread.id
     this.threads.add(threadId)
+    this.threadParams.set(threadId, { cwd: params.cwd ?? process.cwd(), instructions: params.developerInstructions ?? '' })
     const started = lines.find((line) => line.includes('"method":"thread/started"'))
     return { result: JSON.parse(lines[index].replaceAll(recorded, threadId)).result, notice: started && emittedNow(JSON.parse(started.replaceAll(recorded, threadId))) }
   }
@@ -281,7 +375,9 @@ export class CodexAppServer {
     if (this.active) return this.write(refusal(id, 'a turn is already running on this thread'))
     const text = (params.input ?? []).filter((item) => item?.type === 'text').map((item) => item.text).join('\n')
     const keyword = [...text.matchAll(/\[([a-z_]+)\]/g)].map((match) => match[1]).find((key) => Object.hasOwn(SCENARIOS, key))
-    const recorded = goldenTurn(SCENARIOS[keyword] ?? 'turn_text')
+    // FAKE_CODEX_REHEARSE (the live smoke's rehearsal): a live prompt's one command docks and, allowed, really runs.
+    const planned = this.env.FAKE_CODEX_REHEARSE === '1' ? rehearsalCommand(text, this.threadParams.get(params.threadId)?.instructions) : null
+    const recorded = planned === null ? goldenTurn(SCENARIOS[keyword] ?? 'turn_text') : rehearsalTurn(planned)
     const turn = keyword === 'questions' ? withSecondQuestion(recorded) : recorded
     const turnId = randomUUID()
     // With FAKE_AGENT_CONTINUE_TURNS (the built-app e2e) each turn's items are its own, so a reply never replaces an
@@ -329,19 +425,27 @@ export class CodexAppServer {
   /**
    * The client's answer to a server request: the held turn goes on. A refused approval goes on refused
    * (`refusedRest`); a `cancel` also ends the turn interrupted right after the item completes, as the schema says.
+   * An accepted rehearsal command really runs first (`rehearsedRest`).
    */
   answered(frame) {
     const active = this.active
     if (active?.waiting?.response !== frame.id) return
     const { method, params } = active.waiting
-    const decision = frame.result?.decision
-    if (APPROVALS.has(method) && DECLINES.has(decision)) {
-      const rest = refusedRest(active, params, method)
-      const end = rest.findIndex((line) => line.includes('"method":"item/completed"') && JSON.parse(line).params.item.id === params.itemId)
-      active.lines = [...active.lines.slice(0, active.index), ...(decision === 'cancel' ? [...rest.slice(0, end + 1), ...interruptTail(active.turn)] : rest)]
-    }
+    const rest = APPROVALS.has(method) ? this.answeredRest(active, params, method, frame.result?.decision) : null
+    if (rest !== null) active.lines = [...active.lines.slice(0, active.index), ...rest]
     active.waiting = null
     this.pump()
+  }
+
+  /** The rest of `active`'s turn after its approval `held` got `decision`, or null when it goes on as recorded. */
+  answeredRest(active, held, method, decision) {
+    if (DECLINES.has(decision)) {
+      const rest = refusedRest(active, held, method)
+      const end = rest.findIndex((line) => line.includes('"method":"item/completed"') && JSON.parse(line).params.item.id === held.itemId)
+      return decision === 'cancel' ? [...rest.slice(0, end + 1), ...interruptTail(active.turn)] : rest
+    }
+    if (!active.turn.rehearsal) return null
+    return rehearsedRest(active.lines.slice(active.index), held, active.turn.rehearsal, this.threadParams.get(active.threadId)?.cwd ?? process.cwd())
   }
 
   /**

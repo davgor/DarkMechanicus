@@ -126,6 +126,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { startFixtureServers } from './browser-fixture-server.mjs'
+import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, dmPrefixOf, gitBashOf, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -230,8 +231,7 @@ export function isolatedEnv(base, root, platform = process.platform) {
  * The same shim text as `src/main/agentChat/__mocks__/fakeAgentShim.ts`; scripts cannot import TypeScript. The
  * `fake-omp` and `fake-codex` shims set FAKE_AGENT_PERSONA so the fake answers `--version` as OMP or Codex.
  */
-function shimFiles(fixture, platform, kind) {
-  const name = `fake-${kind}`
+function shimFiles(fixture, platform, kind, name = `fake-${kind}`) {
   const persona = kind === 'claude' ? '' : `process.env.FAKE_AGENT_PERSONA = '${kind}'\n`
   if (platform === 'win32') {
     return [
@@ -244,10 +244,13 @@ function shimFiles(fixture, platform, kind) {
   return [{ name, text: `#!/bin/sh\n${exported}exec node '${fixture.replaceAll("'", "'\\''")}' "$@"\n`, mode: 0o755 }]
 }
 
-/** Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp` or `fake-codex`) into `directory` and returns the executable to register. */
+/**
+ * Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp` or `fake-codex`) into `directory` and returns the
+ * executable to register; `kind` may be `{kind, name}` to name the shim otherwise (a rehearsal's `codex`).
+ */
 export function writeShim(directory, fixture, platform = process.platform, kind = 'claude') {
   mkdirSync(directory, { recursive: true })
-  const files = shimFiles(fixture, platform, kind)
+  const files = typeof kind === 'string' ? shimFiles(fixture, platform, kind) : shimFiles(fixture, platform, kind.kind, kind.name)
   for (const file of files) {
     const path = join(directory, file.name)
     writeFileSync(path, file.text)
@@ -264,6 +267,16 @@ export function seededAgents(shims, agent, omp = agent === 'omp') {
   if (agent === 'codex') return [{ kind: 'codex', executablePath: shims.codex, version: FAKE_CODEX_VERSION }]
   const claude = { kind: 'claude', executablePath: shims.claude, version: FAKE_VERSION }
   return omp ? [claude, { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }] : [claude]
+}
+
+/** The agents a run seeds: none for a live run, whose Codex is found through the Agents page, else `seededAgents`. */
+function runSeededAgents(session) {
+  return session.live === null ? seededAgents(session.shims, session.agent, session.omp) : []
+}
+
+/** The folder's seeded default agent: none for a live run until live-codex-find connects Codex and sets it. */
+function runDefaultAgent(session) {
+  return session.live === null ? session.agent : null
 }
 
 /** The fake agent's invocation log, one entry per launch, in launch order. */
@@ -453,8 +466,10 @@ export function withNodeFirst(env, nodePath = process.execPath, platform = proce
  * The app's environment for a run of `keys` in `root` (`isolatedEnv`, this Node first on PATH). With a coord step the
  * fakes deliver their inbox at startup (`FAKE_AGENT_DELIVER_MAIL`), as the Skitarii extension delivers mail; other
  * runs never make that `dm` call. A model or codex step has the fakes log what they receive to `FAKE_AGENT_CONTROL_LOG`.
+ * A live rehearsal (`rehearse`) keeps the isolated CODEX_HOME and puts the fake as `codex` first on PATH, where Find
+ * looks before the Codex Desktop app.
  */
-export function sessionEnv(base, root, keys) {
+export function sessionEnv(base, root, keys, rehearse = false) {
   const env = withNodeFirst(isolatedEnv(base, root))
   if (keys.some((key) => STEPS[key].coord)) env.FAKE_AGENT_DELIVER_MAIL = '1'
   if (keys.some((key) => STEPS[key].model)) {
@@ -465,7 +480,10 @@ export function sessionEnv(base, root, keys) {
   }
   // The fake codex logs every frame it receives: the thread opens, each turn/start's model and effort, the answers to
   // its approvals and questions, and the turn/interrupt and turn/steer requests with the turn then running.
-  if (keys.some((key) => STEPS[key].codex)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
+  if (keys.some((key) => STEPS[key].codex && !STEPS[key].live)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
+  // The live run's Codex signs in as the person's own (DM-1104): their CODEX_HOME reaches the app, and from it only the
+  // Codex child, which is the only agent connected. Nothing here reads it. A rehearsal runs the fake there instead.
+  if (keys.some((key) => STEPS[key].live)) Object.assign(env, rehearse ? rehearsalEnv(env, root) : { CODEX_HOME: liveCodexHome(base) })
   return env
 }
 
@@ -473,10 +491,10 @@ export function sessionEnv(base, root, keys) {
  * A run's state. With a browser step `browser` holds the fixture servers and what the browser steps share; a Skitarii
  * browser step connects the omp fake as well (`omp`).
  */
-function createSession(out, exe, agent = 'claude', keys = []) {
+function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), ROOT_PREFIX)))
   writeFileSync(join(root, OWNER_FILE), JSON.stringify({ pid: process.pid }))
-  const env = sessionEnv(process.env, root, keys)
+  const env = sessionEnv(process.env, root, keys, rehearse)
   const browser = keys.some((key) => STEPS[key].browser)
   return {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
@@ -485,7 +503,8 @@ function createSession(out, exe, agent = 'claude', keys = []) {
     source: keys.some((key) => STEPS[key].repair) ? join(root, SOURCE_FOLDER_NAME) : null, sourceCheckout: null, repair: null,
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
-    store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null
+    store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null,
+    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null
   }
 }
 
@@ -593,7 +612,7 @@ function seedStores(session) {
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', logLevel: 'warning'
   })
   const seed = {
-    userData: session.userData, agents: seededAgents(session.shims, session.agent, session.omp), defaultAgent: session.agent,
+    userData: session.userData, agents: runSeededAgents(session), defaultAgent: runDefaultAgent(session),
     folders: join(session.userData, 'folders.json'), home: session.env.HOME, dmHome: session.env.DARKMECHANICUS_HOME,
     folder: session.folder, second: session.second, epicTitle: EPIC_TITLE,
     source: session.source === null ? null : { path: session.source, name: SOURCE_PROJECT_NAME, association: join(session.userData, 'source-checkout.json') }
@@ -617,7 +636,7 @@ function seedStores(session) {
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
  * `epic-agent` step's grow to 1440x900 then never reached the page within its deadline, while shrinking still did.
  */
-export function wrapperSource({ repo, main, home, version }) {
+export function wrapperSource({ repo, main, home, version, prelude = [] }) {
   return [
     `const { app, BrowserWindow } = require('electron')`,
     `app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')`,
@@ -635,6 +654,8 @@ export function wrapperSource({ repo, main, home, version }) {
     `  if (message === 'minimize') BrowserWindow.getAllWindows()[0]?.minimize()`,
     `  if (message === 'restore') BrowserWindow.getAllWindows()[0]?.restore()`,
     `})`,
+    // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
+    ...prelude,
     `require(${JSON.stringify(main)})`,
     ''
   ].join('\n')
@@ -680,6 +701,16 @@ function stopDialogHelper(session) {
   session.dialogs = null
 }
 
+/** The built sources' Electron entry (`wrapperSource`), with a live run's tap; a live run never runs a packaged exe. */
+function writeWrapper(session) {
+  if (session.live !== null && session.exe !== null) throw new Error('The live-codex steps run on the built sources (the tap is the wrapper\'s), not --exe.')
+  if (session.exe !== null) return
+  const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
+  session.version = version
+  const prelude = session.live === null ? [] : liveTapSource({ log: session.live.tapLog, ...session.live.mask, rehearse: session.live.rehearse })
+  writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version, prelude }))
+}
+
 async function setup(session) {
   if (session.exe === null && !existsSync(BUILT_MAIN)) throw new Error('out/main/index.js is missing: run `npm run build` first.')
   if (session.exe !== null && !existsSync(session.exe)) throw new Error(`The packaged app ${session.exe} does not exist.`)
@@ -688,11 +719,7 @@ async function setup(session) {
     mkdirSync(directory, { recursive: true })
   }
   seedFixtures(session)
-  if (session.exe === null) {
-    const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
-    session.version = version
-    writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version }))
-  }
+  writeWrapper(session)
   if (process.platform === 'win32') startDialogHelper(session)
   const browser = await setupBrowser(session)
   return {
@@ -706,6 +733,8 @@ async function setup(session) {
 function seedFixtures(session) {
   const shimDirectory = join(session.root, 'shim')
   session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
+  // A live rehearsal's fake, as `codex` on PATH for Find (`rehearsalEnv`).
+  if (session.live?.rehearse) writeShim(join(session.root, REHEARSAL_BIN), FAKE_AGENT_CLI, process.platform, { kind: 'codex', name: 'codex' })
   for (const folder of fixtureFolders(session)) seedRepository(session, folder)
   if (session.source !== null) seedSourceCheckout(session)
   seedStores(session)
@@ -736,6 +765,7 @@ async function launch(session, signal) {
   const { child } = session
   child.stdout.on('data', (chunk) => { session.stdout += chunk })
   child.stderr.on('data', (chunk) => { session.stderr += chunk })
+  if (session.live !== null) listenForRpc(session)
   session.exited = new Promise((resolveExit) => child.once('exit', (code, signal) => resolveExit({ code, signal })))
   if (session.exe !== null) await startPackagedMain(session, signal)
 }
@@ -917,7 +947,7 @@ function readyProbe(seeded, selected) {
       if (defaultAgent !== ${JSON.stringify(selected)}) return { ready: false, reason: 'folder default agent is ' + defaultAgent }
       const agent = agents.find((entry) => entry.id === ${JSON.stringify(selected)})
       return {
-        ready: true, agent: { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia },
+        ready: true, agent: agent === undefined ? null : { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia },
         agents: agents.map((entry) => ({ id: entry.id, kind: entry.kind, executablePath: entry.executablePath })),
         folder: { name: folder.name, path: folder.path, storageMode: folder.storageMode }, defaultAgent, auth: auths
       }
@@ -1240,7 +1270,7 @@ async function appReady(session, signal) {
   await attach(session, signal)
   const probe = await waitFor(async () => {
     assertRunning(session)
-    session.lastProbe = await evaluate(session, readyProbe(seededAgents(session.shims, session.agent, session.omp), session.agent))
+    session.lastProbe = await evaluate(session, readyProbe(runSeededAgents(session), runDefaultAgent(session)))
     return session.lastProbe.ready && session.lastProbe
   }, signal)
   session.folderPath = probe.folder.path
@@ -1999,6 +2029,365 @@ async function codexQuit(session, signal) {
   const exited = await quit(session, signal)
   const fakes = await fakeProcessesExited(session, signal)
   return { ...exited, ...fakes, live, exits: await codexExits(session, live, quitAt), boundMs: QUIT_BOUND_MS, screenshots }
+}
+
+/**
+ * The live Codex smoke (`--live`, DM-1104): the person's real Codex through the built app, at most LIVE_TURN_LIMIT
+ * model turns and LIVE_RUN_LIMIT_MS overall, one run and no retries. The prompts are fixed; every command approval is
+ * answered by `allowedCommand` (read-only listing and the chat's `dm` calls Allow, anything else Deny).
+ */
+const LIVE_TURN_LIMIT = 2
+const LIVE_RUN_LIMIT_MS = 30 * 60_000
+export const LIVE_FIRST_PROMPT = [
+  'Dark Mechanicus live smoke test (DM-1104). Apart from any chat naming your instructions require, run exactly one',
+  'read-only shell command: `git ls-files` in the current folder. Request escalated permissions for it',
+  '(sandbox_permissions "require_escalated", justification "DM-1104 live smoke: approval check") so that I must approve',
+  'it. Do not run any other command and do not change any file. Then reply with one short sentence naming the files it listed.'
+].join(' ')
+export const LIVE_CAPABILITIES_PROMPT = [
+  'Now run the Dark Mechanicus `dm` command line from your instructions once, ending `call get_capabilities \'{}\'`,',
+  'requesting escalated permissions (justification "DM-1104 live smoke: grant check") so that I approve it. Run nothing',
+  'else. Reply with one short sentence: whether its JSON output says ok true, and the role it reports. Never print a token.'
+].join(' ')
+
+/** Where the person's own Codex keeps its sign-in: `CODEX_HOME`, else `.codex` in their home. Never read here; only passed on. */
+export function liveCodexHome(base, home = homedir()) {
+  const key = Object.keys(base).find((name) => name.toUpperCase() === 'CODEX_HOME')
+  if (key !== undefined && base[key]) return base[key]
+  const profile = Object.entries(base).find(([name]) => name.toUpperCase() === 'USERPROFILE')?.[1]
+  return join(profile || home, '.codex')
+}
+
+/** The folder of a live rehearsal's `codex` shim, first on the app's PATH. */
+const REHEARSAL_BIN = 'rehearsal-bin'
+
+/**
+ * A live rehearsal's environment (`--live-rehearse`): the fake, as `codex` in `rehearsal-bin` first on PATH, where
+ * Find looks before the Codex Desktop app, with its rehearsal turns on; the isolated CODEX_HOME stays.
+ */
+export function rehearsalEnv(env, root, platform = process.platform) {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
+  const bin = (platform === 'win32' ? win32 : posix).join(root, REHEARSAL_BIN)
+  return { [key]: [bin, env[key]].filter(Boolean).join(platform === 'win32' ? ';' : ':'), FAKE_CODEX_REHEARSE: '1' }
+}
+
+/**
+ * A live run's state: the tap's masked frame log in the isolated root, what it masks, and the waiting RPC calls.
+ * `rehearse` marks a `--live-rehearse` run on the fake: the same steps, its own Find path and terminal check.
+ */
+function liveSession(root, rehearse = false, home = process.env.USERPROFILE || homedir()) {
+  return { tapLog: join(root, 'live-codex-frames.jsonl'), mask: { home, user: basename(home) }, seq: 0, waiting: new Map(), startedAt: null, endedAt: null, rehearse }
+}
+
+function liveState(session) {
+  if (session.live === null) throw new Error('The live-codex steps run only with --live.')
+  return session.live
+}
+
+function readTap(session) {
+  const { tapLog } = liveState(session)
+  return existsSync(tapLog) ? tapEntries(readFileSync(tapLog, 'utf8')) : []
+}
+
+/** Asks the chat's live app-server (the tap's newest) for `method` over the wrapper's IPC: `{pid, result}`. */
+function codexRpc(session, method, params, timeoutMs = 60_000) {
+  const live = liveState(session)
+  live.seq += 1
+  const seq = live.seq
+  return new Promise((resolveRpc, rejectRpc) => {
+    live.waiting.set(seq, { resolve: resolveRpc, reject: rejectRpc })
+    sendToChild(session.child, { type: 'codex-rpc', seq, method, params, timeoutMs }).catch((error) => {
+      live.waiting.delete(seq)
+      rejectRpc(error)
+    })
+  })
+}
+
+/** Routes the wrapper's `codex-rpc-result` messages to their waiting `codexRpc` calls. */
+function listenForRpc(session) {
+  session.child.on('message', (message) => {
+    if (message?.type !== 'codex-rpc-result') return
+    const waiting = session.live.waiting.get(message.seq)
+    if (waiting === undefined) return
+    session.live.waiting.delete(message.seq)
+    if (message.error !== null) waiting.reject(new Error(`codex rpc: ${JSON.stringify(message.error)}`))
+    else waiting.resolve({ pid: message.pid, result: message.result })
+  })
+}
+
+/** Every process on this machine (`Win32_Process`): ProcessId, ParentProcessId, Name, CommandLine. Windows only. */
+function processTable(session) {
+  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: session.env, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
+  if (result.status !== 0) throw new Error(`The process table could not be read: ${result.stderr || result.error}`)
+  return JSON.parse(result.stdout)
+}
+
+/**
+ * The app's process tree (and a terminal's `codex resume` of the chat's thread). Whether a row is Codex, names the
+ * chat's thread and runs `resume` is judged on its whole command line; the line kept is masked (and cut) after that.
+ */
+function liveTree(session) {
+  const { mask: { home, user }, rehearse } = liveState(session)
+  const threadId = session.chat?.sessionId ?? null
+  return processTree(processTable(session), session.child.pid, threadId, rehearse).map((row) => ({
+    ...row, codex: isCodexProcess(row, rehearse), resumesThread: threadId !== null && /\bresume\b/.test(row.commandLine ?? '') && (row.commandLine ?? '').includes(threadId),
+    commandLine: row.commandLine === null ? null : maskLine(row.commandLine, home, user, 400)
+  }))
+}
+
+/** Where Find must connect Codex: the Codex Desktop app's bundled CLI, or in a rehearsal the fake's `codex` shim. */
+function assertFoundCodex(session, path) {
+  const expected = session.live.rehearse ? join(session.root, REHEARSAL_BIN, process.platform === 'win32' ? 'codex.cmd' : 'codex') : null
+  if (expected === null ? !/\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\resources\\codex\.exe$/i.test(path) : path.toLowerCase() !== expected.toLowerCase()) {
+    throw new Error(`Find connected ${path}, not ${expected ?? 'the Codex Desktop app\'s bundled CLI'}.`)
+  }
+}
+
+/** The chat's turn state in the page: ended or not, and the pending approval with whether it is docked. */
+async function liveTurnState(h, folder, chatId, text) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const { pending } = result.data
+  const card = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"]')
+  const composer = document.getElementById(`agent-message-${chatId}`)?.form
+  const docked = !!card && !!composer && h.rect(card).bottom <= h.rect(composer).top + 1
+  const allow = !!card && !!h.button(card, 'Allow')
+  return {
+    ok: true, ended: h.turnEnded(result.data, text).ok, status: result.data.status,
+    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, tool: pending.tool },
+    docked, allow, arbitrated: !!card?.querySelector('.agent-prompt-arbitration')
+  }
+}
+
+/**
+ * Waits for the turn that `text` started to end, answering each command approval it docks: Allow for a read-only
+ * listing or the chat's own `dm` calls (`allowedCommand`), Deny for anything else. The first docked card is captured
+ * at both sizes as `<shot>-card`. Returns every approval with its masked command and answer.
+ */
+async function answerLiveTurn(session, signal, { chatId, text, shot }) {
+  const { home, user } = liveState(session).mask
+  const run = { approvals: [], answered: new Set(), cardShots: [], shot }
+  await waitFor(async () => {
+    assertRunning(session)
+    const state = await page(session, liveTurnState, session.folderPath, chatId, text)
+    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400) } }
+    if (dockedApproval(state, run.answered)) await answerApproval(session, signal, { state, run, chatId })
+    return state.ended && state
+  }, signal)
+  return { approvals: run.approvals, cardShots: run.cardShots }
+}
+
+/** A command approval docked above the composer with its Allow, not yet answered. */
+function dockedApproval(state, answered) {
+  return state.pending?.kind === 'approval' && state.docked && state.allow && !answered.has(state.pending.id)
+}
+
+/**
+ * What the live allowlist checks a command against: the chat's own `dm` invocation from its instructions
+ * (`userData/agents/instructions/<chatId>.md`), the app's `SystemRoot` for the system PowerShell, and the Git Bash of
+ * the Git install first on the app's PATH.
+ */
+function allowlistContext(session, chatId) {
+  const file = join(session.userData, 'agents', 'instructions', `${chatId}.md`)
+  const env = (name) => Object.entries(session.env).find(([key]) => key.toUpperCase() === name)?.[1] ?? null
+  return {
+    dmPrefix: existsSync(file) ? dmPrefixOf(readFileSync(file, 'utf8')) : null,
+    systemRoot: env('SYSTEMROOT'), gitBash: gitBashOf(env('PATH'), existsSync)
+  }
+}
+
+/** Captures the first card (`<run.shot>-card`), then answers it: Allow for an `allowedCommand`, Deny otherwise. */
+async function answerApproval(session, signal, { state, run, chatId }) {
+  const { home, user } = liveState(session).mask
+  if (state.arbitrated) throw new Error('A New chat approval went to the Magos; a New chat is never arbitrated.')
+  run.answered.add(state.pending.id)
+  if (run.cardShots.length === 0) run.cardShots = await captureBothSizes(session, signal, `${run.shot}-card`)
+  // Judged on the approval's own command (its tool input), never the detail text a reason line leads.
+  const command = state.pending.tool?.input?.command
+  const button = allowedCommand(typeof command === 'string' ? command : null, allowlistContext(session, chatId)) ? 'Allow' : 'Deny'
+  const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
+  if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
+  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })
+  mark(session, `approval ${button}`)
+}
+
+/** The tool calls of the turn `text` started, their masked inputs and results, and its reply. */
+async function liveTurnTools(session, signal, chatId, text) {
+  const { home, user } = liveState(session).mask
+  const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
+  // Judged on the whole input: the masked copy below cuts a long command line (DM-1104's live run cut its
+  // `call get_capabilities` off and failed the step on a command that had run).
+  const capabilities = capabilitiesCall(turn.tools)
+  const masked = (tool) => ({ name: tool.name, status: tool.status, input: maskLine(JSON.stringify(tool.input), home, user, 600), result: maskLine(String(tool.resultSummary ?? ''), home, user, 600) })
+  return {
+    tools: turn.tools.map(masked), capabilities: capabilities === null ? null : masked(capabilities),
+    reply: turn.reply === null ? null : maskLine(turn.reply, home, user, 600)
+  }
+}
+
+/** Throws once the app started more than LIVE_TURN_LIMIT model turns; returns the turns (`turn/start` frames) so far. */
+function assertTurnBudget(session) {
+  const turns = liveTurns(readTap(session))
+  if (turns.length > LIVE_TURN_LIMIT) throw new Error(`The live run started ${turns.length} model turns, past its ${LIVE_TURN_LIMIT}.`)
+  for (const turn of turns) {
+    if (turn.approvalsReviewer !== 'user' || JSON.stringify(turn.disabledPluginIds) !== JSON.stringify(LIVE_DISABLED_PLUGIN_IDS)) {
+      throw new Error(`A turn ran without its containment: ${JSON.stringify({ approvalsReviewer: turn.approvalsReviewer, disabledPluginIds: turn.disabledPluginIds })}`)
+    }
+  }
+  return turns.map(({ at, threadId, approvalsReviewer, disabledPluginIds }) => ({ at, threadId, approvalsReviewer, disabledPluginIds }))
+}
+
+function codexCard(_h) {
+  const card = document.querySelector('article.agent-card[aria-label="Codex"]')
+  const text = card?.textContent ?? ''
+  return { ok: !!card && text.includes('Signed in'), signedIn: text.includes('Signed in'), text: text.replace(/\s+/g, ' ').trim().slice(0, 300) }
+}
+
+/**
+ * Live 1: Agents → Add an agent → Find Codex finds the Codex Desktop app's bundled CLI (the MSIX lookup, no file
+ * dialog), and it shows signed in through the person's real `CODEX_HOME`. It then becomes the folder's default.
+ */
+async function liveFind(session, signal) {
+  liveState(session).startedAt = Date.now()
+  const before = await page(session, async () => (await window.dm.listAgents()).map((agent) => agent.kind))
+  if (before.length !== 0) throw new Error(`Agents are connected before Find: ${JSON.stringify(before)}`)
+  await until(session, signal, clickSelector, 'button[aria-label="Add an agent"]')
+  await until(session, signal, clickSelector, 'button[aria-label="Find Codex"]')
+  const agent = await waitFor(async () => {
+    session.lastProbe = await page(session, async () => (await window.dm.listAgents()).find((entry) => entry.kind === 'codex') ?? null)
+    return session.lastProbe
+  }, signal)
+  assertFoundCodex(session, agent.executablePath)
+  const card = await until(session, signal, codexCard)
+  const auth = await page(session, async (_h, id) => (await window.dm.agentStatus(id)).state, agent.id)
+  if (auth !== 'signed_in') throw new Error(`Codex is ${auth}, not signed in.`)
+  const shots = await captureBothSizes(session, signal, 'live-codex-find')
+  const set = await page(session, async (_h, folder, id) => window.dm.setFolderDefaultAgent({ folder, agentId: id }), session.folderPath, agent.id)
+  return { agent: { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia, executablePath: agent.executablePath }, auth, card: card.text, folderDefault: set, screenshots: shots }
+}
+
+/**
+ * Live 2 (model turn 1): a New chat on the real Codex opens as a GUI chat over one contained app-server; the fixed
+ * prompt's command approval docks and is allowed, the command runs and the reply streams.
+ */
+async function liveChat(session, signal) {
+  await until(session, signal, clickSelector, `button[aria-label="New chat in ${FOLDER_NAME}"]`)
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', LIVE_FIRST_PROMPT)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  mark(session, 'live turn 1 sent')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { firstPrompt: LIVE_FIRST_PROMPT })
+  if (chat.surface !== 'gui' || chat.agent !== 'codex') throw new Error(`The new chat is ${chat.agent} on ${chat.surface}, not codex on gui.`)
+  session.chat = { chatId: chat.id, sessionId: chat.sessionId, model: null }
+  const { approvals, cardShots } = await answerLiveTurn(session, signal, { chatId: chat.id, text: LIVE_FIRST_PROMPT, shot: 'live-codex-approval' })
+  const streamed = await until(session, signal, streamedReply, chat.id, 0)
+  const turn = await liveTurnTools(session, signal, chat.id, LIVE_FIRST_PROMPT)
+  const launches = tapLaunches(readTap(session))
+  if (launches.length !== 1) throw new Error(`Expected one app-server launch; the tap saw ${launches.length}.`)
+  const containedArgv = assertContainedLaunch(launches[0].command)
+  const turns = assertTurnBudget(session)
+  const allowed = approvals.filter((approval) => approval.answer === 'Allow')
+  if (allowed.length === 0) throw new Error(`No command approval docked and was allowed: ${JSON.stringify(approvals)}`)
+  if (!turn.tools.some((tool) => tool.status === 'completed')) throw new Error(`No allowed command ran: ${JSON.stringify(turn.tools)}`)
+  return {
+    chat: { id: chat.id, agent: chat.agent, surface: chat.surface, threadId: chat.sessionId }, launch: { pid: launches[0].pid, at: new Date(launches[0].at).toISOString(), command: launches[0].command, containedArgv },
+    approvals, streamed, ...turn, turns, screenshots: [...cardShots, ...await captureBothSizes(session, signal, 'live-codex-chat')]
+  }
+}
+
+/**
+ * Live 3 (no turn): the chat's own app-server, asked through the tap, reports the containment from the server side:
+ * `config/read` (layers), `plugin/list` (local marketplaces only) and `mcpServerStatus/list` for the chat's thread.
+ */
+async function liveContainment(session, signal) {
+  const { chatId, sessionId: threadId } = codexChat(session)
+  const [launch] = tapLaunches(readTap(session))
+  const tree = liveTree(session)
+  if (!tree.some((row) => row.pid === launch.pid)) throw new Error(`The tapped app-server (pid ${launch.pid}) is not in the app's process tree.`)
+  const config = await codexRpc(session, 'config/read', { includeLayers: true, cwd: session.folderPath })
+  const plugins = await codexRpc(session, 'plugin/list', { cwds: [session.folderPath], marketplaceKinds: ['local'] })
+  const mcp = await codexRpc(session, 'mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly' })
+  signal.throwIfAborted()
+  const pids = [...new Set([config.pid, plugins.pid, mcp.pid])]
+  if (pids.length !== 1 || pids[0] !== launch.pid) throw new Error(`The containment answers came from ${JSON.stringify(pids)}, not the chat's app-server ${launch.pid}.`)
+  const summary = containmentSummary({ config: config.result, plugins: plugins.result, mcp: mcp.result })
+  writeFileSync(join(session.out, 'live-codex-containment.json'), `${JSON.stringify({ pid: launch.pid, chatId, threadId, ...summary }, null, 2)}\n`)
+  if (!summary.ok) throw new Error(`Containment does not hold: ${JSON.stringify(summary.checks)}`)
+  return { pid: launch.pid, threadId, ...summary, codexProcesses: tree.filter((row) => row.codex), turns: assertTurnBudget(session) }
+}
+
+/**
+ * Live 4 (model turn 2): the chat runs `dm … call get_capabilities '{}'` once with its own grant (the probe found the
+ * grant reaches commands, report observation 14); the approval is allowed and the masked output recorded.
+ */
+async function liveCapabilities(session, signal) {
+  const { chatId } = codexChat(session)
+  await until(session, signal, composeAndSend, chatId, LIVE_CAPABILITIES_PROMPT)
+  mark(session, 'live turn 2 sent')
+  const { approvals, cardShots } = await answerLiveTurn(session, signal, { chatId, text: LIVE_CAPABILITIES_PROMPT, shot: 'live-codex-capabilities' })
+  const turn = await liveTurnTools(session, signal, chatId, LIVE_CAPABILITIES_PROMPT)
+  const turns = assertTurnBudget(session)
+  const call = turn.capabilities
+  if (call === null || call.status !== 'completed') throw new Error(`The chat ran no completed get_capabilities: ${JSON.stringify(turn.tools)}`)
+  return { approvals, call, ...turn, turns, screenshots: [...cardShots, ...await captureBothSizes(session, signal, 'live-codex-capabilities')] }
+}
+
+/**
+ * Live 5 (no turn): Terminal stops the app-server and runs `codex resume` of the chat's thread in the pane; GUI,
+ * confirmed in the native dialog, stops it and the chat is back in the GUI on the same thread.
+ */
+async function liveToggle(session, signal) {
+  if (session.dialogs === null) throw new Error('live-codex-toggle answers a native dialog through Windows UI Automation; it runs on Windows only.')
+  const { chatId, sessionId: threadId } = codexChat(session)
+  const { home, user } = liveState(session).mask
+  const [gui] = tapLaunches(readTap(session))
+  await until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
+  const terminal = await waitFor(async () => {
+    const shown = await page(session, terminalScreen, session.folderPath, chatId)
+    session.lastProbe = { ...shown, screen: undefined }
+    return shown.ok && shown.xterm && (liveState(session).rehearse ? shown.screen.includes(`fake-tui ready ${threadId}`) : /codex/i.test(shown.screen)) && shown
+  }, signal)
+  const resume = liveTree(session).filter((row) => row.codex && row.resumesThread)
+  if (resume.length === 0) throw new Error(`No codex resume of ${threadId} runs: ${JSON.stringify(liveTree(session).filter((row) => row.codex))}`)
+  if (isAlive(gui.pid)) throw new Error(`The app-server (pid ${gui.pid}) still runs beside the terminal.`)
+  const screen = maskLine(terminal.screen, home, user, 2_000)
+  const terminalShots = await captureBothSizes(session, signal, 'live-codex-terminal')
+  const confirm = await answerTerminalStop(session, signal, 'Stop terminal and switch', 'live-codex-toggle-dialog.png')
+  await until(session, signal, guiResumed, session.folderPath, chatId)
+  const record = await page(session, chatRecord, session.folderPath, { id: chatId })
+  if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
+  const resumeGone = await waitFor(() => resume.every((row) => !isAlive(row.pid)), signal)
+  const opens = sentFrames(readTap(session), 'thread/resume').map(({ pid, at, params }) => ({ pid, at: new Date(at).toISOString(), threadId: params?.threadId ?? null }))
+  return {
+    threadId, terminal: { state: terminal.state, pane: terminal.pane, screen, resume: resume.map(({ pid, name, commandLine }) => ({ pid, name, commandLine })) },
+    appServerExitedBeforeTerminal: true, dialog: { buttons: confirm.buttons, png: confirm.png }, back: { surface: record.chat.surface, threadId: record.chat.sessionId, terminalExited: resumeGone },
+    resumedAppServers: opens, turns: assertTurnBudget(session),
+    screenshots: [...terminalShots, ...await captureBothSizes(session, signal, 'live-codex-back')]
+  }
+}
+
+/** Live 6: quit; every process of the app's tree (each Codex among them) has ended within the app's quit bound. */
+async function liveQuit(session, signal) {
+  const tree = liveTree(session).filter((row) => row.pid !== session.child.pid)
+  const screenshots = await captureBothSizes(session, signal, 'live-codex-quit')
+  const quitAt = Date.now()
+  const exited = await quit(session, signal)
+  const left = await waitFor(async () => {
+    const alive = tree.filter((row) => isAlive(row.pid))
+    session.lastProbe = { alive }
+    return alive.length === 0 || Date.now() - quitAt > QUIT_BOUND_MS ? { alive } : null
+  }, signal)
+  if (left.alive.length > 0) throw new Error(`Processes of the app's tree outlived the quit: ${JSON.stringify(left.alive)}`)
+  const live = liveState(session)
+  live.endedAt = Date.now()
+  const turns = liveTurns(readTap(session))
+  const runMs = live.endedAt - live.startedAt
+  if (turns.length > LIVE_TURN_LIMIT || runMs > LIVE_RUN_LIMIT_MS) throw new Error(`The live run took ${turns.length} turns in ${runMs} ms, past its limits.`)
+  return {
+    ...exited, treeAtQuit: tree.map(({ pid, name }) => ({ pid, name })), codexAtQuit: tree.filter((row) => row.codex).map(({ pid }) => pid), allEnded: true,
+    run: { startedAt: new Date(live.startedAt).toISOString(), endedAt: new Date(live.endedAt).toISOString(), runMs, turns: turns.map(({ at, threadId }) => ({ at, threadId })), turnLimit: LIVE_TURN_LIMIT },
+    screenshots
+  }
 }
 
 function clickEpic(_h, title) {
@@ -5434,6 +5823,14 @@ const STEPS = {
     ]
   },
   'codex-quit': { name: 'codex-quit', run: codexQuit, codex: true, deadlineMs: 20_000 },
+  // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
+  // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
+  'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
+  'live-codex-chat': { name: 'live-codex-chat', run: liveChat, codex: true, live: true, deadlineMs: 8 * 60_000 },
+  'live-codex-containment': { name: 'live-codex-containment', run: liveContainment, codex: true, live: true, deadlineMs: 3 * 60_000 },
+  'live-codex-capabilities': { name: 'live-codex-capabilities', run: liveCapabilities, codex: true, live: true, deadlineMs: 8 * 60_000 },
+  'live-codex-toggle': { name: 'live-codex-toggle', run: liveToggle, codex: true, live: true, deadlineMs: 3 * 60_000 },
+  'live-codex-quit': { name: 'live-codex-quit', run: liveQuit, codex: true, live: true, deadlineMs: 60_000 },
   'restart-resume': {
     phases: [
       { name: 'restart-resume seed', run: restartSeed },
@@ -5576,6 +5973,8 @@ function preserveLogs(session) {
   if (existsSync(log)) copyFileSync(log, join(session.out, 'fake-agent.jsonl'))
   const controls = session.env.FAKE_AGENT_CONTROL_LOG
   if (controls && existsSync(controls)) copyFileSync(controls, join(session.out, 'fake-controls.jsonl'))
+  // The live run's frames, masked as the tap wrote them.
+  if (session.live !== null && existsSync(session.live.tapLog)) copyFileSync(session.live.tapLog, join(session.out, 'live-codex-frames.jsonl'))
 }
 
 function removeIsolatedState(session) {
@@ -5586,8 +5985,8 @@ function removeIsolatedState(session) {
 
 /** Refuses a codex step without `--agent codex`, and any step but `ready` and the codex ones with it. */
 function refuseCodexKind(keys, agent) {
-  const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex)]
-  const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key)) : []
+  const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)]
+  const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key) && !STEPS[key].live) : []
   if (notCodex.length > 0) throw new Error(`--agent codex runs only ${codexSteps.join(', ')}; ${notCodex.join(', ')} drive another fake.`)
   const codex = agent === 'codex' ? [] : keys.filter((key) => STEPS[key].codex)
   if (codex.length > 0) throw new Error(`${codex.join(', ')} drive the codex fake: use --agent codex.`)
@@ -5616,7 +6015,8 @@ function refuseOtherKind(keys, agent) {
  */
 function stepKeys(requested, agent) {
   const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex
-  const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? Object.keys(STEPS).filter((key) => STEPS[key].codex) : Object.keys(STEPS).filter((key) => !named(key))
+  const fakeCodex = Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)
+  const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? fakeCodex : Object.keys(STEPS).filter((key) => !named(key))
   const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
@@ -5633,23 +6033,42 @@ function agentOf(argv, requested) {
   return agent
 }
 
+/**
+ * `--live` runs the live Codex steps on the person's real Codex, and only them: the live steps need it, and it takes
+ * no fake step (both refused otherwise). Without `--steps` it runs every live step, in order.
+ */
+export function liveKeys(keys, live) {
+  const liveSteps = keys.filter((key) => STEPS[key].live)
+  if (!live && liveSteps.length > 0) throw new Error(`${liveSteps.join(', ')} run the person's real Codex: add --live.`)
+  const other = keys.filter((key) => key !== 'ready' && !STEPS[key].live)
+  if (live && other.length > 0) throw new Error(`--live runs only the live-codex steps; ${other.join(', ')} drive a fake.`)
+  return keys
+}
+
+/**
+ * `--live-rehearse` runs every live step (with `--live`'s rules) on the fake codex instead of the person's Codex: the
+ * same code paths, with the fake found as `codex` on PATH, the isolated CODEX_HOME, and commands that really run.
+ */
 export function parseArgs(argv) {
   const value = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
   const out = value('--out')
   if (!out) {
-    throw new Error(`Usage: node scripts/e2e-agent-chat.mjs --out <dir> [--exe <packaged app exe>] [--agent ${AGENT_KINDS.join('|')}] [--steps ${Object.keys(STEPS).join(',')}]`)
+    throw new Error(`Usage: node scripts/e2e-agent-chat.mjs --out <dir> [--exe <packaged app exe>] [--agent ${AGENT_KINDS.join('|')}] [--live|--live-rehearse] [--steps ${Object.keys(STEPS).join(',')}]`)
   }
   if (argv.includes('--exe') && !value('--exe')) throw new Error('--exe needs the path of a packaged app executable.')
-  const requested = value('--steps')
+  const rehearse = argv.includes('--live-rehearse')
+  if (rehearse && argv.includes('--live')) throw new Error('--live and --live-rehearse are one or the other: the person\'s Codex, or its rehearsal on the fake.')
+  const live = rehearse || argv.includes('--live')
+  const requested = value('--steps') ?? (live ? Object.keys(STEPS).filter((key) => STEPS[key].live).join(',') : undefined)
   const agent = agentOf(argv, requested)
   const exe = value('--exe')
-  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys: stepKeys(requested, agent) }
+  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys: liveKeys(stepKeys(requested, agent), live), rehearse }
 }
 
 async function main(argv) {
-  const { out, exe, agent, keys } = parseArgs(argv)
+  const { out, exe, agent, keys, rehearse } = parseArgs(argv)
   mkdirSync(out, { recursive: true })
-  const session = createSession(out, exe, agent, keys)
+  const session = createSession(out, exe, agent, { keys, rehearse })
   const steps = []
   try {
     await runSteps(session, keys, steps)
