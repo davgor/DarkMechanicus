@@ -98,15 +98,16 @@ the mascot's cloth red; the UI token `--role-techmarine` (DM-1110) is taken from
 ### Artis (modelling lead)
 
 A sculptor tech-priest of the Forge. Silhouette: a tall rounded deep-violet hood with ivory step trim and a brass rim,
-and two thin brass sculpting mechadendrites spread wide from behind the shoulders like a pair of raised arms, one
-ending in a brass calliper and one in a wire sculpting loop. The 64 px tell is the bright violet-white wireframe
-geodesic sphere cupped in both hands at chest height, a glowing see-through model with the two arms aimed at it.
-Colours: deep violet (amethyst, about hue 300) robe and hood with ivory step-pattern trim and brass piping, gunmetal
-faceplate with a vox-grille, one large round violet lens in a brass rim and a small brass projector lens on the brow
-of the hood glowing violet; brass belt with a buckle, a hanging set of sculpting tools and a leather pouch; dark boots
-with brass toe caps. Calm, focused, quietly delighted at its work. It is the only violet figure in the cast and the
-only one with violet lenses. The UI token `--role-artis` (`#dc78ec`) is the lit violet of the wireframe glow, the
-lightest form of the cloth hue that keeps chip text at 4.5:1.
+and two jointed brass sculpting mechadendrites on short ribbed hoses, spread wide from the sides like a pair of raised
+elbowed arms, one ending in a brass calliper and one in a wire sculpting loop. The 64 px tell is the bright
+violet-white faceted wireframe sphere cupped in both hands at chest height, a glowing model with the two arms aimed at
+it; at 64 px it reads as a lavender glow at chest centre, and the arms are a secondary, thinner tell. Colours: deep
+violet (amethyst, about hue 300) robe and hood with ivory step-pattern trim and brass piping, gunmetal faceplate with a
+vox-grille, one large round violet lens in a brass rim and a small brass projector lens on a bracket at the
+faceplate's brow, under the hood rim, glowing violet; a leather belt with a brass buckle, a hanging set of sculpting
+tools and a leather pouch; gunmetal boots with brass soles like the mascot's. Calm, focused, quietly delighted at its
+work. It is the only violet figure in the cast and the only one with violet lenses. The UI token `--role-artis`
+(`#dc78ec`) is the lit violet of the wireframe glow, the lightest form of the cloth hue that keeps chip text at 4.5:1.
 
 ## Action table
 
@@ -457,7 +458,9 @@ edits. The file is the ImageGen output copied unchanged (1254×1254 RGBA, C2PA m
   caps. Calm, focused, quietly delighted maker. Palette: deep violet cloth, ivory trim, polished brass, gunmetal,
   violet-white glow.”
 
-Inspection notes: the wireframe sphere and the two spread brass arms survive at 64 px, and the violet hood reads apart
-from the mascot's red, the Lexmechanic's teal and the Techmarine's plate red. The opaque figure (alpha > 8) sits 189,
-76, 199 and 52 px from the left, top, right and bottom edges; as with the earlier masters, a faint alpha 1–8 fringe
-reaches nearer the edge, while the four corners are alpha 0.
+Inspection notes (independent review, DM-1198 c4): the wireframe sphere survives at 64 px as a lavender glow at chest
+centre on dark, light and backdrop tiles; the two brass arms are clear on dark and light but faint on warm brown; the
+violet hood reads apart from the mascot's red, the Lexmechanic's teal and the Techmarine's plate red, and no other
+master has any pixels in hue 270–330. The opaque figure (alpha > 8) sits 189, 76, 199 and 52 px from the left, top,
+right and bottom edges; as with the earlier masters, a faint alpha 1–8 fringe reaches nearer the edge, while the four
+corners are alpha 0.
