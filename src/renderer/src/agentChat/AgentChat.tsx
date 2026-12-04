@@ -169,7 +169,7 @@ function ChatStage(props: { folder: string | null; chatId: string; chat: RailCha
 
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, modelCatalog = null, browser, shareImages, backdrop, watchOnly, terminal
+  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -204,7 +204,7 @@ function ChatView({
           <TodoCard chatId={chatId} state={state} />
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
-            model={modelCatalog === null ? null : <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} />} />}
+            model={modelCatalog ? <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} /> : null} />}
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}
