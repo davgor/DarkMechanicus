@@ -12,7 +12,7 @@ import { browserScheduler } from './app/scheduler'
 import type { Scheduler } from './app/scheduler'
 import { LoadingView, UnavailableView, WelcomeView } from './app/MainViews'
 import { useLatest } from './app/useLatest'
-import { ToastProvider } from './app/toasts'
+import { ToastProvider, useToasts } from './app/toasts'
 import { useShell } from './app/useShell'
 import type { ShellModel } from './app/useShell'
 import { AddAgentPane } from './agents/AddAgentPane'
@@ -21,6 +21,8 @@ import { agentName } from './agents/agentText'
 import { createLiveTerminals, LiveTerminalsContext } from './agents/liveTerminals'
 import { newChatAgent } from './agents/NewChatFields'
 import { FirstPromptDialog } from './agents/ChatDialogs'
+import { EpicCleanupDialog } from './agents/EpicCleanupDialog'
+import { useEpicCleanup } from './app/useEpicCleanup'
 import { SignInContext, type SignInRequest } from './agents/signInContext'
 import { SignInView } from './agents/SignInView'
 import { chatsFor } from './agents/useChats'
@@ -564,6 +566,16 @@ function ProvisionHost({ shell, scheduler, world, close, recovery }: {
   }} />
 }
 
+/** The completed-epic chat prompt, one epic at a time; it waits while another dialog of the shell is open. */
+function EpicCleanupHost({ shell, blocked }: { shell: ShellModel; blocked: boolean }): JSX.Element | null {
+  const toasts = useToasts()
+  // The completed epics the open lists show, as one key: it changes when another epic completes while the app is open.
+  const completed = Object.values(shell.lists).flatMap(list => list.epics.filter(epic => epic.status === 'completed').map(epic => epic.id)).sort().join(' ')
+  const cleanup = useEpicCleanup(completed, toasts.reportError)
+  if (cleanup.current === null || blocked) return null
+  return <EpicCleanupDialog key={cleanup.current.epicId} prompt={cleanup.current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={cleanup.done} />
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
@@ -606,6 +618,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             void actions.untrack(pending.path)
             setPending(null)
           }} />}
+          <EpicCleanupHost shell={shell} blocked={firstPrompt !== null || pending !== null} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>

@@ -25,6 +25,8 @@ import { createChatMailboxes, type ChatMailboxes } from './chatMailboxes'
 import { mailboxChat } from './chatMailboxOperations'
 import { createChatRecords, type ChatRecords } from './chatRecords'
 import { createChatStore, nodeChatStoreFs, type ChatStore, type ChatStoreFs } from './chatStore'
+import { createEpicChatCleanup, createEpicPromptMarkers } from './epicChatCleanup'
+import { openAppDatabase } from '../desktop/appDatabase'
 
 const CUSTOM_ID = 'cu_01m65kwqqeyajbj5bnq81gngrb'
 
@@ -333,6 +335,46 @@ describe('Forge World route availability', () => {
     await state.mailboxes.suspendChat(chat)
     await state.mailboxes.recover(repoA, [{ ...chat, archived: true }, other])
     expect(state.endpoint(chat)?.state).toBe('suspended')
+    expect(state.endpoint(other)?.state).toBe('open')
+  })
+})
+
+describe('epic chat cleanup archive (DM-1187)', () => {
+  it('epic cleanup Archive suspends every listed chat, hides it from the list, and keeps it suspended after a restart (DM-1187 c2)', async () => {
+    const state = await rig()
+    const epicId = 'ep_01m3txs8c4mvznc219cqssvd01'
+    const planner = await state.records.createChat({ folder: repoA, agent: 'omp', role: 'planner', title: 'Planner', epicId })
+    const transfer = await state.records.createChat({ folder: repoA, agent: 'omp', role: 'orchestrator', title: 'Transfer', transferEpicId: epicId })
+    const other = await newOmp(state, repoA, 'Unrelated')
+    const appDir = mkdtempSync(join(root, 'app-'))
+    const appDb = openAppDatabase(appDir)
+    const stopped: string[] = []
+    try {
+      const cleanup = createEpicChatCleanup({
+        folders: { list: () => [], resolve: path => path },
+        store: state.store,
+        chats: state.records,
+        stop: async (ref, then) => { stopped.push(ref.id); await then() },
+        suspendMail: async chat => { await state.mailboxes.suspendChat(chat) },
+        epics: async () => [],
+        runEpic: async () => null,
+        markers: createEpicPromptMarkers(appDb)
+      })
+      const results = await cleanup.cleanUp({ folder: repoA, epicId, action: 'archive', chatIds: [planner.id, transfer.id] })
+      expect(results).toEqual([{ chatId: planner.id, ok: true }, { chatId: transfer.id, ok: true }])
+      expect(stopped).toEqual([planner.id, transfer.id])
+    } finally {
+      appDb.close()
+    }
+    expect((await state.records.listChats(repoA)).map(chat => chat.id)).toEqual([other.id])
+    const restarted = state.restart()
+    await restarted.records.recoverFolder(repoA)
+    expect((await restarted.records.listChats(repoA)).map(chat => chat.id)).toEqual([other.id])
+    for (const chat of [planner, transfer]) {
+      expect(restarted.store.getChat({ folder: repoA, id: chat.id })?.archived).toBe(true)
+      expect(state.endpoint(chat)?.state).toBe('suspended')
+      expect(await restarted.mailboxes.routes({ ...chat, archived: true })).toEqual([])
+    }
     expect(state.endpoint(other)?.state).toBe('open')
   })
 })
