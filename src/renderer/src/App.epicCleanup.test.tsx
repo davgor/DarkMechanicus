@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { EPIC_A, epicSummary, folderView } from './__mocks__/fixtures'
@@ -46,5 +46,11 @@ describe('App epic chat cleanup prompt', () => {
     h.mount()
     await settle()
     expect(screen.getByRole('dialog', { name: 'Epic complete: tidy up its agent chats?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    await settle()
+    expect(h.dm.chats.calls.filter(call => call.method === 'cleanUpEpic').map(call => call.args[0])).toEqual([
+      { folder: '/a', epicId: EPIC_A, action: 'keep', chatIds: [] }
+    ])
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

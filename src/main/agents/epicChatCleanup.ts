@@ -145,7 +145,7 @@ async function pending(deps: Deps): Promise<EpicCleanupPrompt[]> {
     deps.onUnexpectedError?.(error)
     return []
   })))
-  return found.flat().sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map(entry => entry.prompt)
+  return found.flat().sort((a, b) => a.at.localeCompare(b.at)).map(entry => entry.prompt)
 }
 
 /** Archive (stop, suspend the mailbox, mark archived) or delete one chat; its failure is its own result. */

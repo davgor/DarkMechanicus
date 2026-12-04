@@ -40,7 +40,6 @@ function useCleanupRun({ prompt, cleanUp, onDone }: EpicCleanupDialogProps, setS
   const [busy, setBusy] = useState<EpicCleanupAction | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const run = async (action: EpicCleanupAction): Promise<void> => {
-    if (busy !== null) return
     setBusy(action)
     setProblem(null)
     try {

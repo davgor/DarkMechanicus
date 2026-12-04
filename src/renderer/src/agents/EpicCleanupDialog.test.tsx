@@ -148,6 +148,33 @@ describe('EpicCleanupDialog: refusals, Keep and closing', () => {
   })
 })
 
+describe('EpicCleanupDialog: failures', () => {
+  it('shows a failed archive, an Escape on it closes, and names a worker by its role', async () => {
+    dm.chats.cleanups = [{ ...SECOND, chats: [{ id: 'other', title: 'Search worker', role: 'worker' }] }]
+    dm.chats.cleanupFailures = { other: 'Its mailbox could not be suspended.' }
+    await mount()
+    expect(chatRows()).toEqual(['Search workerWorker'])
+    press('Archive')
+    await settle()
+    expect(screen.getByRole('dialog', { name: 'Some chats could not be archived' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('ignores closing while a choice is under way, and shows a thrown error', async () => {
+    const { promise, reject } = Promise.withResolvers<never>()
+    const cleanUp = (): Promise<never> => promise
+    const done: string[] = []
+    render(<EpicCleanupDialog prompt={PROMPT} cleanUp={cleanUp} onDone={() => done.push('done')} />)
+    press('Archive')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(done).toEqual([])
+    await act(async () => { reject(new Error('IPC closed')); await promise.catch(() => undefined) })
+    expect(screen.getByRole('alert').textContent).toBe('IPC closed')
+    expect(done).toEqual([])
+  })
+})
+
 describe('useEpicCleanup', () => {
   it('shows several completed epics one at a time, in order (c5, queued not stacked)', async () => {
     dm.chats.cleanups = [PROMPT, SECOND]
@@ -178,7 +205,9 @@ describe('useEpicCleanup', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(dm.chats.calls.filter(call => call.method === 'epicCleanups')).toHaveLength(3)
   })
+})
 
+describe('useEpicCleanup: failed reads', () => {
   it('reports a failed read and shows nothing', async () => {
     const errors: unknown[] = []
     dm.chats.failures.epicCleanups = { code: 'internal', message: 'boom' }
@@ -189,5 +218,39 @@ describe('useEpicCleanup', () => {
     render(<Reporting />)
     await act(settle)
     expect(errors).toEqual([new Error('boom')])
+  })
+
+  it('drops an answer that arrives after unmount, and reports a rejected read', async () => {
+    const hold = dm.chats.hold('epicCleanups')
+    dm.chats.cleanups = [PROMPT]
+    const view = await mount()
+    view.unmount()
+    hold.resolve()
+    await settle()
+    const errors: unknown[] = []
+    dm.chats.epicCleanups = () => Promise.reject(new Error('bridge gone'))
+    function Reporting(): null {
+      useEpicCleanup('', error => errors.push(error))
+      return null
+    }
+    render(<Reporting />)
+    await settle()
+    expect(errors).toEqual([new Error('bridge gone')])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('drops a rejection that arrives after unmount', async () => {
+    const { promise, reject } = Promise.withResolvers<never>()
+    const errors: unknown[] = []
+    dm.chats.epicCleanups = () => promise
+    function Reporting(): null {
+      useEpicCleanup('', error => errors.push(error))
+      return null
+    }
+    const view = render(<Reporting />)
+    view.unmount()
+    reject(new Error('late'))
+    await settle()
+    expect(errors).toEqual([])
   })
 })
