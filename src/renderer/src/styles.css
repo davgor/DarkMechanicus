@@ -1694,11 +1694,21 @@ textarea.input {
   border: 0;
 }
 
+/* Each agent row is bordered; the checked one in the selection colour. The border is always there (transparent), so selecting shifts nothing. */
 .chat-choice {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   color: var(--ink);
+  cursor: pointer;
+}
+
+.chat-choice:has(input:checked) {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 
 .chat-choice input {

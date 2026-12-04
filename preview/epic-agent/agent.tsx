@@ -1,8 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
-import '../../src/renderer/src/styles.css'
 import '../../src/renderer/src/settings/settings.css'
-import './preview.css'
 import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { chatModelOptions } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
@@ -41,6 +39,10 @@ import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 import { createSeek, seekFrames } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
+// After the components, as main.tsx imports it after App: the theme sheet's `.glass` then loads after the component
+// sheets, so the capture sees the cascade the app ships (DM-1188: a checked role card's ring hidden under `.glass`).
+import '../../src/renderer/src/styles.css'
+import './preview.css'
 
 /**
  * The epic Agent tab's states for `scripts/capture-agent-chat.mjs`: the real `EpicWorkspace` (or a standalone
@@ -1992,6 +1994,26 @@ const STATES: Record<string, StateDef> = {
       await chooseCatalogModel('GPT-6 Astra', 'High')
     }
   },
+  // DM-1188: Start run with a signed-in Claude Code agent beside the Skitarii one, Claude Code then picked, so the capture
+  // shows which agent row is selected: the picked row bordered in the selection colour, the other not.
+  'start-run-agents': {
+    mount: 'epic',
+    seed: (context) => {
+      seedSkitariiEpic(context)
+      context.agents.push(agentView({ kind: 'claude' }))
+      context.statuses.claude = { state: 'signed_in', reason: 'Signed in.' }
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => roleCardsShown('.eap-empty'), 'the epic’s Magos and Lexmechanic cards')
+      await clickWhenPresent(() => [...document.querySelectorAll('.eap-empty .arc')].find((card) => text($('.arc-name', card)) === 'Magos') ?? null,
+        'the Magos card')
+      const claude = await until(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .chat-choice')]
+        .find((row) => text($('span', row)) === 'Claude Code')?.querySelector('input') ?? null, 'the Claude Code agent row')
+      claude.click()
+      await until(() => (claude as HTMLInputElement).checked ? claude : null, 'Claude Code checked')
+    }
+  },
   // The epic's Lexmechanic card with the Skitarii agent main will pick: Opus 5.5 · Max chosen under the cards.
   'lexmechanic-model': {
     mount: 'epic',
@@ -2256,8 +2278,18 @@ function roleCardObservation(card: HTMLElement): Record<string, unknown> {
     name: accessibleName(radio), checked: radio.getAttribute('aria-checked') === 'true', reason: text($('.arc-reason', card)),
     art: art.getAttribute('aria-label'),
     artWidth: artBox.width, artHeight: artBox.height, background: style.backgroundColor, backdropFilter: style.backdropFilter,
+    borderColor: style.borderTopColor, borderWidth: style.borderTopWidth, boxWidth: box.width,
     overflowing, clipped: offscreen || overflowing.length > 0
   }
+}
+
+/** The agent radio rows (`AgentChoice`) of an open dialog: each row's name, whether it is checked and its border colour. */
+function agentChoiceObservations(): Record<string, unknown>[] | null {
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="dialog"] .chat-choice')]
+  return rows.length === 0 ? null : rows.map((row) => ({
+    name: text($('span', row)), checked: row.querySelector<HTMLInputElement>('input')?.checked === true,
+    borderColor: getComputedStyle(row).borderTopColor
+  }))
 }
 
 /** The role picker's cards in order; null when the page shows none. */
@@ -2731,7 +2763,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     formCard: formObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
-    rolePicker: rolePickerObservations(),
+    rolePicker: rolePickerObservations(), agentChoice: agentChoiceObservations(),
     newChat: newChatObservations(),
     needsYouHeader: text($('.at-header')),
     badgedRows: document.querySelectorAll('button.at-needs').length,

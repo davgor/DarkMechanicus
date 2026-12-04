@@ -25,7 +25,12 @@
   cursor: pointer;
 }
 
-.arc-checked {
+/*
+ * The checked card's ring. Two classes, not one: the card is also `.glass`, whose border and shadow (styles.css, which
+ * the bundle loads after this sheet) would otherwise win and leave the checked card looking like the others.
+ * The 1px border plus a 1px ring shadow keeps the box size, so moving the selection shifts nothing.
+ */
+.arc-checked:not(.arc-disabled) {
   border-color: var(--ring);
   box-shadow: 0 0 0 1px var(--ring), 0 0 28px var(--glow-crimson), var(--glass-shadow);
 }
