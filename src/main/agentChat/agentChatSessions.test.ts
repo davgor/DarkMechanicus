@@ -27,6 +27,8 @@ import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../reso
 import { skitariiMailGuidance } from '../agents/cliInstructions'
 import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminalFiles'
 import { writeCultRules } from '../cults/cultRules'
+import { OMP_WORKER_MODELS_ROLE, ompWorkerCatalogPath } from '../terminals/ompSession'
+import { parse } from 'yaml'
 
 /** The app logger the main process passes the Magos gate; neither the gate nor its runner imports one. */
 const log = { info: vi.fn<Console['info']>(), warn: vi.fn<Console['warn']>() }
@@ -436,6 +438,22 @@ it.each([['a mailbox', 'me_repair'], ['no mailbox', null]] as const)('gives an o
   expect(parsed).toMatchObject({ chatId: repair.id, generation: generations[0], recoveryAddress: 'desktop-address' })
   if (endpointId !== null) expect(parseDmClientDescriptor(descriptor!, readFileSync(descriptor!, 'utf8'))).toMatchObject({ ok: true, value: { folder: r.repo } })
   else expect(Object.keys(parsed).sort()).toEqual(['chatId', 'generation', 'recoveryAddress', 'version'])
+})
+
+it('grants an omp GUI orchestrator its host-catalog models in the --config overlay it starts with (DM-1210)', async () => {
+  const r = rig('omp'), specs: { args: string[] }[] = [], start = r.deps.startProcess!
+  r.deps.startProcess = spec => { specs.push(spec); return start(spec) }
+  const magos = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, surface: 'gui', runId: 'rn_1' })
+  const ids = ['anthropic/claude-haiku-5-5', 'openai-codex/gpt-6.2-sol']
+  const catalogPath = ompWorkerCatalogPath(r.userData, magos.id)
+  mkdirSync(join(catalogPath, '..'), { recursive: true })
+  writeFileSync(catalogPath, JSON.stringify({ hostId: 'omp', hostType: 'omp', catalogRevision: 'omp-1', tools: [], canSelectWorkerModel: true,
+    models: ids.map(id => ({ id, label: id, reasoningLevels: ['routine'], modalities: ['text'], contextWindowTokens: null, skills: [], costTier: null, latencyTier: null })) }))
+  await r.sessions.start(magos)
+  const args = specs[0]!.args
+  const overlay = parse(readFileSync(args[args.indexOf('--config') + 1]!, 'utf8')) as { modelRoles?: Record<string, unknown> }
+  expect(overlay.modelRoles?.[OMP_WORKER_MODELS_ROLE]).toEqual(ids)
+  expect(Object.keys(overlay.modelRoles ?? {})).toEqual([OMP_WORKER_MODELS_ROLE])
 })
 
 for (const kind of ['claude', 'omp'] as const) it(`refuses GUI start and switch for a ${kind} Forge World merge resolver chat without side effects`, async () => {
