@@ -74,7 +74,7 @@ export class CodexTap {
     this.fs = require('node:fs')
     this.path = require('node:path')
     this.StringDecoder = require('node:string_decoder').StringDecoder
-    Object.assign(this, { proc, config, mask, prefix: 'dm-live-', taps: [], pending: new Map(), nextId: 0 })
+    Object.assign(this, { proc, config, mask, prefix: 'dm-live-', taps: [], pending: new Map(), issued: new Set(), nextId: 0 })
     const childProcess = require('node:child_process')
     const original = childProcess.spawn
     const tap = this
@@ -156,14 +156,18 @@ export class CodexTap {
     return rest
   }
 
-  /** The complete lines of `chunk` the app gets: every one but the answers to the tap's own requests, each logged. */
+  /**
+   * The complete lines of `chunk` the app gets: every one but the answers to the tap's own requests, each logged. An
+   * answer to any id the tap issued is kept from the app, even one that arrives after its request timed out.
+   */
   lines(entry, chunk) {
     const lines = (entry.rest + entry.decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))).split('\n')
     entry.rest = lines.pop()
     return lines.filter((line) => {
       const frame = this.parse(line)
-      if (frame !== null && typeof frame.id === 'string' && frame.method === undefined && this.pending.has(frame.id)) {
-        this.answer(entry, frame)
+      if (frame !== null && typeof frame.id === 'string' && frame.method === undefined && this.issued.has(frame.id)) {
+        if (this.pending.has(frame.id)) this.answer(entry, frame)
+        else this.log({ pid: entry.pid, dir: 'rpc-late', frame: this.masked(line) })
         return false
       }
       if (line.trim() !== '') this.log({ pid: entry.pid, dir: 'out', frame: this.masked(line) })
@@ -193,6 +197,7 @@ export class CodexTap {
     if (entry === undefined) return this.reply({ type: 'codex-rpc-result', seq: message.seq, pid: null, result: null, error: { message: 'No live Codex app-server.' } })
     this.nextId += 1
     const id = `${this.prefix}${this.nextId}`
+    this.issued.add(id)
     const timer = setTimeout(() => {
       this.pending.delete(id)
       this.reply({ type: 'codex-rpc-result', seq: message.seq, pid: entry.pid, result: null, error: { message: `${message.method} got no answer.` } })
@@ -257,11 +262,72 @@ export function assertContainedLaunch(command) {
   return { flags }
 }
 
-/** Commands the live run's approvals Allow: listing or reading the temp repo, and the chat's `dm` naming and capability calls. */
-export function allowedCommand(command) {
+/** Shell characters that chain, pipe, substitute or redirect: a command holding any is never allowed. */
+const SHELL_META = /[;&|`<>\r\n]|\$/
+/** The flags a read-only listing may carry: none writes a file or runs a program. */
+const SAFE_FLAG = /^(?:--oneline|--short|--porcelain|--stat|--name-only|--cached|--others|--exclude-standard|--no-color|-s|-b|-a|-l|-la|-[0-9]+|-n[0-9]+|--max-count=[0-9]+|-Name|-Force|-File|-Directory)$/
+/** A plain path argument: no quotes, spaces or shell characters. */
+const PLAIN_PATH = /^[A-Za-z0-9._\\/:-]+$/
+
+/** One listing exactly: `git ls-files|status|log` with safe flags, or `ls`, `dir` or `Get-ChildItem` with safe flags and paths. */
+function isListing(text) {
+  const [program, ...rest] = text.trim().split(/\s+/)
+  if (/^git(?:\.exe)?$/i.test(program)) {
+    const [subcommand, ...flags] = rest
+    return ['ls-files', 'status', 'log'].includes(subcommand) && flags.every((flag) => SAFE_FLAG.test(flag))
+  }
+  return /^(?:ls|dir|Get-ChildItem)$/i.test(program) && rest.every((word) => SAFE_FLAG.test(word) || (!word.startsWith('-') && PLAIN_PATH.test(word)))
+}
+
+/** Codex shows a command's quoted parts shell-escaped: `\\` for `\`, `\"` for `"`. */
+function unescaped(text) {
+  return text.replace(/\\(["\\])/g, '$1')
+}
+
+/** A listing alone, or wrapped whole in `"<…\powershell.exe>" -Command '<listing>'` and nothing else. */
+function isListingCommand(command) {
+  const wrapped = /^"([^"]+)" -Command '([^']*)'$/.exec(command)
+  if (wrapped === null) return isListing(command)
+  return /\\powershell\.exe$/i.test(unescaped(wrapped[1])) && isListing(wrapped[2])
+}
+
+/** The script of `"<…\bash.exe>" -lc "<script>"` (unescaped), or null for any other shape. */
+function bashScript(command) {
+  const match = /^"([^"]+)" -lc "((?:[^"\\]|\\.)*)"$/.exec(command)
+  return match !== null && /\\bash\.exe$/i.test(unescaped(match[1])) ? unescaped(match[2]) : null
+}
+
+/** Exactly `<dmPrefix> call get_capabilities '{}'` or `<dmPrefix> call name_chat '<one JSON object>'`. */
+function isDmCall(script, dmPrefix) {
+  if (!script.startsWith(`${dmPrefix} call `)) return false
+  const call = script.slice(dmPrefix.length + 1)
+  if (call === "call get_capabilities '{}'") return true
+  const naming = /^call name_chat '([^']*)'$/.exec(call)
+  if (naming === null) return false
+  try {
+    const args = JSON.parse(naming[1])
+    return args !== null && typeof args === 'object' && !Array.isArray(args)
+  } catch {
+    return false
+  }
+}
+
+/** The `dm` invocation of a chat's instructions: the text before ` call get_capabilities '{}'` on its example line; null without one. */
+export function dmPrefixOf(instructions) {
+  const line = String(instructions).split(/\r?\n/).find((text) => text.includes(" call get_capabilities '{}'"))
+  return line === undefined ? null : line.slice(0, line.indexOf(' call get_capabilities')).trim()
+}
+
+/**
+ * Whether the live run's approval Allows `command`, matched whole: one read-only listing (`isListingCommand`), or the
+ * chat's own `dm` line (`dmPrefix`, from its instructions) run through Git Bash for `get_capabilities` or `name_chat`.
+ * Anything that chains, pipes, substitutes or redirects is refused; so is everything else.
+ */
+export function allowedCommand(command, dmPrefix = null) {
   if (typeof command !== 'string' || command.trim() === '') return false
-  if (/\b(?:rm|del|erase|rmdir|Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|Copy-Item)\b|git\s+(?:commit|push|reset|checkout|clean|add|rm)\b|>/i.test(command)) return false
-  return /\bgit(?:\.exe)?\s+(?:ls-files|status|log)\b|\bGet-ChildItem\b|(?:^|[\s"'])(?:ls|dir)(?:$|[\s"'])|\bget_capabilities\b|\bname_chat\b/i.test(command)
+  const script = bashScript(command)
+  if (script !== null) return typeof dmPrefix === 'string' && dmPrefix !== '' && !SHELL_META.test(script) && isDmCall(script, dmPrefix)
+  return !SHELL_META.test(command) && isListingCommand(command)
 }
 
 /** The turn's `dm … call get_capabilities` shell call (judged on its whole, unmasked input); null when it ran none. */

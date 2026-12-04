@@ -126,7 +126,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { startFixtureServers } from './browser-fixture-server.mjs'
-import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
+import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, dmPrefixOf, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -2155,7 +2155,7 @@ async function liveTurnState(h, folder, chatId, text) {
   const allow = !!card && !!h.button(card, 'Allow')
   return {
     ok: true, ended: h.turnEnded(result.data, text).ok, status: result.data.status,
-    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail },
+    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, tool: pending.tool },
     docked, allow, arbitrated: !!card?.querySelector('.agent-prompt-arbitration')
   }
 }
@@ -2172,7 +2172,7 @@ async function answerLiveTurn(session, signal, { chatId, text, shot }) {
     assertRunning(session)
     const state = await page(session, liveTurnState, session.folderPath, chatId, text)
     session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400) } }
-    if (dockedApproval(state, run.answered)) await answerApproval(session, signal, state, run)
+    if (dockedApproval(state, run.answered)) await answerApproval(session, signal, { state, run, chatId })
     return state.ended && state
   }, signal)
   return { approvals: run.approvals, cardShots: run.cardShots }
@@ -2183,13 +2183,21 @@ function dockedApproval(state, answered) {
   return state.pending?.kind === 'approval' && state.docked && state.allow && !answered.has(state.pending.id)
 }
 
+/** The `dm` invocation the chat's own instructions give it (`userData/agents/instructions/<chatId>.md`); null without one. */
+function chatDmPrefix(session, chatId) {
+  const file = join(session.userData, 'agents', 'instructions', `${chatId}.md`)
+  return existsSync(file) ? dmPrefixOf(readFileSync(file, 'utf8')) : null
+}
+
 /** Captures the first card (`<run.shot>-card`), then answers it: Allow for an `allowedCommand`, Deny otherwise. */
-async function answerApproval(session, signal, state, run) {
+async function answerApproval(session, signal, { state, run, chatId }) {
   const { home, user } = liveState(session).mask
   if (state.arbitrated) throw new Error('A New chat approval went to the Magos; a New chat is never arbitrated.')
   run.answered.add(state.pending.id)
   if (run.cardShots.length === 0) run.cardShots = await captureBothSizes(session, signal, `${run.shot}-card`)
-  const button = allowedCommand(state.pending.detail) ? 'Allow' : 'Deny'
+  // Judged on the approval's own command (its tool input), never the detail text a reason line leads.
+  const command = state.pending.tool?.input?.command
+  const button = allowedCommand(typeof command === 'string' ? command : null, chatDmPrefix(session, chatId)) ? 'Allow' : 'Deny'
   const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
   if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
   run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })

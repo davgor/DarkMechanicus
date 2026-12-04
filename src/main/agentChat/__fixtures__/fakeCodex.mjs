@@ -62,7 +62,9 @@ export function rehearsalCommand(text, instructions = '', platform = process.pla
     if (line === undefined) return null
     const script = `${line.slice(0, line.indexOf(' call get_capabilities')).trim()} call get_capabilities '{}'`
     const shell = platform === 'win32' ? GIT_BASH : 'sh'
-    return { file: shell, args: ['-lc', script], command: `"${shell.replaceAll('\\', '\\\\')}" -lc "${script.replaceAll('"', '\\"')}"`, action: script, kind: 'capabilities' }
+    // Shown as Codex shows it: the script's backslashes and quotes escaped inside the double-quoted `-lc` argument.
+    const shown = script.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+    return { file: shell, args: ['-lc', script], command: `"${shell.replaceAll('\\', '\\\\')}" -lc "${shown}"`, action: script, kind: 'capabilities' }
   }
   if (text.includes('`git ls-files`')) {
     return { file: 'git', args: ['ls-files'], command: `"${POWERSHELL.replaceAll('\\', '\\\\')}" -Command 'git ls-files'`, action: 'git ls-files', kind: 'listing' }
