@@ -8,7 +8,8 @@
  * other ticket or record.
  */
 import type { PlanBundle, TicketContent } from '../../shared/domain/bundle'
-import type { AttachmentPurpose, AttachmentRef } from '../../shared/domain/views'
+import type { AttachmentRef } from '../../shared/domain/views'
+import { attachmentRefOfColumns, type AttachmentRefColumns } from '../attachments/refs'
 import type { Db } from '../db/database'
 import { fail } from '../errors'
 import { LIMITS } from '../schemas'
@@ -40,15 +41,7 @@ export function plannedAttachmentIds(db: Db): Set<string> {
   return new Set(plannedRefs(db).map((ref) => ref.attachmentId))
 }
 
-interface RefRow {
-  id: string
-  sha256: string
-  mime: AttachmentRef['mime']
-  bytes: number
-  width: number
-  height: number
-  label: string
-  purpose: AttachmentPurpose
+interface RefRow extends AttachmentRefColumns {
   owner_kind: string | null
   owner_id: string | null
 }
@@ -63,11 +56,6 @@ function loadRefRow(db: Db, id: string): RefRow | undefined {
 /** Staged, or already owned by this ticket. */
 function heldByTicketOrStaged(row: RefRow, ticketId: string): boolean {
   return row.owner_kind === null || (row.owner_kind === 'ticket' && row.owner_id === ticketId)
-}
-
-function toRef(row: RefRow): AttachmentRef {
-  const { id, sha256, mime, bytes, width, height, label, purpose } = row
-  return { id, sha256, mime, bytes, width, height, label, purpose }
 }
 
 function checkIdList(ids: readonly string[], ticketLabel: string): void {
@@ -113,7 +101,7 @@ export function ticketAttachmentRefs(db: Db, request: { ids: readonly string[]; 
       ticketId: elsewhere.ticketId
     })
   }
-  return rows.map(toRef)
+  return rows.map(attachmentRefOfColumns)
 }
 
 function ticketsWithImages(bundle: PlanBundle): (TicketContent & { attachments: AttachmentRef[] })[] {

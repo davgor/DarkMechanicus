@@ -19,7 +19,7 @@ const COMMENT_TOOLS = [
         .array(attachmentRef.shape.id)
         .max(LIMITS.attachmentsPerRecord)
         .optional()
-        .describe('Staged image ids (from add_attachment) to attach to this comment, at most 20. Either purpose is allowed.'),
+        .describe('Staged image or document ids (from add_attachment) to attach to this comment, at most 20. Either purpose is allowed.'),
       idempotencyKey,
       claimToken: claimToken.optional().describe('Your claim token while you hold a claim: the call also renews that lease.')
     },

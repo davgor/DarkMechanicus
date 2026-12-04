@@ -5,27 +5,35 @@
  * from any other chat are refused with `unauthorized`. Arguments never name a run, a role or a sender.
  *
  * Refusals are typed codes the Magos can act on (`CULT_ERROR_CODES`); data rides only on `model_unavailable` (the
- * signed-in model ids), `reports_missing` (the missing Plan Forge types) and `plan_invalid` (validation errors). A Plan
- * Forge run concludes through its council (`planForgeCouncil.ts`); any other run whose cult has required slots refuses
- * to conclude with `reports_missing` until every one of them has reported.
+ * signed-in model ids), `reports_missing` (the missing council types), `plan_invalid` (validation errors) and
+ * `jobs_unsettled` (the unsettled jobs). A run concludes through the council that governs its archetype: Plan Forge
+ * (`planForgeCouncil.ts`) or Job hunt (`jobHuntCouncil.ts`); any other run whose cult has required slots refuses to
+ * conclude with `reports_missing` until every one of them has reported.
+ *
+ * The Job hunt board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run; recording a job,
+ * a recruiter verdict, a targeted resume or a fact check is the right of one roster slot (`SLOT_OPERATIONS`), and
+ * `unauthorized` for every other caller. A resume is read from the run's work dir here (`cultResumeFile.ts`).
  */
 import { fail } from '../../core/errors'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
 import type { CultMemberView, CultRunView, PetitionInput, SlotCoverage } from '../../shared/cults/cult'
 import {
-  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultOperation, type CultPetitionArgs, type CultRecordSynthesisArgs,
-  type CultStatusResult, type CultSummonArgs, type CultSummonResult, isCultOperation, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES,
-  MAX_LISTED_MODELS
+  ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultListJobsResult, type CultOperation, type CultPetitionArgs, type CultRecordFactCheckArgs,
+  type CultRecordJobArgs, type CultRecordResumeArgs, type CultRecordSynthesisArgs, type CultRecordVerdictArgs, type CultStatusResult, type CultSummonArgs,
+  type CultSummonResult, isCultOperation, JOB_HUNT_OPERATIONS, MAGOS_OPERATIONS, MAX_LISTED_ACOLYTES, MAX_LISTED_JOBS, MAX_LISTED_MODELS, SLOT_OPERATIONS
 } from '../../shared/cults/cultControl'
+import type { CultJobDetail, CultJobVerdictView, JobState } from '../../shared/cults/jobs'
 import { remainingMs } from '../../shared/cults/runState'
 import type { NamingControlBinding, NamingDispatcher } from '../naming/controlPipe'
 import { newCultId } from './cultRecords'
 import type { CultPipeline } from './cultPipeline'
 import type { CultStore } from './cultStore'
 import { requireRunningRun, type CultSupervisor } from './cultSupervisor'
+import { createJobHuntCouncil, type JobHuntCouncil } from './jobHuntCouncil'
 import type { PlanForgeCouncil } from './planForgeCouncil'
 import type { CultShrines } from './cultShrine'
 import { createWorkerType, listWorkerTypes, requireSummonableType, retireWorkerType, type WorkerTypeDeps } from './dynamicWorkerTypes'
+import { readResumeFile } from './cultResumeFile'
 import { cheapest, type CultModelOption, TIER_RANK } from './ompModels'
 
 /** One order: one mailbox message from the sender's own endpoint to each recipient, returning the message ids in order. */
@@ -39,7 +47,8 @@ interface CultOrderSend {
 
 export interface CultCommandDeps {
   supervisor: Pick<CultSupervisor, 'memberOf' | 'summonAcolyte' | 'dismissAcolyte' | 'petition' | 'concludeRun' | 'concludeMember'>
-  cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'> & WorkerTypeDeps['cults']
+  cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'
+    | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> & WorkerTypeDeps['cults']
   /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
   models: () => Promise<readonly CultModelOption[]>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
@@ -48,6 +57,8 @@ export interface CultCommandDeps {
   pipeline?: Pick<CultPipeline, 'exclusive'>
   /** The Plan Forge council (DM-738): the conclusion gate, state and synthesis of the runs it governs. */
   council?: Pick<PlanForgeCouncil, 'governs' | 'status' | 'assertConclusion' | 'recordSynthesis'>
+  /** The Job hunt council (DM-1132): the conclusion gate and state of Job hunt runs; one over `cults` by default. */
+  jobHunt?: Pick<JobHuntCouncil, 'governs' | 'status' | 'assertConclusion'>
   /** The run Shrines (DM-632): `cult_publish_shrine` is `operation_unavailable` without them. */
   shrines?: Pick<CultShrines, 'publish'>
   /** The target revision a specialist saw when it reported; null when the run has no target. */
@@ -85,7 +96,15 @@ function resolveCaller(deps: CultCommandDeps, binding: NamingControlBinding, op:
   const role = caller.member.role
   if (role !== 'magos' && MAGOS_OPERATIONS.includes(op)) throw new NamingControlError('unauthorized')
   if (role !== 'acolyte' && ACOLYTE_OPERATIONS.includes(op)) throw new NamingControlError('unauthorized')
+  if (JOB_HUNT_OPERATIONS.includes(op)) authorizeBoard(deps, caller, op)
   return caller
+}
+
+/** A board operation needs a Job hunt run (`invalid_state`) and, for a record, the caller's own slot (`unauthorized`). */
+function authorizeBoard(deps: CultCommandDeps, { run, member }: Caller, op: CultOperation['op']): void {
+  if (deps.cults.getCult(run.cultId)?.archetype !== 'job_hunt') fail('invalid_state', 'Only a Job hunt run keeps a job board.')
+  const slot = SLOT_OPERATIONS[op]
+  if (slot !== undefined && member.slotId !== slot) throw new NamingControlError('unauthorized')
 }
 
 const isLive = (member: CultMemberView): boolean => member.state === 'joining' || member.state === 'active'
@@ -95,6 +114,11 @@ const missingSlots = (slots: readonly SlotCoverage[]): string[] =>
 
 function reportedChats(deps: CultCommandDeps, runId: string): Set<string> {
   return new Set(deps.cults.listReports(runId).map((report) => report.memberChatId))
+}
+
+/** The state of the council that governs the run, under its archetype's key; null under the other. */
+async function councilStatus(deps: CultCommandDeps, run: CultRunView): Promise<Pick<CultStatusResult, 'planForge' | 'jobHunt'>> {
+  return { planForge: (await deps.council?.status(run)) ?? null, jobHunt: (await deps.jobHunt?.status(run)) ?? null }
 }
 
 async function status(deps: CultCommandDeps, { run, member }: Caller): Promise<CultStatusResult> {
@@ -117,7 +141,7 @@ async function status(deps: CultCommandDeps, { run, member }: Caller): Promise<C
     folderAccess: (deps.folderGrants?.(run.id, member.chatId) ?? []).slice(0, 64).map(({ folder, tokenFile }) => ({
       folder, tokenFile, usage: `dm --repo ${JSON.stringify(folder)} --token-file ${JSON.stringify(tokenFile)} <command>`
     })),
-    planForge: (await deps.council?.status(run)) ?? null
+    ...(await councilStatus(deps, run))
   }
 }
 
@@ -217,8 +241,9 @@ function assertReportsIn(deps: CultCommandDeps, run: CultRunView): void {
 
 async function concludeRun(deps: CultCommandDeps, { run }: Caller, args: { chronicle: string }) {
   if (run.state === 'ended') fail('run_ending', 'The cult run has ended.')
-  if (deps.council?.governs(run) === true) await deps.council.assertConclusion(run)
-  else assertReportsIn(deps, run)
+  const council = [deps.council, deps.jobHunt].find((candidate) => candidate?.governs(run) === true)
+  if (council === undefined) assertReportsIn(deps, run)
+  else await council.assertConclusion(run)
   deps.cults.setChronicle(run.id, args.chronicle)
   await deps.supervisor.concludeRun(run.id)
   return { concluding: 'run' as const }
@@ -255,6 +280,73 @@ function publishShrine(deps: CultCommandDeps, { run, member }: Caller, args: { p
   return deps.shrines.publish(run, member, args.path)
 }
 
+/** The Job hunter records a job it found. */
+function recordJob(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordJobArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordJob(run.id, member.chatId, args)
+}
+
+/** The Disgruntled Recruiter keeps or rejects a job. */
+function recordVerdict(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordVerdictArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordVerdict(run.id, member.chatId, args)
+}
+
+/** The Magos takes a job off the board. */
+function withdrawJob(deps: CultCommandDeps, { run, member }: Caller, args: { jobId: string; reason: string }) {
+  requireRunningRun(run)
+  return deps.cults.withdrawJob(run.id, member.chatId, args)
+}
+
+/** The Outsourcing recruiter records a targeted resume: main reads the work-dir file once and stores those bytes. */
+async function recordResume(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordResumeArgs) {
+  requireRunningRun(run)
+  const bytes = await readResumeFile(run.workDir, args.path)
+  return deps.cults.recordResume(run.id, member.chatId, { jobId: args.jobId, bytes, changeSummary: args.changeSummary })
+}
+
+/** The Fact Checker verifies or refutes the job's latest resume revision, named by its sha256. */
+function recordFactCheck(deps: CultCommandDeps, { run, member }: Caller, args: CultRecordFactCheckArgs) {
+  requireRunningRun(run)
+  return deps.cults.recordFactCheck(run.id, member.chatId, args)
+}
+
+/** A listed verdict's reason is at most this long; the whole board is read with the desktop's Jobs tab. */
+const LISTED_REASON_CHARS = 500
+/** The listed board stops before its JSON passes this, under the cult reply bound. */
+const LISTED_JOBS_BYTES = 24 * 1024
+
+function latestVerdict(verdicts: readonly CultJobVerdictView[], kind: CultJobVerdictView['kind']) {
+  const latest = verdicts.filter((verdict) => verdict.kind === kind).at(-1)
+  if (latest === undefined) return null
+  const base = { kind, verdict: latest.verdict, reason: latest.reason.slice(0, LISTED_REASON_CHARS), at: latest.createdAt }
+  return kind === 'fact_check' ? { ...base, resumeSha256: latest.resumeSha256 ?? '' } : base
+}
+
+function listedJob({ job, state, verdicts, resumes }: CultJobDetail): CultListJobsResult['jobs'][number] {
+  const resume = resumes.at(-1)
+  return {
+    jobId: job.id, company: job.company, title: job.title, url: job.url, state,
+    recruiter: latestVerdict(verdicts, 'recruiter'), factCheck: latestVerdict(verdicts, 'fact_check') as CultListJobsResult['jobs'][number]['factCheck'],
+    resume: resume === undefined ? null : { revision: resume.revision, sha256: resume.sha256, changeSummary: resume.changeSummary.slice(0, LISTED_REASON_CHARS) },
+    withdrawnReason: job.withdrawnReason
+  }
+}
+
+/** The run's board, oldest first, or the jobs in one state; it stops at `MAX_LISTED_JOBS` or the reply's byte budget. */
+function listJobs(deps: CultCommandDeps, { run }: Caller, args: { state?: JobState }): CultListJobsResult {
+  const board = deps.cults.listJobs(run.id).filter((entry) => args.state === undefined || entry.state === args.state)
+  const jobs: CultListJobsResult['jobs'] = []
+  let bytes = 0
+  for (const entry of board.slice(0, MAX_LISTED_JOBS)) {
+    const listed = listedJob(entry)
+    bytes += Buffer.byteLength(JSON.stringify(listed))
+    if (bytes > LISTED_JOBS_BYTES) break
+    jobs.push(listed)
+  }
+  return { jobs, total: board.length, truncated: jobs.length < board.length }
+}
+
 const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
   cult_status: status,
   cult_summon_acolyte: summon,
@@ -268,11 +360,18 @@ const HANDLERS: Readonly<Record<CultOperation['op'], Handler>> = {
   cult_list_worker_types: listWorkerTypes,
   cult_retire_worker_type: retireWorkerType,
   cult_record_synthesis: recordSynthesis,
-  cult_publish_shrine: publishShrine
+  cult_publish_shrine: publishShrine,
+  cult_record_job: recordJob,
+  cult_record_verdict: recordVerdict,
+  cult_withdraw_job: withdrawJob,
+  cult_list_jobs: listJobs,
+  cult_record_resume: recordResume,
+  cult_record_fact_check: recordFactCheck
 }
 
 /** The pipe dispatcher for cult operations; any other operation is not its to serve. */
-export function createCultDispatcher(deps: CultCommandDeps): NamingDispatcher {
+export function createCultDispatcher(given: CultCommandDeps): NamingDispatcher {
+  const deps: CultCommandDeps = { ...given, jobHunt: given.jobHunt ?? createJobHuntCouncil({ cults: given.cults }) }
   return async (operation: NamingOperation, context) => {
     if (!isCultOperation(operation.op)) throw new NamingControlError('operation_unavailable')
     const cult = operation as CultOperation

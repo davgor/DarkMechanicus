@@ -5,7 +5,7 @@ import { FakeDm } from '../__mocks__/fakeDm'
 import { FakeExpansion } from '../__mocks__/fakeExpansion'
 import { EPIC_A, EPIC_B, EPIC_C, chatRecord, epicSummary, folderView } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
-import { projectView } from '../epic/__mocks__/fixtures'
+import { projectView, repositoryView } from '../epic/__mocks__/fixtures'
 import type { TrackedFolderView } from '../../../shared/desktop/api'
 import type { AgentStatuses } from '../agents/useAgents'
 import type { ChatListState } from '../agents/useChats'
@@ -372,8 +372,8 @@ describe('FolderRow repository count', () => {
   it('shows how many repositories a folder of repositories holds', async () => {
     dm.responses.getProject = projectView({
       repositories: [
-        { name: 'api', missing: false },
-        { name: 'web', missing: true }
+        repositoryView('api'),
+        repositoryView('web', { missing: true })
       ]
     })
     renderRow()

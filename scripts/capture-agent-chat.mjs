@@ -56,7 +56,7 @@ export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
   'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
   'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
-  'agent-planners', 'chat-rail-legacy',
+  'agent-planners', 'chat-rail-legacy', 'chat-watch-only',
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
@@ -189,7 +189,7 @@ const BASE_FIELDS = [
 const VIEW_BUTTONS = ['Agent', 'Graph', 'List', 'Scorecard']
 /** States outside the epic workspace: the standalone chats, the settings form, the role picker and the New chat dialog. */
 const CHAT_STATES = new Set([
-  'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
+  'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'chat-watch-only', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
@@ -721,6 +721,10 @@ const STATE_CHECKS = {
   'chat-rail': [
     ['the Chat agents rail is right of the chat', (o) => o.railRightOfStage === true],
     ['Inquisitor:DM-2 is selected', (o) => rowNamed(o, 'Inquisitor:DM-2')?.selected === true]
+  ],
+  'chat-watch-only': [
+    ['the read-only prompt heading shows', (o) => matches(o.cardHeading, /wants to run/)],
+    ['no composer', (o) => o.composerHeights?.idle === null && o.composerHeights?.busy === null, (o) => JSON.stringify(o.composerHeights)]
   ],
   'chat-rail-collapsed': [
     ['no Chat agents rail', (o) => o.railWidth === null],

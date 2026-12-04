@@ -1,7 +1,10 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bindAgentMailEndpoint, provisionAgentMailEndpoint } from '../core/services/agentMail'
+import { dbProjectDir } from '../core/repo/storageMode'
 import type { GrantableRole, SessionRole } from '../shared/domain/views'
-import { callTool, sampleId, withRig } from '../test/mcpHarness'
+import { callTool, sampleId, withRig, withServer } from '../test/mcpHarness'
 import { createCannedApi, createStubApi } from '../test/stubApi'
 import { createHarness, type Harness } from '../test/workspaceHarness'
 import type { Workspace } from '../core/workspace'
@@ -108,7 +111,7 @@ const PLANNER_SHARED_TOOLS = [
 ]
 
 /** Only a planner (and the desktop) sets the Definition of Done: the orchestrator accepts work against it. */
-const PLANNER_ONLY_TOOLS = ['set_definition_of_done', 'set_delivery_standards', 'standardize_project_work']
+const PLANNER_ONLY_TOOLS = ['set_definition_of_done', 'set_gamedev_skills', 'set_delivery_standards', 'standardize_project_work']
 
 const PLANNER_TOOLS = [...PLANNER_SHARED_TOOLS, ...PLANNER_ONLY_TOOLS]
 
@@ -287,6 +290,87 @@ describe('set_definition_of_done', () => {
       expect(api.calls.map((call) => call.name)).toEqual(['setDefinitionOfDone'])
     })
   })
+})
+
+it('refuses set_gamedev_skills for a worker before invoking the command', async () => {
+  const api = createStubApi()
+  await withRig(serverFor('worker', false), api, async (rig) => {
+    const outcome = await callTool(rig, 'set_gamedev_skills', { setting: 'off' })
+    expect(outcome.isError).toBe(true)
+    expect(outcome.payload).toMatchObject({ ok: false, error: { code: 'unauthorized', details: { capability: 'project.gamedev' } } })
+    expect(api.calls).toEqual([])
+  })
+})
+
+async function gamedevFolder(h: Harness): Promise<string> {
+  for (const repo of ['alpha', 'beta']) mkdirSync(join(h.root, repo, '.git'), { recursive: true })
+  await h.open('desktop').initializeRepository({ layout: 'multi_repo' })
+  return join(dbProjectDir(h.root, h.homeDir), 'project.json')
+}
+
+it('sets and clears a child repository override through planner MCP, preserving it through rescan', async () => {
+  const h = createHarness()
+  try {
+    const projectFile = await gamedevFolder(h)
+    const original = readFileSync(projectFile, 'utf8')
+    writeFileSync(join(h.root, 'alpha', 'project.godot'), 'config/features=PackedStringArray("4.7")\n')
+    const detected = { engine: 'godot', version: '4.7', signal: 'project.godot', confidence: 'high' }
+    const planner = h.open('planner', { transport: 'stdio', allowSave: false })
+
+    await withServer(serverFor('planner', false)(planner), async (rig) => {
+      for (const setting of ['on', 'off', 'auto'] as const) {
+        const write = await callTool(rig, 'set_gamedev_skills', { setting, repo: 'alpha' })
+        expect(write.isError).toBe(false)
+        expect(write.payload).toEqual((await callTool(rig, 'get_project')).payload)
+        expect(write.payload).toMatchObject({
+          ok: true,
+          data: { repositories: [
+            { name: 'alpha', gamedev: { setting, detected, active: setting !== 'off' } },
+            { name: 'beta', gamedev: { setting: 'auto', detected: null, active: false } }
+          ] }
+        })
+        const stored = JSON.parse(readFileSync(projectFile, 'utf8'))
+        expect(stored.repositories).toEqual([
+          setting === 'auto' ? { name: 'alpha' } : { name: 'alpha', gamedevSkills: setting },
+          { name: 'beta' }
+        ])
+        if (setting === 'off') {
+          const rescan = await callTool(rig, 'rescan_repositories')
+          expect(rescan.payload).toEqual({
+            ok: true,
+            data: [
+              { name: 'alpha', missing: false, gamedev: { setting: 'off', detected, active: false } },
+              { name: 'beta', missing: false, gamedev: { setting: 'auto', detected: null, active: false } }
+            ]
+          })
+        }
+      }
+    })
+    expect(readFileSync(projectFile, 'utf8')).toBe(original)
+  } finally {
+    h.cleanup()
+  }
+})
+
+it('does not list or allow the gamedev override tool for a reader in an initialized project', async () => {
+  const h = createHarness()
+  try {
+    const projectFile = await gamedevFolder(h)
+    const original = readFileSync(projectFile, 'utf8')
+    const reader = h.open('reader', { transport: 'stdio', allowSave: false })
+    await withServer(serverFor('reader', false)(reader), async (rig) => {
+      expect((await rig.client.listTools()).tools.map(({ name }) => name)).not.toContain('set_gamedev_skills')
+      const write = await callTool(rig, 'set_gamedev_skills', { setting: 'off', repo: 'alpha' })
+      expect(write.isError).toBe(true)
+      expect(write.payload).toMatchObject({
+        ok: false,
+        error: { code: 'unauthorized', details: { role: 'reader', capability: 'project.gamedev', tool: 'set_gamedev_skills' } }
+      })
+    })
+    expect(readFileSync(projectFile, 'utf8')).toBe(original)
+  } finally {
+    h.cleanup()
+  }
 })
 
 describe('calls to tools the role does not list', () => {

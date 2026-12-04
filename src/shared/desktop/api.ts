@@ -318,6 +318,8 @@ export interface DmApi {
    * learnings; resolves to the Done card. A conflict leaves the card in Ready for review and publishes nothing.
    */
   approveLearningCard(folder: string, input: ApproveLearningCardRequest): Promise<CommandResult<KanbanCardView>>
+  /** Version tag of the bundled gamedev pack, or null if its source metadata cannot be read. */
+  getGamedevPackVersion(): Promise<string | null>
   getMcpConfig(folder: string): Promise<McpConfigView>
   installSkills(folder: string): Promise<{ written: string[] }>
   connectClaudeCode(folder: string, request: ClaudeCodeConnectRequest): Promise<ClaudeCodeConnectResult>
@@ -327,6 +329,8 @@ export interface DmApi {
   removeBoardFiles(folder: string, paths: string[]): Promise<BoardRemovalResultView>
   copyText(text: string): Promise<void>
   openExternal(url: string): Promise<boolean>
+  /** DM-1139: opens a stored PDF or Markdown attachment in the system viewer (`attachments:openExternal`); refuses images. */
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>>
   /** Connected agents, at most one per id. */
   listAgents(): Promise<AgentView[]>
   /**
@@ -402,6 +406,7 @@ const DESKTOP_COMMANDS = [
   'standardizeProjectWork',
   'setDeliveryStandards',
   'setDefinitionOfDone',
+  'setGamedevSkills',
   'rescanRepositories',
   'initializeRepository',
   'getStorageStatus',

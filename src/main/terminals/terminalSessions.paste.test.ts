@@ -4,7 +4,7 @@
  * waiting and once the CLI's input is live and its screen has settled; a chat with no PTY is started first, as an
  * attach starts it, never with the kickoff. On the fake PTY host and the fake clock.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { FakePty } from './__mocks__/fakePtyHost'
 import { claudeSessionFile, settle, startTerminal, terminalRig, type TerminalRig } from './__mocks__/terminalSessionsRig'
@@ -24,6 +24,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   rig.cleanup()
 })
 
@@ -112,6 +113,61 @@ describe('terminal sessions: paste into a running terminal', () => {
     rig.clock.advance(1)
     expect(pty.written).toEqual(pasteOf(MESSAGE).slice(0, 1))
   })
+})
+
+it.each([false, true])('drops an already-recorded board message (following paste: %s)', async (hasNext) => {
+  rig.cleanup()
+  const reserve = vi.fn(() => false)
+  rig = terminalRig({ deps: () => ({ beforeContextPaste: reserve }) })
+  const chat = rig.newChat()
+  const { pty } = await startTerminal(rig, chat)
+
+  await rig.sessions.paste(chat, 'duplicate', 'context-1')
+  if (hasNext) await rig.sessions.paste(chat, MESSAGE)
+  await draw(pty, '> ')
+  rig.clock.advance(SECOND)
+  expect(reserve).toHaveBeenCalledExactlyOnceWith(chat, 'context-1', 'duplicate')
+  rig.clock.advance(ENTER_DELAY)
+  expect(pty.written).toEqual(hasNext ? pasteOf(MESSAGE) : [])
+  expect(rig.sessions.owner(chat)).not.toBeNull()
+})
+
+it('cancels a paste waiting on the real timer when its PTY exits before the screen settles', async () => {
+  rig.cleanup()
+  rig = terminalRig({ deps: () => ({ timers: undefined }) })
+  const chat = rig.newChat()
+  const { pty } = await startTerminal(rig, chat)
+  vi.spyOn(performance, 'now').mockReturnValue(1_000)
+  await draw(pty, '> ')
+  const schedule = vi.spyOn(globalThis, 'setTimeout')
+  const clear = vi.spyOn(globalThis, 'clearTimeout')
+  await rig.sessions.paste(chat, MESSAGE)
+  const timers = schedule.mock.calls.flatMap(([, delay], index) => delay === SECOND ? [schedule.mock.results[index].value] : [])
+  expect(timers).toHaveLength(1)
+  const [pasteTimer] = timers
+  expect(clear).not.toHaveBeenCalledWith(pasteTimer)
+  pty.exit()
+  expect(clear).toHaveBeenCalledWith(pasteTimer)
+  await rig.sessions.dispose()
+  expect(pty.written).toEqual([])
+  expect(rig.revoked).toEqual(['gr_1'])
+  expect(rig.awake).toBe(0)
+})
+
+it('fails closed when a board message cannot be recorded at all', async () => {
+  rig.cleanup()
+  rig = terminalRig()
+  const chat = rig.newChat()
+  const { pty } = await startTerminal(rig, chat)
+  await rig.sessions.paste(chat, MESSAGE, 'context-1')
+  await draw(pty, '> ')
+  rig.clock.advance(SECOND)
+  expect(rig.errors).toEqual([new Error('The durable board-input transport is unavailable.')])
+  expect(pty.written).toEqual([])
+  expect(pty.kills).toBe(1)
+  pty.exit()
+  await rig.sessions.dispose()
+  expect(rig.revoked).toEqual(['gr_1'])
 })
 
 describe('terminal sessions: pastes one after another', () => {

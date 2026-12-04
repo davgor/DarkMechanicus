@@ -39,7 +39,7 @@ const DISCOVERY_TOOLS = [
   defineArglessTool({
     name: 'get_project',
     description:
-      'Returns the project record (id, name, ticket key prefix, repository root) and its Definition of Done: the ordered checks (name, command, description) that the acceptance node of every sprint must report as passed, empty when the project has none. Fails with `not_initialized` until initialize_repository has run.' +
+      'Returns the project record (id, name, ticket key prefix, repository root) and its Definition of Done: the ordered checks (name, command, description) that the acceptance node of every sprint must report as passed, empty when the project has none. Includes the current gamedev skills setting, engine detection and activation, per repository for a folder of repositories. Fails with `not_initialized` until initialize_repository has run.' +
       ' Read deliveryStandards on every planning, delivery or review task. Apply the saved Planned, Ticket, Sprint and Epic prompts to their corresponding work. Configured deliveryStandards include the current revision and policy. When absent, offer this Dark Mechanicus baseline for review: ' + JSON.stringify(baselineDeliveryPolicy),
     kind: 'read',
     run: (api) => api.getProject()
@@ -75,6 +75,13 @@ const DISCOVERY_TOOLS = [
         .describe('Folder of repositories only, and required there: the repository whose checks these are. Omit it for a single repository.')
     },
     run: (api, input) => api.setDefinitionOfDone(input)
+  }),
+  defineSchemaTool({
+    name: 'set_gamedev_skills',
+    description: 'Planner and desktop only. Set gamedev reference guidance to auto (activate when an engine is detected), on or off. Auto removes the override; on and off are stored in project.json. In a folder of repositories, repo is required and names the repository to change; omit it for a single repository. Returns get_project. Does not install anything or commit the change.',
+    kind: 'idempotent',
+    schema: COMMAND_SCHEMAS.setGamedevSkills,
+    run: (api, input) => api.setGamedevSkills(input)
   }),
   defineArglessTool({
     name: 'rescan_repositories',

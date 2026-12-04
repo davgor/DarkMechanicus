@@ -4,7 +4,7 @@
  * `cults:event` as main would.
  */
 import { ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
-import type { CultDefinitionInput, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi } from '../../../shared/cults/cultApi'
+import type { CultDefinitionInput, CultJobBoardEntry, CultJobExportInput, CultJobExportView, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
 import type { CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { idleCults } from './idleCults'
@@ -27,6 +27,8 @@ export function cultView(patch: Partial<CultView> = {}): CultView {
     acolyteGraceMs: 3 * 60_000,
     magosWindowMs: 2 * 60_000,
     slots: ARCHETYPE_INFO.general.preset.map((slot) => ({ ...slot })),
+    documents: [],
+    portfolioFolders: [],
     createdAt: '2026-11-20T10:00:00.000Z',
     updatedAt: '2026-11-20T10:00:00.000Z',
     ...patch
@@ -88,7 +90,8 @@ export function runDetail(run: Partial<CultRunView> = {}, members: CultMemberDet
     workerTypes: [],
     missing: { slots: [], workerTypes: [] },
     synthesis: null,
-    shrine: null
+    shrine: null,
+    jobs: []
   }
 }
 
@@ -117,13 +120,17 @@ export class FakeCults implements CultsApi {
   }
   create = (input: CultDefinitionInput) => {
     this.created.push(input)
-    const cult = cultView({ ...input, id: `cult_${this.cults.length + 1}`, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? [] })
+    const { documents: _documents, portfolioFolders, ...rest } = input
+    const cult = cultView({ ...rest, id: `cult_${this.cults.length + 1}`, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? [], portfolioFolders: portfolioFolders ?? [] })
     this.cults.push(cult)
     return ok(cult)
   }
   update = (cultId: string, input: CultDefinitionInput) => {
     this.updated.push([cultId, input])
-    this.cults = this.cults.map((cult) => (cult.id === cultId ? { ...cult, ...input, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? cult.slots } : cult))
+    const { documents: _documents, portfolioFolders, ...rest } = input
+    this.cults = this.cults.map((cult) => (cult.id === cultId
+      ? { ...cult, ...rest, targetEpicId: input.targetEpicId ?? null, slots: input.slots ?? cult.slots, portfolioFolders: portfolioFolders ?? cult.portfolioFolders }
+      : cult))
     return this.get(cultId)
   }
   delete = (cultId: string) => {
@@ -174,6 +181,41 @@ export class FakeCults implements CultsApi {
     const entries = after.slice(0, request.limit)
     return ok<CultPipelinePage>({ entries, nextAfterSeq: entries.at(-1)?.seq ?? request.afterSeq ?? 0, hasMore: after.length > entries.length })
   }
+  /** Each run's Job hunt board as `cults:jobs` answers it; a run not listed has none. */
+  boards: Record<string, CultJobBoardEntry[]> = {}
+  /** Every board request, by run id, oldest first. */
+  jobsCalls: string[] = []
+  jobs = (runId: string) => {
+    this.jobsCalls.push(runId)
+    return ok(this.boards[runId] ?? [])
+  }
+  /** What each pick answers, oldest first; once spent, a pick is refused as in a test that is not about cults. */
+  documentPicks: CommandResult<StagedDocumentView[]>[] = []
+  folderPicks: CommandResult<string | null>[] = []
+  /** Every pick the page asked for, as `[method, held]`, oldest first. */
+  pickCalls: [string, number | undefined][] = []
+  pickDocuments = (held?: number) => {
+    this.pickCalls.push(['pickDocuments', held])
+    const answer = this.documentPicks.shift()
+    return answer === undefined ? this.idle.pickDocuments(held) : Promise.resolve(answer)
+  }
+  pickPortfolioFolder = (held?: number) => {
+    this.pickCalls.push(['pickPortfolioFolder', held])
+    const answer = this.folderPicks.shift()
+    return answer === undefined ? this.idle.pickPortfolioFolder(held) : Promise.resolve(answer)
+  }
+  /** Each run's exports as `cults:exports` answers them; `exportAnswers` are what each `cults:exportJobs` answers, oldest first. */
+  exportsByRun: Record<string, CultJobExportView[]> = {}
+  exportAnswers: CommandResult<CultJobExportView>[] = []
+  exportCalls: CultJobExportInput[] = []
+  exportJobs = (input: CultJobExportInput) => {
+    this.exportCalls.push(input)
+    const answer = this.exportAnswers.shift()
+    if (answer === undefined) return this.idle.exportJobs(input)
+    if (answer.ok) this.exportsByRun[input.runId] = [...(this.exportsByRun[input.runId] ?? []), answer.data]
+    return Promise.resolve(answer)
+  }
+  exports = (runId: string) => ok(this.exportsByRun[runId] ?? [])
   runs = (cultId: string) => ok(this.runsByCult[cultId] ?? [])
   onEvent = (listener: (event: CultPushEvent) => void) => {
     this.listeners.add(listener)

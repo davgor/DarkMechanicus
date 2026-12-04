@@ -78,12 +78,30 @@ export interface DefinitionOfDoneCheck {
   description: string
 }
 
+/** Stable fingerprint identifiers; labels are presented separately from these values. */
+export interface GameDetection {
+  engine: 'godot' | 'unreal' | 'unity' | 'ebitengine' | 'bevy' | 'phaser' | 'pixijs' | 'threejs' | 'defold'
+    | 'love' | 'pygame' | 'roblox' | 'gamemaker' | 'babylonjs' | 'playcanvas'
+  version: string | null
+  signal: string
+  confidence: 'high' | 'medium' | 'low'
+}
+
+export type GamedevSetting = 'auto' | 'on' | 'off'
+
+export interface GamedevProjectView {
+  setting: GamedevSetting
+  detected: GameDetection | null
+  active: boolean
+}
+
 /** One child repository of a folder of repositories; `missing` when its folder was not found at the last scan. */
 export interface RepositoryView {
   name: string
   missing: boolean
   /** This repository's own Definition of Done, in order; absent when it has none. */
   definitionOfDone?: DefinitionOfDoneCheck[]
+  gamedev: GamedevProjectView
 }
 
 export interface ProjectView {
@@ -96,6 +114,8 @@ export interface ProjectView {
   createdAt: string
   /** The project's Definition of Done, in order; empty when the project has none. */
   definitionOfDone: DefinitionOfDoneCheck[]
+  /** For a folder of repositories, gamedev settings and detection live on the individual repositories. */
+  gamedev: GamedevProjectView
   /** The child repositories of a folder of repositories, in recorded order; null for a single repository. */
   repositories: RepositoryView[] | null
 }
@@ -828,6 +848,8 @@ export interface ExecutionPacket {
    * accepted work tickets target), in name order. Absent for a single repository.
    */
   repositories?: PacketRepository[]
+  /** Reference guidance for the active game project or repositories within this claim's scope. */
+  gamedev?: { instructions: string }
   predecessors: {
     ticketId: string
     key: string
@@ -1266,10 +1288,11 @@ export interface CommentView {
   attachments?: AttachmentRef[]
 }
 
-/** Why a person or agent attached an image: a screenshot as proof, or a mockup to work from. */
+/** Why a person or agent attached an image or document: a screenshot as proof, or a mockup or file to work from. */
 export type AttachmentPurpose = 'evidence' | 'reference'
 
-export type AttachmentMime = 'image/png' | 'image/jpeg'
+/** PNG and JPEG images, and PDF and Markdown documents. */
+export type AttachmentMime = 'image/png' | 'image/jpeg' | 'application/pdf' | 'text/markdown'
 
 /** The kinds of record an attachment can belong to. */
 export type AttachmentOwnerKind = 'attempt' | 'kanban_attempt' | 'kanban_message' | 'comment' | 'kanban_card' | 'ticket'
@@ -1279,14 +1302,16 @@ export interface AttachmentOwner {
   id: string
 }
 
-/** A record's reference to one image: its metadata, never the bytes (those are read from the store). */
+/** A record's reference to one image or document: its metadata, never the bytes (those are read from the store). */
 export interface AttachmentRef {
   id: string
   sha256: string
   mime: AttachmentMime
   bytes: number
-  width: number
-  height: number
+  /** Pixels; set for an image (`image/*`) and absent for a document, so an image ref keeps its saved shape and hash. */
+  width?: number
+  /** Pixels; set for an image and absent for a document, like `width`. */
+  height?: number
   label: string
   purpose: AttachmentPurpose
   /** Set only by read views when this database holds no bytes for the image; never stored or hashed. */

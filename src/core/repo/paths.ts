@@ -2,6 +2,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fail } from '../errors'
 import { type IdKind, isStableId } from '../ids'
 import { isProfileName } from '../profileNames'
+import type { AttachmentMime } from '../../shared/domain/views'
 import type { FsAdapter, RepoLayout } from './types'
 
 function checkedId(value: string, kind: IdKind): string {
@@ -30,7 +31,13 @@ export interface AttachmentFolder {
   id: string
 }
 
-const ATTACHMENT_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg' } as const
+/** The file extension an attachment of each type is written with. */
+export const ATTACHMENT_EXTENSIONS: Record<AttachmentMime, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'application/pdf': 'pdf',
+  'text/markdown': 'md'
+}
 
 function checkedSha256(value: string): string {
   if (!/^[0-9a-f]{64}$/.test(value)) {
@@ -54,7 +61,7 @@ export function ownedPaths(layout: RepoLayout) {
   return {
     epicDir,
     attachmentsDir,
-    attachmentFile: (folder: AttachmentFolder, sha256: string, mime: keyof typeof ATTACHMENT_EXTENSIONS): string =>
+    attachmentFile: (folder: AttachmentFolder, sha256: string, mime: AttachmentMime): string =>
       join(attachmentsDir(folder), `${checkedSha256(sha256)}.${ATTACHMENT_EXTENSIONS[mime]}`),
     attachmentSidecarFile: (folder: AttachmentFolder, attachmentId: string): string =>
       join(attachmentsDir(folder), `${checkedId(attachmentId, 'attachment')}.json`),

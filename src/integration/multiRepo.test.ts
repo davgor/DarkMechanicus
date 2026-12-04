@@ -98,9 +98,10 @@ async function planEpic(scene: Scene): Promise<Planned> {
     await scene.planner.setDefinitionOfDone({ repo: name, checks: DEFINITIONS[name] })
   }
   const project = await scene.planner.getProject()
+  const gamedev = { setting: 'auto', detected: null, active: false }
   expect(project.repositories).toEqual([
-    { name: 'alpha', missing: false, definitionOfDone: DEFINITIONS.alpha },
-    { name: 'beta', missing: false, definitionOfDone: DEFINITIONS.beta }
+    { name: 'alpha', missing: false, gamedev, definitionOfDone: DEFINITIONS.alpha },
+    { name: 'beta', missing: false, gamedev, definitionOfDone: DEFINITIONS.beta }
   ])
   const epic = await scene.planner.createEpic({
     title: 'Two repositories',

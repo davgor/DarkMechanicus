@@ -6,22 +6,25 @@
  * target epic must be in that same folder and its cap at least six. Answers are `CommandResult`s with typed errors.
  * Register through the sender guard (`guardIpc`), like every other channel.
  */
+import { readFile } from 'node:fs/promises'
 import type { IpcMain } from 'electron'
 import { z } from 'zod'
 import { fail } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import { chatIdSchema } from '../../shared/agents/chat'
 import { ARCHETYPE_INFO, CULT_ARCHETYPES, CUSTOM_WORKER_TYPE, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO } from '../../shared/cults/archetypes'
-import type { CultInput, CultMemberView, CultPetitionView, CultRunView, CultView } from '../../shared/cults/cult'
+import { type CultInput, type CultMemberView, type CultPetitionView, type CultRunView, type CultView, MAX_CULT_DOCUMENTS, MAX_PORTFOLIO_FOLDERS } from '../../shared/cults/cult'
 import {
   CULT_EVENT_CHANNEL,
   MAX_PIPELINE_PAGE,
   type CultCatalogView,
+  type CultJobBoardEntry,
   type CultMemberDetail,
   type CultPipelinePage,
   type CultPushEvent,
   type CultModelsView,
   type CultRunDetail,
+  type CultJobExportView,
   type RunWorkerTypeDetail
 } from '../../shared/cults/cultApi'
 import { shrineKind } from '../../shared/cults/shrine'
@@ -31,6 +34,8 @@ import { answer } from '../agents/chatHandlers'
 import { sendToWindows, type ChatWindow } from '../agents/chatIpc'
 import type { CultLauncher } from './cultLauncher'
 import type { CultPipeline } from './cultPipeline'
+import type { CultDocuments, StagedDocument } from './cultDocuments'
+import type { JobExporter } from './cultJobExport'
 import type { CultStore } from './cultStore'
 import { CULT_CHANGED, type CultRunSnapshot, type CultSupervisor } from './cultSupervisor'
 import type { NamingDispatcher } from '../naming/controlPipe'
@@ -66,8 +71,14 @@ const definitionSchema = z.strictObject({
   defaultCap: cap.optional(),
   acolyteGraceMs: timing.optional(),
   magosWindowMs: timing.optional(),
-  slots: z.array(slotSchema).max(MAX_CAP).optional()
+  slots: z.array(slotSchema).max(MAX_CAP).optional(),
+  /** Ids of documents the cult keeps or that `pickDocuments` staged, in order: never a path. */
+  documents: z.array(z.string().regex(/^cd_[0-9a-z]{26}$/)).max(MAX_CULT_DOCUMENTS).optional(),
+  /** Portfolio folders `pickPortfolioFolder` answered (or the cult keeps), in order; main checks each again. */
+  portfolioFolders: z.array(z.string().min(1).max(4096)).max(MAX_PORTFOLIO_FOLDERS).optional()
 })
+/** How many documents or folders the form already holds, so a pick never takes the cult past its limit. */
+const heldSchema = z.number().int().min(0).max(MAX_CULT_DOCUMENTS).optional()
 type Definition = z.infer<typeof definitionSchema>
 
 const overridesSchema = z.strictObject({
@@ -81,11 +92,20 @@ const pipelineSchema = z.strictObject({
   limit: z.number().int().min(1).max(MAX_PIPELINE_PAGE),
   full: z.boolean().optional()
 })
+/** An export of ready jobs: a run, a tracked folder (checked again by the exporter), its jobs once each, an optional title. */
+const exportJobsSchema = z.strictObject({
+  runId: id,
+  folderPath: z.string().min(1).max(4096),
+  jobIds: z.array(id).min(1).max(100).refine((ids) => new Set(ids).size === ids.length, 'Each job is named once.'),
+  title: line(300).optional()
+})
 
 export interface CultHandlerDeps {
-  cults: Pick<CultStore, 'getCult' | 'listCults' | 'createCult' | 'updateCult' | 'listRuns' | 'getRun' | 'listMembers' | 'listPetitions' | 'slotCoverage' | 'listWorkerTypes' | 'listReports' | 'latestSynthesis' | 'latestShrineEvent'>
+  cults: Pick<CultStore, 'getCult' | 'listCults' | 'createCult' | 'updateCult' | 'listRuns' | 'getRun' | 'listMembers' | 'listPetitions' | 'slotCoverage' | 'listWorkerTypes' | 'listReports' | 'latestSynthesis' | 'latestShrineEvent' | 'listJobs'>
   supervisor: Pick<CultSupervisor, 'start' | 'pause' | 'resume' | 'stop' | 'killNow' | 'raiseCap' | 'decidePetition' | 'dismissAcolyte' | 'endRun' | 'on' | 'snapshot'>
   launcher: Pick<CultLauncher, 'deleteCult'>
+  /** The main-only intake of founding documents and portfolio folders (`cultDocuments.ts`): native dialogs, never a renderer path. */
+  documents: Pick<CultDocuments, 'pickDocuments' | 'pickPortfolioFolder'>
   /** The run pipeline (`cultPipeline.ts`): member messages and run events, read from main's own records. */
   pipeline: Pick<CultPipeline, 'page'>
   /** The Folders registry only: a sanctum is never a folder the renderer may name. */
@@ -94,6 +114,8 @@ export interface CultHandlerDeps {
   models: { list(): Promise<CultModelsView>; refresh(): Promise<CultModelsView> }
   /** Resolves when `epicId` is an epic of the tracked `folder`'s own workspace; throws (`not_found`) otherwise. */
   epicIn: (folder: string, epicId: string) => Promise<unknown>
+  /** Exports a run's ready jobs to a new saved epic of a tracked folder (`cultJobExport.ts`). */
+  jobExports: JobExporter
   onUnexpectedError?: (error: unknown) => void
 }
 
@@ -118,6 +140,11 @@ export interface CultHandlers {
   dismissAcolyte(runId: unknown, chatId: unknown): Answer<CultMemberView>
   runs(cultId: unknown): Answer<CultRunDetail[]>
   pipeline(runId: unknown, request: unknown): Answer<CultPipelinePage>
+  jobs(runId: unknown): Answer<CultJobBoardEntry[]>
+  pickDocuments(held: unknown): Answer<StagedDocument[]>
+  exportJobs(input: unknown): Answer<CultJobExportView>
+  exports(runId: unknown): Answer<CultJobExportView[]>
+  pickPortfolioFolder(held: unknown): Answer<string | null>
 }
 
 type Cults = CultHandlerDeps['cults']
@@ -210,7 +237,8 @@ function runDetail(deps: Pick<CultHandlerDeps, 'cults'>, snapshot: CultRunSnapsh
       workerTypes: workerTypes.filter((type) => type.requiredForConclusion && type.state === 'active' && type.reportCount === 0).map((type) => type.id)
     },
     synthesis: synthesisOf(cults, run.id),
-    shrine: shrineOf(cults, run)
+    shrine: shrineOf(cults, run),
+    jobs: cults.listJobs(run.id)
   }
 }
 
@@ -239,6 +267,24 @@ function runsOf(deps: CultHandlerDeps, cultId: unknown): CultRunDetail[] {
 }
 
 const runIdOf = (runId: unknown): string => parseInput(id, runId, 'cult run id')
+
+/** The text of a resume's stored immutable copy; null when it cannot be read (the board still shows the job). */
+async function storedResumeText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** The run's job board, each job with its latest resume's Markdown from main's stored copy, never the work dir's file. */
+async function jobBoard(cults: Cults, runId: string): Promise<CultJobBoardEntry[]> {
+  if (cults.getRun(runId) === null) fail('not_found', `No cult run ${runId}.`)
+  return Promise.all(cults.listJobs(runId).map(async (detail) => {
+    const latest = detail.resumes.at(-1)
+    return { ...detail, resumeText: latest === undefined ? null : await storedResumeText(latest.path) }
+  }))
+}
 
 function controls(deps: CultHandlerDeps) {
   const run = (runId: unknown, act: (runId: string) => Promise<CultRunSnapshot>): Promise<CommandResult<CultRunDetail>> =>
@@ -278,12 +324,18 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
     ...controls(deps),
     runs: (cultId: unknown) => answer(deps, () => runsOf(deps, cultId)),
     pipeline: (runId: unknown, request: unknown) => answer(deps, () =>
-      deps.pipeline.page(runIdOf(runId), parseInput(pipelineSchema, request, 'pipeline request')))
+      deps.pipeline.page(runIdOf(runId), parseInput(pipelineSchema, request, 'pipeline request'))),
+    jobs: (runId: unknown) => answer(deps, () => jobBoard(deps.cults, runIdOf(runId))),
+    pickDocuments: (held: unknown) => answer(deps, () => deps.documents.pickDocuments(parseInput(heldSchema, held, 'held documents') ?? 0)),
+    pickPortfolioFolder: (held: unknown) => answer(deps, () =>
+      deps.documents.pickPortfolioFolder(parseInput(heldSchema, held, 'held portfolio folders') ?? 0)),
+    exportJobs: (input: unknown) => answer(deps, () => deps.jobExports.exportJobs(parseInput(exportJobsSchema, input, 'job export'))),
+    exports: (runId: unknown) => answer(deps, () => deps.jobExports.exports(runIdOf(runId)))
   }
 }
 
 const CULT_CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
-  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline'] as const
+  'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder', 'exportJobs', 'exports'] as const
 
 /** One `cults:<method>` channel per handler; each forwards its payload arguments untouched to be validated. */
 export function registerCultIpc(ipcMain: Pick<IpcMain, 'handle'>, handlers: CultHandlers): void {

@@ -18,8 +18,8 @@ interface Env {
   fs: FsAdapter
 }
 
-/** The name of an image file in an `attachments/` folder: its sha256 and extension. */
-export const ATTACHMENT_FILE_NAME = /^([0-9a-f]{64})\.(png|jpg)$/
+/** The name of an attachment file in an `attachments/` folder: its sha256 and extension. */
+export const ATTACHMENT_FILE_NAME = /^([0-9a-f]{64})\.(png|jpg|pdf|md)$/
 
 /** The name of an image's sidecar in an `attachments/` folder: its attachment id. */
 export const ATTACHMENT_SIDECAR_NAME = /^(im_[0-9a-hjkmnp-tv-z]{26})\.json$/

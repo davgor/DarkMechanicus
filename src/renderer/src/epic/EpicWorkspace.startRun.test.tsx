@@ -8,7 +8,7 @@ import { chatRecord } from '../__mocks__/fixtures'
 import { installDomShims } from './__mocks__/domShims'
 import { FakeBackend, scenario } from './__mocks__/fakeBackend'
 import { fakeOrchestration, readyAgent, type FakeOrchestration } from './__mocks__/fakeOrchestration'
-import { runView } from './__mocks__/fixtures'
+import { repositoryView, runView } from './__mocks__/fixtures'
 import { renderWorkspace, type WorkspaceHarness } from './__mocks__/renderWorkspace'
 import { allowSlowRendering } from './__mocks__/testTiming'
 
@@ -328,7 +328,7 @@ describe('Start run: the epic branch field through the workspace', () => {
 
   it('shows the Epic branch field in a folder of repositories', async () => {
     const { backend } = idleBackend()
-    backend.state.project = { ...backend.state.project, repositories: [{ name: 'api', missing: false }] }
+    backend.state.project = { ...backend.state.project, repositories: [repositoryView('api')] }
     renderWorkspace(backend, { orchestration: withClaude() })
 
     const dialog = await openDialog()

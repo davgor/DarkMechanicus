@@ -1,0 +1,313 @@
+{
+  "observations": [
+    {
+      "mechanism": "1-tools",
+      "launch": "A",
+      "pass": true,
+      "detail": "magos: 14/14 role tools in get_state.dumpTools; missing []; unexpected []; dm/cult tools: cult_conclude_run, cult_create_worker_type, cult_dismiss_acolyte, cult_list_acolytes, cult_list_jobs, cult_list_worker_types, cult_order_all, cult_petition, cult_record_synthesis, cult_retire_worker_type, cult_shrine, cult_status, cult_summon_acolyte, cult_withdraw_job, dm_agent_identity, dm_agent_peers, dm_call, dm_inbox_ack, dm_inbox_read, dm_message_send"
+    },
+    {
+      "mechanism": "6-rules",
+      "launch": "A",
+      "pass": true,
+      "detail": "rules marker in get_state.systemPrompt: yes, at offset 14970 of 15111 chars; line: \"CULT-PROBE-RULES-MARKER-DM1144: you are the magos of a probe cult run. Follow the person's instructions exactly and keep\""
+    },
+    {
+      "mechanism": "5-status",
+      "launch": "A",
+      "pass": true,
+      "detail": "after session_start (get_state answered): cult-status.json = idle"
+    },
+    {
+      "mechanism": "8-pid",
+      "launch": "A",
+      "pass": true,
+      "detail": "spawn pid=92359; its command line names the chat's --session-dir (cultLedger marker): true; group members: 1"
+    },
+    {
+      "mechanism": "4-wake",
+      "launch": "A",
+      "pass": true,
+      "detail": "unarmed mail started a turn within 8 s: false; armed at +9011 ms; agent_start 1832 ms later; reminder: custom/dm-cult-wake at +10893 ms; peer body: toolResult/- at +13294 ms; reply \"received\"; turn ended: true"
+    },
+    {
+      "mechanism": "5-status",
+      "launch": "A",
+      "pass": true,
+      "detail": "on agent_start (+14996 ms): cult-status.json = working"
+    },
+    {
+      "mechanism": "2-interrupt",
+      "launch": "A",
+      "pass": true,
+      "detail": "interrupt written at +15740 ms during `sleep 25`; agent_end 126 ms later; bash ended at +15862 ms isError=true; prompt_result status=aborted; paused aside: custom/dm-cult-control"
+    },
+    {
+      "mechanism": "5-status",
+      "launch": "A",
+      "pass": true,
+      "detail": "1 s after the aborted turn's agent_end: cult-status.json = idle"
+    },
+    {
+      "mechanism": "2-interrupt",
+      "launch": "A",
+      "pass": false,
+      "detail": "resume after the pause: message custom/dm-cult-control at +17822 ms; agent_start not within 10 s"
+    },
+    {
+      "mechanism": "4-wake",
+      "launch": "A",
+      "pass": false,
+      "detail": "wake armed after pause+resume (no prompt in between): agent_start not within 10 s"
+    },
+    {
+      "mechanism": "3-shutdown",
+      "launch": "A",
+      "pass": false,
+      "detail": "busy (`sleep 25` running: true): no exit within 5 s of the write; after a get_state sent at +5003 ms: exited 26 ms later, code=0 signal=null"
+    },
+    {
+      "mechanism": "8-pid",
+      "launch": "A",
+      "pass": true,
+      "detail": "after exit, live members of group 92359: []"
+    },
+    {
+      "mechanism": "1-tools",
+      "launch": "B",
+      "pass": true,
+      "detail": "acolyte: 8/8 role tools in get_state.dumpTools; missing []; unexpected []; dm/cult tools: cult_conclude_service, cult_list_jobs, cult_record_fact_check, cult_record_job, cult_record_resume, cult_record_verdict, cult_shrine, cult_status, dm_agent_identity, dm_agent_peers, dm_call, dm_inbox_ack, dm_inbox_read, dm_message_send"
+    },
+    {
+      "mechanism": "6-rules",
+      "launch": "B",
+      "pass": true,
+      "detail": "rules marker in get_state.systemPrompt: yes, at offset 14846 of 14989 chars; line: \"CULT-PROBE-RULES-MARKER-DM1144: you are the acolyte of a probe cult run. Follow the person's instructions exactly and ke\""
+    },
+    {
+      "mechanism": "5-status",
+      "launch": "B",
+      "pass": true,
+      "detail": "after session_start (get_state answered): cult-status.json = idle"
+    },
+    {
+      "mechanism": "8-pid",
+      "launch": "B",
+      "pass": true,
+      "detail": "spawn pid=92909; its command line names the chat's --session-dir (cultLedger marker): true; group members: 2"
+    },
+    {
+      "mechanism": "3-shutdown",
+      "launch": "B",
+      "pass": false,
+      "detail": "idle: no exit within 5 s of the write; after a get_state sent at +5001 ms: exited 16 ms later, code=0 signal=null"
+    },
+    {
+      "mechanism": "7-graceful-end",
+      "launch": "C",
+      "pass": true,
+      "detail": "idle, stdin closed: exited 19 ms later, code=0 signal=null"
+    },
+    {
+      "mechanism": "7-graceful-end",
+      "launch": "D",
+      "pass": true,
+      "detail": "busy (`sleep 25` running, tool started: true), stdin closed: exited 60 ms later, code=0 signal=null; bash ended at +3 ms isError=true"
+    },
+    {
+      "mechanism": "7-graceful-end",
+      "launch": "E",
+      "pass": true,
+      "detail": "busy (tool started: true), rpc abort answered after 68 ms, then stdin closed: exited 85 ms later, code=0 signal=null"
+    },
+    {
+      "mechanism": "7-graceful-end",
+      "launch": "F",
+      "pass": false,
+      "detail": "get_available_commands lists no exit or quit command: there is no rpc exit command to send"
+    },
+    {
+      "mechanism": "2-interrupt",
+      "launch": "G",
+      "pass": true,
+      "detail": "after the control-file resume, rpc resume answered ok; agent_start 55 ms later"
+    },
+    {
+      "mechanism": "4-wake",
+      "launch": "G",
+      "pass": true,
+      "detail": "wake armed after pause, control resume and rpc resume: agent_start at +34842 ms"
+    },
+    {
+      "mechanism": "4-wake",
+      "launch": "H",
+      "pass": true,
+      "detail": "wake armed after pause then a person prompt: agent_start at +8689 ms"
+    }
+  ],
+  "launches": {
+    "A": {
+      "exitCommands": [],
+      "commandCount": 84
+    }
+  },
+  "costs": [
+    {
+      "launch": "a-magos",
+      "label": "before shutdown",
+      "stats": {
+        "sessionFile": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj/omp/chat_probe-a-magos/sessions/2026-12-02T23-47-11-410Z_01a23927-adb2-75e5-a911-933fdd951063.jsonl",
+        "sessionId": "01a23927-adb2-75e5-a911-933fdd951063",
+        "userMessages": 3,
+        "assistantMessages": 5,
+        "toolCalls": 3,
+        "toolResults": 2,
+        "totalMessages": 14,
+        "tokens": {
+          "input": 16,
+          "output": 331,
+          "reasoning": 0,
+          "cacheRead": 85712,
+          "cacheWrite": 1195,
+          "total": 87254
+        },
+        "cost": 0.0012632199999999998,
+        "premiumRequests": 0,
+        "contextUsage": {
+          "tokens": 22174,
+          "contextWindow": 100000,
+          "percent": 22.174
+        }
+      }
+    },
+    {
+      "launch": "d-eof-busy",
+      "label": "before stdin end",
+      "stats": {
+        "sessionFile": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj/omp/chat_probe-d-eof-busy/sessions/2026-12-02T23-48-07-515Z_01a23928-88db-71b8-9d95-9b34b78a4b16.jsonl",
+        "sessionId": "01a23928-88db-71b8-9d95-9b34b78a4b16",
+        "userMessages": 1,
+        "assistantMessages": 1,
+        "toolCalls": 1,
+        "toolResults": 0,
+        "totalMessages": 2,
+        "tokens": {
+          "input": 4,
+          "output": 51,
+          "reasoning": 0,
+          "cacheRead": 20549,
+          "cacheWrite": 514,
+          "total": 21118
+        },
+        "cost": 0.00033419000000000005,
+        "premiumRequests": 0,
+        "contextUsage": {
+          "tokens": 21067,
+          "contextWindow": 100000,
+          "percent": 21.067
+        }
+      }
+    },
+    {
+      "launch": "e-abort-eof-busy",
+      "label": "before abort",
+      "stats": {
+        "sessionFile": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj/omp/chat_probe-e-abort-eof-busy/sessions/2026-12-02T23-48-09-670Z_01a23928-9146-7766-a95b-786811cebea1.jsonl",
+        "sessionId": "01a23928-9146-7766-a95b-786811cebea1",
+        "userMessages": 1,
+        "assistantMessages": 1,
+        "toolCalls": 1,
+        "toolResults": 0,
+        "totalMessages": 2,
+        "tokens": {
+          "input": 4,
+          "output": 51,
+          "reasoning": 0,
+          "cacheRead": 21063,
+          "cacheWrite": 0,
+          "total": 21118
+        },
+        "cost": 0.00023653000000000001,
+        "premiumRequests": 0,
+        "contextUsage": {
+          "tokens": 21067,
+          "contextWindow": 100000,
+          "percent": 21.067
+        }
+      }
+    },
+    {
+      "launch": "g-host-resume",
+      "label": "end of G",
+      "stats": {
+        "sessionFile": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj/omp/chat_probe-g-host-resume/sessions/2026-12-02T23-48-11-730Z_01a23928-9952-768b-8bc4-d8545275e6fd.jsonl",
+        "sessionId": "01a23928-9952-768b-8bc4-d8545275e6fd",
+        "userMessages": 1,
+        "assistantMessages": 6,
+        "toolCalls": 3,
+        "toolResults": 3,
+        "totalMessages": 14,
+        "tokens": {
+          "input": 13,
+          "output": 466,
+          "reasoning": 0,
+          "cacheRead": 106274,
+          "cacheWrite": 803,
+          "total": 107556
+        },
+        "cost": 0.0014576399999999998,
+        "premiumRequests": 0,
+        "contextUsage": {
+          "tokens": 21868,
+          "contextWindow": 100000,
+          "percent": 21.868000000000002
+        }
+      }
+    },
+    {
+      "launch": "h-prompt-after-pause",
+      "label": "end of H",
+      "stats": {
+        "sessionFile": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj/omp/chat_probe-h-prompt-after-pause/sessions/2026-12-02T23-48-51-282Z_01a23929-33d2-713c-b397-dc36c3720243.jsonl",
+        "sessionId": "01a23929-33d2-713c-b397-dc36c3720243",
+        "userMessages": 3,
+        "assistantMessages": 5,
+        "toolCalls": 1,
+        "toolResults": 1,
+        "totalMessages": 11,
+        "tokens": {
+          "input": 16,
+          "output": 268,
+          "reasoning": 0,
+          "cacheRead": 84635,
+          "cacheWrite": 519,
+          "total": 85438
+        },
+        "cost": 0.00108575,
+        "premiumRequests": 0,
+        "contextUsage": {
+          "tokens": 21655,
+          "contextWindow": 100000,
+          "percent": 21.654999999999998
+        }
+      }
+    }
+  ],
+  "errors": [],
+  "startedAt": "2026-12-02T23:47:11.219Z",
+  "root": "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/dm-cult-rpc-ui-probe-Uz05Fj",
+  "versions": {
+    "omp": "omp/19.2.1",
+    "node": "v24.8.0",
+    "platform": "darwin arm64",
+    "revision": "6efec9510bc0484b5c2f6f0109ba6e682317e083",
+    "model": "anthropic/claude-haiku-5-5"
+  },
+  "dmCalls": {
+    "get_agent_mail_status": 78,
+    "read_agent_inbox": 6,
+    "get_project": 5
+  },
+  "tempRootRemoved": true,
+  "elapsedMs": 113078
+}

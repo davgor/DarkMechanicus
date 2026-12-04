@@ -21,7 +21,7 @@ import type { ChatMailHandlers } from '../main/agents/agentMailDesktop'
 import { registerAutoUpdateHandlers } from '../main/autoUpdate'
 import { registerBrowserIpc, type BrowserIpcHandlers } from '../main/browser/browserIpc'
 import { registerRecoveryIpc, type RecoveryIpcHandlers } from '../main/agents/recoveryIpc'
-import { RECOVERY_CHANNELS } from '../shared/agents/toolingRecovery'
+import { RECOVERY_CHANNELS, type RecoveryApi } from '../shared/agents/toolingRecovery'
 import { registerDesktopIpc, registerKnowledgeIpc, registerYoloIpc } from '../main/desktop/ipc'
 import type { YoloHandlers } from '../main/desktop/yoloHandlers'
 import { registerCrossRepoCorrectionIpc, type CrossRepoCorrectionHandlers } from '../main/desktop/crossRepoCorrections'
@@ -33,6 +33,7 @@ import { registerNotifyIpc, type NotifyHandlers } from '../main/notify/notifyIpc
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../shared/desktop/notifications'
 import { type LearningApprovalHandlers, registerLearningApprovalIpc } from '../main/desktop/learningApprovalIpc'
+import { type AttachmentOpenHandlers, registerAttachmentOpenIpc } from '../main/desktop/attachmentOpenIpc'
 import { registerGitIpc } from '../main/git/ipc'
 import type { GitHandlers } from '../main/git/handlers'
 import { registerGithubIpc } from '../main/github/ipc'
@@ -166,6 +167,7 @@ beforeAll(async () => {
   registerCrossRepoCorrectionIpc(recorder(true), recordingHandlers<CrossRepoCorrectionHandlers>())
   registerKnowledgeIpc(recorder(true), recordingHandlers<KnowledgeHandlers>())
   registerLearningApprovalIpc(recorder(true), recordingHandlers<LearningApprovalHandlers>())
+  registerAttachmentOpenIpc(recorder(true), recordingHandlers<AttachmentOpenHandlers>())
   registerChatIpc(recorder(true), recordingHandlers<ChatHandlers>())
   registerChatMailIpc(recorder(true), recordingHandlers<ChatMailHandlers>())
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
@@ -347,6 +349,21 @@ describe('preload bridge browser', () => {
     expect(received).toEqual([BROWSER_STATE])
     unsubscribe()
     expect(bridge.listeners.get(BROWSER_CHANNELS.event)?.size).toBe(0)
+  })
+})
+
+describe('preload bridge recovery', () => {
+  it('drops an invalid recovery:event push and forwards a valid one', () => {
+    const dm = bridge.exposed.get('dm') as { recovery: RecoveryApi }
+    const received: unknown[] = []
+    const unsubscribe = dm.recovery.onEvent((event) => received.push(event))
+    const valid = PUSH_PAYLOADS['dm.recovery.onEvent']
+    for (const event of [null, { type: 'unknown' }, { ...(valid as object), extra: true }, valid]) {
+      for (const listener of bridge.listeners.get(RECOVERY_CHANNELS.event) ?? []) listener(fakeEvent, event)
+    }
+    expect(received).toEqual([valid])
+    unsubscribe()
+    expect(bridge.listeners.get(RECOVERY_CHANNELS.event)?.size).toBe(0)
   })
 })
 

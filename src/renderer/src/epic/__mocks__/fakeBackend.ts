@@ -9,6 +9,7 @@ import { FakeBrowser } from '../../__mocks__/fakeBrowser'
 import { FakeSettings } from '../../__mocks__/fakeSettings'
 import { FakeNotifications } from '../../__mocks__/fakeNotifications'
 import type { AttemptTimelineView, RunTimelineView } from '../../../../shared/domain/activity'
+import { isGamedevActive } from '../../../../shared/domain/gamedev'
 import type { CommandName } from '../../../../shared/domain/api'
 import type { DomainErrorShape } from '../../../../shared/domain/errors'
 import type {
@@ -42,6 +43,7 @@ import type {
   DeliveryCheckView,
   EpicDetailView,
   EventView,
+  GamedevProjectView,
   PlanView,
   ProfileView,
   ProjectView,
@@ -250,6 +252,10 @@ export class FakeBackend implements DmApi {
     return Promise.resolve([])
   }
 
+  getGamedevPackVersion(): Promise<string | null> {
+    return Promise.resolve('v2.0.0')
+  }
+
   getMcpConfig(): Promise<McpConfigView> {
     return Promise.resolve({ command: 'dm', args: [], env: {}, json: '{}', note: '' })
   }
@@ -282,6 +288,10 @@ export class FakeBackend implements DmApi {
   openExternal(url: string): Promise<boolean> {
     this.opened.push(url)
     return Promise.resolve(true)
+  }
+
+  openAttachment(): Promise<CommandResult<null>> {
+    return Promise.resolve({ ok: true, data: null })
   }
 
   listAgents(): Promise<AgentView[]> {
@@ -559,6 +569,18 @@ function saveProfile(state: Scenario, input: SaveProfileRequest): ProfileView {
   return saved
 }
 
+function saveGamedev({ project }: Scenario, { setting, repo }: CommandInput<'setGamedevSkills'>): ProjectView {
+  const update = (view: GamedevProjectView): GamedevProjectView =>
+    ({ ...view, setting, active: isGamedevActive(setting, view.detected) })
+  if (repo === undefined && project.repositories === null) {
+    project.gamedev = update(project.gamedev)
+  } else {
+    const entry = project.repositories?.find((candidate) => candidate.name === repo) ?? notFound(`No repository ${repo}`)
+    entry.gamedev = update(entry.gamedev)
+  }
+  return project
+}
+
 function defaultHandlers(state: Scenario): Partial<Record<CommandName, Handler>> {
   return {
     getEpic: () => state.epic,
@@ -577,6 +599,7 @@ function defaultHandlers(state: Scenario): Partial<Record<CommandName, Handler>>
       state.comments.filter((item) => input.ticketId === undefined || item.ticketId === input.ticketId),
     addComment: (input: { epicId: string; ticketId?: string; body: string }) => addComment(state, input),
     getProject: () => state.project,
+    setGamedevSkills: (input: CommandInput<'setGamedevSkills'>) => saveGamedev(state, input),
     listProfiles: () => state.profiles,
     saveProfile: (input: SaveProfileRequest) => saveProfile(state, input),
     getTransfer: () => state.transfer,

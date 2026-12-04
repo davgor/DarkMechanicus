@@ -40,6 +40,7 @@ const CASES: Case[] = [
     }
   },
   { tool: 'set_definition_of_done', args: { checks: [] }, method: 'setDefinitionOfDone', input: { checks: [] } },
+  { tool: 'set_gamedev_skills', args: { setting: 'on', repo: 'game' }, method: 'setGamedevSkills', input: { setting: 'on', repo: 'game' } },
   {
     tool: 'initialize_repository',
     args: { name: 'Demo', keyPrefix: 'DM' },
@@ -82,6 +83,7 @@ describe('list_projects', () => {
       repoRoot: '/repo',
       createdAt: '2026-01-01T00:00:00.000Z',
       definitionOfDone: [{ name: 'lint', command: 'npm run lint', description: 'oxlint' }],
+      gamedev: { setting: 'auto', detected: null, active: false },
       repositories: null
     }
     const api = createCannedApi({ getProject: project })
@@ -133,6 +135,8 @@ const INVALID: InvalidCase[] = [
   { label: 'fractional search limit', tool: 'search_history', args: { query: 'x', limit: 1.5 } },
   { label: 'malformed epic id', tool: 'search_history', args: { query: 'x', epicId: 'nope' } },
   { label: 'missing query', tool: 'search_history', args: {} },
+  { label: 'unknown gamedev setting', tool: 'set_gamedev_skills', args: { setting: 'enabled' } },
+  { label: 'gamedev repo not a folder name', tool: 'set_gamedev_skills', args: { setting: 'off', repo: '../game' } },
   { label: 'no checks member', tool: 'set_definition_of_done', args: {} },
   { label: 'a blank check name', tool: 'set_definition_of_done', args: { checks: [{ name: ' ', command: 'npm test' }] } },
   { label: 'a check without a command', tool: 'set_definition_of_done', args: { checks: [{ name: 'test' }] } },
@@ -146,7 +150,7 @@ const INVALID: InvalidCase[] = [
 
 describe('discovery input validation', () => {
   it.each(INVALID)('rejects $label without calling the command', async ({ tool, args }) => {
-    const api = createCannedApi({ initializeRepository: MARKER, searchHistory: MARKER, setDefinitionOfDone: MARKER })
+    const api = createCannedApi({ initializeRepository: MARKER, searchHistory: MARKER, setDefinitionOfDone: MARKER, setGamedevSkills: MARKER })
     await withRig(areaServer(registerDiscoveryTools), api, async (rig) => {
       const outcome = await callTool(rig, tool, args)
       expect(outcome.isError).toBe(true)

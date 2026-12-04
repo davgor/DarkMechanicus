@@ -149,8 +149,8 @@ describe('initial journal process interruption safety', () => {
     const original = await prepared()
     original.close()
     const script = `
-      import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
-      import { openWorkspace } from ${JSON.stringify(new URL('./workspace.ts', import.meta.url).href)};
+      import fs from 'node:fs'; import { createRequire, syncBuiltinESMExports } from 'node:module';
+      const { openWorkspace } = createRequire(import.meta.url)(${JSON.stringify(fileURLToPath(new URL('./workspace.ts', import.meta.url)))});
       const app = openWorkspace({repoRoot:${JSON.stringify(harness.root)},homeDir:${JSON.stringify(harness.homeDir)},
         role:'desktop',transport:'desktop',label:'Journal interruption',autoReconcile:false});
       const write = fs.writeFileSync;

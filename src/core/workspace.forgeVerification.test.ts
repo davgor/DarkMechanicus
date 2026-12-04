@@ -5,7 +5,7 @@ import type { DraftOp } from '../shared/domain/api'
 import { baselineDeliveryPolicy } from '../shared/domain/standardsPrompts'
 import { dropAcceptanceNodes } from '../test/acceptanceNodes'
 import { issued } from '../test/execution'
-import { copyGitRepo, createGitRepo } from '../test/gitRepo'
+import { copyGitRepo, importGitRepo } from '../test/gitRepo'
 import { scratchDir } from '../test/gitScratch'
 import { useTemplate } from '../test/gitTemplate'
 import { createHarness, type Harness } from '../test/workspaceHarness'
@@ -28,22 +28,19 @@ afterEach(() => h.cleanup())
 
 /**
  * The code and ticket-world repositories with their history, built once for the file: each test copies them into its
- * harness instead of starting the twenty-odd git processes that build them (each costs a few hundred milliseconds on a
- * loaded Windows runner). Both name their origin by URL, never by path, so a plain copy is a working repository.
+ * harness instead of starting the git processes that build them. Each repository is written by one `git fast-import`
+ * (`importGitRepo`, three git processes each): on a loaded Windows runner a single git process has taken over four
+ * seconds, and building this commit by commit (eighteen of them) ran past the 15 s hook timeout. Both name their origin
+ * by URL, never by path, so a plain copy is a working repository.
  */
 const template = useTemplate((templateCleanups) => {
   const scratch = scratchDir('dm-forge-verification-')
   templateCleanups.push(scratch.cleanup)
-  const code = createGitRepo({ root: join(scratch.path, 'code') })
-  const world = createGitRepo({ root: join(scratch.path, 'world') })
-  code.git('remote', 'add', 'origin', CODE_ORIGIN)
-  world.git('remote', 'add', 'origin', WORLD_ORIGIN)
-  const codeBase = code.commit('Independent code base')
-  const worldCommit = world.commit('World-only history')
-  code.branch(BRANCH)
-  const workerCommit = code.commit('Worker delivery')
-  const integrated = code.commit('Review and integration')
-  code.switchTo('main')
+  const { repo: code, commits: [codeBase = '', workerCommit = '', integrated = ''] } = importGitRepo(
+    [{ commit: 'Independent code base' }, { branch: BRANCH }, { commit: 'Worker delivery' }, { commit: 'Review and integration' }, { switchTo: 'main' }],
+    { root: join(scratch.path, 'code'), origin: CODE_ORIGIN }
+  )
+  const { repo: world, commits: [worldCommit = ''] } = importGitRepo([{ commit: 'World-only history' }], { root: join(scratch.path, 'world'), origin: WORLD_ORIGIN })
   return { code, world, codeBase, workerCommit, integrated, worldCommit }
 })
 
@@ -94,6 +91,22 @@ async function submittedWork(f: Awaited<ReturnType<typeof forgeFixture>>, agent:
   })
   return { attemptId: claim.attempt.id, runId: run.id, nodeId }
 }
+
+it('reads detection from the mapped code checkout and the override from the Forge ticket store', async () => {
+  const f = await forgeFixture()
+  writeFileSync(join(f.code.root, 'project.godot'), 'config/features=PackedStringArray("4.7", "Forward Plus")')
+  writeFileSync(join(f.member, 'NotTheSource.uproject'), '{"EngineAssociation":"5.8"}')
+  const fromCode = h.open('reader', { root: f.code.root, git: f.git })
+  const detected = { engine: 'godot', version: '4.7', confidence: 'high', signal: 'project.godot' }
+
+  expect((await f.desktop.getProject()).gamedev).toEqual({ setting: 'auto', detected, active: true })
+  expect(fromCode.ctx().gamedev(null)).toEqual({ setting: 'auto', detected, active: true })
+  await f.desktop.setGamedevSkills({ setting: 'off' })
+  expect(fromCode.ctx().gamedev(null)).toEqual({ setting: 'off', detected, active: false })
+
+  renameSync(f.code.root, join(h.root, 'code-moved'))
+  expect((await f.desktop.getProject()).gamedev).toEqual({ setting: 'off', detected: null, active: false })
+})
 
 it.each(['member', 'code'] as const)('accepts valid submitted code ancestry from a granted %s session while the ticket store stays on main', async entry => {
   const f = await forgeFixture()

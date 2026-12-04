@@ -90,9 +90,13 @@ class UtilityOwner implements OwnerTransport {
   }
 }
 
-/** `packaged` is Electron's `app.isPackaged`; the utility has no `app` module, so it travels as an argument. */
-export function openUtilityWorkspace(generation: number, home: string, version: string, packaged: boolean): OwnerTransport {
-  const args = [String(generation), String(process.pid), home, version, packaged ? 'packaged' : 'unpackaged']
+/** The utility receives the desktop's packaged status and external resources directory; it has no `app` module. */
+export function openUtilityWorkspace(generation: number, home: string, { version, packaged, gamedevPackRoot }: {
+  version: string
+  packaged: boolean
+  gamedevPackRoot: string
+}): OwnerTransport {
+  const args = [String(generation), String(process.pid), home, version, packaged ? 'packaged' : 'unpackaged', gamedevPackRoot]
   const child = utilityProcess.fork(join(__dirname, 'workspaceOwner.js'), args, {
     serviceName: 'Dark Mechanicus project'
   })

@@ -1680,15 +1680,16 @@ describe('Skitarii cult tools', () => {
     expect(tools.some((tool) => tool.name.startsWith('cult_'))).toBe(false)
   })
 
-  it('registers the Magos tools, including cult_order_all and cult_shrine, for a Magos, and status, conclude_service and cult_shrine for an acolyte', () => {
+  it('registers the Magos tools, including cult_order_all and cult_shrine, for a Magos, and the acolyte tools, the Job hunt board ones included, for an acolyte', () => {
     const magos = fakePi()
     attachMessaging(magos.pi, createDmClient(realDeps()), fakeTimers(), role('magos'))
     expect(magos.tools.map((tool) => tool.name)).toEqual([...MAIL_TOOL_NAMES, DM_CALL_TOOL_NAME, 'recover_tooling', ...MAGOS_CULT_TOOLS])
-    for (const name of Object.values(CULT_TOOLS)) if (name !== 'cult_conclude_service') expect(magos.tools.map((tool) => tool.name)).toContain(name)
+    const acolyteOnly = ['cult_conclude_service', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check']
+    for (const name of Object.values(CULT_TOOLS)) if (!acolyteOnly.includes(name)) expect(magos.tools.map((tool) => tool.name)).toContain(name)
     const acolyte = fakePi()
     attachMessaging(acolyte.pi, createDmClient(realDeps()), fakeTimers(), role('acolyte'))
-    expect(acolyte.tools.map((tool) => tool.name).filter((name) => name.startsWith('cult_'))).toEqual(['cult_status', 'cult_conclude_service', 'cult_shrine'])
-    expect([magos.tools.length, acolyte.tools.length]).toEqual([MAIL_TOOL_NAMES.length + 2 + 12, MAIL_TOOL_NAMES.length + 2 + 3])
+    expect(acolyte.tools.map((tool) => tool.name).filter((name) => name.startsWith('cult_'))).toEqual(['cult_status', 'cult_conclude_service', 'cult_shrine', ...acolyteOnly.slice(1), 'cult_list_jobs'])
+    expect([magos.tools.length, acolyte.tools.length]).toEqual([MAIL_TOOL_NAMES.length + 2 + 14, MAIL_TOOL_NAMES.length + 2 + 8])
     for (const tool of [...magos.tools, ...acolyte.tools]) expect(tool.parameters).toMatchObject({ type: 'object', additionalProperties: false })
   })
 

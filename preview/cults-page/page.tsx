@@ -2,25 +2,29 @@ import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
 import '../../src/renderer/src/styles.css'
 import './preview.css'
-import { xtermKit } from '../../src/renderer/src/agents/xtermKit'
 import { browserScheduler } from '../../src/renderer/src/app/scheduler'
 import { CultPage } from '../../src/renderer/src/cults/CultPage'
 import { FakeCults, cultView, memberDetail, runDetail } from '../../src/renderer/src/__mocks__/fakeCults'
+import { exportBoardFixture, jobBoardFixture } from '../../src/renderer/src/__mocks__/fakeJobs'
 import { FakeDm } from '../../src/renderer/src/__mocks__/fakeDm'
 import { FakeExpansion } from '../../src/renderer/src/__mocks__/fakeExpansion'
-import { FakeTerminals } from '../../src/renderer/src/__mocks__/fakeTerminals'
 import { agentView, chatRecord, folderView } from '../../src/renderer/src/__mocks__/fixtures'
 import { Sidebar } from '../../src/renderer/src/sidebar/Sidebar'
+import { AttachmentGallery, type GalleryAttachment } from '../../src/renderer/src/attachments/AttachmentGallery'
+import type { AgentChatApi, AgentChatSnapshot } from '../../src/shared/agents/agentChat'
+import type { ChatItem } from '../../src/shared/agents/chat'
 import type { CultMemberDetail, CultPipelineEntry, CultRunDetail, PipelineMember } from '../../src/shared/cults/cultApi'
 import type { CultPetitionView } from '../../src/shared/cults/cult'
 
 /**
- * The Cult page over the renderer fakes, with the real sidebar, chamber and xterm, for screenshots. `?state=` picks the
+ * The Cult page over the renderer fakes, with the real sidebar, chamber and GUI chats, for screenshots. `?state=` picks the
  * state; the page reaches it with real DOM clicks after mount, then sets `data-ready` on `#root`. The `shrine-*` states
  * show the run's Shrine in the viewscreen (DM-632): its content loads from `dm-shrine:`, which only a host serving that
  * scheme (an Electron capture over `src/main/cults/shrineProtocol.ts`) answers. The live chamber states (DM-667):
  * `live` delivers new tool calls and mail after the page opened, `order-all` an order to every acolyte, and
- * `sprite-inspector` clicks an acolyte in the room; `dark` is the room with no active run.
+ * `sprite-inspector` clicks an acolyte in the room; `dark` is the room with no active run. The comms GUI states (DM-1148):
+ * `comms-magos-gui` is the Magos's interactive chat with a draft in its composer, `comms-watch-gui` an acolyte's
+ * watch-only chat opened from the inspector.
  */
 const params = new URLSearchParams(window.location.search)
 const state = params.get('state') ?? 'idle'
@@ -90,14 +94,29 @@ function pastRuns(): CultRunDetail[] {
   ]
 }
 
-const SCREEN = (name: string): string => [
-  `\x1b[1;38;5;179m${name}\x1b[0m  \x1b[2m· omp · cult member\x1b[0m`, '',
-  '\x1b[38;5;108m●\x1b[0m Reading docs/design/cults.md (section 6)',
-  '\x1b[38;5;108m●\x1b[0m edit src/renderer/src/cults/CultPage.tsx',
-  '  \x1b[32m+ <RosterStrip run={run} roster={roster} … />\x1b[0m',
-  '\x1b[38;5;108m●\x1b[0m bash npm run typecheck', '  \x1b[2mtsc --noEmit -p tsconfig.web.json\x1b[0m', '  \x1b[32m✓ no errors\x1b[0m', '',
-  '\x1b[38;5;179m❯\x1b[0m '
-].join('\r\n')
+/** A member's GUI chat transcript (DM-1148): the Magos steering the run, or an acolyte at work, with tool cards. */
+function chatItems(chatId: string): ChatItem[] {
+  const at = minutesAgo(4)
+  if (chatId === 'chat_magos') {
+    return [
+      { id: 'u1', at, kind: 'user_message', text: 'How is the shrine plan going?' },
+      { id: 't1', at, kind: 'tool_call', name: 'Read', input: { path: 'docs/design/cults.md' }, status: 'completed', resultSummary: 'Read 412 lines' },
+      { id: 't2', at, kind: 'tool_call', name: 'Bash', input: { command: 'npm run typecheck' }, status: 'completed', resultSummary: 'No errors' },
+      { id: 'a1', at, kind: 'assistant_text', text: 'Ferrum-3 is on the **roster strip**, Vox-4 reviews the IPC boundary. I ordered reports within three minutes.' }
+    ]
+  }
+  return [
+    { id: 'u1', at, kind: 'user_message', text: 'Lay out the roster strip under the room.' },
+    { id: 't1', at, kind: 'tool_call', name: 'Edit', input: { path: 'src/renderer/src/cults/CultPage.tsx' }, status: 'completed', resultSummary: 'Edited' },
+    { id: 'a1', at, kind: 'assistant_text', text: 'The strip sits under the room; checking the **typecheck** next.' },
+    { id: 't2', at, kind: 'tool_call', name: 'Bash', input: { command: 'npm run typecheck' }, status: 'running', resultSummary: null }
+  ]
+}
+
+/** Each member's chat answers its own transcript: the Magos idle and waiting, an acolyte busy. */
+function memberSnapshot(chatId: string): AgentChatSnapshot {
+  return { items: chatItems(chatId), status: chatId === 'chat_magos' ? 'idle' : 'busy', pending: null, queued: 0, surface: 'gui', todos: [] }
+}
 
 /** The `pipeline` state's timeline: the Magos and acolytes talking, an order to all, a pause and a petition, a departed member. */
 function pipelineEntries(): CultPipelineEntry[] {
@@ -124,17 +143,29 @@ function pipelineEntries(): CultPipelineEntry[] {
 
 const dm = new FakeDm()
 const cults = new FakeCults()
-const terminals = new FakeTerminals()
 dm.cults = cults
-dm.terminals = terminals
+dm.agentChat.snapshot = async (request: Parameters<AgentChatApi['snapshot']>[0]) => ({ ok: true, data: memberSnapshot(request.chatId) })
 dm.folders = [alpha]
 window.dm = dm
-cults.cults = [cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
-cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [activeRun(), ...pastRuns()] }
+// The `jobs-board` states (DM-1135): a Job hunt cult whose run holds one job in every state, the Jobs tab open.
+// The export states (DM-1142): three ready jobs, one already exported, and a database-mode folder tracked beside alpha.
+const jobsExport = state === 'jobs-export' || state === 'jobs-export-repo-warning' || state === 'jobs-exported'
+const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded' || jobsExport
+const board = jobsExport ? exportBoardFixture() : jobBoardFixture()
+if (jobsExport) {
+  dm.folders = [folderView({ path: '/home/u/code/applications', name: 'applications', displayPath: '~/code/applications', storageMode: 'db' }), alpha]
+  const exported = { runId: 'run_1', folderPath: '/home/u/code/applications', createdAt: minutesAgo(30), savedAt: minutesAgo(29) }
+  cults.exportsByRun = { run_1: [{ ...exported, id: 'ex_1', epicId: 'ep_01m8applications0000000001', jobIds: ['cj_8'] }] }
+  cults.exportAnswers = [{ ok: true, data: { ...exported, id: 'ex_2', epicId: 'ep_01m8applications0000000002', jobIds: ['cj_1', 'cj_9'], createdAt: minutesAgo(0), savedAt: minutesAgo(0) } }]
+}
+cults.cults = [jobsBoard
+  ? cultView({ name: 'Shrine Builders', archetype: 'job_hunt', charter: 'Find remote staff engineering roles over $180k that fit my resume.' })
+  : cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
+cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [{ ...activeRun(), jobs: jobsBoard ? board : [] }, ...pastRuns()] }
 cults.pipelines = { run_1: pipelineEntries(), run_0: pipelineEntries().slice(1, 6) }
+cults.boards = { run_1: board }
 const names = ['Magos Vettius', ...ACOLYTES.map(([name]) => name)]
 dm.chats.chats = ['chat_magos', 'a1', 'a2', 'a3', 'a4'].map((id, index) => chatRecord({ id, folder: WORK, agent: 'omp', role: index === 0 ? 'orchestrator' : 'worker', title: names[index], cultRunId: 'run_1', cultRole: index === 0 ? 'magos' : 'acolyte' }))
-for (const [index, id] of ['chat_magos', 'a1', 'a2', 'a3', 'a4'].entries()) terminals.screens[id] = SCREEN(names[index])
 
 const click = (element: Element | null | undefined): void => (element as HTMLElement | null)?.click()
 const byLabel = (label: string): Element | null => document.querySelector(`[aria-label="${label}"]`)
@@ -146,15 +177,26 @@ function tick(ms = 200): Promise<void> {
 
 /** The inspector and watch states: an acolyte opened from the roster, and its watch tab. */
 async function driveMember(): Promise<void> {
-  if (state === 'inspector' || state === 'watch') {
+  const watching = state === 'watch' || state === 'comms-watch-gui'
+  if (state === 'comms-magos-gui') return draftToMagos()
+  if (state === 'inspector' || watching) {
     click(document.querySelector('.cult-chip[data-member-id="a1"]'))
     await tick()
   }
-  if (state === 'watch') {
-    click(buttonNamed('Watch terminal'))
+  if (watching) {
+    click(buttonNamed('Watch chat'))
     await tick(500)
     click(byLabel('Close inspector'))
   }
+}
+
+/** The `comms-magos-gui` state: the Magos's chat with a reply typed into its composer, not sent. */
+async function draftToMagos(): Promise<void> {
+  await tick(300)
+  const box = document.querySelector<HTMLTextAreaElement>('.agent-chat textarea')
+  if (box === null) return
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'Have Vox-4 report the IPC findings first.')
+  box.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 /** The pipeline states: the live tab with the order's recipients expanded, or a past run's pipeline opened. */
@@ -210,6 +252,70 @@ async function driveChamber(): Promise<void> {
   if (state === 'live' || state.startsWith('order-all') || state === 'sprite-inspector') await tick(state === 'live' ? 700 : 450)
 }
 
+/** Found a cult with Job hunt chosen: its charter template, four-slot roster and Documents section. */
+async function driveJobHunt(): Promise<void> {
+  click(byLabel('Found a cult'))
+  await tick()
+  click(document.querySelector('input[name="archetype"][value="job_hunt"]'))
+  await tick()
+  document.querySelector('.cult-roster')?.scrollIntoView({ block: 'start' })
+}
+
+/** The Found a cult dialog: its Documents section with staged documents (and a refused third), or Job hunt chosen. */
+async function driveFound(): Promise<void> {
+  // Each state spelled `state === '<name>'`, so the capture script finds it in this source.
+  if (state === 'found-job-hunt') return driveJobHunt()
+  if (!(state === 'found-documents' || state === 'found-documents-error')) return
+  cults.documentPicks = [{ ok: true, data: [
+    { stagedId: 'cd_01m8resume00000000000000000', name: 'David Gorden resume.pdf', mime: 'application/pdf', bytes: 184_320 },
+    { stagedId: 'cd_01m8cover000000000000000000', name: 'cover-letter.md', mime: 'text/markdown', bytes: 3_412 }
+  ] }]
+  if (state === 'found-documents-error') cults.documentPicks.push({ ok: false, error: { code: 'document_too_large', message: 'portfolio-reel.pdf is over 10 MiB.' } })
+  click(byLabel('Found a cult'))
+  await tick()
+  click(buttonNamed('Add documents…'))
+  await tick()
+  if (state === 'found-documents-error') click(buttonNamed('Add documents…'))
+  await tick()
+  document.querySelector('.cult-founding-files')?.scrollIntoView({ block: 'start' })
+}
+
+/**
+ * The Jobs tab of a Job hunt run: `jobs-board` scrolled to its end (In progress, Rejected and Withdrawn with their
+ * reasons), or `jobs-board-expanded` with the ready job opened to its verdicts and Markdown resume.
+ */
+async function driveJobs(): Promise<void> {
+  if (!jobsBoard) return
+  click(document.querySelector('#cult-tab-jobs'))
+  await tick(300)
+  if (jobsExport) return driveExport()
+  if (state === 'jobs-board') {
+    const slot = document.querySelector('.cult-jobs-slot')
+    slot?.scrollTo({ top: slot.scrollHeight })
+    return
+  }
+  click(document.querySelector('.cult-job[data-state="ready"] .cult-job-toggle'))
+  await tick()
+}
+
+/**
+ * The Export to epic dialog: `jobs-export` open on the database-mode folder, `jobs-export-repo-warning` with the
+ * repo-mode alpha chosen (the PII warning shown), and `jobs-exported` after the export, its Open epic offered.
+ */
+async function driveExport(): Promise<void> {
+  click(buttonNamed('Export to epic'))
+  await tick()
+  if (state === 'jobs-export-repo-warning') {
+    const select = document.querySelector<HTMLSelectElement>('.cult-job-export select')
+    if (select !== null) {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, WORK)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+  if (state === 'jobs-exported') click(buttonNamed('Export'))
+  await tick()
+}
+
 /** Real DOM clicks to reach the state. */
 async function drive(): Promise<void> {
   await tick(600)
@@ -223,11 +329,32 @@ async function drive(): Promise<void> {
   // The chamber's walk-ins settle before the capture.
   await tick(4000)
   await driveChamber()
+  await driveFound()
+  await driveJobs()
   document.getElementById('root')?.setAttribute('data-ready', state)
 }
 
+/**
+ * The `gallery-documents` state (DM-1139): a ticket's attachments, one PNG thumbnail beside a PDF and a Markdown chip,
+ * in a panel over the Cult page (the capture still records the room's rects under it).
+ */
+const GALLERY_DOCUMENTS: GalleryAttachment[] = [
+  { id: 'im_01m8gallerypng0000000000001', label: 'Board mockup', purpose: 'reference', mime: 'image/png', bytes: 48_211, width: 1280, height: 800 },
+  { id: 'im_01m8gallerypdf0000000000002', label: 'Resume.pdf', purpose: 'reference', mime: 'application/pdf', bytes: 86_016 },
+  { id: 'im_01m8gallerymd00000000000003', label: 'cover-letter.md', purpose: 'evidence', mime: 'text/markdown', bytes: 3_412 }
+]
+
+function galleryDocuments(): JSX.Element {
+  return (
+    <section aria-label="Ticket attachments" style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 100, padding: 24, background: 'var(--bg)', borderBottom: '1px solid var(--line-strong)' }}>
+      <h2>Attachments</h2>
+      <AttachmentGallery folderKey="0123456789abcdef0123456789abcdef" attachments={GALLERY_DOCUMENTS} />
+    </section>
+  )
+}
+
 const noop = (): void => undefined
-createRoot(document.getElementById('root') as HTMLElement).render(
+const cultPage = (
   <div className="app-shell">
     <Sidebar version="0.87.0" folders={[alpha]} lists={{ [alpha.path]: { status: 'ready', epics: [], error: null } }}
       selection={{ folderPath: alpha.path, epicId: null, agentPane: { kind: 'cult', cultId: 'cult_1' } }} agents={[agentView({ kind: 'omp' })]}
@@ -237,8 +364,9 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       onTrack={noop} onClone={noop} onAddAgent={noop} onSelectAgent={noop} onSelectCult={noop} onOpenCultMember={noop} onAgentStatus={noop}
       onSelectFolder={noop} onSelectEpic={noop} kanbanCounts={{}} onSelectKanban={noop} onRequestUntrack={noop} />
     <main className="app-main" aria-label="Workspace">
-      <CultPage cultId="cult_1" agentName="OMP" kit={xtermKit} scheduler={browserScheduler} />
+      <CultPage cultId="cult_1" agentName="OMP" scheduler={browserScheduler} />
     </main>
   </div>
 )
+createRoot(document.getElementById('root') as HTMLElement).render(<>{cultPage}{state === 'gallery-documents' ? galleryDocuments() : null}</>)
 void drive()

@@ -1,7 +1,7 @@
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createGitRepo, type GitRepo } from './gitRepo'
+import { createGitRepo, importGitRepo, type GitRepo } from './gitRepo'
 import { createTempRepo, type TempRepo } from './tempRepo'
 import { thrownBy } from './thrownBy'
 
@@ -218,5 +218,35 @@ describe('createGitRepo: creating the temp folder', () => {
 
     expect(thrown).toBe(failure)
     expect(temp.attempts()).toBe(3)
+  })
+})
+
+describe('importGitRepo: a history written by one git fast-import', () => {
+  it('builds what createGitRepo and the same steps would: commits, branches, checkout, origin, and a working commit', () => {
+    const { repo, commits } = importGitRepo(
+      [{ commit: 'base' }, { branch: 'feature' }, { commit: 'one' }, { commit: 'two', files: { 'notes.txt': 'n\n' } }, { switchTo: 'main' }],
+      { origin: 'https://example.com/r.git' }
+    )
+    track(repo)
+    const [base, one, two] = commits
+    expect(repo.git('log', '--format=%s', 'main')).toBe('base\ninitial commit')
+    expect(repo.rev('main')).toBe(base)
+    expect(repo.git('rev-list', '--parents', '-n', '1', 'feature')).toBe(`${two} ${one}`)
+    expect(repo.git('rev-list', '--parents', '-n', '1', one ?? '')).toBe(`${one} ${base}`)
+    expect(repo.git('branch', '--show-current')).toBe('main')
+    expect(repo.git('status', '--porcelain')).toBe('')
+    expect(repo.git('show', 'feature:notes.txt')).toBe('n')
+    expect(repo.git('show', 'feature:file-3.txt')).toBe('one\n3')
+    expect(repo.git('remote', 'get-url', 'origin')).toBe('https://example.com/r.git')
+    expect(repo.commit('next')).toBe(repo.rev('HEAD'))
+    expect(repo.git('show', 'HEAD:file-4.txt')).toBe('next\n4')
+  })
+
+  it('checks out the branch the steps end on', () => {
+    const { repo, commits } = importGitRepo([{ branch: 'sprint' }, { commit: 'on sprint' }])
+    track(repo)
+    expect(repo.git('branch', '--show-current')).toBe('sprint')
+    expect(repo.rev('HEAD')).toBe(commits[0])
+    expect(repo.git('rev-list', '--count', 'main')).toBe('1')
   })
 })

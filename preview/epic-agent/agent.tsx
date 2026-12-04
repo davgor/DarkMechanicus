@@ -62,6 +62,8 @@ interface StateDef {
   chatId?: string
   /** The `chat` mount's chat record (its role names the Antics lead); a run's orchestrator (the Magos) when unset. */
   chat?: RailChat
+  /** The `chat` mount's chat is watched only: no composer, model chip, Terminal, Stop or prompt answers. */
+  watchOnly?: true
   /**
    * Whether the state seeks its Antics scene (`seekScene`): its animation frames are parked from the first script on and
    * run only on the simulated clock, so the frame it captures depends on the seed, never on the host.
@@ -2041,6 +2043,13 @@ const STATES: Record<string, StateDef> = {
     reach: reachGraph
   },
   ...agentStates,
+  'chat-watch-only': {
+    mount: 'models',
+    chat: { role: 'worker' },
+    watchOnly: true,
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: scenarios.approval.snapshot } },
+    reach: async () => { await until(() => $('.agent-chat-watch-only') && $('.agent-prompt-readonly'), 'the Watch only badge and the read-only prompt') }
+  },
   'chat-rail': {
     mount: 'chat',
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: scenarios.tree.snapshot } },
@@ -3241,14 +3250,14 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
  * scene) and the chat record `chat` (a run's orchestrator unless a state sets one), inside the app's Appearance provider
  * with the state's backdrop (`antics` unless it sets one).
  */
-function folderChat(context: Seeded, modelCatalog: ChatModelCatalog | null, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' } }: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
+function folderChat(context: Seeded, modelCatalog: ChatModelCatalog | null, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' }, watchOnly }: Pick<StateDef, 'chatId' | 'chat' | 'watchOnly'>): JSX.Element {
   const dm = new FakeDm()
   dm.agentChat = context.chatApi
   dm.settings.appearance = { version: 1, backdrop: context.backdrop }
   window.dm = dm
   return <ClockContext.Provider value={context.clock}><AppearanceProvider><div className="preview-chat">
     <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip={modelCatalog === 'codex' ? 'Magos · Codex' : 'Magos · Skitarii'}
-      context="dark-mechanicus" api={context.chatApi} rail="toggle" chat={chat} modelCatalog={modelCatalog} />
+      context="dark-mechanicus" api={context.chatApi} rail="toggle" chat={chat} modelCatalog={modelCatalog} watchOnly={watchOnly} />
   </div></AppearanceProvider></ClockContext.Provider>
 }
 
@@ -3262,7 +3271,7 @@ function settingsPage(mount: 'settings' | 'appearance', context: Seeded): JSX.El
   </div></AppearanceProvider></ToastProvider>
 }
 
-function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
+function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatId' | 'chat' | 'watchOnly'>): JSX.Element {
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }

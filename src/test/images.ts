@@ -44,3 +44,8 @@ export function webpBytes(width: number, height: number, flavour: 'VP8X' | 'VP8L
   }
   return bytes
 }
+
+/** A minimal PDF (DM-1137): the `%PDF-` header, a body and the `%%EOF` trailer the intake looks for in the last 1 KiB. */
+export function pdfBytes(body = 'resume'): Buffer {
+  return Buffer.from(`%PDF-1.7\n${body}\ntrailer\n%%EOF\n`, 'latin1')
+}
