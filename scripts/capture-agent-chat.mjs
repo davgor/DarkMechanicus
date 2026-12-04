@@ -49,7 +49,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'model-picker', 'model-picker-epic',
-  'new-chat-model', 'start-run-model', 'lexmechanic-model',
+  'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
   'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -381,7 +381,13 @@ const DIALOG_CHECKS = [
 const roleCards = (o) => Array.isArray(o.rolePicker?.cards) ? o.rolePicker.cards : []
 /** Each role card as [name, checked, disabled reason], for the epic Agent tab's picker states. */
 const cardStates = (o) => JSON.stringify(roleCards(o).map((card) => [card.name, card.checked, card.reason ?? null]))
-/** What every shown role picker must hold: two labelled illustrations, frosted cards and no clipped text. */
+/** The selection colour (`--ring`, #ea4134) as Chromium computes a border colour. */
+const RING = 'rgb(234, 65, 52)'
+/** The selected border (DM-1188): the checked enabled card alone is ringed, so the person can see which role is chosen. */
+const RING_CHECK = ['the checked enabled card alone has a border in the selection colour', (o) => roleCards(o).length === 2
+  && roleCards(o).every((card) => (card.borderColor === RING) === (card.checked && card.reason === null)),
+(o) => JSON.stringify(roleCards(o).map((card) => [card.name, card.checked, card.reason ?? null, card.borderColor]))]
+/** What every shown role picker must hold: two labelled illustrations, frosted cards, no clipped text and the selected border. */
 const ROLE_CARD_CHECKS = [
   ['each card holds its own labelled illustration, at least 96 px square', (o) => roleCards(o).length === 2
     && new Set(roleCards(o).map((card) => card.art)).size === 2
@@ -389,8 +395,11 @@ const ROLE_CARD_CHECKS = [
   (o) => JSON.stringify(roleCards(o).map((card) => [card.art, card.artWidth, card.artHeight]))],
   ['both cards are frosted glass', (o) => roleCards(o).length === 2 && roleCards(o).every(frosted)],
   ['no card clips its text or leaves the window', (o) => roleCards(o).length === 2 && roleCards(o).every((card) => card.clipped === false)],
-  ['the role names read Magos then Lexmechanic', (o) => JSON.stringify(o.roleNames) === '["Magos","Lexmechanic"]', (o) => JSON.stringify(o.roleNames)]
+  ['the role names read Magos then Lexmechanic', (o) => JSON.stringify(o.roleNames) === '["Magos","Lexmechanic"]', (o) => JSON.stringify(o.roleNames)],
+  RING_CHECK
 ]
+/** The Start run dialog's agent rows (`AgentChoice`), or none. */
+const agentRows = (o) => Array.isArray(o.agentChoice) ? o.agentChoice : []
 /** The agent-composer state's composers, or none. */
 const composersOf = (o) => Array.isArray(o.composers) ? o.composers : []
 /** Which of Send and Stop a composer shows: `send`, `stop`, `both` or `none`. */
@@ -585,7 +594,8 @@ const STATE_CHECKS = {
   'agent-empty': [
     ['no plan graph, list or scorecard', (o) => !o.planGraph && !o.planList && !o.scorecard],
     ['the Magos card shows the active run’s reason and Lexmechanic is checked', (o) => cardStates(o)
-      === '[["Magos",false,"A run is active; its Magos is in the list"],["Lexmechanic",true,null]]', cardStates]
+      === '[["Magos",false,"A run is active; its Magos is in the list"],["Lexmechanic",true,null]]', cardStates],
+    RING_CHECK
   ],
   'epic-agent-picker': [
     ['the empty Agent tab’s radios are Magos (checked) then Lexmechanic, both enabled', (o) => cardStates(o)
@@ -803,6 +813,11 @@ const STATE_CHECKS = {
   ],
   'new-chat-model': [...startModelChecks('Model', 'Start a new chat', 'Sonnet 5.5', 'Low'), ...ROLE_PICKER_CHECKS],
   'start-run-model': startModelChecks('Model', 'Start run', 'GPT-6 Astra', 'High'),
+  'start-run-agents': [
+    ['the Start run dialog lists Claude Code (checked) and Skitarii, only the checked row bordered in the selection colour (DM-1188)',
+      (o) => JSON.stringify(agentRows(o).map((row) => [row.name, row.checked, row.borderColor === RING]))
+        === '[["Skitarii",false,false],["Claude Code",true,true]]', (o) => JSON.stringify(agentRows(o))]
+  ],
   'lexmechanic-model': startModelChecks('Lexmechanic model', null, 'Opus 5.5', 'Max'),
   'epic-agent-tabs': [
     ['the tab strip reads Magos (selected, no ✕) then Lexmechanic (unread dot, ✕), above the chat', (o) => JSON.stringify(o.agentTabs?.tabs)

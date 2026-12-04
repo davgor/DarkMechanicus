@@ -41,9 +41,11 @@
 }
 
 /* The active tab takes the chat header's glass (its own .glass class, so the fallbacks turn both solid together) and
-   covers the strip's line, so the two read as one. */
+   covers the strip's line, so the two read as one. Two classes, and its own radius again: `.glass` (styles.css, loaded
+   after this sheet) would otherwise round the bottom corners too. */
 .ats-tab.is-active {
   border-color: var(--line);
+  border-radius: 8px 8px 0 0;
   box-shadow: none;
   color: var(--ink);
 }
