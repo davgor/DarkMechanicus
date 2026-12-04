@@ -1,0 +1,12 @@
+{
+  "mflux_version": "0.24.0",
+  "model": "black-forest-labs/FLUX.2-klein-4B",
+  "base_model": null,
+  "quantize": 8,
+  "seed": 42,
+  "steps": 4,
+  "width": 1024,
+  "height": 1024,
+  "generation_time_seconds": 57.2,
+  "prompt": "A stylised young blacksmith character with chunky game-ready proportions, standing in a relaxed neutral pose with arms slightly away from the body, brass goggles pushed up on the forehead, a leather apron over a rolled-sleeve shirt, heavy boots and a hammer on the belt. Single subject shown whole in a three-quarter front view, centred, filling about 75% of the frame, nothing cropped. Plain flat uniform neutral light grey background, no floor, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text."
+}

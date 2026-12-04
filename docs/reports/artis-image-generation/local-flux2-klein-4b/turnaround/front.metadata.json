@@ -1,0 +1,15 @@
+{
+  "mflux_version": "0.24.0",
+  "model": "black-forest-labs/FLUX.2-klein-4B",
+  "base_model": null,
+  "quantize": 8,
+  "seed": 42,
+  "steps": 4,
+  "width": 1024,
+  "height": 1024,
+  "generation_time_seconds": 105.01,
+  "image_paths": [
+    "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+  ],
+  "prompt": "The same stylised brass servo-skull desk lantern as in the reference image, identical design, parts, proportions, materials and colours, shown as a single straight front view facing the camera, orthographic camera at mid height, whole object centred with margin, plain flat neutral light grey background, no shadow, no text."
+}

@@ -1,0 +1,12 @@
+{
+  "mflux_version": "0.24.0",
+  "model": "black-forest-labs/FLUX.2-klein-4B",
+  "base_model": null,
+  "quantize": 8,
+  "seed": 42,
+  "steps": 4,
+  "width": 1024,
+  "height": 1024,
+  "generation_time_seconds": 51.87,
+  "prompt": "A small four-legged salamander-like creature with a long curled tail, smooth wet skin in teal and orange, mossy armoured plates along its back and large friendly eyes. Single subject shown whole in a three-quarter front view, centred, filling about 75% of the frame, nothing cropped. Plain flat uniform neutral light grey background, no floor, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text."
+}
