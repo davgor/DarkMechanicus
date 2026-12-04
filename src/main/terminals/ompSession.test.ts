@@ -1,9 +1,11 @@
 /** How an OMP chat's session id is read from its own session folder, and the overlay that skips the Setup wizard. */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { OMP_CONFIG_OVERLAY, OMP_MAGOS_OVERLAY, ompFilePaths, ompSessionId, removeOmpFolder, writeOmpFiles } from './ompSession'
+import { parse } from 'yaml'
+import type { ChatRole } from '../../shared/agents/chat'
+import { OMP_CONFIG_OVERLAY, OMP_WORKER_MODELS_ROLE, ompFilePaths, ompSessionId, ompWorkerCatalogPath, removeOmpFolder, writeOmpFiles } from './ompSession'
 
 const A = '01a19f51-856e-7612-8d38-0de416901104'
 const B = '01a19f99-0000-7000-8000-00000000abcd'
@@ -72,8 +74,9 @@ describe('writeOmpFiles', () => {
 
   it("lets only an orchestrator chat's task tool pick each subagent's model (task.perCallModel on)", async () => {
     const magos = await writeOmpFiles(root, CHAT, { fresh: false, role: 'orchestrator' })
-    expect(readFileSync(magos.config, 'utf8')).toBe(`${OMP_CONFIG_OVERLAY}task:\n  perCallModel: "on"\n`)
-    expect(OMP_MAGOS_OVERLAY).toBe('task:\n  perCallModel: "on"\n')
+    const text = readFileSync(magos.config, 'utf8')
+    expect(text.startsWith(OMP_CONFIG_OVERLAY)).toBe(true)
+    expect(parse(text)).toMatchObject({ task: { perCallModel: 'on' } })
     for (const role of ['planner', 'worker', 'reviewer'] as const) {
       const other = await writeOmpFiles(root, CHAT, { fresh: false, role })
       expect(readFileSync(other.config, 'utf8'), role).toBe(OMP_CONFIG_OVERLAY)
@@ -126,5 +129,76 @@ describe('removeOmpFolder', () => {
 
     expect(existsSync(kept.sessionDir)).toBe(true)
     expect(existsSync(join(root, 'agents', 'omp'))).toBe(true)
+  })
+})
+
+const MODELS = ['anthropic/claude-haiku-5-5', 'openai-codex/gpt-6.2-sol', 'apple/on-device']
+/** OMP 19.2's built-in roles and those it never takes grants from: the grant role is none of them. */
+const OMP_ROLES = ['default', 'smol', 'slow', 'vision', 'plan', 'commit', 'tiny', 'memory', 'task', 'advisor', 'widget', 'image', 'web', 'speech', 'dictation', 'judge']
+
+/** Writes a `register_host` input listing `models` where Start run writes the chat's catalog. */
+function catalog(models: readonly string[], chatId = CHAT): void {
+  const path = ompWorkerCatalogPath(root, chatId)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify({
+    hostId: 'omp', hostType: 'omp', catalogRevision: 'omp-1', tools: ['shell'], canSelectWorkerModel: true,
+    models: models.map((id) => ({ id, label: id, reasoningLevels: ['routine'], modalities: ['text'], contextWindowTokens: 1000, skills: [], costTier: null, latencyTier: null }))
+  }))
+}
+
+/** The overlay a start of the chat in `role` writes, parsed as YAML. */
+async function overlay(role: ChatRole, fresh = false): Promise<Record<string, unknown>> {
+  const files = await writeOmpFiles(root, CHAT, { fresh, role })
+  return parse(readFileSync(files.config, 'utf8')) as Record<string, unknown>
+}
+
+/**
+ * OMP 19.2 approves a per-call model only when a chat role configured outside project settings names it
+ * (`task/model-approval.ts`); `task.perCallModel: on` alone approves nothing but the parent's own model. So an
+ * orchestrator's overlay names every model of its `host-catalog.json` in one role of its own.
+ */
+describe('writeOmpFiles: worker-model grants', () => {
+  it("grants every model of an orchestrator's catalog through one role of its own, beside perCallModel on", async () => {
+    catalog(MODELS)
+
+    const parsed = await overlay('orchestrator')
+
+    expect(parsed.task).toEqual({ perCallModel: 'on' })
+    expect(parsed.modelRoles).toEqual({ [OMP_WORKER_MODELS_ROLE]: MODELS })
+    expect(OMP_ROLES).not.toContain(OMP_WORKER_MODELS_ROLE)
+    expect(parsed).toMatchObject(parse(OMP_CONFIG_OVERLAY) as Record<string, unknown>)
+  })
+
+  it('grants the catalog again on every start, a resume and a fresh start alike', async () => {
+    catalog(MODELS)
+    session(ompFilePaths(root, CHAT).sessionDir, '2026-11-03T02-51-22-350Z', A)
+
+    expect((await overlay('orchestrator', false)).modelRoles).toEqual({ [OMP_WORKER_MODELS_ROLE]: MODELS })
+    expect((await overlay('orchestrator', true)).modelRoles).toEqual({ [OMP_WORKER_MODELS_ROLE]: MODELS })
+  })
+
+  it('grants no model to an orchestrator with no catalog, or with one that is not a register_host input', async () => {
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+
+    const path = ompWorkerCatalogPath(root, CHAT)
+    writeFileSync(path, '{"models": "not a list"}')
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+    writeFileSync(path, 'not json')
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+  })
+
+  it('grants no model to a planner, worker or reviewer chat, even beside a catalog', async () => {
+    catalog(MODELS)
+    for (const role of ['planner', 'worker', 'reviewer'] as const) {
+      const parsed = await overlay(role)
+      expect(parsed, role).not.toHaveProperty('modelRoles')
+      expect(parsed, role).not.toHaveProperty('task')
+    }
+  })
+
+  it("reads only the chat's own catalog", async () => {
+    catalog(MODELS, 'ch_01hyyyyyyyyyyyyyyyyyyyyyyy')
+
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
   })
 })
