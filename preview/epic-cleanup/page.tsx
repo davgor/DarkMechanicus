@@ -85,7 +85,7 @@ async function drive(): Promise<void> {
     await until(() => (document.querySelector('.dialog') === null ? true : null))
     await until(() => ([...document.querySelectorAll('aside *')].some(n => n.textContent === 'Planner · Checkout redesign') ? null : true))
   }
-  if (state.startsWith('sidebar')) (await until(() => document.querySelector('.folder .chat-list'))).scrollIntoView({ block: 'center' })
+  if (state.startsWith('sidebar')) await until(() => document.querySelector('.folder .chat-list'))
   await document.fonts.ready
   await sleep(400)
   document.getElementById('root')?.setAttribute('data-ready', state)

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -90,8 +90,12 @@ function rig(chats: ChatRecord[], patch: Partial<Rig> = {}): Rig {
 }
 
 function cleanupOf(state: Rig) {
+  return createEpicChatCleanup(depsOf(state))
+}
+
+function depsOf(state: Rig): Parameters<typeof createEpicChatCleanup>[0] {
   const find = (ref: ChatRef): ChatRecord | null => state.chats.find(c => c.id === ref.id && c.folder === ref.folder) ?? null
-  return createEpicChatCleanup({
+  return {
     folders: { list: () => state.folders, resolve: path => (state.folders.some(f => f.path === path) ? path : null) },
     store: {
       listChats: path => state.chats.filter(c => c.folder === path),
@@ -133,7 +137,7 @@ function cleanupOf(state: Rig) {
     markers: state.markers,
     push: event => state.pushed.push(event),
     onUnexpectedError: error => state.errors.push(error)
-  })
+  }
 }
 
 const ALL = [PLANNER, MAGOS, BOARD, TRANSFER, ARCHIVED, REPAIR, CULT, CARD, CARD_TALK, ELSEWHERE, LOOSE]
@@ -152,9 +156,8 @@ describe('epicChats (c1, c6)', () => {
     expect(found).toEqual([])
   })
 
-  it('treats a run lookup that fails as not the epic', async () => {
-    const found = await epicChats([MAGOS, chat('twin', { runId: RUN })], EPIC, async () => { throw new Error('locked') })
-    expect(found).toEqual([])
+  it('rejects when a run lookup fails, never treating the run as another epic’s', async () => {
+    await expect(epicChats([MAGOS, chat('twin', { runId: RUN })], EPIC, async () => { throw new Error('locked') })).rejects.toThrow('locked')
   })
 })
 
@@ -195,6 +198,9 @@ describe('pending prompts', () => {
     expect(await cleanupOf(state).pending()).toEqual([])
   })
 
+})
+
+describe('pending prompts: queueing and failures', () => {
   it('queues several completed epics oldest first, across folders, one prompt each (c5)', async () => {
     const state = rig([PLANNER, chat('beta', { folder: OTHER, epicId: LATER })], {
       folders: [folder(FOLDER), folder(OTHER), folder('/work/world', { forgeWorld: { version: 1, owner: 'me', projects: [], syncMinutes: 5 } }), folder('/work/gone', { available: false })],
@@ -204,6 +210,17 @@ describe('pending prompts', () => {
       }
     })
     expect((await cleanupOf(state).pending()).map(p => [p.folder, p.epicId])).toEqual([[OTHER, LATER], [FOLDER, EPIC]])
+  })
+
+  it('does not mark an epic with only run-bound chats asked when its run lookup fails, and asks once it succeeds', async () => {
+    const state = rig([MAGOS])
+    let failing = true
+    const cleanup = createEpicChatCleanup({ ...depsOf(state), runEpic: async () => { if (failing) throw new Error('database is locked'); return EPIC } })
+    expect(await cleanup.pending()).toEqual([])
+    expect(state.markers.prompted(EPIC)).toBe(false)
+    expect(state.errors).toHaveLength(1)
+    failing = false
+    expect((await cleanup.pending()).map(p => p.epicId)).toEqual([EPIC])
   })
 
   it('reports an unreadable folder and still prompts for the others', async () => {
@@ -276,6 +293,16 @@ describe('cleaning up: refusals and Keep', () => {
     await expect(cleanup.cleanUp({ folder: OTHER, epicId: EPIC, action: 'keep', chatIds: [] })).rejects.toMatchObject({ code: 'unauthorized' })
     await expect(cleanup.cleanUp({ folder: FOLDER, epicId: EPIC, action: 'burn', chatIds: [] })).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(cleanup.cleanUp({ folder: FOLDER, epicId: 'tk_1', action: 'keep', chatIds: [] })).rejects.toMatchObject({ code: 'invalid_input' })
+  })
+
+  it('refuses a tracked folder swapped for a symlink to another directory, as every chat channel does', async () => {
+    const real = join(dir, 'real')
+    const swapped = join(dir, 'swapped')
+    mkdirSync(real)
+    symlinkSync(real, swapped)
+    const state = rig(ALL, { folders: [folder(swapped)] })
+    await expect(cleanupOf(state).cleanUp({ folder: swapped, epicId: EPIC, action: 'keep', chatIds: [] })).rejects.toMatchObject({ code: 'not_found' })
+    expect(state.markers.prompted(EPIC)).toBe(false)
   })
 })
 

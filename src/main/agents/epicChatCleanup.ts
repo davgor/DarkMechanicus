@@ -24,7 +24,7 @@ import { chatIdSchema, type ChatRecord } from '../../shared/agents/chat'
 import type { ChatPushEvent, EpicCleanupChatResult, EpicCleanupPrompt } from '../../shared/agents/chatApi'
 import type { CommandResult, TrackedFolderView } from '../../shared/desktop/api'
 import type { EpicSummaryView } from '../../shared/domain/views'
-import { answer, folderSchema } from './chatHandlers'
+import { answer, chatFolder, folderSchema } from './chatHandlers'
 import type { ChatRecords } from './chatRecords'
 import type { ChatRef, ChatStore } from './chatStore'
 
@@ -67,7 +67,9 @@ export function createEpicPromptMarkers(db: Pick<Db, 'get' | 'run'>, now: () => 
 
 /**
  * The chats of `chats` associated with the epic (see the module comment). `runEpic` answers the epic a run belongs
- * to (null when it is unknown); it is asked once per run id, and only for chats no epic field already decides.
+ * to (null when there is no such run); it is asked once per run id, and only for chats no epic field already decides.
+ * A lookup that fails rejects the whole answer: it never counts as "not this epic", so an epic is not marked asked
+ * on a transient read failure.
  */
 export async function epicChats(
   chats: readonly ChatRecord[],
@@ -78,7 +80,7 @@ export async function epicChats(
   const epicOfRun = (runId: string): Promise<string | null> => {
     let found = runs.get(runId)
     if (found === undefined) {
-      found = runEpic(runId).catch(() => null)
+      found = runEpic(runId)
       runs.set(runId, found)
     }
     return found
@@ -168,8 +170,8 @@ async function handleChat(deps: Deps, chat: ChatRecord, action: 'archive' | 'del
 
 async function cleanUp(deps: Deps, input: unknown): Promise<EpicCleanupChatResult[]> {
   const request = parseInput(cleanUpSchema, input, 'epic chat cleanup')
-  const folder = deps.folders.resolve(request.folder)
-  if (folder === null) throw new DomainError('unauthorized', 'That folder is not tracked.')
+  // The same gate as every other chat channel: tracked, and not a path swapped for a symlink to another directory.
+  const folder = chatFolder({ registry: deps.folders }, request.folder)
   deps.markers.markPrompted(request.epicId)
   if (request.action === 'keep') return []
   const chats = new Map((await associated(deps, folder, request.epicId)).map(chat => [chat.id, chat]))

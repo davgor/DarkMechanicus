@@ -1,6 +1,6 @@
 /**
  * DM-1187 screenshots: `node docs/verification/DM-1187/capture.mjs`. Builds `preview/epic-cleanup` (the real App over
- * the renderer fakes, invented fixtures), serves it, and captures each state at 1280x800 in the repo's Electron through
+ * the renderer fakes, invented fixtures), serves it, and captures each state (1280x800; the sidebar pair at 1280x1080) in the repo's Electron through
  * the existing offscreen capture entry (`scripts/capture-cult-page.electron.cjs`), writing PNGs beside this file.
  */
 import { spawn } from 'node:child_process'
@@ -16,7 +16,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..', '..', '..')
 const PREVIEW = join(REPO, 'preview', 'epic-cleanup')
 const STATES = ['prompt', 'confirm-delete', 'delete-error', 'sidebar-before', 'sidebar-after-archive']
-const viewport = { width: 1280, height: 800 }
+// The sidebar pair is taller so both show the Folders header and every chat without scrolling, like for like.
+const viewportOf = state => (state.startsWith('sidebar') ? { width: 1280, height: 1080 } : { width: 1280, height: 800 })
 
 const outDir = mkdtempSync(join(tmpdir(), 'dm1187-build-'))
 const userData = mkdtempSync(join(tmpdir(), 'dm1187-electron-'))
@@ -24,7 +25,7 @@ const config = { configFile: join(PREVIEW, 'vite.config.ts'), root: PREVIEW, log
 await build(config)
 const server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } })
 const base = `${server.resolvedUrls.local[0]}page.html`
-const plan = STATES.map(state => ({ state, viewport, file: `DM-1187-${state}.png` }))
+const plan = STATES.map(state => ({ state, viewport: viewportOf(state), file: `DM-1187-${state}.png` }))
 const payload = Buffer.from(JSON.stringify({ base, out: HERE, plan, deadlineMs: 20_000, selectors: { dialog: '.dialog' } })).toString('base64')
 const electron = createRequire(import.meta.url)('electron')
 const child = spawn(electron, [join(REPO, 'scripts', 'capture-cult-page.electron.cjs'), `--user-data-dir=${userData}`, `--capture-config=${payload}`],

@@ -5,7 +5,8 @@ import type { EpicCleanupPrompt } from '../../../shared/agents/chatApi'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { chatRecord } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
-import { useEpicCleanup } from '../app/useEpicCleanup'
+import { ManualScheduler } from '../__mocks__/manualScheduler'
+import { EPIC_CLEANUP_POLL_MS, useEpicCleanup } from '../app/useEpicCleanup'
 import { EpicCleanupDialog } from './EpicCleanupDialog'
 
 const FOLDER = '/home/u/code/alpha'
@@ -23,9 +24,11 @@ const SECOND: EpicCleanupPrompt = { folder: FOLDER, epicId: 'ep_2', epicTitle: '
 const KEEP = { folder: FOLDER, epicId: 'ep_1', action: 'keep', chatIds: [] }
 
 let dm: FakeDm
+let scheduler: ManualScheduler
 
 beforeEach(() => {
   dm = new FakeDm()
+  scheduler = new ManualScheduler()
   dm.chats.chats = PROMPT.chats.map(chat => chatRecord({ id: chat.id, title: chat.title, role: chat.role, folder: FOLDER }))
   window.dm = dm
 })
@@ -38,7 +41,7 @@ const press = (name: string): void => {
 
 /** The App's wiring: the queue, and one dialog at a time keyed by its epic. */
 function Host({ completed = '' }: { completed?: string }): JSX.Element | null {
-  const queue = useEpicCleanup(completed, () => {})
+  const queue = useEpicCleanup(completed, scheduler, () => {})
   return queue.current === null ? null : (
     <EpicCleanupDialog key={queue.current.epicId} prompt={queue.current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={queue.done} />
   )
@@ -107,14 +110,39 @@ describe('EpicCleanupDialog', () => {
 })
 
 describe('EpicCleanupDialog: refusals, Keep and closing', () => {
-  it('shows a refused request and stays open', async () => {
-    dm.chats.cleanups = [PROMPT]
+  it('shows a refused Archive with Close, and Close or Escape ends the prompt (never holds the window)', async () => {
+    dm.chats.cleanups = [PROMPT, SECOND]
     dm.chats.failures.cleanUpEpic = { code: 'unauthorized', message: 'That folder is not tracked.' }
     await mount()
     press('Archive')
     await settle()
+    expect(screen.getByRole('dialog', { name: 'The chats could not be archived' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('That folder is not tracked.')
-    expect(screen.getByRole('dialog', { name: 'Epic complete: tidy up its agent chats?' })).toBeTruthy()
+    press('Close')
+    await settle()
+    // The next queued epic is shown: the refused one no longer holds the queue.
+    expect(screen.getByText(/Search filters” is complete/)).toBeTruthy()
+    press('Delete…')
+    press('Delete chats')
+    await settle()
+    expect(screen.getByRole('dialog', { name: 'The chats could not be deleted' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+})
+
+describe('EpicCleanupDialog: refused Keep and closing', () => {
+  it('a refused Keep, or a refused close by Escape, still ends the prompt', async () => {
+    dm.chats.cleanups = [PROMPT, SECOND]
+    dm.chats.failures.cleanUpEpic = { code: 'unauthorized', message: 'That folder is not tracked.' }
+    await mount()
+    press('Keep')
+    await settle()
+    expect(screen.getByText(/Search filters” is complete/)).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('Keep, or closing the dialog, keeps every chat and is not asked again (c4)', async () => {
@@ -179,6 +207,8 @@ describe('EpicCleanupDialog: failures', () => {
     await act(async () => { reject(new Error('IPC closed')); await promise.catch(() => undefined) })
     expect(screen.getByRole('alert').textContent).toBe('IPC closed')
     expect(done).toEqual([])
+    press('Close')
+    expect(done).toEqual(['done'])
   })
 })
 
@@ -214,12 +244,24 @@ describe('useEpicCleanup', () => {
   })
 })
 
+describe('useEpicCleanup: periodic re-query', () => {
+  it('asks main again every minute, so an epic of a collapsed or unselected folder is still asked about', async () => {
+    await mount('')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    dm.chats.cleanups = [PROMPT]
+    act(() => scheduler.fireIntervals(EPIC_CLEANUP_POLL_MS))
+    await settle()
+    expect(screen.getByRole('dialog', { name: 'Epic complete: tidy up its agent chats?' })).toBeTruthy()
+    expect(dm.chats.calls.filter(call => call.method === 'epicCleanups')).toHaveLength(2)
+  })
+})
+
 describe('useEpicCleanup: failed reads', () => {
   it('reports a failed read and shows nothing', async () => {
     const errors: unknown[] = []
     dm.chats.failures.epicCleanups = { code: 'internal', message: 'boom' }
     function Reporting(): null {
-      useEpicCleanup('', error => errors.push(error))
+      useEpicCleanup('', scheduler, error => errors.push(error))
       return null
     }
     render(<Reporting />)
@@ -237,7 +279,7 @@ describe('useEpicCleanup: failed reads', () => {
     const errors: unknown[] = []
     dm.chats.epicCleanups = () => Promise.reject(new Error('bridge gone'))
     function Reporting(): null {
-      useEpicCleanup('', error => errors.push(error))
+      useEpicCleanup('', scheduler, error => errors.push(error))
       return null
     }
     render(<Reporting />)
@@ -251,7 +293,7 @@ describe('useEpicCleanup: failed reads', () => {
     const errors: unknown[] = []
     dm.chats.epicCleanups = () => promise
     function Reporting(): null {
-      useEpicCleanup('', error => errors.push(error))
+      useEpicCleanup('', scheduler, error => errors.push(error))
       return null
     }
     const view = render(<Reporting />)
