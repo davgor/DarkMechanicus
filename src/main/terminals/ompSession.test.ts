@@ -75,7 +75,7 @@ describe('writeOmpFiles', () => {
   it("lets only an orchestrator chat's task tool pick each subagent's model (task.perCallModel on)", async () => {
     const magos = await writeOmpFiles(root, CHAT, { fresh: false, role: 'orchestrator' })
     const text = readFileSync(magos.config, 'utf8')
-    expect(text.startsWith(OMP_CONFIG_OVERLAY)).toBe(true)
+    expect(text).toBe(`${OMP_CONFIG_OVERLAY}task:\n  perCallModel: "on"\n`)
     expect(parse(text)).toMatchObject({ task: { perCallModel: 'on' } })
     for (const role of ['planner', 'worker', 'reviewer'] as const) {
       const other = await writeOmpFiles(root, CHAT, { fresh: false, role })

@@ -255,6 +255,7 @@ describe('the Skitarii worker-model catalog guidance', () => {
     expect(body).toContain('"model": "anthropic/claude-haiku-5-5:low"')
     expect(body).toContain('`task.perCallModel: on`')
     expect(body).toContain('`darkmechanicus-workers`')
+    expect(body).toMatch(/register again with a new `catalogRevision`/)
     expect(body).toMatch(/register again with `canSelectWorkerModel: false` and a new `catalogRevision`/)
   })
 })
