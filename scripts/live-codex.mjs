@@ -94,8 +94,10 @@ export class CodexTap {
     this.fs.appendFileSync(this.config.log, `${JSON.stringify({ at: Date.now(), ...entry })}\n`)
   }
 
-  isCodex(file) {
-    return /^codex(?:\.exe)?$/i.test(this.path.win32.basename(file))
+  /** A Codex program: `codex(.exe)`, or in a rehearsal (`config.rehearse`) the fake's `codex.js` its `codex.cmd` runs. */
+  isCodex(file, command = '') {
+    if (/^codex(?:\.exe)?$/i.test(this.path.win32.basename(file))) return true
+    return this.config.rehearse === true && /[\\/]codex\.js"?(?:\s|$)/i.test(command)
   }
 
   reply(message) {
@@ -104,7 +106,7 @@ export class CodexTap {
 
   /** A direct `codex app-server` spawn, or the Windows job supervisor whose first stdin write names the real command. */
   spawned(child, file, args) {
-    if (this.isCodex(file) && args[0] === 'app-server') return this.attach(child, file, args.join(' '))
+    if (this.isCodex(file, args.join(' ')) && args.slice(0, 2).includes('app-server')) return this.attach(child, file, args.join(' '))
     if (!/powershell(?:\.exe)?$/i.test(file) || !args.includes('-EncodedCommand') || !child.stdin) return undefined
     const write = child.stdin.write
     const tap = this
@@ -122,7 +124,7 @@ export class CodexTap {
     const fileEnd = 12 + chunk.readUInt32LE(4)
     const file = chunk.toString('utf8', 12, fileEnd)
     const command = chunk.toString('utf8', fileEnd, fileEnd + chunk.readUInt32LE(8))
-    if (this.isCodex(file) && /(?:^|[\s"])app-server(?:["\s]|$)/.test(command)) this.attach(child, file, command)
+    if (this.isCodex(file, command) && /(?:^|[\s"])app-server(?:["\s]|$)/.test(command)) this.attach(child, file, command)
   }
 
   /** Logs the app-server's frames both ways, and takes the tap's own responses out of its stdout. */
@@ -203,10 +205,13 @@ export class CodexTap {
   }
 }
 
-/** The wrapper line that installs the tap, logging to `log` and masking `home` and `user`; it goes before main loads. */
-export function liveTapSource({ log, home, user }) {
+/**
+ * The wrapper line that installs the tap, logging to `log` and masking `home` and `user` (`rehearse`: a
+ * `--live-rehearse` run, whose Codex is the fake); it goes before main loads.
+ */
+export function liveTapSource({ log, home, user, rehearse = false }) {
   return [
-    `;new (${CodexTap.toString()})(require, process, ${JSON.stringify({ log, home, user })}, ${maskLine.toString()})`
+    `;new (${CodexTap.toString()})(require, process, ${JSON.stringify({ log, home, user, rehearse })}, ${maskLine.toString()})`
   ]
 }
 
@@ -335,25 +340,35 @@ function forbiddenServer(server) {
   return theirs && (server.runtimeStatus !== 'disabled' || server.tools.length > 0)
 }
 
-/** The pids of `rows` under `rootPid`, the root included. */
+/** The pids of `rows` (`{pid, parent}`) under `rootPid`, the root included. */
 function descendants(rows, rootPid) {
-  const tree = new Set(rows.some((row) => row.ProcessId === rootPid) ? [rootPid] : [])
+  const tree = new Set(rows.some((row) => row.pid === rootPid) ? [rootPid] : [])
   let size = -1
   while (tree.size !== size) {
     size = tree.size
-    for (const row of rows) if (tree.has(row.ParentProcessId) && row.ProcessId !== row.ParentProcessId) tree.add(row.ProcessId)
+    for (const row of rows) if (tree.has(row.parent) && row.pid !== row.parent) tree.add(row.pid)
   }
   return tree
 }
 
 /**
- * The processes in `table` (`Win32_Process` rows: ProcessId, ParentProcessId, Name, CommandLine) under `rootPid`,
- * the root included, plus any Codex process whose command line names `threadId` (a terminal's `codex resume`).
+ * A Codex process (`{name, commandLine}`): `codex(.exe)`, or in a rehearsal the fake's `codex.js` under Node, which
+ * its `codex.cmd` shim starts.
  */
-export function processTree(table, rootPid, threadId = null) {
-  const rows = Array.isArray(table) ? table : [table]
-  const tree = descendants(rows, rootPid)
-  const resumes = (row) => threadId !== null && /^codex(?:\.exe)?$/i.test(row.Name ?? '') && (row.CommandLine ?? '').includes(threadId)
-  return rows.filter((row) => tree.has(row.ProcessId) || resumes(row))
+export function isCodexProcess(row, rehearse = false) {
+  if (/^codex(?:\.exe)?$/i.test(row.name ?? '')) return true
+  return rehearse && /[\\/]codex\.js"?(?:\s|$)/i.test(row.commandLine ?? '')
+}
+
+/**
+ * The processes in `table` (`Win32_Process` rows: ProcessId, ParentProcessId, Name, CommandLine) under `rootPid`,
+ * the root included, plus any Codex process (`isCodexProcess`) whose command line names `threadId` (a terminal's
+ * `codex resume`). Command lines are whole: mask them only for the record, after matching on them.
+ */
+export function processTree(table, rootPid, threadId = null, rehearse = false) {
+  const rows = (Array.isArray(table) ? table : [table])
     .map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId, name: row.Name, commandLine: row.CommandLine ?? null }))
+  const tree = descendants(rows, rootPid)
+  const resumes = (row) => threadId !== null && isCodexProcess(row, rehearse) && (row.commandLine ?? '').includes(threadId)
+  return rows.filter((row) => tree.has(row.pid) || resumes(row))
 }

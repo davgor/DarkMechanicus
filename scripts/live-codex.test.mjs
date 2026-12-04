@@ -15,6 +15,7 @@ import {
   CodexTap,
   liveTapSource,
   liveTurns,
+  isCodexProcess,
   maskLine,
   processTree,
   sentFrames,
@@ -114,7 +115,30 @@ describe('CodexTap', () => {
     childProcess.spawn('C:\\x\\codex.exe', ['login', 'status'], {})
     expect(() => entries()).toThrow()
   })
+})
 
+describe('CodexTap in a live rehearsal', () => {
+  it('also taps the fake codex: its codex.cmd running codex.js app-server inside the job supervisor', () => {
+    const child = fakeChild(46)
+    const directory = mkdtempSync(join(tmpdir(), 'live-codex-test-'))
+    temps.push(directory)
+    const log = join(directory, 'tap.jsonl')
+    const childProcess = { spawn: () => child }
+    const proc = new EventEmitter()
+    const fakeRequire = (name) => (name === 'node:child_process' ? childProcess : require(name))
+    new CodexTap(fakeRequire, proc, { log, home: HOME, user: 'someone', rehearse: true }, maskLine)
+    const job = windowsAgentJob('C:\\n\\node.exe', ['C:\\r\\rehearsal-bin\\codex.js', 'app-server', ...CODEX_CONTAINMENT_ARGS])
+    childProcess.spawn(job.file, job.args, {}).stdin.write(job.stdin)
+    expect(tapLaunches(tapEntries(readFileSync(log, 'utf8')))).toEqual([{ pid: 46, at: expect.any(Number), command: expect.stringContaining('"app-server"') }])
+  })
+
+  it('never takes the fake for Codex outside a rehearsal', () => {
+    const child = fakeChild(47)
+    const { childProcess, entries } = tapped(child)
+    const job = windowsAgentJob('C:\\n\\node.exe', ['C:\\r\\rehearsal-bin\\codex.js', 'app-server'])
+    childProcess.spawn(job.file, job.args, {}).stdin.write(job.stdin)
+    expect(() => entries()).toThrow()
+  })
 })
 
 describe('CodexTap RPC', () => {
@@ -156,7 +180,8 @@ describe('liveTapSource', () => {
   it('installs the tap from its own source, so the wrapper needs no import', () => {
     const [line] = liveTapSource({ log: 'C:\\run\\tap.jsonl', home: HOME, user: 'someone' })
     expect(line).toMatch(/^;new \(class CodexTap \{/)
-    expect(line).toContain(JSON.stringify({ log: 'C:\\run\\tap.jsonl', home: HOME, user: 'someone' }))
+    expect(line).toContain(JSON.stringify({ log: 'C:\\run\\tap.jsonl', home: HOME, user: 'someone', rehearse: false }))
+    expect(liveTapSource({ log: 'x', home: HOME, user: 'someone', rehearse: true })[0]).toContain('"rehearse":true')
     expect(line).toContain('function maskLine(')
   })
 })
@@ -225,6 +250,18 @@ describe('processTree and sentFrames', () => {
     ]
     expect(processTree(table, 10, 'thread-1').map((row) => row.pid)).toEqual([10, 11, 12, 13])
     expect(processTree(table, 10).map((row) => row.pid)).toEqual([10, 11, 12])
+  })
+
+  it('in a rehearsal also counts the fake codex.js under Node as Codex, matching on the whole command line', () => {
+    const table = [
+      { ProcessId: 10, ParentProcessId: 1, Name: 'electron.exe', CommandLine: 'electron app.cjs' },
+      { ProcessId: 15, ParentProcessId: 2, Name: 'node.exe', CommandLine: `node "C:\\r\\rehearsal-bin\\codex.js" ${'-c x '.repeat(200)}resume --no-daemon thread-1` }
+    ]
+    expect(processTree(table, 10, 'thread-1').map((row) => row.pid)).toEqual([10])
+    expect(processTree(table, 10, 'thread-1', true).map((row) => row.pid)).toEqual([10, 15])
+    expect(isCodexProcess({ name: 'node.exe', commandLine: 'node C:\\r\\rehearsal-bin\\codex.js app-server' }, true)).toBe(true)
+    expect(isCodexProcess({ name: 'node.exe', commandLine: 'node C:\\r\\rehearsal-bin\\codex.js app-server' })).toBe(false)
+    expect(isCodexProcess({ name: 'codex.exe', commandLine: null })).toBe(true)
   })
 
   it('reads the frames the app sent by method', () => {

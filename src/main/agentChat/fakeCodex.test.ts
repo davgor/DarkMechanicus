@@ -3,8 +3,9 @@
  * `--version`, terminal and the app-server's frames against the codex-cli 0.171.0-alpha.13.2 goldens.
  * fakeAgentCli.test.ts runs the same persona as a real process.
  */
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -12,7 +13,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeScratch } from '../../test/removeScratch'
 import { CODEX_CONTAINMENT_ARGS } from './codexContainment'
-import { CodexAppServer, codexMode, codexPersona, codexRun } from './__fixtures__/fakeCodex.mjs'
+import { CodexAppServer, codexMode, codexPersona, codexRun, rehearsalCommand } from './__fixtures__/fakeCodex.mjs'
 import { terminalLaunchSpec } from '../terminals/terminalLaunchSpec'
 
 interface Turn { id: string; status: string }
@@ -434,5 +435,52 @@ describe('the app-server in the built-app e2e (DM-1102)', () => {
     expect(completed.find((item) => item.id === itemId)).toMatchObject({ status: 'declined' })
     expect(completed.every((item) => item.id.endsWith(`-${turn}`) || !/^(msg_|call_|exec-)/.test(item.id))).toBe(true)
     expect(declined.at(-1)!.params!.turn!.status).toBe('completed')
+  })
+})
+
+describe('the app-server rehearsing the live smoke (FAKE_CODEX_REHEARSE, DM-1104)', () => {
+  const DM_LINE = `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' -e "console.log(JSON.stringify({ok:true,data:{role:'worker'}}))" --`
+  const INSTRUCTIONS = ['Run it exactly like this, from this folder:', '```sh', `${DM_LINE} call get_capabilities '{}'  # run a command`, '```'].join('\n')
+  type Item = { id: string; status: string; command: string; aggregatedOutput: string; exitCode: number; text: string; phase?: string }
+  const itemOf = (frame: Frame): Item | undefined => (frame.params as unknown as { item?: Item } | undefined)?.item
+
+  it('plans the listing through PowerShell and the grant check as the instructions\' own dm line through Git Bash', () => {
+    expect(rehearsalCommand('run exactly `git ls-files` now')).toMatchObject({ file: 'git', args: ['ls-files'], action: 'git ls-files', kind: 'listing' })
+    const grant = rehearsalCommand('run `call get_capabilities \'{}\'`', INSTRUCTIONS, 'win32')!
+    expect(grant).toMatchObject({ file: 'C:\\Program Files\\Git\\bin\\bash.exe', args: ['-lc', `${DM_LINE} call get_capabilities '{}'`], kind: 'capabilities' })
+    expect(grant.command).toContain('call get_capabilities')
+    expect(rehearsalCommand('call get_capabilities', 'no dm line here', 'win32')).toBeNull()
+    expect(rehearsalCommand('hello')).toBeNull()
+  })
+
+  it('docks the listing\'s approval and, accepted, runs git ls-files in the thread\'s folder and replies with what it listed', () => {
+    const repo = join(scratch, 'repo')
+    execFileSync('git', ['init', '-q', repo])
+    writeFileSync(join(repo, 'README.md'), 'x')
+    execFileSync('git', ['-C', repo, 'add', 'README.md'])
+    const { send } = server([], { FAKE_CODEX_REHEARSE: '1' })
+    const live = send({ id: 1, method: 'thread/start', params: { cwd: repo, developerInstructions: INSTRUCTIONS } })[0].result!.thread.id
+    const held = send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('Run `git ls-files` once.') } }).at(-1)!
+    expect(held).toMatchObject({ id: 0, method: 'item/commandExecution/requestApproval', params: { command: expect.stringContaining("-Command 'git ls-files'"), commandActions: [{ command: 'git ls-files' }] } })
+    const accepted = send({ id: 0, result: { decision: 'accept' } })
+    const ran = accepted.map(itemOf).find((item) => item?.status === 'completed' && item.command?.includes('git ls-files'))
+    expect(ran).toMatchObject({ exitCode: 0, aggregatedOutput: 'README.md\n' })
+    expect(accepted.map(itemOf).find((item) => item?.phase === 'final_answer')?.text).toBe('git ls-files listed README.md.')
+    expect(accepted.at(-1)!.params!.turn!.status).toBe('completed')
+  })
+
+  it('runs the grant check\'s dm line through a shell once accepted, and reports a failed one as failed', () => {
+    const { send } = server([], { FAKE_CODEX_REHEARSE: '1' })
+    const live = send({ id: 1, method: 'thread/start', params: { cwd: scratch, developerInstructions: INSTRUCTIONS.replace(DM_LINE, `'${process.execPath}' -e "process.exit(3)" --`) } })[0].result!.thread.id
+    send({ id: 3, method: 'turn/start', params: { threadId: live, input: text('Now run `call get_capabilities \'{}\'` once.') } })
+    const accepted = send({ id: 0, result: { decision: 'accept' } })
+    expect(accepted.map(itemOf).find((item) => item?.command?.includes('get_capabilities') && item.status !== 'inProgress')).toMatchObject({ status: 'failed', exitCode: 3 })
+    expect(accepted.map(itemOf).find((item) => item?.phase === 'final_answer')?.text).toBe('The command failed with exit code 3.')
+  })
+
+  it('replays the goldens as before without FAKE_CODEX_REHEARSE', () => {
+    const { send, thread } = server()
+    const held = send({ id: 3, method: 'turn/start', params: { threadId: thread(), input: text('Run `git ls-files` once.') } })
+    expect(held.some((frame) => frame.method === 'item/commandExecution/requestApproval')).toBe(false)
   })
 })

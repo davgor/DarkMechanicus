@@ -57,6 +57,7 @@ import {
   newerVersion,
   newTargets,
   parseArgs,
+  rehearsalEnv,
   pngSize,
   refusedImages,
   removeStaleRoots,
@@ -761,6 +762,18 @@ describe('parseArgs: live Codex steps (DM-1104)', () => {
     expect(LIVE_FIRST_PROMPT).toContain('`git ls-files`')
     expect(LIVE_FIRST_PROMPT).toContain('require_escalated')
     expect(LIVE_CAPABILITIES_PROMPT).toContain('call get_capabilities \'{}\'')
+  })
+
+  it('rehearses every live step on the fake with --live-rehearse: fake codex first on PATH, isolated CODEX_HOME', () => {
+    expect(parseArgs(['--out', 'x', '--live-rehearse'])).toMatchObject({ agent: 'codex', keys: ['ready', ...LIVE], rehearse: true })
+    expect(parseArgs(['--out', 'x', '--live'])).toMatchObject({ rehearse: false })
+    expect(() => parseArgs(['--out', 'x', '--live', '--live-rehearse'])).toThrow('--live and --live-rehearse are one or the other')
+    const root = 'C:\\tmp\\run'
+    const env = sessionEnv({ USERPROFILE: 'C:\\Users\\someone', Path: 'C:\\bin' }, root, ['ready', ...LIVE], true)
+    expect(env.CODEX_HOME).toBe(join(root, 'home', '.codex'))
+    expect(env.FAKE_CODEX_REHEARSE).toBe('1')
+    expect(rehearsalEnv({ Path: 'C:\\n;C:\\bin' }, root, 'win32')).toEqual({ Path: 'C:\\tmp\\run\\rehearsal-bin;C:\\n;C:\\bin', FAKE_CODEX_REHEARSE: '1' })
+    expect(sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', ...LIVE]).FAKE_CODEX_REHEARSE).toBeUndefined()
   })
 })
 
