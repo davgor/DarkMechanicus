@@ -134,6 +134,14 @@ describe('findBoundTerminal: an attempt', () => {
     expect(await findBoundTerminal({ reads: r.reads, store: r.store }, REPO, { attemptId: ATTEMPT_A })).toBeNull()
   })
 
+  it('never links an archived chat: its terminal is stopped and it is listed nowhere (DM-1187)', async () => {
+    const r = rig({ attemptTimeline: async () => attemptView([claimed('ss_orch')], [session('ss_orch', 'gr_2')]) })
+    const archived = chatWith(r.store, ['gr_2'])
+    r.store.updateChat({ folder: REPO, id: archived }, { archived: true })
+
+    expect(await findBoundTerminal({ reads: r.reads, store: r.store }, REPO, { attemptId: ATTEMPT_A })).toBeNull()
+  })
+
   it('passes over chats stored before terminals, which have no grant ids', async () => {
     const r = rig({ attemptTimeline: async () => attemptView([claimed('ss_orch')], [session('ss_orch', 'gr_2')]) })
     const bound = chatWith(r.store, ['gr_2'])

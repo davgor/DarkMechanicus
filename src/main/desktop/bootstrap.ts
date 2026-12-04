@@ -55,6 +55,7 @@ import { pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceS
 import type { ConversationReads } from '../agents/conversationTarget'
 import { createAgentMailDesktop, type AgentMailDesktop, type AgentMailDesktopDeps } from '../agents/agentMailDesktop'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, sendToWindows } from '../agents/chatIpc'
+import { createEpicChatCleanup, createEpicCleanupHandlers, createEpicPromptMarkers, registerEpicCleanupIpc } from '../agents/epicChatCleanup'
 import { createChatRecords, type ChatRecords } from '../agents/chatRecords'
 import { createChatMailboxes, type ChatMailboxes } from '../agents/chatMailboxes'
 import { forgeReachFolders } from './forgeContext'
@@ -959,6 +960,10 @@ interface ChatServices {
   resumeChat: (chat: ChatRecord) => Promise<string | null>
   /** Skitarii model catalogs, for the worker catalog Start run writes for a Skitarii Magos. */
   ompModels: Pick<OmpModels, 'catalogModels'>
+  /** Suspends an archived chat's mailbox (the epic chat cleanup's Archive). */
+  suspendChatMail: (chat: ChatRecord) => Promise<void>
+  /** The desktop-local app database: the epic chat cleanup's "already asked" markers live here, never in a project. */
+  appDb: Db
 }
 
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
@@ -1019,6 +1024,34 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
   })
   registerChatIpc(ipc, handlers)
   registerChatMailIpc(ipc, services.mail.handlers)
+  startEpicChatCleanup(ipc, services)
+}
+
+/** The epic chat cleanup prompt's channels (`epicChatCleanup.ts`); its "already asked" markers live in the app database. */
+function startEpicChatCleanup(ipc: Pick<IpcMain, 'handle'>, { folders, store, chats, agentChats, terminals, workspaces, suspendChatMail, appDb }: ChatServices): void {
+  const onUnexpectedError = (error: unknown): void => logger.error('Epic chat cleanup failed:', error)
+  const cleanup = createEpicChatCleanup({
+    folders, store, chats,
+    // Archive stops the GUI process and the terminal like a delete, but keeps the record (marked archived).
+    stop: (ref, then) => agentChats.deleteChat(ref, () => terminals.deleteChat(ref, then)),
+    suspendMail: suspendChatMail,
+    // Background reads: asking every tracked folder never takes a screen slot or evicts a foreground owner.
+    epics: folder => workspaces.background(folder).listEpics(),
+    // A run the project does not have (deleted, or another project's) is no epic's; any other failure is thrown, so the
+    // epic is asked about again next time instead of being marked asked.
+    runEpic: async (folder, runId) => {
+      try {
+        return (await workspaces.background(folder).getRun({ runId }))?.epicId ?? null
+      } catch (error) {
+        if (error instanceof DomainError && error.code === 'not_found') return null
+        throw error
+      }
+    },
+    markers: createEpicPromptMarkers(appDb),
+    push: createChatPush(() => BrowserWindow.getAllWindows()),
+    onUnexpectedError
+  })
+  registerEpicCleanupIpc(ipc, createEpicCleanupHandlers(cleanup, { onUnexpectedError }))
 }
 
 /** What `terminals:attach` and `agents:signIn` run over. */
@@ -1638,7 +1671,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
   const ompModels = skitariiModels(agentChats, agents, store)
-  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels })
+  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, suspendChatMail, appDb })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
   startAgentChats(ipc, gates, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })

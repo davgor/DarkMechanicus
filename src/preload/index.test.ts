@@ -16,6 +16,7 @@ import { GITHUB_ACCOUNT_CHANGED_CHANNEL } from '../shared/github/api'
 import { startForge } from '../main/desktop/forgeService'
 import { registerTelegramIpc } from '../main/telegram'
 import { registerChatIpc, registerChatMailIpc } from '../main/agents/chatIpc'
+import { registerEpicCleanupIpc, type EpicCleanupHandlers } from '../main/agents/epicChatCleanup'
 import type { ChatHandlers } from '../main/agents/chatHandlers'
 import type { ChatMailHandlers } from '../main/agents/agentMailDesktop'
 import { registerAutoUpdateHandlers } from '../main/autoUpdate'
@@ -170,6 +171,7 @@ beforeAll(async () => {
   registerAttachmentOpenIpc(recorder(true), recordingHandlers<AttachmentOpenHandlers>())
   registerChatIpc(recorder(true), recordingHandlers<ChatHandlers>())
   registerChatMailIpc(recorder(true), recordingHandlers<ChatMailHandlers>())
+  registerEpicCleanupIpc(recorder(true), recordingHandlers<EpicCleanupHandlers>())
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
   registerRecoveryIpc(recorder(true), recordingHandlers<RecoveryIpcHandlers>())
   registerCultIpc(recorder(true), recordingHandlers<CultHandlers>())

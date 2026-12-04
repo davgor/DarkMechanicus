@@ -75,7 +75,8 @@ async function startGrants(reads: GrantBindingReads, folder: string, runId: stri
  */
 export async function findBoundTerminal(deps: GrantBindingDeps, folder: string, target: BoundTarget): Promise<string | null> {
   const grants = 'attemptId' in target ? await claimGrants(deps.reads, folder, target.attemptId) : await startGrants(deps.reads, folder, target.runId)
-  const chats = deps.store.listChats(folder)
+  // An archived chat's terminal is stopped and the chat is never listed, so a link to it would lead nowhere.
+  const chats = deps.store.listChats(folder).filter((chat) => chat.archived !== true)
   // Latest first: a run taken over binds to the chat that took it, unless that session ran in no chat of the folder.
   for (const grantId of [...grants].reverse()) {
     const chat = grantId === null ? undefined : chats.find((candidate) => candidate.grantIds?.includes(grantId) === true)

@@ -393,3 +393,32 @@ it('escalates a Claude GUI Magos edit outside the folder and its registered work
     expect(JSON.stringify(snapshot)).toContain('This request may reach outside the project folder; decide this yourself.')
   }, { timeout: 5_000 })
 })
+
+it('serves the epic chat cleanup over the real chat store, terminals, mailboxes and app database (DM-1187)', async () => {
+  const f = await bridgeFixture({ seed: connectAgents })
+  const invoke = renderer(f)
+  const folder = await project(f, 'cleanup-project')
+  const epic = await f.command<{ id: string }>(folder, 'createEpic', { title: 'Tidy chats' })
+  const draft = await f.command<{ draftRevision: number }>(folder, 'updatePlanDraft', {
+    epicId: epic.id, ops: [{ op: 'add_ticket', ref: 'one', sprint: '1', ticket: { title: 'One ticket' } }]
+  })
+  await f.command(folder, 'savePlan', { epicId: epic.id, expectedDraftRevision: draft.draftRevision })
+  const run = await f.command<{ id: string }>(folder, 'queueRun', { epicId: epic.id })
+  const store = createChatStore({ root: join(f.userData, 'agents', 'chats') })
+  const planner = store.createChat({ folder, agent: 'omp', role: 'planner', model: null, allowSave: true, surface: 'terminal', title: 'Planner', epicId: epic.id })
+  const magos = store.createChat({ folder, agent: 'omp', role: 'orchestrator', model: null, allowSave: true, surface: 'terminal', title: 'Magos', runId: run.id })
+  store.createChat({ folder, agent: 'omp', role: 'orchestrator', model: null, allowSave: true, surface: 'terminal', title: 'Other run', runId: RUN_ID })
+
+  // Not completed yet: nothing to ask about, and the baseline is recorded in the app database.
+  expect(await invoke('chats:epicCleanups')).toEqual([])
+  // The run's chat belongs to the epic through `getRun`; a run the project does not know never does.
+  expect(await invoke('chats:cleanUpEpic', { folder, epicId: epic.id, action: 'archive', chatIds: [planner.id, magos.id] }))
+    .toEqual([{ chatId: planner.id, ok: true }, { chatId: magos.id, ok: true }])
+  expect((await invoke<ChatRecord[]>('chats:list', folder)).map(chat => chat.title)).toEqual(['Other run'])
+  expect(createChatStore({ root: join(f.userData, 'agents', 'chats') }).getChat({ folder, id: planner.id })?.archived).toBe(true)
+  const db = openAppDatabase(f.userData)
+  try {
+    expect(db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'epicChatCleanup.prompted:' + epic.id)).toBeDefined()
+    expect(db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'epicChatCleanup.since')).toBeDefined()
+  } finally { db.close() }
+})
