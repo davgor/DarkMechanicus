@@ -299,7 +299,7 @@ export interface TerminalSessionsDeps {
   /** Keeps the computer awake while a PTY runs, until the returned function is called (`keepAwake.ts`); nothing by default. */
   keepAwake?: () => () => void
   userData: string
-  /** The Skitarii OMP extension's entry file (`skitariiExtensionPath`), loaded by every OMP chat with `-e`. */
+  /** The Skitarii OMP extension's package directory (`skitariiExtensionPath`), loaded by every OMP chat with `-e`. */
   ompExtension: string
   platform: NodeJS.Platform
   /** main's `process.env`. */

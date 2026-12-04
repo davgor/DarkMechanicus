@@ -4,17 +4,15 @@
  * resumed, on macOS and Windows; then the rules each row relies on: whole-argument placeholders, the scrubbed
  * environment, Windows shims, and the values that are dropped rather than passed.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import packageJson from '../../../package.json'
 import type { DarkMechanicusCli } from '../../shared/agents/chat'
 import { transferGuidance } from '../../mcp/transferKickoff'
 import { kanbanGuidance } from '../agents/kanbanKickoff'
 import { orchestratorGuidance } from '../agents/orchestratorKickoff'
 import { OMP_CONFIG_OVERLAY } from './ompSession'
-import { skitariiExtensionPath } from './ompSkitariiExtension'
 import { terminalInstructions } from './terminalFiles'
 import { terminalLaunchSpec, type TerminalLaunchInput, type TerminalLaunchSpec } from './terminalLaunchSpec'
 import { windowsCommandLine } from './windowsCommandLine'
@@ -565,13 +563,13 @@ const MAC_OMP = {
   exe: '/Users/me/.local/bin/omp',
   sessions: '/Users/me/Library/Application Support/Dark Mechanicus/agents/omp/ch_1/sessions',
   config: '/Users/me/Library/Application Support/Dark Mechanicus/agents/omp/ch_1/config.yml',
-  extension: '/Applications/DarkMechanicus.app/Contents/Resources/skitarii/extension/index.ts'
+  extension: '/Applications/DarkMechanicus.app/Contents/Resources/skitarii/extension'
 }
 const WIN_OMP = {
   exe: 'C:\\Users\\me\\AppData\\Local\\omp\\omp.exe',
   sessions: 'C:\\Users\\me\\AppData\\Roaming\\Dark Mechanicus\\agents\\omp\\ch_1\\sessions',
   config: 'C:\\Users\\me\\AppData\\Roaming\\Dark Mechanicus\\agents\\omp\\ch_1\\config.yml',
-  extension: 'C:\\Users\\me\\AppData\\Local\\Programs\\DarkMechanicus\\resources\\skitarii\\extension\\index.ts'
+  extension: 'C:\\Users\\me\\AppData\\Local\\Programs\\DarkMechanicus\\resources\\skitarii\\extension'
 }
 
 /** An OMP chat: a first start has no session (the CLI mints one), a resumed one has the id read from its session file. */
@@ -683,15 +681,16 @@ describe('terminalLaunchSpec: OMP and the Skitarii extension', () => {
     }
   })
 
-  it('finds the extension in the project in development and beside app.asar when packaged, where OMP can read it', () => {
-    expect(skitariiExtensionPath({ packaged: false, appPath: '/src/dm', resourcesPath: '/electron/resources' })).toBe(
-      join('/src/dm', 'resources', 'skitarii', 'extension', 'index.ts')
-    )
-    expect(skitariiExtensionPath({ packaged: true, appPath: '/app/resources/app.asar', resourcesPath: '/app/resources' })).toBe(
-      join('/app/resources', 'skitarii', 'extension', 'index.ts')
-    )
-    expect(existsSync(skitariiExtensionPath({ packaged: false, appPath: process.cwd(), resourcesPath: '' }))).toBe(true)
-    expect(packageJson.build.extraResources).toContainEqual({ from: 'resources/skitarii', to: 'skitarii' })
+  it('passes the extension as a package directory with -e, never its index.ts entry file', () => {
+    for (const platform of ['darwin', 'win32'] as const) {
+      const own = platform === 'win32' ? WIN_OMP : MAC_OMP
+      const spec = terminalLaunchSpec(ompInput(platform, 'resumed'))
+      const line = spec.args === undefined ? spec.commandLine : spec.args.join(' ')
+
+      expect(own.extension).toMatch(/skitarii[\\/]extension$/)
+      expect(line).toContain(platform === 'win32' ? windowsCommandLine(['-e', own.extension]) : `-e ${own.extension} `)
+      expect(line).not.toContain('index.ts')
+    }
   })
 })
 

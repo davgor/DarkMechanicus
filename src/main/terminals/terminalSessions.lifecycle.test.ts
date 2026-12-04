@@ -525,7 +525,7 @@ describe('terminal sessions: the Skitarii look of an OMP chat', () => {
     const { pty } = await startTerminal(rig, chat)
     const args = pty.spec.args as string[]
 
-    expect(args[args.indexOf('-e') + 1]).toBe('/app/resources/skitarii/extension/index.ts')
+    expect(args[args.indexOf('-e') + 1]).toBe('/app/resources/skitarii/extension')
     expect(readdirSync(join(rig.root, '.omp', 'agent'))).toEqual(['themes'])
     expect(readdirSync(join(rig.root, '.omp', 'agent', 'themes'))).toEqual(['skitarii.json'])
   })
