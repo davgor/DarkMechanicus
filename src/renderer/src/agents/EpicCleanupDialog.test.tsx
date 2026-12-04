@@ -148,6 +148,13 @@ describe('EpicCleanupDialog: refusals, Keep and closing', () => {
   })
 })
 
+/** A promise a test rejects by hand (the web build's lib predates `Promise.withResolvers`). */
+function pending(): { promise: Promise<never>; reject(error: Error): void } {
+  let reject: (error: Error) => void = () => undefined
+  const promise = new Promise<never>((_resolve, fail) => { reject = fail })
+  return { promise, reject: error => reject(error) }
+}
+
 describe('EpicCleanupDialog: failures', () => {
   it('shows a failed archive, an Escape on it closes, and names a worker by its role', async () => {
     dm.chats.cleanups = [{ ...SECOND, chats: [{ id: 'other', title: 'Search worker', role: 'worker' }] }]
@@ -162,7 +169,7 @@ describe('EpicCleanupDialog: failures', () => {
   })
 
   it('ignores closing while a choice is under way, and shows a thrown error', async () => {
-    const { promise, reject } = Promise.withResolvers<never>()
+    const { promise, reject } = pending()
     const cleanUp = (): Promise<never> => promise
     const done: string[] = []
     render(<EpicCleanupDialog prompt={PROMPT} cleanUp={cleanUp} onDone={() => done.push('done')} />)
@@ -240,7 +247,7 @@ describe('useEpicCleanup: failed reads', () => {
   })
 
   it('drops a rejection that arrives after unmount', async () => {
-    const { promise, reject } = Promise.withResolvers<never>()
+    const { promise, reject } = pending()
     const errors: unknown[] = []
     dm.chats.epicCleanups = () => promise
     function Reporting(): null {
