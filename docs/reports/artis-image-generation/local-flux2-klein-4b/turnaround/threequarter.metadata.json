@@ -9,7 +9,7 @@
   "height": 1024,
   "generation_time_seconds": 113.12,
   "image_paths": [
-    "/var/folders/_w/zp4_d3p1001g83vcb_x2dhgw0000gn/T/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
   ],
   "prompt": "The same stylised brass servo-skull desk lantern as in the reference image, identical design, parts, proportions, materials and colours, shown as a single three-quarter view from the front-left, rotated about 45 degrees, orthographic camera at mid height, whole object centred with margin, plain flat neutral light grey background, no shadow, no text."
 }

@@ -1,0 +1,549 @@
+[
+  {
+    "id": "01a24320-f263-71d2-a30c-be400b2e8302/exec-87aa140a-682f-4f16-a156-44f62f68836d.png",
+    "sessionId": "01a24320-f263-71d2-a30c-be400b2e8302",
+    "sourceFile": "exec-87aa140a-682f-4f16-a156-44f62f68836d.png",
+    "sourceSha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b",
+    "outFile": "codex/prop.png",
+    "outSha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG concept image of: a stylised brass servo-skull desk lantern (a hard-surface prop: a small mechanical skull of brass and dark iron with a glowing lantern core, riveted plates, a short handle on top and a weighted round base). Canvas exactly 1024x1024 pixels. Exactly one subject, shown whole in a three-quarter front view, centred, filling about 75 % of the canvas height with clear empty margin on all sides, nothing cropped. Plain flat uniform neutral light grey background (#D0D0D0), no floor, no cast shadow on the background, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/prop.txt",
+    "imageGenCalls": [
+      "const result = await tools.image_gen__imagegen({prompt:\"Generate exactly one PNG concept image, canvas exactly 1024x1024 pixels. A stylised brass servo-skull desk lantern: one single unified hard-surface prop consisting of a small mechanical skull made of brass and dark iron, glowing lantern core, riveted plates, a short handle attached on top, and an integrated weighted round base. Exactly one subject, shown whole in a three-quarter front view, centred and filling about 75 percent of the canvas height, with clear empty margin on all sides; nothing cropped. Plain flat perfectly uniform neutral light grey background (#D0D0D0). No floor, no cast shadow on the background, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark.\",transparent_background:false});generatedImage(result);\n"
+    ],
+    "references": [],
+    "startedAt": "2026-12-04T22:16:02.358Z",
+    "finishedAt": "2026-12-04T22:16:28.191Z",
+    "durationMs": 25833,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 33116,
+          "cached_input_tokens": 27520,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 280,
+          "reasoning_output_tokens": 0
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24321-579e-7d73-b13c-67b7172e104a/exec-2650f7bd-c0fb-4c12-9331-6b071ecdbb29.png",
+    "sessionId": "01a24321-579e-7d73-b13c-67b7172e104a",
+    "sourceFile": "exec-2650f7bd-c0fb-4c12-9331-6b071ecdbb29.png",
+    "sourceSha256": "0007bbc3d1e8edd9b580a8dc97afdc6b43ad109f3ca62612d3be8c97e85cf2ed",
+    "outFile": "codex/creature.png",
+    "outSha256": "0007bbc3d1e8edd9b580a8dc97afdc6b43ad109f3ca62612d3be8c97e85cf2ed",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG concept image of: a small four-legged salamander-like creature with a long curled tail, smooth wet skin in teal and orange, mossy armoured plates along its back and large friendly eyes (an organic creature). Canvas exactly 1024x1024 pixels. Exactly one subject, shown whole in a three-quarter front view, centred, filling about 75 % of the canvas height with clear empty margin on all sides, nothing cropped. Plain flat uniform neutral light grey background (#D0D0D0), no floor, no cast shadow on the background, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/creature.txt",
+    "imageGenCalls": [
+      "const result = await tools.image_gen__imagegen({prompt:\"Generate exactly one PNG concept image, canvas exactly 1024x1024 pixels. Exactly one subject: a small four-legged salamander-like organic creature with a long curled tail, smooth wet skin in teal and orange, mossy armoured plates along its back and large friendly eyes. Show the entire creature in a three-quarter front view, centred, filling about 75% of the canvas height, with clear empty margin on all sides; nothing cropped, including all four legs and the full curled tail. Plain flat uniform neutral light grey background, exact colour #D0D0D0. No floor, no cast shadow on the background, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark.\",transparent_background:false}); generatedImage(result); if(result.output_hint) text(result.output_hint);\n"
+    ],
+    "references": [],
+    "startedAt": "2026-12-04T22:16:28.284Z",
+    "finishedAt": "2026-12-04T22:17:04.024Z",
+    "durationMs": 35740,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 33278,
+          "cached_input_tokens": 27520,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 296,
+          "reasoning_output_tokens": 0
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24321-e3ba-7991-9fe8-598831edaf9e/exec-da8302c9-adb7-47d8-97e7-90336f4b65ec.png",
+    "sessionId": "01a24321-e3ba-7991-9fe8-598831edaf9e",
+    "sourceFile": "exec-da8302c9-adb7-47d8-97e7-90336f4b65ec.png",
+    "sourceSha256": "6737573b6892330c071cdad3f2f51f723d4c1d7b69ff30557d1f55cce9287499",
+    "outFile": "codex/character.png",
+    "outSha256": "6737573b6892330c071cdad3f2f51f723d4c1d7b69ff30557d1f55cce9287499",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG concept image of: a stylised young blacksmith character with chunky game-ready proportions, standing in a relaxed neutral pose with arms slightly away from the body, brass goggles pushed up on the forehead, a leather apron over a rolled-sleeve shirt, heavy boots and a hammer on the belt (a stylised character). Canvas exactly 1024x1024 pixels. Exactly one subject, shown whole in a three-quarter front view, centred, filling about 75 % of the canvas height with clear empty margin on all sides, nothing cropped. Plain flat uniform neutral light grey background (#D0D0D0), no floor, no cast shadow on the background, no scenery, no other objects. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/character.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 200}\nconst result = await tools.image_gen__imagegen({prompt:\"Generate exactly one PNG concept image, canvas exactly 1024x1024 pixels. A stylised young blacksmith character with chunky game-ready proportions, standing in a relaxed neutral pose with arms slightly away from the body, brass goggles pushed up on the forehead, a leather apron over a rolled-sleeve shirt, heavy boots and a hammer attached to the belt. Exactly one subject, shown whole in a three-quarter front view, centred, filling about 75 percent of the canvas height with clear empty margin on all sides, nothing cropped. Plain flat uniform neutral light grey background, exactly #D0D0D0, no floor, no cast shadow on the background, no scenery, no other objects or detached props. Even soft studio lighting, clean readable silhouette, polished stylised 3D game-asset concept render. No text, no labels, no watermark.\",transparent_background:false}); generatedImage(result);\n"
+    ],
+    "references": [],
+    "startedAt": "2026-12-04T22:17:04.132Z",
+    "finishedAt": "2026-12-04T22:17:33.431Z",
+    "durationMs": 29299,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 33185,
+          "cached_input_tokens": 27520,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 312,
+          "reasoning_output_tokens": 0
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24322-ed79-7e63-85fc-81fc367fad5e/exec-d2b4c7ff-b9a6-4c5b-a971-b6799d830945.png",
+    "sessionId": "01a24322-ed79-7e63-85fc-81fc367fad5e",
+    "sourceFile": "exec-d2b4c7ff-b9a6-4c5b-a971-b6799d830945.png",
+    "sourceSha256": "ef1cb75425f835f9d9a7f155a7c264b31d70170bef8e4f0d0a16a73cf4c739f3",
+    "outFile": "codex/turnaround/sheet.png",
+    "outSha256": "ef1cb75425f835f9d9a7f155a7c264b31d70170bef8e4f0d0a16a73cf4c739f3",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG turnaround sheet. The attached image is the identity reference: a stylised brass servo-skull desk lantern. Keep exactly the same object: same skull shape and teeth, same glowing amber left eye socket and the brass monocle lens on the right, the same riveted brass and dark-iron plates, the round gear boss on the side, the ribbed hoses, the wrapped-grip carry handle on top, the caged amber lantern core below the jaw and the stepped round weighted base; same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Layout: canvas exactly 1536x1536 pixels, a 2x2 grid of four equal 768x768 cells, row-major: (1) front view, (2) right side view (profile, facing right), (3) back view, (4) three-quarter front-left view. Orthographic-style camera at the object's mid height, the same scale and the same vertical position in every cell, the whole object visible in each cell filling about 75 % of the cell height, nothing cropped, at least 60 pixels of empty margin on every side. Plain flat uniform neutral light grey background (#D0D0D0) everywhere, no floor, no cast shadows, no grid lines, no text, no labels. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/ts-sheet.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png\"],transparent_background:false,prompt:\"Generate exactly one PNG turnaround sheet at exactly 1536x1536 pixels. Use the attached image as strict identity reference for the SAME stylised brass servo-skull desk lantern. Preserve skull shape and teeth, glowing amber left eye socket and brass monocle lens on the right as shown in reference, riveted brass and dark-iron plates, round side gear boss, ribbed hoses, wrapped-grip carry handle, caged amber lantern core below jaw, stepped round weighted base. Same proportions, materials, colours, painted 3D style. Do not add, remove, or redesign parts. Preserve physical anatomical placement of asymmetric features across rotations; do not mirror the object. Layout precisely 2x2 equal 768x768 cells, row-major: top-left front view; top-right right side profile facing RIGHT; bottom-left back view; bottom-right three-quarter front-left view matching reference identity. Orthographic-style camera at object mid-height, same scale and vertical placement in all cells. Whole object in every cell, approximately 576 pixels tall (75 percent cell height), centered with at least 60 pixels empty margin on every side. Flat uniform neutral light grey #D0D0D0 background across entire canvas. No floor, cast shadows, grid lines, text, labels, dividers, or extra objects. Internal material shading and amber glow remain faithful to reference. Output one PNG.\"});generatedImage(result); if(result.output_hint) text(result.output_hint);\n"
+    ],
+    "references": [
+      {
+        "file": "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png",
+        "sha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b"
+      }
+    ],
+    "startedAt": "2026-12-04T22:18:12.178Z",
+    "finishedAt": "2026-12-04T22:19:05.428Z",
+    "durationMs": 53250,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 37739,
+          "cached_input_tokens": 32000,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 525,
+          "reasoning_output_tokens": 30
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24323-be24-70a3-b79d-2a4803cb11bb/exec-dfd6c418-4b7d-4cb8-943c-44a3f91ff54e.png",
+    "sessionId": "01a24323-be24-70a3-b79d-2a4803cb11bb",
+    "sourceFile": "exec-dfd6c418-4b7d-4cb8-943c-44a3f91ff54e.png",
+    "sourceSha256": "7ced8fe70f948142cbd3ecfae7d2207680927e21571c436361f5962d91689340",
+    "outFile": "codex/turnaround/front.png",
+    "outSha256": "7ced8fe70f948142cbd3ecfae7d2207680927e21571c436361f5962d91689340",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG image. The attached image is the identity reference: a stylised brass servo-skull desk lantern. Keep exactly the same object: same skull shape and teeth, same glowing amber left eye socket and the brass monocle lens on the right, the same riveted brass and dark-iron plates, the round gear boss on the side, the ribbed hoses, the wrapped-grip carry handle on top, the caged amber lantern core below the jaw and the stepped round weighted base; same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Show it as a single straight front view, facing the camera, orthographic-style camera at the object's mid height, centred, filling about 75 % of the canvas height, nothing cropped, at least 80 pixels of empty margin on every side. Canvas exactly 1024x1024 pixels with a fully transparent background (alpha 0 everywhere outside the object), no floor, no cast shadow, no other objects, no text. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/ts-front.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\n  prompt: \"Generate exactly one PNG image, 1024x1024 pixels. The attached image is the strict identity reference. Depict exactly the same stylised brass servo-skull desk lantern, merely change the camera to a single straight front view facing the camera, orthographic-style camera at the object's mid height. Preserve the same skull shape and teeth, glowing amber eye socket on the viewer's left and brass monocle lens on the viewer's right, riveted brass and dark-iron plates, round gear boss on the side, ribbed hoses, wrapped-grip carry handle on top, caged amber lantern core below the jaw, and stepped round weighted base. Preserve all parts, proportions, materials, colours and painted 3D rendering style. Do not add, remove, or redesign any part. Center the complete object, filling about 75 percent of canvas height (approximately 768 pixels), with at least 80 pixels of empty margin on every side and nothing cropped. Fully transparent background: alpha zero everywhere outside the object. No floor, no cast shadow, no other objects, no text.\",\n  referenced_image_paths: [\"$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png\"],\n  transparent_background: true\n});\ngeneratedImage(result);\ntext(result.output_hint ?? \"\");\n"
+    ],
+    "references": [
+      {
+        "file": "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png",
+        "sha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b"
+      }
+    ],
+    "startedAt": "2026-12-04T22:19:05.559Z",
+    "finishedAt": "2026-12-04T22:19:45.650Z",
+    "durationMs": 40091,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 37550,
+          "cached_input_tokens": 29824,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 473,
+          "reasoning_output_tokens": 32
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24324-5af4-7c72-b41d-c86ac1044e76/exec-57b5a57c-0cb7-49a8-b487-c896d37e08e7.png",
+    "sessionId": "01a24324-5af4-7c72-b41d-c86ac1044e76",
+    "sourceFile": "exec-57b5a57c-0cb7-49a8-b487-c896d37e08e7.png",
+    "sourceSha256": "7a0ccf92b27de0d3ac80ec33f813242f24e1e50e9400d58b37269dc4a4f85a56",
+    "outFile": "codex/turnaround/side.png",
+    "outSha256": "7a0ccf92b27de0d3ac80ec33f813242f24e1e50e9400d58b37269dc4a4f85a56",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG image. The attached image is the identity reference: a stylised brass servo-skull desk lantern. Keep exactly the same object: same skull shape and teeth, same glowing amber left eye socket and the brass monocle lens on the right, the same riveted brass and dark-iron plates, the round gear boss on the side, the ribbed hoses, the wrapped-grip carry handle on top, the caged amber lantern core below the jaw and the stepped round weighted base; same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Show it as a single right side view, exact profile facing right, orthographic-style camera at the object's mid height, centred, filling about 75 % of the canvas height, nothing cropped, at least 80 pixels of empty margin on every side. Canvas exactly 1024x1024 pixels with a fully transparent background (alpha 0 everywhere outside the object), no floor, no cast shadow, no other objects, no text. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/ts-side.txt",
+    "imageGenCalls": [
+      "const r = await tools.image_gen__imagegen({referenced_image_paths:[\"$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png\"],transparent_background:true,prompt:\"Generate exactly one PNG, canvas exactly 1024x1024. Use the supplied image as strict identity reference for the same stylised brass servo-skull desk lantern. Show a single right side view: exact profile facing right, zero three-quarter angle, orthographic-style camera at object's mid height. Preserve exactly the reference object and all its parts: same skull shape and teeth, glowing amber left eye socket and brass monocle lens on right (visibility naturally determined by exact profile), riveted brass and dark iron plates, round gear boss on side, ribbed hoses, wrapped-grip carry handle on top, caged amber lantern core below jaw, stepped round weighted base. Same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Center entire object and occupy about 75 percent of canvas height, nothing cropped, at least 80 pixels empty margin on every side. Fully transparent background: alpha zero everywhere outside object. No floor, no cast shadow, no other objects, no text.\"});generatedImage(r);\n"
+    ],
+    "references": [
+      {
+        "file": "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png",
+        "sha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b"
+      }
+    ],
+    "startedAt": "2026-12-04T22:19:45.747Z",
+    "finishedAt": "2026-12-04T22:20:22.934Z",
+    "durationMs": 37187,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 37313,
+          "cached_input_tokens": 31872,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 395,
+          "reasoning_output_tokens": 0
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24324-ecb1-71f0-a0d0-d5829ca6ebd3/exec-fd04c055-cd55-4c5b-8c27-df719b775af9.png",
+    "sessionId": "01a24324-ecb1-71f0-a0d0-d5829ca6ebd3",
+    "sourceFile": "exec-fd04c055-cd55-4c5b-8c27-df719b775af9.png",
+    "sourceSha256": "6ab347eb2794fda27bd14cc2063fff43d2ff5e906ee2bdaea7a73089558c3e16",
+    "outFile": "codex/turnaround/back.png",
+    "outSha256": "6ab347eb2794fda27bd14cc2063fff43d2ff5e906ee2bdaea7a73089558c3e16",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG image. The attached image is the identity reference: a stylised brass servo-skull desk lantern. Keep exactly the same object: same skull shape and teeth, same glowing amber left eye socket and the brass monocle lens on the right, the same riveted brass and dark-iron plates, the round gear boss on the side, the ribbed hoses, the wrapped-grip carry handle on top, the caged amber lantern core below the jaw and the stepped round weighted base; same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Show it as a single straight back view, seen from directly behind, orthographic-style camera at the object's mid height, centred, filling about 75 % of the canvas height, nothing cropped, at least 80 pixels of empty margin on every side. Canvas exactly 1024x1024 pixels with a fully transparent background (alpha 0 everywhere outside the object), no floor, no cast shadow, no other objects, no text. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/ts-back.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\nreferenced_image_paths: [\"$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png\"],\ntransparent_background: true,\nprompt: \"Generate exactly one PNG image, exactly 1024x1024 pixels. Use the attached image as strict object identity reference. Depict exactly this stylised brass servo-skull desk lantern in a single STRAIGHT BACK VIEW, viewed directly from behind (180 degrees from its front), orthographic-style camera at object mid height, no perspective or three-quarter angle. Preserve precisely the same object, proportions, materials, colours, painted 3D style and all parts: skull shape and teeth, amber left eye socket and brass right monocle lens (naturally hidden from behind), riveted brass and dark-iron plates, side round gear boss, ribbed hoses, wrapped-grip top carry handle, caged amber lantern core below the jaw, stepped round weighted base. No additions, removals or redesign. Show the rear surfaces consistent with the reference construction; do not put the facial features on the back. Center object, full object uncropped, filling about 75 percent of canvas height, with at least 80 pixels empty margin on all four sides. Fully transparent background, alpha 0 everywhere outside object. No floor, no cast shadow, no other objects, no text.\"\n});\ngeneratedImage(result);\ntext(result.output_hint ?? \"\");\n"
+    ],
+    "references": [
+      {
+        "file": "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png",
+        "sha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b"
+      }
+    ],
+    "startedAt": "2026-12-04T22:20:23.043Z",
+    "finishedAt": "2026-12-04T22:21:14.135Z",
+    "durationMs": 51092,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 37592,
+          "cached_input_tokens": 32000,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 498,
+          "reasoning_output_tokens": 41
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24325-b4ab-7861-97ea-63bcbedf2f15/exec-76cc7870-6587-4244-a78d-9c183e25906d.png",
+    "sessionId": "01a24325-b4ab-7861-97ea-63bcbedf2f15",
+    "sourceFile": "exec-76cc7870-6587-4244-a78d-9c183e25906d.png",
+    "sourceSha256": "28c426bcbe088d5ae88453660ca3ed730ca5324872ccf176cd84b51adefb92eb",
+    "outFile": "codex/turnaround/threequarter.png",
+    "outSha256": "28c426bcbe088d5ae88453660ca3ed730ca5324872ccf176cd84b51adefb92eb",
+    "width": 1254,
+    "height": 1254,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.173.0-alpha.4.1",
+    "codexPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "codexRoute": "config CODEX_CLI_PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"computer-use\"={enabled=false},\"node_repl\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png"
+    ],
+    "prompt": "Use the built-in image_gen tool exactly once to generate one PNG image. The attached image is the identity reference: a stylised brass servo-skull desk lantern. Keep exactly the same object: same skull shape and teeth, same glowing amber left eye socket and the brass monocle lens on the right, the same riveted brass and dark-iron plates, the round gear boss on the side, the ribbed hoses, the wrapped-grip carry handle on top, the caged amber lantern core below the jaw and the stepped round weighted base; same proportions, materials, colours and painted 3D style. Do not add, remove or redesign any part. Show it as a single three-quarter view from the front-left, rotated about 45 degrees, orthographic-style camera at the object's mid height, centred, filling about 75 % of the canvas height, nothing cropped, at least 80 pixels of empty margin on every side. Canvas exactly 1024x1024 pixels with a fully transparent background (alpha 0 everywhere outside the object), no floor, no cast shadow, no other objects, no text. Do not run shell commands, do not write or copy files, and do not use any tool other than image_gen. When done, reply with one line: the generated image's file path.\n",
+    "promptFile": "prompts/ts-threequarter.txt",
+    "imageGenCalls": [
+      "const r = await tools.image_gen__imagegen({referenced_image_paths:[\"$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png\"],transparent_background:true,prompt:\"Generate one PNG image exactly 1024x1024 pixels. Use the attached image as strict identity reference, preserving exactly this stylised brass servo-skull desk lantern, with no additions, removals, or redesign. Same skull shape and teeth, glowing amber left eye socket and brass monocle lens on right, riveted brass and dark iron plates, round gear boss on side, ribbed hoses, wrapped-grip carry handle on top, caged amber lantern core below jaw, and stepped round weighted base. Same proportions, materials, colours, and painted 3D style. Single three-quarter view from the front-left, rotated about 45 degrees; orthographic-style camera at object's mid height. Centered, complete object occupying about 75 percent of canvas height, nothing cropped, minimum 80 pixels empty margin on all sides. Fully transparent background, alpha 0 everywhere outside object. No floor, no cast shadow, no other objects, no text. Return the generated PNG file path.\"});generatedImage(r);\n"
+    ],
+    "references": [
+      {
+        "file": "$TMPDIR/artis-probe-at_01m91hx5jretpxbvth786539q9/codex/out/prop.png",
+        "sha256": "6eb01e3a104305244d68a3a6e9914f0e3cc935f968e9855cbfdfc31848c47f2b"
+      }
+    ],
+    "startedAt": "2026-12-04T22:21:14.247Z",
+    "finishedAt": "2026-12-04T22:21:50.407Z",
+    "durationMs": 36160,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 37313,
+          "cached_input_tokens": 29696,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 378,
+          "reasoning_output_tokens": 0
+        }
+      }
+    ]
+  }
+]
