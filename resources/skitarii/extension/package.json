@@ -1,0 +1,7 @@
+{
+  "name": "skitarii-extension",
+  "private": true,
+  "omp": {
+    "extensions": ["./index.ts"]
+  }
+}

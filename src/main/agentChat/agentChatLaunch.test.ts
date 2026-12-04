@@ -26,7 +26,7 @@ function inputFor(kind: 'claude' | 'omp', platform: 'win32' | 'darwin' = 'win32'
     agent: { id: kind, kind, displayName: kind, executablePath: platform === 'win32' ? `C:\\bin\\${kind}.exe` : `/bin/${kind}`, args: [], version: null, needsReview: false, connectedVia: 'found', connectedAt: '', lastProbed: '' },
     folder,
     grant: { command: process.execPath, args: [join(root, 'out', 'cli.js'), '--repo', folder], env: { DM_SESSION_TOKEN: TOKEN } },
-    paths: { instructions: join(root, 'instructions.md'), launcherDir: platform === 'win32' ? null : '/app/agents/bin/ch_test', ...(kind === 'omp' ? { omp: { sessionDir: join(root, 'sessions'), config: join(root, 'config.yml'), extension: join(root, 'extension.ts'), dmClient: join(root, 'dm-client.json') } } : {}) },
+    paths: { instructions: join(root, 'instructions.md'), launcherDir: platform === 'win32' ? null : '/app/agents/bin/ch_test', ...(kind === 'omp' ? { omp: { sessionDir: join(root, 'sessions'), config: join(root, 'config.yml'), extension: join(root, 'resources', 'skitarii', 'extension'), dmClient: join(root, 'dm-client.json') } } : {}) },
     platform, env: { HOME: root, USERPROFILE: root, TERM: 'dumb', term: 'xterm', COLORTERM: 'truecolor', colorterm: 'other', dm_session_token: 'foreign', DM_SKITARII_CLIENT_DESCRIPTOR: 'foreign', NODE_OPTIONS: '--inspect', ELECTRON_ENABLE_LOGGING: '1' },
     newSessionId: () => FRESH, kickoff: KICKOFF
   }
@@ -84,6 +84,11 @@ describe('agentChatLaunch', () => {
       if (platform === 'darwin') expect(spec.env['PATH']).toBe(input.paths.launcherDir)
     })
 
+  it.each(['win32', 'darwin'] as const)('loads the Skitarii extension as a package directory with -e on %s, never its index.ts', platform => {
+    const spec = agentChatLaunch(inputFor('omp', platform))
+    expect(spec.args[spec.args.indexOf('-e') + 1]).toBe(join(root, 'resources', 'skitarii', 'extension'))
+    expect(spec.args.join(' ')).not.toContain('index.ts')
+  })
 })
 
 describe('shared launch files', () => {
