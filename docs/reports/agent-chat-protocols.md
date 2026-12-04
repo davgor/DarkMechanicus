@@ -66,7 +66,7 @@ The Windows supervisor command is fixed-size. Executable and quoted command-line
 
 ### Surface ownership (DM-780)
 
-`ChatRecords.createChat` chooses GUI for the connected Claude/OMP kind and terminal for every other kind, centrally for every caller. Forge setup records stay terminal whatever the kind, and the GUI start and `setSurface(ref, 'gui')` refuse them with `unsupported`, so they keep the terminal's setup-action gate, no-new-session rule and checkout verification. Tooling-repair records (`repairIncidentId`) are refused the same way, so they keep the terminal's live-caller handoff and repair-checkout verification. Authentication is still checked at launch. A record without `surface` remains terminal.
+`ChatRecords.createChat` chooses GUI for a connected Claude, OMP or Codex kind (`GUI_PROTOCOL_KINDS`) and terminal for every other kind, centrally for every caller. Forge setup records stay terminal whatever the kind, and the GUI start and `setSurface(ref, 'gui')` refuse them with `unsupported`, so they keep the terminal's setup-action gate, no-new-session rule and checkout verification. Tooling-repair records (`repairIncidentId`) are refused the same way, so they keep the terminal's live-caller handoff and repair-checkout verification. Authentication is still checked at launch. A record without `surface` remains terminal.
 
 `setSurface` preserves the vendor session identity and starts no replacement process. GUI turns, queued turns, pending prompts and starts refuse with `busy`; unsupported GUI kinds refuse with `unsupported`. A successful change waits for process close, transport/tree cleanup and grant revocation before storing the surface and calling `onChatChanged` once. Both owners expose reservations through `isLive`; a competing start refuses with `busy_elsewhere`. Bootstrap connection of these dependencies belongs to DM-781.
 
@@ -359,6 +359,77 @@ Renderer consumption: `src/renderer/src/agentChat/agentChanges.ts` derives Chang
 `src/main/agentChat/todoLists.ts` implements the host's pure validation boundary without changing the inference labels above. `todoWritePhases(input)` accepts the complete TodoWrite input; `ompTodoPhases(value)` accepts the phase array extracted from either successful `result.details.phases` or `get_state.data.todoPhases`. A malformed task rejects the entire replacement (`null`): retain the prior state and count one skipped line. Limits are 20 phases and 100 tasks across the list. Free text is secret-masked before clipping (500 characters for task text, 200 for phase names, including the ellipsis); blockers survive only for blocked tasks.
 
 For incremental Claude tools, initialize `TaskList` as `{tasks: [], pendingCreates: {}}`. `taskCreateStarted` retains a validated subject/activeForm under the tool-use id; `taskCreateResult` consumes that pending entry and binds the numeric id from `Task #N`, or uses `null` when none is usable. Apply results only for successful tool calls. `taskUpdate` returns `{list, skipped}` and preserves the original list on invalid status or unknown id; `deleted` removes the task. `taskPhases` returns one unnamed phase. All helpers are immutable; state is owned by the caller per thread, and failed tool calls remain the translator's responsibility.
+
+## Codex app-server (DM-s7)
+
+Sprint 7 added Codex as the third GUI kind. Every wire fact here was observed by the DM-1094 live probe of the Codex Desktop MSIX's bundled CLI (codex-cli **0.171.0-alpha.13.2**, package `OpenAI.Codex` 26.1120.6357.0) on the Windows host, unless marked **UNPROVEN**: [`codex-app-server.md`](codex-app-server.md), with the schema bundle and golden pairs in `src/main/agentChat/__fixtures__/codex/`. This is Codex's own structured mode read by a pure translator (`codexProtocol.ts`), not the `adapters/codex.ts` removed on 2026-10-30 ([decision 0011](../decisions/0011-codex-gui-chats.md)).
+
+### Launch
+
+GUI Codex argv (host-built, `agentChatLaunch.ts`):
+
+```text
+codex app-server
+  -c plugins.computer-use@openai-bundled.enabled=false
+  -c plugins.unified-computer-use@openai-bundled.enabled=false
+  -c plugins.browser@openai-bundled.enabled=false
+  -c plugins.chrome@openai-bundled.enabled=false
+  -c mcp_servers.node_repl.enabled=false
+  -c computer_use.default_app_access="deny"
+  -c notify=[]
+```
+
+The `-c` list is `CODEX_CONTAINMENT_ARGS` (`codexContainment.ts`), the one the probe proved from the server side (`config/read`, `plugin/list`, `mcpServerStatus/list`; report, "Final containment list"); the terminal launch carries the same list plus `--no-daemon` (`terminalLaunchSpec.ts`). Plugin keys are unquoted: Codex's `-c` parser keeps TOML quotes as part of the key, so the quoted form leaves the plugin on (report, correction 1). Nothing else goes on argv: the model, effort, folder and instructions travel in the protocol. The program is the agent row's path, re-resolved for a Codex Desktop row (`currentCodexPath`, `codexLocator.ts`); a Codex `.cmd` that is not an npm shim is refused, since one `cmd.exe` parse cannot carry the list's quote. The environment is the shared headless one (`terminalEnv`, no `TERM`/`COLORTERM`) with `OPENAI_API_KEY` and `CODEX_API_KEY` removed in any letter case (`CODEX_REMOVED_ENV`); the grant stays env-only, and the probe saw `DM_SESSION_TOKEN` reach Codex's commands with no `shell_environment_policy` override (report §14). Codex needs no settings or extension files.
+
+### Framing and initialization
+
+Newline-delimited JSON both ways, so `agentProcess.ts`'s JSONL framer carries it unchanged (8 MiB line cap); no `jsonrpc` member on any frame; notifications carry an extra `emittedAtMs`; the server numbers its own requests from 0, apart from the client's ids (report §1). `codexInitLines` writes `initialize` (`clientInfo: { name: 'dark-mechanicus', version }`, `capabilities: { experimentalApi: true }`); its response sends `initialized`, then `thread/start` for a new chat or `thread/resume` with `excludeTurns: true` for a stored thread id. Both carry `cwd`, `sandbox: 'workspace-write'`, `approvalPolicy: 'on-request'`, `approvalsReviewer: 'user'` and the instructions file's text as `developerInstructions`, plus `model` when the chat stores one. The chat is ready (and its thread id stored as the record's `sessionId`) only once that response names a thread. `plugin/list` is never called: unfiltered, it is one 57 MB line (report, operational note).
+
+### Turns and items
+
+Every `turn/start` carries `{ threadId, input, disabledPluginIds, approvalsReviewer: 'user' }` and the chat's `model` and `effort` when set; `disabledPluginIds` is the four plugin ids again, because `thread/start` ignores it (report, correction 2). Input is `{ type: 'text' }` plus one `{ type: 'localImage', path }` per chat image, by the path main's image store resolved.
+
+| Codex frame | Chat item or event |
+|-------------|--------------------|
+| `item/started`/`item/agentMessage/delta`/`item/completed` of an `agentMessage` | Streamed agent text, closed with the completed `text` |
+| `item/reasoning/summaryTextDelta`, `item/reasoning/textDelta` | Streamed thinking |
+| `commandExecution` items, `item/commandExecution/outputDelta` | A `shell` tool card (`command`, `cwd`), its running output clipped to 4,000 characters |
+| `fileChange` items | One `write` (an added file) or `edit` card per changed path, with its diff, which the Changes card reads |
+| `mcpToolCall` items, `item/mcpToolCall/progress` | An `mcp__<server>__<tool>` card |
+| `turn/plan/updated` | The chat's To-dos (one phase named by `explanation`, at most 100 steps) — **UNPROVEN** on the wire: the `plan_diff` golden's plan frames are synthetic, from the schema |
+| `error` (not `willRetry`) | An error item |
+| `turn/completed` | Open streams closed and running tools cancelled; `interrupted` adds `turn_stopped`, `failed` an error item; then the next queued turn starts or the chat goes idle |
+
+`userMessage` items are not echoed (main already stored the person's message), and `thread/tokenUsage/updated` and the other notifications are ignored. An unknown notification or malformed line is counted as skipped, never thrown.
+
+### Prompts
+
+Every server request becomes a docked `PendingPrompt` held in main, or a visible refusal; none is auto-approved, none waits unanswered, and none is ever arbitrated (each prompt's `arbitration` is `off`; only Claude is in `ARBITRABLE_KINDS`).
+
+- `item/commandExecution/requestApproval`: **Run a command** (`shell`), **Allow**, **Allow for this chat**, **Deny**, answered `accept`, `acceptForSession` or `decline` (`decline` is honoured even when `availableDecisions` omits it, report §5). A `humanCommand` request gets no **Allow for this chat**.
+- `item/fileChange/requestApproval`: **Change files** (`apply_patch`). The request carries no paths (report §5), so they come from the `fileChange` item it names.
+- `item/permissions/requestApproval`: **Grant more permissions**, answered with the requested profile and `scope: 'turn'` or `'session'`, or `{ permissions: {} }` on Deny — **UNPROVEN** on the wire (report §17).
+- `item/tool/requestUserInput`: one question as a single-choice prompt (with **Other** or **Answer** for free text), several as one form. A secret question (`isSecret`) is never shown: it gets an empty answer and the error item "Codex asked for secret input, which GUI chats do not support…".
+- `mcpServer/elicitation/request`: declined (`{ action: 'decline' }`) with the error item "MCP elicitation is not supported in GUI chats…" — **UNPROVEN** on the wire.
+- Any other request (`item/tool/call`, the legacy `applyPatchApproval`/`execCommandApproval`, auth refresh, attestation, an unknown method): JSON-RPC error `-32601` and an error item naming the method.
+
+`serverRequest/resolved` clears the held prompt.
+
+### Interrupt, steer and queue
+
+**Stop** sends `turn/interrupt { threadId, turnId }`; pressed before the turn id is known, it is sent once `turn/started` or the `turn/start` response gives it. A message sent while a turn runs steers it (`turn/steer { threadId, expectedTurnId, input }`); before the turn id is known it is queued, and a refused steer is queued and sent as a new turn once the running one ends. After an interrupt or a steer the streaming agent message never gets `item/completed` (report §8, §9): `turn/completed` closes it.
+
+### Resume
+
+A stored thread id resumes with `thread/resume` and `excludeTurns: true`; Dark Mechanicus keeps its own transcript and ignores any `thread.turns`. Every resume error is `-32600`, so only a message starting `no rollout found for thread id` starts a new thread (with the error item "Previous Codex thread not found; started a new one."); an active-writer error fails the start instead (report §15). The terminal toggle resumes the same thread with `codex resume <containment> --no-daemon [-m <model>] <threadId>` and a real `TERM` (`xterm-256color`; report §12), and the GUI resumes it back with `thread/resume`. A legacy terminal Codex chat with no stored thread id cannot be resumed on the GUI: switching starts a new thread, after a native confirmation (`startsNewCodexThread`).
+
+### Models
+
+`model/list` (every page, while `nextCursor` names one) runs over the chat's own app-server stdin when its chip opens (`AgentChatSessions.codexModelList`, `codexModels.ts`): hidden models are left out, `isDefault` is flagged, and the option `id` is the bare Codex model id. Codex efforts are open strings: the chip offers only `low`, `medium`, `high`, `xhigh` and `max` (`CODEX_EFFORTS`); `ultra` or any new effort goes to the debug log. A switch is stored and sent on the next `turn/start` (`model`, `effort`), which applies it to that same turn (report §11); a running turn is never interrupted. The last list is kept in memory per agent, executable and version only, so before a chat's app-server has listed its models (after an app restart, or before any Codex chat runs) the chip shows the CLI default.
+
+### Process exit
+
+Stopping ends stdin and, as for every GUI process, escalates to `killProcessTree` (`taskkill /t /f` on Windows) after 3 seconds: one probe process did not exit on stdin EOF (report §10). The exit's stderr tail reaches the status detail masked, without tracing timestamps (`codexStderrDetail`).
 
 ## Fixture catalog and replay
 
