@@ -188,7 +188,7 @@ export class FakeChats implements ChatsApi {
 
   /** Every stored chat, newest first: the fake tracks every folder its chats name. */
   listAll(): Promise<CommandResult<ChatRecord[]>> {
-    return this.call('listAll', [], () => ({ ok: true, data: this.newestFirst(this.chats) }))
+    return this.call('listAll', [], () => ({ ok: true, data: this.newestFirst(this.chats.filter((chat) => chat.archived !== true)) }))
   }
 
   /** A folder chat as asked, or a project-less one as main makes it: an orchestrator that may save. */
@@ -488,7 +488,8 @@ export class FakeChats implements ChatsApi {
   }
 
   private inFolder(folder: string): ChatRecord[] {
-    return this.newestFirst(this.chats.filter((chat) => chat.folder === folder))
+    // As main's `listChats`: an archived chat is never listed.
+    return this.newestFirst(this.chats.filter((chat) => chat.folder === folder && chat.archived !== true))
   }
 
   private newestFirst(chats: readonly ChatRecord[]): ChatRecord[] {
