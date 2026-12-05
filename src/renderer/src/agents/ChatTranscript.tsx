@@ -14,7 +14,8 @@ import { MailCard } from '../agentChat/MailCard'
 import type { MailLine, TranscriptLine } from '../agentChat/useAgentChat'
 import { Markdown } from '../markdown/Markdown'
 import { ApprovalRecord } from './ApprovalRecord'
-import { decisionText, problemNotice, resetText, STOPPED_TEXT, type TranscriptEntry } from './chatViewModel'
+import { AGENT_DEFINITIONS, isBuiltInAgentKind } from '../../../shared/desktop/agentKinds'
+import { decisionText, hostChangeText, problemNotice, resetText, STOPPED_TEXT, type TranscriptEntry } from './chatViewModel'
 import { ThreadBlock } from './ThreadBlock'
 import { transcriptTree, type TreeRow } from './threadModel'
 import { ToolCallRow } from './ToolCallRow'
@@ -92,6 +93,8 @@ function noticeText(entry: TranscriptEntry, agentName: string): string | null {
       return `${agentName} was signed out: ${entry.message}`
     case 'model_change':
       return modelChangeText(entry.from, entry.to)
+    case 'host_change':
+      return hostChangeText(isBuiltInAgentKind(entry.to) ? AGENT_DEFINITIONS[entry.to].displayName : entry.to, entry.model)
     case 'context_reset':
       return resetText(entry.reason, entry.message)
     case 'turn_stopped':

@@ -41,7 +41,7 @@ function turnEntries(start: UserMessage, body: readonly ChatItem[], ended: boole
   // A waiting prompt inside a thread would be hidden with the call that spawned the thread: such a turn stays open.
   if (!ended || body.some((item) => item.threadId !== undefined && waiting.has(item.id))) return open
   const kept = (item: ChatItem): boolean =>
-    item.threadId === undefined && (item.kind === 'error' || item.kind === 'turn_stopped' || item.kind === 'model_change' || waiting.has(item.id))
+    item.threadId === undefined && (item.kind === 'error' || item.kind === 'turn_stopped' || item.kind === 'model_change' || item.kind === 'host_change' || waiting.has(item.id))
   // The final reply is the chat's own last text only when nothing that folds comes after it; otherwise all the work folds.
   const last = [...body].reverse().find((item) => item.threadId === undefined && !kept(item))
   const final = last?.kind === 'assistant_text' ? last : undefined

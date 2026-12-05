@@ -357,3 +357,27 @@ describe('moving a chat with nothing to hand off', () => {
     expect(record(r, chat).hostSessions?.omp?.seenThroughItemId).toBe(items(r, chat).filter(item => item.kind === 'user_message').at(-1)!.id)
   })
 })
+
+describe('the other host a chat could move to (otherHost)', () => {
+  it('names the connected, signed-in other host, marks the one that kept a session, and is absent otherwise', async () => {
+    const r = hostRig()
+    const chat = await idleSkitariiChat(r)
+    expect(await r.sessions.otherHost(chat)).toMatchObject({ agent: { id: 'antigravity' }, kept: false })
+    await r.move(chat, { agent: 'antigravity' })
+    expect(await r.sessions.otherHost(chat)).toMatchObject({ agent: { id: 'omp' }, kept: true })
+    await r.move(chat, { agent: 'omp' })
+    expect(await r.sessions.otherHost(chat)).toMatchObject({ agent: { id: 'antigravity' }, kept: true })
+    const auth = r.deps.checkAuth
+    r.deps.checkAuth = async (kind, path) => kind === 'antigravity' ? { state: 'signed_out', reason: 'Sign in to agy.' } : auth(kind, path)
+    expect(await r.sessions.otherHost(chat)).toBeNull()
+    r.deps.checkAuth = auth
+    r.deps.agentFor = id => (id === 'antigravity' ? null : r.agents[id] ?? null)
+    expect(await r.sessions.otherHost(chat)).toBeNull()
+  })
+
+  it('offers nothing for a Claude chat', async () => {
+    const r = hostRig()
+    const chat = r.store.createChat({ folder: r.repo, agent: 'claude', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    expect(await r.sessions.otherHost(chat)).toBeNull()
+  })
+})

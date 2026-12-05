@@ -55,7 +55,7 @@ function api(ctx: TestCtx) {
   }
 }
 
-const mode = (runId: string, sessionFile: string, dryRun = false): UsageMode => ({ kind: 'usage', runId, sessionFile, billing: 'subscription', dryRun, unavailable: null })
+const mode = (runId: string, sessionFile: string, dryRun = false): UsageMode => ({ kind: 'usage', runId, sessionFile, hostSessions: null, billing: 'subscription', dryRun, unavailable: null })
 const cellOf = (view: RunMetricsView, bucket: string, metric: UsageMetric) =>
   (bucket.startsWith('at_') ? view.attempts.find((item) => item.attemptId === bucket)?.usage : view.overheadByKind.find((item) => item.overhead === bucket)?.usage)?.find((item) => item.metric === metric)
 
@@ -185,13 +185,13 @@ describe('dm usage refuses what it cannot read', () => {
     const { runId } = startedRun(ctx, { bundle: makeBundle([[1]]) })
     const file = join(scratch(), 'other.jsonl')
     writeFileSync(file, '{"type":"call","agent":"Main"}\n')
-    await expect(reportHostUsage(api(ctx), mode(runId, file), Date.parse(iso(1)))).rejects.toMatchObject({ code: 'invalid_input', message: expect.stringMatching(/^The session file is neither an OMP nor a Claude Code session/) as unknown })
+    await expect(reportHostUsage(api(ctx), mode(runId, file), Date.parse(iso(1)))).rejects.toMatchObject({ code: 'invalid_input', message: expect.stringMatching(/^The session file is neither an OMP, a Claude Code nor an Antigravity session/) as unknown })
   })
 
   it('--unavailable refuses a host name that is not a plain label', async () => {
     const ctx = createTestCtx({ clock: createTestClock(iso(0)) })
     const { runId } = startedRun(ctx, { bundle: makeBundle([[1]]) })
-    const unavailable: UsageMode = { kind: 'usage', runId, sessionFile: null, billing: 'unknown', dryRun: false, unavailable: 'my host!' }
+    const unavailable: UsageMode = { kind: 'usage', runId, sessionFile: null, hostSessions: null, billing: 'unknown', dryRun: false, unavailable: 'my host!' }
     await expect(reportHostUsage(api(ctx), unavailable, Date.parse(iso(1)))).rejects.toMatchObject({ code: 'invalid_input', message: '--unavailable names the host in 1-40 letters, digits and . _ -.' })
   })
 
@@ -200,7 +200,7 @@ describe('dm usage refuses what it cannot read', () => {
     const { runId } = startedRun(ctx, { bundle: makeBundle([[1]]) })
     claim(ctx, runId, 1, { leaseSeconds: 7200 })
     const methods = api(ctx)
-    const report = await reportHostUsage(methods, { kind: 'usage', runId, sessionFile: null, billing: 'unknown', dryRun: true, unavailable: 'codex' }, Date.parse(iso(1)))
+    const report = await reportHostUsage(methods, { kind: 'usage', runId, sessionFile: null, hostSessions: null, billing: 'unknown', dryRun: true, unavailable: 'codex' }, Date.parse(iso(1)))
     expect([report.created, report.unchanged, report.notes]).toEqual([0, 0, ["Recorded as unavailable from codex: the run's orchestration bucket and 1 attempt(s) that reported nothing."]])
     expect((await methods.getRunMetrics({ runId })).attempts.flatMap((attempt) => attempt.usage).filter((cell) => cell.coverage !== 'unreported')).toEqual([])
   })

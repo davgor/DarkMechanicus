@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { chatImageRefSchema } from '../agents/chat'
 import { namingErrorCodeSchema } from '../agents/chatNaming'
 import { CULT_ERROR_CODES } from '../cults/cultControl'
+import { CHILD_ERROR_MESSAGES } from '../agents/childChatControl'
 import { serializedCredentialWithinBound } from '../../../resources/skitarii/extension/controlLimits'
 
 /** Generation-bound browser control: 64 KiB replies carry `browser_read`/`browser_status`; screenshots are image refs. */
@@ -108,6 +109,7 @@ const MESSAGES: Record<BrowserErrorCode, string> = {
   operation_unavailable: 'The browser is not available in this desktop.',
   internal_error: 'The browser operation failed.', not_found: 'The bound chat was not found.',
   invalid_input: 'The browser input is invalid.',
+  ...CHILD_ERROR_MESSAGES,
   browser_disabled: 'The in-app browser is turned off.',
   origin_blocked: 'The person has not allowed this site.',
   paused_by_person: 'The person has taken control of the browser.',

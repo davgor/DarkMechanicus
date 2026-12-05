@@ -252,7 +252,7 @@ describe('StartRunDialog: the model choice', () => {
 describe('StartRunDialog: a Skitarii agent picks from its OMP catalog', () => {
   const skitarii = agentView({ kind: 'omp', executablePath: '/bin/omp' })
   const openSkitarii = async (): Promise<Calls> => {
-    (dm.agentChat as FakeAgentChat).modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    (dm.agentChat as FakeAgentChat).modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     return open({ agents: [skitarii], statuses: { omp: SIGNED_IN } })
   }
   const menu = (): ReturnType<typeof within> => within(dialog().getByRole('menu', { name: 'Model and effort' }))
@@ -288,7 +288,7 @@ describe('StartRunDialog: an Antigravity agent picks from its catalog', () => {
   const catalog = antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result)
 
   it('carries the bare base id and the effort chosen: Gemini 4 Carbon, High', async () => {
-    (dm.agentChat as FakeAgentChat).modelsResult = { ok: true, data: catalog }
+    (dm.agentChat as FakeAgentChat).modelsResult = { ok: true, data: { current: catalog } }
     const calls = await open({ agents: [antigravity], statuses: { antigravity: SIGNED_IN } })
     expect((dm.agentChat as FakeAgentChat).callsOf('models')).toEqual([[{ folder: '/a', agentId: 'antigravity' }]])
     fireEvent.click(dialog().getByRole('button', { name: 'Model: Default' }))

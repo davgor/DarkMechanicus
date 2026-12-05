@@ -60,7 +60,7 @@ function rig() {
     answer: record('answer', undefined), setSurface: record('setSurface', SNAPSHOT), snapshot: vi.fn((...args: unknown[]) => { calls.push(['snapshot', ...args]); return SNAPSHOT }),
     attention: vi.fn((...args: unknown[]) => { calls.push(['attention', ...args]); return [] }),
     stageImage: record('stageImage', IMAGE), setModel: record('setModel', SNAPSHOT), setMode: record('setMode', SNAPSHOT), stop: record('stop', undefined),
-    transfer: record('transfer', SNAPSHOT)
+    transfer: record('transfer', SNAPSHOT), otherHost: record('otherHost', null)
   } as unknown as AgentChatSessions
   const confirmTerminalStop = vi.fn(async () => false)
   const listeners = new Map<string, Listener>()
@@ -86,7 +86,7 @@ function rig() {
   const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, checkModel, evidence })
   registerAgentChatIpc(guarded, handlers, event => event.sender)
   const invoke = async (channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<unknown>
-  return { calls, sessions, confirmTerminalStop, checkModel, listeners, refused, invoke }
+  return { calls, sessions, models, confirmTerminalStop, checkModel, listeners, refused, invoke }
 }
 
 const codeOf = (result: CommandResult<unknown>) => (result.ok ? 'ok' : result.error.code)
@@ -104,7 +104,7 @@ describe('agent chat IPC registration', () => {
     // `INVOKED` is sorted by channel name, so the manager is reached in that order.
     const ref = { folder: REPO, id: 'chat_1' }
     expect(state.calls.map(call => [call[0], call[1]])).toEqual([
-      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['send', ref], ['setMode', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
+      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['otherHost', ref], ['send', ref], ['setMode', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
       ['stop', ref], ['transfer', ref]
     ])
   })
@@ -136,9 +136,9 @@ describe('agent chat IPC registration', () => {
 describe('agent chat models IPC', () => {
   it('serves agentChat:models for a chat or, before one starts, an agent, passing only refresh', async () => {
     const state = rig()
-    expect(await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: null, chatId: 'chat_1', refresh: true })).toEqual({ ok: true, data: [] })
-    expect(await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: REPO, agentId: 'omp' })).toEqual({ ok: true, data: [] })
-    expect(state.calls).toEqual([['chatModels', { folder: null, id: 'chat_1' }, { refresh: true }], ['catalogModels', 'omp', { refresh: false }]])
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: null, chatId: 'chat_1', refresh: true })).toEqual({ ok: true, data: { current: [] } })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: REPO, agentId: 'omp' })).toEqual({ ok: true, data: { current: [] } })
+    expect(state.calls).toEqual([['chatModels', { folder: null, id: 'chat_1' }, { refresh: true }], ['otherHost', { folder: null, id: 'chat_1' }], ['catalogModels', 'omp', { refresh: false }]])
   })
 
   it('refuses an agentChat:models request naming both a chat and an agent, neither, or an untracked folder', async () => {
@@ -456,5 +456,29 @@ describe('agent chat push', () => {
     push({ ...event, raw: '{"type":"system"}' } as unknown as AgentChatEvent)
     push({ type: 'line', folder: REPO, chatId: 'chat_1', text: 'raw CLI line' } as unknown as AgentChatEvent)
     expect(open.sent).toEqual([[AGENT_CHAT_CHANNELS.event, event]])
+  })
+})
+
+describe('agent chat models IPC: the other host', () => {
+  const ANTIGRAVITY = { id: 'antigravity', kind: 'antigravity', displayName: 'Antigravity' }
+  const OPTION = { provider: 'antigravity', id: 'gemini-4-neon', name: 'Gemini 4 Neon', line: 'gemini', revision: '4', efforts: ['high'], images: true, contextWindow: null, reasoning: true, inputCost: null }
+
+  it('adds the other host, with its catalog, for a chat that may move to a signed-in host', async () => {
+    const state = rig()
+    vi.mocked(state.sessions.otherHost).mockResolvedValueOnce({ agent: ANTIGRAVITY, kept: true } as never)
+    vi.mocked(state.models.catalogModels).mockResolvedValueOnce([OPTION] as never)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: null, chatId: 'chat_1' }))
+      .toEqual({ ok: true, data: { current: [], other: { agentId: 'antigravity', displayName: 'Antigravity', options: [OPTION], kept: true } } })
+    expect(state.sessions.otherHost).toHaveBeenCalledWith({ folder: null, id: 'chat_1' })
+    expect(state.models.catalogModels).toHaveBeenCalledWith('antigravity', { refresh: false })
+  })
+
+  it('has no other field when the other host is signed out or not connected, and none for an agent before a chat starts', async () => {
+    const state = rig()
+    const view = await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: null, chatId: 'chat_1' })
+    expect(view).toEqual({ ok: true, data: { current: [] } })
+    expect(view.ok && 'other' in (view.data as object)).toBe(false)
+    await state.invoke(AGENT_CHAT_CHANNELS.models, { folder: REPO, agentId: 'omp' })
+    expect(state.calls.filter(call => call[0] === 'otherHost')).toHaveLength(1)
   })
 })

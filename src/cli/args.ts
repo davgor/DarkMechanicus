@@ -7,6 +7,7 @@
  * that presents none is a reader.
  */
 import { resolve } from 'node:path'
+import { HOST_SESSIONS_ENV } from '../shared/agents/hostSessions'
 import { USAGE_BILLINGS, type UsageBilling } from '../shared/domain/hostUsage'
 
 /** Where a call's arguments come from: one inline JSON object, a file, or stdin. */
@@ -29,6 +30,8 @@ export interface UsageMode {
   runId: string
   /** The host session file to read (default `$PI_SESSION_FILE`); null with `unavailable`. */
   sessionFile: string | null
+  /** The chat's session manifest (`$DM_HOST_SESSIONS`), read when no session file is given; null without one. */
+  hostSessions: string | null
   billing: UsageBilling
   dryRun: boolean
   /** `--unavailable <host>`: the host cannot report usage; its buckets are recorded as unavailable instead. */
@@ -62,9 +65,11 @@ export const CLI_USAGE = [
   '  transfer linear --epic <id> [--json]',
   '                           The Linear transfer kickoff for an epic, as text; --json prints its packet',
   '  usage --run <id> [--session-file <path>] [--billing api_key|subscription|unknown] [--dry-run]',
-  '                           Reads your host session (default $PI_SESSION_FILE) and records its token and',
-  '                           active-time usage to the run: each subagent to the attempt whose claim it held,',
-  '                           the main thread as orchestration, the rest as unattributed (orchestrator grant)',
+  '                           Reads your host session (OMP, Claude Code or Antigravity; default $PI_SESSION_FILE,',
+  '                           else the self session of the manifest $DM_HOST_SESSIONS, which also lists your',
+  '                           child chats) and records its token and active-time usage to the run: each subagent',
+  '                           and child chat to the attempt whose claim it held, the main thread as orchestration,',
+  '                           the rest as unattributed (orchestrator grant)',
   '  usage --run <id> --unavailable <host>',
   '                           Records that your host cannot report usage (never an estimate)',
   '  --help                   Show this help',
@@ -195,6 +200,12 @@ function sessionFileOf(flags: Parsed, env: Record<string, string | undefined>, c
   return path === undefined ? null : resolve(cwd, path)
 }
 
+/** The session manifest `$DM_HOST_SESSIONS` names, if it names one. */
+function hostSessionsOf(env: Record<string, string | undefined>, cwd: string): string | null {
+  const path = nonBlank(env[HOST_SESSIONS_ENV])
+  return path === undefined ? null : resolve(cwd, path)
+}
+
 /** `usage --run <id> …`: the only mode that takes the usage flags. */
 function usageMode(flags: Parsed, env: Record<string, string | undefined>, cwd: string): UsageMode {
   if (flags.rest.length > 1 || flags.argsFile !== undefined) {
@@ -207,6 +218,7 @@ function usageMode(flags: Parsed, env: Record<string, string | undefined>, cwd: 
     kind: 'usage',
     runId: flags.run,
     sessionFile: sessionFileOf(flags, env, cwd),
+    hostSessions: hostSessionsOf(env, cwd),
     billing: billingOf(flags),
     dryRun: flags.dryRun,
     unavailable: flags.unavailable ?? null

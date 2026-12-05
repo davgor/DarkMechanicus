@@ -37,7 +37,7 @@ import {
 } from '../../shared/agents/agentChat'
 import type { ChatImageRef, ChatRecord } from '../../shared/agents/chat'
 import type { CommandApi } from '../../shared/domain/api'
-import type { ChatModelOption } from '../../shared/agents/models'
+import type { ChatModelsView } from '../../shared/agents/agentChat'
 import type { CommandResult } from '../../shared/desktop/api'
 import { answer, chatFolder } from '../agents/chatHandlers'
 import { sendToWindows, type ChatWindow } from '../agents/chatIpc'
@@ -73,7 +73,7 @@ interface AttachedEvidence {
 
 interface AgentChatHandlerDeps<S> {
   registry: Pick<FolderRegistry, 'resolve'>
-  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel' | 'setMode' | 'transfer'>
+  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel' | 'setMode' | 'transfer' | 'otherHost'>
   /** The native confirmation, modal to the window that sent the request (`nativeTerminalStopConfirmation`). */
   confirmTerminalStop: (sender: S, chat: ChatRecord) => Promise<boolean>
   /** Skitarii and Codex model catalogs (`ompModels.ts`, `codexModels.ts`). */
@@ -99,7 +99,7 @@ interface AgentChatHandlers<S> {
   stageImage(input: unknown): Promise<CommandResult<{ image: ChatImageRef }>>
   /** Attaches one of a folder chat's images, as evidence, to a comment on the epic (or its ticket) the chat is bound to. */
   attachEvidence(input: unknown): Promise<CommandResult<AttachedEvidence>>
-  models(input: unknown): Promise<CommandResult<ChatModelOption[]>>
+  models(input: unknown): Promise<CommandResult<ChatModelsView>>
   /** The catalog it is checked against is the chat's current one, asked only once main knows the chat is a Skitarii chat. */
   setModel(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
   /** Antigravity chats only: the sessions refuse any other agent. */
@@ -202,11 +202,17 @@ function switchMode<S>({ registry, sessions }: AgentChatHandlerDeps<S>, input: u
 }
 
 /** The `models` request: a chat's catalog, or before a chat starts, an agent's. */
-function modelCatalog<S>({ registry, models }: AgentChatHandlerDeps<S>, input: unknown): Promise<ChatModelOption[]> {
+async function modelCatalog<S>({ registry, models, sessions }: AgentChatHandlerDeps<S>, input: unknown): Promise<ChatModelsView> {
   const request = parseInput(agentChatModelsSchema, input, 'agent chat models request')
   const folder = request.folder === null ? null : chatFolder({ registry }, request.folder)
   const options = { refresh: request.refresh === true }
-  return 'chatId' in request ? models.chatModels({ folder, id: request.chatId }, options) : models.catalogModels(request.agentId, options)
+  if (!('chatId' in request)) return { current: await models.catalogModels(request.agentId, options) }
+  const ref = { folder, id: request.chatId }
+  const current = await models.chatModels(ref, options)
+  const host = await sessions.otherHost(ref)
+  if (host === null) return { current }
+  const other = await models.catalogModels(host.agent.id, options)
+  return { current, other: { agentId: host.agent.id, displayName: host.agent.displayName, options: other, kept: host.kept } }
 }
 
 export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): AgentChatHandlers<S> {

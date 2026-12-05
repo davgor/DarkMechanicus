@@ -30,7 +30,11 @@ export type ControlPipe = ControlServerHandle
 
 const NAMING_SERVER_PROTOCOL: ControlServerProtocol<NamingOperation, NamingRequest, NamingReply, NamingErrorCode, NamingControlBinding> = {
   ...NAMING_PROTOCOL,
-  laneOf: (operation) => operation.op === 'recovery_context' ? 'recovery-read' : 'write',
+  laneOf: (operation) => {
+    if (operation.op === 'recovery_context') return 'recovery-read'
+    // A wait holds its lane for seconds: it must not hold up the chat's other operations.
+    return operation.op === 'wait_agent' ? 'child-wait' : 'write'
+  },
   assertOperation(binding, operation) {
     if (operation.op === 'recover_tooling' || operation.op === 'recovery_context') {
       if (binding.assertRecovery === undefined) throw new NamingControlError('unauthorized')

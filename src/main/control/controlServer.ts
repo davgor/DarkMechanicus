@@ -196,10 +196,10 @@ class ControlConnection {
     if (limit !== undefined && Buffer.byteLength(text) + 1 > limit) {
       this.finish(protocol.failure(this.requestId, 'invalid_request')); return
     }
-    const deadline = this.owner.clock.now() + protocol.limits.serverMs
     let binding: ControlBinding
     try { binding = this.owner.options.authorize(request.token); binding.assertCurrent() } catch { this.finish(protocol.failure(this.requestId, 'unauthorized')); return }
     const operation = protocol.operationSchema.parse({ op: request.op, args: request.args })
+    const deadline = this.owner.clock.now() + (protocol.deadlinesOf?.(operation).serverMs ?? protocol.limits.serverMs)
     this.current = new ControlOperation(this, binding, operation, deadline)
     this.owner.enqueue(this.current)
   }

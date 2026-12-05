@@ -14,6 +14,8 @@ import { createTestClock, type TestClock } from '../../test/testContext'
 import { createFakeGit } from '../../test/workspaceHarness'
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
 import { FakeClock, gate } from '../terminals/__mocks__/terminalSessionsRig'
+import { createChildChatDispatcher } from '../agents/childChatControl'
+import type { ChildChats, ChildView } from '../agents/childChats'
 import { createControlPipe, type ControlPipe, type NamingDispatcher, type NamingOperationContext } from './controlPipe'
 import { desktopPipeFile, recordDesktopPipe } from './desktopPipeFile'
 import { missingAddressMessage } from '../../core/desktop/controlClient'
@@ -595,5 +597,112 @@ describe.skipIf(process.platform === 'win32')('a dm call from a process without 
     const dead = await createDesktopClient({ env: { DM_DESKTOP_PIPE: resolved, DM_SESSION_TOKEN: issued.token } }).request(NAME)
     expect(missing).toMatchObject({ ok: false, error: { code: 'desktop_unavailable', message: missingAddressMessage('DM_DESKTOP_PIPE') } })
     expect(dead).toMatchObject({ ok: false, error: { code: 'desktop_unavailable', message: 'The desktop naming transport is unavailable.' } })
+  })
+})
+
+const view = (chatId: string): ChildView => ({ chatId, threadId: `child:${chatId}`, label: 'Helper', host: 'antigravity', state: 'running' })
+const own = [view('kid-one')]
+let service: { [Name in keyof ChildChats]: ReturnType<typeof vi.fn> }
+let parents: Record<string, string | undefined>
+beforeEach(() => {
+  parents = {}
+  service = {
+    summon: vi.fn(async () => view('kid-new')), message: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    wait: vi.fn(async () => ({ state: 'idle', reply: 'done' })), list: vi.fn(() => own), dispose: vi.fn()
+  }
+})
+const child = (): Promise<ControlPipe> => endpoint(createChildChatDispatcher({
+  store: { getChat: (ref) => ({ id: ref.id, parentChatId: parents[ref.id] }) as never },
+  chats: () => service as unknown as ChildChats
+}))
+const send = async (operation: unknown, token = issued.token): Promise<NamingReply> => raw((await child()).address, [wire(operation as NamingOperation, token)]).reply
+
+describe('child-chat operations over real sockets', () => {
+  it('summons for the grant\'s own chat and answers in the declared shape for each operation', async () => {
+    const server = await child()
+    const call = (operation: unknown): Promise<NamingReply> => raw(server.address, [wire(operation as NamingOperation)]).reply
+    expect(await call({ op: 'summon_agent', args: { host: 'antigravity', label: 'Helper', prompt: 'Do it' } })).toMatchObject({ ok: true, data: { chatId: 'kid-new', state: 'running' } })
+    expect(service['summon']).toHaveBeenCalledWith({ parent: { folder: repo, id: 'chat-one' }, host: 'antigravity', label: 'Helper', prompt: 'Do it' })
+    expect(await call({ op: 'message_agent', args: { child: 'kid-one', text: 'hi' } })).toMatchObject({ ok: true, data: { sent: true } })
+    expect(await call({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 5 } })).toMatchObject({ ok: true, data: { state: 'idle', reply: 'done' } })
+    expect(await call({ op: 'list_agents', args: {} })).toMatchObject({ ok: true, data: { agents: own } })
+    expect(await call({ op: 'stop_agent', args: { child: 'kid-one' } })).toMatchObject({ ok: true, data: { stopped: true } })
+  })
+  it('never takes the parent from the request', async () => {
+    const reply = await send({ op: 'summon_agent', args: { parent: 'chat-two', host: 'omp', label: 'Helper', prompt: 'Do it' } })
+    expect(reply).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    expect(service['summon']).not.toHaveBeenCalled()
+  })
+})
+describe('child-chat refusals over real sockets', () => {
+  it('refuses a child chat caller, another chat\'s child, an oversized prompt and a refused service call with specific codes', async () => {
+    parents['chat-one'] = 'someone'
+    expect(await send({ op: 'summon_agent', args: { host: 'omp', label: 'Helper', prompt: 'Do it' } })).toMatchObject({ ok: false, error: { code: 'child_caller' } })
+    parents['chat-one'] = undefined
+    for (const op of ['message_agent', 'wait_agent', 'stop_agent']) {
+      const args = { child: 'kid-of-b', text: 'hi', timeoutSeconds: 1 }
+      expect(await send({ op, args: op === 'stop_agent' ? { child: args.child } : op === 'wait_agent' ? { child: args.child, timeoutSeconds: 1 } : { child: args.child, text: 'hi' } }))
+        .toMatchObject({ ok: false, error: { code: 'not_your_child' } })
+    }
+    expect(await send({ op: 'summon_agent', args: { host: 'omp', label: 'Helper', prompt: 'x'.repeat(9000) } })).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    service['summon']!.mockRejectedValueOnce(new DomainError('capacity_exceeded', 'secret-ish detail'))
+    expect(await send({ op: 'summon_agent', args: { host: 'omp', label: 'Helper', prompt: 'Do it' } })).toMatchObject({ ok: false, error: { code: 'capacity_exceeded', message: expect.not.stringContaining('secret') } })
+    for (const name of ['message', 'stop', 'wait'] as const) expect(service[name]).not.toHaveBeenCalled()
+    expect(service['summon']).toHaveBeenCalledTimes(1)
+  })
+  it('refuses a revoked grant without effect', async () => {
+    const server = await child()
+    await workspace.revokeGrant({ grantId: issued.grantId })
+    expect(await raw(server.address, [wire({ op: 'stop_agent', args: { child: 'kid-one' } } as NamingOperation)]).reply).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+    expect(service['stop']).not.toHaveBeenCalled()
+  })
+  it('answers list_agents and stop_agent while a wait_agent is in flight', async () => {
+    const held = gate<{ state: string; reply: string }>()
+    service['wait']!.mockReturnValueOnce(held.promise)
+    const server = await child()
+    const waiting = raw(server.address, [wire({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 15 } } as NamingOperation)])
+    await vi.waitFor(() => expect(service['wait']).toHaveBeenCalled())
+    expect(await raw(server.address, [wire({ op: 'list_agents', args: {} } as NamingOperation)]).reply).toMatchObject({ ok: true })
+    expect(await raw(server.address, [wire({ op: 'stop_agent', args: { child: 'kid-one' } } as NamingOperation)]).reply).toMatchObject({ ok: true })
+    held.open({ state: 'exited', reply: 'bye' })
+    expect(await waiting.reply).toMatchObject({ ok: true, data: { state: 'exited' } })
+  })
+})
+describe('per-operation deadlines over real sockets', () => {
+  const held = async (operation: NamingOperation): Promise<{ timers: FakeClock; reply: Promise<NamingReply>; release: () => void }> => {
+    const timers = new FakeClock()
+    const release = gate<void>()
+    const entered = gate<void>()
+    const server = await endpoint(async () => { entered.open(); await release.promise; return { agents: [] } }, timers)
+    const { reply } = raw(server.address, [wire(operation)])
+    await entered.promise
+    return { timers, reply, release: () => release.open() }
+  }
+  it('holds a 30 s wait_agent past the shared 20 s deadline and cancels it after its own plus the margin', async () => {
+    const { timers, reply, release } = await held({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 30 } })
+    timers.advance(24_000)
+    await turn()
+    release()
+    expect(await reply).toMatchObject({ ok: true })
+    const late = await held({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 30 } })
+    late.timers.advance(NAMING_CONTROL.serverMs * 2)
+    expect(await late.reply).toMatchObject({ ok: false, error: { code: 'timeout' } })
+  })
+  it('keeps the shared 20 s deadline for every other operation', async () => {
+    const { timers, reply } = await held({ op: 'list_agents', args: {} })
+    timers.advance(NAMING_CONTROL.serverMs)
+    expect(await reply).toMatchObject({ ok: false, error: { code: 'timeout' } })
+  })
+})
+describe('child-chat dispatcher guards', () => {
+  const ctx = { binding: { folder: '/repo', chatId: 'chat-one' }, verifyActive: async () => {} } as unknown as NamingOperationContext
+  const list = { op: 'list_agents', args: {} } as NamingOperation
+  const store = (chat: { id: string; parentChatId?: string } | null): { getChat: () => never } => ({ getChat: () => chat as never })
+  it('is unavailable before the service exists, refuses an unknown caller and any other operation, and hides a service crash', async () => {
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => null })(list, ctx)).rejects.toMatchObject({ code: 'operation_unavailable' })
+    const chats = { list: () => { throw new Error('secret transcript') } } as unknown as ChildChats
+    await expect(createChildChatDispatcher({ store: store(null), chats: () => chats })(list, ctx)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => chats })(NAME, ctx)).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => chats })(list, ctx)).rejects.toMatchObject({ code: 'internal_error' })
   })
 })

@@ -23,7 +23,8 @@ import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
 import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
-import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
+import { type ManifestChat, writeHostSessions } from './hostSessions'
+import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
@@ -153,6 +154,11 @@ export interface AgentChatSessions {
    * message the person sends starts with the handoff of what the target has not seen (`send`).
    */
   transfer(ref: ChatRef, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<AgentChatSnapshot>
+  /**
+   * The other one of Skitarii and Antigravity as a move target for the chat (`transfer`): connected and signed in, with
+   * whether it already holds a session of this chat; null for any other chat or when the other host is not usable.
+   */
+  otherHost(ref: ChatRef): Promise<{ agent: AgentView; kept: boolean } | null>
   /** Stops the GUI process (refusing new starts meanwhile), then runs `remove`, which deletes the record. */
   deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void>
   /**
@@ -438,6 +444,9 @@ class SessionManager {
   private readonly statusListeners = new Set<(chatId: string, status: AgentChatSnapshot['status']) => void>()
   private disposing?: Promise<void>
 
+  /** Each chat's latest session manifest write (`writeManifest`): the next one waits for it. */
+  private readonly manifestWrites = new Map<string, Promise<void>>()
+
   constructor(private readonly deps: AgentChatSessionsDeps) {}
 
   private now(): string { return this.deps.now?.() ?? new Date().toISOString() }
@@ -449,8 +458,35 @@ class SessionManager {
     return chat
   }
   private update(entry: Entry, patch: Parameters<ChatStore['updateChat']>[1]): void {
+    const sessionChanged = patch.sessionId !== undefined && patch.sessionId !== entry.chat.sessionId
     entry.chat = this.deps.store.updateChat(entry.chat, mask(patch))
     this.deps.onChatChanged?.(entry.chat)
+    if (sessionChanged) void this.refreshHostSessions(entry)
+  }
+  /** The chat as the session manifest lists it: only an OMP or Antigravity chat whose process was started has a session to name. */
+  private manifestChat(entry: Entry): ManifestChat | null {
+    return entry.protocol === 'omp' || entry.protocol === 'antigravity' ? { chat: entry.chat, host: entry.protocol } : null
+  }
+  /**
+   * Writes the session manifest of the chat and, for a child, of its parent (`hostSessions.ts`), once the earlier write of
+   * each has finished so the last state wins. A failed write never stands in the chat's way: `dm usage` then reads the
+   * manifest as it was.
+   */
+  private refreshHostSessions(entry: Entry): Promise<void> {
+    const parent = entry.chat.parentChatId === undefined ? undefined : this.entries.get(entry.chat.parentChatId)
+    return Promise.all([entry, parent].map(target => target === undefined ? undefined : this.writeManifest(target))).then(() => undefined)
+  }
+  private writeManifest(entry: Entry): Promise<void> {
+    const id = entry.chat.id
+    const write = async (): Promise<void> => {
+      const self = this.manifestChat(entry)
+      if (self === null || this.deleting.has(id)) return
+      const children = [...this.entries.values()].filter(other => other.chat.parentChatId === id).flatMap(other => this.manifestChat(other) ?? [])
+      await writeHostSessions({ userData: this.deps.userData, home: homedir(), self, children }).catch(() => undefined)
+    }
+    const queued = (this.manifestWrites.get(id) ?? Promise.resolve()).then(write)
+    this.manifestWrites.set(id, queued)
+    return queued
   }
   /** A tool_call item as last shown, with the tool images kept for it; any other event unchanged. */
   private withHeldImages(entry: Entry, event: OmpEvent): OmpEvent {
@@ -931,6 +967,14 @@ class SessionManager {
     }
     return this.snapshot(ref)
   }
+  async otherHost(ref: ChatRef): Promise<{ agent: AgentView; kept: boolean } | null> {
+    const chat = this.chatFor(ref)
+    const id = otherHostId(this.deps.agentFor(chat.agent)?.kind)
+    const agent = id === null ? null : this.deps.agentFor(id)
+    if (id === null || agent === null || agent.kind !== id) return null
+    const auth = await this.deps.checkAuth(id, await this.currentPath(agent))
+    return auth.state === 'signed_out' ? null : { agent, kept: chat.hostSessions?.[agent.id] !== undefined }
+  }
   /** Why the chat cannot move now, whatever the target (the snapshot's `transfer`); null when it can. */
   private moveRefusal(chat: ChatRecord): DomainError | null {
     const kind = this.deps.agentFor(chat.agent)?.kind
@@ -1395,7 +1439,9 @@ class SessionManager {
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach), mcpBridge: entry.protocol === 'antigravity' && reach === undefined,
-      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, gamedev, reach, ...cultRules }))
+      transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, gamedev, reach, ...cultRules, ...hostSessionsKindOf(entry.protocol) }))
+    // The chat's session manifest is there before its agent runs; a child's start also lists it with its parent.
+    await this.step(entry, this.refreshHostSessions(entry))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
@@ -2038,6 +2084,9 @@ class SessionManager {
   busy(): boolean { return this.startingEntries.size > 0 || [...this.entries.values()].some(entry => entry.status === 'busy') }
 }
 
+/** The built-in agent a chat of this kind can move to: Skitarii and Antigravity each to the other, no other kind anywhere. */
+const otherHostId = (kind: AgentView['kind'] | undefined): 'omp' | 'antigravity' | null => (kind === 'omp' ? 'antigravity' : kind === 'antigravity' ? 'omp' : null)
+
 /** Main owns the process and its authority; attaching/detaching has no lifetime effect. */
 export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatSessions {
   const manager = new SessionManager(deps)
@@ -2051,7 +2100,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     siteChanged: event => manager.siteChanged(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     antigravityModelList: ref => manager.antigravityModelList(ref), setMode: (ref, mode) => manager.setMode(ref, mode),
-    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel),
+    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel), otherHost: ref => manager.otherHost(ref),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),

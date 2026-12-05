@@ -508,6 +508,7 @@ function envFor(input: TerminalLaunchInput, launcherDir: string | null): Record<
     cli: input.cli,
     launcherDir,
     ...(dmClient === undefined ? {} : { dmClient }),
+    ...(input.files.hostSessions === undefined ? {} : { hostSessions: input.files.hostSessions }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
 }

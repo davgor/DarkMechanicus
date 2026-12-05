@@ -178,7 +178,7 @@ describe('App new chat: a Skitarii model and effort', () => {
     h.dm.agents = [agentView({ kind: 'omp' })]
     h.dm.agentStatuses.omp = { state: 'signed_in', reason: 'x' }
     const api = h.dm.agentChat as FakeAgentChat
-    api.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    api.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     return api
   }
 
@@ -220,7 +220,7 @@ describe('App new chat: an Antigravity model and effort', () => {
     h.dm.agents = [agentView({ kind: 'antigravity' })]
     h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: 'x' }
     const api = h.dm.agentChat as FakeAgentChat
-    api.modelsResult = { ok: true, data: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) }
+    api.modelsResult = { ok: true, data: { current: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) } }
     await clickNewChat()
     const dialog = within(screen.getByRole('dialog', { name: 'Start a new chat' }))
     expect(api.callsOf('models')).toEqual([[{ folder: '/a', agentId: 'antigravity' }]])

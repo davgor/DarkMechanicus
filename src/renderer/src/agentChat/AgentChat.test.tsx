@@ -655,7 +655,7 @@ describe('an Antigravity chat: model and mode chips', () => {
   async function antigravity(patch: Partial<typeof base> & { status?: 'idle' | 'busy' }) {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: { ...base, status: 'idle', pending: null, queued: 0, model: 'gemini-4-neon', thinking: 'high', ...patch } }
-    api.modelsResult = { ok: true, data: [] }
+    api.modelsResult = { ok: true, data: { current: [] } }
     render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
     await settle()
     return api
@@ -701,7 +701,7 @@ describe('an Antigravity chat: modes that restart the chat', () => {
   async function antigravity(patch: Partial<typeof base> & { status?: 'idle' | 'busy' }) {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: { ...base, status: 'idle', pending: null, queued: 0, model: 'gemini-4-neon', thinking: 'high', ...patch } }
-    api.modelsResult = { ok: true, data: [] }
+    api.modelsResult = { ok: true, data: { current: [] } }
     render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
     await settle()
     return api

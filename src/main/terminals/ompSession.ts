@@ -121,8 +121,8 @@ async function workerModelGrants(userData: string, chatId: string): Promise<stri
   return ['modelRoles:', `  ${OMP_WORKER_MODELS_ROLE}: ${JSON.stringify(catalog.data.models.map((model) => model.id))}`, ''].join('\n')
 }
 
-/** The id of the newest session in the chat's session folder (file names start with a sortable timestamp), or null. */
-export function ompSessionId(sessionDir: string): string | null {
+/** The file name of the newest session in the chat's session folder (names start with a sortable timestamp), or null. */
+export function ompSessionFileName(sessionDir: string): string | null {
   let names: string[]
   try {
     names = readdirSync(sessionDir)
@@ -130,9 +130,14 @@ export function ompSessionId(sessionDir: string): string | null {
     return null
   }
   const found = names.filter((name) => SESSION_FILE.test(name)).sort()
-  const newest = found[found.length - 1]
+  return found[found.length - 1] ?? null
+}
+
+/** The id of the newest session in the chat's session folder, or null. */
+export function ompSessionId(sessionDir: string): string | null {
+  const newest = ompSessionFileName(sessionDir)
   // `<timestamp>_<uuid>.jsonl`: the timestamp holds no `_`, so the id runs from the first `_` to the extension.
-  return newest === undefined ? null : newest.slice(newest.indexOf('_') + 1, -'.jsonl'.length)
+  return newest === null ? null : newest.slice(newest.indexOf('_') + 1, -'.jsonl'.length)
 }
 
 /**
