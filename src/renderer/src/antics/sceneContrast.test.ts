@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { contrastSet } from '../../../../scripts/antics/check-atlas.mjs'
+import { contrastSet, MIN_SCENE_UNIT as CONTRAST_MIN_UNIT } from '../../../../scripts/antics/check-atlas.mjs'
 import { blurredDisplay, paneTheme, type BlurredDisplayResult, type ContrastLayer } from '../../../../scripts/antics/contrast.mjs'
 import sceneJson from '../assets/antics/scene/scene.json'
 import downscale from '../assets/antics/downscale.json'
-import { loadSceneMap, MAX_STAGE_HEIGHT } from './sceneMap'
+import { loadSceneMap, MAX_STAGE_HEIGHT, MIN_SCENE_UNIT } from './sceneMap'
 
 /**
  * The glass over the Antics scene keeps its text readable (revision 24's blurred-display rule, scripts/antics/contrast.mjs):
@@ -98,6 +98,17 @@ describe('the Antics glass: tint and blur while Antics is on', () => {
     expect(plated.passes).toBe(true)
     expect(plated.worst.contrast).toBeGreaterThanOrEqual(4.5)
     expect(['--ink', '--muted']).toContain(plated.worst.text)
+  }, 60_000)
+})
+
+describe('the contrast set at the smallest scene unit', () => {
+  it(`holds at the smallest scene unit too (MIN_SCENE_UNIT, ${MIN_SCENE_UNIT} px): a short stage's shrunk props and dooders`, () => {
+    // DM-1106: a short chat's floor band shrinks the scene down to MIN_SCENE_UNIT; the set is judged there as well.
+    expect(CONTRAST_MIN_UNIT).toBe(MIN_SCENE_UNIT)
+    const smallest = contrastSet({ root: ROOT, theme, scrim: 0, scale: MIN_SCENE_UNIT * 100 / downscale.recipe.actorCellCss })
+    expect(smallest.passes).toBe(true)
+    expect(smallest.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    for (const layer of smallest.layers) expect(layer.passes, layer.name).toBe(true)
   }, 60_000)
 })
 

@@ -838,7 +838,9 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
  * floor band opened (`data-antics-band-tier`: props, dooders or closed), and `overlap`, how far that pane reaches down
  * over the top of the tallest standing floor prop (one standing on the floor line; ladders and platforms are climbable
  * surfaces that run up behind the pane by design) or floor dooder's drawn box (its feet on the floor line), 0 when it
- * ends above them all, with the count of each and `dooderOverlap` against the floor dooders alone.
+ * ends above them all, with the count of each and `dooderOverlap` against the floor dooders alone. DM-1106 adds the
+ * pane's height, the scene unit (`data-antics-unit`) and whether the band shrank the scene for the props tier
+ * (`data-antics-shrink`: none, fit or bound).
  */
 function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
   const surface = stage.parentElement!
@@ -857,8 +859,8 @@ function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): 
   }
   return {
     floorEdge: edges.length === 0 ? null : Math.round(Math.min(...edges.map((edge) => edge.getBoundingClientRect().top))),
-    paneBottom: pane === undefined ? null : Math.round(pane.bottom),
-    tier: stage.dataset.anticsBandTier ?? null,
+    paneBottom: pane === undefined ? null : Math.round(pane.bottom), paneHeight: pane === undefined ? null : Math.round(pane.height),
+    tier: stage.dataset.anticsBandTier ?? null, unit: Number(stage.dataset.anticsUnit), shrink: stage.dataset.anticsShrink ?? null,
     overlap: overlap([...propTops, ...dooderTops]), dooderOverlap: overlap(dooderTops),
     floorProps: propTops.length, floorDooders: dooderTops.length
   }

@@ -9,7 +9,7 @@ import { addDooder, carriedFlagsOf, carryDooder, createAntics, dooderSpecs, setS
 import type { Actor } from './engine/types'
 import { advance } from './engine/world'
 import { flingCap, listenForPokes } from './poke'
-import { layoutScene, layoutShift, loadSceneMap, stageHeightFor, type SceneLayout } from './sceneMap'
+import { layoutScene, layoutShift, loadSceneMap, MIN_SCENE_UNIT, stageHeightFor, type SceneLayout } from './sceneMap'
 import './anticsStage.css'
 
 /**
@@ -26,10 +26,11 @@ export const STILL_STEPS = 240
 /**
  * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands on the
  * composer or the card docked above it, the stage's lower part behind them), `band` the floor band's height, 0 when
- * closed, `tier` how far it opened (`BandTier`), and `x`/`span` the visible column the scene is laid out over (the epic
- * Agent tab's centre column, never under its rail; the whole stage elsewhere).
+ * closed, `tier` how far it opened (`BandTier`), `x`/`span` the visible column the scene is laid out over (the epic
+ * Agent tab's centre column, never under its rail; the whole stage elsewhere), `unit` the scene unit cap the band asked
+ * for (null: the scene's own unit) and `shrink` whether it shrank the scene to open the props tier (`Shrink`).
  */
-interface Size { width: number; height: number; band: number; tier: BandTier; x: number; span: number }
+interface Size { width: number; height: number; band: number; tier: BandTier; x: number; span: number; unit: number | null; shrink: Shrink }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -57,9 +58,18 @@ export const FLOOR_GAP = 4
 const HEAD_GAP = 8
 /** The least transcript pane height the floor band leaves; a band that would squeeze it lower stays closed. */
 export const MIN_TRANSCRIPT = 240
+/** The scene unit cap is rounded down to this step, so the props tier it was sized for fits after rounding. */
+const UNIT_STEP = 1e-4
+/** How many times the shrink re-measures the scene's rise at a smaller unit (a smaller unit may place more props). */
+const SHRINK_PASSES = 3
 
 /** How far the floor band opens: over the standing floor props and dooders, over the dooders only, or not at all. */
 type BandTier = 'props' | 'dooders' | 'closed'
+/**
+ * Whether the band shrank the scene: `none`, the scene's own unit (the props tier fit, or no band); `fit`, a smaller
+ * unit (at least `MIN_SCENE_UNIT`) that opens the props tier; `bound`, the props tier needs a unit under the bound.
+ */
+type Shrink = 'none' | 'fit' | 'bound'
 
 /**
  * How far the scene rises above its floor line, in px, at each tier the floor band may open to, in the order tried:
@@ -92,17 +102,19 @@ function sceneColumn(surface: HTMLElement): { x: number; span: number } {
 
 /**
  * The stage on its surface. With a composer (or a card docked above it) the scene's floor line lands `FLOOR_GAP` px
- * above the highest of their tops, measured in the surface's own box. The floor band then opens by the first tier that
- * leaves the transcript pane `MIN_TRANSCRIPT` px (`floorRises`): `props`, the pane ending `HEAD_GAP` px above the
- * tallest floor prop (every `floor`-layer prop except ladders; ladders and platforms are climbable surfaces that run up
- * behind the pane by design) and floor dooder; else `dooders`, the DM-1084 band over the tallest dooder; else it stays
- * `closed`. Whatever stands between the band and the floor (the turn's activity line) is
- * drawn over the scene. A surface with no composer (a terminal chat) is the stage whole, no band.
+ * above the highest of their tops, measured in the surface's own box. The floor band then opens to the `props` tier,
+ * the pane ending `HEAD_GAP` px above the tallest floor prop (every `floor`-layer prop except ladders; ladders and
+ * platforms are climbable surfaces that run up behind the pane by design) and floor dooder, leaving the transcript pane
+ * `MIN_TRANSCRIPT` px (a closed band never squeezes it, so a band of 0 always fits). Where the scene's own unit is too
+ * tall for that, the scene shrinks (`shrunkStage`) down to `MIN_SCENE_UNIT`; below it the band opens to `dooders`, the
+ * DM-1084 band over the tallest dooder at the scene's own unit, else it stays `closed`. Whatever stands between the band
+ * and the floor (the turn's activity line) is drawn over the scene. A surface with no composer (a terminal chat) is the
+ * stage whole, no band.
  */
 function measureStage(surface: HTMLElement): Size {
   const width = surface.clientWidth
   const { x, span } = sceneColumn(surface)
-  const whole: Size = { width, height: surface.clientHeight, band: 0, tier: 'closed', x, span }
+  const whole: Size = { width, height: surface.clientHeight, band: 0, tier: 'closed', x, span, unit: null, shrink: 'none' }
   const edges = centre(surface, FLOOR_EDGES)
   if (edges.length === 0) return whole
   const top = surface.getBoundingClientRect().top + surface.clientTop
@@ -116,15 +128,53 @@ function measureStage(surface: HTMLElement): Size {
   // The band's bottom stays put as it opens (the pane above it gives the room), so it opens up to the scene's top.
   const box = band!.getBoundingClientRect()
   const shutPane = pane!.getBoundingClientRect().height + box.height
-  for (const { tier, rise } of floorRises(layout)) {
-    const wanted = Math.max(0, Math.ceil(box.bottom - top - (layout.floorY - rise - HEAD_GAP)))
-    if (shutPane - wanted >= MIN_TRANSCRIPT) return { ...shut, band: wanted, tier }
+  const room: BandRoom = { below: box.bottom - top - layout.floorY + HEAD_GAP, most: Math.floor(Math.max(0, shutPane - MIN_TRANSCRIPT)) }
+  const [props, dooders] = floorRises(layout)
+  const open = bandFor(room, props!.rise)
+  if (open !== null) return { ...shut, band: open, tier: 'props' }
+  const shrunk = shrunkStage(shut, layout, room)
+  if (shrunk !== null) return shrunk
+  const low = bandFor(room, dooders!.rise)
+  return low === null ? { ...shut, shrink: 'bound' } : { ...shut, band: low, tier: 'dooders', shrink: 'bound' }
+}
+
+/**
+ * The room the floor band has: `below`, how far its bottom lies under the scene's top at a rise of 0 (the floor line
+ * less `HEAD_GAP`), and `most`, the widest it may open, whole px, so the pane keeps `MIN_TRANSCRIPT` (0 when it is
+ * already shorter).
+ */
+interface BandRoom { below: number; most: number }
+
+/** The band (px) that ends the pane `HEAD_GAP` px above a scene rising `rise` px over its floor line; null when too wide. */
+function bandFor({ below, most }: BandRoom, rise: number): number | null {
+  const wanted = Math.max(0, Math.ceil(below + rise))
+  return wanted <= most ? wanted : null
+}
+
+/**
+ * The stage with its scene shrunk so the band opens to the props tier: the unit scaled down by the rise the room
+ * allows over the rise at the current unit, re-measured (a smaller unit may place a prop the wider one dropped) up to
+ * `SHRINK_PASSES` times; null when that unit would be under `MIN_SCENE_UNIT`. Only the props and dooders shrink: the
+ * floor line and the backdrop stay where they are.
+ */
+function shrunkStage(shut: Size, natural: SceneLayout, room: BandRoom): Size | null {
+  const allowed = room.most - room.below
+  let layout = natural
+  for (let pass = 0; pass < SHRINK_PASSES; pass++) {
+    const rise = floorRises(layout)[0]!.rise
+    const unit = Math.floor(layout.unit * allowed / rise / UNIT_STEP) * UNIT_STEP
+    if (!(unit >= MIN_SCENE_UNIT)) return null
+    const next = sceneLayout({ ...shut, unit })
+    if (next === null) return null
+    const band = bandFor(room, floorRises(next)[0]!.rise)
+    if (band !== null) return { ...shut, unit, band, tier: 'props', shrink: 'fit' }
+    layout = next
   }
-  return shut
+  return null
 }
 
 const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
-  && a.tier === b.tier && a.x === b.x && a.span === b.span
+  && a.tier === b.tier && a.x === b.x && a.span === b.span && a.unit === b.unit && a.shrink === b.shrink
 
 /**
  * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
@@ -132,7 +182,7 @@ const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height 
  * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
  */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, tier: 'closed', x: 0, span: 0 })
+  const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, tier: 'closed', x: 0, span: 0, unit: null, shrink: 'none' })
   useEffect(() => {
     const surface = stage.current!.parentElement!
     const measure = (): void => {
@@ -188,7 +238,7 @@ function useStageShown(stage: RefObject<HTMLElement>): boolean {
 function sceneLayout(size: Size): SceneLayout | null {
   if (size.span <= 0 || size.height <= 0) return null
   try {
-    return layoutScene(MAP, size, { x: size.x, width: size.span })
+    return layoutScene(MAP, { width: size.width, height: size.height, ...(size.unit === null ? {} : { maxUnit: size.unit }) }, { x: size.x, width: size.span })
   } catch {
     return null
   }
@@ -503,6 +553,7 @@ export function AnticsStage(props: Props): JSX.Element {
       <div ref={stage} className="antics-stage" aria-hidden="true" data-antics-paused={String(!active)} data-antics-seed={seed}
         data-antics-roles={cast.map((spec) => spec.role).join(' ')} data-antics-lead={cast.find((spec) => spec.lead)?.role ?? 'none'}
         data-antics-states={cast.map((spec) => spec.state).join(' ')} data-antics-band={size.band} data-antics-band-tier={size.tier}
+        data-antics-shrink={size.shrink} data-antics-unit={layout === null ? 'none' : layout.unit.toFixed(4)}
         data-antics-floor={layout === null ? 'none' : Math.round(layout.floorY)}
         data-antics-last-poke={poke.last} data-antics-poke-seq={poke.seq} style={{ backgroundImage: backdrop === undefined ? undefined : `url("${backdrop}")`, ...backdropStyle(size, layout) }}>
         <AnticsScene layout={layout} />

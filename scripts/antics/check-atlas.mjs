@@ -431,11 +431,6 @@ function actorSheets(root) {
   }))]
 }
 
-/**
- * The whole contrast set (DM-1087's): every scene layer in the manifest at its largest display size, every actor sheet
- * any role's atlas names (in the manifest or not) with 120 CSS px cells (the recipe's `actorCellCss`, the largest an
- * actor is drawn now that the scene unit stops at 1.2 px, sceneMap.ts `MAX_STAGE_HEIGHT`), and the bubble fill.
- */
 /** Decoded contrast-set images by path, size and mtime, so one process judging several themes decodes (and blurs) each once. */
 const decoded = new Map()
 function decodedPng(file) {
@@ -446,11 +441,24 @@ function decodedPng(file) {
   return img
 }
 
-export function contrastSet({ root = ROOT, theme = paneTheme(), scrim = 0 } = {}) {
+/**
+ * The smallest scene unit the stage draws (sceneMap.ts `MIN_SCENE_UNIT`, which `sceneContrast.test.ts` holds to it):
+ * a short chat's floor band shrinks the props and dooders down to it (DM-1106).
+ */
+export const MIN_SCENE_UNIT = 0.3
+
+/**
+ * The whole contrast set (DM-1087's): every scene layer in the manifest at its largest display size, every actor sheet
+ * any role's atlas names (in the manifest or not) with 120 CSS px cells (the recipe's `actorCellCss`, the largest an
+ * actor is drawn now that the scene unit stops at 1.2 px, sceneMap.ts `MAX_STAGE_HEIGHT`), and the bubble fill.
+ * `scale` draws the props and actor sheets that much smaller (the backdrop keeps its size: it covers the stage at any
+ * unit), as at a scene unit of 1.2 x `scale` px; `MIN_SCENE_UNIT / 1.2` is the smallest the stage draws them.
+ */
+export function contrastSet({ root = ROOT, theme = paneTheme(), scrim = 0, scale = 1 } = {}) {
   const ctx = context({ root })
   const layer = (path, cssWidth, backdrop) => {
     const img = decodedPng(join(root, ...path.split('/')))
-    return { name: path, img, backdrop, sigma: sigmaAt(theme.blurPx, img.width, cssWidth) }
+    return { name: path, img, backdrop, sigma: sigmaAt(theme.blurPx, img.width, backdrop ? cssWidth : cssWidth * scale) }
   }
   const scene = ctx.manifest.files.filter((entry) => entry.path.includes('/scene/'))
     .map((entry) => layer(entry.path, entry.display.cssWidth, basename(entry.path).startsWith('backdrop')))
@@ -485,16 +493,27 @@ function parseArgs(argv) {
   return opts
 }
 
+/**
+ * `--contrast-set`: judges the whole set at the largest scene unit (1.2 px, the recipe's actor cell over 100) and at the
+ * smallest one a short stage shrinks the scene to (`MIN_SCENE_UNIT`), printing every layer, and fails on either.
+ */
+function reportContrastSet(root) {
+  const theme = paneTheme()
+  const sizes = [['the largest scene unit', 1], [`the smallest scene unit (${MIN_SCENE_UNIT} px)`, MIN_SCENE_UNIT * 100 / context({ root }).manifest.recipe.actorCellCss]]
+  const failures = []
+  for (const [label, scale] of sizes) {
+    const result = contrastSet({ theme, root, scale })
+    for (const layer of result.layers) console.log(describe(layer))
+    console.log(`${label}: ${PANE_TOKEN} alpha ${theme.pane.a}, blur ${theme.blurPx}px: worst ${result.worst.text} ` +
+      `${result.worst.contrast.toFixed(2)}:1 (${result.worst.layer}); lightest passing alpha ${result.lightestAlpha}`)
+    if (!result.passes) failures.push(`the contrast set fails at alpha ${theme.pane.a} at ${label}`)
+  }
+  report('the Antics contrast set', failures)
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2))
-  if (opts.contrastSet) {
-    const theme = paneTheme()
-    const result = contrastSet({ theme, root: opts.root })
-    for (const layer of result.layers) console.log(describe(layer))
-    console.log(`${PANE_TOKEN} alpha ${theme.pane.a}, blur ${theme.blurPx}px: worst ${result.worst.text} ` +
-      `${result.worst.contrast.toFixed(2)}:1 (${result.worst.layer}); lightest passing alpha ${result.lightestAlpha}`)
-    return report('the Antics contrast set', result.passes ? [] : [`the contrast set fails at alpha ${theme.pane.a}`])
-  }
+  if (opts.contrastSet) return reportContrastSet(opts.root ?? ROOT)
   if (opts.scene) {
     const { errors, contrast, originalsChecked } = checkSceneDir(opts.dir, { originals: opts.originals, root: opts.root })
     if (opts.maxLuminance) {
