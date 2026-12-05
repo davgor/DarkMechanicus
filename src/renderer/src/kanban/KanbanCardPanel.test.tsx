@@ -306,10 +306,10 @@ describe('KanbanCardPanel review actions', () => {
 
 })
 
-describe('KanbanCardPanel while desktop control is on (dc-lock-ui)', () => {
-  const disabled = (scope: HTMLElement, name: string): boolean => (within(scope).getByRole('button', { name }) as HTMLButtonElement).disabled
-  const control = (phase: 'active' | 'off'): void => act(() => dm.agentChat.emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase }))
+const disabled = (scope: HTMLElement, name: string): boolean => (within(scope).getByRole('button', { name }) as HTMLButtonElement).disabled
+const control = (phase: 'active' | 'off'): void => act(() => dm.agentChat.emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase }))
 
+describe('KanbanCardPanel while desktop control is on (dc-lock-ui)', () => {
   it('locks Approve and Kick back with the note, and lifts them when control ends', async () => {
     seed(reviewCard())
     await showBoard()
@@ -337,7 +337,9 @@ describe('KanbanCardPanel while desktop control is on (dc-lock-ui)', () => {
     control('off')
     expect([disabled(panel, 'Delete…'), disabled(dialog, 'Start')]).toEqual([false, false])
   })
+})
 
+describe('KanbanCardPanel confirm steps while desktop control is on (dc-lock-ui)', () => {
   it("locks the confirm dialog's Delete card with the note, keeping Keep, and lifts it when control ends", async () => {
     seed(cardView({ id: 'kc_a', key: 'DM-7', title: 'Fix login' }))
     await showBoard()

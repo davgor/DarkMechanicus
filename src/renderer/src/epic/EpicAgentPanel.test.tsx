@@ -365,6 +365,19 @@ describe('AgentPickerDialog', () => {
     expect((backend.chats as FakeChats).callsOf('startOrchestrator')).toEqual([])
   })
 
+  it('starts the planner for Lexmechanic, selects its chat and closes', async () => {
+    const backend = noRunBackend()
+    const { ws, dispatched } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
+    const closed = { count: 0 }
+    render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
+    fireEvent.click(roleCard(screen.getByRole('dialog'), 'Lexmechanic'))
+    await waitFor(() => expect(closed.count).toBe(1))
+    expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1' }]])
+    expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
+  })
+})
+
+describe('AgentPickerDialog and the relay composer while desktop control is on (dc-lock-ui)', () => {
   it('locks both role cards with the note while desktop control is on, and lifts them when control ends (dc-lock-ui)', () => {
     const backend = noRunBackend()
     const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
@@ -393,17 +406,6 @@ describe('AgentPickerDialog', () => {
     expect(relay.disabled).toBe(true)
     pushed('chat_other', 'off')
     expect(relay.disabled).toBe(false)
-  })
-
-  it('starts the planner for Lexmechanic, selects its chat and closes', async () => {
-    const backend = noRunBackend()
-    const { ws, dispatched } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
-    const closed = { count: 0 }
-    render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
-    fireEvent.click(roleCard(screen.getByRole('dialog'), 'Lexmechanic'))
-    await waitFor(() => expect(closed.count).toBe(1))
-    expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1' }]])
-    expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
   })
 })
 
