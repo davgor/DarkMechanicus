@@ -373,7 +373,7 @@ describe('the Antics stage on the epic Agent tab', () => {
   it('lays the scene over the centre column, never under the rail: every station left of the rail, the backdrop over all', () => {
     size = { width: 1024, height: 700 }
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? 1024 : 0
+      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? size.width : 0
       return { top: 0, bottom: 0, height: 0, left: 0, right: width, width, x: 0, y: 0, toJSON: () => ({}) }
     })
     const view = render(<section className="eap"><AnticsStage cast={CAST} seed={7} /><div className="eap-centre" />
@@ -386,7 +386,18 @@ describe('the Antics stage on the epic Agent tab', () => {
     expect(props.map((prop) => prop.dataset.prop)).toEqual(expect.arrayContaining(['cogitator-a', 'cogitator-b', 'cogitator-c', 'door']))
     for (const prop of props) expect(parseFloat(prop.style.left) + parseFloat(prop.style.width)).toBeLessThanOrEqual(744)
     // The backdrop still covers the whole stage (1024 wide, a 1.5 aspect): it is sized from the stage, not the column.
-    expect(parseFloat(stage.style.backgroundSize)).toBeGreaterThanOrEqual(1024)
+    expect(stage.style.backgroundSize).toBe('1050px 700px')
+    // A wider rail can change only the backdrop's width. The art's 1.5:1 cover now sets its height.
+    size.width = 1440
+    act(() => { resized() })
+    expect(scene.style.width).toBe('744px')
+    expect(stage.style.backgroundSize).toBe('1440px 960px')
+    expect(stage.dataset.anticsFloor).toBe('550')
+    // At the same width, a taller surface translates the width-bound backdrop down, bringing the floor with it.
+    size.height = 800
+    act(() => { resized() })
+    expect(stage.style.backgroundPosition).toBe('center -160px')
+    expect(stage.dataset.anticsFloor).toBe('650')
   })
 })
 
@@ -416,8 +427,8 @@ function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { t
   const activity = surface?.querySelector('.agent-chat-main > .turn-activity') != null ? ACTIVITY : 0
   const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
   const boxes: Array<[string, DOMRect]> = [
-    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, defaultTop + 133 - edge.top)],
-    ['.chat-composer-input', mockBox(40 + defaultTop + 12, DEFAULT_HEIGHT)],
+    ['.agent-chat', mockBox(40, size.height)], ['.chat-composer', mockBox(40 + edge.top, defaultTop + 133 - edge.top)],
+    ['.chat-composer-input', mockBox(40 + defaultTop + 2 + 12, DEFAULT_HEIGHT)],
     ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.turn-activity', mockBox(under - activity, activity)],
     ['.antics-band', mockBox(under - activity - band, band)], ['.agent-chat-scroll', mockBox(100, under - activity - band - 100)]
   ]
@@ -427,6 +438,10 @@ function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { t
 
 function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false, defaultTop = edge.top) {
   let surface: HTMLElement | null = null
+  // jsdom has no layout: the composer's 2 px top border precedes its 12 px padding in the input box below.
+  vi.spyOn(Element.prototype, 'clientTop', 'get').mockImplementation(function (this: Element) {
+    return this.matches('.chat-composer') ? 2 : 0
+  })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     return surfaceBox(this, surface, edge, defaultTop)
   })
@@ -506,16 +521,17 @@ describe('the Antics floor band', () => {
 describe('the Antics floor band under the transcript rule', () => {
   withSurfaceTimers()
 
-  it('keeps the turn’s activity line where it stands, over the scene: the floor stays on the composer under it', () => {
-    const { surface, stage } = mountOnSurface({ top: 600 }, CAST, true)
+  it('absorbs a new activity line into the band without moving the floor or shortening the transcript', async () => {
+    const { surface, stage, rerender } = mountOnSurface({ top: 600 })
+    const pane = surface.querySelector('.agent-chat-scroll')!
+    const paneBottom = pane.getBoundingClientRect().bottom
+    await act(async () => { rerender(chatSurface(CAST, true, true)) })
     expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
     const line = surface.querySelector('.turn-activity')!.getBoundingClientRect()
     expect(line.top - 40).toBeLessThan(600 - FLOOR_GAP)
     // The band ends on the line's top; the pane still ends where it did without the line.
-    const paneBottom = surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40
     expect(bandSpan(surface).bottom).toBe(line.top - 40)
-    const without = mountOnSurface({ top: 600 })
-    expect(without.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40).toBe(paneBottom)
+    expect(pane.getBoundingClientRect().bottom).toBe(paneBottom)
   })
 })
 
@@ -653,12 +669,13 @@ describe('the Antics stage when the band shrinks the scene', () => {
   })
 })
 
-describe('the Antics stage above the composer', () => {
+describe('the Antics stage at the default composer scale', () => {
   withSurfaceTimers()
 
   it('translates the scene at its default scale, even when first mounted with a screenshot already staged', () => {
-    const edge = { top: 628 }
-    const { stage } = mountOnSurface(edge, CAST, false, 700)
+    size = { width: 1200, height: 920 }
+    const edge = { top: 688 }
+    const { stage } = mountOnSurface(edge, CAST, false, 760)
     run(0, 6000, 50)
     const art = () => ({
       unit: stage.dataset.anticsUnit,
@@ -668,15 +685,25 @@ describe('the Antics stage above the composer', () => {
         [actor.dataset.action, actor.dataset.feetX, Number(actor.dataset.feet) - Number(stage.dataset.anticsFloor), actor.style.height])
     })
     const staged = art()
-    expect(stage.dataset.anticsFloor).toBe(String(628 - FLOOR_GAP))
+    // The unstaged floor is at 756: the art's 27/32 floor line on an 896 px tall backdrop. This is
+    // height-bound (1200 / 1.5 = 800), so using the staged edge or a wrong composer inset changes its size.
+    expect(staged.backdrop).toBe('1344px 896px')
+    expect(staged.unit).toBe((896 / 900).toFixed(4))
+    expect(stage.style.backgroundPosition).toBe('center -72px')
+    expect(stage.dataset.anticsFloor).toBe('684')
     // Removing the 72 px chip row, then dragging the input taller: neither needs a smaller scene.
-    for (const top of [700, 655]) {
+    for (const [top, offset] of [[760, 0], [715, -45]] as const) {
       edge.top = top
       act(() => { resized() })
       expect(stage.dataset.anticsFloor).toBe(String(top - FLOOR_GAP))
+      expect(stage.style.backgroundPosition).toBe(`center ${offset}px`)
       expect(art()).toEqual(staged)
     }
   })
+})
+
+describe('the Antics stage following a dragged composer', () => {
+  withSurfaceTimers()
 
   it('relays out in the same frame when the composer’s edge moves: the floor, the band and the dooders follow before any frame runs', () => {
     const edge = { top: 600 }
