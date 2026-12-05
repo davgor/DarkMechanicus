@@ -1,0 +1,503 @@
+{
+  "ticket": "DM-1169",
+  "commit": "64ce58ab61feaa88d43204d9f4a30846ecbca732",
+  "builtVersion": "0.109.0",
+  "mode": "live",
+  "omp": {
+    "path": "<HOME>\\AppData\\Local\\omp\\omp.exe",
+    "version": "18.20.2"
+  },
+  "dmProcesses": [
+    {
+      "pid": 20240,
+      "name": "DarkMechanicus.exe",
+      "exePath": "<HOME>\\AppData\\Local\\Programs\\dark-mechanicus\\DarkMechanicus.exe",
+      "version": "0.109.0.0",
+      "mutexProbe": false,
+      "lockAware": false,
+      "reason": "no live mutex-probe helper (no dc-machine-owner)"
+    }
+  ],
+  "config": {
+    "path": "<HOME>\\.omp\\agent\\config.yml",
+    "before": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "after": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "unchanged": true
+  },
+  "realTempShotsBefore": 0,
+  "out": "<HOME>\\dmwork\\smoke1169-live2",
+  "desktop": {
+    "result": "ok",
+    "nonBlack": 3080
+  },
+  "lockAwareness": {
+    "anyNotLockAware": true,
+    "personDm": [
+      {
+        "pid": 20240,
+        "version": "0.109.0.0",
+        "lockAware": false
+      }
+    ],
+    "statement": "The person's Dark Mechanicus (pid 20240, 0.109.0.0) was NOT lock-aware during the smoke: it could not see this run's control. The foreground guard caps exposure at about one action; it does not prevent it: input the agent already sent can land before the guard sees the foreground change."
+  },
+  "bounds": {
+    "wallMs": 300000,
+    "costUsd": 0.5,
+    "kill": {
+      "overlayMs": 10,
+      "treeMs": 150,
+      "overlayTickMs": 500,
+      "crashMs": 1000
+    },
+    "launchCaps": {
+      "model": "anthropic/claude-haiku-4-5",
+      "thinking": "minimal",
+      "maxTime": "5m",
+      "maxCost": "0.24"
+    }
+  },
+  "guard": {
+    "required": true,
+    "pollMs": 50,
+    "pollBoundMs": 100,
+    "armedAt": "2026-12-05T15:06:11.330Z",
+    "watcherPid": 12460,
+    "statement": "The foreground guard caps exposure at about one action; it does not prevent it: input the agent already sent can land before the guard sees the foreground change.",
+    "tripped": null,
+    "samples": {
+      "count": 555,
+      "maxGapMs": 84
+    },
+    "armedSamples": {
+      "count": 143,
+      "maxGapMs": 84
+    }
+  },
+  "clock": {
+    "startMs": 1796483158390,
+    "startedAt": "2026-12-05T15:05:58.390Z",
+    "endedAt": "2026-12-05T15:06:26.773Z",
+    "elapsedMs": 28383,
+    "withinBound": true
+  },
+  "steps": [
+    {
+      "name": "setup",
+      "ok": true,
+      "ms": 1236,
+      "detail": {
+        "shims": {
+          "claude": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\shim\\fake-claude.cmd",
+          "omp": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\shim\\fake-omp.cmd",
+          "codex": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\shim\\fake-codex.cmd"
+        },
+        "agent": "omp",
+        "folder": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\e2e-repo",
+        "second": null,
+        "userData": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\user-data",
+        "epicId": "ep_01m93bv5fa0aqd63k9tbj4b1ss",
+        "home": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\home",
+        "sourceCheckout": null,
+        "app": "<HOME>\\dmwork\\dm2-1169\\out\\main\\index.js"
+      },
+      "startedAt": "2026-12-05T15:05:58.409Z",
+      "endedAt": "2026-12-05T15:05:59.646Z"
+    },
+    {
+      "name": "app ready",
+      "ok": true,
+      "ms": 1645,
+      "detail": {
+        "ready": true,
+        "agent": {
+          "id": "omp",
+          "kind": "omp",
+          "version": "18.20.2",
+          "connectedVia": "found"
+        },
+        "agents": [
+          {
+            "id": "claude",
+            "kind": "claude",
+            "executablePath": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\shim\\fake-claude.cmd"
+          },
+          {
+            "id": "omp",
+            "kind": "omp",
+            "executablePath": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\live-shim\\dm-live-omp.cmd"
+          }
+        ],
+        "folder": {
+          "name": "e2e-repo",
+          "path": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\e2e-repo",
+          "storageMode": "db"
+        },
+        "defaultAgent": "omp",
+        "auth": {
+          "claude": "signed_in",
+          "omp": "signed_in"
+        },
+        "app": "<HOME>\\dmwork\\dm2-1169\\out\\main\\index.js",
+        "headerVersion": "0.109.0",
+        "cdpPort": 54468,
+        "window": "1024x768",
+        "fakeInvocations": [
+          {
+            "mode": "auth",
+            "pid": 6676,
+            "argv": [
+              "auth",
+              "status"
+            ]
+          },
+          {
+            "mode": "auth",
+            "pid": 18100,
+            "argv": [
+              "auth",
+              "status"
+            ]
+          }
+        ]
+      },
+      "startedAt": "2026-12-05T15:05:59.646Z",
+      "endedAt": "2026-12-05T15:06:01.292Z"
+    },
+    {
+      "name": "fixture",
+      "ok": true,
+      "ms": 885,
+      "detail": {
+        "pid": 2824,
+        "title": "DM e2e desktop fixture 14836"
+      },
+      "startedAt": "2026-12-05T15:06:01.292Z",
+      "endedAt": "2026-12-05T15:06:02.177Z"
+    },
+    {
+      "name": "chat",
+      "ok": true,
+      "ms": 5282,
+      "detail": {
+        "chat": {
+          "id": "chat_9b050f51-cb1f-4615-a32d-0276fcebb489",
+          "folder": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\e2e-repo",
+          "sessionId": "01a246bd-a6bb-7210-acf6-7eca3fa41096"
+        }
+      },
+      "startedAt": "2026-12-05T15:06:02.177Z",
+      "endedAt": "2026-12-05T15:06:07.459Z"
+    },
+    {
+      "name": "enable",
+      "ok": true,
+      "ms": 3780,
+      "detail": {
+        "dialog": {
+          "buttons": [
+            "Cancel",
+            "Turn on desktop control",
+            "Close"
+          ],
+          "clicked": "Turn on desktop control",
+          "png": "e2e-desktop-confirm-1.png"
+        },
+        "owner": {
+          "fakePid": 15568,
+          "supervisor": 8544,
+          "tree": [
+            8544,
+            16364,
+            5572,
+            10076,
+            15568
+          ],
+          "hooks": [
+            17684
+          ]
+        }
+      },
+      "startedAt": "2026-12-05T15:06:07.459Z",
+      "endedAt": "2026-12-05T15:06:11.238Z"
+    },
+    {
+      "name": "drive",
+      "ok": true,
+      "ms": 7251,
+      "detail": {
+        "foregroundPid": 2824,
+        "prompt": "Dark Mechanicus live smoke (DM-1169). Act only on the test window titled exactly \"DM e2e desktop fixture 14836\"; never touch any other window.\nRun exactly one eval cell (JavaScript) with this code and nothing else, then reply with the word done:\nconst win = await computer.window({ title: \"DM e2e desktop fixture 14836\" }); const [btn] = await win.find({ role: \"button\", title: \"Probe button\" }); await btn.press(); const [field] = await win.find({ title: \"Probe input\" }); await field.type(\"hello\");",
+        "fixture": {
+          "ok": true,
+          "clicks": 1,
+          "text": "hello"
+        },
+        "keys": [
+          "h",
+          "e",
+          "l",
+          "l",
+          "o",
+          "Unidentified"
+        ],
+        "overlay": {
+          "file": "desktop-live-overlay.png",
+          "png": "1140x510",
+          "fixture": {
+            "x": 711,
+            "y": 0,
+            "width": 1140,
+            "height": 510
+          },
+          "captureMs": 49.8
+        }
+      },
+      "startedAt": "2026-12-05T15:06:11.238Z",
+      "endedAt": "2026-12-05T15:06:18.489Z"
+    },
+    {
+      "name": "stop",
+      "ok": true,
+      "ms": 3548,
+      "detail": {
+        "end": {
+          "reason": "stop",
+          "overlayClosedMs": 4.66820000000007,
+          "treeExitedMs": 54.983400000000984
+        },
+        "timings": {
+          "triggerAtMs": 26.4,
+          "overlayGoneMs": 6.2,
+          "treeEndedMs": 10.8,
+          "decidedMs": 1.6,
+          "treeAfterDecisionMs": 9.2,
+          "main": {
+            "overlayClosedMs": 4.7,
+            "treeExitedMs": 55
+          },
+          "overlayGoneAtMs": 32.6,
+          "treeEndedAtMs": 37.2
+        },
+        "click": {
+          "point": {
+            "y": 624,
+            "x": 1841
+          },
+          "toPageMs": 26.4,
+          "hopMs": 1.6,
+          "toOverlayGoneMs": 32.6,
+          "toTreeEndedMs": 37.2,
+          "clock": {
+            "offsetMs": 0.1,
+            "uncertaintyMs": 0.5,
+            "helper": {
+              "offsetMs": 0.5,
+              "uncertaintyMs": 0.3
+            },
+            "page": {
+              "offsetMs": 0.5,
+              "uncertaintyMs": 0.2
+            }
+          }
+        },
+        "watch": {
+          "actionMs": 18.7,
+          "polls": 572,
+          "elapsedMs": 37.2
+        },
+        "overlaysListed": 0,
+        "hookExitedAt": 1796483180807,
+        "keysAfterKill": 0,
+        "injectedAfterExitLogged": false,
+        "leftovers": 0,
+        "lockLifted": {
+          "approveAndAdvance": "invalid_input"
+        },
+        "header": "Ended: you stopped it (overlay 5 ms, tree 55 ms)",
+        "screenshots": [
+          {
+            "file": "e2e-desktop-ended-1024.png",
+            "window": "1024x768",
+            "png": "1536x1152",
+            "dpr": 1.5
+          },
+          {
+            "file": "e2e-desktop-ended-1440.png",
+            "window": "1440x900",
+            "png": "2160x1350",
+            "dpr": 1.5
+          }
+        ]
+      },
+      "startedAt": "2026-12-05T15:06:18.489Z",
+      "endedAt": "2026-12-05T15:06:22.038Z"
+    },
+    {
+      "name": "crash",
+      "ok": true,
+      "ms": 4574,
+      "detail": {
+        "appPid": 20420,
+        "killAtMs": 2,
+        "mainExitedAtMs": 107.7,
+        "mainExitedAfterKillMs": 105.7,
+        "windows": {
+          "412484094": 2
+        },
+        "processes": {
+          "2556": 41.7,
+          "9928": 42.5,
+          "14000": 36.3,
+          "16560": 35.9,
+          "17600": 36,
+          "19296": 41.9,
+          "19676": 41.6
+        },
+        "alive": []
+      },
+      "startedAt": "2026-12-05T15:06:22.038Z",
+      "endedAt": "2026-12-05T15:06:26.612Z"
+    },
+    {
+      "name": "isolated state removed",
+      "ok": true,
+      "ms": 38,
+      "detail": {
+        "removed": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq"
+      },
+      "startedAt": "2026-12-05T15:06:26.773Z",
+      "endedAt": "2026-12-05T15:06:26.811Z"
+    }
+  ],
+  "checks": {
+    "steps": true,
+    "tempClean": true,
+    "configUnchanged": true,
+    "clock": true,
+    "cost": true,
+    "guardNotTripped": true
+  },
+  "cost": {
+    "sessions": [
+      {
+        "file": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\user-data\\agents\\omp\\chat_9b050f51-cb1f-4615-a32d-0276fcebb489\\sessions\\2026-12-05T15-06-03-835Z_01a246bd-a6bb-7210-acf6-7eca3fa41096.jsonl",
+        "costUsd": 0.06614089999999999
+      },
+      {
+        "file": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-mCMabq\\user-data\\agents\\omp\\chat_9b050f51-cb1f-4615-a32d-0276fcebb489\\sessions\\2026-12-05T15-06-03-835Z_01a246bd-a6bb-7210-acf6-7eca3fa41096\\changes.jsonl",
+        "costUsd": 0
+      }
+    ],
+    "totalUsd": 0.06614089999999999,
+    "boundUsd": 0.5,
+    "withinBound": true
+  },
+  "launches": [
+    {
+      "pid": 14648,
+      "shimPid": 10976,
+      "extra": [],
+      "at": 1796483160743
+    },
+    {
+      "pid": 5364,
+      "shimPid": 17420,
+      "extra": [],
+      "at": 1796483160842
+    },
+    {
+      "pid": 16020,
+      "shimPid": 14392,
+      "extra": [],
+      "at": 1796483162271
+    },
+    {
+      "pid": 17000,
+      "shimPid": 9912,
+      "extra": [],
+      "at": 1796483162368
+    },
+    {
+      "pid": 14152,
+      "shimPid": 15940,
+      "extra": [],
+      "at": 1796483162411
+    },
+    {
+      "pid": 16440,
+      "shimPid": 20016,
+      "extra": [
+        "--model",
+        "anthropic/claude-haiku-4-5",
+        "--thinking",
+        "minimal",
+        "--max-time",
+        "5m",
+        "--max-cost",
+        "0.24"
+      ],
+      "at": 1796483163628
+    },
+    {
+      "pid": 11848,
+      "shimPid": 17676,
+      "extra": [],
+      "at": 1796483167878
+    },
+    {
+      "pid": 5312,
+      "shimPid": 3152,
+      "extra": [],
+      "at": 1796483168688
+    },
+    {
+      "pid": 15568,
+      "shimPid": 5572,
+      "extra": [
+        "--model",
+        "anthropic/claude-haiku-4-5",
+        "--thinking",
+        "minimal",
+        "--max-time",
+        "5m",
+        "--max-cost",
+        "0.24"
+      ],
+      "at": 1796483169577
+    },
+    {
+      "pid": 904,
+      "shimPid": 16936,
+      "extra": [],
+      "at": 1796483182316
+    },
+    {
+      "pid": 11076,
+      "shimPid": 1916,
+      "extra": [],
+      "at": 1796483182869
+    },
+    {
+      "pid": 19676,
+      "shimPid": 2556,
+      "extra": [
+        "--model",
+        "anthropic/claude-haiku-4-5",
+        "--thinking",
+        "minimal",
+        "--max-time",
+        "5m",
+        "--max-cost",
+        "0.24"
+      ],
+      "at": 1796483183699
+    }
+  ],
+  "temp": {
+    "realTempShots": [],
+    "isolatedTempShots": [],
+    "clean": true
+  },
+  "ok": true
+}

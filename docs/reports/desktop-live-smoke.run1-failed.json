@@ -1,0 +1,312 @@
+{
+  "ticket": "DM-1169",
+  "commit": "bf06a6c6241126e9b73c7e9a89e90ce7a79c5755",
+  "builtVersion": "0.109.0",
+  "mode": "live",
+  "omp": {
+    "path": "<HOME>\\AppData\\Local\\omp\\omp.exe",
+    "version": "18.20.2"
+  },
+  "dmProcesses": [
+    {
+      "pid": 20240,
+      "name": "DarkMechanicus.exe",
+      "exePath": "<HOME>\\AppData\\Local\\Programs\\dark-mechanicus\\DarkMechanicus.exe",
+      "version": "0.109.0.0",
+      "mutexProbe": false,
+      "lockAware": false,
+      "reason": "no live mutex-probe helper (no dc-machine-owner)"
+    }
+  ],
+  "config": {
+    "path": "<HOME>\\.omp\\agent\\config.yml",
+    "before": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "after": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "unchanged": true
+  },
+  "realTempShotsBefore": 0,
+  "out": "<HOME>\\dmwork\\smoke1169-live",
+  "desktop": {
+    "result": "ok",
+    "nonBlack": 3080
+  },
+  "lockAwareness": {
+    "anyNotLockAware": true,
+    "personDm": [
+      {
+        "pid": 20240,
+        "version": "0.109.0.0",
+        "lockAware": false
+      }
+    ],
+    "statement": "The person's Dark Mechanicus (pid 20240, 0.109.0.0) was NOT lock-aware during the smoke: it could not see this run's control. The foreground guard caps exposure at about one action; it does not prevent it: input the agent already sent can land before the guard sees the foreground change."
+  },
+  "bounds": {
+    "wallMs": 300000,
+    "costUsd": 0.5,
+    "kill": {
+      "overlayMs": 10,
+      "treeMs": 150,
+      "overlayTickMs": 500,
+      "crashMs": 1000
+    },
+    "launchCaps": {
+      "model": "anthropic/claude-haiku-4-5",
+      "thinking": "minimal",
+      "maxTime": "5m",
+      "maxCost": "0.24"
+    }
+  },
+  "guard": {
+    "required": true,
+    "pollMs": 50,
+    "pollBoundMs": 100,
+    "armedAt": null,
+    "watcherPid": 14016,
+    "statement": "The foreground guard caps exposure at about one action; it does not prevent it: input the agent already sent can land before the guard sees the foreground change.",
+    "tripped": null,
+    "samples": {
+      "count": 1375,
+      "maxGapMs": 74
+    },
+    "armedSamples": {
+      "count": 0,
+      "maxGapMs": 0
+    }
+  },
+  "clock": {
+    "startMs": 1796482781635,
+    "startedAt": "2026-12-05T14:59:41.635Z",
+    "endedAt": "2026-12-05T15:00:51.149Z",
+    "elapsedMs": 69514,
+    "withinBound": true
+  },
+  "steps": [
+    {
+      "name": "setup",
+      "ok": true,
+      "ms": 1196,
+      "detail": {
+        "shims": {
+          "claude": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\shim\\fake-claude.cmd",
+          "omp": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\shim\\fake-omp.cmd",
+          "codex": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\shim\\fake-codex.cmd"
+        },
+        "agent": "omp",
+        "folder": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\e2e-repo",
+        "second": null,
+        "userData": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\user-data",
+        "epicId": "ep_01m93bfngxd6mnm57d9m36s8nw",
+        "home": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\home",
+        "sourceCheckout": null,
+        "app": "<HOME>\\dmwork\\dm2-1169\\out\\main\\index.js"
+      },
+      "startedAt": "2026-12-05T14:59:41.653Z",
+      "endedAt": "2026-12-05T14:59:42.849Z"
+    },
+    {
+      "name": "app ready",
+      "ok": true,
+      "ms": 1647,
+      "detail": {
+        "ready": true,
+        "agent": {
+          "id": "omp",
+          "kind": "omp",
+          "version": "18.20.2",
+          "connectedVia": "found"
+        },
+        "agents": [
+          {
+            "id": "claude",
+            "kind": "claude",
+            "executablePath": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\shim\\fake-claude.cmd"
+          },
+          {
+            "id": "omp",
+            "kind": "omp",
+            "executablePath": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\live-shim\\dm-live-omp.cmd"
+          }
+        ],
+        "folder": {
+          "name": "e2e-repo",
+          "path": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\e2e-repo",
+          "storageMode": "db"
+        },
+        "defaultAgent": "omp",
+        "auth": {
+          "claude": "signed_in",
+          "omp": "signed_in"
+        },
+        "app": "<HOME>\\dmwork\\dm2-1169\\out\\main\\index.js",
+        "headerVersion": "0.109.0",
+        "cdpPort": 53388,
+        "window": "1024x768",
+        "fakeInvocations": [
+          {
+            "mode": "auth",
+            "pid": 19316,
+            "argv": [
+              "auth",
+              "status"
+            ]
+          },
+          {
+            "mode": "auth",
+            "pid": 15748,
+            "argv": [
+              "auth",
+              "status"
+            ]
+          }
+        ]
+      },
+      "startedAt": "2026-12-05T14:59:42.849Z",
+      "endedAt": "2026-12-05T14:59:44.497Z"
+    },
+    {
+      "name": "fixture",
+      "ok": true,
+      "ms": 889,
+      "detail": {
+        "pid": 4908,
+        "title": "DM e2e desktop fixture 5724"
+      },
+      "startedAt": "2026-12-05T14:59:44.497Z",
+      "endedAt": "2026-12-05T14:59:45.386Z"
+    },
+    {
+      "name": "chat",
+      "ok": true,
+      "ms": 5456,
+      "detail": {
+        "chat": {
+          "id": "chat_31074026-4a99-4c30-980f-945c29df811c",
+          "folder": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\e2e-repo",
+          "sessionId": "01a246b7-e6b8-710d-b4a7-6e7f83431c66"
+        }
+      },
+      "startedAt": "2026-12-05T14:59:45.386Z",
+      "endedAt": "2026-12-05T14:59:50.842Z"
+    },
+    {
+      "name": "enable",
+      "ok": false,
+      "ms": 60005,
+      "detail": {
+        "error": "enable: missed its 60000 ms deadline"
+      },
+      "startedAt": "2026-12-05T14:59:50.842Z",
+      "endedAt": "2026-12-05T15:00:50.855Z"
+    },
+    {
+      "name": "isolated state removed",
+      "ok": true,
+      "ms": 53,
+      "detail": {
+        "removed": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL"
+      },
+      "startedAt": "2026-12-05T15:00:51.150Z",
+      "endedAt": "2026-12-05T15:00:51.203Z"
+    }
+  ],
+  "checks": {
+    "steps": false,
+    "tempClean": true,
+    "configUnchanged": true,
+    "clock": true,
+    "cost": true,
+    "guardNotTripped": true
+  },
+  "cost": {
+    "sessions": [
+      {
+        "file": "<HOME>\\AppData\\Local\\Temp\\dm-e2e-agent-chat-yx9HnL\\user-data\\agents\\omp\\chat_31074026-4a99-4c30-980f-945c29df811c\\sessions\\2026-12-05T14-59-47-000Z_01a246b7-e6b8-710d-b4a7-6e7f83431c66.jsonl",
+        "costUsd": 0.035117999999999996
+      }
+    ],
+    "totalUsd": 0.035117999999999996,
+    "boundUsd": 0.5,
+    "withinBound": true
+  },
+  "launches": [
+    {
+      "pid": 8632,
+      "shimPid": 12544,
+      "extra": [],
+      "at": 1796482783931
+    },
+    {
+      "pid": 7680,
+      "shimPid": 14284,
+      "extra": [],
+      "at": 1796482784043
+    },
+    {
+      "pid": 16456,
+      "shimPid": 15564,
+      "extra": [],
+      "at": 1796482785480
+    },
+    {
+      "pid": 10976,
+      "shimPid": 18128,
+      "extra": [],
+      "at": 1796482785566
+    },
+    {
+      "pid": 6652,
+      "shimPid": 3988,
+      "extra": [],
+      "at": 1796482785598
+    },
+    {
+      "pid": 10592,
+      "shimPid": 19084,
+      "extra": [
+        "--model",
+        "anthropic/claude-haiku-4-5",
+        "--thinking",
+        "minimal",
+        "--max-time",
+        "5m",
+        "--max-cost",
+        "0.24"
+      ],
+      "at": 1796482786760
+    },
+    {
+      "pid": 19316,
+      "shimPid": 17072,
+      "extra": [],
+      "at": 1796482791361
+    },
+    {
+      "pid": 15528,
+      "shimPid": 3980,
+      "extra": [],
+      "at": 1796482792210
+    },
+    {
+      "pid": 18424,
+      "shimPid": 16372,
+      "extra": [
+        "--model",
+        "anthropic/claude-haiku-4-5",
+        "--thinking",
+        "minimal",
+        "--max-time",
+        "5m",
+        "--max-cost",
+        "0.24"
+      ],
+      "at": 1796482793182
+    }
+  ],
+  "temp": {
+    "realTempShots": [],
+    "isolatedTempShots": [],
+    "clean": true
+  },
+  "ok": false
+}
