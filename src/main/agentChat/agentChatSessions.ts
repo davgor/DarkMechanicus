@@ -786,8 +786,7 @@ class SessionManager {
     const ref = { folder: entry.chat.folder, id: entry.chat.id }
     this.update(entry, { permissionMode: mode })
     await this.stopEntry(entry)
-    const started = await this.start(ref)
-    if ('code' in started) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
+    await this.start(ref)
   }
   private modelChange(from: string | null, to: string): Extract<ChatItem, { kind: 'model_change' }> {
     return { kind: 'model_change', id: `model:${randomUUID()}`, at: this.now(), from, to }

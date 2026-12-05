@@ -3298,6 +3298,26 @@ describe('antigravity model and effort chip', () => {
   })
 })
 
+describe('antigravity model chip: kept and absent efforts', () => {
+  it('keeps the chat\'s effort across a switch to a model that takes it, and sends none for a model chosen with none kept', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    await r.sessions.setModel(chat, { provider: 'antigravity', modelId: 'gemini-4-carbon' }, async () => ACP_CATALOG)
+    expect(r.store.getChat(chat)!.thinking).toBeNull()
+    await r.sessions.setModel(chat, NEON_HIGH, async () => ACP_CATALOG)
+    await r.sessions.setModel(chat, { provider: 'antigravity', modelId: 'gemini-4-hydrogen' }, async () => ACP_CATALOG)
+    expect(r.store.getChat(chat)).toMatchObject({ model: 'gemini-4-hydrogen', thinking: 'high' })
+    expect(sentAcp(r, 'session/set_model').map(frame => (frame.params as { modelId: string }).modelId)).toEqual(['gemini-4-carbon-high', 'gemini-4-neon-high', 'gemini-4-hydrogen-high'])
+  })
+
+  it('applies a stored model with no stored effort once the session answers', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), received = acpReceived(r)
+    await r.sessions.setModel(chat, { provider: 'antigravity', modelId: 'gemini-4-carbon' }, async () => ACP_CATALOG)
+    await r.sessions.start(chat)
+    expect(received().filter(entry => entry.frame.method === 'session/set_model').map(entry => (entry.frame.params as { modelId: string }).modelId)).toEqual(['gemini-4-carbon-high'])
+  })
+})
+
 describe('antigravity permission mode', () => {
   it('switches among the asking modes in place with session/set_mode and stores the mode, with no restart', async () => {
     const r = rig('antigravity'), chat = acpChat(r)
@@ -3351,6 +3371,14 @@ describe('antigravity permission mode refusals', () => {
     await expect(r.sessions.setMode(chat, 'auto')).rejects.toMatchObject({ code: 'busy' })
     expect(r.store.getChat(chat)!.permissionMode).toBe('unattended')
     expect(agyArgv(r)).toEqual([['acp', '--dangerously-skip-permissions']])
+  })
+
+  it('stores the mode of a stopped chat that has run, which its next launch asks for', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    await r.sessions.stop(chat)
+    expect(await r.sessions.setMode(chat, 'plan')).toMatchObject({ status: 'exited', mode: 'plan' })
+    expect(r.store.getChat(chat)!.permissionMode).toBe('plan')
   })
 
   it('stores the mode of a stopped chat for its next launch, and refuses one the live session does not offer', async () => {

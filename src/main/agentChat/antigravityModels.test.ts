@@ -5,8 +5,10 @@
  * ones that never answer, exit or refuse.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { checkModelChoice } from '../agents/modelChoice'
 import { antigravityModelOptions } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
@@ -58,6 +60,21 @@ describe('the catalog session against the fake agy', () => {
     expect(launches.filter(row => row.mode === 'acp').map(row => row.argv)).toEqual([['acp']])
   })
 
+})
+
+describe('the catalog and a chat that starts on its model', () => {
+  it('a model chosen from the catalog (its bare id) passes checkModelChoice and reaches the new session as session/set_model', async () => {
+    const r = fakeRig()
+    const option = (await r.models.catalogModels('antigravity')).find(candidate => candidate.id === 'gemini-4-neon')!
+    await expect(checkModelChoice({ agents: { get: id => r.deps.agentFor(id) }, models: r.models }, 'antigravity', { model: option.id, thinking: 'high' })).resolves.toBeUndefined()
+    const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: option.id, thinking: 'high', role: 'worker', allowSave: false, surface: 'gui' })
+    await r.sessions.start(chat)
+    expect(frames(r.log).filter(row => row.frame.method === 'session/set_model').map(row => row.frame.params)).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
+  })
+
+})
+
+describe('the catalog cache', () => {
   it('serves the second call from the cache without starting a process, until ten minutes pass or a refresh asks', async () => {
     const r = fakeRig()
     await r.models.catalogModels('antigravity')
@@ -189,6 +206,35 @@ describe('a catalog session with odd frames', () => {
       }); return true } }
     const r = stubRig(() => undefined, { start: () => child })
     expect(await r.models.catalogModels('antigravity')).toEqual(EXPECTED)
+  })
+})
+
+describe('catalog session plumbing', () => {
+  it('starts the real agy process under the system temp folder by default', async () => {
+    const r = fakeRig({ tempRoot: undefined, start: undefined })
+    expect(await r.models.catalogModels('antigravity')).toEqual(EXPECTED)
+    expect(r.cwds()[0].startsWith(tmpdir())).toBe(true)
+    expect(existsSync(r.cwds()[0])).toBe(false)
+  })
+
+  it('removes the folder and rethrows when the process cannot start, or cannot be stopped', async () => {
+    let cwd = ''
+    const failing = stubRig(() => undefined, { start: spec => { cwd = spec.cwd; throw new Error('spawn failed') } })
+    await expect(failing.models.catalogModels('antigravity')).rejects.toThrow('spawn failed')
+    expect(existsSync(cwd)).toBe(false)
+    const hung = stubProcess((frame, say) => { if (frame.method === 'initialize') say({ jsonrpc: '2.0', id: 1, result: {} }); if (frame.method === 'session/new') say({ jsonrpc: '2.0', id: 2, result: {} }) })
+    hung.stop.mockRejectedValueOnce(new Error('already gone'))
+    const stuck = stubRig(() => undefined, { start: () => hung.child })
+    expect(await stuck.models.catalogModels('antigravity')).toEqual([])
+  })
+
+  it('keys an agent with no known version as one', async () => {
+    const react: Parameters<typeof stubProcess>[0] = (frame, say) => { if (frame.method === 'initialize') say({ jsonrpc: '2.0', id: 1, result: {} }); if (frame.method === 'session/new') say({ id: 2 }) }
+    const bare = { ...builtInAgent('antigravity', { executablePath: '/opt/agy/agy' }), version: undefined } as unknown as AgentView
+    const r = stubRig(react, { agentFor: () => bare })
+    expect(await r.models.catalogModels('antigravity')).toEqual([])
+    expect(await r.models.catalogModels('antigravity')).toEqual([])
+    expect(r.started).toHaveLength(1)
   })
 })
 
