@@ -4,7 +4,7 @@ import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { TerminalListener, TerminalStart } from '../terminals/terminalSessions'
 import type { AgentView } from '../../shared/desktop/api'
-import { createMailTransport, deliverMailOnSurface, launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
+import { createMailTransport, deliverMailOnSurface, pasteBoardOnSurface, launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
 
 const at = '2026-11-26T00:00:00.000Z'
 
@@ -115,8 +115,9 @@ describe('resumeChatOnSurface', () => {
 
 describe('deliverMailOnSurface', () => {
   const mail = [{ id: 'mm_1', seq: 1, body: 'first' }, { id: 'mm_2', seq: 2, body: 'second' }]
-  const deliverers = (gui: () => Promise<GuiStart>, claimed = mail) => ({
+  const deliverers = (gui: () => Promise<GuiStart>, claimed = mail, running = false) => ({
     agentChats: { start: vi.fn(gui), send: vi.fn((_ref: unknown, _input: { text: string }) => Promise.resolve()) },
+    terminals: { isRunning: vi.fn(() => running), pasteIfRunning: vi.fn((_chat: unknown, _text: string) => running) },
     claimPeerInput: vi.fn(() => claimed)
   })
 
@@ -129,10 +130,27 @@ describe('deliverMailOnSurface', () => {
     expect(text).toContain('"id": "mm_2"')
   })
 
-  it.each(['terminal', undefined] as const)('names the surface of a %s chat and starts, claims and sends nothing', async surface => {
+  it.each(['terminal', undefined] as const)('leaves the mail of a %s chat whose terminal is stopped pending: nothing is started, claimed or pasted', async surface => {
     const deps = deliverers(() => Promise.resolve(snapshot('idle')))
-    expect(await deliverMailOnSurface(deps, chat(surface), mail)).toBe('This chat is on the terminal surface; its mail is delivered once it runs in the GUI.')
-    expect([deps.agentChats.start, deps.claimPeerInput, deps.agentChats.send].map(fn => fn.mock.calls.length)).toEqual([0, 0, 0])
+    expect(await deliverMailOnSurface(deps, chat(surface), mail)).toMatch(/terminal that is not running/)
+    expect([deps.agentChats.start, deps.claimPeerInput, deps.agentChats.send, deps.terminals.pasteIfRunning].map(fn => fn.mock.calls.length)).toEqual([0, 0, 0, 0])
+  })
+
+  it('claims the mail of a running terminal and pastes it once as one packet, never starting the GUI', async () => {
+    const deps = deliverers(() => Promise.resolve(snapshot('idle')), mail, true)
+    expect(await deliverMailOnSurface(deps, chat('terminal'), mail)).toBeNull()
+    expect(deps.claimPeerInput).toHaveBeenCalledOnce()
+    const pastes = deps.terminals.pasteIfRunning.mock.calls
+    expect(pastes).toHaveLength(1)
+    expect(pastes[0]![1]).toContain('"id": "mm_1"')
+    expect(pastes[0]![1]).toContain('"id": "mm_2"')
+    expect([deps.agentChats.start, deps.agentChats.send].map(fn => fn.mock.calls.length)).toEqual([0, 0])
+  })
+
+  it('pastes nothing when the ledger already holds every message of a running terminal', async () => {
+    const deps = deliverers(() => Promise.resolve(snapshot('idle')), [], true)
+    expect(await deliverMailOnSurface(deps, chat('terminal'), mail)).toMatch(/already sent/)
+    expect(deps.terminals.pasteIfRunning).not.toHaveBeenCalled()
   })
 
   it('claims nothing and sends nothing when the GUI agent did not start', async () => {
@@ -153,7 +171,8 @@ describe('createMailTransport', () => {
   const transport = (kind: AgentView['kind']) => {
     const agentChats = { start: vi.fn(() => Promise.resolve(snapshot('idle'))), send: vi.fn((_ref: unknown, _input: { text: string }) => Promise.resolve()) }
     const claimPeerInput = vi.fn((_chat: ChatRecord, messages: readonly typeof message[]) => [...messages])
-    return { agentChats, claimPeerInput, transport: createMailTransport({ agentKind: () => kind, agentChats: () => agentChats, delivery: { claimPeerInput } }) }
+    const terminals = { isRunning: vi.fn(() => false), pasteIfRunning: vi.fn((_chat: unknown, _text: string) => false) }
+    return { agentChats, claimPeerInput, transport: createMailTransport({ agentKind: () => kind, agentChats: () => agentChats, terminals, delivery: { claimPeerInput } }) }
   }
 
   it.each([['antigravity', true], ['omp', false], ['claude', false], ['custom', false]] as const)('owns the mail of a %s chat: %s', (kind, owns) => {
@@ -175,5 +194,34 @@ describe('createMailTransport', () => {
     mailTransport.gateCults({ mailLead: (chatId) => (chatId === member.id ? 'WAKE' : null) })
     expect(await mailTransport.deliver(member, [message])).toBeNull()
     expect(agentChats.send.mock.calls.map(([, input]) => input.text.split('\n\n')[0])).toEqual(['WAKE'])
+  })
+})
+
+describe('pasteBoardOnSurface for a terminal chat', () => {
+  const body = { id: 'board_1', text: 'Please continue.' }
+  const pasters = (running: boolean, holds: boolean) => ({
+    terminals: { paste: vi.fn((_chat: ChatRecord, _text: string, _id?: string): Promise<TerminalStart> => Promise.resolve({ state: 'running', pid: 4 })), isRunning: vi.fn(() => running) },
+    agentChats: { start: vi.fn(), send: vi.fn() },
+    agentKind: vi.fn((): AgentView['kind'] => (holds ? 'antigravity' : 'claude')),
+    reserveBoardInput: vi.fn(() => true)
+  })
+
+  it('starts the terminal to paste, as it always has, for a chat that does not hold its delivery', async () => {
+    const deps = pasters(false, false)
+    expect(await pasteBoardOnSurface(deps, chat('terminal'), body)).toBeNull()
+    expect(deps.terminals.paste).toHaveBeenCalledOnce()
+  })
+
+  it('pastes into the running terminal of a chat that holds its delivery', async () => {
+    const deps = pasters(true, true)
+    expect(await pasteBoardOnSurface(deps, chat('terminal'), body)).toBeNull()
+    expect(deps.terminals.paste.mock.calls[0]![2]).toBe('board_1')
+  })
+
+  it('starts nothing for a chat that holds its delivery while its terminal is stopped, and says why', async () => {
+    const deps = pasters(false, true)
+    expect(await pasteBoardOnSurface(deps, chat('terminal'), body)).toMatch(/terminal that is not running/)
+    expect(deps.terminals.paste).not.toHaveBeenCalled()
+    expect(deps.agentChats.start).not.toHaveBeenCalled()
   })
 })

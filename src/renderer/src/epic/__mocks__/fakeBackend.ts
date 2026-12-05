@@ -14,6 +14,7 @@ import type { CommandName } from '../../../../shared/domain/api'
 import type { DomainErrorShape } from '../../../../shared/domain/errors'
 import type {
   AgentAuthStatus,
+  AgentMcpView,
   AgentDownloadResult,
   AgentFindResult,
   AgentId,
@@ -324,6 +325,10 @@ export class FakeBackend implements DmApi {
 
   agentStatus(): Promise<AgentAuthStatus> {
     return Promise.resolve({ state: 'unknown', reason: 'Not connected yet.' })
+  }
+
+  agentMcp(): Promise<AgentMcpView> {
+    return Promise.resolve({ state: 'absent', declined: false, message: null })
   }
 
   ompTerminalTheme(): Promise<null> {

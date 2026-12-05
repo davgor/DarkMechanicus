@@ -394,6 +394,11 @@ export interface LaunchDmClientOptions {
   parentChatId?: string
 }
 
+/** The launch's DM client descriptor, an OMP launch's or an Antigravity launch's; undefined when it has none. */
+export function dmClientOf(files: TerminalFiles): string | undefined {
+  return files.omp?.dmClient ?? files.antigravity?.dmClient
+}
+
 /** Whether the launch has a mailbox, so its instructions name the mail tools: an OMP or Antigravity launch that is not project-less. */
 export function launchHasMailbox(kind: AgentView['kind'], chatFolder: string | null, reach: readonly ReachTarget[] | undefined): boolean {
   return kind === 'antigravity' ? reach === undefined : kind === 'omp' && (reach === undefined || chatFolder !== null)

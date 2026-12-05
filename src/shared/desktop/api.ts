@@ -182,6 +182,19 @@ export interface AgentAuthStatus {
   reason: string
 }
 
+/**
+ * Antigravity's global `darkmechanicus` MCP entry (`antigravityMcp.ts`): `registered` runs this app's bridge, `stale` names another
+ * command, `absent` is none, `unavailable` says agy's own commands could not tell (`message`). `declined`: the terminal's
+ * registration was declined and is not asked again.
+ */
+export interface AgentMcpView {
+  state: 'registered' | 'stale' | 'absent' | 'unavailable'
+  declined: boolean
+  message: string | null
+}
+
+export type AgentMcpAction = 'status' | 'register' | 'remove'
+
 export type CommandInput<K extends CommandName> = Parameters<CommandApi[K]> extends [infer I]
   ? I
   : undefined
@@ -357,6 +370,12 @@ export interface DmApi {
    * (`invalid_input`) or one that is not connected (`not_found`) before anything runs.
    */
   agentStatus(id: AgentId): Promise<AgentAuthStatus>
+  /**
+   * The native-tools entry of an Antigravity agent in agy's own MCP configuration: its state, or after `register` (one native
+   * confirmation first; Cancel changes nothing) or `remove` (agy's own commands, no shell) the state that followed. Takes the
+   * agent id and the action word only.
+   */
+  agentMcp(id: AgentId, action: AgentMcpAction): Promise<AgentMcpView>
   /**
    * The default agent id of a tracked folder (canonicalized, so a symlink reads its target's), or null.
    * An untracked folder is refused with `unauthorized`.

@@ -20,6 +20,7 @@ import {
   type McpConfigView,
   type TrackedFolderView
 } from '../../shared/desktop/api'
+import { createAgentMcpHandlers, type AgentMcpHandlers, type AgentMcpHooks } from './agentMcpHandlers'
 import { createAgentAuthHandlers, type AgentAuthHandlers, type AgentAuthHooks } from './agentAuth'
 import { createAgentHandlers, type AgentHandlerDeps, type AgentHandlers } from './agentHandlers'
 import { createFolderDefaultHandlers, type FolderDefaultHandlerDeps, type FolderDefaultHandlers } from './folderAgentDefaults'
@@ -49,7 +50,7 @@ const claudeCodeRequestSchema = z.strictObject({
   replace: z.boolean()
 })
 
-export interface DesktopHandlerDeps extends AgentHandlerDeps, AgentAuthHooks, FolderDefaultHandlerDeps {
+export interface DesktopHandlerDeps extends AgentHandlerDeps, AgentAuthHooks, AgentMcpHooks, FolderDefaultHandlerDeps {
   registry: Pick<FolderRegistry, 'list' | 'track' | 'untrack' | 'resolve' | 'storageMode'>
   pool: { get(path: string): Pick<ProjectWorkspace, DesktopCommandName>; close(path: string): void | Promise<void> }
   /**
@@ -84,7 +85,7 @@ export interface DesktopHandlerDeps extends AgentHandlerDeps, AgentAuthHooks, Fo
 }
 
 /** Arguments are `unknown` because they come straight from IPC. */
-export interface DesktopHandlers extends AgentHandlers, AgentAuthHandlers, FolderDefaultHandlers, OmpThemeHandlers {
+export interface DesktopHandlers extends AgentHandlers, AgentAuthHandlers, AgentMcpHandlers, FolderDefaultHandlers, OmpThemeHandlers {
   listFolders(): Promise<TrackedFolderView[]>
   pickFolder(mode?: unknown): Promise<FolderPickResult>
   untrackFolder(path: unknown): Promise<TrackedFolderView[]>
@@ -256,6 +257,7 @@ export function createDesktopHandlers(deps: DesktopHandlerDeps): DesktopHandlers
   return {
     ...createAgentHandlers(deps),
     ...createAgentAuthHandlers(deps.agents, deps),
+    ...createAgentMcpHandlers(deps.agents, deps),
     ...createFolderDefaultHandlers(deps, (folder) => requireTracked(deps.registry, folder)),
     ...createOmpThemeHandlers(deps.ompAgentDir === undefined ? {} : { agentDir: deps.ompAgentDir }),
     listFolders: async () => deps.registry.list(),

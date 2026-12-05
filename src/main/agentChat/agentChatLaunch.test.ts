@@ -428,6 +428,17 @@ describe('the Antigravity GUI launch chat bridge (DM-1226)', () => {
     expect(spec.acpSession).toMatchObject({ sessionId: 'session-0001', mcpServers: [expect.objectContaining({ name: 'darkmechanicus' })] })
   })
 
+  it('leaves its own server out, on a start and a resume, while agy serves the global entry, and still names the descriptor and holds the grant', () => {
+    const input = { ...bridgedInput(), globalBridge: true as const }
+    input.grant = { ...input.grant, env: { DM_SESSION_TOKEN: 'dmg_fixture_bridge_grant' } }
+    const started = agentChatLaunch(input)
+    expect(started.acpSession!.mcpServers).toEqual([])
+    expect(started.env).toMatchObject({ DM_SESSION_TOKEN: 'dmg_fixture_bridge_grant', DM_SKITARII_CLIENT_DESCRIPTOR: input.paths.antigravity!.dmClient })
+    input.chat.sessionId = 'session-0001'
+    input.chat.sessionStarted = true
+    expect(agentChatLaunch(input).acpSession).toMatchObject({ sessionId: 'session-0001', mcpServers: [] })
+  })
+
   it('passes no server and names no descriptor when the launch has none', () => {
     const spec = agentChatLaunch(antigravityInput())
     expect(spec.acpSession!.mcpServers).toEqual([])

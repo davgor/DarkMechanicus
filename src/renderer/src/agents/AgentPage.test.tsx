@@ -5,7 +5,7 @@ import { FakeDm } from '../__mocks__/fakeDm'
 import { agentView, localNoonIso } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
 import { SignInRecorder } from '../__mocks__/signInRecorder'
-import type { AgentView } from '../../../shared/desktop/api'
+import type { AgentMcpView, AgentView } from '../../../shared/desktop/api'
 import { AgentPage } from './AgentPage'
 import { useAgents } from './useAgents'
 
@@ -215,5 +215,83 @@ describe('AgentPage remove', () => {
     await settle()
     expect(dm.agentCallsOf('removeAgent')).toEqual([['claude']])
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+const agy = agentView({ kind: 'antigravity', executablePath: 'C:\\Users\\dev\\AppData\\Local\\agy\\bin\\agy.exe', version: '1.5.25' })
+
+describe('AgentPage native tools (Antigravity)', () => {
+  it('shows the entry\'s state and offers Register and Remove registration, asking only for the agent id and the action', async () => {
+    await mount(agy)
+    expect(screen.getByText('Native tools')).toBeTruthy()
+    expect(screen.getByText(/Not registered; terminal chats use the dm CLI/)).toBeTruthy()
+    expect(dm.agentCallsOf('agentMcp')).toEqual([['antigravity', 'status']])
+    expect(isDisabled('Register')).toBe(false)
+    expect(isDisabled('Remove registration')).toBe(true)
+  })
+
+  it('registers on Register and then offers only Remove registration', async () => {
+    await mount(agy)
+    dm.agentMcpViews['antigravity'] = { state: 'registered', declined: false, message: null }
+    press('Register')
+    await settle()
+    expect(dm.agentCallsOf('agentMcp')).toEqual([['antigravity', 'status'], ['antigravity', 'register']])
+    expect(screen.getByText(/Registered in agy/)).toBeTruthy()
+    expect(isDisabled('Register')).toBe(true)
+    expect(isDisabled('Remove registration')).toBe(false)
+  })
+
+  it('removes the registration on Remove registration', async () => {
+    dm.agentMcpViews['antigravity'] = { state: 'registered', declined: false, message: null }
+    await mount(agy)
+    dm.agentMcpViews['antigravity'] = { state: 'absent', declined: false, message: null }
+    press('Remove registration')
+    await settle()
+    expect(dm.agentCallsOf('agentMcp')).toEqual([['antigravity', 'status'], ['antigravity', 'remove']])
+    expect(screen.getByText(/Not registered/)).toBeTruthy()
+  })
+
+})
+
+describe('AgentPage native tools when the first status fails', () => {
+  it('shows the refusal in place of the state, and ignores an answer that arrives after the page closed', async () => {
+    dm.agentMcp = () => Promise.reject(new Error('agy is not reachable'))
+    await mount(agy)
+    expect(screen.getByText('agy is not reachable')).toBeTruthy()
+    cleanup()
+    let answer!: (view: AgentMcpView) => void
+    dm.agentMcp = () => new Promise<AgentMcpView>(resolve => { answer = resolve })
+    await mount(agy)
+    cleanup()
+    answer({ state: 'registered', declined: false, message: null })
+    await settle()
+  })
+})
+
+describe('AgentPage native tools states', () => {
+  it.each([
+    [{ state: 'stale', declined: false, message: null }, /another copy of the app/],
+    [{ state: 'absent', declined: true, message: null }, /You declined, and are not asked again/],
+    [{ state: 'unavailable', declined: false, message: 'agy mcp list failed (exit code 1): boom' }, /agy mcp list failed/],
+    [{ state: 'unavailable', declined: false, message: null }, /agy could not say/]
+  ] as const)('says what %j means', async (view, text) => {
+    dm.agentMcpViews['antigravity'] = { ...view }
+    await mount(agy)
+    expect(screen.getByText(text)).toBeTruthy()
+  })
+
+  it('shows the refusal when the request fails, and leaves the buttons usable', async () => {
+    await mount(agy)
+    dm.agentMcp = () => Promise.reject(new Error('agy is gone'))
+    press('Register')
+    await settle()
+    expect(screen.getByText('agy is gone')).toBeTruthy()
+    expect(isDisabled('Register')).toBe(false)
+  })
+
+  it('has no native-tools row for another agent', async () => {
+    await mount()
+    expect(screen.queryByText('Native tools')).toBeNull()
+    expect(dm.agentCallsOf('agentMcp')).toEqual([])
   })
 })

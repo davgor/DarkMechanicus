@@ -93,9 +93,17 @@ function recordFolderOpening(calls: unknown[][]): DesktopHandlers['openTrackedFo
   }
 }
 
+function recordAgentMcp(calls: unknown[][]): DesktopHandlers['agentMcp'] {
+  return async (id, action) => {
+    calls.push(['agentMcp', id, action])
+    return { state: 'absent', declined: false, message: null }
+  }
+}
+
 function createRecordingHandlers(): { handlers: DesktopHandlers; calls: unknown[][] } {
   const calls: unknown[][] = []
   const handlers: DesktopHandlers = {
+    agentMcp: recordAgentMcp(calls),
     openTrackedFolder: recordFolderOpening(calls),
     listFolders: async () => {
       calls.push(['listFolders'])
@@ -149,6 +157,7 @@ const EXPECTED_CHANNELS = [
   'agents:find',
   'agents:folderDefault',
   'agents:list',
+  'agents:mcp',
   'agents:ompTerminalTheme',
   'agents:remove',
   'agents:setFolderDefault',
@@ -307,6 +316,16 @@ describe('agent channels never carry an executable path', () => {
     expect(calls).toEqual([['agentStatus', 'claude']])
   })
 
+  it('mcp forwards only the agent id and the action, dropping any command or path the renderer adds', async () => {
+    const ipc = createFakeIpcMain()
+    const { handlers, calls } = createRecordingHandlers()
+    registerDesktopIpc(ipc, handlers)
+
+    await ipc.invoke('agents:mcp', 'antigravity', 'register', 'C:\\evil.exe', { command: 'calc' })
+
+    expect(calls).toEqual([['agentMcp', 'antigravity', 'register']])
+  })
+
   it('hands a payload that carries a credential to the handler untouched, for it to reject', async () => {
     const ipc = createFakeIpcMain()
     const { handlers, calls } = createRecordingHandlers()
@@ -442,6 +461,7 @@ describe('preload bridge', () => {
     expect(preload).toContain("findAgent: (kind) => ipcRenderer.invoke('agents:find', kind)")
     expect(preload).toContain("removeAgent: (id) => ipcRenderer.invoke('agents:remove', id)")
     expect(preload).toContain("agentStatus: (id) => ipcRenderer.invoke('agents:status', id)")
+    expect(preload).toContain("agentMcp: (id, action) => ipcRenderer.invoke('agents:mcp', id, action)")
     expect(preload).toContain("folderDefaultAgent: (folder) => ipcRenderer.invoke('agents:folderDefault', folder)")
     expect(preload).toContain("ompTerminalTheme: () => ipcRenderer.invoke('agents:ompTerminalTheme')")
     expect(preload).toContain(

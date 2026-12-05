@@ -229,6 +229,7 @@ function mailTo(wake: CultWake) {
   const transport = createMailTransport({
     agentKind: () => 'antigravity',
     agentChats: () => ({ start: async () => ({ status: 'idle' }) as AgentChatSnapshot, send: async (_chat, input) => { turns.push(input.text) } }),
+    terminals: { isRunning: () => false, pasteIfRunning: () => false },
     delivery: { claimPeerInput: (_chat, bodies) => [...bodies] }
   })
   transport.gateCults(wake)

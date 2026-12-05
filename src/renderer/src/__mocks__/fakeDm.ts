@@ -18,6 +18,8 @@ import type { DomainErrorShape } from '../../../shared/domain/errors'
 import type { BoardRemovalResultView, BoardRemovalView } from '../../../shared/domain/views'
 import type {
   AgentAuthStatus,
+  AgentMcpAction,
+  AgentMcpView,
   AgentDownloadProgress,
   AgentDownloadResult,
   AgentFindResult,
@@ -276,6 +278,17 @@ export class FakeDm implements DmApi {
       'agentStatus',
       [kind],
       () => this.agentStatuses[kind] ?? { state: 'unknown', reason: 'Not connected yet.' }
+    )
+  }
+
+  /** What agentMcp answers per agent id; an agent with no entry has no registration. */
+  agentMcpViews: Partial<Record<AgentId, AgentMcpView>> = {}
+
+  agentMcp(kind: AgentId, action: AgentMcpAction): Promise<AgentMcpView> {
+    return this.agentCall(
+      'agentMcp',
+      [kind, action],
+      () => this.agentMcpViews[kind] ?? { state: 'absent', declined: false, message: null }
     )
   }
 

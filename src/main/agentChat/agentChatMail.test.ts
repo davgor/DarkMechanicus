@@ -94,7 +94,10 @@ const unread = [1, 2].map(seq => ({ id: `mm_${seq}`, seq, from: sender, inReplyT
 const prompts = (writes: string[]) => writes.map(line => JSON.parse(line) as { method?: string; params?: { prompt?: { text: string }[] } })
   .filter(frame => frame.method === 'session/prompt')
 
-async function setup(surface: 'gui' | 'terminal') {
+async function setup(surface: 'gui' | 'terminal', terminalRunning = false) {
+  /** Everything pasted into the chat's fake terminal, which runs only when the test says so. */
+  const pastes: string[] = []
+  const terminals = { isRunning: () => terminalRunning, pasteIfRunning: (_chat: unknown, text: string) => { if (terminalRunning) pastes.push(text); return terminalRunning } }
   const r = agentChatRig('antigravity')
   cleanups.push(r.cleanup)
   const chat = r.store.updateChat(r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface }),
@@ -112,7 +115,7 @@ async function setup(surface: 'gui' | 'terminal') {
       resume: () => { throw new Error('an Antigravity chat is never woken without its mail') },
       mail: {
         owns: () => true,
-        deliver: (recipient, messages) => deliverMailOnSurface({ agentChats: r.sessions, claimPeerInput: (to, bodies) => context.claimPeerInput(to, bodies) }, recipient, messages)
+        deliver: (recipient, messages) => deliverMailOnSurface({ agentChats: r.sessions, terminals, claimPeerInput: (to, bodies) => context.claimPeerInput(to, bodies) }, recipient, messages)
       }
     }
   })
@@ -123,7 +126,7 @@ async function setup(surface: 'gui' | 'terminal') {
     const target = sweeps + 2 * count
     await vi.waitFor(() => { expect(sweeps).toBeGreaterThanOrEqual(target) }, { timeout: 5000, interval: 5 })
   }
-  return { r, chat, deliveries, desk, transcript, sweepsLater }
+  return { r, chat, deliveries, desk, transcript, sweepsLater, pastes }
 }
 
 describe('an Antigravity chat with unread mail gets it as one turn (DM-1228)', () => {
@@ -149,12 +152,29 @@ describe('an Antigravity chat with unread mail gets it as one turn (DM-1228)', (
     expect(prompts(r.writes)).toHaveLength(1)
   })
 
-  it('never writes to a GUI process for a terminal-surface chat and says which surface blocks it', async () => {
+  it('never writes to a GUI process for a terminal-surface chat whose terminal is stopped, and says what blocks it', async () => {
     const { r, desk, sweepsLater } = await setup('terminal')
     await sweepsLater(3)
     expect(r.children).toHaveLength(0)
     expect(r.writes).toEqual([])
     const snapshot = await desk.handlers.snapshot(r.repo)
-    expect(snapshot).toMatchObject({ ok: true, data: { chats: [{ delivery: { pendingCount: 2, problem: expect.stringContaining('terminal surface') } }] } })
+    expect(snapshot).toMatchObject({ ok: true, data: { chats: [{ delivery: { pendingCount: 2, problem: expect.stringContaining('terminal that is not running') } }] } })
+  })
+
+  it('pastes the mail once into a running terminal across repeated sweeps, then marks it delivered from the transcript and pastes nothing more', async () => {
+    const { r, chat, deliveries, transcript, sweepsLater, pastes } = await setup('terminal', true)
+    await vi.waitFor(() => { expect(pastes).toHaveLength(1) }, { timeout: 5000, interval: 5 })
+    await sweepsLater(3)
+    expect(pastes).toHaveLength(1)
+    expect(r.children).toHaveLength(0)
+    expect(r.writes).toEqual([])
+    for (const message of unread) expect(pastes[0]).toContain(`"id": "${message.id}"`)
+    expect(unread.map(message => deliveries.proof(r.repo, chat.id, 'peer', message.id)?.state)).toEqual(['pending', 'pending'])
+    mkdirSync(join(transcript, '..'), { recursive: true })
+    const row = { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-05T05:09:43Z', content: `<USER_REQUEST>\n${pastes[0]}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>` }
+    writeFileSync(transcript, `${JSON.stringify(row)}\n`)
+    await vi.waitFor(() => { expect(unread.map(message => deliveries.proof(r.repo, chat.id, 'peer', message.id)?.state)).toEqual(['delivered', 'delivered']) }, { timeout: 5000, interval: 5 })
+    await sweepsLater(3)
+    expect(pastes).toHaveLength(1)
   })
 })

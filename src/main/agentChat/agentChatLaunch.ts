@@ -28,6 +28,11 @@ export interface AgentChatLaunchInput {
   reach?: TerminalLaunchInput['reach']
   repairCheckout?: string
   shimFs?: TerminalLaunchInput['shimFs']
+  /**
+   * Antigravity's global `darkmechanicus` entry is registered and current (`antigravityMcp.ts`): agy starts it with this
+   * process's environment, and ignores a session's server of the same name (P8), so the launch leaves its own entry out.
+   */
+  globalBridge?: true
 }
 
 export interface AgentChatLaunchSpec {
@@ -179,7 +184,7 @@ function chatBridgeServer(grant: DarkMechanicusCli, cliScript: string): Record<s
  */
 function acpSessionFor(input: AgentChatLaunchInput, session: { cwd: string; mode: ChatPermissionMode; sessionId: string | null; cliScript: string }): AcpSession {
   const { cwd, mode, sessionId, cliScript } = session
-  const mcpServers = input.paths.antigravity === undefined ? [] : [chatBridgeServer(input.grant, cliScript)]
+  const mcpServers = input.paths.antigravity === undefined || input.globalBridge === true ? [] : [chatBridgeServer(input.grant, cliScript)]
   return { cwd, sessionId, mcpServers, systemPromptAppend: readFileSync(input.paths.instructions, 'utf8'), mode }
 }
 

@@ -475,21 +475,6 @@ describe('Techmarine repair chats for an Antigravity caller (DM-1230)', () => {
     expect(await call(caller, { action: 'status', incidentId })).toMatchObject({ closed: { reason: 'caller_resumed', at: expect.any(String) } })
     expect(f.paste).not.toHaveBeenCalled()
   })
-
-  it('switches a terminal-surface Antigravity recipient to the GUI before sending, and waits while its terminal still runs', async () => {
-    const { f, call, caller, turns } = await agyGuiFixture()
-    const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
-    const repair = f.store.listChats(f.source.root)[0]!
-    f.store.updateChat(caller, { surface: 'terminal' })
-    f.live.add(caller.id)
-    expect(await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Terminal question' })).toMatchObject({ messageDelivery: 'pending' })
-    expect(f.agentChats.setSurface).not.toHaveBeenCalled()
-    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_held`)).toMatchObject({ state: 'pending', problem: expect.stringContaining('terminal') })
-    f.live.delete(caller.id)
-    await f.desktop.poll(f.customer.root)
-    expect(f.agentChats.setSurface).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), 'gui')
-    expect(turns.filter(turn => turn.text.includes('Terminal question')).map(turn => turn.chatId)).toEqual([caller.id])
-  })
 })
 
 
@@ -497,7 +482,7 @@ describe('recovery notices and pending messages for Antigravity and unsupported 
   const noticeText = 'a Techmarine is already repairing a Dark Mechanicus failure'
   const noticeTurns = (f: RecoveryFixture) => f.agentChats.send.mock.calls.filter(([, input]) => input.text.includes(noticeText))
 
-  it('sends the advisory once as a GUI turn to a live Antigravity GUI peer, and never to a terminal-surface or not running one', async () => {
+  it('sends the advisory once as a GUI turn to a live Antigravity GUI peer, pastes it once into a running terminal-surface one, and never into a stopped one', async () => {
     const { f, call, caller } = await agyGuiFixture()
     const gui = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui' })
     const terminal = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal' })
@@ -505,9 +490,11 @@ describe('recovery notices and pending messages for Antigravity and unsupported 
     for (const peer of [gui, terminal]) f.live.add(peer.id)
     await call(caller, { action: 'escalate', incidentId: 'notice', diagnostic })
     expect(noticeTurns(f).map(([chat]) => chat.id)).toEqual([gui.id])
+    expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: terminal.id }), expect.stringContaining(noticeText))
     await f.desktop.poll(f.customer.root)
     expect(noticeTurns(f)).toHaveLength(1)
-    expect(f.ledger.pending().filter(entry => entry.chatId === terminal.id)).toEqual([expect.objectContaining({ state: 'pending' })])
+    expect(f.pasteIfRunning).toHaveBeenCalledOnce()
+    expect(f.ledger.pending().filter(entry => entry.chatId === terminal.id)).toEqual([expect.objectContaining({ state: 'pending', inputUncertain: true })])
   })
 
   it('does not paste a pending advisory to a Claude peer whose terminal stopped', async () => {
@@ -755,5 +742,57 @@ describe('open repairs per caller folder (DM-1113)', () => {
     const h = createHarness(); harnesses.push(h)
     mkdirSync(join(h.root, 'agents')); writeFileSync(join(h.root, 'agents', 'tooling-recovery.json'), 'corrupt fixture')
     expect(() => createDesktopToolingRecovery({ userData: h.root } as never).openRepairsOf(h.root)).toThrow('Tooling recovery state is unavailable')
+  })
+})
+
+describe('recovery messages for an Antigravity chat in its terminal (DM-1246)', () => {
+  it('pastes a recovery message once into a terminal-surface Antigravity recipient whose terminal runs, claimed first, and never starts or switches it', async () => {
+    const { f, call, caller, turns } = await agyGuiFixture()
+    const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
+    const repair = f.store.listChats(f.source.root)[0]!
+    f.store.updateChat(caller, { surface: 'terminal' })
+    f.live.add(caller.id)
+    expect(await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Terminal question' })).toMatchObject({ messageDelivery: 'pending' })
+    expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), expect.stringContaining('Terminal question'))
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_held`)).toMatchObject({ state: 'pending', inputUncertain: true })
+    await f.desktop.poll(f.customer.root)
+    await f.desktop.poll(f.customer.root)
+    expect(f.pasteIfRunning).toHaveBeenCalledOnce()
+    expect(f.agentChats.setSurface).not.toHaveBeenCalled()
+    expect([f.paste, f.agentChats.start].map(spy => spy.mock.calls.length)).toEqual([0, 1])
+    expect(turns.filter(turn => turn.text.includes('Terminal question'))).toEqual([])
+  })
+
+  it('marks the pasted message delivered once the Antigravity transcript shows it, and pastes nothing more', async () => {
+    const { f, call, caller } = await agyGuiFixture()
+    const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
+    const repair = f.store.listChats(f.source.root)[0]!
+    f.store.updateChat(caller, { surface: 'terminal' })
+    f.live.add(caller.id)
+    await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Terminal question' })
+    persistAgy(f, f.store.getChat(caller)!, f.pasteIfRunning.mock.calls[0]![1] as string)
+    await f.desktop.poll(f.customer.root)
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_held`)).toMatchObject({ state: 'delivered' })
+    expect(f.pasteIfRunning).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the message pending for a stopped terminal-surface Antigravity recipient, never switching it, and pastes it once when the terminal next runs', async () => {
+    const { f, call, caller, turns } = await agyGuiFixture()
+    const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
+    const repair = f.store.listChats(f.source.root)[0]!
+    f.store.updateChat(caller, { surface: 'terminal' })
+    f.live.delete(caller.id)
+    await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Stopped question' })
+    await f.desktop.poll(f.customer.root)
+    const key = `recovery_${incidentId}_repair_held`
+    expect(f.pasteIfRunning).not.toHaveBeenCalled()
+    expect(f.agentChats.setSurface).not.toHaveBeenCalled()
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', key)).toMatchObject({ state: 'pending', problem: expect.stringContaining('terminal is not running') })
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', key)?.inputUncertain).toBeUndefined()
+    f.live.add(caller.id)
+    await f.desktop.poll(f.customer.root)
+    await f.desktop.poll(f.customer.root)
+    expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), expect.stringContaining('Stopped question'))
+    expect(turns.filter(turn => turn.text.includes('Stopped question'))).toEqual([])
   })
 })

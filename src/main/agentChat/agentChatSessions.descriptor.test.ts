@@ -128,3 +128,22 @@ describe('antigravity GUI launch: the chat bridge descriptor (DM-1226)', () => {
     expect(r.writes.join('\n')).not.toContain('dmg_')
   })
 })
+
+describe('antigravity GUI launch: agy\'s global bridge entry (DM-1246)', () => {
+  it.each([[true, 0], [false, 1]])('passes agy no server of its own when the global entry is registered: %s (servers passed: %s)', async (registered, count) => {
+    const r = agentChatRig('antigravity', { nativeBridge: { registered: async () => registered } })
+    cleanups.push(r.cleanup)
+    held.written = []
+    held.gate = Promise.resolve()
+    const specs: { env?: NodeJS.ProcessEnv }[] = []
+    const start = r.deps.startProcess!
+    r.deps.startProcess = (...args) => { specs.push(args[0]); return start(...args) }
+    const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    const starts = r.writes.map(line => JSON.parse(line) as SessionFrame).filter(frame => frame.method === 'session/new')
+    expect(starts.map(frame => frame.params!.mcpServers!.length)).toEqual([count])
+    // The descriptor and the grant reach the global entry through agy's environment either way.
+    expect(specs[0]!.env).toMatchObject({ [DM_CLIENT_DESCRIPTOR_ENV]: held.written[0], DM_SESSION_TOKEN: r.token })
+    await r.sessions.stop(chat)
+  })
+})

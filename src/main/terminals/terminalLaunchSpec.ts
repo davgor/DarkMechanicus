@@ -32,7 +32,7 @@ import type { ReachTarget } from '../agents/chatReach'
 import { pinnedCliScript } from './dmLauncher'
 import { LOGIN_ARGS } from '../desktop/agentAuth'
 import { terminalEnv, terminalLoginEnv } from './terminalEnv'
-import { terminalInstructions, type TerminalFiles } from './terminalFiles'
+import { dmClientOf, terminalInstructions, type TerminalFiles } from './terminalFiles'
 import { windowsCommandLine } from './windowsCommandLine'
 
 interface TerminalChat extends Pick<ChatRecord, 'agent' | 'role' | 'allowSave' | 'model' | 'thinking' | 'sessionId' | 'runId' | 'transferEpicId' | 'cardId' | 'conversation' | 'titleStatus' | 'firstPrompt' | 'permissionMode'> {
@@ -500,7 +500,7 @@ export function instructionsTextFor(input: Pick<TerminalLaunchInput, 'chat' | 'c
  */
 function envFor(input: TerminalLaunchInput, launcherDir: string | null): Record<string, string> {
   const { platform, agent } = input
-  const dmClient = input.files.omp?.dmClient
+  const dmClient = dmClientOf(input.files)
   return terminalEnv({
     base: input.env,
     platform,

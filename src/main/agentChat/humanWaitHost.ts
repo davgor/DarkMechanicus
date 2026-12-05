@@ -5,11 +5,13 @@
  * arms, cancels and fires:
  *
  * - a request is a candidate until the chat's turn ends idle; a second request replaces a candidate, and is refused
- *   once the wait is armed;
+ *   once the wait is armed; a chat in an agy terminal has no observable turn end, so its wait is armed by the call itself,
+ *   and only the person's keyboard input to that terminal (`personMessage`) cancels it;
  * - the ten minutes (an injectable clock) run from that turn end; a message from the person, or the chat stopping,
  *   clears the wait and no wake is sent;
- * - at ten minutes one wake turn with a fresh wait id is sent, at once when the chat is idle, else at its next turn
- *   end; it is never sent twice, and a refused send is not retried;
+ * - at ten minutes one wake turn with a fresh wait id is sent, at once when the chat is idle (or its terminal pasted
+ *   into), else at its next turn end; it is never sent twice, and a refused send is not retried; a terminal that no longer
+ *   runs gets none;
  * - `contact_waiting_human` claims that id through the same operation: only the current wake's id, once.
  */
 import { randomUUID } from 'node:crypto'
@@ -18,6 +20,7 @@ import { TEN_MINUTES, wakePrompt } from '../../../resources/skitarii/extension/h
 import type { ChatRef } from '../agents/chatStore'
 import { removeHumanWait } from '../../../resources/skitarii/extension/humanWaitLease'
 import type { NamingDispatcher, NamingOperationContext } from '../naming/controlPipe'
+import type { TerminalSessions } from '../terminals/terminalSessions'
 import type { AgentChatSessions } from './agentChatSessions'
 
 export interface HumanWaitClock {
@@ -29,6 +32,8 @@ export interface HumanWaitHostDeps {
   clock?: HumanWaitClock
   /** Sends the wake as a user turn of the chat. */
   send(chat: ChatRef, text: string): Promise<void>
+  /** A chat's agy terminal: whether it runs, and pasting the wake into it (false when it does not run). */
+  terminal?: { running(chat: ChatRef): boolean; paste(chat: ChatRef, text: string): boolean }
   /** True while the chat's process runs a turn. */
   busy(chat: ChatRef): boolean
   /** Revokes the human-wait lease of `waitId` (`removeHumanWait`): a reply in chat ends a contact already made. */
@@ -50,6 +55,8 @@ interface Wait extends Request {
 interface Slot {
   chat: ChatRef
   request: Request
+  /** The wait belongs to the chat's terminal, not its GUI turns. */
+  terminal: boolean
   wait?: Wait
 }
 
@@ -88,8 +95,11 @@ class ChatHumanWaits implements HumanWaitHost {
 
   register(chat: ChatRef, request: Request): void {
     if (this.#slots.get(chat.id)?.wait !== undefined) throw new NamingControlError('busy')
-    if (!this.deps.busy(chat)) throw new NamingControlError('operation_unavailable')
-    this.#slots.set(chat.id, { chat, request })
+    const terminal = this.deps.terminal?.running(chat) === true
+    if (!terminal && !this.deps.busy(chat)) throw new NamingControlError('operation_unavailable')
+    const slot: Slot = { chat, request, terminal }
+    this.#slots.set(chat.id, slot)
+    if (terminal) this.#arm(slot)
   }
 
   turnEnded(chatId: string, completed: boolean): void {
@@ -133,8 +143,14 @@ class ChatHumanWaits implements HumanWaitHost {
 
   #wake(slot: Slot, wait: Wait): void {
     if (wait.wakeSent) return
+    const text = wakePrompt(wait.question, wait.why, wait.id)
+    if (slot.terminal) {
+      if (this.deps.terminal?.paste(slot.chat, text) === true) wait.wakeSent = true
+      else this.#clear(slot.chat.id)
+      return
+    }
     wait.wakeSent = true
-    this.deps.send(slot.chat, wakePrompt(wait.question, wait.why, wait.id)).catch((error: unknown) => this.deps.onError(error))
+    this.deps.send(slot.chat, text).catch((error: unknown) => this.deps.onError(error))
   }
 
   #arm(slot: Slot): void {
@@ -142,7 +158,7 @@ class ChatHumanWaits implements HumanWaitHost {
       ...slot.request, id: (this.deps.newId ?? randomUUID)(), expired: false, wakeSent: false, contacted: false,
       cancel: this.#clock.after(() => {
         wait.expired = true
-        if (!this.deps.busy(slot.chat)) this.#wake(slot, wait)
+        if (slot.terminal || !this.deps.busy(slot.chat)) this.#wake(slot, wait)
       }, TEN_MINUTES)
     }
     slot.wait = wait
@@ -159,14 +175,17 @@ type WaitingSessions = Pick<AgentChatSessions, 'send' | 'snapshot' | 'onIdle' | 
  * The host over the GUI session manager: a turn that ends idle arms a registered wait, the chat's exit clears it, and
  * the wake is a user turn of the chat. `home` is the Dark Mechanicus home the `ask_human` lease lives in.
  */
-export function wireHumanWait(sessions: WaitingSessions, options: { home(): string; onError(error: unknown): void }): HumanWaitHost {
+export function wireHumanWait(sessions: WaitingSessions, options: { home(): string; terminals?: Pick<TerminalSessions, 'isRunning' | 'pasteIfRunning' | 'onPersonInput'>; onError(error: unknown): void }): HumanWaitHost {
+  const { terminals } = options
   const host = createHumanWaitHost({
+    ...(terminals === undefined ? {} : { terminal: { running: chat => terminals.isRunning(chat.id), paste: (chat, text) => terminals.pasteIfRunning(chat, text) } }),
     send: (chat, text) => sessions.send(chat, { text }),
     busy: chat => sessions.snapshot(chat).status === 'busy',
     revoke: id => removeHumanWait(options.home(), id),
     onError: options.onError
   })
   sessions.onIdle(host.turnEnded.bind(host))
+  terminals?.onPersonInput(host.personMessage.bind(host))
   sessions.onExit(host.stopped.bind(host))
   return host
 }

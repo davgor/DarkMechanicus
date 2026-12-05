@@ -131,7 +131,13 @@ class DesktopRecovery implements DesktopToolingRecovery {
     if (!this.#liveNotice(entry)) return
     const kind = this.deps.agents.get(chat.agent)?.kind
     if (kind === 'claude' && this.deps.terminals.isRunning(chat.id)) await this.#pasteRecovery(chat, entry, entry.text, true)
-    else if (kind === 'antigravity' && chat.surface === 'gui' && this.deps.agentChats.isLive(chat)) await this.#sendRecovery(chat, entry, entry.text)
+    else if (kind === 'antigravity') await this.#deliverAntigravityNotice(chat, entry)
+  }
+  /** The advisory as a GUI turn to a live GUI chat, or pasted into a running terminal; never to a stopped chat. */
+  async #deliverAntigravityNotice(chat: ChatRecord, entry: RecoveryDelivery): Promise<void> {
+    if (chat.surface === 'gui') {
+      if (this.deps.agentChats.isLive(chat)) await this.#sendRecovery(chat, entry, entry.text)
+    } else if (this.deps.terminals.isRunning(chat.id)) await this.#pasteRecovery(chat, entry, entry.text, true)
   }
   #liveNotice(entry: RecoveryDelivery): boolean {
     const incident = this.#incidents?.get(entry.messageId.slice(REPAIR_NOTICE_PREFIX.length))
@@ -153,18 +159,11 @@ class DesktopRecovery implements DesktopToolingRecovery {
     else if (kind === 'claude') await this.#pasteRecovery(chat, entry, text)
     else if (kind === 'antigravity') await this.#sendAntigravity(chat, entry, text)
   }
-  /** An Antigravity chat takes recovery as a GUI user turn: a terminal-surface one is switched first, unless its terminal still runs. */
+  /** An Antigravity chat takes recovery as a GUI user turn, or pasted into its running terminal; a stopped terminal-surface one keeps it pending until its terminal runs. */
   async #sendAntigravity(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
-    let target = chat
-    if (chat.surface !== 'gui') {
-      if (this.deps.terminals.isRunning(chat.id)) {
-        this.#recordRestartPending(entry, 'This Antigravity chat runs in its terminal; the recovery message is sent once it is on the GUI surface.')
-        return
-      }
-      await this.deps.agentChats.setSurface(chat, 'gui')
-      target = { ...chat, surface: 'gui' }
-    }
-    await this.#sendRecovery(target, entry, text)
+    if (chat.surface === 'gui') return this.#sendRecovery(chat, entry, text)
+    if (this.deps.terminals.isRunning(chat.id)) return this.#pasteRecovery(chat, entry, text, true)
+    this.#recordRestartPending(entry, 'This Antigravity chat\'s terminal is not running; the recovery message is pasted once it runs.')
   }
   async #pasteRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string, liveOnly = false): Promise<void> {
     if (entry.inputUncertain) return
