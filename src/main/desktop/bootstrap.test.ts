@@ -233,7 +233,7 @@ it('broadcasts local Forge readiness only to live windows and removes the member
   expect(desktop.closedWindowSend).not.toHaveBeenCalled()
 
   expect(await f.invoke('dm:untrackFolder', world)).toEqual([])
-  expect(await f.invoke('forge:memberStatus', world, member)).toEqual({ readiness: 'removed', syncing: false, error: null })
+  expect(await f.invoke('forge:memberStatus', world, member)).toEqual({ readiness: 'removed', syncing: false, error: null, warning: null })
   expect(f.owners[0]?.killed).toBe(true)
 })
 

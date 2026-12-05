@@ -13,14 +13,14 @@ const project = folderView({ path: '/code', initialized: false })
 const world = folderView({ path: '/world', forgeWorld: { version: 1, owner: 'owner', syncMinutes: 5, projects: [] } })
 const member = folderView({ path: '/world/Code', forgeParent: world.path, name: 'Tracked code' })
 
-function show(folder: typeof project, sourceCheckout: SourceCheckoutApi = idleSourceCheckout()) {
+function show(folder: typeof project, sourceCheckout: SourceCheckoutApi = idleSourceCheckout(), status: object = { last: 1 }) {
   const projects = new Map<string, { world: string; repository: string }>()
   const intervals = new Map<string, number>()
   const sources = new Map<string, string>()
   const visits: { path: string; ticketStore?: string }[] = []
   const published = new Map<string, string>()
   const api = {
-    status: vi.fn().mockResolvedValue({ last: 1 }), add: async (world: string, repository: string, folder: string) => { projects.set(folder, { world, repository }) }, sync: vi.fn(),
+    status: vi.fn().mockResolvedValue(status), add: async (world: string, repository: string, folder: string) => { projects.set(folder, { world, repository }) }, sync: vi.fn(),
     interval: async (root: string, minutes: number) => { intervals.set(root, minutes) },
     convert: async (root: string, source: string) => { sources.set(source, root) }, pickConvert: vi.fn(), restore: vi.fn(), connect: vi.fn(async (source: string, remote: string, publish: boolean) => {
       if (publish) published.set(remote, source)
@@ -155,4 +155,13 @@ it('keeps the tracked member when a missing code checkout is followed by a refus
   expect(screen.getByText('The selected code checkout moved.')).toBeTruthy()
   expect(pick).toHaveBeenCalledExactlyOnceWith()
   expect(visits).toEqual([])
+})
+
+it('shows the world sync error and the records its last sync went ahead past, one line each', async () => {
+  const held = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\nCode: .darkmechanicus/kanban/kc_bad/card.json (also on origin): Card file is not valid JSON.'
+  const warning = 'Synced with ticket records that still need reconciliation:\nCode: .darkmechanicus/attachments/ab.md: Hash does not match'
+  show(world, idleSourceCheckout(), { last: 1, error: held, warning })
+  await settle()
+  expect(screen.getByRole('status').textContent).toBe(held)
+  expect(screen.getByRole('note').textContent).toBe(warning)
 })

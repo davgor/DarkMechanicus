@@ -1,0 +1,30 @@
+import { expect, it } from 'vitest'
+import { judgeProblems, knownProblemsWarning, problemKey, recordProblems } from './forgeRecordProblems'
+
+it('names every kind of reconcile problem by its record, with the importer\'s reason', () => {
+  const problems = recordProblems({
+    imported: [], unchanged: [], branchChanged: false, pausedRuns: [],
+    rejected: [{ path: '.darkmechanicus/attachments/ab.md', message: 'Hash does not match' }],
+    conflicts: [{ epicId: 'ep_1', message: 'Epic changed here and in the repository' }],
+    profileConflicts: [{ name: 'reviewer', message: 'Profile file changed during a save' }],
+    kanbanConflicts: [{ cardId: 'kc_1', message: 'Card changed here and in the repository' }]
+  })
+  expect(knownProblemsWarning([{ folder: 'Tickets', problems }, { folder: 'Empty', problems: [] }])).toBe([
+    'Synced with ticket records that still need reconciliation:',
+    'Tickets: .darkmechanicus/attachments/ab.md: Hash does not match',
+    'Tickets: epic ep_1: Epic changed here and in the repository',
+    'Tickets: profile reviewer: Profile file changed during a save',
+    'Tickets: Kanban card kc_1: Card changed here and in the repository'
+  ].join('\n'))
+  expect(knownProblemsWarning([{ folder: 'Empty', problems: [] }])).toBeNull()
+})
+
+it('treats a reason that changed for the same record as a new problem and keeps other members\' accepted entries', () => {
+  const before = { path: 'a.json', message: 'Invalid JSON' }
+  const after = { path: 'a.json', message: 'Unknown key' }
+  const accepted = new Map([['Tickets', new Set([problemKey(before)])], ['Other', new Set(['kept'])]])
+  const { next, introduced, known } = judgeProblems(accepted, [{ folder: 'Tickets', problems: [after] }])
+  expect(introduced).toEqual([{ folder: 'Tickets', problems: [after] }])
+  expect(known).toEqual([{ folder: 'Tickets', problems: [] }])
+  expect(next).toEqual(new Map([['Tickets', new Set()], ['Other', new Set(['kept'])]]))
+})

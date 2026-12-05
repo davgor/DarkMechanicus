@@ -27,6 +27,7 @@ import { bundledRecipebookFile, createForgeProvisioningWork } from './forgeProvi
 import { bundledForgeRecipes, verifyForgeScaffold } from './forgeScaffold'
 import { createForgeSetupOnboarding, type ForgeSetupMember, type ForgeSetupOnboardingOptions } from './forgeSetupOnboarding'
 import { ensureForgeWorld } from './forgeHealth'
+import { heldMergeError, judgeProblems, knownProblemsWarning, problemKey, readAcceptedProblems, reconcileError, recordProblems, writeAcceptedProblems, type MemberProblems, type RecordProblem } from './forgeRecordProblems'
 import type { FolderRegistry } from './folderRegistry'
 import type { WorkspacePool } from './workspacePool'
 
@@ -52,11 +53,8 @@ interface Services {
   syncLog?: { warn(message: string): void }
 }
 interface MemberIdentity { key: string; identity: string }
-interface MemberPreparation { key: string | undefined; promise: Promise<void> }
+interface MemberPreparation { key: string | undefined; promise: Promise<RecordProblem[]> }
 interface ForgeMove { root: string; member: string; source: string; folder: string; repository: string }
-function ensureReconciled(result: import('../../shared/domain/views').ReconcileResultView): void {
-  if (result.rejected.length || result.conflicts.length || result.profileConflicts.length || result.kanbanConflicts.length) throw new Error('Ticket records need reconciliation.')
-}
 
 /** How long a Forge World sync may run before the sync log is told where it is. */
 const SLOW_SYNC_MS = 60_000
@@ -100,7 +98,7 @@ class ForgeService {
   private readonly pending = new Map<string, Promise<void>>()
   private readonly prepared = new Map<string, MemberIdentity>()
   private readonly preparing = new Map<string, MemberPreparation>()
-  private readonly preparationErrors = new Map<string, MemberIdentity & { message: string }>()
+  private readonly preparationErrors = new Map<string, MemberIdentity & { message: string; problems?: RecordProblem[] }>()
   private readonly rootKeys = new Map<string, string>()
   private readonly validated = new Map<string, string>()
   private readonly notified = new Map<string, string>()
@@ -112,6 +110,8 @@ class ForgeService {
   private readonly last = new Map<string, number>()
   private readonly next = new Map<string, number>()
   private readonly errors = new Map<string, string>()
+  /** Each world's member problems its last validation went ahead past: the sync warning. */
+  private readonly warnings = new Map<string, MemberProblems[]>()
   private readonly checking = new Map<string, Promise<WorldCheckout>>()
 
   constructor(private readonly deps: Services) {
@@ -262,17 +262,19 @@ class ForgeService {
       if (pendingMerge) throw new Error('Finish the Forge World merge commit before syncing.')
       const checked = await this.ensure(root)
       this.assertSyncTarget(root, attachmentKey)
-      await this.git.sync(root, async merged => {
+      await this.git.sync(root, async (merged, upstream) => {
         this.assertSyncTarget(root, attachmentKey)
         await this.ensure(root, merged)
+        const reports: MemberProblems[] = []
         for (const project of this.worldAt(root).projects) {
           const member = join(root, project.folder)
           if (this.deps.registry.resolve(member) && existsSync(join(member, '.darkmechanicus/project.json'))) {
             await this.pendingMember(member, attachmentKey)?.promise.catch(() => undefined)
             this.assertSyncTarget(root, attachmentKey)
-            await this.prepareMember(root, member, attachmentKey)
+            reports.push({ folder: project.folder, problems: await this.prepareMember(root, member, attachmentKey) })
           }
         }
+        await this.judgeMembers(root, attachmentKey, reports, upstream)
       }, { beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked, onPhase: phase => { watch.stage = phase } })
       watch.stage = 'finish'
       this.assertSyncTarget(root, attachmentKey)
@@ -294,6 +296,41 @@ class ForgeService {
       }
       throw error
     } finally { watch.finished() }
+  }
+
+  /**
+   * Holds back publication for member problems this checkout did not already accept (see `judgeProblems`), naming
+   * each, and keeps the accepted ones as the world's warning. The accepted set lives in the world's Git directory, so
+   * a merge held back here stays held back after a restart until its problems are fixed.
+   */
+  private async judgeMembers(root: string, key: string | undefined, reports: readonly MemberProblems[], upstream: string | undefined): Promise<void> {
+    const gitDir = (await this.git.run(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+    const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
+    const accepted = readAcceptedProblems(gitDir)
+    for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
+    const { next, introduced, known } = judgeProblems(accepted, reports)
+    this.assertSyncTarget(root, key)
+    writeAcceptedProblems(gitDir, next)
+    this.warnings.set(root, known)
+    if (introduced.length === 0) return
+    await this.markOnOrigin(root, upstream, introduced)
+    throw heldMergeError(introduced)
+  }
+
+  /** Marks each problem whose record origin's main (`upstream`) holds exactly as HEAD does, so the person knows where to fix it. */
+  private async markOnOrigin(root: string, upstream: string | undefined, members: readonly MemberProblems[]): Promise<void> {
+    if (upstream === undefined) return
+    const [changed, held] = (await Promise.all([
+      this.git.run(root, ['diff', '--name-only', '--no-renames', '-z', upstream, 'HEAD']),
+      this.git.run(root, ['ls-tree', '-r', '--name-only', '-z', upstream, '--', ...members.map(member => member.folder)])
+    ])).map(listing => listing.stdout.split('\0').filter(Boolean))
+    const within = (files: string[], path: string) => files.some(file => file === path || file.startsWith(path + '/'))
+    for (const { folder, problems } of members) {
+      for (const problem of problems) {
+        const path = folder + '/' + problem.path
+        if (within(held, path) && !within(changed, path)) problem.onOrigin = true
+      }
+    }
   }
 
   private rootKey(root: string, mode?: 'repair'): string | undefined {
@@ -707,7 +744,10 @@ class ForgeService {
     ipc.handle('forge:interval', (_e, folder, minutes) => this.changeInterval(this.rootOf(folder), minutes))
     ipc.handle('forge:sync', (_e, folder) => this.sync(this.rootOf(folder)))
     ipc.handle('forge:memberStatus', (_e, folder, member: unknown) => this.memberStatus(folder, member))
-    ipc.handle('forge:status', (_e, folder) => { const root = this.rootOf(folder); return { last: this.last.get(root) ?? null, error: this.errors.get(root) ?? null } })
+    ipc.handle('forge:status', (_e, folder) => {
+      const root = this.rootOf(folder)
+      return { last: this.last.get(root) ?? null, error: this.errors.get(root) ?? null, warning: knownProblemsWarning(this.warnings.get(root) ?? []) }
+    })
   }
   private async changeInterval(root: string, minutes: number): Promise<void> {
     await this.worldGitSettled(root)
@@ -717,17 +757,23 @@ class ForgeService {
   }
   private memberStatus(folder: unknown, member: unknown): ForgeMemberStatus {
     const root = this.memberRoot(folder)
-    if (root === undefined) return { readiness: 'removed', syncing: false, error: null }
+    if (root === undefined) return { readiness: 'removed', syncing: false, error: null, warning: null }
     const tracked = this.deps.registry.list().find(entry => entry.path === member && entry.forgeParent === root)
-    if (!tracked) return { readiness: 'removed', syncing: false, error: this.errorFor(root) }
+    if (!tracked) return { readiness: 'removed', syncing: false, error: this.errorFor(root), warning: null }
     const manifest = lstatSync(join(root, FORGE_FILE), { throwIfNoEntry: false })
     const key = this.rootKey(root)
     const trusted = key !== undefined && this.validated.get(root) === key && manifest?.isFile() === true
     if (!trusted) this.checkReadiness(root)
     const ready = trusted && this.memberPrepared(root, key, tracked)
+    const folderName = basename(tracked.path)
     return { readiness: ready ? 'ready' : 'preparing',
       syncing: this.isSyncing(root) || this.pendingMember(tracked.path, key) !== undefined,
-      error: this.memberError(root, key, tracked.path, tracked.projectIdentity) }
+      error: this.memberError(root, key, tracked.path, tracked.projectIdentity),
+      warning: knownProblemsWarning([{ folder: folderName, problems: this.knownProblems(root, folderName) }]) }
+  }
+
+  private knownProblems(root: string, folder: string): RecordProblem[] {
+    return this.warnings.get(root)?.find(member => member.folder === folder)?.problems ?? []
   }
 
   private memberRoot(folder: unknown): string | undefined {
@@ -744,9 +790,16 @@ class ForgeService {
     return pending?.key === key ? pending : undefined
   }
 
+  /**
+   * The member's own preparation failure, else the world's sync error. For reconcile problems the world's sync error
+   * says more, and problems the world's last sync accepted are its warning instead of an error.
+   */
   private memberError(root: string, key: string | undefined, path: string, identity: string | undefined): string | null {
     const local = this.preparationErrors.get(path)
-    return local?.key === key && local?.identity === identity && local !== undefined ? local.message : this.errorFor(root)
+    if (local === undefined || local.key !== key || local.identity !== identity) return this.errorFor(root)
+    if (local.problems === undefined) return local.message
+    const known = new Set(this.knownProblems(root, basename(path)).map(problemKey))
+    return this.errorFor(root) ?? (local.problems.every(problem => known.has(problemKey(problem))) ? null : local.message)
   }
 
   private memberPrepared(root: string, key: string, member: { path: string; available: boolean; projectIdentity?: string }): boolean {
@@ -763,7 +816,8 @@ class ForgeService {
     return member?.key === key && member.identity === identity
   }
 
-  private prepareMember(root: string, path: string, key: string | undefined): Promise<void> {
+  /** Reconciles the member and resolves with the problems that reconcile left; it is prepared only without any. */
+  private prepareMember(root: string, path: string, key: string | undefined): Promise<RecordProblem[]> {
     const existing = this.pendingMember(path, key)
     if (existing) return existing.promise
     const identity = this.identityOf(root, path)
@@ -776,12 +830,15 @@ class ForgeService {
       this.assertSyncTarget(root, key)
       const ready = current()
       if (hasLocalCache && ready !== undefined) this.prepared.set(path, ready)
-      ensureReconciled(result)
-      if (ready !== undefined) {
+      const problems = recordProblems(result)
+      if (problems.length > 0) {
+        if (ready !== undefined) this.preparationErrors.set(path, { ...ready, message: reconcileError(basename(path), problems).message, problems })
+      } else if (ready !== undefined) {
         this.prepared.set(path, ready)
         this.preparationErrors.delete(path)
         this.notifyMembers(root)
       }
+      return problems
     }).catch((error: unknown) => {
       const failed = current()
       if (failed !== undefined) this.preparationErrors.set(path, { ...failed, message: error instanceof Error ? error.message : String(error) })
@@ -824,6 +881,7 @@ class ForgeService {
     this.next.delete(root)
     this.last.delete(root)
     this.errors.delete(root)
+    this.warnings.delete(root)
     this.notified.delete(root)
     this.validated.delete(root)
     this.resolving.delete(root)
@@ -901,7 +959,8 @@ class ForgeService {
   }
   async validateSource(source: string) {
     const original = this.deps.pool.get(source)
-    ensureReconciled(await original.reconcileRepository())
+    const problems = recordProblems(await original.reconcileRepository())
+    if (problems.length > 0) throw reconcileError(basename(source), problems)
     if ((await original.getStorageStatus()).storage.mode === 'repo' && (await this.git.run(source, ['status', '--porcelain', '--', '.darkmechanicus'])).stdout.trim()) throw new Error('Commit the current Dark Mechanicus records before converting.')
   }
   async exportSource({ root, member, source, folder, repository }: ForgeMove, force = false, beforeVerify?: () => void) {

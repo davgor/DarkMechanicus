@@ -10,7 +10,7 @@ import { FORGE_STATUS_MS, ForgeOpen } from './ForgeOpen'
 
 afterEach(cleanup)
 
-const ready: ForgeMemberStatus = { readiness: 'ready', syncing: false, error: null }
+const ready: ForgeMemberStatus = { readiness: 'ready', syncing: false, error: null, warning: null }
 
 function harness(memberStatus: (root: string, member: string) => Promise<ForgeMemberStatus>) {
   const scheduler = new ManualScheduler()
@@ -68,7 +68,7 @@ it('shows a ready member under a Syncing badge until its reconcile finishes and 
   expect(screen.queryByRole('status')).toBeNull()
   expect(screen.getByRole('textbox', { name: 'Ticket draft' })).toBe(draft)
   warm.unmount()
-  reply = { readiness: 'preparing', syncing: false, error: null }
+  reply = { readiness: 'preparing', syncing: false, error: null, warning: null }
   render(h.show('/world', '/world/cold', 'Cold draft'))
   await settle()
   expect(screen.queryByRole('textbox')).toBeNull()
@@ -98,7 +98,7 @@ it('renders a warmed member on revisit while its local status rechecks', async (
 })
 
 it('waits for a cold local import and removes vanished members', async () => {
-  let reply: ForgeMemberStatus = { readiness: 'preparing', syncing: true, error: null }
+  let reply: ForgeMemberStatus = { readiness: 'preparing', syncing: true, error: null, warning: null }
   let statusBarrier: Promise<void> | undefined
   const h = harness(async () => {
     await statusBarrier
@@ -193,4 +193,20 @@ it('ignores a rejected status request from the project that was just left', asyn
   await settle()
   expect(screen.getByRole('textbox')).toBe(ticket)
   expect(screen.queryByRole('status')).toBeNull()
+})
+
+it('keeps the records the last sync went ahead past beside a ready member and shows a held-back merge with its records', async () => {
+  const warning = 'Synced with ticket records that still need reconciliation:\nmember: .darkmechanicus/attachments/ab.md: Hash does not match'
+  const held = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\nmember: .darkmechanicus/kanban/kc_bad/card.json (also on origin): Card file is not valid JSON.'
+  let reply: ForgeMemberStatus = { ...ready, warning }
+  const h = harness(async () => reply)
+  render(h.show('/world', '/world/member', 'Ticket draft'))
+  await screen.findByRole('textbox', { name: 'Ticket draft' })
+  expect(screen.getByRole('status').textContent).toBe(warning)
+  reply = { ...ready, error: held, warning }
+  await h.poll()
+  expect(screen.getByRole('status').textContent).toBe(held + 'Sync now' + warning)
+  reply = { ...ready, syncing: true, warning }
+  await h.poll()
+  expect(screen.getByRole('status').textContent).toBe('Syncing…')
 })

@@ -32,10 +32,13 @@ function useTicketSource({ folder }: Props) {
   const [minutes, setMinutes] = useState(world?.syncMinutes ?? 5)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [warning, setWarning] = useState<string | null>(null)
   useEffect(() => {
     let current = true
     if (world && api) void api.status(folder.path).then(s => {
-      if (current) setMessage(s.error ?? (s.last ? 'Last synced ' + new Date(s.last).toLocaleString() : 'Awaiting first sync'))
+      if (!current) return
+      setMessage(s.error ?? (s.last ? 'Last synced ' + new Date(s.last).toLocaleString() : 'Awaiting first sync'))
+      setWarning(s.warning)
     }).catch(e => { if (current) setMessage(String(e)) })
     return () => { current = false }
   }, [api, folder.path, world])
@@ -54,7 +57,7 @@ function useTicketSource({ folder }: Props) {
   const selector = (items: readonly TrackedFolderView[], label: string, allowCreate = false) => <label>{label} <select disabled={busy} value={choice} onChange={e => setChoice(e.target.value)}>
     <option value="">Select a folder</option>{allowCreate && <option value={CREATE_WORLD}>Create a Forge World…</option>}{items.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
   </select></label>
-  return { api, defaultName, remote, repository, search, name, setName, busy, act, selector, choice, setChoice, minutes, setMinutes, repos, message }
+  return { api, defaultName, remote, repository, search, name, setName, busy, act, selector, choice, setChoice, minutes, setMinutes, repos, message, warning }
 }
 
 type Controls = ReturnType<typeof useTicketSource>
@@ -188,7 +191,7 @@ function RecoverySource({ controls }: { controls: Controls }) {
 
 export function TicketSource(props: Props): JSX.Element {
   const controls = useTicketSource(props)
-  const { repos, message } = controls
+  const { repos, message, warning } = controls
   const folder = props.folder
   const world = folder.forgeWorld
   const Source = world ? WorldSource : folder.forgeParent ? MemberSource : ProjectSource
@@ -198,5 +201,6 @@ export function TicketSource(props: Props): JSX.Element {
     <Source {...props} controls={controls} />
     {!world && <RecoverySource controls={controls} />}
     {message && <p role="status">{message}</p>}
+    {warning && <p className="forge-sync-warning" role="note">{warning}</p>}
   </div></section>
 }

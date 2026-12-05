@@ -265,13 +265,13 @@ export class ForgeGit {
 
   /**
    * Commits, merges main from origin and publishes. `validate` gets the checkout as the merge left it, its index and
-   * HEAD's tree inspected, for the check it runs to reuse.
+   * HEAD's tree inspected, for the check it runs to reuse, and origin's main as fetched (none while origin has no main).
    *
    * Commits that only add this checkout's own work on top of origin's main are published before `validate`, whose
    * member reconciles can wait a long time behind busy workspaces. A merge of other history, including a resolved
    * merge left by an earlier sync, is published only after `validate` accepts it.
    */
-  async sync(root: string, validate: (checkout: WorldCheckout) => Promise<void>, { beforePush, checked, onPhase = () => undefined }: ForgeSyncOptions = {}) {
+  async sync(root: string, validate: (checkout: WorldCheckout, upstream: string | undefined) => Promise<void>, { beforePush, checked, onPhase = () => undefined }: ForgeSyncOptions = {}) {
     onPhase('commit')
     if (checked !== undefined) parseForge(readFileSync(join(root, FORGE_FILE), 'utf8'))
     const { url, inspected } = checked ?? await this.checkSyncTarget(root)
@@ -290,7 +290,7 @@ export class ForgeGit {
       published = local
     }
     onPhase('validate')
-    await validate({ url, inspected })
+    await validate({ url, inspected }, upstream)
     // Reconciliation/health upgrades can create portable records after merging.
     // Include those writes in this same sync rather than leaving them behind.
     onPhase('commit')
