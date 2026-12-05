@@ -653,8 +653,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     context: contextDelivery, deliveries, resume: resumeChat
   })
   const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
-  let cults: NamingDispatcher | null = null
-  let childChats: ChildChats | null = null
+  let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null
   const children = createChildChatDispatcher({ store, chats: () => childChats })
   namingReady = listenControlPipe(grants, withHumanWait(humanWait, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults)), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser })
