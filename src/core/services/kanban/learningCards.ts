@@ -18,13 +18,13 @@ import { contentHash } from '../../canonical'
 import type { Ctx } from '../../context'
 import { parseJson } from '../../db/database'
 import { fail } from '../../errors'
-import { learningBranchInstruction, learningBranchName, type LearningManifestProof } from '../learningBranches'
+import { assignedLearningKey, learningBranchInstruction, learningBranchName, type LearningManifestProof } from '../learningBranches'
 import { stageLearningDrafts } from '../learningPublication'
 
 type LearningIncrementBase = SprintLearningCardView['bases'][number]
 
 /** A learning card's link row as the claim and the submission read it. */
-interface LearningLink {
+export interface LearningLink {
   cardKey: string
   runId: string
   sprintId: string
@@ -45,7 +45,7 @@ interface LinkRow {
 }
 
 /** The card's link row, or null for an ordinary card. */
-export function learningLinkOf(ctx: Ctx, cardId: string): LearningLink | null {
+export function learningLinkOf(ctx: Ctx, cardId: string, attemptId?: string): LearningLink | null {
   const row = ctx.db.get<LinkRow>(
     `SELECT c.key, l.run_id, l.sprint_id, l.checkpoint_id, l.evidence_hash, l.snapshot_json, l.bases_json
      FROM sprint_learning_cards l JOIN kanban_cards c ON c.id = l.card_id WHERE l.card_id = ?`,
@@ -53,7 +53,7 @@ export function learningLinkOf(ctx: Ctx, cardId: string): LearningLink | null {
   )
   if (row === undefined) return null
   return {
-    cardKey: row.key,
+    cardKey: assignedLearningKey(ctx.db, cardId, row.key, attemptId),
     runId: row.run_id,
     sprintId: row.sprint_id,
     checkpointId: row.checkpoint_id,

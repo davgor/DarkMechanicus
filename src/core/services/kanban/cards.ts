@@ -39,7 +39,7 @@ import { fail } from '../../errors'
 import { ID_PREFIXES, STABLE_ID_PATTERN } from '../../ids'
 import { normalizeCriteria } from '../../plan/normalize'
 import { LIMITS } from '../../schemas'
-import { nextProjectKey } from '../draftDeps'
+import { nextProjectKey } from '../../repo/kanbanKeys'
 import { appendEvent } from '../events'
 import { attachmentRefOf, claimAttachments, flagMissingAttachments, flagMissingEvidence, listAttachmentRefs } from '../attachments'
 import { requestWithoutKey, withIdempotency } from '../idempotency'
@@ -168,7 +168,7 @@ export function cardView(ctx: Ctx, cardId: string): KanbanCardView {
   const row = loadSummaryRow(ctx, cardId)
   const attempts = ctx.db.all<AttemptRow>('SELECT * FROM kanban_attempts WHERE card_id = ? ORDER BY number', cardId)
   const attachments = cardAttachments(ctx, cardId)
-  const learning = learningReviewOf(ctx, cardId)
+  const learning = learningReviewOf(ctx, cardId, attempts.at(-1)?.id)
   return {
     ...toSummaryView(row),
     ...effectiveTicket({ body: row.body, acceptanceCriteria: parseJson<TicketCriterion[]>(row.acceptance_criteria_json, []) },
@@ -284,7 +284,7 @@ export function recordCardEvent(ctx: Ctx, card: { id: string; key: string }, eve
 function insertCard(ctx: Ctx, input: CreateKanbanCardInput): KanbanCardView {
   const id = ctx.ids.next('kanbanCard')
   // Inside the write transaction, so no concurrent card or plan ticket takes the same key.
-  const key = nextProjectKey(ctx)
+  const key = nextProjectKey(ctx.db)
   const now = ctx.clock.nowIso()
   ctx.db.run(
     `INSERT INTO kanban_cards (id, key, title, body, acceptance_criteria_json, expected_artifacts_json, references_json,
