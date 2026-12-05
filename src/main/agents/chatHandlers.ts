@@ -242,9 +242,9 @@ function chatRequest<T extends { folder: string | null; chatId: string }>(deps: 
   return { ref: { folder: request.folder === null ? null : chatFolder(deps, request.folder), id: request.chatId }, request }
 }
 
-/** A folder's chats without its cult members (`cultRunId`), which only the cult views show. */
+/** A folder's chats without its cult members (`cultRunId`), which only the cult views show, and summoned child chats (`parentChatId`), shown in their parent's agent tree. */
 async function folderChats(deps: Pick<ChatHandlerDeps, 'chats'>, folder: string | null): Promise<ChatRecord[]> {
-  return (await deps.chats.listChats(folder)).filter(chat => chat.cultRunId === undefined)
+  return (await deps.chats.listChats(folder)).filter(chat => chat.cultRunId === undefined && chat.parentChatId === undefined)
 }
 
 /**
