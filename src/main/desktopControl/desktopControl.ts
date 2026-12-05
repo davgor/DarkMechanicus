@@ -17,14 +17,13 @@
  * and the owner released.
  */
 import type { MessageBoxOptions } from 'electron'
-import { rmSync } from 'node:fs'
 import { DomainError } from '../../core/errors'
 import type { AgentChatEvent, DesktopControlPhase, DesktopControlState } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { ChatRef, ChatStore } from '../agents/chatStore'
 import type { AgentChatSessions, AgentChatSessionsDeps, ChatEndReason, ComputerLaunch } from '../agentChat/agentChatSessions'
 import { writeOmpFiles } from '../terminals/ompSession'
-import { computerFolder, watchComputerFolder, type ScreenWatch } from './desktopScreens'
+import { computerFolder, removeComputerFolder, watchComputerFolder, type ScreenWatch } from './desktopScreens'
 import type { EscHook, EscKill } from './escHook'
 import { ANOTHER_WINDOW, type MachineOwner } from './machineOwner'
 
@@ -356,11 +355,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
   /** Once no process writes into the chat's `computer` folder: no screenshot of the person's screen outlives control. */
   private deleteScreens(owner: Owner): void {
     owner.screens?.close()
-    try {
-      rmSync(computerFolder(this.deps.userData, owner.chatId), { recursive: true, force: true })
-    } catch (error: unknown) {
-      this.deps.log?.(`Desktop control could not delete chat ${owner.chatId}'s screenshots (the next start removes them): ${message(error)}`)
-    }
+    removeComputerFolder(this.deps.userData, owner.chatId, line => this.deps.log?.(`${line} (the next start removes them)`))
   }
 
   private publish(owner: Owner): void {

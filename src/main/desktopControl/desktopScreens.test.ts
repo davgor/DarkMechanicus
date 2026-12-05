@@ -7,7 +7,7 @@
  * it sends no input.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -192,6 +192,23 @@ describe('no screenshot outlives control (c2)', () => {
     expect(await state).toEqual({ phase: 'off', reason })
     expect(existsSync(folder)).toBe(false)
   })
+
+  it('a junctioned computer folder: only the link is removed at the end, never its target\'s files', async () => {
+    vi.useFakeTimers()
+    const userData = tempRoot('dm-screens-link-end-')
+    const outside = seedOutside()
+    const folder = computerFolder(userData, KILL_CHAT.id)
+    mkdirSync(join(folder, '..'), { recursive: true })
+    symlinkSync(outside, folder, 'junction')
+    const k = desktopKillRig({ userData })
+    expect(await k.control.set(SENDER, KILL_CHAT, true)).toEqual({ phase: 'active' })
+    void k.control.set(SENDER, KILL_CHAT, false)
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS + EXIT_AFTER_MS)
+    expect(k.ends()).toEqual([expect.objectContaining({ phase: 'off', reason: 'stop' })])
+    expect(existsSync(folder)).toBe(false)
+    expect(readdirSync(outside).sort()).toEqual(['computer', 'keep.txt'])
+    expect(readFileSync(join(outside, 'computer', 'keep.txt'), 'utf8')).toBe('keep')
+  })
 })
 
 describe('the startup sweep (c3)', () => {
@@ -228,3 +245,42 @@ describe('the startup sweep (c3)', () => {
     expect(readdirSync(userData)).toEqual([])
   })
 })
+
+describe('the startup sweep never follows a link (c3)', () => {
+  it('never follows a junctioned chat folder or a junctioned computer folder: both targets survive', () => {
+    const userData = tempRoot('dm-screens-link-sweep-')
+    const omp = join(userData, 'agents', 'omp')
+    mkdirSync(join(omp, 'chat_b'), { recursive: true })
+    const chatTarget = seedOutside()
+    const computerTarget = seedOutside()
+    symlinkSync(chatTarget, join(omp, 'chat_a'), 'junction')
+    symlinkSync(computerTarget, join(omp, 'chat_b', 'computer'), 'junction')
+
+    sweepComputerFolders(userData)
+
+    for (const target of [chatTarget, computerTarget]) {
+      expect(readdirSync(target).sort()).toEqual(['computer', 'keep.txt'])
+      expect(readFileSync(join(target, 'computer', 'keep.txt'), 'utf8')).toBe('keep')
+    }
+    expect(existsSync(join(omp, 'chat_a'))).toBe(true)
+    expect(existsSync(join(omp, 'chat_b', 'computer'))).toBe(false)
+  })
+
+  it('touches only entries named like a chat id', () => {
+    const userData = tempRoot('dm-screens-names-')
+    const odd = join(userData, 'agents', 'omp', 'not.a chat', 'computer')
+    mkdirSync(odd, { recursive: true })
+    writeFileSync(join(odd, 'omp-computer-1.png'), pngBytes(4, 4, 1))
+    sweepComputerFolders(userData)
+    expect(readdirSync(odd)).toEqual(['omp-computer-1.png'])
+  })
+})
+
+/** A folder outside the profile holding a `computer` folder and a file, as a link target that must never be emptied. */
+function seedOutside(): string {
+  const outside = tempRoot('dm-screens-outside-')
+  mkdirSync(join(outside, 'computer'))
+  writeFileSync(join(outside, 'computer', 'keep.txt'), 'keep')
+  writeFileSync(join(outside, 'keep.txt'), 'keep')
+  return outside
+}

@@ -6,8 +6,9 @@
  * `eval` item as a tool image (`AgentChatSessions.addComputerScreen`). The folder is deleted when control ends, and every
  * start sweeps all of them before any chat launches, so a crash never leaves screenshots of the person's screen behind.
  */
-import { lstatSync, readdirSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, rmSync, unlinkSync, watch, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { CHAT_IMAGE_MAX_BYTES, chatIdSchema } from '../../shared/agents/chat'
 import { ompFilePaths } from '../terminals/ompSession'
 
 /** The names OMP gives its computer-use screenshots. */
@@ -52,7 +53,12 @@ export function watchComputerFolder(dir: string, onScreen: (bytes: Buffer) => vo
     const path = join(dir, name)
     let bytes: Buffer
     try {
-      if (!lstatSync(path).isFile()) return
+      const stat = lstatSync(path)
+      if (!stat.isFile()) return
+      if (stat.size > CHAT_IMAGE_MAX_BYTES) {
+        log?.(`Desktop control skipped the screenshot ${path}: ${stat.size} bytes is over the ${CHAT_IMAGE_MAX_BYTES}-byte image limit.`)
+        return
+      }
       bytes = readFileSync(path)
     } catch (error: unknown) {
       log?.(`Desktop control could not read the screenshot ${path}: ${message(error)}`)
@@ -80,23 +86,37 @@ export function watchComputerFolder(dir: string, onScreen: (bytes: Buffer) => vo
 }
 
 /**
+ * Deletes the chat's `computer` folder without ever following a link: when the chat folder is not a real directory
+ * nothing is touched, and when `computer` itself is a link (junction or symlink) only the link is removed, never its
+ * target's contents. A folder that cannot be removed is logged.
+ */
+export function removeComputerFolder(userData: string, chatId: string, log?: (line: string) => void): void {
+  const dir = computerFolder(userData, chatId)
+  try {
+    const chat = lstatSync(dirname(dir), { throwIfNoEntry: false })
+    if (chat === undefined || !chat.isDirectory()) return
+    const computer = lstatSync(dir, { throwIfNoEntry: false })
+    if (computer === undefined) return
+    if (computer.isSymbolicLink()) unlinkSync(dir)
+    else if (computer.isDirectory()) rmSync(dir, { recursive: true, force: true })
+  } catch (error: unknown) {
+    log?.(`Desktop control could not remove the screenshots in ${dir}: ${message(error)}`)
+  }
+}
+
+/**
  * Startup (D §5.7 step 4): deletes every chat's `computer` folder of this profile (`<userData>/agents/omp/*\/computer`),
- * leaving the chats' other files. Runs before any chat launches; a folder that cannot be removed is logged.
+ * leaving the chats' other files. Only entries named like a chat id are touched and links are never followed
+ * (`removeComputerFolder`). Runs before any chat launches.
  */
 export function sweepComputerFolders(userData: string, log?: (line: string) => void): void {
-  const root = join(userData, 'agents', 'omp')
   let chats: string[]
   try {
-    chats = readdirSync(root)
+    chats = readdirSync(join(userData, 'agents', 'omp'))
   } catch {
     return
   }
   for (const chat of chats) {
-    const dir = join(root, chat, 'computer')
-    try {
-      rmSync(dir, { recursive: true, force: true })
-    } catch (error: unknown) {
-      log?.(`Desktop control could not remove the leftover screenshots in ${dir}: ${message(error)}`)
-    }
+    if (chatIdSchema.safeParse(chat).success) removeComputerFolder(userData, chat, log)
   }
 }

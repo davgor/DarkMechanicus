@@ -27,6 +27,24 @@ import { windowsCommandLine } from '../terminals/windowsCommandLine'
 import { bridgeFixture, cleanup, data, desktop, logged, postedNames, TestMessagePort, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
+import type * as RestartResumeModule from '../agentChat/restartResume'
+import type * as RepairResumeModule from '../agents/repairResume'
+import type * as ScreensModule from '../desktopControl/desktopScreens'
+
+/** The startup order of the screenshot sweep and the two chat resumes (DM-1166: the sweep runs before any chat launches). */
+const startOrder = vi.hoisted(() => [] as string[])
+vi.mock('../desktopControl/desktopScreens', async (original) => {
+  const real = await original<typeof ScreensModule>()
+  return { ...real, sweepComputerFolders: (...args: Parameters<typeof real.sweepComputerFolders>) => { startOrder.push('sweep'); real.sweepComputerFolders(...args) } }
+})
+vi.mock('../agentChat/restartResume', async (original) => {
+  const real = await original<typeof RestartResumeModule>()
+  return { ...real, resumeAfterRestart: (...args: Parameters<typeof real.resumeAfterRestart>) => { startOrder.push('restart'); return real.resumeAfterRestart(...args) } }
+})
+vi.mock('../agents/repairResume', async (original) => {
+  const real = await original<typeof RepairResumeModule>()
+  return { ...real, resumeOpenRepairs: (...args: Parameters<typeof real.resumeOpenRepairs>) => { startOrder.push('repair'); return real.resumeOpenRepairs(...args) } }
+})
 
 it('admits a desktop owner only for project work, serves its image, and retires it before finishing shutdown', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -308,6 +326,7 @@ it('a start after an update consumes the marker and skips a chat of an untracked
 
 it('a start after a crash removes every chat\'s leftover computer folder before any chat launches, keeping the chats\' other files (DM-1166)', async () => {
   const chats = ['chat_a', 'chat_b']
+  startOrder.length = 0
   await bridgeFixture({ seed: userData => {
     for (const chatId of chats) {
       const computer = join(userData, 'agents', 'omp', chatId, 'computer')
@@ -321,6 +340,8 @@ it('a start after a crash removes every chat\'s leftover computer folder before 
     expect(existsSync(join(desktop.userData, 'agents', 'omp', chatId, 'computer'))).toBe(false)
     expect(readFileSync(join(desktop.userData, 'agents', 'omp', chatId, 'config.yml'), 'utf8')).toBe('computer:\n  enabled: true\n')
   }
+  // The sweep ran before the restart resume and the repair resume could launch any chat.
+  expect(startOrder).toEqual(['sweep', 'restart', 'repair'])
 })
 
 /** Leaves an open learning integration this machine owns in the project's database, as an interrupted approval does. */
