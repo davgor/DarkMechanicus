@@ -1,9 +1,12 @@
 import { availableParallelism } from 'node:os'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { agentJobAssemblyDefine } from './scripts/agentJobAssembly.mjs'
 
 const define = {
   'import.meta.env.DEV': JSON.stringify(true),
-  'import.meta.env.PROD': JSON.stringify(false)
+  'import.meta.env.PROD': JSON.stringify(false),
+  // The Windows agent job supervisor's assembly, compiled once per run as the desktop build compiles it.
+  ...agentJobAssemblyDefine()
 }
 
 /** What every test file runs with, in either group below. */
