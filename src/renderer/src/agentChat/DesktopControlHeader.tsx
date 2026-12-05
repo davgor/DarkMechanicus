@@ -4,6 +4,7 @@ import { desktopEndReason } from '../../../shared/agents/desktopControlEnd'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { noteDesktopControl } from './useDesktopControlOwners'
+import type { DesktopEnd } from './agentChatModel'
 
 /**
  * A chat header's desktop control: only a Skitarii (OMP) GUI chat has one, and only on Windows (design D §3.1) one the
@@ -17,7 +18,7 @@ export function ChatDesktopControl({ api = window.dm.agentChat, chatId, catalog,
   watchOnly: boolean
   /** The chat's phase from its snapshot or main's pushes; undefined before it is read. */
   phase: DesktopControlPhase | undefined
-  ended: string | undefined
+  ended: DesktopEnd | undefined
   set(on: boolean): Promise<CommandResult<DesktopControlState>>
 }): JSX.Element | null {
   useEffect(() => { if (phase !== undefined) noteDesktopControl(api, chatId, phase) }, [api, chatId, phase])
@@ -33,8 +34,8 @@ export function ChatDesktopControl({ api = window.dm.agentChat, chatId, catalog,
  */
 function DesktopControlHeader({ phase, ended, canEnable, set }: {
   phase: DesktopControlPhase
-  /** The reason of the last end, while off. */
-  ended: string | undefined
+  /** The last end (reason and kill timings), while off. */
+  ended: DesktopEnd | undefined
   /** An OMP GUI chat on Windows the person steers: only it offers the toggle. */
   canEnable: boolean
   set(on: boolean): Promise<CommandResult<DesktopControlState>>
@@ -58,15 +59,24 @@ function DesktopControlHeader({ phase, ended, canEnable, set }: {
     enable: { busy: enabling, run: () => void request(true, setEnabling) },
     stop: { busy: stopping, run: () => void request(false, setStopping) }
   })
-  const endedLine = phase === 'off' && ended !== undefined
-  if (control === null && !endedLine && error === null) return null
+  const endedLine = phase === 'off' && ended !== undefined ? endedText(ended) : null
+  if (control === null && endedLine === null && error === null) return null
   return (
     <div className="agent-chat-desktop">
       {control}
-      {endedLine && <span className="agent-chat-desktop-ended">Ended: {desktopEndReason(ended)}</span>}
+      {endedLine !== null && <span className="agent-chat-desktop-ended">{endedLine}</span>}
       {error !== null && <span className="agent-chat-desktop-error" role="alert">{error}</span>}
     </div>
   )
+}
+
+/** "Ended: <reason> (overlay <n> ms, tree <m> ms)"; each time shows only when main measured it, the parenthetical only when one did. */
+function endedText({ reason, overlayClosedMs, treeExitedMs }: DesktopEnd): string {
+  const times = [
+    ...overlayClosedMs !== undefined ? [`overlay ${Math.round(overlayClosedMs)} ms`] : [],
+    ...treeExitedMs !== undefined ? [`tree ${Math.round(treeExitedMs)} ms`] : []
+  ]
+  return `Ended: ${desktopEndReason(reason)}${times.length > 0 ? ` (${times.join(', ')})` : ''}`
 }
 
 interface Action { busy: boolean; run(): void }

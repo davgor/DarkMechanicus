@@ -72,7 +72,15 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   appVersion: string
   /** True while the chat holds desktop control (`desktopControl.ts`): a switch to the terminal is refused then. */
   holdsDesktopControl?: (chatId: string) => boolean
+  /**
+   * Desktop control's one kill (`desktopControl.ts`) when `selects` picks the controlling chat; resolves once control
+   * is off. Each stop, delete, untrack, agent removal and quit calls it before anything else stops the chat's process.
+   */
+  endDesktopControl?: (reason: ChatEndReason, selects: (chat: ChatRecord) => boolean) => Promise<void>
 }
+
+/** Why a chat path ended desktop control: a chat stop or delete, an untrack, an agent's removal, or quit (D §6.3). */
+export type ChatEndReason = 'chat-stop' | 'chat-delete' | 'untrack' | 'agent-removed' | 'quit'
 
 /**
  * A desktop-control launch, built only by `desktopControl.ts`: `writeOverlay` writes the chat's OMP files with the
@@ -1434,11 +1442,20 @@ class SessionManager {
     }
   }
   async stop(ref: ChatRef): Promise<void> {
-    const id = this.chatFor(ref).id
+    await this.stopChat(this.chatFor(ref), 'chat-stop')
+  }
+  /** Desktop control's kill of the chats `selects` picks, started before any graceful stop (D §6.3). */
+  private endDesktopControl(reason: ChatEndReason, selects: (chat: ChatRecord) => boolean): Promise<void> {
+    return this.deps.endDesktopControl?.(reason, selects) ?? Promise.resolve()
+  }
+  private async stopChat(chat: ChatRecord, reason: ChatEndReason): Promise<void> {
+    const id = chat.id
+    const killing = this.endDesktopControl(reason, selected => selected.id === id)
     const entries = new Set([this.entries.get(id), this.startingEntries.get(id)])
     const stopping = [...entries].filter((entry): entry is Entry => entry !== undefined)
     await Promise.all(stopping.map(entry => this.stopEntry(entry)))
     await Promise.all(stopping.map(entry => entry.starting))
+    await killing
   }
   /** `AgentChatSessions.endChat`: by id, so a member whose record is already gone is still ended. */
   async endChat(chatId: string, options: { force: boolean }): Promise<void> {
@@ -1485,7 +1502,7 @@ class SessionManager {
     if (chat === null) return remove()
     this.deleting.add(chat.id)
     try {
-      await this.stop(chat)
+      await this.stopChat(chat, 'chat-delete')
       // A tool image still being kept lands before the chat's images are removed with it.
       await this.entries.get(chat.id)?.imageWork
       await remove(); this.entries.delete(chat.id); this.callsignStates.delete(chat.id)
@@ -1493,31 +1510,34 @@ class SessionManager {
     finally { this.deleting.delete(chat.id) }
   }
   /** Stops the processes and starts of the chats `selects` picks, and waits for their close and revocation. */
-  private async stopWhere(selects: (chat: ChatRecord) => boolean): Promise<void> {
+  private async stopWhere(selects: (chat: ChatRecord) => boolean, reason: ChatEndReason): Promise<void> {
+    const killing = this.endDesktopControl(reason, selects)
     const stopping = [...new Set([...this.entries.values(), ...this.startingEntries.values()])].filter(entry => selects(entry.chat))
     await Promise.all(stopping.map(entry => this.stopEntry(entry)))
     await Promise.all(stopping.map(entry => entry.starting))
+    await killing
   }
   async releaseFolder(folder: string, forget: () => unknown, relatedFolders: readonly string[] = []): Promise<void> {
     const affected = new Set([folder, ...relatedFolders])
     for (const path of affected) this.releasing.add(path)
     try {
-      await this.stopWhere(chat => chat.folder !== null && affected.has(chat.folder))
+      await this.stopWhere(chat => chat.folder !== null && affected.has(chat.folder), 'untrack')
       await forget()
     } finally {
       for (const path of affected) this.releasing.delete(path)
     }
   }
   endAgent(id: AgentId): Promise<void> {
-    return this.stopWhere(chat => chat.agent === id)
+    return this.stopWhere(chat => chat.agent === id, 'agent-removed')
   }
   dispose(): Promise<void> {
     if (this.disposing) return this.disposing
     this.closing = true
+    const killing = this.endDesktopControl('quit', () => true)
     const entries = [...new Set([...this.entries.values(), ...this.startingEntries.values()])]
     this.disposing = (async () => {
       // Each stop is bounded by `awaitCleanup`; one more bound over it would tie the transport's own.
-      await Promise.all(entries.map(entry => this.stopEntry(entry)))
+      await Promise.all([killing, ...entries.map(entry => this.stopEntry(entry))])
       await boundedShutdown((async () => {
         await Promise.all(entries.map(entry => entry.starting))
         await Promise.all(this.cleanup)

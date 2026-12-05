@@ -812,7 +812,7 @@ const DESKTOP_PATCHES = {
   'desktop-header-off': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: null, locks: [] } },
   'desktop-header-starting': { desktop: { toggle: null, badge: null, stop: false, note: 'Starting desktop control', ended: null, locks: [] } },
   'desktop-header-on': { desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [] } },
-  'desktop-header-ended': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: 'Ended: the Escape hook exited', locks: [] } },
+  'desktop-header-ended': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)', locks: [] } },
   'desktop-tree-lock': {
     treeRows: [row('Magos'), row('Acolyte:DM-2', false, 2)],
     desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [{ row: 'Magos', name: 'Desktop control on' }] }

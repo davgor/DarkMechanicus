@@ -600,6 +600,11 @@ nothing. Two narrowings are available, and both are **UNPROVEN**:
 
 - O:204's route: collect the OMP root's descendants, then `TerminateProcess` the known root at once, before the
   tree kill. The live-facts probe's fact 3 times it against `taskkill`, and the kill ticket uses whichever is faster.
+  **Settled by `dc-live-facts` fact 3 and built by `dc-kill`:** terminating the owned job's supervisor alone ended the
+  real OMP tree in 3.7–5.5 ms (`KILL_ON_JOB_CLOSE`), the root alone stopped OMP in under 1 ms but needed 46–51 ms
+  for the tree, and the `taskkill /t /f` route took 100–114 ms (`docs/reports/desktop-control-live-facts.md`). So a
+  force stop (`AgentProcess.stop({ force: true })`) now terminates the supervisor at once and keeps `killProcessTree`
+  as the follow-up cleanup.
 - On a physical ESC only, OMP's own physical-Esc stop should halt takeover input at the same keypress (O:202-203).
   Whether the OMP and DM stops fire together is **UNPROVEN** (O:216-218). The person's checkpoint step runs on the
   fake persona, so it does not settle this either. It stays a documented UNPROVEN item, and DM's kill does not

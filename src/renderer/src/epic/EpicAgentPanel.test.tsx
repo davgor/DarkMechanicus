@@ -611,6 +611,18 @@ describe('EpicAgentPanel: needs you dots', () => {
   })
 })
 
+describe('EpicAgentPanel: desktop-control lock on the owner chat\'s root row (DM-1165 c2)', () => {
+  it('locks the owner chat\'s root row after an active desktop_control push, never a worker row, and removes it on off', async () => {
+    const { backend, rail } = await railWith([])
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual([])
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'active' }))
+    await waitFor(() => expect(locks()).toEqual(['Magos']))
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
+  })
+})
+
 describe('EpicAgentPanel: needs you header and pushes', () => {
   it('dots a waiting worker under an expanded parent and a second, collapsed parent, and counts 2 needs you', async () => {
     const { rail } = await railWith([prompt('th_1', 'off'), prompt('th_3', 'escalated', inquisitor)], nested)

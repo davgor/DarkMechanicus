@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatPushEvent, StartOrchestratorResult } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
-import { desktopEndText } from '../../shared/agents/desktopControlEnd'
+import { desktopEndText, FAIL_CLOSED_DESKTOP_ENDS, PERSON_DESKTOP_ENDS } from '../../shared/agents/desktopControlEnd'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../shared/desktop/notificationSettings'
 import type { AttemptTimelineView } from '../../shared/domain/activity'
@@ -638,6 +638,36 @@ describe('agent chat wiring: untrack and agent removal', () => {
   })
 })
 
+describe('agent chat wiring: desktop control on untrack (DM-1160)', () => {
+  it("an untrack starts desktop control's kill at once, before the terminals have stopped (DM-1160)", async () => {
+    const order: string[] = []
+    const [REPO_A, REPO_B] = ['C:\\repo', 'C:\\member']
+    const gate: { open?: () => void } = {}
+    const terminals = {
+      releaseFolder: async (_folder: string, forget: () => unknown) => {
+        order.push('terminals-stopping')
+        await new Promise<void>(resolve => { gate.open = resolve })
+        await forget()
+      },
+      endAgent: async () => {}
+    }
+    const agentChats = { releaseFolder: async (_folder: string, forget: () => unknown) => { order.push('gui-release'); await forget() }, endAgent: async () => {} }
+    const picks: boolean[] = []
+    const desktop = {
+      endDesktopControl: vi.fn(async (reason: string, selects: (chat: ChatRecord) => boolean) => {
+        order.push(`kill:${reason}`)
+        for (const folder of [REPO_A, REPO_B, 'C:\\other', null]) picks.push(selects({ folder } as ChatRecord))
+      })
+    }
+    const released = releasingChatOwners(terminals, agentChats, desktop).releaseFolder(REPO_A, () => { order.push('forget') }, [REPO_B])
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping'])
+    gate.open!()
+    await released
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping', 'gui-release', 'forget'])
+    expect(picks).toEqual([true, true, false, false])
+  })
+})
+
 describe('agent chat wiring: the native confirmation of a terminal→GUI switch', () => {
   it('asks Cancel-first, modal to the requesting window, and changes nothing on Cancel', async () => {
     const state = open(async () => ({ response: 0 })), chat = state.terminalChat()
@@ -818,7 +848,7 @@ const desktopItem = (chatId: string, promptId: string, title: string): Attention
   ({ chatId, promptId, kind: 'desktop_control', threadId: null, callsign: null, arbitration: 'off', title, shown: true })
 
 describe('agent chat wiring: a desktop-control end (DM-1165 c2)', () => {
-  it.each(['heartbeat-lost', 'hook-exited'])('a %s end raises one desktop_control notification and a needs-you item on the chat', reason => {
+  it.each(FAIL_CLOSED_DESKTOP_ENDS)('a %s end raises one desktop_control notification and a needs-you item on the chat', reason => {
     const state = open(), chat = state.terminalChat(), folder = state.gui.repo
     state.gui.store.updateChat(chat, { title: 'Desktop worker' })
     const ref = { folder, chatId: chat.id }
@@ -834,7 +864,7 @@ describe('agent chat wiring: a desktop-control end (DM-1165 c2)', () => {
     expect(attentionPushes(state)).toEqual([{ type: 'attention', ...ref, items: [item] }])
   })
 
-  it.each(['stopped', 'physical-esc', 'quit'])("the person's own end (%s) raises no notification and no needs-you item", reason => {
+  it.each(PERSON_DESKTOP_ENDS)("the person's own end (%s) raises no notification and no needs-you item", reason => {
     const state = open(), chat = state.terminalChat(), folder = state.gui.repo
     const ref = { folder, chatId: chat.id }
     for (const phase of ['starting', 'active', 'ending', 'off'] as const) state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase, reason })
@@ -848,7 +878,7 @@ describe('agent chat wiring: a desktop-control end until control starts again (D
   it('keeps the item until the chat starts control again, and a second end notifies again under its own key', () => {
     const state = open(), chat = state.terminalChat(), folder = state.gui.repo
     const ref = { folder, chatId: chat.id }
-    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'process-exited' })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'omp-exited' })
     state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off' })
     expect(state.wiring.agentChats.attention(folder)).toHaveLength(1)
     state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'starting' })

@@ -519,6 +519,23 @@ describe('Agents rail', () => {
   })
 })
 
+describe('Agents rail desktop-control lock (DM-1165 c2)', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('locks only the chat\'s root row while its desktop control is active, and drops the lock on off', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: { ...agentChatScenarios.tree.snapshot, desktopControl: 'active' } }
+    render(<AgentChat folder={null} chatId="fixture-chat" agentLabel="Claude Code" api={api} rail="toggle" />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /^Agents/ }))
+    const rail = screen.getByRole('complementary', { name: 'Chat agents' })
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual(['Claude Code'])
+    act(() => api.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
+  })
+})
+
 describe('Agents rail selection and memory', () => {
   beforeEach(() => window.localStorage.clear())
 
@@ -658,7 +675,7 @@ async function open(options: { modelCatalog?: 'omp' | 'codex'; phase?: 'off' | '
   render(<AgentChat {...ref} agentLabel="Skitarii" api={api} scheduler={scheduler}
     {...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog })} {...(options.watchOnly ? { watchOnly: true } : {})} />)
   await settle()
-  const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string }): void => {
+  const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string; overlayClosedMs?: number; treeExitedMs?: number }): void => {
     act(() => {
       api.emit({ ...ref, type: 'desktop_control', ...event })
       scheduler.fireTimeouts(33)
@@ -751,5 +768,21 @@ describe('desktop control badge, Stop and pushed phases in the header (DM-1165)'
     fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
     await settle()
     expect(within(header()).getByRole('alert').textContent).toBe('Desktop control is already on for chat other; stop it first.')
+  })
+})
+
+describe('desktop control end timings in the header (DM-1165 c1)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('names the kill timings main measured: "Ended: <reason> (overlay <n> ms, tree <m> ms)", and no parenthetical without them', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'active' })
+    push({ phase: 'off', reason: 'physical-esc', overlayClosedMs: 12, treeExitedMs: 104.6 })
+    expect(within(header()).getByText('Ended: Escape pressed (overlay 12 ms, tree 105 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'omp-exited', treeExitedMs: 0 })
+    expect(within(header()).getByText('Ended: the agent process exited (tree 0 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'launch-failed' })
+    expect(within(header()).getByText('Ended: the agent could not start with control')).toBeTruthy()
   })
 })

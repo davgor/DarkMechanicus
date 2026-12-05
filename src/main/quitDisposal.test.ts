@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { KILL_CHAT, SENDER, desktopKillRig } from './desktopControl/__mocks__/desktopControlRig'
+import { HOOK_WATCH_MS } from './desktopControl/desktopControl'
 import { killProcessTree, startsOwnGroup } from './agents/processTree'
 import { disposeBeforeQuit, type QuitApp } from './quitDisposal'
 
@@ -301,5 +303,33 @@ describe('quitting while an agent is mid-turn, with real processes', () => {
         }
       }
     }
+  })
+})
+
+describe('quit while desktop control is active (DM-1160)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('runs the kill first, at before-quit, and quits inside the 5 s bound once the owner process has exited', async () => {
+    vi.useFakeTimers()
+    const k = desktopKillRig()
+    expect(await k.control.set(SENDER, KILL_CHAT, true)).toEqual({ phase: 'active' })
+    k.order.length = 0
+    const app = fakeApp()
+    // As `chatQuit` composes it: desktop control's dispose first, then the other owners.
+    disposeBeforeQuit(app, {
+      busy: () => true,
+      dispose: async () => { await k.control.dispose(); k.order.push('owners-disposed') },
+      release: () => { k.order.push('released') },
+      timeoutMs: 5000
+    })
+    const quitAt = Date.now()
+    expect(app.beforeQuit()).toBe(true)
+    expect(k.order).toEqual(['overlay-close', 'force-stop'])
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS)
+    expect(app.quits).toBe(1)
+    expect(app.lastQuitPrevented).toBe(false)
+    expect(Date.now() - quitAt).toBeLessThan(5000)
+    expect(k.order).toEqual(['overlay-close', 'force-stop', 'exit', 'release', 'hook-stop', 'owners-disposed', 'released'])
+    expect(k.ends()).toMatchObject([{ phase: 'off', reason: 'quit' }])
   })
 })

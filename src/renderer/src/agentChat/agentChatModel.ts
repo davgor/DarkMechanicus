@@ -2,6 +2,9 @@ import type { AgentChatEvent, AgentChatSnapshot, AgentTodoPhase } from '../../..
 import { applyItem } from '../agents/chatViewModel'
 import { nextTodoMemory, type TodoMemory } from './todoPanelModel'
 
+/** A desktop control end as main pushed it: the reason and, when measured, the kill's overlay and tree times in ms. */
+export interface DesktopEnd { reason: string; overlayClosedMs?: number; treeExitedMs?: number }
+
 export interface AgentChatState extends Omit<AgentChatSnapshot, 'status' | 'todos'> {
   /** Renderer-only index: the chat's own thread is '', and empty lists have no entry. */
   todos: ReadonlyMap<string, AgentTodoPhase[]>
@@ -15,8 +18,8 @@ export interface AgentChatState extends Omit<AgentChatSnapshot, 'status' | 'todo
   status: AgentChatSnapshot['status'] | null
   statusDetail?: string
   streaming: Map<string, { text: string; thinking: string }>
-  /** Why the chat's desktop control last ended, from main's `desktop_control` push; cleared when it starts again. */
-  desktopEnded?: string
+  /** How the chat's desktop control last ended (reason and kill timings), from main's `desktop_control` push; cleared when it starts again. */
+  desktopEnded?: DesktopEnd
 }
 
 function snapshotTurnStartedAt(snapshot: AgentChatSnapshot | undefined, at: number): number | null {
@@ -117,9 +120,13 @@ function deltaState(state: AgentChatState, event: Extract<AgentChatEvent, { type
   return { ...state, lastEventAt: at, streaming }
 }
 
-/** Main's desktop control push: its phase, and the reason of an end while it is off. */
+/** Main's desktop control push: its phase, and the reason and kill timings of an end while it is off. */
 function desktopControlState(state: AgentChatState, event: Extract<AgentChatEvent, { type: 'desktop_control' }>): AgentChatState {
-  return { ...state, desktopControl: event.phase, desktopEnded: event.phase === 'off' ? event.reason : undefined }
+  const { phase, reason, overlayClosedMs, treeExitedMs } = event
+  const desktopEnded: DesktopEnd | undefined = phase === 'off' && reason !== undefined
+    ? { reason, ...overlayClosedMs !== undefined ? { overlayClosedMs } : {}, ...treeExitedMs !== undefined ? { treeExitedMs } : {} }
+    : undefined
+  return { ...state, desktopControl: phase, desktopEnded }
 }
 
 /** Durable items replace their stream, never append its text a second time. */

@@ -13,8 +13,8 @@ import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
 import { startAgentProcess, type AgentProcess } from '../agentChat/agentProcess'
 import type { AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { ompFilePaths } from '../terminals/ompSession'
-import { SENDER, desktopControlRig } from './__mocks__/desktopControlRig'
-import { COMPUTER_PRELUDE_MARKER, createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from './desktopControl'
+import { EXIT_AFTER_MS, KILL_CHAT, SENDER, desktopControlRig, desktopKillRig, fakeOverlay } from './__mocks__/desktopControlRig'
+import { COMPUTER_PRELUDE_MARKER, HOOK_WATCH_MS, createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl, type DesktopControlEndReason } from './desktopControl'
 import type { MachineOwner } from './machineOwner'
 
 const COMPUTER_BLOCK = 'computer:\n  enabled: true\n  display: all\n'
@@ -48,6 +48,7 @@ function instance(options: InstanceOptions = {}) {
   let control: DesktopControl<typeof SENDER> | undefined
   const r = agentChatRig('omp', {
     holdsDesktopControl: id => control?.holds(id) ?? false,
+    endDesktopControl: (reason, selects) => control?.endDesktopControl(reason, selects) ?? Promise.resolve(),
     startProcess: spec => {
       specs.push(spec)
       const child = startAgentProcess(spec, undefined, false)
@@ -222,10 +223,11 @@ describe('after control', () => {
     const a = instance()
     const { chat, session } = await idleChat(a.r)
     await a.control.set(SENDER, chat, true)
-    expect(await a.control.set(SENDER, chat, false)).toEqual({ phase: 'off', reason: 'stopped' })
+    expect(await a.control.set(SENDER, chat, false)).toEqual({ phase: 'off', reason: 'stop' })
     expect(a.r.sessions.isRunning(chat.id)).toBe(false)
     expect(a.control.owner()).toBeNull()
     expect(a.hooks[0]!.stop).toHaveBeenCalledOnce()
+    expect(a.overlay.calls).toEqual(['open', 'close'])
 
     await a.r.sessions.send(chat, { text: 'after control' })
     await eventually(() => a.r.sessions.snapshot(chat).status === 'idle')
@@ -237,28 +239,41 @@ describe('after control', () => {
     expect(a.control.phaseOf(chat.id)).toBe('off')
   })
 
-  it('clears the owner when the owner process exits, and the relaunch after it is Off', async () => {
+  it('clears the owner when the owner process exits on its own, and the relaunch after it is Off', async () => {
     const a = instance()
     const { chat } = await idleChat(a.r)
     await a.control.set(SENDER, chat, true)
-    await a.r.sessions.stop(chat)
+    await a.r.sessions.send(chat, { text: '[crash]' })
     await eventually(() => a.control.owner() === null)
-    expect(a.pushes.at(-1)).toEqual({ type: 'desktop_control', folder: chat.folder, chatId: chat.id, phase: 'off', reason: 'process-exited' })
+    expect(a.pushes.at(-1)).toMatchObject({ type: 'desktop_control', folder: chat.folder, chatId: chat.id, phase: 'off', reason: 'omp-exited', treeExitedMs: 0 })
     await a.r.sessions.start(chat)
     await eventually(() => a.r.sessions.snapshot(chat).status === 'idle')
     expect(overlayOf(a.r, chat)).not.toContain('computer:')
     expect(a.control.phaseOf(chat.id)).toBe('off')
   })
+
+  it("a chat stop through the session manager ends control with chat-stop, killing before the chat's own stop", async () => {
+    const a = instance()
+    const { chat } = await idleChat(a.r)
+    await a.control.set(SENDER, chat, true)
+    await a.r.sessions.stop(chat)
+    expect(a.control.owner()).toBeNull()
+    expect(a.pushes.at(-1)).toMatchObject({ type: 'desktop_control', phase: 'off', reason: 'chat-stop' })
+    expect(a.overlay.calls).toEqual(['open', 'close'])
+  })
 })
 
 describe('ending control', () => {
-  it('a hook kill ends control with its reason (placeholder force stop until dc-kill)', async () => {
+  it('a hook kill ends control with its reason: overlay closed, tree force-stopped, then the hook released', async () => {
     const a = instance()
     const { chat } = await idleChat(a.r)
     await a.control.set(SENDER, chat, true)
     a.kills[0]!({ reason: 'physical-esc', atMs: 1 })
+    expect(a.overlay.calls).toEqual(['open', 'close'])
+    expect(a.hooks[0]!.stop).not.toHaveBeenCalled()
     await eventually(() => a.control.owner() === null)
     expect(a.r.sessions.isRunning(chat.id)).toBe(false)
+    expect(a.hooks[0]!.stop).toHaveBeenCalledOnce()
     expect(a.pushes.at(-1)).toMatchObject({ type: 'desktop_control', phase: 'off', reason: 'physical-esc' })
   })
 
@@ -312,9 +327,126 @@ describe('the machine owner exists only on Windows', () => {
     const r = agentChatRig('omp')
     cleanups.push(() => r.cleanup())
     const control = createDesktopControl({ platform: 'darwin', userData: r.userData, store: r.store, agentFor: r.deps.agentFor, sessions: r.sessions, machine,
-      confirm: async () => true, push: () => {} })
+      overlay: fakeOverlay(), confirm: async () => true, push: () => {} })
     expect(await codeOf(control.set(SENDER, r.newChat(), true))).toBe('unsupported')
     expect(machine.held).not.toHaveBeenCalled()
     expect(machine.acquire).not.toHaveBeenCalled()
+  })
+})
+
+type KillRig = ReturnType<typeof desktopKillRig>
+
+/** Control active over the kill rig, with fake timers; `order` starts empty. */
+async function activeRig(): Promise<KillRig> {
+  vi.useFakeTimers()
+  const k = desktopKillRig()
+  expect(await k.control.set(SENDER, KILL_CHAT, true)).toEqual({ phase: 'active' })
+  k.order.length = 0
+  return k
+}
+
+/** Each reason's trigger while control is active; `omp-exited` and `status-unconfirmed` have their own tests below. */
+const TRIGGERS: Array<[DesktopControlEndReason, (k: KillRig) => void]> = [
+  ['physical-esc', k => k.kill({ reason: 'physical-esc', atMs: 0 })],
+  ['heartbeat-lost', k => k.kill({ reason: 'heartbeat-lost', atMs: 0 })],
+  ['ping-lost', k => k.kill({ reason: 'ping-lost', atMs: 0 })],
+  ['hook-exited', k => k.kill({ reason: 'hook-exited', atMs: 0 })],
+  ['overlay-lost', k => k.lose()],
+  ['stop', k => { void k.control.set(SENDER, KILL_CHAT, false) }],
+  ['chat-stop', k => { void k.control.endDesktopControl('chat-stop', chat => chat.id === KILL_CHAT.id) }],
+  ['chat-delete', k => { void k.control.endDesktopControl('chat-delete', chat => chat.id === KILL_CHAT.id) }],
+  ['untrack', k => { void k.control.endDesktopControl('untrack', chat => chat.folder === KILL_CHAT.folder) }],
+  ['agent-removed', k => { void k.control.endDesktopControl('agent-removed', chat => chat.agent === KILL_CHAT.agent) }],
+  ['quit', k => { void k.control.dispose() }]
+]
+
+describe('the one kill of every path (D §6.3, DM-1160)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('shows the overlay and takes the hook before the computer-capable process launches', async () => {
+    vi.useFakeTimers()
+    const k = desktopKillRig()
+    expect(await k.control.set(SENDER, KILL_CHAT, true)).toEqual({ phase: 'active' })
+    expect(k.order).toEqual(['overlay-open', 'force-stop', 'start'])
+    expect(k.machine.acquire).toHaveBeenCalledBefore(k.sessions.start)
+  })
+
+  for (const [reason, fire] of TRIGGERS) it(`${reason}: one kill; the overlay closes with the force stop; all is released only after the exit`, async () => {
+    const k = await activeRig()
+    const decided = Date.now()
+    fire(k)
+    fire(k)
+    // The overlay closes and the force stop starts in the same step: no interrupt, no graceful stop, no 5 s bound first.
+    expect(k.order).toEqual(['overlay-close', 'force-stop'])
+    expect(k.sessions.endChat).toHaveBeenLastCalledWith(KILL_CHAT.id, { force: true })
+    expect(k.sessions.interrupt).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(EXIT_AFTER_MS - 1)
+    // Between the kill and the exit: the owner, the lock in this and the other instance, the record and the hook stay.
+    expect(k.control.owner()).toMatchObject({ chatId: KILL_CHAT.id, phase: 'ending' })
+    expect([k.control.locked(), k.other.locked()]).toEqual([true, true])
+    await expect(k.other.set(SENDER, KILL_CHAT, true)).rejects.toMatchObject({ code: 'conflict' })
+    expect(k.machine.release).not.toHaveBeenCalled()
+    expect(k.hook.stop).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(k.order).toEqual(['overlay-close', 'force-stop', 'exit'])
+    // The hook keeps listening for 1 s after the kill decision.
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS - EXIT_AFTER_MS - 1)
+    expect(k.control.owner()).not.toBeNull()
+    expect(k.other.locked()).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(k.order).toEqual(['overlay-close', 'force-stop', 'exit', 'release', 'hook-stop'])
+    expect(Date.now() - decided).toBe(HOOK_WATCH_MS)
+    expect(k.control.owner()).toBeNull()
+    expect([k.control.locked(), k.other.locked()]).toEqual([false, false])
+    expect(k.ends()).toEqual([{ type: 'desktop_control', folder: KILL_CHAT.folder, chatId: KILL_CHAT.id, phase: 'off', reason, overlayClosedMs: 0, treeExitedMs: EXIT_AFTER_MS }])
+  })
+})
+
+describe('the one kill: the owner exit, an unconfirmed status and an early hook decision (DM-1160)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('omp-exited: the owner process exiting on its own runs the same kill, with the tree already gone', async () => {
+    const k = await activeRig()
+    k.exit()
+    expect(k.order).toEqual(['exit', 'overlay-close', 'force-stop'])
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS - 1)
+    expect([k.control.owner()?.phase, k.other.locked()]).toEqual(['ending', true])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(k.order).toEqual(['exit', 'overlay-close', 'force-stop', 'release', 'hook-stop'])
+    expect(k.ends()).toEqual([{ type: 'desktop_control', folder: KILL_CHAT.folder, chatId: KILL_CHAT.id, phase: 'off', reason: 'omp-exited', overlayClosedMs: 0, treeExitedMs: 0 }])
+  })
+
+  it('status-unconfirmed: the enable whose status is not confirmed ends with the same kill', async () => {
+    vi.useFakeTimers()
+    const k = desktopKillRig({ unconfirmed: true })
+    const state = k.control.set(SENDER, KILL_CHAT, true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(k.order).toEqual(['overlay-open', 'force-stop', 'start', 'overlay-close', 'force-stop'])
+    expect(k.other.locked()).toBe(true)
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS)
+    expect(await state).toEqual({ phase: 'off', reason: 'status-unconfirmed' })
+    expect(k.order.slice(-3)).toEqual(['exit', 'release', 'hook-stop'])
+    expect(k.ends()).toEqual([{ type: 'desktop_control', folder: KILL_CHAT.folder, chatId: KILL_CHAT.id, phase: 'off', reason: 'status-unconfirmed', overlayClosedMs: 0, treeExitedMs: EXIT_AFTER_MS }])
+    expect(k.sessions.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('a hook decision made before the owner exists still ends control, and nothing launches', async () => {
+    vi.useFakeTimers()
+    const k = desktopKillRig({ early: { reason: 'hook-exited', atMs: 0 } })
+    const state = k.control.set(SENDER, KILL_CHAT, true)
+    await vi.advanceTimersByTimeAsync(HOOK_WATCH_MS)
+    expect(await state).toEqual({ phase: 'off', reason: 'hook-exited' })
+    expect(k.sessions.start).not.toHaveBeenCalled()
+    expect(k.order).toEqual(['overlay-close', 'force-stop', 'release', 'hook-stop'])
+  })
+
+  it('a selection that does not pick the controlling chat leaves control on', async () => {
+    const k = await activeRig()
+    await k.control.endDesktopControl('untrack', chat => chat.folder === 'C:\\elsewhere')
+    expect(k.order).toEqual([])
+    expect(k.control.owner()).toMatchObject({ phase: 'active' })
   })
 })

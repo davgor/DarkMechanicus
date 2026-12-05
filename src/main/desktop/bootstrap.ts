@@ -98,6 +98,7 @@ import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResum
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
 import { createMachineOwner } from '../desktopControl/machineOwner'
+import { DesktopOverlay } from '../desktopControl/overlayWindows'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
 import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
@@ -641,7 +642,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages,
-    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null })
+    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve() })
   desktopControl = startDesktopControl(store, agents, owners.agentChats, event => owners.desktopControl(event))
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
@@ -657,7 +658,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
   return { chats, quit, store, terminals, agentChats: owners.agentChats, desktopControl, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
-    suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
+    suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(releasingChatOwners(terminals, owners.agentChats, desktopControl), mailboxes, store) }
 }
 
 type RecoveryOptions = Omit<Parameters<typeof createDesktopToolingRecovery>[0], 'userData' | 'version' | 'onNoticeError' | 'onRepairsChanged'>
@@ -685,7 +686,7 @@ interface ChatOwners extends ContextTerminals {
 /** The terminals first, with a lazy GUI liveness check, then the one GUI session manager over their ownership. */
 function createChatOwners(
   store: ChatStore, options: Omit<TerminalDeps, 'beforeContextPaste' | 'agentChatLive'>, push: ReturnType<typeof createChatPush>,
-  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl'>
+  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'>
 ): ChatOwners {
   let context: ContextTerminals | undefined
   let agentChats: AgentChatSessions | undefined
@@ -697,7 +698,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention,
@@ -741,8 +742,8 @@ function createGuiChats(
   store: ChatStore,
   deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
-  /** The thread claim checks, the one chat image store (`startDesktopBridge`) and desktop control's hold on a chat. */
-  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl'>
+  /** The thread claim checks, the one chat image store (`startDesktopBridge`) and desktop control's hold on a chat and its kill. */
+  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'>
 ): AgentChatSessions {
   const awake = createKeepAwake(powerSaveBlocker)
   return createAgentChatSessions({
@@ -838,6 +839,7 @@ function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'
   return createDesktopControl<WebContents>({
     platform: process.platform, userData, store, agentFor: id => agents.get(id), sessions,
     machine: process.platform === 'win32' ? createMachineOwner({ userData, log: line => logger.warn(line) }) : null,
+    overlay: new DesktopOverlay(),
     confirm: nativeDesktopControlConfirmation<WebContents, BrowserWindow>({ windowFor: senderWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options) }),
     push: event => {
       push(event)
@@ -917,12 +919,11 @@ function createMailboxRecords(
 
 /**
  * Both owners of the chats' processes released together (`releasingChatOwners`): a removed agent's, and an untracked
- * folder's, whose chat mailboxes are then suspended before `forget`.
+ * folder's, whose desktop control ends first and whose chat mailboxes are then suspended before `forget`.
  */
 function ownerRelease(
-  terminals: TerminalSessions, agentChats: AgentChatSessions, mailboxes: ChatMailboxes, store: ChatStore
+  owners: Pick<ChatProcesses, 'releaseFolder' | 'endAgent'>, mailboxes: ChatMailboxes, store: ChatStore
 ): Pick<ChatProcesses, 'releaseFolder' | 'endAgent'> {
-  const owners = releasingChatOwners(terminals, agentChats)
   return {
     endAgent: owners.endAgent,
     releaseFolder: (folder, forget, relatedFolders = []) =>

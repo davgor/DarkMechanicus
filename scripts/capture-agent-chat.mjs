@@ -656,7 +656,7 @@ const DESKTOP_CONTROL_CHECKS = {
   ],
   'desktop-header-on': BADGE_CHECKS,
   'desktop-header-ended': [
-    ['the fail-closed end\'s line "Ended: the Escape hook exited" beside the toggle back Off', (o) => o.desktop?.ended === 'Ended: the Escape hook exited'
+    ['the fail-closed end\'s line "Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)" beside the toggle back Off', (o) => o.desktop?.ended === 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)'
       && JSON.stringify(o.desktop.toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
     NO_BADGE
   ],

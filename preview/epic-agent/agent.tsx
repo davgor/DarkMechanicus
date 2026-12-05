@@ -2241,7 +2241,7 @@ const STATES: Record<string, StateDef> = {
     reach: async (context) => {
       await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge')
       context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'ending', reason: 'hook-exited' })
-      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'hook-exited' })
+      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'hook-exited', overlayClosedMs: 9, treeExitedMs: 104 })
       await until(() => $('.agent-chat-desktop-ended') && desktopToggle(), 'the Ended line and the toggle back')
     }
   },

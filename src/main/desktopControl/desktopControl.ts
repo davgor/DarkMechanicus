@@ -9,9 +9,11 @@
  * owner (losing a race to another instance cleanly), force-stops the chat's live process and relaunches the same
  * session with the computer-use overlay (`ComputerLaunch`). Control is `active` only once OMP answers `/computer status`
  * with `Computer use: enabled` and its `get_state` system prompt carries the computer prelude marker; either missing
- * ends control with `status-unconfirmed`. The owner process's exit ends control too.
+ * ends control with `status-unconfirmed`.
  *
- * Ending is a placeholder force stop: `dc-kill` replaces it with the one kill of D §6.3.
+ * Every end is the one kill of D §6.3 (`endDesktopControl`): the overlay closes and the forced tree kill starts in the
+ * same step, the hook keeps listening for 1 s, and only after the process has exited are the owner record, the hook
+ * helper (and with it the mutex, so every instance's lock) and the owner released.
  */
 import type { MessageBoxOptions } from 'electron'
 import { dirname, join } from 'node:path'
@@ -19,9 +21,9 @@ import { DomainError } from '../../core/errors'
 import type { AgentChatEvent, DesktopControlPhase, DesktopControlState } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { ChatRef, ChatStore } from '../agents/chatStore'
-import type { AgentChatSessions, AgentChatSessionsDeps, ComputerLaunch } from '../agentChat/agentChatSessions'
+import type { AgentChatSessions, AgentChatSessionsDeps, ChatEndReason, ComputerLaunch } from '../agentChat/agentChatSessions'
 import { ompFilePaths, writeOmpFiles } from '../terminals/ompSession'
-import type { EscKill } from './escHook'
+import type { EscHook, EscKill } from './escHook'
 import { ANOTHER_WINDOW, type MachineOwner } from './machineOwner'
 
 /** How OMP's `/computer status` line starts while computer use is on (B:134-141). */
@@ -29,8 +31,20 @@ const COMPUTER_STATUS_ENABLED = 'Computer use: enabled'
 /** What OMP's `get_state` system prompt carries while the computer prelude is on (B:222-224). */
 export const COMPUTER_PRELUDE_MARKER = 'The `computer` eval prelude is enabled.'
 
-/** Why control ended: the person's stop, a failed launch or confirmation, the owner process's exit, quit, or a hook kill. */
-type EndReason = 'stopped' | 'launch-failed' | 'status-unconfirmed' | 'process-exited' | 'quit' | EscKill['reason']
+/** How long the hook keeps listening after the kill decision, so a key injected after the tree ended is logged (D §6.3). */
+export const HOOK_WATCH_MS = 1000
+
+/**
+ * Why control ended (D §6.3): the person's header Stop, a chat stop or delete, an untrack, an agent's removal, quit, the
+ * owner process's own exit, a hook decision, a lost overlay or an unconfirmed status; or an enable whose launch failed.
+ */
+export type DesktopControlEndReason = 'stop' | ChatEndReason | 'omp-exited' | EscKill['reason'] | 'overlay-lost' | 'status-unconfirmed' | 'launch-failed'
+
+/** The overlay windows (`overlayWindows.ts`): `open` shows the border, `close` destroys every window synchronously. */
+export interface DesktopControlOverlay {
+  open(onLost: () => void): void
+  close(): void
+}
 
 /** The one owner (D §4): `pid` is the controlling OMP process's once it runs. */
 interface DesktopControlOwnerRecord {
@@ -44,8 +58,12 @@ interface DesktopControlOwnerRecord {
 interface Owner extends DesktopControlOwnerRecord {
   /** The computer launch has started running: its exit now ends control. */
   launched: boolean
+  /** The hook helper holding the mutex for this owner. */
+  hook: EscHook | null
   ending?: Promise<void>
-  reason?: EndReason
+  reason?: DesktopControlEndReason
+  /** When the owner process's exit was seen (`nowMs`). */
+  exitedAt?: number
 }
 
 type Sessions = Pick<AgentChatSessions, 'start' | 'endChat' | 'ompRequest' | 'onExit' | 'isRunning' | 'pidOf'>
@@ -56,6 +74,8 @@ interface DesktopControlDeps<S> {
   store: Pick<ChatStore, 'getChat'>
   agentFor: AgentChatSessionsDeps['agentFor']
   sessions: Sessions
+  /** The border on every display; opened before the computer-capable process launches, closed first by every kill. */
+  overlay: DesktopControlOverlay
   /** This instance's view of the desktop-wide owner; null off Windows, where it is never created. */
   machine: MachineOwner | null
   /** The one native confirmation, modal to the requesting window (`nativeDesktopControlConfirmation`). */
@@ -64,6 +84,8 @@ interface DesktopControlDeps<S> {
   push(event: AgentChatEvent): void
   log?: (message: string) => void
   now?: () => string
+  /** The monotonic clock of the kill's timings, in ms (default `performance.now`). */
+  nowMs?: () => number
 }
 
 export interface DesktopControl<S> {
@@ -77,6 +99,11 @@ export interface DesktopControl<S> {
   holds(chatId: string): boolean
   /** True while this instance owns control or another instance on the desktop does (fail closed while unknown). */
   locked(): boolean
+  /**
+   * The one kill (D §6.3) of the owner, when `selects` picks its chat (default: any owner); resolves once control is
+   * off, at once when nothing was selected.
+   */
+  endDesktopControl(reason: DesktopControlEndReason, selects?: (chat: ChatRecord) => boolean): Promise<void>
   /** Ends control, releases the machine-wide owner and stops its probe. */
   dispose(): Promise<void>
 }
@@ -92,7 +119,10 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
   constructor(private readonly deps: DesktopControlDeps<S>) {
     this.unsubscribe = deps.sessions.onExit(chatId => {
       const owner = this.current
-      if (owner?.chatId === chatId && owner.launched) void this.end(owner, 'process-exited')
+      if (owner?.chatId !== chatId || (!owner.ending && !owner.launched)) return
+      // The exit is the tree exited moment of a kill under way, or the decision itself when the process ended on its own.
+      owner.exitedAt ??= this.nowMs()
+      void this.end(owner, 'omp-exited')
     })
   }
 
@@ -118,19 +148,32 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     if (!on) {
       const owner = this.current
       if (owner?.chatId !== chat.id) return this.stateOf(chat.id)
-      await this.end(owner, 'stopped')
+      await this.end(owner, 'stop')
       return this.stateOf(chat.id, owner.reason)
     }
     return this.enable(sender, chat)
   }
 
+  endDesktopControl(reason: DesktopControlEndReason, selects: (chat: ChatRecord) => boolean = () => true): Promise<void> {
+    const owner = this.current
+    if (owner === null) return Promise.resolve()
+    if (owner.ending) return owner.ending
+    const chat = this.deps.store.getChat({ folder: owner.folder, id: owner.chatId })
+    // An owner whose chat record is already gone ends with any selection (fail closed).
+    return chat === null || selects(chat) ? this.end(owner, reason) : Promise.resolve()
+  }
+
   async dispose(): Promise<void> {
-    this.unsubscribe()
     const owner = this.current
     if (owner) await this.end(owner, 'quit')
+    this.unsubscribe()
     // Release before dispose: the probe stops, and a hook still held would keep the mutex.
     await this.deps.machine?.release()
     await this.deps.machine?.dispose()
+  }
+
+  private nowMs(): number {
+    return this.deps.nowMs?.() ?? performance.now()
   }
 
   private chatFor(ref: ChatRef): ChatRecord {
@@ -139,7 +182,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     return chat
   }
 
-  private stateOf(chatId: string, reason?: EndReason): DesktopControlState {
+  private stateOf(chatId: string, reason?: DesktopControlEndReason): DesktopControlState {
     return { phase: this.phaseOf(chatId), ...(reason === undefined ? {} : { reason }) }
   }
 
@@ -186,23 +229,31 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
 
   /** The machine-wide owner, taken before the relaunch; another instance that took it first refuses this one. */
   private async acquire(machine: MachineOwner, chat: ChatRecord): Promise<Owner> {
+    const decided: { owner?: Owner; early?: EscKill } = {}
+    // The hook's one decision ends this owner; one made before the owner exists ends it as soon as it does.
     const acquired = await machine.acquire({ folder: chat.folder ?? '(no folder)', chatId: chat.id }, kill => {
-      // Placeholder until dc-kill: a hook kill ends control with the same force stop as the person's stop.
-      const owner = this.current
-      if (owner?.chatId === chat.id) void this.end(owner, kill.reason)
+      if (decided.owner === undefined) decided.early = kill
+      else void this.end(decided.owner, kill.reason)
     })
     if (!acquired.ok) throw this.conflict((await machine.holder())?.note ?? ANOTHER_WINDOW)
-    const owner: Owner = { folder: chat.folder, chatId: chat.id, pid: null, since: this.deps.now?.() ?? new Date().toISOString(), phase: 'starting', launched: false }
+    const owner: Owner = { folder: chat.folder, chatId: chat.id, pid: null, since: this.deps.now?.() ?? new Date().toISOString(), phase: 'starting', launched: false, hook: acquired.hook }
+    decided.owner = owner
     this.current = owner
     this.publish(owner)
+    if (decided.early) void this.end(owner, decided.early.reason)
     return owner
   }
 
-  /** The chat's live process is force-stopped, then the same session relaunches with the overlay and is confirmed. */
+  /**
+   * The overlay is shown and the chat's live process force-stopped, then the same session relaunches with the computer
+   * overlay and is confirmed: the border and the hook are up before the computer-capable process starts.
+   */
   private async relaunch(owner: Owner): Promise<DesktopControlState> {
     const ref = { folder: owner.folder, id: owner.chatId }
     const { sessions, userData } = this.deps
     try {
+      if (owner.ending) return this.ended(owner)
+      this.deps.overlay.open(() => { void this.end(owner, 'overlay-lost') })
       await sessions.endChat(owner.chatId, { force: true })
       if (owner.ending) return this.ended(owner)
       const tempDir = join(dirname(ompFilePaths(userData, owner.chatId).config), 'computer')
@@ -248,25 +299,48 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     return typeof systemPrompt === 'string' && systemPrompt.includes(COMPUTER_PRELUDE_MARKER)
   }
 
-  /** Placeholder kill: a plain force stop; the owner is cleared and the machine-wide owner released after it settles. */
-  private end(owner: Owner, reason: EndReason): Promise<void> {
+  /**
+   * The one kill (D §6.3), in its fixed order: the overlay windows close synchronously and, in the same step, the forced
+   * tree kill of the owner's process starts (`AgentProcess.stop({ force: true })`, never `interrupt` and never after the
+   * graceful 5 s shutdown). The hook keeps listening for `HOOK_WATCH_MS` and logs any injected key that arrives after
+   * the tree ended. Only once the process has exited (and that watch is over) are the owner record deleted, the hook
+   * helper stopped (releasing the mutex: every instance lifts its lock), the owner cleared and the end pushed with its
+   * reason and the kill decision → overlay closed and → tree exited times.
+   */
+  private end(owner: Owner, reason: DesktopControlEndReason): Promise<void> {
     if (owner.ending) return owner.ending
+    const decidedAt = this.nowMs()
     owner.reason = reason
     owner.phase = 'ending'
+    this.deps.overlay.close()
+    const overlayClosedMs = this.nowMs() - decidedAt
+    const stopped = this.deps.sessions.endChat(owner.chatId, { force: true })
+    const watch = owner.hook?.onLine(line => {
+      if (owner.exitedAt !== undefined && line.type === 'key' && line.injected && !line.own) {
+        this.deps.log?.(`Desktop control: an injected key (vk ${line.vk}) arrived after chat ${owner.chatId}'s process exited.`)
+      }
+    })
     this.publish(owner)
     owner.ending = (async () => {
       try {
-        await this.deps.sessions.endChat(owner.chatId, { force: true })
+        await stopped
       } catch (error: unknown) {
         this.deps.log?.(`Desktop control could not stop chat ${owner.chatId}: ${message(error)}`)
       }
+      // The owner's exit, or the stop's settling when no process was running (or its exit was missed).
+      const exitedAt = owner.exitedAt ?? this.nowMs()
+      owner.exitedAt = exitedAt
+      const treeExitedMs = Math.max(0, exitedAt - decidedAt)
+      const remaining = HOOK_WATCH_MS - (this.nowMs() - decidedAt)
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining))
+      watch?.()
       try {
         await this.deps.machine?.release()
       } catch (error: unknown) {
         this.deps.log?.(`Desktop control could not release its owner: ${message(error)}`)
       }
       if (this.current === owner) this.current = null
-      this.deps.push({ type: 'desktop_control', folder: owner.folder, chatId: owner.chatId, phase: 'off', reason })
+      this.deps.push({ type: 'desktop_control', folder: owner.folder, chatId: owner.chatId, phase: 'off', reason, overlayClosedMs, treeExitedMs })
     })()
     return owner.ending
   }

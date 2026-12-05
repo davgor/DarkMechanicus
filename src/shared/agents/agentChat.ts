@@ -92,8 +92,14 @@ export const agentChatSetDesktopControlSchema = z.strictObject({ ...chatRef, on:
 /** A chat's desktop control: `off`, or the owner's phase (`starting` until both signatures, `active`, `ending`). */
 const desktopControlPhaseSchema = z.enum(['off', 'starting', 'active', 'ending'])
 export type DesktopControlPhase = z.infer<typeof desktopControlPhaseSchema>
-/** The chat's desktop control after a request, and why it ended when it did. */
-const desktopControlStateSchema = z.strictObject({ phase: desktopControlPhaseSchema, reason: z.string().max(200).optional() })
+/**
+ * The chat's desktop control after a request, and why it ended when it did. The end record carries the kill's measured
+ * times in ms: kill decision → overlay closed, and kill decision → owner process exited (D §6.3).
+ */
+const desktopControlStateSchema = z.strictObject({
+  phase: desktopControlPhaseSchema, reason: z.string().max(200).optional(),
+  overlayClosedMs: z.number().nonnegative().optional(), treeExitedMs: z.number().nonnegative().optional()
+})
 export type DesktopControlState = z.infer<typeof desktopControlStateSchema>
 
 const promptFields = {
