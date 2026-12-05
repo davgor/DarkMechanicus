@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askDesired, askDriveStep, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
+import { askDesired, askDriveStep, askFormProse, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
 
 const identity = (text: string): string => text
 /** Each parsed field as [name, question, kind, options as `label=value` with `*` for a default]. */
@@ -300,5 +300,18 @@ describe('checkboxField', () => {
       checkbox('Q', ['A', 'Other (type your own)', '✔ Done selecting'], [1], 2),
       request({ title: 'Q', options: [1, 2], selectionMarker: 'checkbox' })
     ]) expect(checkboxField(frame)).toBeNull()
+  })
+})
+
+describe('askFormProse: the form text a prompt shows above its fields', () => {
+  it('keeps paragraphs, list items and headings one per line, and drops labels, legends, controls and scripts', () => {
+    const prose = askFormProse('<h2>Plan  &amp; scope</h2><form><p>Context\n  line<br>two</p><ul><li>One <b>bold</b></li><li>Two</li></ul><script>x()</script>'
+      + '<fieldset><legend>Pick</legend><label><input type="radio" name="a" value="1"> Label</label></fieldset><select name="s"><option>Opt</option></select>'
+      + '<textarea name="t">Body</textarea><h3>Later</h3><div>Tail</div></form>')
+    expect(prose).toEqual({ heading: 'Plan & scope', text: 'Plan & scope\nContext line\ntwo\n• One bold\n• Two\nLater\nTail' })
+  })
+
+  it('has no heading or text for a form of controls only', () => {
+    expect(askFormProse('<form><label>Who <input name="who"></label></form>')).toEqual({ heading: '', text: '' })
   })
 })

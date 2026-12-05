@@ -162,12 +162,12 @@ describe('OMP golden protocol', () => {
 })
 
 describe('OMP prompts and security', () => {
-  for (const method of ['select', 'confirm', 'input', 'editor', 'ask', 'form', 'futureBlocking']) it(`holds and answers ${method}`, () => {
+  for (const method of ['select', 'confirm', 'input', 'editor', 'ask', 'futureBlocking']) it(`holds and answers ${method}`, () => {
     const h = initialized()
     h.feed({ type: 'extension_ui_request', id: 'ui', method, title: 'Raw title', options: ['One', 'Two'] })
     expect(h.state.pending[0].prompt).toMatchObject({ id: 'ui', kind: 'question', callsign: null, arbitration: { state: 'off', reason: null }, attributed: true })
-    const response = h.send({ type: 'answer', id: 'answer', promptId: 'ui', optionId: method === 'confirm' ? 'yes' : method === 'select' ? 'option_1' : 'text', text: method === 'form' ? '{"field":"value"}' : 'answer' })
-    expect(response).toEqual([JSON.stringify({ type: 'extension_ui_response', id: 'ui', ...(method === 'confirm' ? { confirmed: true } : method === 'ask' ? { answers: [{ id: 'ui', selectedOptions: [], customInput: 'answer' }] } : method === 'form' ? { data: { field: 'value' } } : { value: method === 'select' ? 'Two' : 'answer' }) })])
+    const response = h.send({ type: 'answer', id: 'answer', promptId: 'ui', optionId: method === 'confirm' ? 'yes' : method === 'select' ? 'option_1' : 'text', text: 'answer' })
+    expect(response).toEqual([JSON.stringify({ type: 'extension_ui_response', id: 'ui', ...(method === 'confirm' ? { confirmed: true } : method === 'ask' ? { answers: [{ id: 'ui', selectedOptions: [], customInput: 'answer' }] } : { value: method === 'select' ? 'Two' : 'answer' }) })])
     expect(h.state.pending).toEqual([])
   })
   for (const method of ['notify', 'setStatus', 'setWidget', 'setTitle', 'setWorkingMessage', 'set_editor_text', 'open_url']) it(`never answers or opens ${method}`, () => {
@@ -330,6 +330,167 @@ describe('OMP amended edge contracts', () => {
     expect(h.feed({ type: 'tool_execution_end', toolCallId: 'bad', toolName: 'todo', isError: false, result: { details: { phases: [{ name: 'bad', tasks: [{ content: 'bad', status: 'invented' }] }] } } })).toEqual([])
     expect(h.state.skipped).toBe(1)
     expect(h.state.tailOffsets.get('worker')).toBe(10)
+  })
+})
+
+/** The real planning form an agent asked on OMP 19.4.4 (chat_57a97f7c, line 129): six fieldsets below context text. */
+const planningForm = readFileSync(join(root, 'ask_form_planning.html'), 'utf8')
+/** One field as OMP 19.4.4's `xt` validates it: enabled and disabled option values, Other, and a number input. */
+type XtField = { name: string; kind: 'single' | 'multi' | 'text'; values?: string[]; disabled?: string[]; other?: boolean; numeric?: boolean }
+type XtForm = { fields: XtField[]; hidden?: string[]; cards?: string[] }
+/** A choice field's values: each an enabled option's value, or else the field's one Other value; never a disabled one. */
+function xtChoices(field: XtField, values: unknown): boolean {
+  if (!Array.isArray(values) || !values.every(entry => typeof entry === 'string')) return false
+  let others = 0
+  return values.every(entry => field.values?.includes(entry) || (!field.disabled?.includes(entry) && field.other === true && ++others === 1))
+}
+/** A text field's value: a string, or a finite number for a number input. */
+const xtText = (field: XtField, value: unknown): boolean => typeof value === 'string' || (field.numeric === true && typeof value === 'number' && Number.isFinite(value))
+function xtValue(form: XtForm, key: string, value: unknown): boolean {
+  if (form.hidden?.includes(key)) return true
+  if (form.cards?.includes(key)) return typeof value === 'boolean'
+  const field = form.fields.find(entry => entry.name === key)
+  if (!field) return false
+  if (field.kind === 'text') return xtText(field, value)
+  return xtChoices(field, field.kind === 'multi' ? value : [value])
+}
+/** A mirror of OMP 19.4.4's `form` reply check (`xt`); true where OMP takes the frame, false where it would throw. */
+function xtAccepts(form: XtForm, frame: Record<string, unknown>, id: string): boolean {
+  if (frame.type !== 'extension_ui_response' || frame.id !== id) return false
+  if (frame.cancelled === true) return true
+  const data = frame.data
+  return !!data && typeof data === 'object' && !Array.isArray(data) && Object.entries(data).every(([key, value]) => xtValue(form, key, value))
+}
+const planningFields: XtForm = { fields: [
+  { name: 'handoff', kind: 'single', values: ['dm_built', 'agent_written', 'both'], other: true },
+  { name: 'subagent', kind: 'single', values: ['main_owned', 'headless'], other: true },
+  { name: 'extras', kind: 'multi', values: ['magos_catalog', 'dm_tools', 'usage', 'agy_magos', 'mail', 'recovery', 'cults'], other: true },
+  { name: 'name', kind: 'single', values: ['antigravity', 'skitarii_family', 'persona'], other: true },
+  { name: 'live', kind: 'single', values: ['bounded', 'tight', 'none'], other: true },
+  { name: 'assume', kind: 'multi', values: ['order_last', 'mode_chip', 'idle_only', 'dropdown_scope', 'after_s7', 'platforms'], other: true }
+] }
+const formRequest = (id: string, html: string) => ({ type: 'extension_ui_request', id, method: 'form', html, timeout: 300_000 })
+
+describe('OMP 19.4 ask: one form request carrying the HTML, one data reply', () => {
+  it('holds the real planning form as one form prompt: legends as titles, defaults preselected, context as detail, no free-text answer', () => {
+    const h = initialized()
+    h.feed(formRequest('ui_form', planningForm))
+    expect(h.state.pending).toHaveLength(1)
+    const prompt = h.state.pending[0].prompt
+    if (prompt.kind !== 'question' || !prompt.form) throw new Error('Not a form prompt.')
+    expect(prompt).toMatchObject({ id: 'ui_form', title: 'Answer 6 questions', options: [] })
+    expect(prompt.form.fields.map(field => [field.id, field.title.split(':')[0], field.multi, field.text, field.options.filter(option => option.preselected).map(option => option.id)])).toEqual([
+      ['handoff', '1. Session transfer', false, 'other', ['option_0']],
+      ['subagent', '2. Cross-host subagents', false, 'other', ['option_0']],
+      ['extras', '3. Also in this sprint (unchecked items become a follow-up epic or cards)', true, 'other', ['option_0', 'option_1', 'option_2']],
+      ['name', '4. Name in the app ("Skitarii" is OMP\'s name today)', false, 'other', ['option_0']],
+      ['live', '5. Real Antigravity turns during development spend your signed-in Google quota (protocol recordings for fixtures, one live smoke at acceptance)', false, 'other', ['option_0']],
+      ['assume', '6. Defaults I will plan with (uncheck any you want to discuss)', true, 'other', ['option_0', 'option_1', 'option_2', 'option_3', 'option_4', 'option_5']]
+    ])
+    expect(prompt.detail.split('\n').slice(0, 3)).toEqual([
+      'Settled by your message: one sprint. Core scope is now four things:',
+      '• Install: Download / Update / Find / Sign in for Antigravity (agy) in the existing agent pipeline.',
+      '• GUI chat: Antigravity chats in the same GUI as Skitarii, over agy acp.'
+    ])
+    expect(prompt.detail).toContain('Risk I want you to see: this is a large single sprint')
+    expect(prompt.detail).not.toMatch(/Session transfer|App-built handoff|order_last/)
+    expect(h.items()).toEqual([{ kind: 'approval_request', id: 'omp:approval:ui_form', at, requestId: 'ui_form', category: 'other', tool: 'form', summary: 'Answer 6 questions', question: true }])
+  })
+})
+
+describe('OMP 19.4 ask form: one data reply', () => {
+  it('answers with one frame of option values by field name, Other text and changed checkbox picks included, that OMP accepts', () => {
+    const h = initialized()
+    h.feed({ type: 'tool_execution_start', toolCallId: 'call_ask', toolName: 'ask', args: { html: planningForm } })
+    h.feed(formRequest('ui_form', planningForm))
+    expect(h.state.ask).toMatchObject({ toolCallId: 'call_ask', wireId: 'ui_form' })
+    const fields = [
+      { fieldId: 'handoff', optionIds: [], text: 'Hybrid handoff' }, { fieldId: 'subagent', optionIds: ['option_1'] },
+      { fieldId: 'extras', optionIds: ['option_3', 'option_0', 'option_2'], text: 'Mail later' }, { fieldId: 'name', optionIds: ['option_1'] },
+      { fieldId: 'live', optionIds: ['option_0'] }, { fieldId: 'assume', optionIds: ['option_5', 'option_0', 'option_1'] }
+    ]
+    expect(h.send({ type: 'answer', id: 'bad', promptId: 'ui_form', fields: fields.slice(1) })).toEqual([])
+    expect(h.send({ type: 'answer', id: 'free', promptId: 'ui_form', optionId: 'text', text: '{"handoff":"dm_built"}' })).toEqual([])
+    const lines = h.send({ type: 'answer', id: 'a', promptId: 'ui_form', fields })
+    expect(lines).toHaveLength(1)
+    const frame = JSON.parse(lines[0]) as Record<string, unknown>
+    expect(frame).toEqual({ type: 'extension_ui_response', id: 'ui_form', data: {
+      handoff: 'Hybrid handoff', subagent: 'headless', extras: ['magos_catalog', 'usage', 'agy_magos', 'Mail later'],
+      name: 'skitarii_family', live: 'bounded', assume: ['order_last', 'mode_chip', 'platforms']
+    } })
+    expect(xtAccepts(planningFields, frame, 'ui_form')).toBe(true)
+    const labels = { ...(frame.data as object), extras: ['A Skitarii Magos\'s worker catalog lists Antigravity models', 'Usage accounting'] }
+    expect(xtAccepts(planningFields, { ...frame, data: labels }, 'ui_form')).toBe(false)
+    expect(xtAccepts(planningFields, { ...frame, data: { ...labels, extras: ['magos_catalog'], stray: 'x' } }, 'ui_form')).toBe(false)
+    expect(h.state.pending).toEqual([])
+    expect(h.state.ask).toBeNull()
+    expect(h.events.at(-1)).toEqual({ type: 'pending', prompt: null })
+    const answer = h.items().find(item => item.kind === 'user_message')
+    expect(answer?.kind === 'user_message' && answer.text.split('\n')).toEqual([
+      '1. Session transfer: what does the new host receive when you pick its model in the dropdown?: Other: Hybrid handoff',
+      expect.stringMatching(/^2\. Cross-host subagents: how do they run\?: Headless one-shot: the tool runs/),
+      expect.stringMatching(/^3\. Also in this sprint .*: A Skitarii Magos's worker catalog .*, Usage accounting: .*, Antigravity itself as Magos \(Start run on Antigravity\), Other: Mail later$/),
+      expect.stringMatching(/^4\. Name in the app .*: "Skitarii \(Antigravity\)"/),
+      expect.stringMatching(/^5\. .*: Allowed: a Flash-tier model/),
+      expect.stringMatching(/^6\. .*: New-chat default order .*, Antigravity chats start .*, Windows and macOS/)
+    ])
+  })
+})
+
+describe('OMP 19.4 ask form: text fields, titles and cancel', () => {
+  it('answers a text form with strings by name, keeps defaults, never sends a hidden input, and titles several fields by the heading', () => {
+    const h = initialized()
+    const html = '<form><h2>Release plan</h2><input type="hidden" name="nonce" value="x"><label>Who <input name="who" value="Ada"></label>'
+      + '<label>How many <input type="number" name="count"></label><label>Notes <textarea name="notes">keep</textarea></label></form>'
+    h.feed(formRequest('ui_text', html))
+    expect(h.state.pending[0].prompt).toMatchObject({ title: 'Release plan', detail: 'Release plan' })
+    const lines = h.send({ type: 'answer', id: 'a', promptId: 'ui_text', fields: [{ fieldId: 'who', optionIds: [], text: 'Grace' }, { fieldId: 'count', optionIds: [], text: '3' }, { fieldId: 'notes', optionIds: [] }] })
+    expect(lines).toEqual(['{"type":"extension_ui_response","id":"ui_text","data":{"who":"Grace","count":"3","notes":"keep"}}'])
+    const textForm: XtForm = { fields: [{ name: 'who', kind: 'text' }, { name: 'count', kind: 'text', numeric: true }, { name: 'notes', kind: 'text' }], hidden: ['nonce'] }
+    expect(xtAccepts(textForm, JSON.parse(lines[0]) as Record<string, unknown>, 'ui_text')).toBe(true)
+    expect(xtAccepts(textForm, { type: 'extension_ui_response', id: 'ui_text', data: { count: 3 } }, 'ui_text')).toBe(true)
+    expect(xtAccepts(textForm, { type: 'extension_ui_response', id: 'ui_text', data: { count: Number.NaN } }, 'ui_text')).toBe(false)
+  })
+
+  it('titles a one-field form by its question', () => {
+    const h = initialized()
+    h.feed(formRequest('ui_one', '<form><h1>Ignored</h1><p>Which colour?</p><select name="c"><option value="r">Red</option><option value="g">Green</option></select></form>'))
+    expect(h.state.pending[0].prompt).toMatchObject({ title: 'Which colour?', detail: 'Ignored\nWhich colour?' })
+    expect(h.send({ type: 'answer', id: 'a', promptId: 'ui_one', fields: [{ fieldId: 'c', optionIds: ['option_1'] }] })).toEqual(['{"type":"extension_ui_response","id":"ui_one","data":{"c":"g"}}'])
+  })
+
+  it('drops a held form when OMP cancels it, and holds a repeated request once', () => {
+    const h = initialized()
+    h.feed(formRequest('ui_form', planningForm))
+    expect(h.feed(formRequest('ui_form', planningForm))).toEqual([])
+    expect(h.feed({ type: 'extension_ui_request', id: 'c', method: 'cancel', targetId: 'ui_form' })).toEqual([{ type: 'pending', prompt: null }])
+    expect(h.state.ask).toBeNull()
+    expect(h.send({ type: 'answer', id: 'late', promptId: 'ui_form', fields: [] })).toEqual([])
+  })
+})
+
+describe('OMP 19.4 ask form: a form main cannot show', () => {
+  it('offers only Decline for a form it cannot show, sends cancelled, and never reads free text as JSON', () => {
+    const h = initialized()
+    h.feed(formRequest('ui_table', '<form><p>Pick   a\n row</p><table><tr><td><input type="radio" name="row" value="1"> One</td></tr></table></form>'))
+    expect(h.state.pending[0].prompt).toMatchObject({ title: "The agent's form cannot be shown here", detail: 'Pick a row\nOne', kind: 'question', options: [{ id: 'decline', label: 'Decline' }] })
+    expect(h.send({ type: 'answer', id: 'json', promptId: 'ui_table', optionId: 'text', text: '{"row":"1"}' })).toEqual([])
+    expect(h.send({ type: 'answer', id: 'fields', promptId: 'ui_table', fields: [{ fieldId: 'row', optionIds: [] }] })).toEqual([])
+    const lines = h.send({ type: 'answer', id: 'no', promptId: 'ui_table', optionId: 'decline' })
+    expect(lines).toEqual(['{"type":"extension_ui_response","id":"ui_table","cancelled":true}'])
+    expect(xtAccepts({ fields: [] }, JSON.parse(lines[0]) as Record<string, unknown>, 'ui_table')).toBe(true)
+    expect(h.items().filter(item => item.kind === 'user_message').map(item => item.text)).toEqual(['Decline'])
+    expect(h.state.pending).toEqual([])
+    h.feed(formRequest('ui_none', '<form><h3>Nothing to fill</h3><input type="submit"></form>'))
+    expect(h.state.pending[0].prompt).toMatchObject({ title: 'Nothing to fill', options: [{ id: 'decline', label: 'Decline' }] })
+  })
+
+  it('declines a legacy form without fields, never parsing free text as its data', () => {
+    const h = initialized()
+    h.feed({ type: 'extension_ui_request', id: 'ui', method: 'form', title: 'Raw title' })
+    expect(h.state.pending[0].prompt).toMatchObject({ title: 'Raw title', options: [{ id: 'decline', label: 'Decline' }] })
+    expect(h.send({ type: 'answer', id: 'answer', promptId: 'ui', optionId: 'text', text: '{"field":"value"}' })).toEqual([])
+    expect(h.send({ type: 'answer', id: 'answer', promptId: 'ui', optionId: 'decline' })).toEqual(['{"type":"extension_ui_response","id":"ui","cancelled":true}'])
   })
 })
 

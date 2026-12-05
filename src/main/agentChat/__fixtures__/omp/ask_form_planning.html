@@ -1,0 +1,59 @@
+<form>
+<p><b>Settled by your message</b>: one sprint. Core scope is now four things:</p>
+<ul>
+<li><b>Install</b>: Download / Update / Find / Sign in for Antigravity (<code>agy</code>) in the existing agent pipeline.</li>
+<li><b>GUI chat</b>: Antigravity chats in the same GUI as Skitarii, over <code>agy acp</code>.</li>
+<li><b>One model dropdown + session transfer</b>: when agy is found and signed in, a chat's model dropdown lists Antigravity's models next to OMP's; picking one moves that chat to the other host, and the chat keeps both hosts' sessions.</li>
+<li><b>Cross-host subagents</b>: an OMP agent can summon an Antigravity subagent, and an Antigravity agent an OMP one.</li>
+</ul>
+<p><b>Evidence</b>: agy 1.5.24 is installed and signed in here. I probed <code>agy acp</code> without spending a turn: session load/resume/list, image prompts, system-prompt append, 20 models, thinking level, four modes, <code>--app-data-dir</code>. Docs add permission requests, diffs, questions, steering, cancel and client-supplied MCP tool servers. agy has no extension API like OMP's, so anything "native" reaches it through an MCP tool server the app hands to the session. The app already stores every GUI chat as a host-neutral transcript, which is what makes a transfer possible.</p>
+<p><b>Risk I want you to see</b>: this is a large single sprint (my estimate 16–22 tickets, one acceptance at the end). I will put three bounded feasibility probes first (MCP tools inside an ACP session, agy as a main-owned child worker, resume after transfer) so a NO-GO surfaces on day one, not at acceptance.</p>
+
+<fieldset>
+<legend>1. Session transfer: what does the new host receive when you pick its model in the dropdown?</legend>
+<label><input type="radio" name="handoff" value="dm_built" checked> <b>App-built handoff</b>: same chat, tab and transcript. The app seeds the other host's session from the stored transcript (your messages and the agent's replies verbatim up to a size budget, tool work summarised, files changed). No extra model turn, and it works when the outgoing host is out of quota or signed out. Each host's own session id is kept, so switching back resumes it with only what happened since.</label>
+<label><input type="radio" name="handoff" value="agent_written"> <b>Agent-written handoff</b>: the outgoing agent writes a summary first. Better judgement of what matters; costs a turn and fails when the outgoing host is unavailable.</label>
+<label><input type="radio" name="handoff" value="both"> App-built by default, plus an "Ask the agent for a handoff" action in the dropdown.</label>
+</fieldset>
+
+<fieldset>
+<legend>2. Cross-host subagents: how do they run?</legend>
+<label><input type="radio" name="subagent" value="main_owned" checked> <b>App-owned worker</b>: the parent agent calls an app tool (summon, message, wait, stop). The app runs the other CLI as a child over its GUI protocol, shows it as a named thread in the parent's agent tree with streamed work, docks its approvals in the parent chat, and stores its session so it can be continued or messaged later.</label>
+<label><input type="radio" name="subagent" value="headless"> <b>Headless one-shot</b>: the tool runs <code>agy -p</code> / <code>omp -p</code> and returns the final text. Cheapest; no live view, and any approval it needs is silently denied.</label>
+</fieldset>
+
+<fieldset>
+<legend>3. Also in this sprint (unchecked items become a follow-up epic or cards)</legend>
+<label><input type="checkbox" name="extras" value="magos_catalog" checked> A Skitarii Magos's worker catalog lists Antigravity models, so tickets can be dispatched to Antigravity workers</label>
+<label><input type="checkbox" name="extras" value="dm_tools" checked> Native <code>dm_call</code> in Antigravity chats (same MCP server that carries the subagent tool, so nearly free)</label>
+<label><input type="checkbox" name="extras" value="usage" checked> Usage accounting: tokens and active time from Antigravity sessions and cross-host workers in SPACE scorecards</label>
+<label><input type="checkbox" name="extras" value="agy_magos"> Antigravity itself as Magos (Start run on Antigravity)</label>
+<label><input type="checkbox" name="extras" value="mail"> Mailbox and wake-ups for Antigravity chats (Lexmechanic↔Magos mail, wait-for-human)</label>
+<label><input type="checkbox" name="extras" value="recovery"> Tooling recovery: an Antigravity chat can escalate to, or be, a Techmarine</label>
+<label><input type="checkbox" name="extras" value="cults"> Cults on Antigravity</label>
+</fieldset>
+
+<fieldset>
+<legend>4. Name in the app ("Skitarii" is OMP's name today)</legend>
+<label><input type="radio" name="name" value="antigravity" checked> "Antigravity": vendor name, like Claude Code and Codex</label>
+<label><input type="radio" name="name" value="skitarii_family"> "Skitarii (Antigravity)": both hosts read as one family, which fits one shared dropdown</label>
+<label><input type="radio" name="name" value="persona"> A Mechanicus persona name of its own (type it under Other)</label>
+</fieldset>
+
+<fieldset>
+<legend>5. Real Antigravity turns during development spend your signed-in Google quota (protocol recordings for fixtures, one live smoke at acceptance)</legend>
+<label><input type="radio" name="live" value="bounded" checked> Allowed: a Flash-tier model, at most 80 turns for the epic, counted in the report; everything else runs on a fake CLI replaying the recordings</label>
+<label><input type="radio" name="live" value="tight"> Allowed, at most 25 turns; anything not recorded is marked unverified</label>
+<label><input type="radio" name="live" value="none"> No live turns by agents; you run a recording script yourself</label>
+</fieldset>
+
+<fieldset>
+<legend>6. Defaults I will plan with (uncheck any you want to discuss)</legend>
+<label><input type="checkbox" name="assume" value="order_last" checked> New-chat default order stays Skitarii → Claude → Codex, then Antigravity; an explicit pick is never overridden</label>
+<label><input type="checkbox" name="assume" value="mode_chip" checked> Antigravity chats start in agy's <b>default</b> mode (asks before edits and commands) with a composer chip for accept-edits / auto / plan; never <code>--dangerously-skip-permissions</code>; prompts stay out of the Magos arbiter</label>
+<label><input type="checkbox" name="assume" value="idle_only" checked> A transfer happens only while the chat is idle with nothing pending; a Magos with a live run does not transfer in this sprint</label>
+<label><input type="checkbox" name="assume" value="dropdown_scope" checked> The shared dropdown covers Skitarii ↔ Antigravity now; the mechanism is host-neutral so Codex and Claude can join later</label>
+<label><input type="checkbox" name="assume" value="after_s7" checked> Work starts once agent-GUI Sprint 7 (Codex chats) is on main, and may run alongside its Sprint 8</label>
+<label><input type="checkbox" name="assume" value="platforms" checked> Windows and macOS (what the installer pipeline supports); verified on this Windows host</label>
+</fieldset>
+</form>

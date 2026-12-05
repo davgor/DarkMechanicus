@@ -1,9 +1,10 @@
 /**
- * OMP's `ask` tool over RPC (OMP 18.18.3+, observed on 18.20.2): the agent writes one HTML `<form>`, and an RPC host,
- * which has no form dialog, is asked field by field through `select` (a checkbox group as a loop of toggles ending in
- * "Done selecting", a radio group as one pick), `input` and `editor` requests. Main shows the whole form as one
- * prompt, parsed inertly from the tool call's `html`, and after the person's one Submit answers each of those
- * requests from the held answers. A request that does not match the next expected field stops the answering at once.
+ * OMP's `ask` tool over RPC: the agent writes one HTML `<form>`. OMP 19.4+ sends it whole as one `form` request
+ * (`html`) and takes one `data` reply keyed by field name (`askFormData`). OMP 18.18.3–19.3 (observed on 18.20.2) asks
+ * an RPC host, which has no form dialog, field by field through `select` (a checkbox group as a loop of toggles ending
+ * in "Done selecting", a radio group as one pick), `input` and `editor` requests. Main shows the whole form as one
+ * prompt, parsed inertly from the HTML, and after the person's one Submit answers each of those requests from the held
+ * answers. A request that does not match the next expected field stops the answering at once.
  */
 import type { FormFieldAnswer, PromptForm } from './pendingPrompts'
 
@@ -339,6 +340,52 @@ export function parseAskForm(html: string): AskField[] | null {
   const fields = parser.fields.filter(field => field.name)
   for (const field of fields) finishField(field, parser.choices.get(field))
   return validFields(fields) ? fields : null
+}
+
+/** Elements whose text is a field's own (question, labels, values), never the form's prose. */
+const NOT_PROSE = new Set([...LABEL_SKIPPED, 'label', 'legend', 'option'])
+/** Tags that end a block of the form's prose. */
+const PROSE_BREAKS = new Set([...BREAKS, ...CONTROLS, 'br', 'fieldset'])
+/** The form's prose: its first heading and its text blocks, one per line. */
+export interface AskFormProse { heading: string; text: string }
+/**
+ * The form's prose, inertly: its text blocks outside labels, legends and controls (paragraphs, list items, headings),
+ * each whitespace-collapsed on a line of its own, and its first heading.
+ */
+export function askFormProse(html: string): AskFormProse {
+  const tokens = tokenize(html.slice(0, ASK_HTML_MAX_BYTES))
+  const blocks: string[] = []
+  let heading = '', pending = '', lead = '', inHeading = false
+  const flush = (): void => {
+    const text = collapse(pending)
+    if (text) blocks.push(lead + text)
+    if (text && inHeading) heading ||= text
+    pending = ''; lead = ''; inHeading = false
+  }
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]
+    if (token.kind === 'text') pending += token.text
+    else if (token.kind === 'open' && NOT_PROSE.has(token.name)) { flush(); index = closing(tokens, index) }
+    else if (PROSE_BREAKS.has(token.name)) {
+      flush()
+      if (token.kind === 'open') { lead = token.name === 'li' ? '• ' : ''; inHeading = HEADINGS.has(token.name) }
+    }
+  }
+  flush()
+  return { heading, text: blocks.join('\n') }
+}
+
+/**
+ * OMP 19.4's one reply to a `form` request: each field's answer by its name, as option values, never labels. A radio
+ * or single select takes its value or the Other text; a checkbox group or multi select its values in option order,
+ * then the Other text; a text field its string. Hidden inputs are OMP's own and never sent.
+ */
+export function askFormData(fields: readonly AskField[], desired: readonly AskDesired[]): Record<string, string | string[]> {
+  return Object.fromEntries(fields.map((field, index) => {
+    const answer = desired[index]
+    const values = [...answer.chosen.map(choice => field.options[choice].value), ...(answer.text === undefined ? [] : [answer.text])]
+    return [field.name, field.multi ? values : values[0]]
+  }))
 }
 
 /**
