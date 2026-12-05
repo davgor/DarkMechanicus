@@ -539,7 +539,7 @@ const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', p
   box: { left: 300, right: 440, top: 250, bottom: 280 }, speaker: { role: 'acolyte', inBand: true, left: 330, right: 410, top: 286 },
   legibility: { fillAlpha: 1, contrast: 12.4, clear: true, over: [] } }
 /** The behind-pane states' bubble: its top 20 px under the transcript pane, whose glass a hit test there lands on. */
-const BEHIND_PANE = { pane: 'chat-transcript glass', overlap: 20, hit: 'pane' }
+const BEHIND_PANE = { pane: 'agent-chat-scroll glass-strong', overlap: 20, hit: 'pane' }
 /** The antics-poke state's run: the Acolyte flung from the transcript gutter 20 px away, the composer and Send left alone. */
 const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
   { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
@@ -1325,7 +1325,7 @@ describe('capture-agent-chat: antics-bubble', () => {
   })
 })
 
-describe('capture-agent-chat: a bubble behind the panes (DM-1211)', () => {
+describe('capture-agent-chat: a bubble behind the panes and under an open menu (DM-1211)', () => {
   const records = passingAnticsStates()
 
   it('passes a bubble reaching under the transcript pane, the pane painting over it, in a folder chat and on the epic Agent tab', () => {

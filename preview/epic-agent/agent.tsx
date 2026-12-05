@@ -1022,20 +1022,33 @@ function menuOverBubble(): { overlap: boolean; items: number; covered: string[] 
   }
 }
 
-/** How far over a dooder's head a two-line bubble reaches: `placeBubble`'s 6 px gap and the bubble's ~49 px box. */
+/**
+ * How far over a dooder's head a two-line bubble reaches: `placeBubble`'s 6 px gap and the bubble's ~49 px box. The
+ * Magos's first line is seeded per chat, so the seeking bubble states always show the same two-line bubble.
+ */
 const BUBBLE_REACH = 56
 /** How far up into the transcript pane that reach must go for the behind-pane seek to hold its frame (px). */
 const UNDER_PANE = 16
 
-/**
- * Whether a bubble the Magos said now would reach `UNDER_PANE` px up into the transcript pane: its head (a fifth down its
- * drawn box, where `placeBubble` anchors a bubble) less `BUBBLE_REACH`, over the top of the floor band (the pane's
- * bottom). It stands on the catwalk or a ladder, higher than the floor.
- */
-function headUnderPane(stage: HTMLElement): boolean {
+/** How far a bubble said over the Magos's head now would reach above the floor band's top (the transcript pane's bottom). */
+function reachOverBand(stage: HTMLElement): number | null {
   const band = floorBand(stage)?.getBoundingClientRect()
   const lead = actorsOf(stage, 'magos')[0]?.getBoundingClientRect()
-  return band !== undefined && lead !== undefined && lead.top + lead.height * 0.2 - BUBBLE_REACH <= band.top - UNDER_PANE
+  return band === undefined || lead === undefined ? null : band.top - (lead.top + lead.height * 0.2 - BUBBLE_REACH)
+}
+
+/**
+ * Whether a bubble the Magos said now would reach `UNDER_PANE` px up into the transcript pane: its head (a fifth down its
+ * drawn box, where `placeBubble` anchors a bubble) less `BUBBLE_REACH`, over the floor band's top. It stands higher
+ * than the floor line, on the catwalk or a ladder.
+ */
+const headUnderPane = (stage: HTMLElement): boolean => (reachOverBand(stage) ?? -Infinity) >= UNDER_PANE
+
+/** Whether the shown bubble is placed over a dooder in the floor band with nothing but transparent containers over it. */
+function bubbleInOpenBand(): boolean {
+  const bubble = bubbleObservations()
+  const legibility = bubble?.legibility
+  return bubble?.placed === true && typeof legibility === 'object' && legibility !== null && 'clear' in legibility && legibility.clear === true
 }
 
 /**
@@ -1531,13 +1544,14 @@ const agentStates: Record<string, StateDef> = {
       await chatLoaded()
       await reachAnticsStage('section.agent-chat')
       await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
-      await until(() => bubbleObservations()?.placed, 'a speech bubble placed over a dooder in the floor band')
+      await until(bubbleInOpenBand, 'a speech bubble placed over a dooder in the open floor band')
     }
   },
-  // DM-1211: the epic Agent tab's Magos saying a line in the floor band, its bubble behind the tab strip, the selected
-  // chat's panes and the rail like the stage itself.
+  // DM-1211: the epic Agent tab's Magos saying a line in the open floor band, held on a frame where it stands on the
+  // floor, its bubble behind the tab strip, the selected chat's panes and the rail like the stage itself.
   'antics-bubble-epic': {
     mount: 'epic',
+    seek: true,
     seed: (context) => {
       snapshot(context, { ...scenarios.empty.snapshot, items: conversation })
       context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
@@ -1546,8 +1560,10 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
-      await reachAnticsStage('section.eap')
-      await until(() => bubbleObservations()?.placed, 'a speech bubble placed over the Magos in the floor band')
+      await settledCast('section.eap', 'magos')
+      seekScene('section.eap', 'the Magos low enough that its bubble stays in the open floor band',
+        (stage) => (reachOverBand(stage) ?? Infinity) <= 0)
+      await until(bubbleInOpenBand, 'a speech bubble placed over the Magos in the open floor band')
     }
   },
   // DM-1211: the Magos alone in a folder chat, held on a frame where it stands high enough (on the catwalk or a ladder)

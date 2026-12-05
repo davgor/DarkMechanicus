@@ -326,11 +326,14 @@ const BUBBLE_LAYER_CHECKS = [
   ['every glass pane paints over the bubble layer: each pane’s centre hits the pane, not the layer', (o) => o.bubble?.panes?.count > 0
     && Array.isArray(o.bubble.panes.covered) && o.bubble.panes.covered.length === 0, (o) => JSON.stringify(o.bubble?.panes)]
 ]
-const BUBBLE_CHECKS = [...BUBBLE_LAYER_CHECKS,
+/** A shown bubble's line and placement: plain text over a dooder standing in the floor band (its catwalk included). */
+const BUBBLE_LINE_CHECKS = [
   ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
     && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
   ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
-    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])],
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])]
+]
+const BUBBLE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
   [`the bubble text is legible in the open band: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and nothing but transparent containers over its centre`,
     (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.clear === true,
     (o) => JSON.stringify(o.bubble?.legibility)]
@@ -347,11 +350,11 @@ const MENU_OVER_BUBBLE_CHECKS = [
     && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
 ]
 /**
- * The bubble-behind-pane states' checks (DM-1211): the Magos's bubble, in its layer behind the glass, reaches at least
- * 8 px up under a glass pane (the transcript pane), and a hit test at the centre of that overlap lands on the pane, never
- * the bubble: the pane's glass and text paint over the bubble as over the dooder under it.
+ * The bubble-behind-pane states' checks (DM-1211): the Magos's line, placed over its head in its layer behind the glass,
+ * reaches at least 8 px up under a glass pane (the transcript pane), and a hit test at the centre of that overlap lands
+ * on the pane, never the bubble: the pane's glass and text paint over the bubble as over the dooder under it.
  */
-const BUBBLE_BEHIND_PANE_CHECKS = [...BUBBLE_LAYER_CHECKS,
+const BUBBLE_BEHIND_PANE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
   ['a shown speech bubble reaches at least 8 px under a glass pane', (o) => o.bubbleBehindPane?.overlap >= 8,
     (o) => JSON.stringify(o.bubbleBehindPane)],
   ['the glass pane paints over the bubble: a hit test in their overlap lands on the pane', (o) => o.bubbleBehindPane?.hit === 'pane',
