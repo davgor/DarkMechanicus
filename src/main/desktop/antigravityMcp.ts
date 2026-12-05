@@ -135,9 +135,8 @@ class Registration implements AntigravityMcp {
     try { return (await this.status()).state === 'registered' } catch (error) { this.deps.onError(error); return false }
   }
 
-  /** Adds or replaces the entry (agy's `mcp add` updates a name it has); nothing runs when it is already current. */
+  /** Adds or replaces the entry: agy's `mcp add` updates a name it has. Callers add only an entry that is not current. */
   async #add(): Promise<void> {
-    if (await this.#state() === 'registered') return
     const { command, args } = this.deps.bridge()
     await this.#agy(['mcp', 'add', '-e', 'ELECTRON_RUN_AS_NODE=1', MCP_SERVER_NAME, '--', command, ...args], 'agy mcp add')
   }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { fakeAgy, type FakeAgy } from './__mocks__/fakeAgy'
+import type { ProcessOutcome, ProcessRunner } from './agentProbe'
 import { createAntigravityMcp, fileConsent, registrationDetail, type AntigravityMcp, type BridgeCommand } from './antigravityMcp'
 
 const AGY = '/opt/agy/bin/agy'
@@ -210,6 +211,14 @@ describe('a failing command', () => {
     const missing = createAntigravityMcp({ agyPath: () => AGY, probe: { platform: 'linux', inspect: () => 'ok' }, run: async () => ({ kind: 'spawn_failed', code: 'ENOENT', message: 'x' }),
       bridge: () => BRIDGE, configFile: 'x', confirm: async () => true, consent: { declined: () => false, setDeclined: () => {} }, onError: () => {} })
     await expect(missing.status()).rejects.toThrow('agy mcp list did not start (ENOENT).')
+  })
+
+  it('words a program that failed with no code, and a failure that printed nothing', async () => {
+    const run = (outcomes: ProcessOutcome[]): ProcessRunner => async () => outcomes.shift()!
+    const make = (outcomes: ProcessOutcome[]) => createAntigravityMcp({ agyPath: () => AGY, probe: { platform: 'linux', inspect: () => 'ok' }, run: run(outcomes),
+      bridge: () => BRIDGE, configFile: 'x', confirm: async () => true, consent: { declined: () => false, setDeclined: () => {} }, onError: () => {} })
+    await expect(make([{ kind: 'spawn_failed', code: null, message: 'x' }]).status()).rejects.toThrow('agy mcp list did not start.')
+    await expect(make([{ kind: 'exited', exitCode: 4, output: '  \n' }]).status()).rejects.toThrow(/^agy mcp list failed \(exit code 4\)$/)
   })
 
   it('refuses an agy path the platform cannot run, before anything starts', async () => {

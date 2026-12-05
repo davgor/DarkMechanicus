@@ -272,7 +272,8 @@ describe('AgentPage native tools states', () => {
   it.each([
     [{ state: 'stale', declined: false, message: null }, /another copy of the app/],
     [{ state: 'absent', declined: true, message: null }, /You declined, and are not asked again/],
-    [{ state: 'unavailable', declined: false, message: 'agy mcp list failed (exit code 1): boom' }, /agy mcp list failed/]
+    [{ state: 'unavailable', declined: false, message: 'agy mcp list failed (exit code 1): boom' }, /agy mcp list failed/],
+    [{ state: 'unavailable', declined: false, message: null }, /agy could not say/]
   ] as const)('says what %j means', async (view, text) => {
     dm.agentMcpViews['antigravity'] = { ...view }
     await mount(agy)
