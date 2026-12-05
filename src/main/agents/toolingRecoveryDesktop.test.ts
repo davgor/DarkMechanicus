@@ -776,7 +776,7 @@ describe('recovery messages for an Antigravity chat in its terminal (DM-1246)', 
     expect(f.pasteIfRunning).toHaveBeenCalledOnce()
   })
 
-  it('switches a stopped terminal-surface Antigravity recipient to the GUI before sending', async () => {
+  it('keeps the message pending for a stopped terminal-surface Antigravity recipient, never switching it, and pastes it once when the terminal next runs', async () => {
     const { f, call, caller, turns } = await agyGuiFixture()
     const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
     const repair = f.store.listChats(f.source.root)[0]!
@@ -784,8 +784,15 @@ describe('recovery messages for an Antigravity chat in its terminal (DM-1246)', 
     f.live.delete(caller.id)
     await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Stopped question' })
     await f.desktop.poll(f.customer.root)
+    const key = `recovery_${incidentId}_repair_held`
     expect(f.pasteIfRunning).not.toHaveBeenCalled()
-    expect(f.agentChats.setSurface).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), 'gui')
-    expect(turns.filter(turn => turn.text.includes('Stopped question')).map(turn => turn.chatId)).toEqual([caller.id])
+    expect(f.agentChats.setSurface).not.toHaveBeenCalled()
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', key)).toMatchObject({ state: 'pending', problem: expect.stringContaining('terminal is not running') })
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', key)?.inputUncertain).toBeUndefined()
+    f.live.add(caller.id)
+    await f.desktop.poll(f.customer.root)
+    await f.desktop.poll(f.customer.root)
+    expect(f.pasteIfRunning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), expect.stringContaining('Stopped question'))
+    expect(turns.filter(turn => turn.text.includes('Stopped question'))).toEqual([])
   })
 })
