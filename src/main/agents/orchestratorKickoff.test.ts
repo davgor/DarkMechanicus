@@ -215,6 +215,13 @@ describe('orchestrator guidance: the worker handoff', () => {
     expect(step).toMatch(/do not submit[^.]*on its behalf/i)
   })
 
+  it('covers a worker that is a separate chat: the same packet in its prompt, wait_agent, and a heartbeat while waiting', () => {
+    const step = handoffOf(orchestratorGuidance())
+    expect(step).toContain('summon_agent')
+    expect(step).toContain('wait_agent')
+    expect(step).toMatch(/heartbeat for it while you wait/)
+  })
+
   it('keeps the claim token to the messages that start the worker subagents', () => {
     expect(handoffOf(orchestratorGuidance())).toMatch(/never put it in a ticket, commit, comment, report or note/i)
   })
