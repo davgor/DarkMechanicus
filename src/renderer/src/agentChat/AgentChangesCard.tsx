@@ -7,7 +7,7 @@ import type { ChatRecord } from '../../../shared/agents/chat'
 import { usePersistentState } from '../app/usePersistentState'
 import { Icon } from '../components/Icon'
 import { splitPath } from '../source/changeBadge'
-import { agentChanges, type Change as Row } from './agentChanges'
+import { agentChanges, type Change as Row } from '../../../shared/agents/agentChanges'
 import { isCollapsedMap } from './TodoCard'
 import { useAgentChat } from './useAgentChat'
 

@@ -1,5 +1,5 @@
-import type { ChatItem } from '../../../shared/agents/chat'
-import { sameFolder } from '../../../shared/git/paths'
+import type { ChatItem } from './chat'
+import { sameFolder } from '../git/paths'
 
 export const FILE_TOOLS = {
   Edit: 'file_path',

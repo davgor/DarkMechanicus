@@ -235,3 +235,12 @@ describe('chatRecordSchema', () => {
     expect(CHAT_ROLES.filter((role) => canSavePlans(role))).toEqual(['planner', 'orchestrator'])
   })
 })
+
+describe('host sessions and host changes', () => {
+  it('accepts a host change item and a record with a session per host', () => {
+    const change = { id: 'it_hc', at: '2026-01-01T00:00:02.000Z', kind: 'host_change', from: 'claude', to: 'omp', model: null }
+    expect(chatItemSchema.parse(change)).toEqual(change)
+    const record = { id: 'chat_1', folder: '/repo', agent: 'omp', model: null, role: 'worker', allowSave: false, title: 't', createdAt: BASE.at, updatedAt: BASE.at, sessionId: null, hostSessions: { claude: { sessionId: 's1', model: 'opus' }, omp: { sessionId: null } } }
+    expect(chatRecordSchema.parse(record)).toEqual(record)
+  })
+})

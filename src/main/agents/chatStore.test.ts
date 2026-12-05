@@ -741,3 +741,31 @@ describe('deleting a chat closes its browser', () => {
     expect(disposed).toEqual(deletedImages)
   })
 })
+
+describe('chat store host sessions', () => {
+  it('round-trips a record with a session per host, and a record written before them still loads', () => {
+    const fs = memoryFs()
+    const store = openStore(fs)
+    const chat = store.createChat(NEW_CHAT)
+    const hostSessions = {
+      claude: { sessionId: 'sess-claude', sessionStarted: true, model: 'opus', thinking: 'high' as const },
+      omp: { sessionId: null, seenThroughItemId: 'it_9' }
+    }
+    const updated = store.updateChat(chat, { hostSessions })
+    expect(openStore(fs).getChat(chat)).toEqual(updated)
+    expect(openStore(fs).getChat(chat)?.hostSessions).toEqual(hostSessions)
+
+    const legacy = { id: 'chat_legacy', folder: chat.folder, agent: 'claude', model: 'opus', role: 'orchestrator', allowSave: true, title: 'Legacy', createdAt: AT, updatedAt: AT, sessionId: null }
+    fs.files.set(indexPath(fs), `${JSON.stringify(legacy)}\n`)
+    expect(openStore(fs).getChat(legacy)).toEqual(legacy)
+  })
+
+  it('changes the agent of a chat and keeps it across a reopen', () => {
+    const fs = memoryFs()
+    const store = openStore(fs)
+    const chat = store.createChat(NEW_CHAT)
+    const moved = store.updateChat(chat, { agent: 'omp' })
+    expect(moved.agent).toBe('omp')
+    expect(openStore(fs).getChat(chat)?.agent).toBe('omp')
+  })
+})
