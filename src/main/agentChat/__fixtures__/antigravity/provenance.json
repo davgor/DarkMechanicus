@@ -1,0 +1,231 @@
+{
+  "agyVersion": "1.5.25",
+  "agyVersionNote": "agy 1.5.24 (planner) became 1.5.25 through agy's own self-update at 2026-12-05T10:52:42Z (exe mtime); no installer or agy update was run by an agent.",
+  "model": "gemini-4-hydrogen-low",
+  "protocol": "Agent Client Protocol v1 (newline-delimited JSON-RPC 2.0 over stdio)",
+  "schema": {
+    "release": "schema-v1.35.0",
+    "source": "https://github.com/agentclientprotocol/agent-client-protocol/releases/download/schema-v1.35.0/schema.json",
+    "file": "schema/schema.json",
+    "sha256": "d3ddaefbee593abf74beeda91bdf57b58ef99bf90219dc1cb4ae90be3ba18518"
+  },
+  "liveTurns": 3,
+  "liveTurnsNote": "3 counted session/prompt: 2 disabled-account model turns and 1 unknown-session error probe.",
+  "maxLiveTurns": 40,
+  "liveModelOutput": false,
+  "normalisation": [
+    "scratch repository path (every slash form and file: URI) -> C:/scratch/repo",
+    "temp folder path -> C:/scratch/tmp",
+    "any other drive:/Users/<name> path -> C:/fixture/home",
+    "the OS user name -> user",
+    "session ids (collected from sessionId fields) -> session-<n> in order of first appearance",
+    "other UUIDs -> 00000000-0000-4000-8000-<12-digit counter> in order of first appearance",
+    "ISO-8601 timestamps -> 2026-01-01T00:00:00.000Z",
+    "e-mail addresses -> user@example.invalid",
+    "dmg_, at_ and ka_ prefixed tokens -> dmg-redacted, at-redacted, ka-redacted",
+    "wire frames get \"jsonrpc\":\"2.0\" unchanged; frames are written one per line in arrival order"
+  ],
+  "scenarios": {
+    "init": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 0
+    },
+    "question_caps": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 0,
+      "clientCapabilities": {
+        "elicitation": {
+          "form": {}
+        }
+      }
+    },
+    "models": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 0
+    },
+    "resume": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 0
+    },
+    "resume_unknown": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 0
+    },
+    "error": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 1,
+      "note": "one session/prompt for an unknown session id; no model involved"
+    },
+    "account_disabled": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "liveTurns": 2,
+      "note": "two prompts (gemini-4-hydrogen-low, claude-sonnet-5-5-low) both answered with the account-disabled message; the recorded pair is the claude-sonnet-5-5-low one"
+    }
+  },
+  "synthetic": {
+    "turn_text": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "tool_command": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "edit_file": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "approval_allow": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "approval_deny": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "auto_mode": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "auto",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "unattended": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry",
+        "--dangerously-skip-permissions"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "question": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "question_plain": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "plan": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "plan",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "image_in": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "image_result": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "cancel": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "steer": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "subagent": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    }
+  }
+}
