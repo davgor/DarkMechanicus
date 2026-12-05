@@ -161,6 +161,19 @@ it('drags the right edge left to narrow the centred card by twice the travel, cl
   expect(card(input).style.width).toBe('760px')
 })
 
+it('caps the width at a narrow column less its gutters, and a tiny column still allows the minimum width', () => {
+  stubLayout({ column: 500, cardWidth: 468 })
+  const view = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(view.input).style.width).toBe('468px')
+  view.unmount()
+  vi.restoreAllMocks()
+  stubLayout({ column: 200, cardWidth: 168 })
+  const narrow = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(narrow.input).style.width).toBe(`${MIN_WIDTH}px`)
+})
+
 it('ignores a pointer that is not the dragging one and a drag that never pressed', () => {
   stubLayout()
   const { input } = mount()
