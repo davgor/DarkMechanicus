@@ -851,7 +851,7 @@ function nestedProject(): NestedProject {
 /** `trackedChanges` for a marker at `base` with nothing dirty, last reconciled on `main`. */
 function changesSince(base: string, status: GitStatusPaths, git: { isAncestor?: boolean | null; diff?: GitDiffPaths | null } = {}): TrackedChanges {
   const marker = { baseCommit: base, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
-  return trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: git.isAncestor ?? null, diff: git.diff ?? null })
+  return trackedChanges({ marker, status, branch: 'main', recordedBranch: 'main', isAncestor: git.isAncestor ?? null, diff: git.diff ?? null })
 }
 
 function sortedPaths(result: GitDiffPaths | GitStatusPaths): GitPathChange[] | GitPathsFailure {

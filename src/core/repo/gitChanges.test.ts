@@ -18,6 +18,7 @@ function input(committed: GitPathChange[], overrides: Partial<TrackedChangesInpu
   return {
     marker: MARKER,
     status: { ok: true, head: C2, branch: 'main', paths: [] },
+    branch: 'main',
     recordedBranch: 'main',
     isAncestor: true,
     diff: { ok: true, paths: committed },
@@ -179,13 +180,16 @@ describe('trackedChanges returns full when the marker or git cannot be trusted',
   })
 
   it('when the branch changed, or none was recorded', () => {
-    const on = (branch: string | null): TrackedChangesInput['status'] => ({ ok: true, head: C2, branch, paths: [] })
-    expect(trackedChanges(input([], { status: on('other') }))).toEqual({ kind: 'full', reason: 'branch_changed' })
-    expect(trackedChanges(input([], { status: on(null) }))).toEqual({ kind: 'full', reason: 'branch_changed' })
+    // An ordinary repository: the folder's own HEAD and the status name the same branch.
+    const on = (branch: string | null): Partial<TrackedChangesInput> => ({ status: { ok: true, head: C2, branch, paths: [] }, branch })
+    expect(trackedChanges(input([], on('other')))).toEqual({ kind: 'full', reason: 'branch_changed' })
+    expect(trackedChanges(input([], on('feature/x')))).toEqual({ kind: 'full', reason: 'branch_changed' })
+    expect(trackedChanges(input([], on(null)))).toEqual({ kind: 'full', reason: 'branch_changed' })
     expect(trackedChanges(input([], { recordedBranch: '' }))).toEqual({ kind: 'full', reason: 'branch_changed' })
     expect(trackedChanges(input([], { recordedBranch: null }))).toEqual({ kind: 'full', reason: 'branch_changed' })
+    expect(trackedChanges(input([], { recordedBranch: null, ...on(null) }))).toEqual({ kind: 'full', reason: 'branch_changed' })
     // A detached HEAD recorded as '' and still detached is the same checkout.
-    expect(trackedChanges(input([], { recordedBranch: '', status: on(null) }))).toEqual({ kind: 'targeted', ...NOTHING })
+    expect(trackedChanges(input([], { recordedBranch: '', ...on(null) }))).toEqual({ kind: 'targeted', ...NOTHING })
   })
 
   it('when HEAD is unborn', () => {
@@ -201,5 +205,16 @@ describe('trackedChanges returns full when the marker or git cannot be trusted',
     expect(trackedChanges(input([], { diff: { ok: false, reason: 'git_failed' } }))).toEqual({ kind: 'full', reason: 'git_failed' })
     expect(trackedChanges(input([], { diff: null }))).toEqual({ kind: 'full', reason: 'git_failed' })
     expect(trackedChanges(input([], { isAncestor: null }))).toEqual({ kind: 'full', reason: 'git_failed' })
+  })
+})
+
+describe('trackedChanges in a folder inside another repository (a Forge World member)', () => {
+  it('compares the recorded branch with the folder\'s own HEAD, not the branch of a repository enclosing it', () => {
+    // A Forge World member: no `.git` of its own (no branch recorded, none now), inside a work tree on `main`.
+    expect(trackedChanges(input(modified(`epics/${EPIC}/state.json`), { recordedBranch: '', branch: null }))).toEqual({
+      kind: 'targeted', ...NOTHING, epics: new Set([EPIC])
+    })
+    expect(trackedChanges(input([], { recordedBranch: 'main', branch: 'feature/x' }))).toEqual({ kind: 'full', reason: 'branch_changed' })
+    expect(trackedChanges(input([], { recordedBranch: null, branch: null }))).toEqual({ kind: 'full', reason: 'branch_changed' })
   })
 })
