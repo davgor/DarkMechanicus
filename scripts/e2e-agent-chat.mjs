@@ -291,9 +291,13 @@ export function seededAgents(shims, agent, omp = agent === 'omp') {
   return omp ? [claude, { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }] : [claude]
 }
 
-/** The agents a run seeds: none for a live run, whose Codex is found through the Agents page, else `seededAgents`. */
+/**
+ * The agents a run seeds: none for a live run, whose Codex is found through the Agents page, else `seededAgents`, each
+ * replaced by the session's `agentOverrides` entry of its kind (the live desktop smoke's `omp`) when there is one.
+ */
 function runSeededAgents(session) {
-  return session.live === null ? seededAgents(session.shims, session.agent, session.omp) : []
+  if (session.live !== null) return []
+  return seededAgents(session.shims, session.agent, session.omp).map((agent) => session.agentOverrides?.[agent.kind] ?? agent)
 }
 
 /** The folder's seeded default agent: none for a live run until live-codex-find connects Codex and sets it. */
@@ -6315,23 +6319,30 @@ function activeOwner(session) {
   return session.desktop.owner
 }
 
-/**
- * The controlling chat's processes once control is active: its one live fake, whose `--config` overlay must turn
- * computer use on as main wrote it; the job supervisor over it and everything under it; main's ESC hook helper and
- * mutex probe. The helper watches each, so its exit time stays readable.
- */
-async function ownerOf(session, chat) {
+/** The chat's one live GUI fake launch in the fake's log: its pid and argv. */
+function fakeOwnerLaunch(session, chat) {
   const live = liveGuiLaunch(session, chat.id)
   if (live === null) throw new Error(`The chat has no one live GUI fake: ${JSON.stringify(coordLaunches(readLog(session), chat.id))}`)
   const entry = fakeAgentLog(readLog(session)).find((logged) => logged.pid === live.launch.pid && logged.at === live.launch.at)
-  const config = entry.argv[entry.argv.indexOf('--config') + 1]
+  return { pid: live.launch.pid, argv: entry.argv }
+}
+
+/**
+ * The controlling chat's processes once control is active: its one live agent (the fake's log names it, or the
+ * session's `agentLaunches.owner` for the live desktop smoke's real omp), whose `--config` overlay must turn computer
+ * use on as main wrote it; the job supervisor over it and everything under it; main's ESC hook helper and mutex probe.
+ * The helper watches each, so its exit time stays readable.
+ */
+async function ownerOf(session, chat) {
+  const launch = (session.agentLaunches?.owner ?? fakeOwnerLaunch)(session, chat)
+  const config = launch.argv[launch.argv.indexOf('--config') + 1]
   if (!computerEnabled(readFileSync(config, 'utf8'))) throw new Error(`The controlling launch's --config overlay ${config} does not turn computer use on.`)
   const appPid = session.child.pid
   const { processes } = await session.dialogs.request({ op: 'tree', pid: appPid })
-  const owner = ownerProcesses(processes, { appPid, fakePid: live.launch.pid })
+  const owner = ownerProcesses(processes, { appPid, fakePid: launch.pid })
   if (owner.hooks.length !== 1) throw new Error(`Expected one ESC hook helper under the app: ${JSON.stringify(processes)}`)
   for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
-  return { fakePid: live.launch.pid, computerDir: join(dirname(config), 'computer'), ...owner }
+  return { fakePid: launch.pid, computerDir: join(dirname(config), 'computer'), ...owner }
 }
 
 /**
@@ -6869,7 +6880,7 @@ async function desktopCrash(session, signal) {
   const { hooks, probes, tree } = session.desktop.owner
   const appPid = session.child.pid
   const overlays = await overlayHwnds(session, signal)
-  const fakes = fakeAgentPids(readLog(session)).filter((pid) => isAlive(pid))
+  const fakes = (session.agentLaunches?.pids ?? ((run) => fakeAgentPids(readLog(run))))(session).filter((pid) => isAlive(pid))
   const pids = [...new Set([...tree, ...fakes, ...hooks, ...probes])]
   let watched = null
   try {
@@ -7224,6 +7235,19 @@ async function main(argv) {
   console.log(JSON.stringify(result, null, 2))
   process.exitCode = result.ok ? 0 : 1
 }
+
+/**
+ * The pieces of this harness the live desktop smoke (`desktop-live-smoke.mjs`, DM-1169) runs the built app with, as
+ * the desktop steps run them: the isolated session and its setup, the app's start, the fixture window, the chat's
+ * page helpers, control's enable through its native confirmation, Stop measured by the kill watch, the crash check,
+ * and the cleanup `main` does.
+ */
+export const desktopLiveHarness = Object.freeze({
+  createSession, setup, appReady, lockCheckFree, openFolderChat, page, until, composeAndSend, turnDone,
+  installDesktopRecorder, desktopHeaderShows, desktopPhase, requestDesktopControl, enableControl, desktopFixture,
+  closeDesktopFixture, captureOverlay, captureBothSizes, desktopStop, desktopCrash, desktopProbe, quit, forceKill,
+  closeSocket, stopDialogHelper, preserveLogs, removeIsolatedState, isRunning
+})
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   main(process.argv.slice(2)).catch((error) => {
