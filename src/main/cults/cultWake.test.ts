@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CULT_WAKE_REMINDER, CultWakeGate } from '../../../resources/skitarii/extension/cultWake'
+import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { CultMemberView, CultRunView } from '../../shared/cults/cult'
+import { createMailTransport } from '../agents/chatSurfaceStart'
 import { FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import { cultHarness, disposeCultHarness, hearingHost, folderCultInput, type CultHarness } from './__mocks__/cultRig'
 import { createCultLedger } from './cultLedger'
@@ -208,6 +210,86 @@ describe('cult wake: closing the run disarms', () => {
       expect(lookups).toBe(2)
     } finally {
       await idle.dispose()
+    }
+  })
+})
+
+/** A run of an Antigravity cult, with a wake service that knows each member's host. */
+async function antigravityRun() {
+  const cult = f.h.cults.createCult(folderCultInput(f.h, { name: 'Order of the Agy', agent: 'antigravity' }))
+  const { run, members } = await f.supervisor.start(cult.id, {})
+  const acolyte = await f.supervisor.addAcolyte(run.id, { mission: 'Sweep the nave.', name: 'Acolyte Agy' })
+  const wake = createCultWake({ userData: f.h.rig.userData, supervisor: f.supervisor, chats: f.h.rig.store, epochOf: (chatId) => f.h.host.generationOf(chatId), host: f.h.host })
+  return { run, magos: members[0]!, acolyte, wake }
+}
+
+/** Main's mail delivery to the member, gated by the wake, with the turns it sends. */
+function mailTo(wake: CultWake) {
+  const turns: string[] = []
+  const transport = createMailTransport({
+    agentKind: () => 'antigravity',
+    agentChats: () => ({ start: async () => ({ status: 'idle' }) as AgentChatSnapshot, send: async (_chat, input) => { turns.push(input.text) } }),
+    delivery: { claimPeerInput: (_chat, bodies) => [...bodies] }
+  })
+  transport.gateCults((chat) => wake.mailLead(chat.id))
+  return { transport, turns }
+}
+
+describe('cult wake: an Antigravity member (DM-1243)', () => {
+  it('reaches an idle member as one turn: the fixed reminder with the waiting mail, once, and writes no wake file', async () => {
+    const { run, magos, acolyte, wake } = await antigravityRun()
+    try {
+      const { transport, turns } = mailTo(wake)
+      const chat = chatOf(run, acolyte)
+      await wake.offer(run.workDir, chat, [{ id: 'mm_a', from: { endpointId: endpointOf(run, magos) } }])
+      expect(await transport.deliver(chat, [{ id: 'mm_a', seq: 1, body: 'Report the nave.' }])).toBeNull()
+      expect(turns).toHaveLength(1)
+      expect(turns[0]!.startsWith(`${CULT_WAKE_REMINDER}\n\n`)).toBe(true)
+      expect(turns[0]).toContain('Report the nave.')
+      expect(existsSync(cultWakePath(f.h.rig.userData, acolyte.chatId, 'antigravity'))).toBe(false)
+      // Taken once: the next mail waits for its own wake.
+      expect(await transport.deliver(chat, [{ id: 'mm_b', seq: 2, body: 'Again.' }])).toEqual(expect.stringContaining('next cult wake'))
+      expect(turns).toHaveLength(1)
+    } finally {
+      await wake.dispose()
+    }
+  })
+
+  it('holds mail a closed wake or a foreign sender would wake it with, and a member with no running launch', async () => {
+    const { run, magos, acolyte, wake } = await antigravityRun()
+    try {
+      const { transport, turns } = mailTo(wake)
+      const chat = chatOf(run, acolyte)
+      await wake.offer(run.workDir, chat, [{ id: 'mm_c', from: { endpointId: 'me_stranger' } }])
+      expect(await transport.deliver(chat, [{ id: 'mm_c', seq: 1, body: 'Hi.' }])).toEqual(expect.stringContaining('next cult wake'))
+      await wake.offer(run.workDir, chat, [{ id: 'mm_d', from: { endpointId: endpointOf(run, magos) } }])
+      await f.supervisor.pause(run.id)
+      expect(wake.mailLead(acolyte.chatId)).toBeNull()
+      f.h.host.exit(acolyte.chatId)
+      expect(wake.mailLead(acolyte.chatId)).toBeNull()
+      expect(turns).toEqual([])
+    } finally {
+      await wake.dispose()
+    }
+  })
+})
+
+describe('cult wake: a busy Antigravity member (DM-1243)', () => {
+  it('lets mail into a member whose turn runs behind that turn, with no reminder', async () => {
+    const { run, acolyte, wake } = await antigravityRun()
+    const busy = createCultWake({
+      userData: f.h.rig.userData, supervisor: f.supervisor, chats: f.h.rig.store, epochOf: (chatId) => f.h.host.generationOf(chatId),
+      host: { agentOf: (chatId) => f.h.host.agentOf(chatId), isBusy: () => true }
+    })
+    try {
+      expect(busy.mailLead(acolyte.chatId)).toBe('')
+      const { transport, turns } = mailTo(busy)
+      expect(await transport.deliver(chatOf(run, acolyte), [{ id: 'mm_e', seq: 1, body: 'Also this.' }])).toBeNull()
+      expect(turns).toHaveLength(1)
+      expect(turns[0]!.startsWith(CULT_WAKE_REMINDER)).toBe(false)
+    } finally {
+      await busy.dispose()
+      await wake.dispose()
     }
   })
 })

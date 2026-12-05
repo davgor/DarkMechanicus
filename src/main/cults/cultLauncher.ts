@@ -141,7 +141,8 @@ async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunVi
     magosWindowMs: run.magosWindowMs,
     slots: cult.slots,
     target: await planTarget(deps, cult, run.workDir),
-    founding: deps.cults.runFounding(run.id)
+    founding: deps.cults.runFounding(run.id),
+    agent: cult.agent
   }
 }
 

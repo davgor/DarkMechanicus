@@ -12,9 +12,11 @@
  *   tracked member of every run is dropped. Every read opens and closes its file synchronously: no handle stays open.
  */
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import type { CultAgent } from '../../shared/cults/cult'
 import type { MemberActivity } from '../../shared/cults/cultApi'
 import { ompFilePaths } from '../terminals/ompSession'
+import { cultMemberFolder } from './cultMemberFolder'
 import type { SupervisorClock } from './runTimer'
 
 /** At most one published update per member per this many milliseconds. */
@@ -58,6 +60,11 @@ interface Options {
   userData: string
   clock: Pick<SupervisorClock, 'after' | 'now'>
   files?: ActivityFiles
+  /**
+   * The host a member runs on (`CultMemberHost.agentOf`); Skitarii (OMP) when absent. An Antigravity member has no OMP
+   * session JSONL: its working flag comes only from the `cult-status.json` main writes in its own folder.
+   */
+  agentOf?: (chatId: string) => CultAgent
 }
 
 interface Tracked {
@@ -123,12 +130,12 @@ function statusWorking(files: ActivityFiles, dir: string): boolean | null {
   return state === 'working' ? true : state === 'idle' ? false : null
 }
 
-function readMember(files: ActivityFiles, userData: string, chatId: string): Reading | null {
-  const { sessionDir, config } = ompFilePaths(userData, chatId)
-  const newest = files.list(sessionDir).filter((name) => SESSION_FILE.test(name)).sort().pop()
+function readMember(files: ActivityFiles, userData: string, chatId: string, agent: CultAgent): Reading | null {
+  const { sessionDir } = ompFilePaths(userData, chatId)
+  const newest = agent === 'omp' ? files.list(sessionDir).filter((name) => SESSION_FILE.test(name)).sort().pop() : undefined
   const tail = newest === undefined ? null : files.tail(join(sessionDir, newest))
   const fromTranscript = tail === null ? { working: false, tool: null } : readTranscript(tail, tail.length < TAIL_BYTES)
-  const status = statusWorking(files, dirname(config))
+  const status = statusWorking(files, cultMemberFolder(userData, chatId, agent))
   if (tail === null && status === null) return null
   return { tool: fromTranscript.tool, working: status ?? fromTranscript.working }
 }
@@ -175,7 +182,7 @@ interface TrackerState {
 
 /** Reads one member and publishes a change unless the member published within the throttle window. */
 function refresh(t: TrackerState, chatId: string, entry: Tracked, changed: Set<string>): void {
-  const reading = readMember(t.files, t.options.userData, chatId)
+  const reading = readMember(t.files, t.options.userData, chatId, t.options.agentOf?.(chatId) ?? 'omp')
   if (reading === null || sameReading(entry.activity, reading)) return
   const at = t.options.clock.now()
   const now = Date.parse(at)

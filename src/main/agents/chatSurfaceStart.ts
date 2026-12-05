@@ -112,15 +112,17 @@ const MAIL_ALREADY_SENT = 'The mail was already sent to this chat; it is not sen
  * Unread peer mail as one input turn for a chat whose host has no mail watcher of its own (Antigravity): the GUI process
  * is started when stopped and the turn queues behind a running one, never interrupting it. A terminal chat is never
  * written to here: its mail stays pending, naming the surface. The ledger claim precedes the send, so a body is sent at most
- * once; only the host transcript proves delivery. Null once the turn was handed over, else why not.
+ * once; only the host transcript proves delivery. `lead` (a cult wake's fixed reminder) opens the turn when given. Null
+ * once the turn was handed over, else why not.
  */
-export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null> {
+export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[], lead = ''): Promise<string | null> {
   if (chat.surface !== 'gui') return `This chat is on the ${chat.surface ?? 'terminal'} surface; its mail is delivered once it runs in the GUI.`
   const started = guiLaunch(await deps.agentChats.start(chat))
   if (started.state !== 'running') return started.message
   const claimed = deps.claimPeerInput(chat, messages)
   if (claimed.length === 0) return MAIL_ALREADY_SENT
-  await deps.agentChats.send(chat, { text: peerContextPacket(claimed, claimed[0]!.project) })
+  const packet = peerContextPacket(claimed, claimed[0]!.project)
+  await deps.agentChats.send(chat, { text: lead === '' ? packet : `${lead}\n\n${packet}` })
   return null
 }
 
@@ -131,13 +133,33 @@ interface MailTransportDeps {
   delivery: Pick<AgentContextDelivery, 'claimPeerInput'>
 }
 
-/** Main-owned peer mail delivery for the Antigravity chats, the one host with no mail watcher of its own. */
-export function createMailTransport(deps: MailTransportDeps): {
+/** A cult member's mail turn (`CultWake.mailLead`): the text it opens with ('' for none), or null to hold the mail. */
+type CultMailLead = (chat: ChatRecord) => string | null
+
+export interface MailTransport {
   owns(chat: ChatRecord): boolean
   deliver(chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null>
-} {
+  /** Lets cult members' mail in by their cult wake, once the cult supervisor has started; until then it is held. */
+  gateCults(lead: CultMailLead): void
+}
+
+const CULT_MAIL_HELD = 'The cult member takes this mail with its next cult wake or turn.'
+
+/**
+ * Main-owned peer mail delivery for the Antigravity chats, the one host with no mail watcher of its own. A cult member's
+ * mail goes in only as its cult wake allows, like a Skitarii member's (`cultWake.ts`): it never starts, restarts or wakes
+ * a member on its own, so a paused, dismissed or ended member stays as its supervisor left it.
+ */
+export function createMailTransport(deps: MailTransportDeps): MailTransport {
+  const deliverers = (): MailDeliverers => ({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) })
+  let cultLead: CultMailLead = () => null
   return {
     owns: chat => deps.agentKind(chat) === 'antigravity',
-    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) }, chat, messages)
+    deliver: async (chat, messages) => {
+      if (chat.cultRunId === undefined) return deliverMailOnSurface(deliverers(), chat, messages)
+      const lead = cultLead(chat)
+      return lead === null ? CULT_MAIL_HELD : deliverMailOnSurface(deliverers(), chat, messages, lead)
+    },
+    gateCults: (lead) => { cultLead = lead }
   }
 }

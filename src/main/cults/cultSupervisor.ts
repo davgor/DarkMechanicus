@@ -65,8 +65,11 @@ type RunOptions = Omit<RunStartInput, 'workDir'>
 interface CultSupervisorDeps {
   cults: Pick<CultStore, 'getRun' | 'transitionRun' | 'listMembers' | 'updateMember' | 'createPetition' | 'decidePetition' | 'getPetition' | 'listPetitions' | 'appendEvent' | 'activeRunsOnStartup' | 'slotCoverage' | 'raiseCap' | 'listJobs'>
   launcher: Pick<CultLauncher, 'launch' | 'startAcolyte' | 'endMember'>
-  /** Where the members run (GUI chat sessions); `onLaunch` lets a member relaunched while paused be told so again. */
-  host: Pick<CultMemberHost, 'onExit' | 'onLaunch' | 'isRunning' | 'resume' | 'attachGrant' | 'detachGrant'>
+  /**
+   * Where the members run (GUI chat sessions); `onLaunch` lets a member relaunched while paused be told so again, and
+   * `agentOf` says where a member's status file is (`memberActivity.ts`).
+   */
+  host: Pick<CultMemberHost, 'onExit' | 'onLaunch' | 'isRunning' | 'resume' | 'attachGrant' | 'detachGrant' | 'agentOf'>
   control: CultControl
   ledger: CultLedger
   grants: UpgradeDeps['grants']
@@ -689,7 +692,7 @@ function supervisorState(deps: CultSupervisorDeps): State {
   return {
     deps, clock: deps.clock ?? systemClock, onError, upgrades, runs: new Map(), chatRuns: new Map(), events: new EventEmitter(), wakeClosers: new Set(),
     settling: new Map(),
-    activity: createMemberActivity({ userData: deps.userData, clock: deps.activityClock ?? deps.clock ?? systemClock })
+    activity: createMemberActivity({ userData: deps.userData, clock: deps.activityClock ?? deps.clock ?? systemClock, agentOf: (chatId) => deps.host.agentOf(chatId) })
   }
 }
 

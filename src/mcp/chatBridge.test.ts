@@ -14,6 +14,8 @@ import { CONTACT_DESCRIPTION, declaredText, queuedText, STALE_TEXT, UNAVAILABLE_
 import { humanWaitCurrent, removeHumanWait } from '../../resources/skitarii/extension/humanWaitLease'
 import { DM_CALL_DATA_NOTE } from '../../resources/skitarii/extension/contextDelivery'
 import { mailTools } from '../../resources/skitarii/extension/messaging'
+import { ACOLYTE_CULT_TOOLS, cultTools, MAGOS_CULT_TOOLS } from '../../resources/skitarii/extension/cultTools'
+import { CULT_OPERATION_NAMES } from '../shared/cults/cultControl'
 import { removeScratch } from '../test/removeScratch'
 import { humanWaitTools, type HumanWaitControl } from './humanWaitTools'
 import { bridgeUnavailable, JSON_SCHEMA_TYPES, runChatBridgeIfEntry, startChatBridge, type BridgeProcess } from './chatBridge'
@@ -43,7 +45,7 @@ afterEach(async () => {
 })
 
 /** A folder with the fake `dm` as `cli.js` and a launch descriptor for it, as main writes one. */
-function scratch(recoveryAddress?: string, mailbox = false) {
+function scratch(recoveryAddress?: string, mailbox = false, cultRole?: 'magos' | 'acolyte') {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm chat bridge ')))
   cleanups.push(() => removeScratch(root))
   const folder = join(root, 'repo')
@@ -57,7 +59,7 @@ function scratch(recoveryAddress?: string, mailbox = false) {
   writeFileSync(descriptor, JSON.stringify({
     version: 1, chatId: CHAT, generation: GENERATION, folder, command: process.execPath, args: [cli, '--repo', folder],
     cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP'],
-    ...(recoveryAddress === undefined ? {} : { recoveryAddress }), ...(mailbox ? { mailbox: true } : {})
+    ...(recoveryAddress === undefined ? {} : { recoveryAddress }), ...(mailbox ? { mailbox: true } : {}), ...(cultRole === undefined ? {} : { cultRole })
   }))
   return { root, descriptor }
 }
@@ -188,6 +190,61 @@ describe('the chat bridge of a mailbox holder', () => {
     const result = await client.callTool({ name: 'dm_message_send', arguments: SEND })
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('There is no tool "dm_message_send"')
+  })
+})
+
+const BRIDGE_BASE = ['dm_call', 'wait_for_human', 'contact_waiting_human']
+/** Valid arguments for every cult tool, so each runs its command. */
+const CULT_ARGS: Record<string, Record<string, unknown>> = {
+  cult_status: {}, cult_summon_acolyte: { mission: 'Sweep.' }, cult_dismiss_acolyte: { name: 'Acolyte Brass' }, cult_list_acolytes: {},
+  cult_petition: { kind: 'allow_save', reason: 'To save the plan.' }, cult_order_all: { body: 'Conclude.' }, cult_conclude_run: { chronicle: 'Done.' },
+  cult_create_worker_type: { displayName: 'Scribe', description: 'Writes.', mission: 'Write.', rationale: 'Needed.', requiredForConclusion: false },
+  cult_list_worker_types: {}, cult_retire_worker_type: { workerTypeId: 'dyn_1', reason: 'Unneeded.' },
+  cult_record_synthesis: { draftRevision: 1, recommendations: [{ workerType: 'scribe', recommendation: 'Split it.', decision: 'accepted', reason: 'Clearer.' }] },
+  cult_shrine: { path: 'shrine.png' }, cult_withdraw_job: { jobId: 'cj_1', reason: 'Filled.' }, cult_list_jobs: {}, cult_conclude_service: { report: 'Swept.' },
+  cult_record_job: { company: 'Forge', title: 'Scribe', url: 'https://example.com/job', location: 'Mars', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Says so.' },
+  cult_record_verdict: { jobId: 'cj_1', verdict: 'keep', reason: 'Good.' }, cult_record_resume: { jobId: 'cj_1', path: 'resume.md', changeSummary: 'Tailored.' },
+  cult_record_fact_check: { jobId: 'cj_1', resumeSha256: 'a'.repeat(64), verdict: 'verified', findings: 'True.' }
+}
+
+describe('the chat bridge of a cult member (DM-1243)', () => {
+  it('lists the Magos and the acolyte cult tools by the descriptor\'s cultRole, with the extension\'s definitions, and none without a role', async () => {
+    const magos = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'magos').descriptor, DM_SESSION_TOKEN: TOKEN })
+    const acolyte = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'acolyte').descriptor, DM_SESSION_TOKEN: TOKEN })
+    const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
+    const magosTools = (await magos.client.listTools()).tools
+    expect(magosTools.map((tool) => tool.name)).toEqual([...BRIDGE_BASE, ...MAGOS_CULT_TOOLS])
+    for (const tool of cultTools({} as never, JSON_SCHEMA_TYPES, 'magos')) {
+      expect(magosTools.find((listed) => listed.name === tool.name)).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.parameters })
+    }
+    expect((await acolyte.client.listTools()).tools.map((tool) => tool.name)).toEqual([...BRIDGE_BASE, ...ACOLYTE_CULT_TOOLS])
+    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(BRIDGE_BASE)
+    const refused = await plain.client.callTool({ name: 'cult_status', arguments: {} })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain('There is no tool "cult_status"')
+  })
+
+  it('runs each cult tool of either role as the dm command of its control-pipe cult operation, with its arguments', async () => {
+    for (const role of ['magos', 'acolyte'] as const) {
+      const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, role).descriptor, DM_SESSION_TOKEN: TOKEN })
+      for (const name of role === 'magos' ? MAGOS_CULT_TOOLS : ACOLYTE_CULT_TOOLS) {
+        const result = await client.callTool({ name, arguments: CULT_ARGS[name] })
+        expect(result.isError, name).toBeUndefined()
+        const text = textOf(result)
+        const operation = name === 'cult_shrine' ? 'cult_publish_shrine' : name
+        expect(CULT_OPERATION_NAMES).toContain(operation)
+        expect(JSON.parse(text.slice(DM_CALL_DATA_NOTE.length + 1)), name).toMatchObject({ argv: ['call', operation, '-'], input: CULT_ARGS[name], granted: true })
+      }
+    }
+  })
+
+  it('refuses a cult tool call with an unknown argument before running anything', async () => {
+    const spawn = vi.fn<DmClientDeps['spawn']>()
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'acolyte').descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
+    const refused = await client.callTool({ name: 'cult_conclude_service', arguments: { report: 'Done.', runId: 'cr_other' } })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain('Unknown argument "runId"')
+    expect(spawn).not.toHaveBeenCalled()
   })
 })
 

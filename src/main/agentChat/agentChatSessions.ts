@@ -1390,8 +1390,8 @@ class SessionManager {
     const { chat } = entry, { deps } = this
     const cli = deps.cliFor(chat.folder)
     const gamedev = reach === undefined ? await this.step(entry, deps.gamedevFor(folder)) : undefined
-    // A cult member starts only with the rules its launcher wrote (`cultMemberHost.ts`): a missing file fails the start.
-    const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
+    // A cult member starts only with the rules its launcher wrote in its own agent folder (`cultMemberHost.ts`): a missing file fails the start.
+    const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id, entry.protocol === 'antigravity' ? 'antigravity' : 'omp')) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
       nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach), mcpBridge: entry.protocol === 'antigravity' && reach === undefined,
