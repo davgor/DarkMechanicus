@@ -64,8 +64,13 @@ export interface RecheckRecords {
 
 export interface TrackedChangesInput {
   marker: ReconcileMarker
-  /** `statusPaths()`: the working tree against HEAD, with HEAD's commit (the end of the diff) and branch. */
+  /** `statusPaths()`: the working tree against HEAD, with HEAD's commit (the end of the diff). */
   status: GitStatusPaths
+  /**
+   * `GitAdapter.head()`'s branch, null for none: the source the reconcile records `META_KEYS.checkoutBranch` from. Not
+   * `status.branch`, which in a folder without its own `.git` (a Forge World member) names the enclosing repository's.
+   */
+  branch: string | null
   /** `META_KEYS.checkoutBranch` as stored: null when never recorded, `''` for "no branch". */
   recordedBranch: string | null
   /** Whether `marker.baseCommit` is an ancestor of `status.head` (`isAncestor`); null when git could not say. */
@@ -152,7 +157,7 @@ function changes(input: TrackedChangesInput): GitPathChange[] | FullReason {
   if (status.head === null) return 'unborn_head'
   const dirtyPaths = input.marker.dirtyPaths
   if (dirtyPaths === null) return 'no_marker'
-  const reason = markerFallback(input.marker, input.recordedBranch, status.branch) ?? historyFallback(input, status.head)
+  const reason = markerFallback(input.marker, input.recordedBranch, input.branch) ?? historyFallback(input, status.head)
   if (reason !== null) return reason
   return [
     ...(input.diff?.ok === true ? input.diff.paths : []),

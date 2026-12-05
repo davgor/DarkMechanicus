@@ -1,9 +1,10 @@
 /* The Antics stage fills its surface (a folder GUI chat, or the epic Agent tab's stage) behind every pane. The surface
    is positioned but makes no stacking context of its own (no isolation, no z-index), so a dialog rendered inside it
    (the tab strip's Stop and Start-or-reopen dialogs) still stacks against the whole page. The stage is the surface's
-   first child at z-index 0; every later child is positioned with z-index auto, so it paints after the stage, and any
-   z-index inside a pane (menus, popovers, docked cards) keeps its place in the page as before. The backdrop sits on the
-   floor line the scene map lays out (`layoutScene`: cover, bottom-aligned). */
+   first child at z-index 0 and its speech bubble layer the second, also at z-index 0; every later child is positioned
+   with z-index auto, so it paints after both, and any z-index inside a pane (menus, popovers, docked cards) keeps its
+   place in the page as before. The backdrop sits on the floor line the scene map lays out (`layoutScene`: cover,
+   bottom-aligned). */
 .antics-stage {
   position: absolute;
   inset: 0;
@@ -55,26 +56,18 @@
   pointer-events: none;
 }
 
-/* The speech bubble layer (DM-1085): the stage's sibling, over the whole surface like the stage but above the panes'
-   glass (z-index 1 beats every z-index auto pane), so a line is never blurred. Decoration like the stage: aria-hidden,
-   no pointer events, nothing in it focusable. A popup's own z-index does not reach it: a glass pane's backdrop-filter
-   makes the pane a stacking context, so a menu inside (the composer's model menu, the Browser rail's Sites and camera
-   popovers) stacks only within its pane, which sits at z-index auto. The rule below lifts that pane over the layer. */
+/* The speech bubble layer (DM-1085, DM-1211): part of the scene, over the whole surface like the stage. It is the
+   stage's next sibling at z-index 0, so it paints over the stage's art and dooders and under every later child: each
+   glass pane (header, tab strip, transcript, composer, rail, docked cards) with its menus and popovers, and every
+   dialog, paints over it. A bubble under a pane is covered by that pane's glass like the dooder below it; in the open
+   floor band it reads clear. Decoration like the stage: aria-hidden, no pointer events, nothing in it focusable. */
 .antics-bubbles {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 0;
   overflow: hidden;
   pointer-events: none;
   user-select: none;
-}
-
-/* A glass pane on an Antics surface whose popup is open (its trigger: aria-haspopup with aria-expanded="true") paints
-   above the bubble layer, so a bubble never covers the open menu or popover. Dialogs render outside the panes and keep
-   their own stacking. */
-:where(.agent-chat, .eap) :is(.glass, .glass-strong):has([aria-haspopup][aria-expanded='true']) {
-  position: relative;
-  z-index: 2;
 }
 
 /* One line, placed over its speaker's head by AnticsBubble.tsx (`placeBubble`), its tail at --antics-tail-x. */

@@ -27,13 +27,15 @@ const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
 /**
  * The Antics states, each captured at 1024x768 and 1440x900: the Magos's folder cast, the epic Agent tab, a planner's
- * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (alone and under the open
- * model menu), a poke, reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a
- * visitor and saluting once its fix is available.
+ * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (in a folder chat and on the
+ * epic Agent tab, in the open floor band and reaching under the transcript pane, and under the open model menu), a poke,
+ * reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a visitor and saluting once its
+ * fix is available.
  */
 export const ANTICS_CAPTURES = Object.freeze([
-  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
-  'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
+  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-epic',
+  'antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic', 'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off',
+  'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
 ])
 /**
  * DM-1176's floor anchor states, each captured at 1024x768 and 1440x900: the floor on the composer with the transcript
@@ -67,16 +69,20 @@ export const DESKTOP_CONTROL_CAPTURES = Object.freeze([
 export const DESKTOP_LOCK_CAPTURES = Object.freeze([
   'desktop-locked-checkpoint', 'desktop-locked-kanban', 'desktop-locked-origin', 'desktop-locked-elsewhere'
 ])
-/** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
+/**
+ * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
+ * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
+ */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
   'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
   'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
   'agent-planners', 'chat-rail-legacy', 'chat-watch-only',
-  'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
+  'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+  'question-html-form-1024', 'question-html-form-1440', 'question-form-decline-1024', 'question-form-decline-1440',
   'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
@@ -209,8 +215,8 @@ const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'chat-watch-only', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
-  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, 'desktop-locked-kanban'
+  'antics-bubble-behind-pane', 'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor',
+  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, 'desktop-locked-kanban'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -250,6 +256,22 @@ const GLASS_STAGE_CHECKS = [
     (o) => JSON.stringify([o.railWidth, o.railRightOfStage])],
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
+]
+/**
+ * The transcript's least height beside a docked prompt card, in px: agentChat.css's `--agent-transcript-min` (DM-1064).
+ * Four transcript lines inside the pane's 20 px padding (96 px held two), and the most on the 8 px grid that keeps
+ * every docked card's own acceptance: question-multi's two checked options at 1280x800 and question-form's first
+ * question with both its defaults at 1024x768.
+ */
+export const TRANSCRIPT_MIN_PX = 128
+/**
+ * A docked question or approval card (DM-1064): the transcript beside it keeps `TRANSCRIPT_MIN_PX` (and declares that
+ * minimum), and the card's answer, its Submit or every approval button, shows inside the card and the window.
+ */
+const DOCKED_CARD_CHECKS = [
+  [`the transcript keeps at least its ${TRANSCRIPT_MIN_PX} px minimum beside the docked card`, (o) => o.dockedCard?.transcriptMin === TRANSCRIPT_MIN_PX
+    && o.dockedCard.transcriptHeight >= TRANSCRIPT_MIN_PX, (o) => JSON.stringify(o.dockedCard)],
+  ['Submit in view', (o) => o.dockedCard?.submitInView === true, (o) => JSON.stringify(o.dockedCard)]
 ]
 /** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
 export const VISIBLE_SHARE = 0.5
@@ -329,32 +351,52 @@ const REPAIR_CHECKS = [
 /** The least WCAG contrast of a bubble's text on its fill: AA for body text. */
 export const BUBBLE_CONTRAST = 4.5
 /**
- * The speech bubble state's checks (DM-1085): a bubble shown over a dooder standing in the floor band, in a layer above
- * the glass (the stage's next sibling at z-index 1) that is decoration only (aria-hidden, no pointer events), its line
- * plain text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker.
+ * The speech bubble states' checks (DM-1085, DM-1211): a bubble shown over a dooder standing in the floor band, in a
+ * layer that is part of the scene (the stage's next sibling at z-index 0, behind every glass pane: a hit test at each
+ * pane's centre lands on the pane, not the layer) and decoration only (aria-hidden, no pointer events), its line plain
+ * text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker, and clear
+ * in the open band (only transparent containers over its centre).
  */
-const BUBBLE_CHECKS = [
-  ['the bubble layer follows the stage above the glass: z-index 1, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
-    && o.bubble.layer.zIndex === '1' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
+const BUBBLE_LAYER_CHECKS = [
+  ['the bubble layer follows the stage at its level: z-index 0, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
+    && o.bubble.layer.zIndex === '0' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
   (o) => JSON.stringify(o.bubble?.layer)],
+  ['every glass pane paints over the bubble layer: each pane’s centre hits the pane, not the layer', (o) => o.bubble?.panes?.count > 0
+    && Array.isArray(o.bubble.panes.covered) && o.bubble.panes.covered.length === 0, (o) => JSON.stringify(o.bubble?.panes)]
+]
+/** A shown bubble's line and placement: plain text over a dooder standing in the floor band (its catwalk included). */
+const BUBBLE_LINE_CHECKS = [
   ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
     && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
   ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
-    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])],
-  [`the bubble text is legible above the glass: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and the bubble is the topmost element at its centre`,
-    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.topmost === true,
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])]
+]
+const BUBBLE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
+  [`the bubble text is legible in the open band: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and nothing but transparent containers over its centre`,
+    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.clear === true,
     (o) => JSON.stringify(o.bubble?.legibility)]
 ]
 /**
- * The open-menu-over-bubble state's checks (DM-1085): the composer's model menu is open over a shown bubble, and a hit
- * test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the glass pane owning
- * an open popup is lifted above the bubble layer).
+ * The open-menu-over-bubble state's checks (DM-1085, DM-1211): the composer's model menu is open over a shown bubble,
+ * and a hit test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the bubble
+ * layer sits behind the composer's glass pane and everything in it).
  */
 const MENU_OVER_BUBBLE_CHECKS = [
   ['the open model menu overlaps a shown speech bubble', (o) => o.menuOverBubble?.overlap === true && o.menuOverBubble.items > 0,
     (o) => JSON.stringify(o.menuOverBubble)],
   ['every visible menu item’s centre hits the menu, not the bubble', (o) => Array.isArray(o.menuOverBubble?.covered)
     && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
+]
+/**
+ * The bubble-behind-pane states' checks (DM-1211): the Magos's line, placed over its head in its layer behind the glass,
+ * reaches at least 8 px up under a glass pane (the transcript pane), and a hit test at the centre of that overlap lands
+ * on the pane, never the bubble: the pane's glass and text paint over the bubble as over the dooder under it.
+ */
+const BUBBLE_BEHIND_PANE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
+  ['a shown speech bubble reaches at least 8 px under a glass pane', (o) => o.bubbleBehindPane?.overlap >= 8,
+    (o) => JSON.stringify(o.bubbleBehindPane)],
+  ['the glass pane paints over the bubble: a hit test in their overlap lands on the pane', (o) => o.bubbleBehindPane?.hit === 'pane',
+    (o) => JSON.stringify(o.bubbleBehindPane)]
 ]
 /**
  * The poke state's checks (DM-1086): the stage's own listener took a press on empty backdrop space it found by a scan
@@ -853,7 +895,10 @@ const STATE_CHECKS = {
   'antics-wave': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), playing('inquisitor', 'wave')],
   'antics-stumble': [...anticsStageChecks('folder', FOLDER_CAST, 'working failed working working'), playing('acolyte', 'stumble')],
   'antics-bubble': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...BUBBLE_CHECKS],
-  'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
+  'antics-bubble-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_CHECKS],
+  'antics-bubble-behind-pane': [...anticsStageChecks('folder', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
+  'antics-bubble-behind-pane-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
+  'antics-bubble-menu': [...BUBBLE_LAYER_CHECKS, ...MENU_OVER_BUBBLE_CHECKS],
   'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
   'antics-off': ANTICS_OFF_CHECKS,
   'antics-still': ANTICS_STILL_CHECKS,
@@ -878,7 +923,8 @@ const STATE_CHECKS = {
     ['the Magos tab is selected and joined to the glass header', (o) => matches(o.agentTabs?.tabs?.find((tab) => tab.selected)?.name, /^Magos(?:,|$)/)
       && o.agentTabs.activeJoined === true, (o) => JSON.stringify(o.agentTabs)],
     ['the docked approval card is frosted glass', (o) => matches(o.cardHeading, /wants to run/) && frosted(o.glass?.card),
-      (o) => JSON.stringify(o.glass?.card)]
+      (o) => JSON.stringify(o.glass?.card)],
+    ...DOCKED_CARD_CHECKS
   ],
   'agent-glass-solid': [
     ['the page matches reduced transparency', (o) => o.glass?.reducedTransparency === true, (o) => JSON.stringify(o.glass?.reducedTransparency)],
@@ -943,11 +989,11 @@ const STATE_CHECKS = {
     (o) => JSON.stringify(o.questionCard)],
     ['an enabled Submit', (o) => o.questionCard?.submitEnabled === true, (o) => JSON.stringify(o.questionCard)],
     ['two options checked', (o) => o.checkedCount === 2, (o) => JSON.stringify(o.checkedCount)],
-    ['both checked options in view in the option list', (o) => JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]',
-      (o) => JSON.stringify(o.questionCard)],
-    ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
-    ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
-      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)],
+    ['both checked options in view in the option list (in a window under 800 px tall, Lint in view and the list scrolling)',
+      (o) => (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height
+        ? o.questionCard?.checkedInView?.[0] === 'Lint' && o.questionCard.choicesScroll === true
+        : JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'), (o) => JSON.stringify(o.questionCard)],
+    ...DOCKED_CARD_CHECKS,
     ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
       (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]
   ],
@@ -1009,6 +1055,24 @@ const STATE_CHECKS = {
       && o.singleCard.otherLast === true && Math.abs(o.singleCard.otherIndent) <= 1, (o) => JSON.stringify(o.singleCard)],
     ['the first option chosen and Submit enabled', (o) => o.singleCard?.checked?.length === 1 && o.singleCard.checked[0]?.startsWith('The sprint integration branch')
       && o.singleCard.submitEnabled === true, (o) => JSON.stringify(o.singleCard?.checked)]
+  ],
+  'question-html-form': [
+    ['one docked glass-strong card headed Answer 6 questions with its Submit enabled, reading 6 of 6 answered',
+      (o) => o.formCard?.cards === 1 && o.formCard.glassStrong === true && o.formCard.heading === 'Answer 6 questions'
+        && o.formCard.submits === 1 && o.formCard.submitEnabled === true && o.formCard.count === '6 of 6 answered', (o) => JSON.stringify(o.formCard)],
+    ['the six fieldsets titled by their numbered legends: radio, radio, checkbox, radio, radio, checkbox',
+      (o) => o.formCard?.legends?.length === 6 && o.formCard.legends.every((legend, index) => legend?.startsWith(`${index + 1}. `))
+        && JSON.stringify(o.formCard.kinds) === '["radio","radio","checkbox","radio","radio","checkbox"]',
+      (o) => JSON.stringify([o.formCard?.legends, o.formCard?.kinds])],
+    ['the agent’s defaults checked: one per radio group, three extras and all six assumptions',
+      (o) => JSON.stringify(o.formCard?.checked?.map((labels) => labels.length)) === '[1,1,3,1,1,6]', (o) => JSON.stringify(o.formCard?.checked)],
+    ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)]
+  ],
+  'question-form-decline': [
+    ['a docked question headed that the form cannot be shown here, Decline its only option, chosen, and one enabled Submit',
+      (o) => o.singleCard?.heading === "The agent's form cannot be shown here" && JSON.stringify(o.singleCard.buttons) === '["Submit"]'
+        && o.singleCard.list?.rows === 1 && JSON.stringify(o.singleCard.checked) === '["Decline"]' && o.singleCard.submitEnabled === true,
+      (o) => JSON.stringify(o.singleCard)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,

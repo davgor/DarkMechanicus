@@ -213,7 +213,7 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 
 ### Antics speech bubble (DM-1085)
 
-The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn above the panes' glass with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
+The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn in the scene behind the panes' glass (DM-1211) with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
 
 | Token | Today | Proposed | Role |
 |---|---|---|---|

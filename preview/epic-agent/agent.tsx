@@ -4,6 +4,7 @@ import '../../src/renderer/src/settings/settings.css'
 import type { AgentChatSnapshot, AttentionItem, ChatEvent, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
+import ompFormPrompts from '../../src/main/agentChat/__fixtures__/omp/ask_form_prompts.json'
 import codexModelsGolden from '../../src/main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
 import type { Callsign } from '../../src/shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../src/shared/agents/chat'
@@ -463,6 +464,18 @@ function singleQuestion(): AgentChatSnapshot {
   }
 }
 
+/**
+ * DM-1213: OMP 19.4's HTML ask forms as `ompProtocol.ts` holds them (its test pins the same JSON): the recorded
+ * six-question planning form with its context text above the fields, and a form whose controls sit in a table, offered
+ * only as Decline below the table's text.
+ */
+function htmlFormQuestion(): AgentChatSnapshot {
+  return { ...formQuestion(), pending: ompFormPrompts.planning as PendingPrompt }
+}
+function declinedFormQuestion(): AgentChatSnapshot {
+  return { ...formQuestion(), pending: ompFormPrompts.declined.prompt as PendingPrompt }
+}
+
 // DM-1103: a Codex GUI chat's snapshots, shaped as `codexProtocol.ts` translates the app-server goldens (a `shell` card
 // per `commandExecution`, the `Run a command` approval with its three answers, a multi-question `requestUserInput` as
 // one form of required single-choice fields), on GPT-6.2-Astra at Medium as the goldens' `thread/start` reports.
@@ -893,10 +906,10 @@ function bandObservations(stage: HTMLElement): Record<string, unknown> {
 }
 
 /**
- * The shown speech bubble (DM-1085): its layer's place above the glass (a sibling of the stage at z-index 1, aria-hidden,
- * no pointer events), its line, its box and placement, its speaker's role, box and whether it stands in the floor
- * band, and its legibility over the glass. `placed`: shown, inside the window and the scene column, its tail over its
- * speaker. Null with no bubble shown.
+ * The shown speech bubble (DM-1085, DM-1211): its layer's place in the scene (the stage's next sibling at z-index 0,
+ * aria-hidden, no pointer events) and the glass panes over it, its line, its box and placement, its speaker's role, box
+ * and whether it stands in the floor band, and its legibility there. `placed`: shown, inside the window and the scene
+ * column, its tail over its speaker. Null with no bubble shown.
  */
 function bubbleObservations(): Record<string, unknown> | null {
   const layer = $('.antics-bubbles')
@@ -910,6 +923,7 @@ function bubbleObservations(): Record<string, unknown> | null {
     text: bubble.textContent, elements: bubble.children.length, placement: bubble.dataset.placement,
     layer: { zIndex: style.zIndex, pointerEvents: style.pointerEvents, ariaHidden: layer.getAttribute('aria-hidden'),
       afterStage: layer.parentElement === stage.parentElement && layer.previousElementSibling === stage },
+    panes: panesOverBubbles(layer),
     box: { left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), bottom: Math.round(box.bottom) },
     speaker: actor === undefined ? null : speakerObservations(actor, stage),
     placed: actor !== undefined && bubblePlaced(bubble, actor, stage),
@@ -932,20 +946,48 @@ function luminance({ r, g, b }: { r: number; g: number; b: number }): number {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
+/** Whether nothing of `element` itself paints at a point it covers: no fill, no image, no backdrop filter. */
+function transparentBox(element: Element): boolean {
+  const style = getComputedStyle(element)
+  return rgbaOf(style.backgroundColor).a === 0 && style.backgroundImage === 'none' && style.backdropFilter === 'none'
+}
+
 /**
- * Whether the bubble's text reads above the glass: its fill's alpha, the WCAG contrast of its text on that fill, and
- * whether a hit test at its centre lands on the bubble (nothing paints over it). The layer takes no pointer events, so
- * for this one synchronous test it takes them, then gives them up again.
+ * Whether the bubble's text reads in the open floor band: its fill's alpha, the WCAG contrast of its text on that fill,
+ * and whether only transparent containers lie over its centre (`over` names anything else, such as a glass pane: the
+ * bubble sits behind the panes, DM-1211). The layer takes no pointer events, so for this one synchronous test it takes
+ * them, then gives them up again.
  */
-function bubbleLegibility(layer: HTMLElement, bubble: HTMLElement): { fillAlpha: number; contrast: number; topmost: boolean } {
+function bubbleLegibility(layer: HTMLElement, bubble: HTMLElement): { fillAlpha: number; contrast: number; clear: boolean; over: string[] } {
   const style = getComputedStyle(bubble)
   const fill = rgbaOf(style.backgroundColor)
   const [light, dark] = [luminance(rgbaOf(style.color)), luminance(fill)].sort((x, y) => y - x)
   const box = bubble.getBoundingClientRect()
   layer.style.pointerEvents = 'auto'
   try {
-    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-    return { fillAlpha: fill.a, contrast: Math.round((light + 0.05) / (dark + 0.05) * 100) / 100, topmost: hit !== null && bubble.contains(hit) }
+    const hits = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    const at = hits.findIndex((hit) => bubble.contains(hit))
+    const over = (at === -1 ? hits : hits.slice(0, at)).filter((hit) => !transparentBox(hit)).map((hit) => String(hit.className))
+    return { fillAlpha: fill.a, contrast: Math.round((light + 0.05) / (dark + 0.05) * 100) / 100, clear: at !== -1 && over.length === 0, over }
+  } finally {
+    layer.style.pointerEvents = ''
+  }
+}
+
+/**
+ * The glass panes over the bubble layer (DM-1211): with the layer taking pointer events for one synchronous hit test,
+ * the centre of each glass pane shown in the window on the layer's surface must hit that pane (or what lies on it),
+ * never the layer. `covered` names each pane whose centre hit the layer instead, as when the layer sat above the glass.
+ */
+function panesOverBubbles(layer: HTMLElement): { count: number; covered: string[] } {
+  const centres = [...layer.parentElement!.querySelectorAll<HTMLElement>('.glass, .glass-strong')].map((pane) => {
+    const box = pane.getBoundingClientRect()
+    return { pane, x: box.left + box.width / 2, y: box.top + box.height / 2, shown: box.width > 0 && box.height > 0 }
+  }).filter(({ x, y, shown }) => shown && x > 0 && y > 0 && x < innerWidth && y < innerHeight)
+  layer.style.pointerEvents = 'auto'
+  try {
+    const covered = centres.filter(({ x, y }) => layer.contains(document.elementFromPoint(x, y))).map(({ pane }) => pane.className)
+    return { count: centres.length, covered }
   } finally {
     layer.style.pointerEvents = ''
   }
@@ -990,6 +1032,72 @@ function menuOverBubble(): { overlap: boolean; items: number; covered: string[] 
     const covered = centres.filter(({ x, y }) => !menu.contains(document.elementFromPoint(x, y)))
       .map(({ name, x, y }) => `${name} -> ${document.elementFromPoint(x, y)?.className ?? 'nothing'}`)
     return { overlap, items: centres.length, covered }
+  } finally {
+    layer.style.pointerEvents = ''
+  }
+}
+
+/**
+ * How far the top of the bubble shown on `stage`'s surface reaches above the floor band's top, up under the transcript
+ * pane whose bottom it is (px; 0 or less: the bubble stays in the band); null with no bubble shown or no band.
+ */
+function bubbleReach(stage: HTMLElement): number | null {
+  const bubble = $('.antics-bubbles > .antics-bubble', stage.parentElement!)
+  const band = floorBand(stage)
+  if (bubble === null || bubble.style.visibility === 'hidden' || band === undefined) return null
+  return band.getBoundingClientRect().top - bubble.getBoundingClientRect().top
+}
+
+/**
+ * How far up under the transcript pane the behind-pane seeks hold a bubble (px): twice the 8 px overlap the capture's
+ * behind-pane check asks for, so the held frame clears it.
+ */
+const UNDER_PANE = 16
+
+/**
+ * With a seeking state's frames parked, waits for the stage's first bubble (its speaker and line are seeded per chat),
+ * then runs the scene on (`seekScene`; the stage places the bubble over its speaker after each frame) until the bubble's
+ * reach over the floor band (`bubbleReach`) is one `held` takes. The seek runs synchronously inside the bubble's 4 s,
+ * so the held frame still shows it.
+ */
+async function seekBubble(surface: string, label: string, held: (reach: number) => boolean): Promise<void> {
+  await until(() => $(`${surface} > .antics-bubbles > .antics-bubble`), 'the stage’s first speech bubble')
+  seekScene(surface, label, (stage) => {
+    const reach = bubbleReach(stage)
+    return reach !== null && held(reach)
+  })
+}
+
+/** Whether the shown bubble is placed over a dooder in the floor band with nothing but transparent containers over it. */
+function bubbleInOpenBand(): boolean {
+  const bubble = bubbleObservations()
+  const legibility = bubble?.legibility
+  return bubble?.placed === true && typeof legibility === 'object' && legibility !== null && 'clear' in legibility && legibility.clear === true
+}
+
+/**
+ * The shown bubble under a glass pane (DM-1211): the pane its box overlaps most, how many px of the bubble's height lie
+ * under it, and what a hit test at the centre of that overlap finds while the bubble layer takes pointer events (for this
+ * one synchronous test): `pane` when the pane (or what lies on it) paints over the bubble, `bubble` when the bubble paints
+ * over the pane. Null with no bubble shown or none under a pane.
+ */
+function bubbleBehindPane(): { pane: string; overlap: number; hit: string } | null {
+  const layer = $('.antics-bubbles')
+  const bubble = layer === null ? null : $('.antics-bubble', layer)
+  if (layer === null || bubble === null || bubble.style.visibility === 'hidden') return null
+  const box = bubble.getBoundingClientRect()
+  const under = [...layer.parentElement!.querySelectorAll<HTMLElement>('.glass, .glass-strong')].map((pane) => {
+    const rect = pane.getBoundingClientRect()
+    const [left, right] = [Math.max(box.left, rect.left), Math.min(box.right, rect.right)]
+    const [top, bottom] = [Math.max(box.top, rect.top), Math.min(box.bottom, rect.bottom)]
+    return { pane, left, right, top, bottom, area: Math.max(0, right - left) * Math.max(0, bottom - top) }
+  }).sort((first, second) => second.area - first.area)[0]
+  if (under === undefined || under.area === 0) return null
+  layer.style.pointerEvents = 'auto'
+  try {
+    const hit = document.elementFromPoint((under.left + under.right) / 2, (under.top + under.bottom) / 2)
+    return { pane: under.pane.className, overlap: Math.round(under.bottom - under.top),
+      hit: hit === null ? 'nothing' : bubble.contains(hit) ? 'bubble' : under.pane.contains(hit) ? 'pane' : String(hit.className) }
   } finally {
     layer.style.pointerEvents = ''
   }
@@ -1451,21 +1559,71 @@ const agentStates: Record<string, StateDef> = {
       seekScene('section.agent-chat', 'the failed Acolyte stumbling', (stage) => actorsOf(stage, 'acolyte')[0]?.dataset.action === 'stumble')
     }
   },
-  // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, above the glass.
+  // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, behind the glass,
+  // held on a frame where the bubble stays in the open band (DM-1211).
   'antics-bubble': {
     mount: 'chat',
     chatId: 'fixture-cast',
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsBubbleSnapshot() } },
     reach: async () => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
-      await until(() => bubbleObservations()?.placed, 'a speech bubble placed over a dooder in the floor band')
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await seekBubble('section.agent-chat', 'a bubble in the open floor band', (reach) => reach <= 0)
+      await until(bubbleInOpenBand, 'a speech bubble placed over a dooder in the open floor band')
+    }
+  },
+  // DM-1211: the epic Agent tab's Magos saying a line, held on a frame where its bubble stays in the open floor band,
+  // behind the tab strip, the selected chat's panes and the rail like the stage itself.
+  'antics-bubble-epic': {
+    mount: 'epic',
+    seek: true,
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await settledCast('section.eap', 'magos')
+      await seekBubble('section.eap', 'the Magos’s bubble in the open floor band', (reach) => reach <= 0)
+      await until(bubbleInOpenBand, 'a speech bubble placed over the Magos in the open floor band')
+    }
+  },
+  // DM-1211: the Magos alone in a folder chat, held on a frame where it stands high enough (on the catwalk or a ladder)
+  // that its bubble reaches `UNDER_PANE` px or more up under the transcript pane, whose glass and text paint over its top.
+  'antics-bubble-behind-pane': {
+    mount: 'chat',
+    seek: true,
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: transcriptSnapshot() } },
+    reach: async () => {
+      await chatLoaded()
+      await settledCast('section.agent-chat', 'magos')
+      await seekBubble('section.agent-chat', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= UNDER_PANE)
+      await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
+    }
+  },
+  // DM-1211: the same on the epic Agent tab: the Magos's bubble reaching up under the selected chat's transcript pane.
+  'antics-bubble-behind-pane-epic': {
+    mount: 'epic',
+    seek: true,
+    seed: (context) => {
+      snapshot(context, { ...scenarios.empty.snapshot, items: conversation })
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }, { ...PLANNER, agent: 'omp' }]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
+      await chatLoaded()
+      await settledCast('section.eap', 'magos')
+      await seekBubble('section.eap', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= UNDER_PANE)
+      await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
     }
   },
   // DM-1085: a bubble over the floor band while the composer's model menu is open upward over it: the menu paints above
-  // the bubble layer (its glass pane is lifted while the popup is open). The cast is reached before the menu opens, since
-  // the open menu covers some dooders.
+  // the bubble layer, which sits behind the composer's glass pane (DM-1211). The cast is reached before the menu opens,
+  // since the open menu covers some dooders.
   'antics-bubble-menu': {
     mount: 'models',
     chatId: 'fixture-cast',
@@ -1659,6 +1817,7 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await until(() => $('aside.rr.glass[data-collapsed="false"]') && $('.agent-prompt.glass[role="alertdialog"]'), 'the open glass rail and docked approval card')
+      await floorSettled('section.eap')
     }
   },
   'question-multi': {
@@ -1672,6 +1831,8 @@ const agentStates: Record<string, StateDef> = {
           .find((row) => text(row.querySelector('.agent-prompt-check-label')) === label)?.querySelector('input') ?? null, `the ${label} checkbox`))
       }
       await until(() => text($('.agent-prompt-count')) === '2 selected', '2 selected')
+      // The floor band re-measures once the card docks (DM-1064's transcript height is read beside the settled card).
+      await floorSettled('section.eap')
     }
   },
   'question-form': {
@@ -1712,6 +1873,36 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await openAgentTab()
       click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked radio list'))
+      await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
+    }
+  },
+  // DM-1213: OMP 19.4's recorded planning form docked in the run's Magos as a Skitarii chat, its defaults answering all
+  // six questions.
+  'question-html-form': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, htmlFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked planning form')
+      await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '6 of 6 answered', '6 of 6 answered')
+      await floorSettled('section.eap')
+    }
+  },
+  // DM-1213: a form main cannot show, in the same Skitarii chat, Decline chosen.
+  'question-form-decline': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, declinedFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
+    reach: async () => {
+      await openAgentTab()
+      click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked Decline option'))
       await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
     }
   },
@@ -2572,6 +2763,21 @@ function boxInside(inner: DOMRect, outer: DOMRect): boolean {
   return inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1 && inner.left >= outer.left - 1 && inner.right <= outer.right + 1
 }
 
+/** Whether `element` lies wholly inside `within` and inside the window. */
+function shownIn(element: HTMLElement, within: HTMLElement): boolean {
+  const box = element.getBoundingClientRect()
+  return boxInside(box, within.getBoundingClientRect()) && boxInside(box, new DOMRect(0, 0, window.innerWidth, window.innerHeight))
+}
+
+/** The height of the transcript beside a docked card and the minimum it declares (`--agent-transcript-min`). */
+function transcriptBeside(card: HTMLElement | null): { transcriptHeight: number | null; transcriptMin: number | null } {
+  const transcript = card?.closest('.agent-chat')?.querySelector<HTMLElement>('.agent-chat-scroll') ?? null
+  return {
+    transcriptHeight: transcript === null ? null : Math.round(transcript.getBoundingClientRect().height),
+    transcriptMin: transcript === null ? null : parseFloat(getComputedStyle(transcript).getPropertyValue('--agent-transcript-min'))
+  }
+}
+
 /**
  * Which checked options and whether Submit show in the card, and the transcript's height beside it against its minimum.
  * The scrolling list is a form's fields, else a multi question's options.
@@ -2580,15 +2786,31 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
   const list = form.querySelector<HTMLElement>('.agent-prompt-fields, .agent-prompt-choices')
   const card = form.closest<HTMLElement>('.agent-prompt')
-  const transcript = card?.closest('.agent-chat')?.querySelector<HTMLElement>('.agent-chat-scroll') ?? null
-  const viewport = new DOMRect(0, 0, window.innerWidth, window.innerHeight)
-  const shown = (element: HTMLElement, within: HTMLElement): boolean =>
-    boxInside(element.getBoundingClientRect(), within.getBoundingClientRect()) && boxInside(element.getBoundingClientRect(), viewport)
   return {
-    checkedInView: list === null ? [] : checkedRows.filter((row) => shown(row, list)).map((row) => text(row.querySelector('.agent-prompt-check-label'))),
-    submitInView: submit === null || card === null ? null : shown(submit, card),
-    transcriptHeight: transcript === null ? null : Math.round(transcript.getBoundingClientRect().height),
-    transcriptMin: transcript === null ? null : parseFloat(getComputedStyle(transcript).getPropertyValue('--agent-transcript-min'))
+    checkedInView: list === null ? [] : checkedRows.filter((row) => shownIn(row, list)).map((row) => text(row.querySelector('.agent-prompt-check-label'))),
+    submitInView: submit === null || card === null ? null : shownIn(submit, card),
+    ...transcriptBeside(card)
+  }
+}
+
+/**
+ * The prompt card docked under the transcript (DM-1064), whatever it asks: its kind (`approval`, `single`, `multi` or
+ * `form`), its height, whether its answer is in view in the card and the window (Submit, or every answer button of an
+ * approval), the transcript's height beside it against its declared minimum, and the window's size; null without one.
+ */
+function dockedCardObservations(): Record<string, unknown> | null {
+  const card = $('.agent-chat-main > .agent-prompt[role="alertdialog"]')
+  if (card === null) return null
+  const answers = [...card.querySelectorAll<HTMLElement>('button[type="submit"], .agent-prompt-options > button')]
+  const kind = card.classList.contains('agent-prompt-multi-card') ? 'multi' : card.classList.contains('agent-prompt-form-card') ? 'form'
+    : $('.agent-prompt-single', card) !== null ? 'single' : 'approval'
+  return {
+    kind,
+    cardHeight: Math.round(card.getBoundingClientRect().height),
+    answers: answers.map(text),
+    submitInView: answers.length > 0 && answers.every((answer) => shownIn(answer, card)),
+    ...transcriptBeside(card),
+    viewport: { width: window.innerWidth, height: window.innerHeight }
   }
 }
 
@@ -3326,8 +3548,8 @@ function siteCardObservations(card: HTMLElement | null, next: HTMLElement | null
  * frames run on the simulated clock (null for a state whose frames run as the browser paints).
  */
 function anticsSurfaceObservations(): Record<string, unknown> {
-  return { antics: anticsObservations(), bubble: bubbleObservations(), menuOverBubble: menuOverBubble(), poke: pokeObservations(),
-    backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames, anchorDock }
+  return { antics: anticsObservations(), bubble: bubbleObservations(), bubbleBehindPane: bubbleBehindPane(), menuOverBubble: menuOverBubble(),
+    poke: pokeObservations(), backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames, anchorDock }
 }
 
 function observe(state: string, context: Seeded | null): Record<string, unknown> {
@@ -3354,7 +3576,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
-    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(),
+    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(), dockedCard: dockedCardObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
     rolePicker: rolePickerObservations(), agentChoice: agentChoiceObservations(),
@@ -3523,11 +3745,13 @@ function techmarinePage(context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'question-html-form': true,
+  'question-form-decline': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
-  'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
+  'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-epic': true, 'antics-bubble-behind-pane': true,
+  'antics-bubble-behind-pane-epic': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
   'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,

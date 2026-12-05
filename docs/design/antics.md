@@ -271,10 +271,11 @@ doors. Pokes are off; bubbles keep coming over the still frame.
   to the next one's start, the first `BUBBLE_FIRST_MS` (6 s) after the stage opens. Dooders arriving, leaving or failing
   say nothing. The order is seeded per chat. No bubble while the stage is out of sight or not laid out.
 - **Rendering.** The line is plain React text: no Markdown, link, HTML or image is ever made of it. The bubble layer
-  (`.antics-bubbles`) is the stage's sibling at `z-index: 1`, above the panes' glass so the line is never blurred, and is
-  `aria-hidden` with no pointer events. The fill is `--antics-bubble` (`#2e2419`, opaque; `--ink` on it is 12.22:1). A
-  glass pane whose popup is open (`[aria-haspopup][aria-expanded='true']` inside it) is lifted to `z-index: 2`, so a
-  bubble never covers an open menu or popover.
+  (`.antics-bubbles`) is part of the scene (DM-1211): the stage's next sibling at `z-index: 0`, so it paints over the
+  stage's art and dooders and under every pane that follows it (header, tab strip, transcript, composer, rail, docked
+  cards) with their menus and popovers, and under every dialog. A bubble under a pane is covered by that pane's glass,
+  like the dooder under it; in the open floor band it reads clear. It is `aria-hidden` with no pointer events. The fill
+  is `--antics-bubble` (`#2e2419`, opaque; `--ink` on it is 12.22:1).
 
 ## Poke and fling (`poke.ts`, DM-1086)
 
@@ -301,8 +302,8 @@ While Antics is on, `styles.css` (`:where(.agent-chat, .eap)[data-backdrop='anti
 the surface into the Antics pane tint and lowers the blur: `--glass-bg` and `--glass-bg-pane` become
 `--glass-bg-pane-antics`, **`rgba(21, 18, 17, 0.86)`**, and `--glass-blur` becomes `--glass-blur-antics`, **4 px**
 (the revision 19 cap, so the scene reads through). Menus keep `--glass-bg-strong` (0.9). The panes keep their
-`backdrop-filter`, so each stays a stacking context (the bubble layer and the open-popup lift rely on it). The stage
-adds no dimming scrim. Gradient keeps the default 16 px blur and tints.
+`backdrop-filter`, so a dooder or a speech bubble behind a pane is blurred and tinted like the rest of the scene. The
+stage adds no dimming scrim. Gradient keeps the default 16 px blur and tints.
 
 **The contrast rule (blurred display, revision 24).** `--ink` and `--muted` must keep WCAG 4.5:1 over what the pane
 actually shows. Each layer of the contrast set (every scene layer, every actor sheet any role's `atlas.json` names, and
@@ -346,9 +347,10 @@ C2PA manifests are on the `antics-art-originals-s6` release. See the [Antics doc
   cast and seed. The verdict is **median against median**: Antics may add at most 5 points of one core over Gradient
   (`cpuVerdict`); every sample and spread goes to the verdict.
 - **Captures** (`node scripts/capture-agent-chat.mjs --out <dir>`, DM-1088): every Antics state at 1024×768 and
-  1440×900 (`ANTICS_CAPTURES`: folder, epic, Lexmechanic, wave, stumble, bubble, bubble over an open menu, poke, still,
-  off, and the Techmarine as lead, repairing and fixed), each with validated observations (roles, actions, boxes, feet
-  in the band, snapped offsets, bubble legibility).
+  1440×900 (`ANTICS_CAPTURES`: folder, epic, Lexmechanic, wave, stumble, bubble in a folder chat and on the epic Agent
+  tab, bubble under an open menu, poke, still, off, and the Techmarine as lead, repairing and fixed), each with
+  validated observations (roles, actions, boxes, feet in the band, snapped offsets, bubble legibility and the glass
+  panes painting over the bubble layer).
 
 ## Known gaps
 

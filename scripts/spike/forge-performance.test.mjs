@@ -153,7 +153,7 @@ it.each([
     const status = createGitAdapter(project.root).statusPaths()
     expect(status).toMatchObject({ ok: true, ...expectedStatus })
     const marker = { baseCommit: status.head, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
-    expect(trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: true, diff: null })).toMatchObject(expectedChanges)
+    expect(trackedChanges({ marker, status, branch: 'main', recordedBranch: 'main', isAncestor: true, diff: null })).toMatchObject(expectedChanges)
   })
 })
 
