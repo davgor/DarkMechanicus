@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import type { ImageTargetProps } from '../attachments/useImageAttach'
 import { Icon } from '../components/Icon'
-import { ComposerResizeHandles, useComposerSize } from './ComposerResize'
+import { COMPOSER_RESIZE } from './ComposerResize'
+import { EdgeResizeHandles, useEdgeResize } from './edgeResize'
 import './chatComposer.css'
 
 /** The keys, said once: the Send button's title and the text area's screen-reader note. */
@@ -64,7 +65,7 @@ function outgoing(text: string, { disabled, maxLength, attachments }: ChatCompos
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const { id, label, placeholder, agent, context, queued, maxLength, disabled, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
   const [text, setText] = useState('')
-  const resize = useComposerSize()
+  const resize = useEdgeResize<HTMLFormElement, HTMLTextAreaElement>(COMPOSER_RESIZE)
   const keysId = useId()
   // A second Enter can land before the parent re-renders with `acting`; one send at a time either way.
   const inFlight = useRef(false)
@@ -80,14 +81,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
   }
   return (
-    <form ref={resize.card} className="chat-composer glass" style={resize.size.width === null ? undefined : { width: resize.size.width }}
+    <form ref={resize.box} className="chat-composer glass" style={resize.boxStyle}
       {...attachments?.intake} onSubmit={(event) => { event.preventDefault(); void submit() }}>
       {error !== null && <p className="chat-composer-error" role="alert">{error}</p>}
       {attachments?.chips}
       <label className="sr-only" htmlFor={id}>{label}</label>
       <span className="sr-only" id={keysId}>{note === undefined ? SEND_KEYS : `${note} ${SEND_KEYS}`}</span>
-      <textarea ref={resize.area} className="chat-composer-input" id={id} value={text} maxLength={maxLength} rows={1} disabled={disabled}
-        style={{ height: resize.size.height }}
+      <textarea ref={resize.inner} className="chat-composer-input" id={id} value={text} maxLength={maxLength} rows={1} disabled={disabled}
+        style={resize.innerStyle}
         placeholder={placeholder} aria-describedby={keysId} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
@@ -107,7 +108,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           : <button className="chat-composer-send" type="submit" aria-label="Send" title={SEND_KEYS} aria-describedby={keysId}
             disabled={message === null || acting}><Icon name="arrow-up" size={16} strokeWidth={2} /></button>}
       </div>
-      <ComposerResizeHandles resize={resize} />
+      <EdgeResizeHandles resize={resize} />
     </form>
   )
 }
