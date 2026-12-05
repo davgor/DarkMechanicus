@@ -207,6 +207,12 @@ who holds control.
        closed, as with the hook). The limit stays above the largest gaps measured between a helper's periodic signals
        on this host: 1026 ms idle and 1047 ms at 100 % CPU, at a 1 s cadence (O:179-180). Heartbeats arriving even
        that late therefore never lock. A 1000 ms limit, about 4 heartbeats, would not clear the 1047 ms gap.
+     - **Start limit: 15 s** for a probe's first line. Windows PowerShell compiles the probe's C# before its first
+       tick, which takes seconds on a cold or loaded machine, so silence counts against the 1500 ms limit only after a
+       line. Until the first line the instance reads locked either way, and a human-only call made meanwhile waits for
+       it (the IPC guard waits for the first check) instead of being refused at 1500 ms. Past the start limit the first
+       check fails and such calls are refused; a later `free` line still unlocks. A first line later than 1500 ms is
+       logged with its delay.
 2. **Who holds it: an owner record.** After the mutex is held, the owning instance writes
    `%LOCALAPPDATA%\DarkMechanicus\desktop-control\owner.json` with `{pid, processStartTime, userData, folder, chatId,
    since}`. The location is per Windows user and outside every profile's `userData`. The record is display-only:

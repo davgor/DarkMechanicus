@@ -10,8 +10,15 @@ import { startMutexProbe, type MutexProbe, type MutexState } from './mutexProbe'
 // (`owner.json`) only names the holder for the lock note: with the mutex free it is stale whatever it contains and is
 // removed, and with the mutex held a missing or corrupt record still locks.
 
-/** A probe silent for longer than this reads as held (fail closed): 6 missed 250 ms ticks, above the 1047 ms gap. */
+/** A probe silent for longer than this after a line reads as held (fail closed): 6 missed 250 ms ticks, above the 1047 ms gap. */
 export const PROBE_SILENCE_LIMIT_MS = 1500
+/**
+ * How long a started probe may take to print its first line. Windows PowerShell compiles the probe's C# (`Add-Type`)
+ * before the first tick, which takes seconds on a cold or loaded machine, so the silence limit would decide the first
+ * check as failed while the probe is only starting. `held()` reads true until that line either way; past this limit the
+ * first check is decided as failed (`firstReport`) and a call waiting on it is refused.
+ */
+export const PROBE_START_LIMIT_MS = 15_000
 /** The first restart delay after the probe exits; it doubles with each exit in a row, up to `PROBE_RESTART_MAX_MS`. */
 export const PROBE_RESTART_MS = 500
 const PROBE_RESTART_MAX_MS = 30_000
@@ -50,8 +57,8 @@ export interface MachineOwner {
   /** The probe has exited `PROBE_FAILING_AFTER` times in a row without a line: the lock check keeps failing (held stays true). */
   probeFailing(): boolean
   /**
-   * Resolves once the probe's first check is decided: its first line, or the first failure (an exit, silence over the
-   * limit, dispose). Until then `held()` reads true only because nothing has been checked yet.
+   * Resolves once the probe's first check is decided: its first line, or the first failure (an exit, no line within
+   * `PROBE_START_LIMIT_MS` of its start, dispose). Until then `held()` reads true only because nothing has been checked yet.
    */
   firstReport(): Promise<void>
   /** The holder's record and lock note while `held()`; null (and a stale record removed) while free. */
@@ -130,15 +137,23 @@ class MachineOwnerState implements MachineOwner {
   /** Follows one probe until it exits; a line it reports after its exit is ignored. */
   private watchProbe(probe: MutexProbe): MutexProbe {
     let exited = false
+    let reported = false
+    const started = Date.now()
     probe.onState((state) => {
-      if (!exited && !this.disposed) this.observe(state)
+      if (exited || this.disposed) return
+      if (!reported) {
+        reported = true
+        const ms = Date.now() - started
+        if (ms > PROBE_SILENCE_LIMIT_MS) this.options.log?.(`The desktop-control mutex probe took ${ms} ms to report its first check.`)
+      }
+      this.observe(state)
     })
     probe.onExit(() => {
       if (exited) return
       exited = true
       this.probeExited()
     })
-    this.armSilence()
+    this.armSilence(PROBE_START_LIMIT_MS)
     return probe
   }
 
@@ -257,7 +272,7 @@ class MachineOwnerState implements MachineOwner {
       this.failing = false
       this.options.log?.('The desktop-control mutex probe reports again.')
     }
-    this.armSilence()
+    this.armSilence(PROBE_SILENCE_LIMIT_MS)
     if (state === 'free' && !this.cleanedAtStartup) {
       this.cleanedAtStartup = true
       void this.removeStale()
@@ -265,14 +280,14 @@ class MachineOwnerState implements MachineOwner {
     this.changed()
   }
 
-  /** Silence counts from creation until the first line, and from each line after; "over" the limit, so limit + 1. */
-  private armSilence(): void {
+  /** Silence counts from a probe's start until its first line (`limitMs` the start limit), and from each line after; "over" the limit, so limit + 1. */
+  private armSilence(limitMs: number): void {
     clearTimeout(this.silenceTimer)
     this.silenceTimer = setTimeout(() => {
       this.silent = true
       this.reportFirst()
       this.changed()
-    }, PROBE_SILENCE_LIMIT_MS + 1)
+    }, limitMs + 1)
   }
 
   private changed(): void {

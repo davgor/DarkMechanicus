@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EscHookAlreadyOwnedError, type EscHook } from './escHook'
-import { ANOTHER_WINDOW, PROBE_FAILING_AFTER, PROBE_RESTART_MS, PROBE_SILENCE_LIMIT_MS, createMachineOwner, type MachineOwner, type OwnerRecord } from './machineOwner'
+import { guardLockVerdict } from './lockClassification'
+import { ANOTHER_WINDOW, PROBE_FAILING_AFTER, PROBE_RESTART_MS, PROBE_SILENCE_LIMIT_MS, PROBE_START_LIMIT_MS, createMachineOwner, type MachineOwner, type OwnerRecord } from './machineOwner'
 import type { MutexProbe, MutexState } from './mutexProbe'
 
 interface FakeProbe extends MutexProbe {
@@ -146,7 +147,7 @@ describe('machineOwner firstReport', () => {
     expect([settled, owner.held()]).toEqual([true, false])
   })
 
-  it('settles firstReport when the probe exits or stays silent before any line, still reading held', async () => {
+  it('settles firstReport when the probe exits, or reports no line within the start limit, still reading held', async () => {
     const exiting = fakeProbe()
     const exited = ownerWith(exiting)
     exiting.end()
@@ -157,7 +158,7 @@ describe('machineOwner firstReport', () => {
     const silent = ownerWith(fakeProbe())
     let settled = false
     void silent.firstReport().then(() => { settled = true })
-    await vi.advanceTimersByTimeAsync(PROBE_SILENCE_LIMIT_MS)
+    await vi.advanceTimersByTimeAsync(PROBE_START_LIMIT_MS)
     expect(settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect([settled, silent.held()]).toEqual([true, true])
@@ -282,6 +283,68 @@ describe('machineOwner probe silence (fake timers)', () => {
     }
     expect(readings).toBe(9)
     expect(changes).toEqual([])
+  })
+})
+
+/** A starting owner over one fake probe: its logs, its `held()` changes, its firstReport, and the guard's verdict asked at once. */
+function slowStart() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  const logs: string[] = []
+  const probe = fakeProbe()
+  const owner = createMachineOwner({ userData: 'C:\\profiles\\a', ownerDir, log: message => { logs.push(message) }, startProbe: () => probe })
+  owners.push(owner)
+  const changes: boolean[] = []
+  owner.onChange((held) => changes.push(held))
+  let settled = false
+  void owner.firstReport().then(() => { settled = true })
+  // The IPC guard's verdict for a locked channel, asked at startup (as in `bootstrap.ts`).
+  const verdict = guardLockVerdict({ locked: () => owner.held(), settled: () => owner.firstReport() }, 'telegram:pair', [])
+  return { owner, probe, logs, changes, verdict, settled: () => settled }
+}
+
+describe('machineOwner probe slow to start (fake timers)', () => {
+  it('reads held, with the first check undecided, until a first line 4 s after the start, then free (logged)', async () => {
+    const start = slowStart()
+    await vi.advanceTimersByTimeAsync(PROBE_SILENCE_LIMIT_MS + 1)
+    expect([start.settled(), start.owner.held()]).toEqual([false, true])
+    await vi.advanceTimersByTimeAsync(4000 - PROBE_SILENCE_LIMIT_MS - 1)
+    expect([start.settled(), start.owner.held()]).toEqual([false, true])
+    start.probe.report('free')
+    await start.owner.firstReport()
+    expect([start.settled(), start.owner.held(), start.changes]).toEqual([true, false, [false]])
+    expect(start.logs).toEqual(['The desktop-control mutex probe took 4000 ms to report its first check.'])
+  })
+
+  it('lets a locked-channel call made during the slow start through once the first line reads free, not refused at the silence limit', async () => {
+    const start = slowStart()
+    expect(start.verdict).toBeInstanceOf(Promise)
+    let verdict: boolean | undefined
+    void Promise.resolve(start.verdict).then((value) => { verdict = value })
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(verdict).toBeUndefined()
+    start.probe.report('free')
+    expect(await start.verdict).toBe(false)
+  })
+
+  it('refuses that call when no line comes within the start limit, and a later free line still unlocks', async () => {
+    const start = slowStart()
+    await vi.advanceTimersByTimeAsync(PROBE_START_LIMIT_MS + 1)
+    expect(await start.verdict).toBe(true)
+    expect([start.settled(), start.owner.held()]).toEqual([true, true])
+    start.probe.report('free')
+    expect([start.owner.held(), start.changes]).toEqual([false, [false]])
+  })
+
+  it('reads held again on silence over the limit after its first free line, and free on the next line', async () => {
+    const start = slowStart()
+    await vi.advanceTimersByTimeAsync(4000)
+    start.probe.report('free')
+    await vi.advanceTimersByTimeAsync(PROBE_SILENCE_LIMIT_MS)
+    expect(start.owner.held()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(start.owner.held()).toBe(true)
+    start.probe.report('free')
+    expect([start.owner.held(), start.changes]).toEqual([false, [false, true, false]])
   })
 })
 
