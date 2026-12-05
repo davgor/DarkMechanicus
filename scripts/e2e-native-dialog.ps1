@@ -318,6 +318,7 @@ function Handle($request) {
     'hide' { return Hide-Window $request }
     'activate' { return Activate-Window $request }
     'watchKill' { return Watch-Kill $request }
+    'now' { return @{ ok = $true; at = [E2eNative]::PreciseNowMs() } }
     default { throw "Unknown op '$($request.op)'." }
   }
 }

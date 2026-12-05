@@ -6001,6 +6001,59 @@ export function killBoundMisses(timings, { bounds = DESKTOP_BOUNDS, fromTrigger 
   ].filter(([, ms, bound]) => ms > bound).map(([what, ms, bound]) => `${what}: ${ms} ms (bound ${bound} ms)`)
 }
 
+/** How uncertain (ms, either way) the measured page-to-helper clock offset may be before a click step fails. */
+export const CLOCK_UNCERTAINTY_MS = 2
+
+/** How many round trips each clock comparison takes; the shortest one is kept. */
+const CLOCK_SAMPLES = 25
+
+/**
+ * A remote clock's offset from the local one by round trips (NTP's way): each sample's remote reading `remoteAt`
+ * lies between the local `sentAt` and `receivedAt`, so the shortest trip bounds it best. The offset (remote less
+ * local) is taken at the trip's middle; `uncertaintyMs` is half that trip.
+ */
+export function clockOffset(samples) {
+  if (samples.length === 0) throw new Error('No clock samples.')
+  const best = samples.reduce((a, b) => (b.receivedAt - b.sentAt < a.receivedAt - a.sentAt ? b : a))
+  const tripMs = best.receivedAt - best.sentAt
+  if (!(tripMs >= 0)) throw new Error(`A clock sample went back in time: ${JSON.stringify(best)}`)
+  return { offsetMs: best.remoteAt - (best.sentAt + tripMs / 2), uncertaintyMs: tripMs / 2 }
+}
+
+/**
+ * The page's clock's offset onto the kill watch's (the helper's precise system time): the page's and the helper's
+ * offsets from this process's clock, each by round trips, subtracted; their uncertainties add. More than
+ * `CLOCK_UNCERTAINTY_MS` fails the step rather than trusting the mapping.
+ */
+async function pageToHelperClock(session) {
+  const samples = async (read) => {
+    const taken = []
+    for (let i = 0; i < CLOCK_SAMPLES; i++) {
+      const sentAt = preciseNowMs()
+      const remoteAt = await read()
+      taken.push({ sentAt, remoteAt, receivedAt: preciseNowMs() })
+    }
+    return clockOffset(taken)
+  }
+  const helper = await samples(async () => (await session.dialogs.request({ op: 'now' })).at)
+  const pageClock = await samples(() => page(session, () => performance.timeOrigin + performance.now()))
+  const clock = { offsetMs: tenth(helper.offsetMs - pageClock.offsetMs), uncertaintyMs: tenth(helper.uncertaintyMs + pageClock.uncertaintyMs), helper: { offsetMs: tenth(helper.offsetMs), uncertaintyMs: tenth(helper.uncertaintyMs) }, page: { offsetMs: tenth(pageClock.offsetMs), uncertaintyMs: tenth(pageClock.uncertaintyMs) } }
+  if (clock.uncertaintyMs > CLOCK_UNCERTAINTY_MS) throw new Error(`The page-to-helper clock offset is uncertain by ${clock.uncertaintyMs} ms (bound ${CLOCK_UNCERTAINTY_MS} ms): ${JSON.stringify(clock)}`)
+  return clock
+}
+
+/**
+ * Where a click's mapped arrival in the page breaks causality, said in words; none when it holds. The arrival must
+ * come at or after the watch's time 0 (the SendInput call) and at or before main's kill decision (the last overlay
+ * window's destruction less main's close): a late mapping would shrink both figures from the trigger alike.
+ */
+export function clickMappingMisses(timings) {
+  return [
+    ...(timings.triggerAtMs < 0 ? [`the click reached the page ${-timings.triggerAtMs} ms before the SendInput call`] : []),
+    ...(timings.decidedMs < 0 ? [`the click reached the page ${-timings.decidedMs} ms after main's kill decision (overlay gone ${timings.overlayGoneMs} ms after it, main closed it in ${timings.main.overlayClosedMs} ms)`] : [])
+  ]
+}
+
 /**
  * After `taskkill /F` of DM main: when each overlay window was destroyed and each process exited, in ms after main's
  * own exit on the watch's clock (null: never seen gone), and main's exit after the kill was asked (`killAtMs`, on the
@@ -6381,16 +6434,17 @@ async function clickTarget(session, signal, target, label) {
  * The end of control with `reason` at or after `since` (the page's epoch ms): main's end record and the kill's timings
  * from it and the kill watch, with `triggerAtMs` the trigger on the watch's clock. A missed D §6.2 bound fails the
  * step (`fromTrigger`: also the bounds from the trigger itself), with every figure and the step's `context` (from the
- * timings) in the error.
+ * timings) in the error. With `clicked` the trigger is a click's mapped arrival in the page, which must also hold
+ * `clickMappingMisses`.
  */
-async function measuredEnd(session, signal, { reason, since, watch, overlays, triggerAtMs, fromTrigger = null, context = () => ({}) }) {
+async function measuredEnd(session, signal, { reason, since, watch, overlays, triggerAtMs, fromTrigger = null, clicked = false, context = () => ({}) }) {
   const { chat, tree } = session.desktop.owner
   const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, since), signal)
   if (end.reason !== reason) throw new Error(`Control ended with ${end.reason}, not ${reason}: ${JSON.stringify(end)}`)
   const watched = await watch
   const timings = killTimings(end, watched, { overlays, tree, triggerAtMs })
   const measured = { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, ...context(timings), watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
-  const misses = killBoundMisses(timings, { fromTrigger })
+  const misses = [...(clicked ? clickMappingMisses(timings) : []), ...killBoundMisses(timings, { fromTrigger })]
   if (misses.length > 0) throw new Error(`${reason}: ${misses.join('; ')}: ${JSON.stringify(measured)}`)
   return measured
 }
@@ -6558,30 +6612,35 @@ async function desktopStop(session, signal) {
   const { chat } = activeOwner(session)
   const overlays = await overlayHwnds(session, signal)
   const click = await clickTarget(session, signal, { chatId: chat.id }, 'Stop desktop control')
+  const clock = await pageToHelperClock(session)
   const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
   const since = Math.floor(armed.startedAt)
-  const pageAtMs = await clickReachedPage(session, signal, armed)
+  const pageAtMs = await clickReachedPage(session, signal, armed, clock)
   const fromTrigger = { overlayMs: DESKTOP_BOUNDS.overlayMs, treeMs: DESKTOP_BOUNDS.treeMs }
-  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: pageAtMs, fromTrigger, context: clickWay(armed) })
+  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: pageAtMs, fromTrigger, clicked: true, context: clickWay(armed, clock) })
   const after = await afterEnd(session, signal, since)
   const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
   return { ...measured, ...after, header: header.ended, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended') }
 }
 
-/** When the armed button's click reached the page, on the kill watch's clock; an untrusted click fails the step. */
-async function clickReachedPage(session, signal, armed) {
+/**
+ * When the armed button's click reached the page, on the kill watch's clock: the page's time moved onto the helper's
+ * by the measured `clock` offset. An untrusted click fails the step.
+ */
+async function clickReachedPage(session, signal, armed, clock) {
   const clicked = await until(session, signal, triggerClicked)
   if (clicked.trusted !== true) throw new Error(`The click reached the page untrusted: ${JSON.stringify(clicked)}`)
-  return onWatchClock(armed, clicked.at)
+  return onWatchClock(armed, clicked.at + clock.offsetMs)
 }
 
 /**
  * The click's whole way from the watch's time 0 (the SendInput call): to the page (`toPageMs`, the timings' trigger),
- * on to main's kill decision (`hopMs`: the IPC hop and its handler), and to the overlay's and the tree's end.
+ * on to main's kill decision (`hopMs`: the IPC hop and its handler), and to the overlay's and the tree's end; with the
+ * page-to-helper `clock` offset that placed the arrival.
  */
-function clickWay(armed) {
+function clickWay(armed, clock) {
   return (timings) => ({
-    click: { point: armed.clickPoint, toPageMs: timings.triggerAtMs, hopMs: timings.decidedMs, toOverlayGoneMs: timings.overlayGoneAtMs, toTreeEndedMs: timings.treeEndedAtMs }
+    click: { point: armed.clickPoint, toPageMs: timings.triggerAtMs, hopMs: timings.decidedMs, toOverlayGoneMs: timings.overlayGoneAtMs, toTreeEndedMs: timings.treeEndedAtMs, clock }
   })
 }
 
@@ -6729,10 +6788,11 @@ async function desktopUntrack(session, signal) {
   await until(session, signal, clickSelector, `button[aria-label="${menu}"]`)
   await until(session, signal, clickMenuItem, menu, 'Stop tracking folder')
   const click = await clickTarget(session, signal, { scope: '.dialog[role="dialog"] .dialog-actions' }, 'Stop tracking')
+  const clock = await pageToHelperClock(session)
   const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
   const since = Math.floor(armed.startedAt)
-  const pageAtMs = await clickReachedPage(session, signal, armed)
-  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays, triggerAtMs: pageAtMs, context: clickWay(armed) })
+  const pageAtMs = await clickReachedPage(session, signal, armed, clock)
+  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays, triggerAtMs: pageAtMs, clicked: true, context: clickWay(armed, clock) })
   const after = await afterEnd(session, signal, since)
   const gone = await until(session, signal, folderGone, SECOND_FOLDER_NAME)
   return { chat: chat.id, ...measured, ...after, folders: gone.names, screenshot: await capture(session, 'e2e-desktop-untrack.png', WINDOW) }

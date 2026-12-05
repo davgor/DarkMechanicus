@@ -98,6 +98,9 @@ import {
   armedOrThrow,
   crashMisses,
   crashSurvivors,
+  clickMappingMisses,
+  clockOffset,
+  CLOCK_UNCERTAINTY_MS,
   crashTimings,
   desktopEnd,
   desktopRecords,
@@ -1551,6 +1554,29 @@ describe('desktop steps: processes and kill timings', () => {
     expect(() => killTimings({}, watch, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('carries no kill timings')
     expect(() => killTimings(end, { ...watch, exits: { 13: null } }, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
     expect(() => killTimings(end, watch, { overlays: [], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
+  })
+})
+
+describe('desktop steps: the click\'s mapping onto the kill watch\'s clock', () => {
+  it('fail a click whose mapped arrival in the page falls before the SendInput call or after main\'s kill decision', () => {
+    const end = { overlayClosedMs: 3.2, treeExitedMs: 9.4 }
+    const watch = { windows: { 100: 8.4 }, exits: { 13: 16.6 }, actionMs: 0.4 }
+    const timed = (triggerAtMs) => killTimings(end, watch, { overlays: [100], tree: [13], triggerAtMs })
+    expect(clickMappingMisses(timed(1.5))).toEqual([])
+    expect(clickMappingMisses(timed(5.2))).toEqual([])
+    // A late mapping (the arrival after the decision at 5.2) shrinks both figures from the trigger and still meets the bounds.
+    const late = timed(7)
+    expect(killBoundMisses(late, { fromTrigger: { overlayMs: 10, treeMs: 150 } })).toEqual([])
+    expect(clickMappingMisses(late)).toEqual(['the click reached the page 1.8 ms after main\'s kill decision (overlay gone 1.4 ms after it, main closed it in 3.2 ms)'])
+    expect(clickMappingMisses(timed(-0.5))).toEqual(['the click reached the page 0.5 ms before the SendInput call'])
+  })
+
+  it('measure a clock\'s offset from its shortest round trip, with half that trip as its uncertainty', () => {
+    const samples = [{ sentAt: 100, remoteAt: 160, receivedAt: 110 }, { sentAt: 200, remoteAt: 251.5, receivedAt: 201 }, { sentAt: 300, remoteAt: 400, receivedAt: 330 }]
+    expect(clockOffset(samples)).toEqual({ offsetMs: 51, uncertaintyMs: 0.5 })
+    expect(() => clockOffset([])).toThrow('No clock samples')
+    expect(() => clockOffset([{ sentAt: 5, remoteAt: 5, receivedAt: 4 }])).toThrow('went back in time')
+    expect(CLOCK_UNCERTAINTY_MS).toBe(2)
   })
 })
 
