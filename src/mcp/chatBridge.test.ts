@@ -150,11 +150,11 @@ describe('the chat bridge of a mailbox holder', () => {
     const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
     const extension = mailTools({} as never, JSON_SCHEMA_TYPES).filter((tool) => MAIL.includes(tool.name))
     const { tools } = await holder.client.listTools()
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL].sort())
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL, 'wait_for_human', 'contact_waiting_human'].sort())
     for (const tool of extension) {
       expect(tools.find((listed) => listed.name === tool.name)).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.parameters })
     }
-    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call'])
+    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
   })
 
   it('runs each mail tool as its dm command with the given arguments', async () => {

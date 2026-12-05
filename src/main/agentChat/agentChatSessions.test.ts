@@ -3391,7 +3391,10 @@ describe('antigravity model chip: kept and absent efforts', () => {
     const r = rig('antigravity'), chat = acpChat(r), received = acpReceived(r)
     await r.sessions.setModel(chat, { provider: 'antigravity', modelId: 'gemini-4-carbon' }, async () => ACP_CATALOG)
     await r.sessions.start(chat)
-    expect(received().filter(entry => entry.frame.method === 'session/set_model').map(entry => (entry.frame.params as { modelId: string }).modelId)).toEqual(['gemini-4-carbon-high'])
+    // The fake's frames arrive on its own stdout after `start` resolves: wait for the state the test means.
+    const models = () => received().filter(entry => entry.frame.method === 'session/set_model').map(entry => (entry.frame.params as { modelId: string }).modelId)
+    await eventually(() => models().length > 0)
+    expect(models()).toEqual(['gemini-4-carbon-high'])
   })
 })
 
