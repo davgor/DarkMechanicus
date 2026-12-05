@@ -63,8 +63,8 @@ function logUnexpected(deps: OrchestratorStartDeps, error: unknown): void {
 /** The catalog line for the chat's kickoff, or nothing when the agent is not OMP or its catalog could not be written. */
 async function catalogLine(deps: OrchestratorStartDeps, chat: ChatRecord): Promise<string> {
   try {
-    const path = await deps.workerCatalog?.(chat)
-    return path ? `\n\n${workerCatalogLine(path)}` : ''
+    const written = await deps.workerCatalog?.(chat)
+    return written ? `\n\n${workerCatalogLine(written.path, written.note)}` : ''
   } catch (error) {
     logUnexpected(deps, error)
     return ''

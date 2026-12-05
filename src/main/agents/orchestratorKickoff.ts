@@ -94,7 +94,8 @@ const HANDOFF =
   'A worker subagent runs in your session and can call the same Dark Mechanicus tools you can, so it reports for itself: it heartbeats with a progress note every heartbeatIntervalSeconds and submits its own attempt (or fails it). ' +
   'Do not submit an attempt on its behalf; review what it submits and accept or reject it. ' +
   'The claim token is a secret: give it only to the worker doing that ticket, and never put it in a ticket, commit, comment, report or note. ' +
-  'If a subagent ever cannot call them, give it the ticket content without the claim token and report for it, as the guidance says.'
+  'If a subagent ever cannot call them, give it the ticket content without the claim token and report for it, as the guidance says. ' +
+  'A worker that is a separate chat (one you start with summon_agent) is not in your session: give it the same packet and worker guidance in its message, wait for it with wait_agent, and heartbeat for it while you wait.'
 
 const GUIDES_NOTE =
   'The two guides below are the same text as the darkmechanicus-orchestrator and darkmechanicus-worker MCP prompts. ' +

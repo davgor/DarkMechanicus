@@ -36,14 +36,19 @@ function costTier(inputCost: number | null): CostTier | null {
   return inputCost < LOW_COST_BELOW ? 'low' : inputCost <= NORMAL_COST_UP_TO ? 'normal' : 'high'
 }
 
-function reasoningLevels(option: ChatModelOption, tier: CostTier | null): ReasoningLevel[] {
+export function reasoningLevels(option: ChatModelOption, tier: CostTier | null): ReasoningLevel[] {
   if (!option.reasoning) return ['routine']
   return tier === 'low' ? ['routine', 'multi_step'] : ['routine', 'multi_step', 'deep']
 }
 
+/** The model's thinking levels that DM also names, in DM's order. */
+export function dmEfforts(option: ChatModelOption): ReasoningEffort[] {
+  return REASONING_EFFORTS.filter((effort): effort is ReasoningEffort => option.efforts.includes(effort))
+}
+
 function hostModel(option: ChatModelOption): HostModel {
   const tier = costTier(option.inputCost)
-  const efforts = REASONING_EFFORTS.filter((effort): effort is ReasoningEffort => option.efforts.includes(effort))
+  const efforts = dmEfforts(option)
   return {
     id: `${option.provider}/${option.id}`,
     label: option.name,
@@ -77,9 +82,12 @@ function ompHostModels(options: readonly ChatModelOption[], current: string | nu
   return chosen.map(hostModel)
 }
 
-/** The whole `register_host` input; its `catalogRevision` changes exactly when the listed models do. */
-export function ompHostCatalog(options: readonly ChatModelOption[], current: string | null = null): HostCatalog {
-  const models = ompHostModels(options, current)
+/**
+ * The whole `register_host` input; its `catalogRevision` changes exactly when the listed models do. `others` are
+ * models of other hosts this Magos can start workers on (Antigravity's, `antigravity.ts`), listed after OMP's.
+ */
+export function ompHostCatalog(options: readonly ChatModelOption[], current: string | null = null, others: readonly HostModel[] = []): HostCatalog {
+  const models = [...ompHostModels(options, current), ...others]
   return {
     hostId: OMP_HOST_ID,
     hostType: 'omp',

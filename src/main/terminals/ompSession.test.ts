@@ -195,6 +195,14 @@ describe('writeOmpFiles: worker-model grants', () => {
     await expect(writeOmpFiles(root, CHAT, { fresh: false, role: 'orchestrator' })).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
+  it('never grants an agy/ model to the task tool, which cannot run it, and grants nothing when only those are listed', async () => {
+    catalog([...MODELS, 'agy/gemini-4-neon'])
+    expect((await overlay('orchestrator')).modelRoles).toEqual({ [OMP_WORKER_MODELS_ROLE]: MODELS })
+
+    catalog(['agy/gemini-4-neon'])
+    expect(await overlay('orchestrator')).not.toHaveProperty('modelRoles')
+  })
+
   it('grants no model to a planner, worker or reviewer chat, even beside a catalog', async () => {
     catalog(MODELS)
     for (const role of ['planner', 'worker', 'reviewer'] as const) {
