@@ -1,8 +1,8 @@
-import { readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scratchDir } from '../../test/gitScratch'
-import { RENAME_PAUSES_MS, replaceForgeFile, type RenameRetryNote } from './forgeManifest'
+import { forgeWorldAt, RENAME_PAUSES_MS, replaceForgeFile, type RenameRetryNote } from './forgeManifest'
 
 const onRetry = vi.fn<RenameRetryNote>()
 
@@ -47,6 +47,28 @@ describe('replaceForgeFile', () => {
     expect(existsSync(temp)).toBe(false)
     expect(onRetry.mock.calls).toEqual([['EPERM', file]])
   })
+
+  // DM-1065: on Windows a replacing rename is refused (EPERM) while any other handle is open on the manifest, even a
+  // reader that shares delete access, as a git child's read does. The backoff must outlast such a reader.
+  it.runIf(process.platform === 'win32')('waits for a reader holding the manifest open and replaces it once the reader closes', () => {
+    let reader: number | undefined = openSync(file, 'r')
+    const pauses: number[] = []
+    try {
+      replaceForgeFile(temp, file, onRetry, {
+        pause: ms => {
+          pauses.push(ms)
+          if (reader !== undefined) closeSync(reader)
+          reader = undefined
+        }
+      })
+    } finally {
+      if (reader !== undefined) closeSync(reader)
+    }
+    expect(pauses).toEqual([50])
+    expect(onRetry.mock.calls).toEqual([['EPERM', file]])
+    expect(readFileSync(file, 'utf8')).toBe('after\n')
+    expect(existsSync(temp)).toBe(false)
+  })
 })
 
 describe('replaceForgeFile pausing between busy refusals', () => {
@@ -84,6 +106,15 @@ describe('replaceForgeFile with other errors and notes', () => {
     expect(onRetry).not.toHaveBeenCalled()
   })
 
+  it('throws an error without a code at once, as a refusal it does not know', () => {
+    const unknown = new Error('rename failed')
+    let calls = 0
+    expect(() => replaceForgeFile(temp, file, onRetry, { rename: () => { calls++; throw unknown } })).toThrow(unknown)
+    expect(calls).toBe(1)
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(readFileSync(file, 'utf8')).toBe('before\n')
+  })
+
   it('still renames when the retry note throws, and works with no note at all', () => {
     onRetry.mockImplementation(() => { throw new Error('log closed') })
     const noted = refusing('EBUSY')
@@ -95,5 +126,18 @@ describe('replaceForgeFile with other errors and notes', () => {
     replaceForgeFile(temp, file, undefined, { rename: silent.rename })
     expect(silent.calls).toBe(2)
     expect(readFileSync(file, 'utf8')).toBe('again\n')
+  })
+})
+
+describe('forgeWorldAt', () => {
+  it('refuses a folder at the manifest name instead of reading it', () => {
+    const root = join(scratch.path, 'world')
+    mkdirSync(join(root, 'forge-world.json'), { recursive: true })
+    expect(() => forgeWorldAt(root)).toThrow('Invalid Forge World manifest.')
+  })
+
+  it.each(['aux', 'COM1.json', 'trailing.', '-dash'])('refuses a manifest whose project folder %j is not a portable name', folder => {
+    writeFileSync(file, JSON.stringify({ version: 1, owner: 'o', projects: [{ folder, repository: 'o/r' }], syncMinutes: 5 }))
+    expect(() => forgeWorldAt(scratch.path)).toThrow('Choose a portable project folder name.')
   })
 })
