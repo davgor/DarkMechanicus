@@ -471,10 +471,15 @@ it('requires native consent to loosen approvals and persists only the confirmed 
 })
 
 // Desktop control and its machine-wide owner exist on Windows only; elsewhere nothing is ever locked.
-it.runIf(process.platform === 'win32')('while another window holds desktop control, refuses a loosening settings change without a dialog and every human-only command', async () => {
+it.runIf(process.platform === 'win32')('while another window holds desktop control, refuses every native confirmation without a dialog and every human-only command', async () => {
   const f = await bridgeFixture()
   const tighter = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, enabled: false } }
   expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', tighter))).toEqual(tighter)
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+  const custom = await f.invoke<AgentFindResult>('agents:addCustom', { name: 'Local test agent', args: [] })
+  if (custom.outcome !== 'connected') throw new Error('Expected a connected custom CLI')
+  desktop.showMessageBox.mockClear()
   expect(f.bridge.locked()).toBe(false)
 
   desktop.machineHeld.mockReturnValue(true)
@@ -484,13 +489,25 @@ it.runIf(process.platform === 'win32')('while another window holds desktop contr
   expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(tighter)
   // Refused before the folder is even looked up.
   expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'desktop_control_active' } })
+  // A live focused window would show each dialog, and a dialog shown here would decline: only the lock answers no.
+  const window = { isDestroyed: () => false }
+  desktop.getFocusedWindow.mockReturnValue(window)
+  desktop.showMessageBox.mockResolvedValue({ response: -1, checkboxChecked: false })
+  desktop.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [process.execPath] })
+  expect(await f.invoke('agents:addCustom', { name: 'Another agent', args: [] })).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:updateCustom', { id: custom.agent.id, name: 'Renamed agent', args: ['--loose'], repick: false })).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:download', 'claude')).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:list')).toEqual([custom.agent])
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
 
   // That window's owner process exited and released the mutex: the confirmation asks again.
   desktop.machineHeld.mockReturnValue(false)
   expect(f.bridge.locked()).toBe(false)
   desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
   expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
-  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Loosen approval settings?' }))
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(window, expect.objectContaining({ title: 'Loosen approval settings?' }))
+  expect(await f.invoke('agents:updateCustom', { id: custom.agent.id, name: 'Renamed agent', args: ['--loose'], repick: false })).toEqual({ outcome: 'cancelled' })
+  expect(desktop.showMessageBox).toHaveBeenCalledTimes(2)
   expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
 })
 

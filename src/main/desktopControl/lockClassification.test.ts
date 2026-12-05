@@ -75,7 +75,7 @@ describe('the lock classification inventory', () => {
     const locked = Object.entries(LOCK_CLASSIFICATION).filter(([, rule]) => rule.kind === 'locked').map(([channel]) => channel).sort()
     expect(locked).toEqual(expect.arrayContaining([
       'autoUpdate:quitAndInstall', 'chats:kickBackKanbanCard', 'chats:startKanbanCard', 'chats:startOrchestrator', 'chats:startPlanner',
-      'corrections:createCrossRepo', 'dm:approveLearningCard'
+      'corrections:createCrossRepo', 'dm:approveLearningCard', 'forge:convert', 'forge:pickConvert', 'forge:restore'
     ]))
     for (const channel of ['agentChat:answer', 'browser:decideOrigin', 'browser:setEnabled', 'chats:create']) {
       expect(LOCK_CLASSIFICATION[channel]?.kind, channel).toBe('locked-when')

@@ -95,6 +95,7 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'chats:rename': OPEN,
   'chats:delete': OPEN,
   'chats:epicCleanups': OPEN,
+  // Left open on purpose: it cleans up a finished epic's chats and grants or approves nothing.
   'chats:cleanUpEpic': OPEN,
 
   'chatMail:snapshot': OPEN,
@@ -116,6 +117,7 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'browser:handBack': OPEN,
   // Site Allow (once or always) is refused; Deny stays available.
   'browser:decideOrigin': lockedWhen(args => field(args, 'decision') !== 'deny'),
+  // Left open on purpose: it only opens a sign-in page; the credentials are typed by the person, never granted here.
   'browser:openSignIn': OPEN,
   'browser:capture': OPEN,
   'browser:closeSignIn': OPEN,
@@ -172,9 +174,11 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'forgeSetup:run': OPEN,
   'forge:create': OPEN,
   'forge:connect': OPEN,
-  'forge:convert': OPEN,
-  'forge:restore': OPEN,
-  'forge:pickConvert': OPEN,
+  // Converting a project into the world, and restoring it out, switch its storage mode with `confirmed: true`
+  // (`repo.switch_storage`, human-only) through `retireSource`/`archiveStore`, without `runCommand`.
+  'forge:convert': LOCKED,
+  'forge:restore': LOCKED,
+  'forge:pickConvert': LOCKED,
   'forge:add': OPEN,
   'forge:interval': OPEN,
   'forge:sync': OPEN,
@@ -193,6 +197,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   // Writes an MCP server entry with a role and Allow save: granting an agent a role is the person's act.
   'dm:connectClaudeCode': LOCKED,
   'dm:previewBoardRemoval': OPEN,
+  // Left open on purpose: it deletes only the board files `dm:previewBoardRemoval` listed, and grants, approves and
+  // switches nothing D §5.6 reserves for the person.
   'dm:removeBoardFiles': OPEN,
   'dm:copyText': OPEN,
   'dm:openExternal': OPEN,
@@ -269,6 +275,7 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'git:getCommitUrl': OPEN,
 
   'github:getAccount': OPEN,
+  // Left open on purpose: it adopts the token the `gh` CLI already holds for the person and grants an agent no role.
   'github:signIn': OPEN,
   'github:signOut': OPEN,
   'github:listRepositories': OPEN,
