@@ -89,6 +89,28 @@ it('grants YOLO only after the native confirmation over a live focused window, a
   await expect(f.invoke('dm:yolo', join(f.root, 'untracked'), grantId, 'inspect')).rejects.toMatchObject({ code: 'unauthorized' })
 })
 
+// Desktop control and its machine-wide owner exist on Windows only; elsewhere nothing is ever locked (D §5.6 rule 3).
+it.runIf(process.platform === 'win32')('refuses YOLO without its dialog while another window holds desktop control, and asks again once it ended', async () => {
+  offlineOmp()
+  const f = await bridgeFixture({ seed: connectOmp })
+  const { folder, grantId } = await liveWorkerChat(f)
+  const window = { isDestroyed: () => false }
+  desktop.getFocusedWindow.mockReturnValue(window)
+
+  // A live focused window would show the dialog, and a dialog shown here would decline: only the lock answers no.
+  desktop.machineHeld.mockReturnValue(true)
+  desktop.showMessageBox.mockResolvedValue({ response: 0 })
+  expect(results(await f.invoke<YoloStatus>('dm:yolo', folder, grantId, 'enable'))).toEqual(['refused'])
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
+
+  desktop.machineHeld.mockReturnValue(false)
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
+  const approved = await f.invoke<YoloStatus>('dm:yolo', folder, grantId, 'enable')
+  expect(approved.expiresAt).toEqual(expect.any(String))
+  expect(results(approved)).toEqual(['refused', 'approved'])
+  expect(desktop.showMessageBox).toHaveBeenCalledExactlyOnceWith(window, expect.objectContaining({ title: 'Enable YOLO for this agent?' }))
+})
+
 it('reports the signed-in state of a connected OMP from its own offline status probe', async () => {
   offlineOmp()
   const f = await bridgeFixture({ seed: connectOmp })

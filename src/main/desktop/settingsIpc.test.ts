@@ -14,6 +14,7 @@ import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
 import { guardIpc } from '../ipcGuard'
+import { confirmUnlessLocked } from '../desktopControl/lockClassification'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
@@ -47,9 +48,11 @@ function openDb(): Db {
   return db
 }
 
-function rig(options: { confirm?: boolean; settings?: AppSettings } = {}) {
+/** With `locked`, the confirmation is main's: it answers "not confirmed" without its dialog while desktop control is on. */
+function rig(options: { confirm?: boolean; settings?: AppSettings; locked?: () => boolean } = {}) {
   const confirm = vi.fn(async (_summary: string) => options.confirm ?? false)
-  const settings = options.settings ?? createAppSettings({ db: openDb(), confirm, logger: { warn: vi.fn() } })
+  const locked = options.locked
+  const settings = options.settings ?? createAppSettings({ db: openDb(), confirm: locked === undefined ? confirm : confirmUnlessLocked(locked, confirm), logger: { warn: vi.fn() } })
   const onUnexpectedError = vi.fn()
   const listeners = new Map<string, Listener>()
   const unguarded: string[] = []
@@ -92,6 +95,24 @@ describe('settings IPC registration', () => {
     expect(readAppearance).not.toHaveBeenCalled()
     expect(saveAppearance).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('settings IPC while desktop control is active (D §5.6 rule 3)', () => {
+  it('refuses a loosening change as cancelled without the dialog and saves nothing; a tightening change still saves', async () => {
+    let locked = true
+    const { settings, confirm, invoke } = rig({ confirm: true, locked: () => locked })
+    expect(await invoke('settings:setNotifications', TRUSTED, DEFAULT_NOTIFICATION_SETTINGS)).toEqual({ ok: false, error: { code: 'cancelled', message: 'The change was not confirmed.' } })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(settings.notifications()).toEqual(RESTRICTIVE)
+
+    const tighter = { ...RESTRICTIVE, sound: false }
+    expect(await invoke('settings:setNotifications', TRUSTED, tighter)).toEqual({ ok: true, data: tighter })
+    expect(confirm).not.toHaveBeenCalled()
+
+    locked = false
+    expect(await invoke('settings:setNotifications', TRUSTED, DEFAULT_NOTIFICATION_SETTINGS)).toEqual({ ok: true, data: DEFAULT_NOTIFICATION_SETTINGS })
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -1,0 +1,308 @@
+/**
+ * The desktop-control lock on DM's own IPC channels (design D §5.6 rule 1). While control is active in any Dark
+ * Mechanicus instance on the desktop (`DesktopControl.locked()`), the sender guard (`guardIpc`'s `locked` option)
+ * refuses a `locked` channel, and a `locked-when` channel whose arguments make the call a decision of the person's,
+ * with `desktop_control_active` before its handler runs.
+ *
+ * Every channel registered through `guardIpc` is classified here; `lockClassification.test.ts` scans `src/main` for
+ * the registrations and fails for a channel that is missing. `voice` channels carry words in the person's voice and are
+ * checked in their handlers against the owner chat (`dc-voice-lock`), so the guard lets them through. `open` channels
+ * read, stop, tighten or are gated further in: `dm:command` refuses human-only commands in `runCommand` (rule 2), and the
+ * native confirmations behind `settings:setNotifications`, `dm:yolo` and `agents:*` refuse while locked (rule 3).
+ */
+type LockRule =
+  | { kind: 'locked' }
+  /** Refused only when `when` says the call approves or loosens; it reads the raw, unvalidated IPC arguments. */
+  | { kind: 'locked-when'; when: (args: readonly unknown[]) => boolean }
+  | { kind: 'voice' }
+  | { kind: 'open' }
+
+/** The message every desktop-control refusal carries. */
+export const DESKTOP_CONTROL_ACTIVE_MESSAGE = 'Locked while desktop control is on: press Esc or Stop first.'
+
+const LOCKED: LockRule = { kind: 'locked' }
+const VOICE: LockRule = { kind: 'voice' }
+const OPEN: LockRule = { kind: 'open' }
+const lockedWhen = (when: (args: readonly unknown[]) => boolean): LockRule => ({ kind: 'locked-when', when })
+
+/** The named field of the first IPC argument, when it is an object; undefined otherwise (the handler rejects it). */
+function field(args: readonly unknown[], name: string): unknown {
+  const request = args[0]
+  return typeof request === 'object' && request !== null ? (request as Record<string, unknown>)[name] : undefined
+}
+
+/** The approval prompt's approving options (`pendingPromptSchema`); Deny is never refused. */
+const APPROVING_OPTIONS: readonly unknown[] = ['allow_once', 'allow_chat']
+
+/** GO-time choice 2: an answer that approves, in any chat including the owner's own. */
+function approvingAnswer(args: readonly unknown[]): boolean {
+  const ids = field(args, 'optionIds')
+  return APPROVING_OPTIONS.includes(field(args, 'optionId')) || (Array.isArray(ids) && ids.some(id => APPROVING_OPTIONS.includes(id)))
+}
+
+/**
+ * A new chat that may save plans: a project-less chat (main makes it a saving orchestrator), or an orchestrator or
+ * planner whose Allow save is not turned off (`CreateChatRequest.allowSave`, on unless false).
+ */
+function savingChat(args: readonly unknown[]): boolean {
+  if (field(args, 'folder') === null) return true
+  const role = field(args, 'role')
+  return (role === 'orchestrator' || role === 'planner') && field(args, 'allowSave') !== false
+}
+
+/** Every guarded channel's lock rule (D §5.6 rule 1). */
+export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
+  'app:getVersion': OPEN,
+
+  'autoUpdate:getState': OPEN,
+  'autoUpdate:checkForUpdates': OPEN,
+  // Restart now is reserved for the person (epic intent, Sprints).
+  'autoUpdate:quitAndInstall': LOCKED,
+
+  'agentChat:start': OPEN,
+  'agentChat:send': VOICE,
+  'agentChat:interrupt': OPEN,
+  'agentChat:stop': OPEN,
+  'agentChat:answer': lockedWhen(approvingAnswer),
+  'agentChat:setSurface': OPEN,
+  'agentChat:snapshot': OPEN,
+  'agentChat:attention': OPEN,
+  'agentChat:stageImage': OPEN,
+  'agentChat:attachEvidence': OPEN,
+  'agentChat:models': OPEN,
+  'agentChat:setModel': OPEN,
+  // Stop desktop control is never locked; an enable is refused by the single owner before its dialog (D §4).
+  'agentChat:setDesktopControl': OPEN,
+
+  'chats:list': OPEN,
+  'chats:listAll': OPEN,
+  'chats:create': lockedWhen(savingChat),
+  // Queues a run and issues an `allowSave: true` orchestrator grant without `runCommand`.
+  'chats:startOrchestrator': LOCKED,
+  // Starts an `allowSave: true` orchestrator for the transfer.
+  'chats:startTransferChat': LOCKED,
+  // Issues an `allowSave: true` planner grant.
+  'chats:startPlanner': LOCKED,
+  'chats:startKanbanCard': LOCKED,
+  'chats:kickBackKanbanCard': LOCKED,
+  'chats:sendConversationMessage': VOICE,
+  'chats:conversationState': OPEN,
+  'chats:findTransferChat': OPEN,
+  'chats:transferPrompt': OPEN,
+  'chats:read': OPEN,
+  'chats:boundThreads': OPEN,
+  'chats:boundTerminal': OPEN,
+  'chats:rename': OPEN,
+  'chats:delete': OPEN,
+  'chats:epicCleanups': OPEN,
+  // Left open on purpose: it cleans up a finished epic's chats and grants or approves nothing.
+  'chats:cleanUpEpic': OPEN,
+
+  'chatMail:snapshot': OPEN,
+  'chatMail:state': OPEN,
+  'chatMail:read': OPEN,
+  'chatMail:conversation': OPEN,
+  'chatMail:markSeen': OPEN,
+
+  'recovery:openRepairs': OPEN,
+
+  'browser:state': OPEN,
+  'browser:setView': OPEN,
+  'browser:navigate': OPEN,
+  'browser:back': OPEN,
+  'browser:forward': OPEN,
+  'browser:reload': OPEN,
+  'browser:stopAgent': OPEN,
+  'browser:takeControl': OPEN,
+  'browser:handBack': OPEN,
+  // Site Allow (once or always) is refused; Deny stays available.
+  'browser:decideOrigin': lockedWhen(args => field(args, 'decision') !== 'deny'),
+  // Left open on purpose: it only opens a sign-in page; the credentials are typed by the person, never granted here.
+  'browser:openSignIn': OPEN,
+  'browser:capture': OPEN,
+  'browser:closeSignIn': OPEN,
+  'browser:sites': OPEN,
+  'browser:removeSite': OPEN,
+  // Turning the browser on is refused; turning it off stays available.
+  'browser:setEnabled': lockedWhen(args => field(args, 'enabled') !== false),
+
+  'cults:list': OPEN,
+  'cults:get': OPEN,
+  'cults:create': OPEN,
+  'cults:update': OPEN,
+  // Removing is the person's call, like the human-only epic, ticket and card deletes.
+  'cults:delete': LOCKED,
+  'cults:models': OPEN,
+  'cults:archetypes': OPEN,
+  // Starting and resuming a run spend the person's budget, like `chats:startOrchestrator`.
+  'cults:start': LOCKED,
+  'cults:pause': OPEN,
+  'cults:resume': LOCKED,
+  'cults:stop': OPEN,
+  'cults:killNow': OPEN,
+  'cults:raiseCap': LOCKED,
+  // `decidePetition(petitionId, approve, granted)`: approving is refused, declining stays available.
+  'cults:decidePetition': lockedWhen(args => args[1] !== false),
+  'cults:dismissAcolyte': OPEN,
+  'cults:runs': OPEN,
+  'cults:pipeline': OPEN,
+  'cults:jobs': OPEN,
+  'cults:pickDocuments': OPEN,
+  'cults:pickPortfolioFolder': OPEN,
+  'cults:exportJobs': OPEN,
+  'cults:exports': OPEN,
+
+  'attachments:openExternal': OPEN,
+
+  'corrections:previewCrossRepo': OPEN,
+  // Writing into another project's records is human-only (`correction.cross_repo`) and runs here without `runCommand`.
+  'corrections:createCrossRepo': LOCKED,
+  'corrections:retryCrossRepo': LOCKED,
+  'corrections:withdrawCrossRepo': OPEN,
+  'corrections:listCrossRepo': OPEN,
+  'corrections:collectCrossRepo': OPEN,
+
+  'forgeSetup:provision': OPEN,
+  'forgeSetup:provisioning': OPEN,
+  'forgeSetup:resumeProvision': OPEN,
+  'forgeSetup:recipebook': OPEN,
+  'forgeSetup:saveRecipebook': OPEN,
+  'forgeSetup:project': OPEN,
+  'forgeSetup:saveWorkflow': OPEN,
+  'forgeSetup:refresh': OPEN,
+  'forgeSetup:prepare': OPEN,
+  'forgeSetup:run': OPEN,
+  'forge:create': OPEN,
+  'forge:connect': OPEN,
+  // Converting a project into the world, and restoring it out, switch its storage mode with `confirmed: true`
+  // (`repo.switch_storage`, human-only) through `retireSource`/`archiveStore`, without `runCommand`.
+  'forge:convert': LOCKED,
+  'forge:restore': LOCKED,
+  'forge:pickConvert': LOCKED,
+  'forge:add': OPEN,
+  'forge:interval': OPEN,
+  'forge:sync': OPEN,
+  'forge:memberStatus': OPEN,
+  'forge:status': OPEN,
+
+  'dm:listFolders': OPEN,
+  'dm:pickFolder': OPEN,
+  'dm:untrackFolder': OPEN,
+  'dm:openTrackedFolder': OPEN,
+  // Human-only commands are refused in `runCommand` (rule 2).
+  'dm:command': OPEN,
+  'dm:getGamedevPackVersion': OPEN,
+  'dm:getMcpConfig': OPEN,
+  'dm:installSkills': OPEN,
+  // Writes an MCP server entry with a role and Allow save: granting an agent a role is the person's act.
+  'dm:connectClaudeCode': LOCKED,
+  'dm:previewBoardRemoval': OPEN,
+  // Left open on purpose: it deletes only the board files `dm:previewBoardRemoval` listed, and grants, approves and
+  // switches nothing D §5.6 reserves for the person.
+  'dm:removeBoardFiles': OPEN,
+  'dm:copyText': OPEN,
+  'dm:openExternal': OPEN,
+  // Enabling needs `confirmYolo`, which refuses while locked (rule 3).
+  'dm:yolo': OPEN,
+  'dm:approveLearningCard': LOCKED,
+
+  'agents:list': OPEN,
+  'agents:find': OPEN,
+  'agents:remove': OPEN,
+  // Adding, changing and downloading need `confirmCustomAgent` or `confirmInstall`, which refuse while locked (rule 3).
+  'agents:addCustom': OPEN,
+  'agents:updateCustom': OPEN,
+  'agents:download': OPEN,
+  'agents:status': OPEN,
+  'agents:folderDefault': OPEN,
+  'agents:ompTerminalTheme': OPEN,
+  'agents:setFolderDefault': OPEN,
+  // The sign-in terminal's input frames arrive on its port and are checked there (`dc-voice-lock`).
+  'agents:signIn': VOICE,
+
+  'knowledge:status': OPEN,
+  'knowledge:choose-repository': OPEN,
+  'knowledge:clear-repository': OPEN,
+
+  'settings:getNotifications': OPEN,
+  // A loosening change needs `confirmNotificationSettings`, which refuses while locked (rule 3); tightening still saves.
+  'settings:setNotifications': OPEN,
+  'settings:getAppearance': OPEN,
+  'settings:setAppearance': OPEN,
+
+  'sourceCheckout:get': OPEN,
+  'sourceCheckout:pick': OPEN,
+  'sourceCheckout:associate': OPEN,
+  'sourceCheckout:clear': OPEN,
+
+  'git:getTarget': OPEN,
+  'git:getState': OPEN,
+  'git:getWorkingDiff': OPEN,
+  'git:initRepository': OPEN,
+  'git:commit': OPEN,
+  'git:undoLastCommit': OPEN,
+  'git:getHistory': OPEN,
+  'git:getCommitFiles': OPEN,
+  'git:getCommitDiff': OPEN,
+  'git:discardChanges': OPEN,
+  'git:fetch': OPEN,
+  'git:pull': OPEN,
+  'git:push': OPEN,
+  'git:cancelOperation': OPEN,
+  'git:getCloneParent': OPEN,
+  'git:chooseCloneParent': OPEN,
+  'git:clone': OPEN,
+  'git:listBranches': OPEN,
+  'git:checkBranchName': OPEN,
+  'git:createBranch': OPEN,
+  'git:switchBranch': OPEN,
+  'git:renameBranch': OPEN,
+  'git:deleteBranch': OPEN,
+  'git:mergeIntoCurrent': OPEN,
+  'git:listStashes': OPEN,
+  'git:restoreStash': OPEN,
+  'git:discardStash': OPEN,
+  'git:getConflicts': OPEN,
+  'git:resolveWith': OPEN,
+  'git:markResolved': OPEN,
+  'git:abortMerge': OPEN,
+  'git:commitMerge': OPEN,
+  'git:abortOperation': OPEN,
+  'git:openInEditor': OPEN,
+  'git:getPullRequests': OPEN,
+  'git:checkoutPullRequest': OPEN,
+  'git:getCompareUrl': OPEN,
+  'git:getCommitUrl': OPEN,
+
+  'github:getAccount': OPEN,
+  // Left open on purpose: it adopts the token the `gh` CLI already holds for the person and grants an agent no role.
+  'github:signIn': OPEN,
+  'github:signOut': OPEN,
+  'github:listRepositories': OPEN,
+
+  'notifications:raise': OPEN,
+
+  'telegram:status': OPEN,
+  // A paired phone answers the person's questions: pairing, and turning it on, are refused.
+  'telegram:pair': LOCKED,
+  'telegram:setEnabled': lockedWhen(args => args[0] !== false),
+
+  // The terminal's input frames arrive on its port and are checked there (`dc-voice-lock`).
+  'terminals:attach': VOICE
+}
+
+/**
+ * True when the call is refused while desktop control is active: a `locked` channel, a `locked-when` channel whose
+ * arguments approve or loosen, and (fail closed) a channel this table does not classify.
+ */
+export function refusedWhileLocked(channel: string, args: readonly unknown[]): boolean {
+  const rule = Object.hasOwn(LOCK_CLASSIFICATION, channel) ? LOCK_CLASSIFICATION[channel] : undefined
+  if (rule === undefined) return true
+  if (rule.kind === 'locked') return true
+  return rule.kind === 'locked-when' && rule.when(args)
+}
+
+/** A native confirmation that answers "not confirmed" without its dialog while desktop control is active (rule 3). */
+export function confirmUnlessLocked<A extends unknown[]>(locked: () => boolean, confirm: (...args: A) => Promise<boolean>): (...args: A) => Promise<boolean> {
+  return (...args) => locked() ? Promise.resolve(false) : confirm(...args)
+}

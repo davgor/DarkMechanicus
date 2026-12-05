@@ -51,6 +51,7 @@ function createWorld(): World {
     folderDefaults: defaults,
     registry: folders,
     pool: { get: () => Promise.reject(new Error('no workspace')) as never, close: () => undefined },
+    locked: () => false,
     releaseFolder: async (_folder, forget) => {
       forget()
     },
