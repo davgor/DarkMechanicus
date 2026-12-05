@@ -326,7 +326,10 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     return this.stateOf(owner.chatId, owner.reason)
   }
 
-  /** Both signatures of B:134-141: `/computer status` says enabled, and `get_state`'s system prompt has the marker. */
+  /**
+   * Both signatures of B:134-141: `/computer status` says enabled, and `get_state`'s system prompt has the marker. OMP
+   * 18.20.2 reports the system prompt as an array of parts (DM-1169's live smoke); a single string is read the same way.
+   */
   private async confirmed(ref: ChatRef): Promise<boolean> {
     const { sessions } = this.deps
     const status = await sessions.ompRequest(ref, 'computer_status')?.catch(() => null)
@@ -334,7 +337,8 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     if (typeof output !== 'string' || !output.startsWith(COMPUTER_STATUS_ENABLED)) return false
     const state = await sessions.ompRequest(ref, 'get_state')?.catch(() => null)
     const systemPrompt = (state as { systemPrompt?: unknown } | null | undefined)?.systemPrompt
-    return typeof systemPrompt === 'string' && systemPrompt.includes(COMPUTER_PRELUDE_MARKER)
+    const parts = Array.isArray(systemPrompt) ? systemPrompt : [systemPrompt]
+    return parts.some(part => typeof part === 'string' && part.includes(COMPUTER_PRELUDE_MARKER))
   }
 
   /**

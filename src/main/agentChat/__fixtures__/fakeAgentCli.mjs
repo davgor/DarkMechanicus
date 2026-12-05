@@ -1009,11 +1009,12 @@ class ProtocolReplay {
   /**
    * A `get_state` reply reports the session's model and thinking level once a launch flag or a control set them; the
    * golden's otherwise. While the `--config` overlay turns computer use on, it also reports a system prompt carrying
-   * COMPUTER_PRELUDE_MARKER; otherwise the golden's data has no system prompt, so no marker.
+   * COMPUTER_PRELUDE_MARKER, as OMP 18.20.2 reports it: an array of parts; otherwise the golden's data has no system
+   * prompt, so no marker.
    */
   stateReply(frame) {
     if (frame.command !== 'get_state') return frame
-    const systemPrompt = computerUse.enabled ? { systemPrompt: `Fake OMP system prompt.\n\n${COMPUTER_PRELUDE_MARKER}` } : {}
+    const systemPrompt = computerUse.enabled ? { systemPrompt: ['Fake OMP system prompt.', `Fake OMP tools.\n\n${COMPUTER_PRELUDE_MARKER}`, 'Fake OMP context.'] } : {}
     return { ...frame, data: { ...frame.data, model: this.model ?? frame.data.model, thinkingLevel: this.thinking ?? frame.data.thinkingLevel, ...systemPrompt } }
   }
 

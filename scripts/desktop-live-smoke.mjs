@@ -31,12 +31,12 @@
  */
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { DESKTOP_BOUNDS, desktopLiveHarness as harness, fakeShotsIn, fixtureActivationPoint, isAlive, removeStaleRoots, runStep, verdict } from './e2e-agent-chat.mjs'
+import { DESKTOP_BOUNDS, desktopEnd, desktopLiveHarness as harness, desktopRecords, fakeShotsIn, fixtureActivationPoint, isAlive, removeStaleRoots, runStep, verdict, waitFor } from './e2e-agent-chat.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FAKE_AGENT_CLI = join(REPO, 'src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
@@ -354,11 +354,23 @@ async function smokeChat(session, signal, prompts) {
   return { chat: session.desktop.chat }
 }
 
+/** Fails as soon as main pushes the chat's end record (`phase: off`) at or after `since`, naming its reason. */
+async function endedEarly(session, signal, since) {
+  const end = await waitFor(() => desktopEnd(desktopRecords(session.console), session.desktop.chat.id, since), signal)
+  throw new Error(`Control ended during the enable with ${end.reason}: ${JSON.stringify(end)}`)
+}
+
+/** Control turned on from the header; an end record before `active` (an unconfirmed status, a failed launch) fails at once. */
 async function smokeEnable(session, signal) {
   const { chat } = session.desktop
   await harness.page(session, harness.installDesktopRecorder)
   await harness.until(session, signal, harness.desktopHeaderShows, chat.id, 'off')
-  const enabled = await harness.enableControl(session, signal, { chat, via: 'header' })
+  const since = await harness.page(session, () => Date.now())
+  const watching = new AbortController()
+  signal.addEventListener('abort', () => watching.abort(signal.reason), { once: true })
+  const ended = endedEarly(session, watching.signal, since)
+  ended.catch(() => {})
+  const enabled = await Promise.race([harness.enableControl(session, signal, { chat, via: 'header' }), ended]).finally(() => watching.abort())
   await harness.until(session, signal, harness.desktopHeaderShows, chat.id, 'on')
   return enabled
 }
@@ -421,9 +433,14 @@ function newRecord(pre) {
 async function step(context, name, run, deadlineMs) {
   const { record, session } = context
   const left = record.clock.startMs + SMOKE_BOUNDS.wallMs - Date.now()
-  const result = await runStep(name, (signal) => run(session, signal), { deadlineMs: Math.max(1, Math.min(deadlineMs, left)) })
+  const result = await runStep(name, (signal) => run(session, signal), { deadlineMs: Math.max(1, Math.min(deadlineMs, left)), onFailure: failureDetail(session) })
   record.steps.push(result)
   return result.ok
+}
+
+/** A failed step's view: the last page probe, the latest desktop-control pushes and the app's stderr tail. */
+function failureDetail(session) {
+  return async () => ({ lastProbe: session.lastProbe, desktopRecords: desktopRecords(session.console).slice(-5), stderrTail: session.stderr.trimEnd().split(/\r?\n/).slice(-20) })
 }
 
 async function runSmoke(context) {
@@ -454,6 +471,8 @@ async function cleanup(context) {
   harness.closeSocket(session)
   harness.stopDialogHelper(session)
   harness.preserveLogs(session)
+  const mainLog = join(session.userData, 'logs', 'main.log')
+  if (existsSync(mainLog)) copyFileSync(mainLog, join(session.out, 'main.log'))
   record.cost = { ...spentUsd(shim.log), boundUsd: SMOKE_BOUNDS.costUsd }
   record.launches = shimLaunches(shim.log).map(({ pid, shimPid, extra, at }) => ({ pid, shimPid, extra, at }))
 }
