@@ -265,6 +265,27 @@ describe('the Skitarii worker-model catalog guidance', () => {
   })
 })
 
+describe('the Antigravity worker-model catalog guidance', () => {
+  it('moved past 1.28.0 when the Antigravity Magos got its own worker guidance', () => {
+    const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && minor >= 29)).toBe(true)
+  })
+
+  it('is served to orchestrators and tells an Antigravity Magos to start every claimed worker with summon_agent on the claimed host and model', () => {
+    expect(orchestratorFactBodies('orchestrator.register-host').join('\n')).toContain('`orchestrator.antigravity-worker-models`')
+    const body = orchestratorFactBodies('orchestrator.antigravity-worker-models').join('\n')
+    expect(body).toContain('`host-catalog.json`')
+    expect(body).toContain('`canSelectWorkerModel: true`')
+    expect(body).toMatch(/start each claimed worker with `summon_agent` on the claimed model's host/)
+    expect(body).toContain("`host: 'antigravity'` for an `agy/` id")
+    expect(body).toContain("`host: 'omp'` (Skitarii) for any other")
+    expect(body).toContain('`<Role>:<KEY> <purpose>`')
+    expect(body).toContain('`wait_agent` in a loop')
+    expect(body).toMatch(/never pass a claim token to one unless it is the worker/)
+    expect(body).toContain('Unattended')
+  })
+})
+
 describe('the in-app browser guidance', () => {
   const rules = [
     ['the worker guide', () => markdownSection(skill('worker').body, 'In-app browser')],

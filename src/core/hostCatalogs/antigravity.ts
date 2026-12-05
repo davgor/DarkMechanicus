@@ -7,12 +7,14 @@
  *   not offered. A model with none declares none, so any effort is accepted;
  * - `reasoningLevels` follow the rule `omp.ts` uses; Antigravity prices nothing, so the cost tier is null and a
  *   reasoning model takes all three;
+ * - `antigravityHostCatalog` is the whole `register_host` input of an Antigravity Magos: its models, then `others`
+ *   (OMP's, as OMP registers them) when Skitarii is connected and signed in;
  * - `modalities` are text and images; `contextWindowTokens` is Antigravity's, null when it states none;
  *   `costTier` and `latencyTier` are null: Antigravity publishes neither, so matching ranks these without a tier.
  */
 import type { ChatModelOption } from '../../shared/agents/models'
-import type { HostModel } from '../../shared/domain/views'
-import { dmEfforts, reasoningLevels } from './omp'
+import type { HostCatalog, HostModel } from '../../shared/domain/views'
+import { digest, dmEfforts, reasoningLevels } from './omp'
 
 /** The id prefix of an Antigravity model in a worker catalog; the model given to `summon_agent` is the id without it. */
 export const ANTIGRAVITY_MODEL_PREFIX = 'agy/'
@@ -32,4 +34,26 @@ export function antigravityHostModels(options: readonly ChatModelOption[]): Host
       latencyTier: null
     }
   })
+}
+
+/** The host DM registers Antigravity as; one Magos host per app. */
+const ANTIGRAVITY_HOST_ID = 'antigravity'
+/** What an Antigravity session can do on its own: read and edit files, run commands (tests included), browse and fetch. */
+const ANTIGRAVITY_TOOLS: HostCatalog['tools'] = ['repo_read', 'repo_write', 'shell', 'browser', 'test_execution', 'network']
+
+/**
+ * The whole `register_host` input of an Antigravity Magos: its own models, then `others` (OMP's). Its native subagents
+ * cannot take a model, but it starts every claimed worker with `summon_agent` on any host, so `canSelectWorkerModel`
+ * is true. `catalogRevision` changes exactly when the listed models do.
+ */
+export function antigravityHostCatalog(options: readonly ChatModelOption[], others: readonly HostModel[] = []): HostCatalog {
+  const models = [...antigravityHostModels(options), ...others]
+  return {
+    hostId: ANTIGRAVITY_HOST_ID,
+    hostType: 'antigravity',
+    catalogRevision: `antigravity-${digest(JSON.stringify(models))}`,
+    tools: [...ANTIGRAVITY_TOOLS],
+    canSelectWorkerModel: true,
+    models
+  }
 }
