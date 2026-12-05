@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
+import type { AgentChatTransfer } from '../../shared/agents/agentChat'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
 import { buildHandoff } from '../../shared/agents/chatHandoff'
 import { antigravityModelOptions } from '../../shared/agents/models'
@@ -68,7 +68,7 @@ function hostRig() {
   const catalog = agyCatalog()
   const checkModel = (agent: AgentId, choice: ModelChoice) => checkModelChoice({ agents: { get: id => agents[id] ?? null },
     models: { catalogModels: async id => (id === 'antigravity' ? catalog : []) } }, agent, choice)
-  const move = (chat: ChatRef, target: { agent: AgentId; model?: string | null }) => r.sessions.transfer(chat, target, checkModel)
+  const move = (chat: ChatRef, target: AgentChatTransfer) => r.sessions.transfer(chat, target, checkModel)
   return { ...r, agents, log, launches, checkModel, move }
 }
 type HostRig = ReturnType<typeof hostRig>
@@ -204,7 +204,7 @@ describe('moving a chat to a host that lost its kept session', () => {
 })
 
 /** A move `target` refuses with `reason`, and the chat's record, process and transcript stay as they were. */
-async function expectRefused(r: HostRig, chat: ChatRecord, target: { agent: AgentId; model?: string | null }, reason: { code: string; message: RegExp }) {
+async function expectRefused(r: HostRig, chat: ChatRecord, target: AgentChatTransfer, reason: { code: string; message: RegExp }) {
   const before = record(r, chat), pid = r.sessions.pidOf(chat.id), launches = r.launches.length
   await expect(r.move(chat, target)).rejects.toMatchObject({ code: reason.code, message: expect.stringMatching(reason.message) })
   expect(record(r, chat)).toEqual(before)
@@ -285,6 +285,27 @@ describe('moving a chat: refusals for the target and a run', () => {
   })
 })
 
+describe('moving a chat: refusals for the source, the target\'s name and its terminal', () => {
+  it('refuses a Claude chat, whose snapshot offers no move, a custom target and a thinking level without a model', async () => {
+    const r = hostRig()
+    const claude = r.store.createChat({ folder: r.repo, agent: 'claude', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    expect(r.sessions.snapshot(claude)).not.toHaveProperty('transfer')
+    await expectRefused(r, claude, { agent: 'antigravity' }, { code: 'unsupported_agent', message: /Only a Skitarii or Antigravity chat/ })
+    const chat = await idleSkitariiChat(r)
+    await expectRefused(r, chat, { agent: 'cu_01k8zq3v7c2m5n9p4r6t8w0xyb' }, { code: 'unsupported_agent', message: /Skitarii and Antigravity/ })
+    await expectRefused(r, chat, { agent: 'antigravity', thinking: 'high' }, { code: 'invalid_input', message: /Choose a model/ })
+  })
+
+  it('refuses when the chat\'s terminal starts while the move checks the target', async () => {
+    const r = hostRig(), chat = await idleSkitariiChat(r), auth = r.deps.checkAuth
+    r.deps.checkAuth = async (kind, path) => {
+      if (kind === 'antigravity') r.state.terminalLive = true
+      return auth(kind, path)
+    }
+    await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'busy_elsewhere', message: /terminal/ })
+  })
+})
+
 describe('moving a chat: a target that fails to start', () => {
   it('restores the source host on the record, stores an error item and leaves no process', async () => {
     const r = hostRig(), chat = await idleSkitariiChat(r)
@@ -293,20 +314,47 @@ describe('moving a chat: a target that fails to start', () => {
     r.agents.antigravity = builtInAgent('antigravity', { executablePath: fakeAgentShim(join(r.root, 'failing agy'), exits, process.platform, 'antigravity') })
     const before = record(r, chat)
 
-    await expect(r.move(chat, { agent: 'antigravity', model: 'gemini-4-neon' })).rejects.toMatchObject({ code: 'operation_unavailable', message: expect.stringMatching(/stays on Skitarii/) })
+    await expect(r.move(chat, { agent: 'antigravity', model: 'gemini-4-neon' })).rejects.toMatchObject({ code: 'operation_unavailable', message: expect.stringMatching(/stays on the host it was on/) })
 
     const after = record(r, chat)
-    expect(after).toMatchObject({ agent: 'omp', model: before.model, sessionId: before.sessionId })
+    expect(after).toMatchObject({ agent: 'omp', model: before.model, sessionId: before.sessionId, sessionStarted: true })
     // A chat stored before moves keeps no hosts; the restored record keeps none either.
     expect(after.hostSessions ?? {}).toEqual({})
-    expect(items(r, chat).at(-1)).toMatchObject({ kind: 'error', message: expect.stringMatching(/Antigravity did not start/) })
+    expect(items(r, chat).at(-1)).toMatchObject({ kind: 'error', message: expect.stringMatching(/^Antigravity did not start/) })
     expect(kinds(r, chat)).not.toContain('host_change')
     expect(r.sessions.isRunning(chat.id)).toBe(false)
     expect(r.launches.every(launch => !alive(launch.pid))).toBe(true)
     // Every grant issued was revoked: the failed start's too.
     expect(r.log.filter(line => line.startsWith('issue')).map(line => line.slice(6)).sort()).toEqual(r.log.filter(line => line.startsWith('revoke')).map(line => line.slice(7)).sort())
-    // The restored chat still starts on its own host.
-    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' } satisfies Partial<AgentChatSnapshot>)
+    // The restored chat resumes on its own host, and its next message goes with no handoff.
+    await sendAndSettle(r, chat, 'plain')
     expect(r.launches.at(-1)!.args.slice(-2)).toEqual(['--resume', before.sessionId])
+    expect(ompPrompts(r.launches.at(-1)!)).toEqual(['plain'])
+  })
+
+  it('says why when the target refuses its sign-in at the start, and puts back the hosts the chat kept', async () => {
+    const r = hostRig(), auth = r.deps.checkAuth
+    const stopped = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    const kept = { antigravity: { sessionId: 'session-0001', model: 'gemini-4-neon' } }
+    const chat = r.store.updateChat(stopped, { hostSessions: kept })
+    let asked = 0
+    // The move's own check finds agy signed in; the start's finds the sign-in gone.
+    r.deps.checkAuth = async (kind, path) => kind === 'antigravity' && ++asked > 1 ? { state: 'signed_out', reason: 'Sign in to agy again.' } : auth(kind, path)
+    await expect(r.move(chat, { agent: 'antigravity' })).rejects.toMatchObject({ message: 'Antigravity did not start (Sign in to agy again.), so the chat stays on the host it was on.' })
+    expect(record(r, chat)).toMatchObject({ agent: 'omp', sessionId: null, sessionStarted: false, hostSessions: kept })
+    expect([r.launches.length, r.sessions.isRunning(chat.id)]).toEqual([0, false])
+  })
+})
+
+describe('moving a chat with nothing to hand off', () => {
+  it('writes no prompt on either host, and the next message goes as typed', async () => {
+    const r = hostRig(), chat = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    await r.sessions.start(chat)
+    await r.move(chat, { agent: 'antigravity' })
+    await r.move(chat, { agent: 'omp' })
+    expect(r.launches.flatMap(launch => launch.protocol === 'omp' ? ompPrompts(launch) : acpPrompts(launch))).toEqual([])
+    await sendAndSettle(r, chat, 'hello')
+    expect(ompPrompts(r.launches.at(-1)!)).toEqual(['hello'])
+    expect(record(r, chat).hostSessions?.omp?.seenThroughItemId).toBe(items(r, chat).filter(item => item.kind === 'user_message').at(-1)!.id)
   })
 })

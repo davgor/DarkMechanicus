@@ -288,6 +288,8 @@ function lastArrival(items: readonly ChatItem[], agent: AgentId): { item: HostCh
 type HostSession = NonNullable<ChatRecord['hostSessions']>[AgentId]
 /** A move's checked target: its agent, the model and thinking level it starts on, and the session it kept for the chat. */
 interface MoveTarget { agent: AgentView; model: string | null; thinking: ThinkingLevel | null; kept: HostSession | undefined }
+/** A move's target agent, of one of the two kinds a chat moves between. */
+interface MoveHost { agent: AgentView; kind: 'omp' | 'antigravity' }
 /** The model and thinking level a move asks for, else the ones the target kept; a new model without a level takes none. */
 function targetChoice(target: AgentChatTransfer, kept: HostSession | undefined): Pick<MoveTarget, 'model' | 'thinking'> {
   if (target.model !== undefined) return { model: target.model, thinking: target.thinking ?? null }
@@ -866,13 +868,15 @@ class SessionManager {
   }
   async transfer(ref: ChatRef, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<AgentChatSnapshot> {
     const chat = this.chatFor(ref)
-    const refusal = this.moveRefusal(chat) ?? this.targetRefusal(chat, target.agent)
+    const refusal = this.moveRefusal(chat)
     if (refusal !== null) throw refusal
+    const host = this.targetHost(chat, target.agent)
     this.assertOpen(chat)
     // Held before anything awaits: every other start, switch and move of the chat is refused until this one settles.
     this.moves.add(chat.id)
     try {
-      const to = await this.moveTarget(chat, target, checkModel)
+      const to = await this.moveTarget(chat, host, target, checkModel)
+      // What the move does not hold off (the chat's terminal) may have started meanwhile.
       const changed = this.idleRefusal(this.chatFor(ref))
       if (changed !== null) throw changed
       await this.move(ref, to)
@@ -885,7 +889,7 @@ class SessionManager {
   private moveRefusal(chat: ChatRecord): DomainError | null {
     const kind = this.deps.agentFor(chat.agent)?.kind
     if (kind !== 'omp' && kind !== 'antigravity') return new DomainError('unsupported_agent', 'Only a Skitarii or Antigravity chat moves to another host.')
-    if ((chat.surface ?? 'terminal') !== 'gui') return new DomainError('unsupported', 'A chat moves to another host only from the GUI: switch it back from the terminal first.')
+    if (chat.surface !== 'gui') return new DomainError('unsupported', 'A chat moves to another host only from the GUI: switch it back from the terminal first.')
     return placeRefusal(chat) ?? this.switchRefusal(chat) ?? this.idleRefusal(chat)
   }
   /** Another move, or a surface, model or mode switch, under way. */
@@ -901,25 +905,23 @@ class SessionManager {
     const entry = this.entries.get(chat.id)
     return entry?.process === undefined || entry.ending ? null : liveRefusal(entry)
   }
-  /** The target must be the other one of Skitarii and Antigravity. */
-  private targetRefusal(chat: ChatRecord, agentId: AgentId): DomainError | null {
-    const kind = this.deps.agentFor(agentId)?.kind ?? (isBuiltInAgentKind(agentId) ? agentId : 'custom')
-    if (kind !== 'omp' && kind !== 'antigravity') return new DomainError('unsupported_agent', 'A chat moves only between Skitarii and Antigravity.')
-    if (kind === this.deps.agentFor(chat.agent)?.kind) return new DomainError('invalid_input', `The chat already runs on ${AGENT_DEFINITIONS[kind].displayName}.`)
-    return null
+  /** The target: the connected other one of Skitarii and Antigravity. */
+  private targetHost(chat: ChatRecord, agentId: AgentId): MoveHost {
+    const agent = this.deps.agentFor(agentId)
+    const kind = agent?.kind ?? (isBuiltInAgentKind(agentId) ? agentId : 'custom')
+    if (kind !== 'omp' && kind !== 'antigravity') throw new DomainError('unsupported_agent', 'A chat moves only between Skitarii and Antigravity.')
+    if (kind === this.deps.agentFor(chat.agent)?.kind) throw new DomainError('invalid_input', `The chat already runs on ${AGENT_DEFINITIONS[kind].displayName}.`)
+    if (agent === null) throw new DomainError('no_agent', `${AGENT_DEFINITIONS[kind].displayName} is not connected.`)
+    return { agent, kind }
   }
-  /** The checks that wait: a Magos's run, the target's connection and sign-in, and its model. */
-  private async moveTarget(chat: ChatRecord, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<MoveTarget> {
+  /** The checks that wait: a Magos's run, the target's sign-in, and its model. */
+  private async moveTarget(chat: ChatRecord, host: MoveHost, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<MoveTarget> {
     await this.assertRunFinished(chat)
-    const agent = this.deps.agentFor(target.agent)
-    if (agent?.kind !== 'omp' && agent?.kind !== 'antigravity') {
-      throw new DomainError('no_agent', `${isBuiltInAgentKind(target.agent) ? AGENT_DEFINITIONS[target.agent].displayName : target.agent} is not connected.`)
-    }
-    const auth = await this.deps.checkAuth(agent.kind, await this.currentPath(agent))
-    if (auth.state === 'signed_out') throw new DomainError('no_agent', `${agent.displayName} is not signed in: ${auth.reason}`)
-    const kept = chat.hostSessions?.[agent.id], choice = targetChoice(target, kept)
-    await checkModel(agent.id, choice)
-    return { agent, ...choice, kept }
+    const auth = await this.deps.checkAuth(host.kind, await this.currentPath(host.agent))
+    if (auth.state === 'signed_out') throw new DomainError('no_agent', `${host.agent.displayName} is not signed in: ${auth.reason}`)
+    const kept = chat.hostSessions?.[host.agent.id], choice = targetChoice(target, kept)
+    await checkModel(host.agent.id, choice)
+    return { agent: host.agent, ...choice, kept }
   }
   private async assertRunFinished(chat: ChatRecord): Promise<void> {
     if (chat.role !== 'orchestrator' || chat.runId === undefined || chat.folder === null) return
@@ -948,24 +950,18 @@ class SessionManager {
       return 'code' in result || !this.isRunning(ref.id) ? { ok: false, detail: entry?.statusDetail } : { ok: true }
     } catch (error) {
       return { ok: false, detail: message(error) }
-    } finally {
-      if (entry) entry.moving = false
     }
   }
   /** A target that did not start: nothing of it left running, the record back on the source host, and an error item. */
   private async moveFailed(ref: ChatRef, before: ChatRecord, target: AgentView, detail: string | undefined): Promise<never> {
-    const source = this.deps.agentFor(before.agent)?.displayName ?? before.agent
-    const text = `${target.displayName} did not start${detail ? `: ${detail}` : ''}. The chat stays on ${source}.`
+    const text = `${target.displayName} did not start${detail ? ` (${detail})` : ''}, so the chat stays on the host it was on.`
     try {
       await this.stop(ref)
     } finally {
-      const chat = this.deps.store.getChat(ref)
-      if (chat !== null) {
-        // A chat stored before moves had no `hostSessions`: an empty one reads the same (no host kept, nothing handed off).
-        this.saveRecord(chat, { agent: before.agent, model: before.model, thinking: before.thinking ?? null, sessionId: before.sessionId,
-          sessionStarted: before.sessionStarted ?? false, hostSessions: before.hostSessions ?? {}, ...(before.grantIds === undefined ? {} : { grantIds: before.grantIds }) })
-        this.appendItem(chat, { kind: 'error', id: `host:${randomUUID()}`, at: this.now(), message: text, code: 'host_change_failed' })
-      }
+      // A chat stored before moves had no `hostSessions`: an empty one reads the same (no host kept, nothing handed off).
+      const chat = this.saveRecord(this.chatFor(ref), { agent: before.agent, model: before.model, thinking: before.thinking ?? null,
+        sessionId: before.sessionId, sessionStarted: before.sessionStarted === true, hostSessions: before.hostSessions ?? {} })
+      this.appendItem(chat, { kind: 'error', id: `host:${randomUUID()}`, at: this.now(), message: text, code: 'host_change_failed' })
     }
     throw new DomainError('operation_unavailable', text)
   }
@@ -1599,6 +1595,8 @@ class SessionManager {
     entry.starting = this.beginStart(entry, previous, options.firstMessage).finally(() => {
       this.startingEntries.delete(chat.id)
       entry.starting = undefined
+      // A move's start is let through only while it starts; the running entry is held to the chat's other rules.
+      entry.moving = false
     })
     this.emit(entry, { type: 'status', status: 'starting' })
     return entry.starting
