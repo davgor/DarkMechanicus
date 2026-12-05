@@ -8,6 +8,8 @@ interface Props {
   prompt: PendingPrompt | null
   /** Answers the prompt; none shows it read-only, with no answer controls (a watch-only chat). */
   answer?: (request: AgentChatAnswer) => Promise<CommandResult<null>>
+  /** A summoned agent's callsign: the card is its prompt docked in its parent's view, and its heading names it. */
+  from?: string
 }
 
 type WithoutPromptId<T> = T extends unknown ? Omit<T, 'promptId'> : never
@@ -22,24 +24,29 @@ function clip(text: string, limit: number): string {
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`
 }
 
-function heading(prompt: PendingPrompt): string {
-  if (prompt.kind === 'question') return clip(prompt.title, 300)
-  const name = prompt.callsign ? formatCallsign(prompt.callsign) : 'agent'
-  const requester = name === 'Magos' || name === 'agent' ? `The ${name}` : name
+/** Who an approval names: a summoned agent's own callsign, else the one main stamped, else the agent. */
+function requesterOf(prompt: PendingPrompt, from?: string): string {
+  const name = from ?? (prompt.callsign ? formatCallsign(prompt.callsign) : 'agent')
+  return name === 'Magos' || name === 'agent' ? `The ${name}` : name
+}
+
+function heading(prompt: PendingPrompt, from?: string): string {
+  if (prompt.kind === 'question') return from === undefined ? clip(prompt.title, 300) : `${from}: ${clip(prompt.title, 300)}`
+  const requester = requesterOf(prompt, from)
   const command = prompt.tool?.input.command
   const action = typeof command === 'string' ? command : prompt.tool?.name || prompt.title
   return `${requester} wants to run: ${clip(action, 160)}`
 }
 
 /** A new prompt owns new draft/flight state; a late old reply cannot touch its replacement. */
-export function PendingPromptCard({ prompt, answer }: Props): JSX.Element | null {
+export function PendingPromptCard({ prompt, answer, from }: Props): JSX.Element | null {
   if (!prompt) return null
-  return answer ? <Prompt key={prompt.id} prompt={prompt} answer={answer} /> : <ReadOnlyPrompt prompt={prompt} />
+  return answer ? <Prompt key={prompt.id} prompt={prompt} answer={answer} from={from} /> : <ReadOnlyPrompt prompt={prompt} from={from} />
 }
 
 /** The prompt as the person would see it, without any way to answer it. */
-function ReadOnlyPrompt({ prompt }: { prompt: PendingPrompt }): JSX.Element {
-  const title = heading(prompt)
+function ReadOnlyPrompt({ prompt, from }: { prompt: PendingPrompt; from?: string }): JSX.Element {
+  const title = heading(prompt, from)
   return (
     <section className="agent-prompt agent-prompt-readonly glass" role="region" aria-label={title}>
       <Progress prompt={prompt} />
@@ -107,10 +114,10 @@ function Notes({ prompt }: { prompt: PendingPrompt }): JSX.Element {
   return <div className="agent-prompt-body"><Tool prompt={prompt} /><Detail text={prompt.detail} /><Arbitration prompt={prompt} /></div>
 }
 
-function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: NonNullable<Props['answer']> }): JSX.Element {
+function Prompt({ prompt, answer, from }: { prompt: PendingPrompt; answer: NonNullable<Props['answer']>; from?: string }): JSX.Element {
   const { busy, notice, closed, submit } = useAnswer(prompt, answer)
   if (closed) return <p className="agent-prompt-notice" role="status">{notice}</p>
-  const card = { prompt, title: heading(prompt), busy, notice, submit }
+  const card = { prompt, title: heading(prompt, from), busy, notice, submit }
   const form = prompt.kind === 'question' ? prompt.form : undefined
   return form ? <FormCard {...card} fields={form.fields} /> : <ChoiceCard {...card} />
 }

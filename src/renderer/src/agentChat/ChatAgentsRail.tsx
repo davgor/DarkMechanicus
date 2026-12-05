@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AgentChatApi, AttentionItem } from '../../../shared/agents/agentChat'
 import type { ChatItem, ChatRecord } from '../../../shared/agents/chat'
 import { AgentTree } from '../agentTree/AgentTree'
 import { buildAgentTree, type AgentStatus, type AgentTreeNodeInput } from '../agentTree/agentTreeModel'
@@ -9,6 +10,7 @@ import { RightRail } from '../components/RightRail'
 import { useRailState, type RailStateHandle } from '../components/useRailState'
 import { useNow } from '../epic/clock'
 import type { AgentChatState } from './agentChatModel'
+import { useNeedsYou } from './useNeedsYou'
 
 export type RailChat = Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>
 
@@ -21,6 +23,8 @@ export function useChatRail(chatId: string): RailStateHandle {
   return useRailState(`dm.chatRail.v1:${chatId}`, true)
 }
 
+const NO_ATTENTION: readonly AttentionItem[] = []
+
 const ROOT_STATUS: Record<NonNullable<AgentChatState['status']>, AgentStatus> = {
   busy: 'running', idle: 'idle', starting: 'idle', signed_out: 'idle', exited: 'done', failed: 'failed'
 }
@@ -29,7 +33,8 @@ function rootId(chatId: string): string {
   return `chat:${chatId}`
 }
 
-function treeInputs(chatId: string, chat: RailChat, agentLabel: string, state: AgentChatState): AgentTreeNodeInput[] {
+function treeInputs(chatId: string, chat: RailChat, agentLabel: string, view: { state: AgentChatState; attention: readonly AttentionItem[] }): AgentTreeNodeInput[] {
+  const { state, attention } = view
   return chatAgentNodes({
     root: {
       id: rootId(chatId), chat, fallbackName: agentLabel, secondary: '',
@@ -37,7 +42,9 @@ function treeInputs(chatId: string, chat: RailChat, agentLabel: string, state: A
     },
     items: state.items,
     // An ordinary chat has no epic, so no saved tickets title its subagents.
-    savedTickets: []
+    savedTickets: [],
+    // A summoned agent's prompt waits on its thread, whose row shows it.
+    needsYou: new Set(attention.flatMap((item) => (item.shown && item.arbitration !== 'deciding' && item.threadId !== null ? [item.threadId] : [])))
   })
 }
 
@@ -76,7 +83,7 @@ export function useThreadReveal(state: AgentChatState, landing: string | null | 
 }
 
 /** The rail beside an ordinary chat: its Agents tab lists the chat and the subagents it started; its Browser tab shows the chat's browser. */
-export function ChatAgentsRail({ folder, folderKey, chatId, chat, agentLabel, state, rail, selected, select }: {
+export function ChatAgentsRail({ folder, folderKey, chatId, chat, agentLabel, state, rail, selected, select, api }: {
   folder: string | null
   /** The folder's attachment key, the host of the chat's image addresses (the Browser camera's thumbnail). */
   folderKey: string | null
@@ -88,9 +95,12 @@ export function ChatAgentsRail({ folder, folderKey, chatId, chat, agentLabel, st
   rail: RailStateHandle
   selected: string | null
   select(threadId: string): void
+  /** The chat bridge the needs-you list reads; the app's by default. */
+  api?: AgentChatApi
 }): JSX.Element {
   const now = useNow()
-  const tree = useMemo(() => buildAgentTree(treeInputs(chatId, chat, agentLabel, state)), [chatId, chat, agentLabel, state])
+  const attention = useNeedsYou(folder, api).get(chatId) ?? NO_ATTENTION
+  const tree = useMemo(() => buildAgentTree(treeInputs(chatId, chat, agentLabel, { state, attention })), [chatId, chat, agentLabel, state, attention])
   const content = (
     <AgentTree tree={tree} selectedId={selected} now={now} label="Chat agent tree"
       onSelect={(id) => { if (id !== rootId(chatId)) select(id) }} />

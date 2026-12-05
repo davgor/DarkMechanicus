@@ -4,6 +4,8 @@ import type { AgentStatus, AgentTreeNodeInput } from './agentTreeModel'
 
 type ThreadItem = Extract<ChatItem, { kind: 'thread' }>
 
+const HOST_LABELS = { omp: 'Skitarii', antigravity: 'Antigravity' } as const
+
 export interface ChatRootInput {
   id: string
   /** The chat record; only it can name the root (Techmarine for a tooling repair chat, Magos for a Start-run orchestrator, Lexmechanic for a planner). */
@@ -40,7 +42,8 @@ export function chatAgentNodes({ root, items, savedTickets, needsYou = new Set()
       parentId: item.threadId ?? root.id,
       ...naming(callsign, ordinals.get(item.id) ?? 0, titles),
       status: item.state === 'running' && needsYou.has(item.id) ? 'needs_you' : item.state,
-      ...threadActivity(item, items)
+      ...threadActivity(item, items),
+      ...(item.childChatId === undefined ? {} : { child: { chatId: item.childChatId, host: item.childHost === undefined ? null : HOST_LABELS[item.childHost] } })
     })
   }
   return nodes
