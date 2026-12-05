@@ -454,6 +454,16 @@ describe('writeLaunchDmClient: who may summon', () => {
     expect(await summon({ reach, cli })).toBe(true)
     expect(await summon({ reach, cli, parentChatId: 'ch_parent' })).toBeUndefined()
   })
+
+  it('marks an Antigravity launch of a folder the same way', async () => {
+    const summon = async (overrides: Partial<LaunchDmClientOptions>): Promise<unknown> => {
+      const path = await writeLaunchDmClient(facts(root, { kind: 'antigravity', ...overrides }))
+      return (JSON.parse(readFileSync(path!, 'utf8')) as { summon?: true }).summon
+    }
+    expect(await summon({})).toBe(true)
+    expect(await summon({ parentChatId: 'ch_parent' })).toBeUndefined()
+    expect(await summon({ cultRole: 'acolyte' })).toBeUndefined()
+  })
 })
 
 describe('writeLaunchDmClient: an Antigravity launch\'s chat bridge descriptor', () => {
@@ -475,7 +485,7 @@ describe('writeLaunchDmClient: an Antigravity launch\'s chat bridge descriptor',
   it('writes a launch of a folder the full client in its own antigravity folder, mailbox or not, and a project-less one none', async () => {
     const [shared, direct] = roots as [string, string]
     const path = await writeLaunchDmClient(facts(shared, { kind: 'antigravity', endpointId: null }))
-    const expected = await writeDmClientDescriptor({ userData: direct, chatId: 'ch_1', generation: 'gen-1', folder: FOLDER, cli: facts(direct).cli, platform: 'win32', kind: 'antigravity' })
+    const expected = await writeDmClientDescriptor({ userData: direct, chatId: 'ch_1', generation: 'gen-1', folder: FOLDER, cli: facts(direct).cli, platform: 'win32', kind: 'antigravity', summon: true })
     expect(path).toBe(join(shared, 'agents', 'antigravity', 'ch_1', 'dm-client', 'gen-1.json'))
     expect(path).toBe(dmClientDescriptorPath(shared, 'ch_1', 'gen-1', 'antigravity'))
     expect(readFileSync(path!, 'utf8')).toBe(readFileSync(expected, 'utf8'))

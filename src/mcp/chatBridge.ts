@@ -27,6 +27,7 @@ import { MAIL_TOOL_NAMES, mailTools, type ToolResult, type TypeBuilder } from '.
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { callControl } from '../../resources/skitarii/extension/recoveryClient'
+import { summonTools } from '../../resources/skitarii/extension/agentSummon'
 import { humanWaitTools } from './humanWaitTools'
 import { BoundedStdioServerTransport } from './transport'
 
@@ -73,16 +74,17 @@ function fromExtension(tool: { name: string; description: string; parameters: un
   }
 }
 
-/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, and a cult member's role tools. */
+/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, the summon tools, and a cult member's role tools. */
 interface BridgeLaunch {
   mailbox?: boolean
+  summon?: boolean
   cultRole?: CultRole
 }
 
 /**
  * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control
- * pipe, the human-wait tools, and for a cult member the cult tools of its role, all with the extension's names, limits
- * and results.
+ * pipe, the human-wait tools, for a summoner the summon tools, and for a cult member the cult tools of its role, all with
+ * the extension's names, limits and results.
  */
 export function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
@@ -91,15 +93,18 @@ export function bridgeTools(client: DmClient, deps: DmClientDeps, launch: Bridge
   return [
     ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || mail(tool.name)).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
+    ...(launch.summon === true ? summonTools(deps, JSON_SCHEMA_TYPES).map(fromExtension) : []),
     ...cultTools(client, JSON_SCHEMA_TYPES, launch.cultRole).map(fromExtension)
   ]
 }
 
-/** Whether the launch's descriptor binds its grant to a mailbox, and its cult role; an unreadable or invalid one grants neither. */
+/** What the launch's descriptor grants the chat (a cult member never summons); an unreadable or invalid one grants nothing. */
 async function readLaunch(deps: DmClientDeps): Promise<BridgeLaunch> {
   const path = envValue(deps.env, deps.platform, DM_CLIENT_DESCRIPTOR_ENV) ?? ''
   const descriptor = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
-  return descriptor.ok ? { mailbox: descriptor.value.mailbox === true, cultRole: descriptor.value.cultRole } : {}
+  if (!descriptor.ok) return {}
+  const { mailbox, summon, cultRole } = descriptor.value
+  return { mailbox: mailbox === true, summon: summon === true && cultRole === undefined, cultRole }
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */

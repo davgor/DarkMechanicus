@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 /** A folder with the fake `dm` as `cli.js` and a launch descriptor for it, as main writes one. */
-function scratch(recoveryAddress?: string, mailbox = false, cultRole?: 'magos' | 'acolyte') {
+function scratch(recoveryAddress?: string, mailbox = false, rights: { summon?: boolean; cultRole?: 'magos' | 'acolyte' } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm chat bridge ')))
   cleanups.push(() => removeScratch(root))
   const folder = join(root, 'repo')
@@ -59,7 +59,8 @@ function scratch(recoveryAddress?: string, mailbox = false, cultRole?: 'magos' |
   writeFileSync(descriptor, JSON.stringify({
     version: 1, chatId: CHAT, generation: GENERATION, folder, command: process.execPath, args: [cli, '--repo', folder],
     cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP'],
-    ...(recoveryAddress === undefined ? {} : { recoveryAddress }), ...(mailbox ? { mailbox: true } : {}), ...(cultRole === undefined ? {} : { cultRole })
+    ...(recoveryAddress === undefined ? {} : { recoveryAddress }), ...(mailbox ? { mailbox: true } : {}), ...(rights.summon === true ? { summon: true } : {}),
+    ...(rights.cultRole === undefined ? {} : { cultRole: rights.cultRole })
   }))
   return { root, descriptor }
 }
@@ -209,8 +210,8 @@ const CULT_ARGS: Record<string, Record<string, unknown>> = {
 
 describe('the chat bridge of a cult member (DM-1243)', () => {
   it('lists the Magos and the acolyte cult tools by the descriptor\'s cultRole, with the extension\'s definitions, and none without a role', async () => {
-    const magos = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'magos').descriptor, DM_SESSION_TOKEN: TOKEN })
-    const acolyte = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'acolyte').descriptor, DM_SESSION_TOKEN: TOKEN })
+    const magos = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { cultRole: 'magos' }).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const acolyte = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { cultRole: 'acolyte' }).descriptor, DM_SESSION_TOKEN: TOKEN })
     const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
     const magosTools = (await magos.client.listTools()).tools
     expect(magosTools.map((tool) => tool.name)).toEqual([...BRIDGE_BASE, ...MAGOS_CULT_TOOLS])
@@ -226,7 +227,7 @@ describe('the chat bridge of a cult member (DM-1243)', () => {
 
   it('runs each cult tool of either role as the dm command of its control-pipe cult operation, with its arguments', async () => {
     for (const role of ['magos', 'acolyte'] as const) {
-      const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, role).descriptor, DM_SESSION_TOKEN: TOKEN })
+      const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { cultRole: role }).descriptor, DM_SESSION_TOKEN: TOKEN })
       for (const name of role === 'magos' ? MAGOS_CULT_TOOLS : ACOLYTE_CULT_TOOLS) {
         const result = await client.callTool({ name, arguments: CULT_ARGS[name] })
         expect(result.isError, name).toBeUndefined()
@@ -238,8 +239,13 @@ describe('the chat bridge of a cult member (DM-1243)', () => {
     }
   })
 
+  it('gives a cult member no summon tools even when its descriptor allows summoning', async () => {
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { summon: true, cultRole: 'acolyte' }).descriptor, DM_SESSION_TOKEN: TOKEN })
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([...BRIDGE_BASE, ...ACOLYTE_CULT_TOOLS])
+  })
+
   it('grants no mail or cult tool from a descriptor it cannot read as one', async () => {
-    const { descriptor } = scratch(undefined, true, 'magos')
+    const { descriptor } = scratch(undefined, true, { cultRole: 'magos' })
     writeFileSync(descriptor, '{ not json')
     const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(BRIDGE_BASE)
@@ -247,7 +253,7 @@ describe('the chat bridge of a cult member (DM-1243)', () => {
 
   it('refuses a cult tool call with an unknown argument before running anything', async () => {
     const spawn = vi.fn<DmClientDeps['spawn']>()
-    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'acolyte').descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { cultRole: 'acolyte' }).descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
     const refused = await client.callTool({ name: 'cult_conclude_service', arguments: { report: 'Done.', runId: 'cr_other' } })
     expect(refused.isError).toBe(true)
     expect(textOf(refused)).toContain('Unknown argument "runId"')
@@ -534,5 +540,59 @@ describe('the recover_tooling tool over the desktop control pipe', () => {
     const result = await client.callTool({ name: 'recover_tooling', arguments: input })
     expect(result.isError).toBe(true)
     expect(frames).toEqual([])
+  })
+})
+
+describe('the summon tools', () => {
+  const NAMES = ['summon_agent', 'message_agent', 'wait_agent', 'stop_agent', 'list_agents']
+
+  it('lists the five tools only for a descriptor with summon: true', async () => {
+    const yes = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { summon: true }).descriptor, DM_SESSION_TOKEN: TOKEN })
+    expect((await yes.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human', ...NAMES])
+    const no = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
+    expect((await no.client.listTools()).tools.map((tool) => tool.name)).not.toContain('summon_agent')
+  })
+
+  it('sends each operation on the pipe and answers with the extension text, refusals as errors', async () => {
+    const frames: Record<string, unknown>[] = []
+    const child = { chatId: 'c1', state: 'running', label: 'L', host: 'omp' }
+    const server = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        const frame = JSON.parse(chunk.toString()) as Record<string, unknown>
+        frames.push(frame)
+        const data = frame.op === 'list_agents' ? { agents: [child] } : frame.op === 'wait_agent' ? { state: 'idle', reply: 'done' } : frame.op === 'message_agent' ? {} : child
+        const reply = frame.op === 'stop_agent' ? { ok: false, error: { code: 'not_your_child', message: 'Not yours.' } } : { ok: true, data }
+        socket.end(JSON.stringify({ version: 1, requestId: frame.requestId, ...reply }) + '\n')
+      })
+    })
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\dm-bridge-summon-${process.pid}-${Date.now()}` : join(realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-bridge-pipe-'))), 'pipe')
+    await new Promise<void>((resolve) => server.listen(address, resolve))
+    cleanups.push(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(address, false, { summon: true }).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const summon = await client.callTool({ name: 'summon_agent', arguments: { host: 'omp', label: 'L', prompt: 'go' } })
+    expect(textOf(summon)).toContain('child c1 state running host omp')
+    expect(textOf(await client.callTool({ name: 'wait_agent', arguments: { child: 'c1', timeoutSeconds: 5 } }))).toContain('state idle')
+    expect(textOf(await client.callTool({ name: 'list_agents', arguments: {} }))).toContain('child c1')
+    expect(textOf(await client.callTool({ name: 'message_agent', arguments: { child: 'c1', text: 'hi' } }))).toBe('Sent.')
+    const stop = await client.callTool({ name: 'stop_agent', arguments: { child: 'c1' } })
+    expect(stop.isError).toBe(true)
+    expect(textOf(stop)).toContain('not_your_child')
+    expect(frames[0]).toMatchObject({ op: 'summon_agent', token: TOKEN, args: { host: 'omp', label: 'L', prompt: 'go' } })
+    expect(frames.map((frame) => frame.op)).toEqual(['summon_agent', 'wait_agent', 'list_agents', 'message_agent', 'stop_agent'])
+  })
+
+  it('advertises wait_agent with a timeout of at most 150 seconds', async () => {
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, { summon: true }).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const wait = (await client.listTools()).tools.find((tool) => tool.name === 'wait_agent')!
+    expect(wait.inputSchema).toMatchObject({ required: ['child', 'timeoutSeconds'], properties: { timeoutSeconds: { minimum: 1, maximum: 150 } } })
+  })
+})
+
+describe('the summon tools without a readable descriptor', () => {
+  it('lists no summon or mail tool when the descriptor is invalid', async () => {
+    const { descriptor } = scratch(undefined, true, { summon: true })
+    writeFileSync(descriptor, '{ not json')
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human'])
   })
 })
