@@ -300,6 +300,18 @@ const SINGLE = {
   labels: [{ length: 239, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
   otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
 }
+/** The question-html-form state's card: OMP 19.4's recorded planning form, six numbered questions with the agent's defaults checked. */
+const HTML_FORM = {
+  ...FORM, heading: 'Answer 6 questions', count: '6 of 6 answered',
+  legends: ['1. Session transfer?', '2. Cross-host subagents?', '3. Also in this sprint (optional)', '4. Name?', '5. Live turns?', '6. Defaults (optional)'],
+  kinds: ['radio', 'radio', 'checkbox', 'radio', 'radio', 'checkbox'],
+  checked: [['App-built handoff'], ['App-owned worker'], ['Catalog', 'dm_call', 'Usage'], ['Antigravity'], ['Allowed'], ['1', '2', '3', '4', '5', '6']]
+}
+/** The question-form-decline state's card: a form main cannot show, its one option Decline chosen. */
+const DECLINE = {
+  ...SINGLE, heading: "The agent's form cannot be shown here", progress: null, list: checklist(1),
+  labels: [{ length: 7, lines: 1, clipped: false }], otherIndent: null, otherLast: null, checked: ['Decline']
+}
 
 /** The model-picker state: the chip on Opus 5.5 · High before Send, its menu open upward over the host's catalog. */
 const MODEL_PICKER = {
@@ -465,7 +477,11 @@ function passingQuestionStates() {
     'question-radio-list-1024': ready('question-radio-list-1024', { formCard: RADIO_LIST }),
     'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST }),
     'question-single-1024': ready('question-single-1024', { singleCard: SINGLE }),
-    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE })
+    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE }),
+    'question-html-form-1024': ready('question-html-form-1024', { formCard: HTML_FORM }),
+    'question-html-form-1440': ready('question-html-form-1440', { formCard: HTML_FORM }),
+    'question-form-decline-1024': ready('question-form-decline-1024', { singleCard: DECLINE }),
+    'question-form-decline-1440': ready('question-form-decline-1440', { singleCard: DECLINE })
   }
 }
 
@@ -750,7 +766,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 147 states once each, in capture order', () => {
+  it('lists the 151 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -759,8 +775,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
       'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
-      'question-single-1024', 'question-single-1440', 'agent-transcript',
-      'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
+      'question-single-1024', 'question-single-1440', 'question-html-form-1024', 'question-html-form-1440', 'question-form-decline-1024',
+      'question-form-decline-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440', 'antics-epic-1024', 'antics-epic-1440',
@@ -783,7 +799,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([147, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([151, true])
   })
 })
 
@@ -836,9 +852,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2220 s overall bound: 147 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2280 s overall bound: 151 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_220_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_280_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

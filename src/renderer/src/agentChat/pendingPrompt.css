@@ -90,6 +90,12 @@
   flex: none;
 }
 
+/* A form's text above its fields (an OMP form's paragraphs and lists) scrolls on its own, so the fields and Submit keep their room. */
+.agent-prompt-form-card > .agent-prompt-detail {
+  max-height: 3lh;
+  overflow: auto;
+}
+
 .agent-prompt-multi-card > .agent-prompt-multi,
 .agent-prompt-form-card > .agent-prompt-form {
   display: flex;

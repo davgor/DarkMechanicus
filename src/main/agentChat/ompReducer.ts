@@ -5,7 +5,7 @@ import { thinkingLevelSchema, type ChatItem } from '../../shared/agents/chat'
 import type { OmpCommand, OmpEvent, OmpState } from './ompProtocol'
 import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { ompTodoPhases } from './todoLists'
-import { askDesired, askDriveStep, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
+import { askDesired, askDriveStep, askFormData, askFormProse, askFormTitle, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
 import { ompAnswerForm, ompAnswerPrompt, ompFormSummary, ompHoldPrompt } from './ompPrompts'
 import { liftToolImages, type ToolResultBlob } from './toolResultImages'
 import { threadClaim, type CommandResultEvent, type ThreadClaimEvent } from './translatorEvents'
@@ -19,6 +19,7 @@ const string = (value: unknown): string => typeof value === 'string' ? value : '
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const inputSchema = z.record(z.string(), z.json())
 const quietFrames: Record<string, true> = { turn_start: true, agent_end: true, compaction_end: true, auto_retry_end: true, session_info_update: true, available_commands_update: true, command_output: true, config_update: true }
+const UNSHOWN_FORM = "The agent's form cannot be shown here"
 /** A tool result's image blocks; `liftToolImages` decides which become blobs and which a "not shown" note. */
 function imageBlocks(value: unknown): { mime: unknown; data: unknown }[] {
   return array(value).map(object).filter(block => block.type === 'image').map(block => ({ mime: block.mimeType, data: block.data }))
@@ -243,17 +244,30 @@ export class OmpReducer {
   }
   pending(): void { this.emit({ type: 'pending', prompt: this.state.pending[0]?.prompt ?? null }) }
   ui(frame: ObjectValue): void {
-    if (frame.method === 'cancel') {
-      if (this.state.ask?.wireId === frame.targetId) this.state.ask = null
-      const previous = this.state.pending[0]
-      this.state.pending = this.state.pending.filter(held => held.wireId !== frame.targetId)
-      if (previous !== this.state.pending[0]) this.pending()
-      return
-    }
+    if (frame.method === 'cancel') { this.cancelPrompt(frame.targetId); return }
     if (['select', 'input', 'editor'].includes(string(frame.method)) && this.askRequest(frame)) return
-    const held = ompHoldPrompt(frame, this.attributed())
+    const shown = frame.method === 'form' && typeof frame.html === 'string' ? this.htmlForm(frame, frame.html) : frame
+    const held = shown && ompHoldPrompt(shown, this.attributed())
     if (!held || this.state.pending.some(pending => pending.wireId === held.wireId)) return
     this.hold(held)
+  }
+  cancelPrompt(targetId: unknown): void {
+    if (this.state.ask?.wireId === targetId) this.state.ask = null
+    const previous = this.state.pending[0]
+    this.state.pending = this.state.pending.filter(held => held.wireId !== targetId)
+    if (previous !== this.state.pending[0]) this.pending()
+  }
+  /**
+   * OMP 19.4+'s whole ask form in one `form` request, held as one form prompt answered by one `data` reply
+   * (`answerForm`); null once held. A form main cannot show returns as the frame of a Decline-only question
+   * (`ompHoldPrompt`), its first heading or legend the title and its text the detail.
+   */
+  htmlForm(frame: ObjectValue, html: string): ObjectValue | null {
+    const prose = askFormProse(html)
+    const fields = parseAskForm(html)
+    const toolCallId = this.state.ask && !this.state.ask.wireId ? this.state.ask.toolCallId : null
+    if (fields && this.holdForm(fields, frame, toolCallId, { title: askFormTitle(prose, fields), text: prose.text })) return null
+    return { ...frame, title: askFormTitle(prose, []) || UNSHOWN_FORM, message: prose.text }
   }
   attributed(): boolean { return ![...this.state.threads.values()].some(thread => thread.state === 'running') }
   hold(held: OmpState['pending'][number]): void {
@@ -292,12 +306,16 @@ export class OmpReducer {
     const field = this.state.ask ? null : checkboxField(frame)
     return field !== null && this.holdForm([field], frame, null)
   }
-  /** Holds the form prompt for `frame`; false when it is no prompt the contract carries (too many fields or options). */
-  holdForm(fields: AskField[], frame: ObjectValue, toolCallId: string | null): boolean {
+  /**
+   * Holds the form prompt for `frame`; false when it is no prompt the contract carries (too many fields or options).
+   * One field is titled by its question; several by the form's `shown` title (its first heading or legend), else their
+   * count. `shown.text` is the form's own text above the fields.
+   */
+  holdForm(fields: AskField[], frame: ObjectValue, toolCallId: string | null, shown?: { title: string; text: string }): boolean {
     const wireId = string(frame.id)
-    const title = fields.length === 1 ? fields[0].question : `Answer ${fields.length} questions`
+    const title = fields.length === 1 ? fields[0].question : shown?.title || `Answer ${fields.length} questions`
     const prompt = pendingPromptSchema.safeParse({
-      id: maskAgentChatSecretsDeep(wireId), title: maskAgentChatSecretsDeep(title), detail: '', threadId: null, callsign: null,
+      id: maskAgentChatSecretsDeep(wireId), title: maskAgentChatSecretsDeep(title), detail: maskAgentChatSecretsDeep(shown?.text ?? ''), threadId: null, callsign: null,
       arbitration: { state: 'off', reason: null }, attributed: this.attributed(), kind: 'question', options: [], form: askPromptForm(fields, maskAgentChatSecretsDeep)
     })
     if (!wireId || !prompt.success || this.state.pending.some(pending => pending.wireId === wireId)) return false
@@ -405,25 +423,37 @@ export class OmpReducer {
     return answer.frame
   }
   /**
-   * Every field at once. An ask tool form answers its first request now and the rest as OMP sends them
-   * (`askRequest`); an `ask` or `form` request is answered by one native frame.
+   * Every field at once. An ask tool form answers OMP 19.4's one `form` request with one `data` reply; on older OMP it
+   * answers its first request now and the rest as OMP sends them (`askRequest`). A legacy `ask` or `form` request
+   * (questions or sections) is answered by one native frame.
    */
   answerForm(held: OmpState['pending'][number], fields: FormFieldAnswer[]): ObjectValue | null {
     const ask = this.state.ask
     if (ask && ask.wireId === held.wireId && !ask.desired && ask.request) {
       const desired = askDesired(ask.fields, fields, maskAgentChatSecretsDeep)
       if (!desired) return null
-      ask.desired = desired
-      const step = askDriveStep(ask, ask.request)
-      if (!('frame' in step)) return null
-      if (step.done) this.state.ask = null
+      const frame = held.method === 'form' ? this.formReply(held.wireId, ask.fields, desired) : this.firstStep(ask, ask.request, desired)
+      if (!frame) return null
       this.recordAnswer(held, 'allow_once', maskAgentChatSecretsDeep(askSummary(ask.fields, desired)))
-      return step.frame
+      return frame
     }
     const answer = ompAnswerForm(held, fields)
     if (!answer) return null
     this.recordAnswer(held, 'allow_once', maskAgentChatSecretsDeep(ompFormSummary(held, fields)))
     return answer.frame
+  }
+  /** OMP 19.4's whole form answered at once: its one `data` reply ends the form. */
+  formReply(wireId: string, fields: AskField[], desired: NonNullable<OmpAskDrive['desired']>): ObjectValue {
+    this.state.ask = null
+    return { type: 'extension_ui_response', id: wireId, data: askFormData(fields, desired) }
+  }
+  /** An older OMP's first field request, answered from the submitted form; the form's drive answers the rest. */
+  firstStep(ask: OmpAskDrive, request: ObjectValue, desired: NonNullable<OmpAskDrive['desired']>): ObjectValue | null {
+    ask.desired = desired
+    const step = askDriveStep(ask, request)
+    if (!('frame' in step)) return null
+    if (step.done) this.state.ask = null
+    return step.frame
   }
   command(command: OmpCommand): ObjectValue | null {
     switch (command.type) {

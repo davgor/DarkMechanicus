@@ -63,6 +63,7 @@ export const STATES = Object.freeze([
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+  'question-html-form-1024', 'question-html-form-1440', 'question-form-decline-1024', 'question-form-decline-1440',
   'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
@@ -954,6 +955,24 @@ const STATE_CHECKS = {
       && o.singleCard.otherLast === true && Math.abs(o.singleCard.otherIndent) <= 1, (o) => JSON.stringify(o.singleCard)],
     ['the first option chosen and Submit enabled', (o) => o.singleCard?.checked?.length === 1 && o.singleCard.checked[0]?.startsWith('The sprint integration branch')
       && o.singleCard.submitEnabled === true, (o) => JSON.stringify(o.singleCard?.checked)]
+  ],
+  'question-html-form': [
+    ['one docked glass-strong card headed Answer 6 questions with its Submit enabled, reading 6 of 6 answered',
+      (o) => o.formCard?.cards === 1 && o.formCard.glassStrong === true && o.formCard.heading === 'Answer 6 questions'
+        && o.formCard.submits === 1 && o.formCard.submitEnabled === true && o.formCard.count === '6 of 6 answered', (o) => JSON.stringify(o.formCard)],
+    ['the six fieldsets titled by their numbered legends: radio, radio, checkbox, radio, radio, checkbox',
+      (o) => o.formCard?.legends?.length === 6 && o.formCard.legends.every((legend, index) => legend?.startsWith(`${index + 1}. `))
+        && JSON.stringify(o.formCard.kinds) === '["radio","radio","checkbox","radio","radio","checkbox"]',
+      (o) => JSON.stringify([o.formCard?.legends, o.formCard?.kinds])],
+    ['the agent’s defaults checked: one per radio group, three extras and all six assumptions',
+      (o) => JSON.stringify(o.formCard?.checked?.map((labels) => labels.length)) === '[1,1,3,1,1,6]', (o) => JSON.stringify(o.formCard?.checked)],
+    ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)]
+  ],
+  'question-form-decline': [
+    ['a docked question headed that the form cannot be shown here, Decline its only option, chosen, and one enabled Submit',
+      (o) => o.singleCard?.heading === "The agent's form cannot be shown here" && JSON.stringify(o.singleCard.buttons) === '["Submit"]'
+        && o.singleCard.list?.rows === 1 && JSON.stringify(o.singleCard.checked) === '["Decline"]' && o.singleCard.submitEnabled === true,
+      (o) => JSON.stringify(o.singleCard)]
   ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,

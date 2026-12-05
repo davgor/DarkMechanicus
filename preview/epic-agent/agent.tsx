@@ -4,6 +4,7 @@ import '../../src/renderer/src/settings/settings.css'
 import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
+import ompFormPrompts from '../../src/main/agentChat/__fixtures__/omp/ask_form_prompts.json'
 import codexModelsGolden from '../../src/main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
 import type { Callsign } from '../../src/shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../src/shared/agents/chat'
@@ -459,6 +460,18 @@ function singleQuestion(): AgentChatSnapshot {
       ]
     }
   }
+}
+
+/**
+ * DM-1213: OMP 19.4's HTML ask forms as `ompProtocol.ts` holds them (its test pins the same JSON): the recorded
+ * six-question planning form with its context text above the fields, and a form whose controls sit in a table, offered
+ * only as Decline below the table's text.
+ */
+function htmlFormQuestion(): AgentChatSnapshot {
+  return { ...formQuestion(), pending: ompFormPrompts.planning as PendingPrompt }
+}
+function declinedFormQuestion(): AgentChatSnapshot {
+  return { ...formQuestion(), pending: ompFormPrompts.declined.prompt as PendingPrompt }
 }
 
 // DM-1103: a Codex GUI chat's snapshots, shaped as `codexProtocol.ts` translates the app-server goldens (a `shell` card
@@ -1855,6 +1868,36 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await openAgentTab()
       click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked radio list'))
+      await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
+    }
+  },
+  // DM-1213: OMP 19.4's recorded planning form docked in the run's Magos as a Skitarii chat, its defaults answering all
+  // six questions.
+  'question-html-form': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, htmlFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked planning form')
+      await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '6 of 6 answered', '6 of 6 answered')
+      await floorSettled('section.eap')
+    }
+  },
+  // DM-1213: a form main cannot show, in the same Skitarii chat, Decline chosen.
+  'question-form-decline': {
+    mount: 'epic',
+    seed: (context) => {
+      snapshot(context, declinedFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
+    reach: async () => {
+      await openAgentTab()
+      click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked Decline option'))
       await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
     }
   },
@@ -3512,7 +3555,8 @@ function techmarinePage(context: Seeded): JSX.Element {
 /** The states the capture also takes at a fixed width, as `<state>-1024` and `<state>-1440`. */
 const SIZED_STATES: Record<string, true> = {
   'agent-composer': true, 'agent-role-picker': true, 'epic-agent-tabs': true, 'agent-glass': true, 'epic-agent-glass': true,
-  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
+  'question-form': true, 'question-checklist-long': true, 'question-radio-list': true, 'question-single': true, 'question-html-form': true,
+  'question-form-decline': true, 'browser-empty': true, 'browser-agent': true, 'browser-person': true, 'browser-stopped': true,
   'browser-private': true, 'browser-origin': true, 'browser-origin-page': true, 'browser-origin-person': true, 'browser-sites': true,
   'browser-origin-terminal': true, 'browser-camera': true, 'browser-camera-terminal': true, 'techmarine-chip': true, 'techmarine-gui': true,
   'epic-techmarine-tab': true, 'antics-folder': true, 'antics-epic': true, 'antics-lexmechanic': true, 'antics-wave': true,
