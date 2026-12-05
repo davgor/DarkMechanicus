@@ -17,8 +17,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { DM_CALL_TOOL_NAME } from '../../resources/skitarii/extension/contextDelivery'
-import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, type DmClient, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
-import { mailTools, type MailToolDefinition, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
+import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, parseDmClientDescriptor, type DmClient, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
+import { MAIL_TOOL_NAMES, mailTools, type MailToolDefinition, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { BoundedStdioServerTransport } from './transport'
@@ -63,10 +63,17 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
   }
 }
 
-/** The registry: every tool the bridge serves over `client`. */
-export function bridgeTools(client: DmClient): BridgeTool[] {
+/** The registry: `dm_call` over `client`, and for a mailbox holder the five mail tools with the extension's names, limits and results. */
+export function bridgeTools(client: DmClient, mailbox = false): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
-  return extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME).map(fromExtension)
+  return extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension)
+}
+
+/** Whether the launch's descriptor says its grant is bound to a mailbox; an unreadable or invalid one says no. */
+async function holdsMailbox(deps: DmClientDeps): Promise<boolean> {
+  const path = envValue(deps.env, deps.platform, DM_CLIENT_DESCRIPTOR_ENV) ?? ''
+  const descriptor = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
+  return descriptor.ok && descriptor.value.mailbox === true
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */
@@ -104,13 +111,17 @@ interface ChatBridge {
 export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const unavailable = bridgeUnavailable(options.deps.env, options.deps.platform)
   const client = unavailable === null ? createDmClient(options.deps) : null
-  const tools = new Map((client === null ? [] : bridgeTools(client)).map((tool) => [tool.name, tool]))
+  let registry: Promise<Map<string, BridgeTool>> | undefined
+  const tools = (): Promise<Map<string, BridgeTool>> => {
+    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, await holdsMailbox(options.deps))).map((tool) => [tool.name, tool])))()
+    return registry
+  }
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })
-  server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: [...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema: inputSchema as { type: 'object' } }))
+  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [...(await tools()).values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema: inputSchema as { type: 'object' } }))
   }))
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
-    const tool = tools.get(request.params.name)
+    const tool = (await tools()).get(request.params.name)
     if (tool === undefined) {
       return { content: [{ type: 'text', text: unavailable ?? `There is no tool ${JSON.stringify(request.params.name)} on this server.` }], isError: true }
     }

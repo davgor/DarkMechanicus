@@ -181,6 +181,23 @@ describe('chat grants: a summoned child chat', () => {
   })
 })
 
+describe('chat grants: mailboxes by agent kind', () => {
+  it('binds an Antigravity chat’s grant to a mailbox and leaves a Claude chat without one', async () => {
+    const state = await rig()
+    const grant = { role: 'worker' as const, allowSave: false, label: 'Chat' }
+    const agy = await state.grants.issueChatCli(repo, grant, { id: 'chat_agy', agent: 'antigravity', title: 'Agy', kind: 'antigravity' })
+    const claude = await state.grants.issueChatCli(repo, grant, { id: 'chat_claude', agent: 'claude', title: 'Claude', kind: 'claude' })
+    const codex = await state.grants.issueChatCli(repo, grant, { id: 'chat_codex', agent: 'codex', title: 'Codex', kind: 'codex' })
+    expect(agy.endpointId).toMatch(/^me_/)
+    expect(claude.endpointId).toBeNull()
+    expect(codex.endpointId).toBeNull()
+    await state.grants.revokeChatGrant(agy.grantId)
+    await state.grants.revokeChatGrant(claude.grantId)
+    await state.grants.revokeChatGrant(codex.grantId)
+    await state.pool.close(repo)
+  })
+})
+
 describe('chat grants: Allow save flipped on a live grant', () => {
   it('turns Allow save on and back off in the workspace the grant was issued in', async () => {
     const state = await rig()
