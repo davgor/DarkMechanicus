@@ -334,13 +334,20 @@ export const chatItemSchema = z.discriminatedUnion('kind', [
     parentItemId: z.string().min(1).nullable(),
     /** What the subagent was asked to do, in a few words. */
     label: z.string().min(1),
-    state: z.enum(THREAD_STATES)
+    state: z.enum(THREAD_STATES),
+    /** The child chat this thread is, when a chat summoned it on a host (`childChats.ts`); absent for a CLI's own subagents. */
+    childChatId: chatIdSchema.optional()
   })
 ])
 
 export type ChatItem = z.infer<typeof chatItemSchema>
 
 export type ApprovalRequestItem = Extract<ChatItem, { kind: 'approval_request' }>
+
+/** The id of the `thread` item a summoned child chat is in its parent's transcript (`childChats.ts`). */
+export function childThreadId(childChatId: string): string {
+  return `child:${childChatId}`
+}
 
 /** The exact `dm` invocation a chat may make, and the environment that authorizes it. */
 export interface DarkMechanicusCli {

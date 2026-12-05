@@ -53,7 +53,7 @@ interface ChatRecordsDeps {
  * A request to create a chat, in a tracked folder or project-less (`folder` null), with the run it orchestrates, the
  * epic it transfers, the Kanban card it carries or the board conversation it answers when there is one.
  */
-type NewChatRequest = Omit<CreateChatRequest, 'folder'> & Pick<ChatRecord, 'folder' | 'epicId' | 'runId' | 'transferEpicId' | 'cardId' | 'conversation' | 'forgeSetup' | 'cultRunId' | 'cultRole'>
+type NewChatRequest = Omit<CreateChatRequest, 'folder'> & Pick<ChatRecord, 'folder' | 'epicId' | 'runId' | 'transferEpicId' | 'cardId' | 'conversation' | 'forgeSetup' | 'cultRunId' | 'cultRole' | 'parentChatId'>
 
 type ChatResult<T> = T | Promise<T>
 
@@ -107,17 +107,27 @@ function settledItems(items: readonly ChatItem[]): ChatItem[] {
   })
 }
 
-/** The own folder of every host the chat ran on: its current agent and each host its `hostSessions` keeps a session of. */
+/** The agents that keep a per-chat folder of their own: OMP's session folder and Antigravity's dm-client folder. */
+const AGENT_FOLDER_KINDS: readonly string[] = ['omp', 'antigravity']
+
+/**
+ * The own folders of every host the chat ran on (its current agent and each host its `hostSessions` keeps a session
+ * of): the OMP folder, which also holds a cult member's rules and a chat's context outbox, for either host, and the
+ * Antigravity folder for a chat that ran on Antigravity.
+ */
 async function removeHostFolders(deps: ChatRecordsDeps, chat: ChatRecord): Promise<void> {
-  const hosts = new Set<string>([chat.agent, ...Object.keys(chat.hostSessions ?? {})])
-  if (hosts.has('omp')) await deps.removeOmpFolder?.(chat.id)
-  if (hosts.has('antigravity')) await deps.removeAntigravityFolder?.(chat.id)
+  const hosts = [chat.agent, ...Object.keys(chat.hostSessions ?? {})]
+  if (hosts.some(host => AGENT_FOLDER_KINDS.includes(host))) await deps.removeOmpFolder?.(chat.id)
+  if (hosts.includes('antigravity')) await deps.removeAntigravityFolder?.(chat.id)
 }
 
-/** Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under way. */
+/**
+ * Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under
+ * way. A chat's summoned children (`parentChatId`) are deleted with it, before its own record goes.
+ */
 function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<void> {
   const finishing = new Map<string, Promise<void>>()
-  return (chat) => {
+  const deleteChat = (chat: ChatRecord): Promise<void> => {
     const key = JSON.stringify([chat.folder, chat.id])
     const under = finishing.get(key)
     if (under !== undefined) return under
@@ -129,11 +139,13 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
       await removeHostFolders(deps, chat)
       // Multi-project chats keep their private reach tokens here even when their cwd is a Forge World.
       if (chat.folder === null || hasForgeManifest(chat.folder)) await deps.removeScratch?.(chat.id)
+      for (const child of deps.store.listChats(chat.folder).filter(candidate => candidate.parentChatId === chat.id)) await deleteChat(child)
       deps.store.deleteChat(chat)
     })().finally(() => finishing.delete(key))
     finishing.set(key, deletion)
     return deletion
   }
+  return deleteChat
 }
 
 /** What the store creates for a request: the defaults filled in, and a pending title for a chat named from its first prompt. */

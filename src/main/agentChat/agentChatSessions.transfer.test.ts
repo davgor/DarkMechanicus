@@ -240,8 +240,7 @@ describe('moving a chat: refusals for what the chat is doing or is', () => {
       r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', ...fields })
     await expectRefused(r, create({ surface: 'terminal' }), { agent: 'antigravity' }, { code: 'unsupported', message: /terminal/ })
     const parent = create({})
-    // A summoned child is created by `childChats.ts`; neither the store's new-chat fields nor its patch name the link.
-    const child = r.store.updateChat(create({}), { parentChatId: parent.id } as Parameters<HostRig['store']['updateChat']>[1])
+    const child = create({ parentChatId: parent.id })
     await expectRefused(r, child, { agent: 'antigravity' }, { code: 'unsupported', message: /summoned/ })
     await expectRefused(r, create({ cultRunId: 'cr_1', cultRole: 'acolyte' }), { agent: 'antigravity' }, { code: 'unsupported', message: /cult/ })
     const repair = create({ repairIncidentId: 'inc_1' })

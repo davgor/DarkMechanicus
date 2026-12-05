@@ -170,6 +170,17 @@ describe('chat handlers: forwarding', () => {
   })
 })
 
+describe('chat handlers: summoned child chats', () => {
+  it('leaves child chats out of the folder list and the list of every folder: they show in their parent’s agent tree', async () => {
+    const child: ChatRecord = { ...CHAT, id: 'chat_child', agent: 'antigravity', role: 'worker', allowSave: false, parentChatId: CHAT.id }
+    const { chats } = recordingChats()
+    const handlers = handlersOver({ ...chats, listChats: () => [CHAT, child] })
+
+    expect(await handlers.list(SPELLING)).toEqual({ ok: true, data: [CHAT] })
+    expect(await handlers.listAll()).toEqual({ ok: true, data: [CHAT] })
+  })
+})
+
 describe('chat handlers: refusals', () => {
   it('refuses a folder that is not tracked, without reaching the records', async () => {
     const { chats, calls } = recordingChats()

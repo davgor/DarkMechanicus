@@ -6,7 +6,7 @@ import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type Age
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
 import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli, ThinkingLevel } from '../../shared/agents/chat'
 import { buildHandoff } from '../../shared/agents/chatHandoff'
-import { chatPermissionModeSchema, type ChatPermissionMode } from '../../shared/agents/chat'
+import { chatPermissionModeSchema, childThreadId, type ChatPermissionMode } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { AGENT_DEFINITIONS, isBuiltInAgentKind } from '../../shared/desktop/agentKinds'
@@ -34,6 +34,7 @@ import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type Omp
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
+import { threadClaim } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'
 
@@ -194,6 +195,13 @@ export interface AgentChatSessions {
   onExit(listener: (chatId: string) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
+  /** Tells `listener` each status a GUI chat reports (`starting`, `busy`, `idle`, `exited`, ...); the returned function stops that. */
+  onStatus(listener: (chatId: string, status: AgentChatSnapshot['status']) => void): () => void
+  /**
+   * Upserts a summoned child's `thread` item in its parent's transcript (`childChats.ts`), stamped like any thread. With
+   * `claimPrompt`, a prompt holding exactly one claim token binds the thread to that attempt through the thread claim check.
+   */
+  childThread(parent: ChatRef, item: ThreadItem, claimPrompt?: string): void
 }
 interface Entry {
   chat: ChatRecord
@@ -422,6 +430,7 @@ class SessionManager {
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  private readonly statusListeners = new Set<(chatId: string, status: AgentChatSnapshot['status']) => void>()
   private disposing?: Promise<void>
 
   constructor(private readonly deps: AgentChatSessionsDeps) {}
@@ -458,6 +467,7 @@ class SessionManager {
         this.clearInterrupt(entry)
       }
       this.watchStall(entry)
+      this.tellStatus(entry.chat.id, safe.status)
     }
     if (safe.type === 'queued') entry.queued = safe.count
     if (safe.type === 'todos') {
@@ -500,7 +510,8 @@ class SessionManager {
     return { mode: live.success ? live.data : null, modes }
   }
   attention(folder: string | null): AttentionItem[] {
-    const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder)
+    // A summoned child's prompts are listed under its live parent (`childAttention`), never on a row of their own.
+    const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder && this.parentOf(entry) === undefined)
     const ids = new Set(live.map(entry => entry.chat.id))
     const sitesOnly = [...this.sites.values()].filter(site => site.folder === folder && !ids.has(site.chatId))
     return [...live.flatMap(entry => this.attentionOf(entry)), ...sitesOnly.flatMap(site => this.siteItems(site.chatId))]
@@ -517,7 +528,24 @@ class SessionManager {
     return [...mask((entry.prompts?.queue() ?? []).map((prompt, index) => ({
       chatId: entry.chat.id, promptId: prompt.id, kind: prompt.kind, threadId: prompt.threadId, callsign: prompt.callsign,
       arbitration: prompt.arbitration.state, title: mask(prompt.title).slice(0, 200), shown: index === 0
-    }))), ...this.siteItems(entry.chat.id)]
+    }))), ...this.siteItems(entry.chat.id), ...this.childrenOf(entry).flatMap(child => this.childAttention(entry, child))]
+  }
+  /** The live parent of a summoned child chat; undefined for any other chat. */
+  private parentOf(entry: Entry): Entry | undefined {
+    const id = entry.chat.parentChatId
+    return id === undefined ? undefined : this.entries.get(id)
+  }
+  private childrenOf(entry: Entry): Entry[] {
+    return [...this.entries.values()].filter(child => child.chat.parentChatId === entry.chat.id)
+  }
+  /** The callsign a parent's transcript stamped on a child's thread; null until it has one. */
+  private childCallsign(parentId: string, childId: string): Callsign | null {
+    return this.callsignStates.get(parentId)?.threads.get(childThreadId(childId))?.callsign ?? null
+  }
+  /** A child's prompts as its parent's: on the parent's row and the child's thread, named by that thread's callsign. */
+  private childAttention(parent: Entry, child: Entry): AttentionItem[] {
+    const threadId = childThreadId(child.chat.id), callsign = this.childCallsign(parent.chat.id, child.chat.id)
+    return this.attentionOf(child).map(item => ({ ...item, chatId: parent.chat.id, threadId, callsign }))
   }
   /** The chat's pending origin prompt as an item: always shown, never arbitrated, on the chat's own row, titled by its masked origin. */
   private siteItems(chatId: string): AttentionItem[] {
@@ -529,6 +557,8 @@ class SessionManager {
   }
   /** Pushes the entry's attention list whenever it differs from the one last pushed; `[]` once it empties. */
   private pushAttention(entry: Entry): void {
+    const parent = this.parentOf(entry)
+    if (parent !== undefined) { this.pushAttention(parent); return }
     const items = this.attentionOf(entry), serialized = JSON.stringify(items)
     if (serialized === entry.attention) return
     entry.attention = serialized
@@ -1520,9 +1550,9 @@ class SessionManager {
     entry.protocol = agent.kind
     entry.prompts = new PendingPrompts({
       publish: prompt => deps.push(mask({ type: 'pending', folder: chat.folder, chatId: chat.id, prompt })),
-      ...(deps.arbitrate ? { arbitrate: prompt => deps.arbitrate!({ ref: { folder: chat.folder, id: chat.id }, chat: entry.chat, agent, prompt,
+      ...(deps.arbitrate ? { arbitrate: prompt => this.childGate(entry.chat, deps.arbitrate!({ ref: { folder: chat.folder, id: chat.parentChatId ?? chat.id }, chat: entry.chat, agent, prompt,
         // OMP and Codex prompts carry no translator-clipped input record: count them as clipped (neither is arbitrated: `arbitrationRules`).
-        inputClipped: entry.protocol === 'claude' ? claudeInputClipped(entry.claude, prompt.id) : true }) } : {}),
+        inputClipped: entry.protocol === 'claude' ? claudeInputClipped(entry.claude, prompt.id) : true })) } : {}),
       answer: (prompt, verdict) => this.answerEntry(entry, { promptId: prompt.id, optionId: verdict.decision }, { decidedBy: 'magos', reason: verdict.reason }),
       changed: () => { this.pushAttention(entry); this.watchStall(entry) }
     })
@@ -1582,6 +1612,7 @@ class SessionManager {
   private async begin(ref: ChatRef, options: { firstMessage?: string }, moving: boolean): Promise<StartResult> {
     const chat = this.chatFor(ref)
     this.assertGuiCapable(chat)
+    this.assertParentLive(chat)
     if (this.deps.terminalLive(chat)) return { code: 'busy_elsewhere' }
     this.assertOpen(chat, moving)
     const reserved = this.startingEntries.get(chat.id)
@@ -1684,7 +1715,25 @@ class SessionManager {
     const entry = this.entries.get(this.chatFor(ref).id)
     if (!entry) throw new DomainError('stale_prompt', 'This prompt is no longer pending.')
     // Renderer callers cannot supply decision provenance.
-    this.answerEntry(entry, input, { decidedBy: 'person' })
+    this.answerEntry(this.promptHolder(entry, input.promptId), input, { decidedBy: 'person' })
+  }
+  /** The entry holding the prompt: the chat's own, else that of the summoned child it is listed for (`childAttention`). */
+  private promptHolder(entry: Entry, promptId: string): Entry {
+    const holds = (candidate: Entry) => candidate.prompts?.queue().some(prompt => prompt.id === promptId) === true
+    return holds(entry) ? entry : this.childrenOf(entry).find(holds) ?? entry
+  }
+  /** A summoned child runs only while its parent's process does: nothing starts it again once its parent has ended. */
+  private assertParentLive(chat: ChatRecord): void {
+    if (chat.parentChatId === undefined) return
+    const parent = this.running(chat.parentChatId)
+    if (parent === null || parent.cancelled) throw new DomainError('invalid_state', 'The chat that summoned this agent is no longer running.')
+  }
+  /** A child's prompt awaiting the person names its thread and callsign in its parent, where the notification lands. */
+  private childGate(chat: ChatRecord, gate: ArbitrationGate): ArbitrationGate {
+    const parentId = chat.parentChatId
+    if (parentId === undefined) return gate
+    const threadId = childThreadId(chat.id)
+    return { ...gate, awaitingPerson: prompt => gate.awaitingPerson({ ...prompt, threadId, callsign: this.childCallsign(parentId, chat.id) }) }
   }
   private answerEntry(entry: Entry, input: AgentChatAnswer,
     provenance: { decidedBy: 'person' } | { decidedBy: 'magos'; reason: string }): void {
@@ -1891,15 +1940,37 @@ class SessionManager {
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onStatus(listener: (chatId: string, status: AgentChatSnapshot['status']) => void): () => void {
+    this.statusListeners.add(listener)
+    return () => { this.statusListeners.delete(listener) }
+  }
+  /** A status listener that throws never stands in the way of the status it is told of. */
+  private tellStatus(chatId: string, status: AgentChatSnapshot['status']): void {
+    for (const listener of this.statusListeners) {
+      try { listener(chatId, status) } catch { /* A listener's failure is its own. */ }
+    }
+  }
+  childThread(ref: ChatRef, item: ThreadItem, claimPrompt?: string): void {
+    const entry = this.entries.get(this.chatFor(ref).id)
+    // Only a parent that ran in this app session can hold a child; a stored running thread reads as failed (`settledItems`).
+    if (entry === undefined) return
+    this.emit(entry, { type: 'item', item })
+    const claim = claimPrompt === undefined ? null : threadClaim(item.id, claimPrompt)
+    if (claim !== null) this.claim(entry, claim)
+  }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
     this.deleting.add(chat.id)
     try {
       await this.stop(chat)
-      // A tool image still being kept lands before the chat's images are removed with it.
-      await this.entries.get(chat.id)?.imageWork
-      await remove(); this.entries.delete(chat.id); this.callsignStates.delete(chat.id)
+      // Its summoned children go with it (`chatRecords.ts`): their processes end before their records do.
+      await this.stopWhere(candidate => candidate.parentChatId === chat.id)
+      const owned = [...this.entries.values()].filter(entry => entry.chat.id === chat.id || entry.chat.parentChatId === chat.id)
+      // A tool image still being kept lands before the chats' images are removed with them.
+      await Promise.all(owned.map(entry => entry.imageWork))
+      await remove()
+      for (const entry of owned) { this.entries.delete(entry.chat.id); this.callsignStates.delete(entry.chat.id) }
     }
     finally { this.deleting.delete(chat.id) }
   }
@@ -1964,5 +2035,6 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener),
+    onStatus: listener => manager.onStatus(listener), childThread: (parent, item, claimPrompt) => manager.childThread(parent, item, claimPrompt) }
 }

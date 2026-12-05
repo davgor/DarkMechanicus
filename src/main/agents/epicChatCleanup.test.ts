@@ -49,6 +49,8 @@ const TRANSFER = chat('transfer', { role: 'orchestrator', transferEpicId: EPIC, 
 const ARCHIVED = chat('archived', { epicId: EPIC, archived: true })
 const REPAIR = chat('repair', { epicId: EPIC, repairIncidentId: 'ti_1', cardId: 'kc_1' })
 const CULT = chat('cult', { epicId: EPIC, cultRunId: 'cr_1', cultRole: 'acolyte' })
+/** A child a run's Magos summoned: bound to the epic and the run, and still never listed on its own. */
+const CHILD = chat('child', { epicId: EPIC, runId: RUN, parentChatId: 'magos' })
 const CARD = chat('card', { cardId: 'kc_01m3txs8c4mvznc219cqssvd01' })
 const CARD_TALK = chat('cardTalk', { conversation: { cardId: 'kc_01m3txs8c4mvznc219cqssvd01' } })
 const ELSEWHERE = chat('elsewhere', { runId: OTHER_RUN })
@@ -151,8 +153,8 @@ describe('epicChats (c1, c6)', () => {
     expect(lookups.sort()).toEqual([RUN, OTHER_RUN].sort())
   })
 
-  it('never lists archived, repair, cult, Kanban-card or unbound chats', async () => {
-    const found = await epicChats([ARCHIVED, REPAIR, CULT, CARD, CARD_TALK, LOOSE, ELSEWHERE], EPIC, async () => LATER)
+  it('never lists archived, repair, cult, summoned child, Kanban-card or unbound chats', async () => {
+    const found = await epicChats([ARCHIVED, REPAIR, CULT, CHILD, CARD, CARD_TALK, LOOSE, ELSEWHERE], EPIC, async () => LATER)
     expect(found).toEqual([])
   })
 

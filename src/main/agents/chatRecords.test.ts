@@ -194,6 +194,20 @@ describe('chat records: deleting a chat', () => {
     expect(removed).toEqual([omp.id])
   })
 
+  it('deletes a chat\'s summoned children with it, and only its own', async () => {
+    const fs = memoryChatFs()
+    const { records, store } = rig(fs)
+    const parent = newChat(records), other = newChat(records)
+    const child = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: parent.id })
+    const stranger = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: other.id })
+    storeItems(fs, child, [call('c1')])
+
+    await records.deleteChat(parent)
+
+    expect([store.getChat(parent), store.getChat(child), store.readTranscript(child)]).toEqual([null, null, null])
+    expect(store.listChats(REPO).map((listed) => listed.id).sort()).toEqual([other.id, stranger.id].sort())
+  })
+
   it('refuses an unknown chat', async () => {
     const { records } = rig()
 
@@ -212,17 +226,16 @@ describe('chat records: deleting a chat that ran on more than one host', () => {
       const chats = [
         records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }),
         records.createChat({ folder: REPO, agent: 'antigravity', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }),
         records.createChat({ folder: REPO, agent: 'codex', role: 'worker' })
       ]
-      // The first chat moved to Antigravity and keeps its Skitarii session; the second never moved.
-      const moved = store.updateChat(chats[0], { agent: 'antigravity', hostSessions: { omp: { sessionId: '0b6f3c2e-9a41-4f7d-8c55-2d1e7a9b3f10' } } })
+      // The first chat moved from Antigravity to Skitarii and keeps its Antigravity session; the others never moved.
+      const moved = store.updateChat(chats[0], { hostSessions: { antigravity: { sessionId: 'session-0001' } } })
       for (const chat of chats) for (const folder of folders(chat.id)) mkdirSync(join(folder, 'dm-client'), { recursive: true })
 
-      await records.deleteChat(moved)
-      await records.deleteChat(chats[1])
-      await records.deleteChat(chats[2])
+      for (const chat of [moved, ...chats.slice(1)]) await records.deleteChat(chat)
 
-      expect(chats.map(chat => folders(chat.id).map(existsSync))).toEqual([[false, false], [true, false], [true, true]])
+      expect(chats.map(chat => folders(chat.id).map(existsSync))).toEqual([[false, false], [false, false], [false, true], [true, true]])
     } finally {
       rmSync(userData, { recursive: true, force: true })
     }
