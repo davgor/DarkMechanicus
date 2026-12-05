@@ -152,7 +152,7 @@ it('does not retain a resolver failure on a replacement world attachment or publ
     registry.track(root)
     result.reject(new Error('Previous resolver failed'))
     await failure
-    expect(await call('status', root)).toEqual({ last: null, error: null })
+    expect(await call('status', root)).toEqual({ last: null, error: null, warning: null })
     expect(gitIn(root, 'ls-files', '-u')).toContain('README.md')
     expect(events).toEqual([])
   } finally { result.resolve(); fixture.cleanup() }
@@ -232,7 +232,7 @@ it('reports a non-Error network failure without claiming publication or starting
     createForge(fixture.root, 'owner')
     writeFileSync(join(fixture.root, 'README.md'), 'Preserve local edits')
     await expect(fixture.call('sync', fixture.root)).rejects.toBe('Network disconnected')
-    expect(await fixture.call('status', fixture.root)).toEqual({ last: null, error: 'Network disconnected' })
+    expect(await fixture.call('status', fixture.root)).toEqual({ last: null, error: 'Network disconnected', warning: null })
     expect(fixture.events).toEqual([])
     expect(gitIn(fixture.root, 'show', 'HEAD:README.md')).toBe('Preserve local edits')
   } finally { fixture.cleanup() }

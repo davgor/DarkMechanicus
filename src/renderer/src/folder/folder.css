@@ -29,7 +29,8 @@
 .ticket-source label { display: inline-flex; flex-direction: column; gap: .3rem; margin: .25rem .5rem .5rem 0; }
 .ticket-source .button-row { flex-wrap: wrap; align-items: end; }
 .ticket-source input, .ticket-source select { max-width: 100%; min-height: 2rem; }
-.ticket-source p[role="status"] { overflow-wrap: anywhere; }
+.ticket-source p[role="status"] { overflow-wrap: anywhere; white-space: pre-line; }
+.ticket-source .forge-sync-warning { overflow-wrap: anywhere; white-space: pre-line; color: var(--attention); }
 .sidebar-tree details.bucket { margin-left: 1.1rem; }
 .standards-editor { max-width: 74rem; margin: 0 auto; padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 2.5rem; }
 .standards-editor h2, .standards-setup h2 { color: var(--ink-display); margin: 0 0 .3rem; }
