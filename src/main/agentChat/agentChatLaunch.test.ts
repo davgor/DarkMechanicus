@@ -85,6 +85,27 @@ describe('agentChatLaunch', () => {
       if (platform === 'darwin') expect(spec.env['PATH']).toBe(input.paths.launcherDir)
     })
 
+  it.each(['win32', 'darwin'] as const)('names the computer folder as TEMP and TMP only for a desktop-control launch, with the argv unchanged on %s', platform => {
+    const input = inputFor('omp', platform)
+    prepareResume(input, true)
+    input.env = { ...input.env, TEMP: 'C:\\Users\\person\\AppData\\Local\\Temp', tmp: 'C:\\Users\\person\\AppData\\Local\\Temp' }
+    const ordinary = agentChatLaunch(input)
+    expect(ordinary.env['TEMP']).toBe(input.env['TEMP'])
+    expect(ordinary.env['tmp']).toBe(input.env['tmp'])
+    expect(ordinary.env['TMP']).toBeUndefined()
+
+    const tempDir = join(root, 'agents', 'omp', input.chat.id, 'computer')
+    const control = agentChatLaunch({ ...input, computer: { tempDir } })
+    expect(control.env['TEMP']).toBe(tempDir)
+    expect(control.env['TMP']).toBe(tempDir)
+    const tempNames = /^(?:TEMP|TMP)$/i
+    expect(Object.keys(control.env).filter(key => tempNames.test(key)).sort()).toEqual(['TEMP', 'TMP'])
+    expect(control.args).toEqual(ordinary.args)
+    expect(control.args[control.args.indexOf('--config') + 1]).toBe(input.paths.omp!.config)
+    const withoutTemp = (env: Record<string, string>) => Object.entries(env).filter(([key]) => !tempNames.test(key))
+    expect(withoutTemp(control.env)).toEqual(withoutTemp(ordinary.env))
+  })
+
 })
 
 describe('shared launch files', () => {
