@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import type { ChatItem } from '../../../shared/agents/chat'
+import type { ChatItem } from './chat'
 import { agentChanges, FILE_TOOLS } from './agentChanges'
 
 type Tool = Extract<ChatItem, { kind: 'tool_call' }>

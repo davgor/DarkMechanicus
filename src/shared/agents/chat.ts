@@ -71,6 +71,15 @@ const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ma
 export const thinkingLevelSchema = z.enum(THINKING_LEVELS)
 export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>
 
+/** One host's own session for a chat: the vendor session id and what the chat ran on there. */
+const hostSessionSchema = z.object({
+  sessionId: z.string().min(1).nullable(),
+  sessionStarted: z.boolean().optional(),
+  model: z.string().min(1).nullable().optional(),
+  thinking: thinkingLevelSchema.nullable().optional(),
+  seenThroughItemId: z.string().min(1).optional()
+})
+
 export const chatRecordSchema = z.object({
   id: chatIdSchema,
   /**
@@ -105,6 +114,11 @@ export const chatRecordSchema = z.object({
   updatedAt: timestampSchema,
   /** The vendor's own session id, once the agent has reported it. */
   sessionId: z.string().min(1).nullable(),
+  /**
+   * Each host's own session for this chat, keyed by agent id, so a chat that moves to another host can return to the
+   * session it had there. Absent on chats stored before chats could move between hosts.
+   */
+  hostSessions: z.record(agentIdSchema, hostSessionSchema).optional(),
   /** The run this chat orchestrates, when Dark Mechanicus started it for one; absent for every other chat and for chats stored before runs were recorded. */
   runId: z.string().min(1).optional(),
   /** Main-owned epic binding, set once; legacy chats have no explicit binding. */
@@ -262,6 +276,13 @@ export const chatItemSchema = z.discriminatedUnion('kind', [
     automatic: z.boolean().optional()
   }),
   z.object({ ...itemBase, kind: z.literal('model_change'), from: z.string().nullable(), to: z.string().min(1) }),
+  z.object({
+    ...itemBase,
+    kind: z.literal('host_change'),
+    from: agentIdSchema,
+    to: agentIdSchema,
+    model: z.string().min(1).nullable()
+  }),
   z.object({
     ...itemBase,
     kind: z.literal('error'),
