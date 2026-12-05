@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
+import type { AgentChatModelChoice, AgentChatSnapshot, ChatModelsView } from '../../../shared/agents/agentChat'
 import { antigravityModelOptions, chatModelOptions, codexModelOptions, type ChatModelCatalog, type ChatModelOption } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
@@ -32,7 +32,7 @@ afterEach(cleanup)
 async function mount({ status = 'idle', modelCatalog = 'omp' }: { status?: AgentChatSnapshot['status']; modelCatalog?: ChatModelCatalog | null } = {}) {
   const api = new FakeAgentChat()
   api.snapshotResult = { ok: true, data: { ...OPUS_HIGH, status } }
-  api.modelsResult = { ok: true, data: CATALOG }
+  api.modelsResult = { ok: true, data: { current: CATALOG } }
   render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Skitarii" api={api} scheduler={new ManualScheduler()} modelCatalog={modelCatalog} />)
   await settle()
   return api
@@ -196,7 +196,7 @@ it('bounds the menu to the room above the chip inside the stage that scrolls it,
   })
   const api = new FakeAgentChat()
   api.snapshotResult = { ok: true, data: OPUS_HIGH }
-  api.modelsResult = { ok: true, data: CATALOG }
+  api.modelsResult = { ok: true, data: { current: CATALOG } }
   // jsdom does not expand the `overflow` shorthand; the epic stage's `overflow: auto` computes to this in Chromium.
   render(<div className="preview-stage" style={{ overflowY: 'auto' }}>
     <AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="omp" />
@@ -223,7 +223,7 @@ const OPUS = option({ id: 'claude-opus-5-5', name: 'Claude Opus 5.5', line: 'opu
 const OLD_OPUS = option({ id: 'claude-opus-4-5', name: 'Claude Opus 4.5', line: 'opus', revision: '4.5', efforts: ['low', 'medium', 'high'] })
 const SMALL = option({ id: 'claude-small-1', name: 'Claude Small 1', line: 'small', revision: '1', efforts: ['minimal', 'low', 'turbo'] })
 const PLAIN = option({ provider: 'openrouter', id: 'plain', name: 'Plain', efforts: ['turbo'] })
-type Load = () => Promise<CommandResult<ChatModelOption[]>>
+type Load = () => Promise<CommandResult<ChatModelsView>>
 type Choose = (choice: AgentChatModelChoice) => Promise<CommandResult<unknown>>
 
 function picker({ load, choose = vi.fn<Choose>(async () => ({ ok: true, data: null })), onDefault, model = null, thinking = null }: {
@@ -232,13 +232,13 @@ function picker({ load, choose = vi.fn<Choose>(async () => ({ ok: true, data: nu
   render(<ModelPicker state={{ model, thinking, status: 'idle' }} load={load} choose={choose} {...(onDefault === undefined ? {} : { onDefault })} />)
   return choose
 }
-const ready = (...options: ChatModelOption[]): Load => async () => ({ ok: true, data: options })
+const ready = (...options: ChatModelOption[]): Load => async () => ({ ok: true, data: { current: options } })
 const defaultItem = (): HTMLElement => within(within(menu()).getByRole('group', { name: 'Default' })).getByRole('menuitemradio')
 
 it('reads an empty Codex catalog again when the menu opens (its app-server not ready yet), a non-empty one only once, and an empty omp one never', async () => {
   const load = vi.fn<Load>()
-    .mockResolvedValueOnce({ ok: true, data: [] })
-    .mockResolvedValueOnce({ ok: true, data: [PLAIN] })
+    .mockResolvedValueOnce({ ok: true, data: { current: [] } })
+    .mockResolvedValueOnce({ ok: true, data: { current: [PLAIN] } })
   const choose = vi.fn<Choose>(async () => ({ ok: true, data: null }))
   render(<ModelPicker state={{ model: 'plain', thinking: 'high', status: 'idle' }} load={load} choose={choose} catalog="codex" />)
   await settle()
@@ -252,7 +252,7 @@ it('reads an empty Codex catalog again when the menu opens (its app-server not r
   await settle()
   expect(load).toHaveBeenCalledTimes(2)
   cleanup()
-  const omp = vi.fn<Load>(async () => ({ ok: true, data: [] }))
+  const omp = vi.fn<Load>(async () => ({ ok: true, data: { current: [] } }))
   picker({ load: omp })
   await settle()
   fireEvent.click(chip())
@@ -265,7 +265,7 @@ it('names the model by its id before the catalog arrives, and reads the catalog 
     .mockResolvedValueOnce({ ok: false, error: { code: 'desktop_unavailable', message: 'OMP is not running.' } })
     .mockRejectedValueOnce(new Error('The pipe closed.'))
     .mockRejectedValueOnce('down')
-    .mockResolvedValueOnce({ ok: true, data: [PLAIN] })
+    .mockResolvedValueOnce({ ok: true, data: { current: [PLAIN] } })
   picker({ load, model: 'openrouter/plain', thinking: 'high' })
   expect(chipText()).toBe('plain · High')
   await settle()
@@ -397,7 +397,7 @@ describe('a Codex chat (catalog codex, fed by model/list)', () => {
   async function mountCodex(snapshot: AgentChatSnapshot = CODEX_ASTRA_LOW, options: ChatModelOption[] = codexCatalog()) {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: snapshot }
-    api.modelsResult = { ok: true, data: options }
+    api.modelsResult = { ok: true, data: { current: options } }
     render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Codex" api={api} scheduler={new ManualScheduler()} modelCatalog="codex" />)
     await settle()
     return api
@@ -437,7 +437,7 @@ describe('a Codex chat: default efforts and the kept list', () => {
   async function mountCodex(snapshot: AgentChatSnapshot = CODEX_ASTRA_LOW, options: ChatModelOption[] = codexModelOptions(CODEX_LIST, log)) {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: snapshot }
-    api.modelsResult = { ok: true, data: options }
+    api.modelsResult = { ok: true, data: { current: options } }
     render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Codex" api={api} scheduler={new ManualScheduler()} modelCatalog="codex" />)
     await settle()
     return api
@@ -476,7 +476,7 @@ describe('an Antigravity chat (catalog antigravity, fed by session/new)', () => 
   async function mountAntigravity(snapshot: AgentChatSnapshot = NEON_HIGH) {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: snapshot }
-    api.modelsResult = { ok: true, data: options }
+    api.modelsResult = { ok: true, data: { current: options } }
     render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Antigravity" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
     await settle()
     return api
@@ -502,9 +502,96 @@ describe('an Antigravity chat (catalog antigravity, fed by session/new)', () => 
   })
 
   it('names the agent in the Default item of a start form', () => {
-    render(<ModelPicker state={{ model: null, thinking: null, status: 'idle' }} load={() => Promise.resolve({ ok: true, data: options })} choose={vi.fn()}
+    render(<ModelPicker state={{ model: null, thinking: null, status: 'idle' }} load={() => Promise.resolve({ ok: true, data: { current: options } })} choose={vi.fn()}
       onDefault={vi.fn()} catalog="antigravity" />)
     fireEvent.click(chip())
     expect(within(menu()).getByRole('group', { name: 'Default' }).textContent).toContain('Antigravity’s own choice')
+  })
+})
+
+const GEMINI = antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result)
+const ANTIGRAVITY = { agentId: 'antigravity', displayName: 'Antigravity', options: GEMINI, kept: false }
+const MOVABLE = { allowed: true, reason: null }
+const BUSY_REASON = 'Finish or stop the current turn first'
+
+async function mountTwo({ snapshot = OPUS_HIGH, view }: { snapshot?: AgentChatSnapshot; view: ChatModelsView }) {
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: snapshot }
+  api.modelsResult = { ok: true, data: view }
+  render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Skitarii" api={api} scheduler={new ManualScheduler()} modelCatalog="omp" />)
+  await settle()
+  return api
+}
+const host = (name: string): HTMLElement => within(menu()).getByRole('group', { name })
+
+describe('a Skitarii chat that may move to Antigravity', () => {
+  it('lists the other host after the current one with the hint that a pick moves the chat', async () => {
+    await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG, other: ANTIGRAVITY } })
+    fireEvent.click(chip())
+    expect(within(host('Antigravity')).getByText('Moves this chat to Antigravity')).toBeTruthy()
+    expect(within(host('Antigravity')).getAllByRole('menuitemradio').map(nameOf)).toEqual(GEMINI.map((option) => option.name))
+    expect(within(host('Antigravity')).queryByText('session kept')).toBe(null)
+    expect(within(host('Antigravity')).getAllByRole('menuitemradio').every((item) => !(item as HTMLButtonElement).disabled)).toBe(true)
+  })
+
+  it('moves the chat with the agent, model and effort picked, and never calls setModel', async () => {
+    const api = await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG, other: ANTIGRAVITY } })
+    fireEvent.click(chip())
+    fireEvent.click(within(host('Antigravity')).getByRole('menuitemradio', { name: /^Gemini 4 Neon/ }))
+    fireEvent.click(effort('High'))
+    await settle()
+    expect(api.callsOf('transfer')).toEqual([[{ ...ref, agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }]])
+    expect(api.callsOf('setModel')).toEqual([])
+  })
+
+  it('still switches the model in place for a row of the current host', async () => {
+    const api = await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG, other: ANTIGRAVITY } })
+    fireEvent.click(chip())
+    fireEvent.click(model('Sonnet 5.5'))
+    fireEvent.click(effort('Low'))
+    await settle()
+    expect(api.callsOf('setModel')).toEqual([[{ ...ref, provider: 'anthropic', modelId: 'claude-sonnet-5-5', effort: 'low' }]])
+    expect(api.callsOf('transfer')).toEqual([])
+  })
+})
+
+describe('the other host\'s group when the chat cannot move, is kept or is absent', () => {
+  it('disables the other host with the snapshot reason while the chat cannot move, and calls nothing from it', async () => {
+    const api = await mountTwo({ snapshot: { ...OPUS_HIGH, status: 'busy', transfer: { allowed: false, reason: BUSY_REASON } }, view: { current: CATALOG, other: ANTIGRAVITY } })
+    fireEvent.click(chip())
+    const group = host('Antigravity')
+    expect(within(group).getByText(BUSY_REASON)).toBeTruthy()
+    const rows = within(group).getAllByRole('menuitemradio') as HTMLButtonElement[]
+    expect(rows.every((item) => item.disabled)).toBe(true)
+    fireEvent.click(rows[0])
+    await settle()
+    expect(api.callsOf('transfer')).toEqual([])
+    expect(api.callsOf('setModel')).toEqual([])
+  })
+
+  it('marks a host that already holds a session of this chat', async () => {
+    await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG, other: { ...ANTIGRAVITY, kept: true } } })
+    fireEvent.click(chip())
+    expect(within(host('Antigravity')).getByText('session kept')).toBeTruthy()
+  })
+
+  it('shows no second group when the other host is not offered', async () => {
+    await mountTwo({ snapshot: { ...OPUS_HIGH, transfer: MOVABLE }, view: { current: CATALOG } })
+    fireEvent.click(chip())
+    expect(within(menu()).queryByText(/Moves this chat to/)).toBe(null)
+  })
+
+  it('reverses the groups in an Antigravity chat: Skitarii models move it with their provider/id', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: { ...OPUS_HIGH, model: 'gemini-4-neon', thinking: 'high', transfer: MOVABLE } }
+    api.modelsResult = { ok: true, data: { current: GEMINI, other: { agentId: 'omp', displayName: 'Skitarii', options: CATALOG, kept: false } } }
+    render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Antigravity" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
+    await settle()
+    fireEvent.click(chip())
+    expect(within(host('Skitarii')).getByText('Moves this chat to Skitarii')).toBeTruthy()
+    fireEvent.click(within(host('Skitarii')).getByRole('menuitemradio', { name: /^Sonnet 5.5/ }))
+    fireEvent.click(effort('Low'))
+    await settle()
+    expect(api.callsOf('transfer')).toEqual([[{ ...ref, agent: 'omp', model: 'anthropic/claude-sonnet-5-5', thinking: 'low' }]])
   })
 })

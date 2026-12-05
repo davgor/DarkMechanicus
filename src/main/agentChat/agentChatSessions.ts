@@ -153,6 +153,11 @@ export interface AgentChatSessions {
    * message the person sends starts with the handoff of what the target has not seen (`send`).
    */
   transfer(ref: ChatRef, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<AgentChatSnapshot>
+  /**
+   * The other one of Skitarii and Antigravity as a move target for the chat (`transfer`): connected and signed in, with
+   * whether it already holds a session of this chat; null for any other chat or when the other host is not usable.
+   */
+  otherHost(ref: ChatRef): Promise<{ agent: AgentView; kept: boolean } | null>
   /** Stops the GUI process (refusing new starts meanwhile), then runs `remove`, which deletes the record. */
   deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void>
   /**
@@ -930,6 +935,14 @@ class SessionManager {
       this.moves.delete(chat.id)
     }
     return this.snapshot(ref)
+  }
+  async otherHost(ref: ChatRef): Promise<{ agent: AgentView; kept: boolean } | null> {
+    const chat = this.chatFor(ref)
+    const id = otherHostId(this.deps.agentFor(chat.agent)?.kind)
+    const agent = id === null ? null : this.deps.agentFor(id)
+    if (id === null || agent === null || agent.kind !== id) return null
+    const auth = await this.deps.checkAuth(id, await this.currentPath(agent))
+    return auth.state === 'signed_out' ? null : { agent, kept: chat.hostSessions?.[agent.id] !== undefined }
   }
   /** Why the chat cannot move now, whatever the target (the snapshot's `transfer`); null when it can. */
   private moveRefusal(chat: ChatRecord): DomainError | null {
@@ -2038,6 +2051,9 @@ class SessionManager {
   busy(): boolean { return this.startingEntries.size > 0 || [...this.entries.values()].some(entry => entry.status === 'busy') }
 }
 
+/** The built-in agent a chat of this kind can move to: Skitarii and Antigravity each to the other, no other kind anywhere. */
+const otherHostId = (kind: AgentView['kind'] | undefined): 'omp' | 'antigravity' | null => (kind === 'omp' ? 'antigravity' : kind === 'antigravity' ? 'omp' : null)
+
 /** Main owns the process and its authority; attaching/detaching has no lifetime effect. */
 export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatSessions {
   const manager = new SessionManager(deps)
@@ -2051,7 +2067,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     siteChanged: event => manager.siteChanged(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     antigravityModelList: ref => manager.antigravityModelList(ref), setMode: (ref, mode) => manager.setMode(ref, mode),
-    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel),
+    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel), otherHost: ref => manager.otherHost(ref),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),

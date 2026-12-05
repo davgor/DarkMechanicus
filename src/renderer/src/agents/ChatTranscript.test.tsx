@@ -367,3 +367,18 @@ describe('ChatTranscript: what a folded turn never hides', () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView
   })
 })
+
+describe('ChatTranscript: host moves', () => {
+  it('shows each host_change as one quiet line naming the host and the model, between the turns around it', () => {
+    const log = show([
+      { id: 'u1', at: AT, kind: 'user_message', text: 'Before the move' },
+      { id: 'h1', at: AT, kind: 'host_change', from: 'omp', to: 'antigravity', model: 'gemini-4-neon' },
+      { id: 'h2', at: AT, kind: 'host_change', from: 'antigravity', to: 'omp', model: 'anthropic/claude-opus-5-5' },
+      { id: 'h3', at: AT, kind: 'host_change', from: 'omp', to: 'antigravity', model: null },
+      { id: 'u2', at: AT, kind: 'user_message', text: 'After the move' }
+    ])
+
+    const lines = [...log.querySelectorAll('.chat-notice')].map((line) => line.textContent)
+    expect(lines).toEqual(['Moved to Antigravity · Gemini 4 Neon', 'Moved to Skitarii · Claude Opus 5.5', 'Moved to Antigravity'])
+  })
+})

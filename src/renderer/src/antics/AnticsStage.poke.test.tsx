@@ -67,7 +67,7 @@ afterEach(() => {
 async function mountChat() {
   const api = new FakeAgentChat()
   api.snapshotResult = { ok: true, data: { ...agentChatScenarios.images.snapshot, model: 'anthropic/claude-opus-5-5', thinking: 'high' } }
-  api.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+  api.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
   const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
     chat={{ role: 'orchestrator', runId: 'rn_1' }} modelCatalog="omp" />)
   await settle()

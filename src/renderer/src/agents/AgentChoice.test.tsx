@@ -160,7 +160,7 @@ describe('ModelChoice: a Skitarii agent', () => {
   it('offers an OMP agent its catalog, featured then More, and yields provider/id and the effort chosen, or nothing for Default', async () => {
     const dm = new FakeDm()
     const api = dm.agentChat as FakeAgentChat
-    api.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    api.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     window.dm = dm
     render(<SkitariiChoice />)
     await settle()

@@ -5,6 +5,7 @@ import { CHAT_IMAGE_MAX_BYTES, chatIdSchema, chatImageIdSchema, chatImageRefSche
 import { callsignSchema } from './callsign'
 import { agentIdSchema } from '../desktop/agentKinds'
 import type { ChatModelOption } from './models'
+import type { AgentId } from '../desktop/api'
 
 export { CHAT_IMAGE_MAX_BYTES, chatImageIdSchema, chatImageRefSchema }
 
@@ -196,6 +197,16 @@ export const agentChatSnapshotSchema = z.strictObject({
 })
 export type AgentChatSnapshot = z.infer<typeof agentChatSnapshotSchema>
 
+/**
+ * What `agentChat:models` answers: the models of the chat's own host (an agent's, before a chat starts) and, for a chat
+ * that may move, the other one of Skitarii and Antigravity when it is connected and signed in. `kept` says that host
+ * already holds a session of this chat, which a move back resumes.
+ */
+export interface ChatModelsView {
+  current: ChatModelOption[]
+  other?: { agentId: AgentId; displayName: string; options: ChatModelOption[]; kept: boolean }
+}
+
 /** One invoke per request; subscriptions validate pushes before delivering them to the renderer. */
 export interface AgentChatApi {
   start(request: z.infer<typeof agentChatStartSchema>): Promise<CommandResult<AgentChatSnapshot>>
@@ -213,7 +224,7 @@ export interface AgentChatApi {
   stageImage(request: z.infer<typeof agentChatStageImageSchema>): Promise<CommandResult<{ image: ChatImageRef }>>
   attachEvidence(request: z.infer<typeof agentChatAttachEvidenceSchema>): Promise<CommandResult<{ commentId: string; attachmentId: string }>>
   /** The models a Skitarii chat (or, before it starts, agent) can use, normalized; `featuredModels` groups them. */
-  models(request: z.infer<typeof agentChatModelsSchema>): Promise<CommandResult<ChatModelOption[]>>
+  models(request: z.infer<typeof agentChatModelsSchema>): Promise<CommandResult<ChatModelsView>>
   /** Switches a Skitarii chat's model and effort; a busy chat takes it from its next model request. */
   setModel(request: z.infer<typeof agentChatSetModelSchema>): Promise<CommandResult<AgentChatSnapshot>>
   /** Switches an Antigravity chat's permission mode; to or from unattended needs an idle chat, whose process restarts on its session. */

@@ -146,7 +146,7 @@ describe('Start run: run with an agent', () => {
 
   it('sends a Skitarii Magos\'s catalog model and effort with the start request', async () => {
     const { backend, chats } = idleBackend()
-    backend.agentChat.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    backend.agentChat.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     const { agent, status } = readyAgent('omp')
     renderWorkspace(backend, { orchestration: fakeOrchestration({ agents: [agent], statuses: { omp: status } }) })
 

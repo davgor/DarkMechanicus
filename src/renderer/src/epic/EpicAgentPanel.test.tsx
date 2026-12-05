@@ -380,7 +380,7 @@ describe('AgentPickerDialog', () => {
 describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
   it('starts a Skitarii Lexmechanic on the catalog model and effort chosen under the cards', async () => {
     const backend = noRunBackend()
-    backend.agentChat.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    backend.agentChat.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
     const { agent, status } = readyAgent('omp')
     Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { omp: status } }) })
@@ -402,7 +402,7 @@ describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
 describe('AgentPickerDialog: an Antigravity Lexmechanic', () => {
   it('starts the Lexmechanic on the bare Antigravity model and effort chosen under the cards', async () => {
     const backend = noRunBackend()
-    backend.agentChat.modelsResult = { ok: true, data: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) }
+    backend.agentChat.modelsResult = { ok: true, data: { current: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) } }
     const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
     const { agent, status } = readyAgent('antigravity')
     Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { antigravity: status } }) })

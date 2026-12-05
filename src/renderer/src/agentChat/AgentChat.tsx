@@ -173,7 +173,7 @@ function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
   epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
-  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setMode } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
+  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setMode, transfer } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
   const images = useComposerImages(stageImage, shareImages)
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
@@ -207,7 +207,7 @@ function ChatView({
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
             model={modelCatalog ? <><ModeSlot catalog={modelCatalog} state={state} choose={setMode} />
-              <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} /></> : null} />}
+              <ModelPicker key={modelCatalog} state={state} load={models} choose={setModel} transfer={transfer} catalog={modelCatalog} /></> : null} />}
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}
