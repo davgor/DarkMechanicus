@@ -9,6 +9,7 @@ import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { DEFAULT_HEIGHT } from '../agentChat/ComposerResize'
 import { idleRecovery } from '../__mocks__/idleRecovery'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, snappedTransform, STILL_STEPS } from './AnticsStage'
@@ -398,7 +399,7 @@ describe('the Antics stage on the epic Agent tab', () => {
 function chatSurface(cast: readonly DooderSpec[], stage = true, activity = false): JSX.Element {
   return <section className="agent-chat">{stage && <AnticsStage cast={cast} seed={7} />}
     <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand />{activity && <div className="turn-activity" />}
-      <form className="chat-composer" /></div>
+      <form className="chat-composer" style={{ paddingTop: 12 }}><textarea className="chat-composer-input" /></form></div>
     <aside className="rr"><section className="agent-prompt" /></aside></section>
 }
 
@@ -409,13 +410,14 @@ const mockBox = (top: number, height = 0): DOMRect =>
 const ACTIVITY = 32
 
 /** The mocked box of `element` in a surface whose composer's top is `edge.top` px down (see `chatSurface`). */
-function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }): DOMRect {
+function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }, defaultTop: number): DOMRect {
   const docked = surface?.querySelector('.agent-chat-main > .agent-prompt') != null
   const under = 40 + edge.top - (docked ? 300 : 0)
   const activity = surface?.querySelector('.agent-chat-main > .turn-activity') != null ? ACTIVITY : 0
   const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
   const boxes: Array<[string, DOMRect]> = [
-    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, 100)],
+    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, defaultTop + 133 - edge.top)],
+    ['.chat-composer-input', mockBox(40 + defaultTop + 12, DEFAULT_HEIGHT)],
     ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.turn-activity', mockBox(under - activity, activity)],
     ['.antics-band', mockBox(under - activity - band, band)], ['.agent-chat-scroll', mockBox(100, under - activity - band - 100)]
   ]
@@ -423,10 +425,10 @@ function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { t
   return boxes.find(([selector]) => element.matches(selector))?.[1] ?? mockBox(0)
 }
 
-function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false) {
+function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false, defaultTop = edge.top) {
   let surface: HTMLElement | null = null
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return surfaceBox(this, surface, edge)
+    return surfaceBox(this, surface, edge, defaultTop)
   })
   const view = render(chatSurface(cast, true, activity))
   surface = view.container.querySelector<HTMLElement>('.agent-chat')!
@@ -653,6 +655,28 @@ describe('the Antics stage when the band shrinks the scene', () => {
 
 describe('the Antics stage above the composer', () => {
   withSurfaceTimers()
+
+  it('translates the scene at its default scale, even when first mounted with a screenshot already staged', () => {
+    const edge = { top: 628 }
+    const { stage } = mountOnSurface(edge, CAST, false, 700)
+    run(0, 6000, 50)
+    const art = () => ({
+      unit: stage.dataset.anticsUnit,
+      backdrop: stage.style.backgroundSize,
+      door: stage.querySelector<HTMLElement>('[data-prop="door"]')!.style.height,
+      cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) =>
+        [actor.dataset.action, actor.dataset.feetX, Number(actor.dataset.feet) - Number(stage.dataset.anticsFloor), actor.style.height])
+    })
+    const staged = art()
+    expect(stage.dataset.anticsFloor).toBe(String(628 - FLOOR_GAP))
+    // Removing the 72 px chip row, then dragging the input taller: neither needs a smaller scene.
+    for (const top of [700, 655]) {
+      edge.top = top
+      act(() => { resized() })
+      expect(stage.dataset.anticsFloor).toBe(String(top - FLOOR_GAP))
+      expect(art()).toEqual(staged)
+    }
+  })
 
   it('relays out in the same frame when the composer’s edge moves: the floor, the band and the dooders follow before any frame runs', () => {
     const edge = { top: 600 }
