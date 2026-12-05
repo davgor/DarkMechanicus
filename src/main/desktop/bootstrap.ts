@@ -54,7 +54,7 @@ import { createWorkerCatalog } from '../agents/workerCatalog'
 import type { PlannerAgents } from '../agents/plannerStart'
 import { createConversationDeliveries, type ConversationDeliveries } from '../agents/conversationDeliveries'
 import { createAgentContextDelivery, type AgentContextDelivery, type BoardContextTransport } from '../agents/agentContextDelivery'
-import { pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
+import { createMailTransport, pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
 import type { ConversationReads } from '../agents/conversationTarget'
 import { createAgentMailDesktop, type AgentMailDesktop, type AgentMailDesktopDeps } from '../agents/agentMailDesktop'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, sendToWindows } from '../agents/chatIpc'
@@ -90,8 +90,11 @@ import { createKeepAwake } from '../terminals/keepAwake'
 import { createNodePtyHost, type PtyHost } from '../terminals/ptyHost'
 import { createTerminalHandlers, registerTerminalIpc } from '../terminals/terminalHandlers'
 import { removeOmpFolder } from '../terminals/ompSession'
+import { removeAntigravityFolder } from '../terminals/terminalFiles'
+import { checkModelChoice } from '../agents/modelChoice'
 import { skitariiExtensionPath } from '../terminals/ompSkitariiExtension'
 import { createTerminalSessions, type TerminalSessions, type TerminalSessionsDeps } from '../terminals/terminalSessions'
+import { withHumanWait, withPersonMessages, wireHumanWait, type HumanWaitHost } from '../agentChat/humanWaitHost'
 import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
@@ -139,6 +142,7 @@ import { createCultWake, type CultWake } from '../cults/cultWake'
 import { createCultShrines } from '../cults/cultShrine'
 import { createShrineLookup, registerShrineProtocol } from '../cults/shrineProtocol'
 import { cheapest, createOmpModelCatalog } from '../cults/ompModels'
+import { createAntigravityCultModelCatalog } from '../cults/antigravityModels'
 import { createFolderRegistry, type FolderRegistry } from './folderRegistry'
 import { gamedevPackRoot, readPackSource } from '../gamedev/gamedevPack'
 import { createDesktopHandlers, firstPickedDirectory } from './handlers'
@@ -412,6 +416,8 @@ interface ChatProcesses {
   terminals: TerminalSessions
   /** The one GUI session manager, for the `agentChat:*` channels. */
   agentChats: AgentChatSessions
+  /** The GUI chats' human waits (the bridge's `wait_for_human`): a person's message ends one. */
+  human: Pick<HumanWaitHost, 'personMessage'>
   /** The agents' sign-in terminals, for `agents:signIn`. */
   logins: LoginTerminals
   /** Untrack's first step (`DesktopHandlerDeps.releaseFolder`): the folder's terminals and GUI processes stopped, its chat mailboxes suspended. */
@@ -636,7 +642,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const forgeResolverFolders = (root: string): string[] => folders.list().flatMap(folder => folder.forgeParent === root && folder.available && folder.initialized ? [folder.path] : [])
   const gamedevFor = desktopChatGamedev(folders, workspaces)
   let recovery: DesktopToolingRecovery
-  const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport } = createChatOwners(store, {
+  const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport } = createChatOwners(store, {
     grants: { ...grants, runs: chatRunCommands(folders, workspaces), onChatChanged: (ref) => push({ type: 'chats_changed', folder: ref.folder, chatId: ref.id }) },
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
@@ -646,16 +652,17 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
     context: contextDelivery, deliveries, resume: resumeChat
   })
+  const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
   let cults: NamingDispatcher | null = null
   let childChats: ChildChats | null = null
   const children = createChildChatDispatcher({ store, chats: () => childChats })
-  namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults), pipe => { namingPipe = pipe })
+  namingReady = listenControlPipe(grants, withHumanWait(humanWait, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults)), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
   let cultWake: CultWake | null = null
-  const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, recovery,
+  const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, mailTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
-  return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
+  return { chats, quit, store, terminals, agentChats: owners.agentChats, human: humanWait, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
 }
@@ -817,7 +824,8 @@ function startAgentChats(
   ipc: Pick<IpcMain, 'handle'>,
   registry: Pick<FolderRegistry, 'resolve'>,
   sessions: AgentChatSessions,
-  { models, store, workspaces, chatImages, agents }: {
+  { models, store, workspaces, chatImages, agents, human }: {
+    human: Pick<HumanWaitHost, 'personMessage'>
     models: ChatModels
     store: Pick<ChatStore, 'getChat'>
     workspaces: Pick<WorkspacePool, 'get' | 'background'>
@@ -834,7 +842,8 @@ function startAgentChats(
     agentKind: chat => agents.get(chat.agent)?.kind
   })
   const handlers = createAgentChatHandlers({
-    registry, sessions, confirmTerminalStop, models,
+    registry, confirmTerminalStop, models, checkModel: (agentId, choice) => checkModelChoice({ agents, models }, agentId, choice),
+    sessions: withPersonMessages(sessions, human),
     evidence: { chats: store, chatImages, workspace: folder => desktopWorkspace(registry, workspaces, folder) },
     onUnexpectedError: (error) => {
       logger.error('Agent chat request failed:', error)
@@ -843,9 +852,13 @@ function startAgentChats(
   registerAgentChatIpc(ipc, handlers, event => event.sender)
 }
 
+/** Main-owned peer mail delivery for the hosts with no mail watcher of their own (`AgentMailDesktopDeps.delivery.mail`). */
+type MailTransport = NonNullable<NonNullable<AgentMailDesktopDeps['delivery']>['mail']>
+
 /** The chat terminals and sign-in terminals with the context delivery that serves board messages through them. */
 interface ContextTerminals extends Pick<ChatProcesses, 'terminals' | 'logins' | 'deliveries' | 'contextDelivery' | 'resumeChat'> {
   boardTransport: BoardContextTransport
+  mailTransport: MailTransport
 }
 
 /**
@@ -861,9 +874,8 @@ function createContextTerminals(
   const deliveries = createConversationDeliveries({
     userData, onChanged: (folder, chatId) => push({ type: 'chats_changed', folder, chatId })
   })
-  const contextDelivery = createAgentContextDelivery({
-    userData, deliveries, agentKind: (chat) => options.agents.get(chat.agent)?.kind ?? 'custom'
-  })
+  const agentKind = (chat: ChatRecord): AgentView['kind'] => options.agents.get(chat.agent)?.kind ?? 'custom'
+  const contextDelivery = createAgentContextDelivery({ userData, deliveries, agentKind })
   const { terminals, logins } = createTerminalProcesses(store, {
     ...options, beforeContextPaste: (chat, messageId, content) => contextDelivery.reserveBoardInput(chat, messageId, content)
   })
@@ -876,7 +888,8 @@ function createContextTerminals(
       terminals, agentChats: agentChats(), reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
     }, chat, message)
   }
-  return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport }
+  const mailTransport: MailTransport = createMailTransport({ agentKind, agentChats, delivery: contextDelivery })
+  return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport }
 }
 
 /**
@@ -902,6 +915,7 @@ function createMailboxRecords(
     activity: deps.activity,
     agentFor: (id) => deps.agents.get(id),
     removeOmpFolder: (id) => removeOmpFolder(userData, id),
+    removeAntigravityFolder: (id) => removeAntigravityFolder(userData, id),
     removeScratch: (id) => removeScratchFolder(userData, id),
     mailboxes,
     onError: (error) => {
@@ -1350,6 +1364,7 @@ function createChatMail(services: {
   contextDelivery: AgentContextDelivery
   resumeChat: (chat: ChatRecord) => Promise<string | null>
   boardTransport: BoardContextTransport
+  mailTransport: MailTransport
   recovery: { poll(folder: string): Promise<void> }
   cultWake: NonNullable<AgentMailDesktopDeps['cultWake']>
 }): AgentMailDesktop {
@@ -1367,7 +1382,7 @@ function createChatMail(services: {
     },
     folders: () => [...services.folders.list().flatMap((folder) => folder.initialized && folder.available ? [folder.path] : []), ...services.sanctums.list()],
     workspaceFor: (folder, background) => desktopWorkspace(services.folders, services.workspaces, folder, background),
-    delivery: { hasMessage: (chat, message) => services.contextDelivery.hasMessage(chat, message), resume: services.resumeChat },
+    delivery: { hasMessage: (chat, message) => services.contextDelivery.hasMessage(chat, message), resume: services.resumeChat, mail: services.mailTransport },
     cultWake: services.cultWake,
     board: { poll: async (folder) => {
       await services.contextDelivery.reconcileBoard(folder, services.boardTransport)
@@ -1419,6 +1434,8 @@ interface CultServiceDeps {
   agents: AgentRegistry
   pool: WorkspacePool
   processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
+  /** The chat model catalogs (`chatModelCatalogs`): an Antigravity cult's models are its catalog. */
+  chatModels: ChatModels
   ipc: Pick<IpcMain, 'handle'>
 }
 
@@ -1434,6 +1451,19 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
   forwardCultEvents(services, () => BrowserWindow.getAllWindows())
 }
 
+/** Each host's cult model catalog, over the connected agent of its kind. */
+function cultModelCatalogs(deps: Pick<CultServiceDeps, 'agents' | 'chatModels'>): CultHandlerDeps['models'] {
+  return {
+    omp: createOmpModelCatalog({
+      ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
+    }),
+    antigravity: createAntigravityCultModelCatalog({
+      agent: () => deps.agents.list().find((agent) => agent.kind === 'antigravity') ?? null,
+      catalogModels: deps.chatModels.catalogModels
+    })
+  }
+}
+
 /**
  * The cult supervisor (`docs/design/cults.md`, section 3): runs left active by a crash are marked interrupted at once,
  * and the processes and upgrades they left ended. Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos
@@ -1446,9 +1476,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const { chats, store, agentChats, grants } = deps.processes
   const host = createCultMemberHost({ userData, sessions: agentChats })
   const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
-  const models = createOmpModelCatalog({
-    ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
-  })
+  const models = cultModelCatalogs(deps)
   const council = createPlanForgeCouncil({
     cults, workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
@@ -1457,7 +1485,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
-    cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,
+    cheapestModel: async (agent) => cheapest((await models[agent].list()).options)?.id ?? null,
     bindTarget: (run) => council.bind(run), onError: (error) => logger.error('Cult member shutdown request failed:', error)
   })
   const ledger = createCultLedger({ userData })
@@ -1479,7 +1507,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const pipeline = cultPipeline(deps.appDb, cults, deps.processes.store, (folder) => desktopWorkspace(deps.gates, deps.pool, folder))
   deps.processes.setCultDispatcher(announcingDispatcher(createCultDispatcher({
     supervisor, cults, council, shrines, pipeline,
-    models: async () => (await models.list()).options,
+    models: async (agent) => (await models[agent].list()).options,
     sendOrder: (order) => desktopWorkspace(deps.gates, deps.pool, order.folder).call('sendCultOrder', order),
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
@@ -1707,7 +1735,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
-  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setChildChats, setCultDispatcher, setCultWake } = createChatProcesses({
+  const { chats, quit, store, terminals, agentChats, human, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setChildChats, setCultDispatcher, setCultWake } = createChatProcesses({
     folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
@@ -1733,9 +1761,9 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels), childChats = startChildChats({ store, agentChats, agents, chatModels, setChildChats })
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents })
+  startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, human })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
-  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
+  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake }, chatModels })
   const stores = async (): Promise<void> => { childChats.dispose(); notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
 }

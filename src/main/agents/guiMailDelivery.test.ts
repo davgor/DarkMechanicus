@@ -44,26 +44,30 @@ function fakeTerminals() {
   }
 }
 
-function rig(kind: 'omp' | 'claude', surface: ChatRecord['surface'], gui = guiManager()) {
+const AGY_SESSION = 'agy-session-gui'
+
+function rig(kind: 'omp' | 'claude' | 'antigravity', surface: ChatRecord['surface'], gui = guiManager()) {
   const root = mkdtempSync(join(tmpdir(), 'dm1048-gui-mail-'))
   roots.push(root)
   const config = join(root, 'claude-config')
   const chat: ChatRecord = {
     id: 'chat_gui_recipient', folder: FOLDER, agent: kind, role: 'worker', allowSave: false, endpointId: 'me_gui_recipient',
-    model: null, title: 'Recipient', sessionId: kind === 'claude' ? CLAUDE_SESSION : null, createdAt: at, updatedAt: at, surface
+    model: null, title: 'Recipient', sessionId: { omp: null, claude: CLAUDE_SESSION, antigravity: AGY_SESSION }[kind], createdAt: at, updatedAt: at, surface
   }
   const ledger = createConversationDeliveries({ userData: root, onChanged: vi.fn() })
-  const delivery = createAgentContextDelivery({ userData: root, deliveries: ledger, agentKind: () => kind, env: { CLAUDE_CONFIG_DIR: config }, platform: process.platform })
+  const delivery = createAgentContextDelivery({ userData: root, deliveries: ledger, agentKind: () => kind, env: { CLAUDE_CONFIG_DIR: config, USERPROFILE: root, HOME: root }, platform: process.platform })
+  const agySession = join(root, '.gemini', 'antigravity-cli', 'brain', AGY_SESSION, '.system_generated', 'logs', 'transcript_full.jsonl')
   const transcript = kind === 'omp'
     ? join(root, 'agents', 'omp', chat.id, 'sessions', '2026-11-27T00-00-00-000Z_01234567-89ab-4cde-8123-456789abcdef.jsonl')
-    : join(config, 'projects', '-fixture', `${CLAUDE_SESSION}.jsonl`)
+    : kind === 'antigravity' ? agySession : join(config, 'projects', '-fixture', `${CLAUDE_SESSION}.jsonl`)
   mkdirSync(dirname(transcript), { recursive: true })
-  /** The host's own record of the body as a user turn: the only proof of delivery. */
-  const hostReceives = (): void => {
-    appendFileSync(transcript, JSON.stringify(kind === 'omp'
-      ? { type: 'message', id: 'omp_entry', message: { role: 'user', content: CONTENT } }
-      : { type: 'user', uuid: 'claude_entry', sessionId: CLAUDE_SESSION, message: { role: 'user', content: CONTENT } }) + '\n')
+  const entries = {
+    omp: { type: 'message', id: 'omp_entry', message: { role: 'user', content: CONTENT } },
+    claude: { type: 'user', uuid: 'claude_entry', sessionId: CLAUDE_SESSION, message: { role: 'user', content: CONTENT } },
+    antigravity: { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: `<USER_REQUEST>\n${CONTENT}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>` }
   }
+  /** The host's own record of the body as a user turn: the only proof of delivery. */
+  const hostReceives = (): void => { appendFileSync(transcript, JSON.stringify(entries[kind]) + '\n') }
   const terminals = fakeTerminals()
   const transport: BoardContextTransport = {
     resolveFolder: folder => folder,
@@ -112,7 +116,24 @@ describe('a stopped GUI recipient', () => {
     expect(state.gui.send).not.toHaveBeenCalled()
     expect(state.terminals.paste).not.toHaveBeenCalled()
   })
+
+  it('sends a stopped GUI Antigravity recipient the body once as a user turn, delivered only once its transcript row shows it', async () => {
+    const state = rig('antigravity', 'gui')
+    await state.delivery.queueBoard(state.chat, MESSAGE)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.gui.start).toHaveBeenCalledTimes(1)
+    expect(state.gui.send.mock.calls).toEqual([[state.chat, { text: CONTENT }]])
+    expect(state.proof()).toMatchObject({ state: 'pending', inputUncertain: true })
+    state.hostReceives()
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.proof()).toMatchObject({ state: 'delivered', entryId: 'step-0' })
+    expect(state.ledger.pending()).toEqual([])
+    expect(state.gui.send).toHaveBeenCalledTimes(1)
+    expect(state.terminals.paste).not.toHaveBeenCalled()
+  })
 })
+
 
 describe('a live GUI recipient', () => {
   it('is not sent a body its extension already delivered', async () => {

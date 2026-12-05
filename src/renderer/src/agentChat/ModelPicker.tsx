@@ -14,13 +14,14 @@ const EFFORT_LABELS: Readonly<Record<ThinkingLevel, string>> = {
 const BUSY_HINT = 'Applies to next response'
 /** The chip and the menu item of no model chosen (`onDefault`): OMP starts on the person's configured default. */
 const DEFAULT_LABEL = 'Default'
+const DEFAULT_NOTES: Readonly<Record<ChatModelCatalog, string>> = { omp: 'OMP’s own choice', codex: 'Codex’s own choice', antigravity: 'Antigravity’s own choice' }
 /** The menu's height bounds, and the gap it keeps between its top and the edge of whatever clips it. */
 const MENU_MIN_PX = 160
 const MENU_MAX_PX = 600
 const MENU_CLEARANCE_PX = 18
 
 interface ModelPickerProps {
-  /** The chat's model (Skitarii `provider/id`, Codex bare id) and thinking level as its snapshot reports them, and whether it is busy. */
+  /** The chat's model (Skitarii `provider/id`, Codex and Antigravity bare id) and thinking level as its snapshot reports them, and whether it is busy. */
   state: Pick<AgentChatState, 'model' | 'thinking' | 'status'>
   /** Reads the chat's model catalog (`agentChat:models`). */
   load(): Promise<CommandResult<ChatModelOption[]>>
@@ -34,7 +35,7 @@ interface ModelPickerProps {
   /**
    * Whose catalog it is (default `omp`). A Skitarii one shows the latest model of each line by provider, the rest under
    * More models. A Codex one is short: flat, in `model/list` order, its default model marked, each model starting on
-   * its default effort; the chat names its model by the bare id.
+   * its default effort; the chat names its model by the bare id. An Antigravity one is flat in its `session/new` order the same way.
    */
   catalog?: ChatModelCatalog
 }
@@ -157,7 +158,7 @@ function useDismiss(open: boolean, anchor: RefObject<HTMLElement>, close: (focus
 }
 
 /**
- * A Skitarii or Codex chat's model chip, just left of Send: `Opus 5.5 · High`. It opens an upward menu of the chat's
+ * A Skitarii, Codex or Antigravity chat's model chip, just left of Send: `Opus 5.5 · High`. It opens an upward menu of the chat's
  * models (Skitarii: the latest model of each line by provider, a More models expander with every other model; Codex:
  * its short list as listed), and an Effort control for the chosen model.
  * Choosing a model and effort switches the chat once; the chip spins while it runs and reverts with an inline error
@@ -318,9 +319,9 @@ function visibleModels({ featured, more }: { featured: ChatModelOption[]; more: 
   return { featured: groups, more: more.map((group) => ({ ...group, models: group.models.filter(matches) })).filter((group) => group.models.length > 0) }
 }
 
-/** A Codex catalog as one flat group in its own order, nothing under More; a Skitarii one by `featuredModels`. */
+/** A Codex or Antigravity catalog as one flat group in its own order, nothing under More; a Skitarii one by `featuredModels`. */
 function menuGroups(options: ChatModelOption[], source: ChatModelCatalog): { featured: ChatModelOption[]; more: Group[] } {
-  return source === 'codex' ? { featured: options, more: [] } : featuredModels(options)
+  return source === 'omp' ? featuredModels(options) : { featured: options, more: [] }
 }
 
 /** The open menu: models by provider, More models, Effort; arrows move, typing filters by name, Escape closes. */
@@ -360,7 +361,7 @@ function ModelMenu({ id, anchor, catalog, source, current, thinking, busy, queue
     <div id={id} ref={menu} className="model-picker-menu glass-strong" role="menu" aria-label="Model and effort" onKeyDown={onKeyDown}>
       <MenuStatus catalog={catalog} busy={busy} queued={queued} query={query} empty={shown.featured.length + shown.more.length === 0} retry={retry} />
       <div className="model-picker-list">
-        <DefaultItem fallback={fallback} query={query} draft={draft} />
+        <DefaultItem fallback={fallback} query={query} draft={draft} source={source} />
         {shown.featured.map((group) => <ModelGroup key={group.provider} group={group} name={group.label} checked={checked} pick={pick} />)}
         {query === '' && groups.more.length > 0 && (
           <button type="button" role="menuitem" className="model-picker-more" aria-expanded={showMore} data-menu-item tabIndex={-1}
@@ -397,7 +398,9 @@ function MenuStatus({ catalog, busy, queued, query, empty, retry }: {
 type Fallback = { checked: boolean; choose(): void }
 
 /** Default, above the models while nothing filters them: no model and no effort, so the agent starts on its configured default. */
-function DefaultItem({ fallback, query, draft }: { fallback: Fallback | undefined; query: string; draft: ChatModelOption | null }): JSX.Element | null {
+function DefaultItem({ fallback, query, draft, source }: {
+  fallback: Fallback | undefined; query: string; draft: ChatModelOption | null; source: ChatModelCatalog
+}): JSX.Element | null {
   if (fallback === undefined || query !== '') return null
   const checked = fallback.checked && draft === null
   return (
@@ -406,7 +409,7 @@ function DefaultItem({ fallback, query, draft }: { fallback: Fallback | undefine
         onClick={fallback.choose}>
         <span className="model-picker-check" aria-hidden="true">{checked && <Icon name="check" size={14} strokeWidth={2} />}</span>
         <span className="model-picker-name">{DEFAULT_LABEL}</span>
-        <span className="model-picker-context">OMP’s own choice</span>
+        <span className="model-picker-context">{DEFAULT_NOTES[source]}</span>
       </button>
     </div>
   )

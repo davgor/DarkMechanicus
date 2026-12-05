@@ -39,6 +39,7 @@ export function agentModels(kind: AgentView['kind']): AgentModels {
     case 'autonomous':
       return { kind: 'free' }
     case 'omp':
+    case 'antigravity':
       return { kind: 'catalog' }
     default:
       return { kind: 'cli' }

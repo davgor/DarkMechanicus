@@ -5,12 +5,13 @@
  * `resumeChatOnSurface` wakes an existing chat with no kickoff (peer and board delivery), and `pasteBoardOnSurface`
  * puts a pending person body into it as input. Failures that are not DomainErrors are reported to `onError` too.
  */
-import { boardContextText, type BoardContextBody } from '../../../resources/skitarii/extension/contextDelivery'
+import { boardContextText, peerContextPacket, type BoardContextBody, type PeerContextBody } from '../../../resources/skitarii/extension/contextDelivery'
 import { DomainError } from '../../core/errors'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentChatSessions, StartResult } from '../agentChat/agentChatSessions'
 import type { TerminalSessions, TerminalStart } from '../terminals/terminalSessions'
-import { resumeContextChat } from './agentContextDelivery'
+import type { AgentView } from '../../shared/desktop/api'
+import { resumeContextChat, type AgentContextDelivery } from './agentContextDelivery'
 
 interface ChatStarters {
   terminals: Pick<TerminalSessions, 'start'>
@@ -97,4 +98,46 @@ export async function pasteBoardOnSurface(deps: BoardPasters, chat: ChatRecord, 
   if (!deps.reserveBoardInput(chat, message.id, content)) return ALREADY_SENT
   await deps.agentChats.send(chat, { text: content })
   return null
+}
+
+interface MailDeliverers {
+  agentChats: Pick<AgentChatSessions, 'start' | 'send'>
+  /** The ledger's claim on the bodies (`AgentContextDelivery.claimPeerInput`): those with no earlier input attempt. */
+  claimPeerInput(chat: ChatRecord, messages: readonly PeerContextBody[]): PeerContextBody[]
+}
+
+const MAIL_ALREADY_SENT = 'The mail was already sent to this chat; it is not sent again until the agent’s transcript shows it.'
+
+/**
+ * Unread peer mail as one input turn for a chat whose host has no mail watcher of its own (Antigravity): the GUI process
+ * is started when stopped and the turn queues behind a running one, never interrupting it. A terminal chat is never
+ * written to here: its mail stays pending, naming the surface. The ledger claim precedes the send, so a body is sent at most
+ * once; only the host transcript proves delivery. Null once the turn was handed over, else why not.
+ */
+export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null> {
+  if (chat.surface !== 'gui') return `This chat is on the ${chat.surface ?? 'terminal'} surface; its mail is delivered once it runs in the GUI.`
+  const started = guiLaunch(await deps.agentChats.start(chat))
+  if (started.state !== 'running') return started.message
+  const claimed = deps.claimPeerInput(chat, messages)
+  if (claimed.length === 0) return MAIL_ALREADY_SENT
+  await deps.agentChats.send(chat, { text: peerContextPacket(claimed, claimed[0]!.project) })
+  return null
+}
+
+interface MailTransportDeps {
+  /** The agent kind of a chat's agent (`custom` when it is unknown). */
+  agentKind(chat: ChatRecord): AgentView['kind']
+  agentChats(): MailDeliverers['agentChats']
+  delivery: Pick<AgentContextDelivery, 'claimPeerInput'>
+}
+
+/** Main-owned peer mail delivery for the Antigravity chats, the one host with no mail watcher of its own. */
+export function createMailTransport(deps: MailTransportDeps): {
+  owns(chat: ChatRecord): boolean
+  deliver(chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null>
+} {
+  return {
+    owns: chat => deps.agentKind(chat) === 'antigravity',
+    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) }, chat, messages)
+  }
 }

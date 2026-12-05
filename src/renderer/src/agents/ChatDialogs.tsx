@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ChatRecord, ThinkingLevel } from '../../../shared/agents/chat'
+import type { ChatModelCatalog } from '../../../shared/agents/models'
 import type { AgentId } from '../../../shared/desktop/api'
 import { AgentRolePicker } from '../agentRoles/AgentRolePicker'
 import type { AgentRole } from '../agentRoles/agentRoles'
@@ -25,8 +26,8 @@ interface FirstPromptDialogProps {
   onClose(): void
   /** Asks for the role above the prompt: Magos (orchestrator, today's default) or Lexmechanic (planner). */
   roles?: boolean
-  /** A Skitarii agent's chat in a folder (with `roles`): its model and effort are chosen from its OMP catalog (`CatalogModelChoice`). */
-  catalog?: { folder: string; agent: AgentId }
+  /** A Skitarii or Antigravity agent's chat in a folder (with `roles`): its model and effort are chosen from its catalog (`CatalogModelChoice`). */
+  catalog?: { folder: string; agent: AgentId; source?: ChatModelCatalog }
 }
 
 /** Nothing is created until Start succeeds. Failed creation leaves the original text here. */
@@ -65,7 +66,7 @@ export function FirstPromptDialog({ onSubmit, onClose, roles = false, catalog }:
     >
       <form id={formId} className="form" onSubmit={(event) => void submit(event)}>
         {roles ? <div className="first-prompt-roles"><AgentRolePicker initial="orchestrator" onChoose={setRole} onSelect={setRole} /></div> : null}
-        {roles && catalog !== undefined && <CatalogModelChoice folder={catalog.folder} agent={catalog.agent} model={model.model} thinking={model.thinking}
+        {roles && catalog !== undefined && <CatalogModelChoice folder={catalog.folder} agent={catalog.agent} {...(catalog.source === undefined ? {} : { catalog: catalog.source })} model={model.model} thinking={model.thinking}
           onChange={(next, thinking) => setModel({ model: next, thinking })} />}
         <Field label="First prompt" rows={roles ? 4 : 6} maxLength={32_000} value={prompt} onChange={setPrompt} />
       </form>

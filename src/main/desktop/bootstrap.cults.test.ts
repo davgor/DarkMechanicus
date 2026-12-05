@@ -11,8 +11,11 @@ import type { CommandResult } from '../../shared/desktop/api'
 import { cultControlPath } from '../cults/cultControl'
 import { createCultStore } from '../cults/cultStore'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
+import { fakeAgentFixture } from '../agentChat/__mocks__/agentChatRig'
+import { fakeAgentShim } from '../agentChat/__mocks__/fakeAgentShim'
 import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type { ProcessRunner } from './agentProbe'
+import type * as AgentProcessModule from '../agentChat/agentProcess'
 import type * as AgentProbeNodeModule from './agentProbeNode'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
@@ -40,8 +43,11 @@ it('validates a Plan Forge target in its own tracked workspace and persists the 
   expect(cult).toMatchObject({ folderPath: home.path, archetype: 'plan_forge', targetEpicId: local.id })
   const charter = 'Review only the local plan.'
   await cultCall(f, 'update', cult.id, { ...plan, targetEpicId: local.id, charter })
-  expect(await cultCall<CultModelsView>(f, 'models', true)).toEqual({
+  expect(await cultCall<CultModelsView>(f, 'models', 'omp', true)).toEqual({
     options: [], reason: 'OMP is not connected, so no model can be offered.'
+  })
+  expect(await cultCall<CultModelsView>(f, 'models', 'antigravity', true)).toEqual({
+    options: [], reason: 'Antigravity is not connected, so no model can be offered.'
   })
   await f.finish()
 
@@ -294,4 +300,28 @@ it('supervises real member control, pages owner-backed orders, and preserves the
   expect((await shrine(reopened, runId)).status).toBe(404)
   expect(await reopened.invoke('cults:pipeline', runId, { limit: 50 })).toMatchObject(refused('not_found'))
   expect(existsSync(shrinePath)).toBe(true)
+})
+
+it('serves each host its own model catalog once its agent is connected, found by kind', async () => {
+  offlineOmp()
+  // The catalog session is the fake agy of the chat tests, started without the Windows job supervisor; this replaces the
+  // offline GUI transport for it, which only plays OMP.
+  vi.doMock('../agentChat/agentProcess', async (original) => {
+    const real = await original<typeof AgentProcessModule>()
+    return { ...real, startAgentProcess: (spec: Parameters<typeof real.startAgentProcess>[0]) => real.startAgentProcess(spec, undefined, false) }
+  })
+  const f = await bridgeFixture()
+  vi.stubEnv('PI_CODING_AGENT_DIR', join(f.root, 'omp-agent'))
+  connectOmp(f.userData)
+  const db = openAppDatabase(f.userData)
+  const executablePath = fakeAgentShim(join(f.root, 'fake-agy'), fakeAgentFixture, process.platform, 'antigravity')
+  try { createAgentRegistry({ db }).upsert({ kind: 'antigravity', executablePath, version: null, connectedVia: 'found' }) }
+  finally { db.close() }
+  expect(await cultCall<CultModelsView>(f, 'models', 'omp', true)).toEqual({
+    options: [{ id: MODEL, provider: 'anthropic', label: 'Archive Test', tier: 'low' }], reason: null
+  })
+  const antigravity = await cultCall<CultModelsView>(f, 'models', 'antigravity', true)
+  expect(antigravity.reason).toBeNull()
+  expect(antigravity.options.map((option) => [option.id, option.tier])).toContainEqual(['gemini-pro-orchestrator', 'high'])
+  expect(antigravity.options.map((option) => option.tier)).not.toContain('low')
 })

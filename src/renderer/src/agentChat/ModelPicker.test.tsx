@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
-import { chatModelOptions, codexModelOptions, type ChatModelCatalog, type ChatModelOption } from '../../../shared/agents/models'
+import { antigravityModelOptions, chatModelOptions, codexModelOptions, type ChatModelCatalog, type ChatModelOption } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -11,6 +11,7 @@ import { AgentChat } from './AgentChat'
 import { ModelPicker } from './ModelPicker'
 import hostCatalog from '../../../main/agentChat/__fixtures__/omp/models.json'
 import codexGolden from '../../../main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
+import antigravityInit from '../../../main/agentChat/__fixtures__/antigravity/init.out.jsonl?raw'
 
 /** The Windows host's catalog (omp 18.20.2): anthropic ×21 and openai-codex ×8. */
 const CATALOG = chatModelOptions(hostCatalog)
@@ -464,5 +465,46 @@ describe('a Codex chat: default efforts and the kept list', () => {
     fireEvent.click(chip())
     await settle()
     expect(within(menu()).getByText('No models are available.')).toBeTruthy()
+  })
+})
+
+describe('an Antigravity chat (catalog antigravity, fed by session/new)', () => {
+  const line = antigravityInit.split(/\r?\n/)[1]
+  const options = antigravityModelOptions((JSON.parse(line) as { result: unknown }).result)
+  const NEON_HIGH: AgentChatSnapshot = { ...OPUS_HIGH, model: 'gemini-4-neon', thinking: 'high' }
+
+  async function mountAntigravity(snapshot: AgentChatSnapshot = NEON_HIGH) {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot }
+    api.modelsResult = { ok: true, data: options }
+    render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Antigravity" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
+    await settle()
+    return api
+  }
+
+  it('renders the catalog flat in catalog order with the bare id checked', async () => {
+    await mountAntigravity()
+    expect(chipText()).toBe('Gemini 4 Neon · High')
+    fireEvent.click(chip())
+    expect(names('Antigravity')).toEqual(options.map((option) => option.name))
+    expect(within(menu()).queryByRole('menuitem', { name: 'More models' })).toBe(null)
+    expect(model('Gemini 4 Neon').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('applies a model with an effort as one setModel with the base id', async () => {
+    const api = await mountAntigravity({ ...NEON_HIGH, model: 'claude-sonnet-5-5', thinking: 'low' })
+    fireEvent.click(chip())
+    fireEvent.click(model('Gemini 4 Neon'))
+    fireEvent.click(effort('High'))
+    await settle()
+    expect(api.callsOf('setModel')).toEqual([[{ ...ref, provider: 'antigravity', modelId: 'gemini-4-neon', effort: 'high' }]])
+    expect(chipText()).toBe('Gemini 4 Neon · High')
+  })
+
+  it('names the agent in the Default item of a start form', () => {
+    render(<ModelPicker state={{ model: null, thinking: null, status: 'idle' }} load={() => Promise.resolve({ ok: true, data: options })} choose={vi.fn()}
+      onDefault={vi.fn()} catalog="antigravity" />)
+    fireEvent.click(chip())
+    expect(within(menu()).getByRole('group', { name: 'Default' }).textContent).toContain('Antigravity’s own choice')
   })
 })

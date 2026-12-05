@@ -2,18 +2,21 @@ import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { DomainError } from '../../core/errors'
 import { inspectImageBytes } from '../../core/attachments/intake'
-import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
+import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AgentChatTransfer, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
-import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
+import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli, ThinkingLevel } from '../../shared/agents/chat'
+import { buildHandoff } from '../../shared/agents/chatHandoff'
 import { chatPermissionModeSchema, childThreadId, type ChatPermissionMode } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
-import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
+import { AGENT_DEFINITIONS, isBuiltInAgentKind } from '../../shared/desktop/agentKinds'
+import { ACTIVE_RUN_STATES, SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
 import type { ActivityBinding, ActivityBindings } from '../agents/activityBindings'
 import { reachTargets, type ReachTarget } from '../agents/chatReach'
 import { mailboxChat } from '../agents/chatMailboxOperations'
 import type { ChatRef, ChatStore } from '../agents/chatStore'
 import { resolveLaunchFolder } from '../agents/launchFolder'
+import type { ModelChoice } from '../agents/modelChoice'
 import { ensureScratchFolder } from '../agents/scratchFolder'
 import type { SitePromptEvent } from '../browser/browserHost'
 import { claudeSessionExists } from '../terminals/claudeSession'
@@ -84,6 +87,8 @@ export function startsNewCodexThread(chat: Pick<ChatRecord, 'sessionStarted' | '
 type ConfirmTerminalStop = (chat: ChatRecord) => Promise<boolean>
 /** What `start` answers: the chat's snapshot, or that its terminal owns it. */
 export type StartResult = AgentChatSnapshot | { code: 'busy_elsewhere' }
+/** Checks the target's model and thinking level before a move (`checkModelChoice`); throws `invalid_input` for one it cannot start on. */
+export type CheckModelChoice = (agent: AgentId, choice: ModelChoice) => Promise<void>
 export interface AgentChatSessions {
   start(ref: ChatRef, options?: { firstMessage?: string }): Promise<StartResult>
   /**
@@ -138,6 +143,16 @@ export interface AgentChatSessions {
    * `model_change` item.
    */
   setModel(ref: ChatRef, choice: AgentChatModelChoice, catalog: () => Promise<readonly ChatModelOption[]>): Promise<AgentChatSnapshot>
+  /**
+   * Moves a GUI chat between Skitarii and Antigravity (either way). Refused, each with its own reason and nothing
+   * changed, unless the chat is idle on the GUI with nothing queued or pending, is no summoned child, cult member, repair
+   * chat or Magos of an unfinished run, and the target is connected, signed in and takes the model (`checkModel`). The
+   * move stops the process (its grants revoked), keeps the leaving host's session in `hostSessions`, switches the record
+   * to the target's kept session (or none), starts the target and appends a `host_change` item; no turn is sent. A
+   * target that does not start puts the record back, stores an error item and throws `operation_unavailable`. The next
+   * message the person sends starts with the handoff of what the target has not seen (`send`).
+   */
+  transfer(ref: ChatRef, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<AgentChatSnapshot>
   /** Stops the GUI process (refusing new starts meanwhile), then runs `remove`, which deletes the record. */
   deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void>
   /**
@@ -178,6 +193,8 @@ export interface AgentChatSessions {
   detachGrant(chatId: string, grantId: string): boolean
   /** Tells `listener` the chat id of every GUI process that exits, however it ended; the returned function stops that. */
   onExit(listener: (chatId: string) => void): () => void
+  /** Tells `listener` the chat id of every turn that ends with the chat idle, and whether it ended normally (not stopped or failed); the returned function stops that. */
+  onIdle(listener: (chatId: string, completed: boolean) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
   /** Tells `listener` each status a GUI chat reports (`starting`, `busy`, `idle`, `exited`, ...); the returned function stops that. */
@@ -190,7 +207,13 @@ export interface AgentChatSessions {
 }
 interface Entry {
   chat: ChatRecord
+  /** The running turn was stopped or failed: set by its `turn_stopped` or `error` item, cleared when the next turn starts. */
+  turnBroken?: boolean
   status: AgentChatSnapshot['status']
+  /** The detail of the status last emitted (a failed start's reason, an exit's stderr tail). */
+  statusDetail?: string
+  /** Started by a host move (`transfer`), which holds the chat's other starts off until it has settled. */
+  moving?: boolean
   prompts?: PendingPrompts
   /** The attention list last pushed for this entry, serialized: an unchanged list is not pushed again. */
   attention: string
@@ -257,10 +280,58 @@ function withToolImages(item: ToolCallItem, held: HeldToolImages | undefined): T
     ? [item.resultSummary, INVALID_IMAGE_NOTE].filter(Boolean).join('\n') : item.resultSummary
   return { ...item, ...(held.images.length ? { images: [...held.images] } : {}), resultSummary: summary }
 }
-/** A turn's user_message naming the images it carried; never their bytes. */
-function withSentImages(event: OmpEvent, refs: ChatImageRef[]): OmpEvent {
-  if (!refs.length || event.type !== 'item' || event.item.kind !== 'user_message') return event
-  return { ...event, item: { ...event.item, images: refs } }
+/**
+ * A turn's user_message as the person sent it: their own text (never the handoff the wire prompt starts with) and the
+ * images it carried, named, never their bytes.
+ */
+function withSentImages(event: OmpEvent, refs: ChatImageRef[], text: string): OmpEvent {
+  if (event.type !== 'item' || event.item.kind !== 'user_message') return event
+  return { ...event, item: { ...event.item, text, ...(refs.length ? { images: refs } : {}) } }
+}
+type HostChangeItem = Extract<ChatItem, { kind: 'host_change' }>
+/** The latest `host_change` item that brought the chat to `agent`, and its index; null when none did. */
+function lastArrival(items: readonly ChatItem[], agent: AgentId): { item: HostChangeItem; index: number } | null {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]
+    if (item.kind === 'host_change' && item.to === agent) return { item, index }
+  }
+  return null
+}
+type HostSession = NonNullable<ChatRecord['hostSessions']>[AgentId]
+/** A move's checked target: its agent, the model and thinking level it starts on, and the session it kept for the chat. */
+interface MoveTarget { agent: AgentView; model: string | null; thinking: ThinkingLevel | null; kept: HostSession | undefined }
+/** A move's target agent, of one of the two kinds a chat moves between. */
+interface MoveHost { agent: AgentView; kind: 'omp' | 'antigravity' }
+/** The model and thinking level a move asks for, else the ones the target kept; a new model without a level takes none. */
+function targetChoice(target: AgentChatTransfer, kept: HostSession | undefined): Pick<MoveTarget, 'model' | 'thinking'> {
+  if (target.model !== undefined) return { model: target.model, thinking: target.thinking ?? null }
+  return { model: kept?.model ?? null, thinking: target.thinking !== undefined ? target.thinking : kept?.thinking ?? null }
+}
+/** A chat whose host someone else chose: a summoned child, a cult member or a tooling repair chat. */
+function placeRefusal(chat: ChatRecord): DomainError | null {
+  if (chat.parentChatId !== undefined) return new DomainError('unsupported', 'A summoned chat stays on the host its parent chose.')
+  if (chat.cultRunId !== undefined) return new DomainError('unsupported', 'A cult member stays on the host its cult started it on.')
+  if (chat.repairIncidentId !== undefined) return new DomainError('unsupported', 'A tooling repair chat stays on its host.')
+  return null
+}
+const TURN_RUNNING = 'Wait for the current turn to end before moving the chat.'
+/** A running process's work a move must wait for: queued messages, a pending prompt, a running turn. */
+function liveRefusal(entry: Entry): DomainError | null {
+  if (entry.queued > 0 || entry.acp.queue.length > 0) return new DomainError('busy', 'Wait until the queued messages have been sent before moving the chat.')
+  if (entry.prompts?.snapshot()) return new DomainError('busy', 'Answer the pending prompt before moving the chat.')
+  return entry.turnActive || entry.status !== 'idle' ? new DomainError('busy', TURN_RUNNING) : null
+}
+/**
+ * The handoff of what a host that arrived at `arrived` has not seen: from its `seenThroughItemId` up to its arrival, or
+ * from the start for a first visit or a kept session it lost (`own.sessionId` no longer the chat's). Null once it has
+ * seen past its arrival; `text` null when the span holds no message or tool call.
+ */
+function handoffAfter(items: readonly ChatItem[], arrived: number, own: HostSession | undefined, context: { sessionId: string | null; fromLabel: string }): { text: string | null } | null {
+  const { sessionId, fromLabel } = context
+  if (own === undefined || own.sessionId !== sessionId) return { text: buildHandoff(items, { fromLabel }) }
+  const seen = own.seenThroughItemId === undefined ? -1 : items.findIndex(item => item.id === own.seenThroughItemId)
+  if (seen > arrived) return null
+  return { text: buildHandoff(items.slice(0, arrived), { afterItemId: own.seenThroughItemId, fromLabel }) }
 }
 type ThreadItem = Extract<ChatItem, { kind: 'thread' }>
 /** A turn's images: their refs for the transcript, their bytes (Claude, OMP) and the paths they are kept at (Codex). */
@@ -357,10 +428,13 @@ class SessionManager {
   private readonly modelSwitches = new Set<string>()
   /** Chats with a mode switch in flight (`setMode`): a second one is refused until it settles. */
   private readonly modeSwitches = new Set<string>()
+  /** Chats moving to another host (`transfer`): every other start, switch and move is refused until the move has settled. */
+  private readonly moves = new Set<string>()
   private closing = false
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  private readonly idleListeners = new Set<(chatId: string, completed: boolean) => void>()
   private readonly statusListeners = new Set<(chatId: string, status: AgentChatSnapshot['status']) => void>()
   private disposing?: Promise<void>
 
@@ -384,21 +458,33 @@ class SessionManager {
     entry.toolCalls.set(event.item.id, event.item)
     return { ...event, item: withToolImages(event.item, entry.toolImages.get(event.item.id)) }
   }
+  private statusChanged(entry: Entry, status: AgentChatSnapshot['status'], detail: string | undefined): void {
+    const wasBusy = entry.status === 'busy'
+    entry.status = status
+    entry.statusDetail = detail
+    // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
+    if (status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
+    if (status === 'idle') {
+      entry.turnActive = false
+      this.clearInterrupt(entry)
+    }
+    this.watchStall(entry)
+    this.tellStatus(entry.chat.id, status)
+    if (status === 'busy') entry.turnBroken = false
+    if (status === 'idle' && wasBusy) {
+      for (const listener of this.idleListeners) {
+        try { listener(entry.chat.id, entry.turnBroken !== true) } catch { /* A listener's failure is its own. */ }
+      }
+    }
+  }
   private emit(entry: Entry, event: OmpEvent): void {
     if (event.type === 'pending') return // The registry publishes only the FIFO head.
     const safe = mask(this.stamped(entry, this.withHeldImages(entry, event)))
-    if (safe.type === 'item') this.deps.store.appendItems(entry.chat, [safe.item])
-    if (safe.type === 'status') {
-      entry.status = safe.status
-      // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
-      if (safe.status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
-      if (safe.status === 'idle') {
-        entry.turnActive = false
-        this.clearInterrupt(entry)
-      }
-      this.watchStall(entry)
-      this.tellStatus(entry.chat.id, safe.status)
+    if (safe.type === 'item') {
+      this.deps.store.appendItems(entry.chat, [safe.item])
+      if (safe.item.kind === 'error' || safe.item.kind === 'turn_stopped') entry.turnBroken = true
     }
+    if (safe.type === 'status') this.statusChanged(entry, safe.status, safe.detail)
     if (safe.type === 'queued') entry.queued = safe.count
     if (safe.type === 'todos') {
       if (safe.phases.length) entry.todos.set(safe.threadId, safe.phases)
@@ -410,7 +496,15 @@ class SessionManager {
     const chat = this.chatFor(ref), entry = this.entries.get(chat.id)
     return mask({ items: this.deps.store.readTranscript(chat)?.items ?? [], status: entry?.status ?? 'exited',
       pending: entry?.prompts ? entry.prompts.snapshot() : null, queued: entry ? entry.queued : 0, surface: chat.surface ?? 'terminal',
-      todos: entry ? [...entry.todos].map(([threadId, phases]) => ({ threadId, phases })) : [], ...this.modelOf(chat, entry), ...this.modeOf(chat, entry) })
+      todos: entry ? [...entry.todos].map(([threadId, phases]) => ({ threadId, phases })) : [], ...this.modelOf(chat, entry), ...this.modeOf(chat, entry),
+      ...this.transferOf(chat) })
+  }
+  /** Whether a Skitarii or Antigravity chat may move to the other host now, and why not; nothing for every other kind. */
+  private transferOf(chat: ChatRecord): Pick<AgentChatSnapshot, 'transfer'> {
+    const kind = this.deps.agentFor(chat.agent)?.kind
+    if (kind !== 'omp' && kind !== 'antigravity') return {}
+    const refusal = this.moveRefusal(chat)
+    return { transfer: { allowed: refusal === null, reason: refusal?.message ?? null } }
   }
   /** The chat's model and thinking level: as its live OMP session's last `get_state` reported them, else as its record keeps them. */
   private modelOf(chat: ChatRecord, entry: Entry | undefined): Required<Pick<AgentChatSnapshot, 'model' | 'thinking'>> {
@@ -818,6 +912,110 @@ class SessionManager {
     await this.stopEntry(entry)
     await this.start(ref)
   }
+  async transfer(ref: ChatRef, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<AgentChatSnapshot> {
+    const chat = this.chatFor(ref)
+    const refusal = this.moveRefusal(chat)
+    if (refusal !== null) throw refusal
+    const host = this.targetHost(chat, target.agent)
+    this.assertOpen(chat)
+    // Held before anything awaits: every other start, switch and move of the chat is refused until this one settles.
+    this.moves.add(chat.id)
+    try {
+      const to = await this.moveTarget(chat, host, target, checkModel)
+      // What the move does not hold off (the chat's terminal) may have started meanwhile.
+      const changed = this.idleRefusal(this.chatFor(ref))
+      if (changed !== null) throw changed
+      await this.move(ref, to)
+    } finally {
+      this.moves.delete(chat.id)
+    }
+    return this.snapshot(ref)
+  }
+  /** Why the chat cannot move now, whatever the target (the snapshot's `transfer`); null when it can. */
+  private moveRefusal(chat: ChatRecord): DomainError | null {
+    const kind = this.deps.agentFor(chat.agent)?.kind
+    if (kind !== 'omp' && kind !== 'antigravity') return new DomainError('unsupported_agent', 'Only a Skitarii or Antigravity chat moves to another host.')
+    if (chat.surface !== 'gui') return new DomainError('unsupported', 'A chat moves to another host only from the GUI: switch it back from the terminal first.')
+    return placeRefusal(chat) ?? this.switchRefusal(chat) ?? this.idleRefusal(chat)
+  }
+  /** Another move, or a surface, model or mode switch, under way. */
+  private switchRefusal(chat: ChatRecord): DomainError | null {
+    if (this.moves.has(chat.id)) return new DomainError('busy', 'The chat is moving to another host.')
+    const switching = [this.switching, this.confirming, this.modelSwitches, this.modeSwitches].some(held => held.has(chat.id))
+    return switching ? new DomainError('busy', 'The chat is switching its surface, model or mode.') : null
+  }
+  /** The chat's own work: its terminal, a start, queued messages, a pending prompt or a running turn. */
+  private idleRefusal(chat: ChatRecord): DomainError | null {
+    if (this.deps.terminalLive(chat)) return new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
+    if (this.startingEntries.has(chat.id)) return new DomainError('busy', TURN_RUNNING)
+    const entry = this.entries.get(chat.id)
+    return entry?.process === undefined || entry.ending ? null : liveRefusal(entry)
+  }
+  /** The target: the connected other one of Skitarii and Antigravity. */
+  private targetHost(chat: ChatRecord, agentId: AgentId): MoveHost {
+    const agent = this.deps.agentFor(agentId)
+    const kind = agent?.kind ?? (isBuiltInAgentKind(agentId) ? agentId : 'custom')
+    if (kind !== 'omp' && kind !== 'antigravity') throw new DomainError('unsupported_agent', 'A chat moves only between Skitarii and Antigravity.')
+    if (kind === this.deps.agentFor(chat.agent)?.kind) throw new DomainError('invalid_input', `The chat already runs on ${AGENT_DEFINITIONS[kind].displayName}.`)
+    if (agent === null) throw new DomainError('no_agent', `${AGENT_DEFINITIONS[kind].displayName} is not connected.`)
+    return { agent, kind }
+  }
+  /** The checks that wait: a Magos's run, the target's sign-in, and its model. */
+  private async moveTarget(chat: ChatRecord, host: MoveHost, target: AgentChatTransfer, checkModel: CheckModelChoice): Promise<MoveTarget> {
+    await this.assertRunFinished(chat)
+    const auth = await this.deps.checkAuth(host.kind, await this.currentPath(host.agent))
+    if (auth.state === 'signed_out') throw new DomainError('no_agent', `${host.agent.displayName} is not signed in: ${auth.reason}`)
+    const kept = chat.hostSessions?.[host.agent.id], choice = targetChoice(target, kept)
+    await checkModel(host.agent.id, choice)
+    return { agent: host.agent, ...choice, kept }
+  }
+  private async assertRunFinished(chat: ChatRecord): Promise<void> {
+    if (chat.role !== 'orchestrator' || chat.runId === undefined || chat.folder === null) return
+    const run = await this.deps.runs.getRun(chat.folder, chat.runId)
+    if (run !== null && ACTIVE_RUN_STATES.includes(run.state)) throw new DomainError('run_active', "A run's Magos stays on its host until the run has finished.")
+  }
+  /**
+   * Stops the process (its close and grant revocation awaited, so no two processes own the chat and the old grant is
+   * gone before the target's is issued), keeps the leaving host's session, switches the record to the target's kept one
+   * and starts it. No turn is written: the handoff waits for the person's next message (`send`).
+   */
+  private async move(ref: ChatRef, to: MoveTarget): Promise<void> {
+    await this.stop(ref)
+    const before = this.chatFor(ref)
+    this.saveRecord(before, { agent: to.agent.id, model: to.model, thinking: to.thinking, sessionId: to.kept?.sessionId ?? null,
+      sessionStarted: to.kept?.sessionStarted ?? false, hostSessions: this.withHostSeen(before) })
+    const started = await this.startMoved(ref)
+    if (!started.ok) await this.moveFailed(ref, before, to.agent, started.detail)
+    this.appendItem(this.chatFor(ref), { kind: 'host_change', id: `host:${randomUUID()}`, at: this.now(), from: before.agent, to: to.agent.id, model: to.model })
+  }
+  /** The move's own start: `ok` once the target's process runs, else the reason its start reported. */
+  private async startMoved(ref: ChatRef): Promise<{ ok: true } | { ok: false; detail: string | undefined }> {
+    const starting = this.begin(ref, {}, true), entry = this.startingEntries.get(ref.id)
+    try {
+      const result = await starting
+      return 'code' in result || !this.isRunning(ref.id) ? { ok: false, detail: entry?.statusDetail } : { ok: true }
+    } catch (error) {
+      return { ok: false, detail: message(error) }
+    }
+  }
+  /** A target that did not start: nothing of it left running, the record back on the source host, and an error item. */
+  private async moveFailed(ref: ChatRef, before: ChatRecord, target: AgentView, detail: string | undefined): Promise<never> {
+    const text = `${target.displayName} did not start${detail ? ` (${detail})` : ''}, so the chat stays on the host it was on.`
+    try {
+      await this.stop(ref)
+    } finally {
+      // A chat stored before moves had no `hostSessions`: an empty one reads the same (no host kept, nothing handed off).
+      const chat = this.saveRecord(this.chatFor(ref), { agent: before.agent, model: before.model, thinking: before.thinking ?? null,
+        sessionId: before.sessionId, sessionStarted: before.sessionStarted === true, hostSessions: before.hostSessions ?? {} })
+      this.appendItem(chat, { kind: 'error', id: `host:${randomUUID()}`, at: this.now(), message: text, code: 'host_change_failed' })
+    }
+    throw new DomainError('operation_unavailable', text)
+  }
+  /** Stores and pushes an item no process reported. */
+  private appendItem(chat: ChatRecord, item: ChatItem): void {
+    this.deps.store.appendItems(chat, [item])
+    this.deps.push(mask({ type: 'item', folder: chat.folder, chatId: chat.id, item }))
+  }
   private modelChange(from: string | null, to: string): Extract<ChatItem, { kind: 'model_change' }> {
     return { kind: 'model_change', id: `model:${randomUUID()}`, at: this.now(), from, to }
   }
@@ -832,13 +1030,15 @@ class SessionManager {
   private folder(chat: ChatRecord): string {
     return chat.folder === null ? ensureScratchFolder(this.deps.userData, chat.id) : resolveLaunchFolder({ folder: chat.folder }, this.deps.folders)
   }
-  private assertOpen(chat: ChatRecord): void {
+  /** `moving`: the caller is the host move's own start, which a move in flight lets through. */
+  private assertOpen(chat: ChatRecord, moving = false): void {
     if (this.closing || this.deleting.has(chat.id)) throw new Error('The chat is stopping.')
     if (chat.folder !== null && this.releasing.has(chat.folder)) throw new Error("The chat's folder is being untracked.")
     if (this.switching.has(chat.id)) throw new DomainError('busy', 'The chat is switching surfaces.')
+    if (!moving && this.moves.has(chat.id)) throw new DomainError('busy', 'The chat is moving to another host.')
   }
   private assertCurrent(entry: Entry): void {
-    this.assertOpen(entry.chat)
+    this.assertOpen(entry.chat, entry.moving === true)
     if (entry.cancelled) throw new Error('The chat start was cancelled.')
     this.folder(entry.chat)
     if (this.deps.terminalLive(entry.chat)) throw new Error('The chat is running in a terminal.')
@@ -1305,20 +1505,21 @@ class SessionManager {
       ? encodeClaudeCommand({ type: 'send', text, uuid: randomUUID(), ...sent }, entry.claude, this.now())
       : encodeOmpCommand({ type: 'send', text, id: randomUUID(), ...sent }, entry.omp, this.now())
   }
-  private writeTurn(entry: Entry, text: string, images: TurnImages = { refs: [], turn: [], paths: [] }): void {
+  /** `wire`: what the agent is sent, when it differs from the person's `text` (a host move's handoff and then the text). */
+  private writeTurn(entry: Entry, text: string, images: TurnImages = { refs: [], turn: [], paths: [] }, wire = text): void {
     if (entry.protocol === 'codex') this.writeCodexTurn(entry, text, images)
-    else if (entry.protocol === 'antigravity') this.writeAcpTurn(entry, text, images)
-    else this.writeCliTurn(entry, text, images)
+    else if (entry.protocol === 'antigravity') this.writeAcpTurn(entry, text, images, wire)
+    else this.writeCliTurn(entry, text, images, wire)
   }
   /** An OMP or Claude turn: sent at once, and counted as queued while a turn runs or others wait (Claude reports its queue by its output). */
-  private writeCliTurn(entry: Entry, text: string, images: TurnImages): void {
+  private writeCliTurn(entry: Entry, text: string, images: TurnImages, wire: string): void {
     const queued = entry.turnActive || entry.queued > 0
-    const encoded = this.encodeTurn(entry, text, images.turn)
+    const encoded = this.encodeTurn(entry, wire, images.turn)
     if (!encoded.lines.length) throw new Error('The agent did not initialize its input protocol.')
     this.write(entry, encoded.lines)
     this.keepState(entry, encoded.state)
     if (!queued) entry.turnActive = true
-    for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs))
+    for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs, text))
     if (entry.protocol === 'claude' && queued) this.emit(entry, { type: 'queued', count: entry.queued + 1 })
     if (entry.status !== 'busy') this.emit(entry, { type: 'status', status: 'busy' })
   }
@@ -1332,20 +1533,20 @@ class SessionManager {
     if (!encoded.events.length) throw new Error('The agent did not initialize its input protocol.')
     this.write(entry, encoded.lines)
     entry.codex = encoded.state
-    for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs))
+    for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs, text))
   }
   /**
    * Idle: the turn's `session/prompt`. Busy: queued by the translator and sent once the running turn ends, with `queued`
    * counting it (decision D3: what agy does with a prompt mid-turn is unverified, so none is sent). The turn's
    * user_message is stored at once, naming its images; their bytes go only to agy.
    */
-  private writeAcpTurn(entry: Entry, text: string, images: TurnImages): void {
+  private writeAcpTurn(entry: Entry, text: string, images: TurnImages, wire: string): void {
     const id = `${entry.acp.namespace}user:${randomUUID()}`
-    const encoded = encodeAcpCommand({ type: 'send', id, text, ...(images.turn.length ? { images: images.turn } : {}) }, entry.acp, this.now())
+    const encoded = encodeAcpCommand({ type: 'send', id, text: wire, ...(images.turn.length ? { images: images.turn } : {}) }, entry.acp, this.now())
     if (!encoded.events.length) throw new DomainError('invalid_input', 'There is nothing to send.')
     this.write(entry, encoded.lines)
     entry.acp = encoded.state
-    this.emit(entry, withSentImages({ type: 'item', item: { kind: 'user_message', id, at: this.now(), text } }, images.refs))
+    this.emit(entry, withSentImages({ type: 'item', item: { kind: 'user_message', id, at: this.now(), text } }, images.refs, text))
     for (const event of encoded.events) this.emit(entry, event)
   }
   private async bind(entry: Entry, generation: string): Promise<void> {
@@ -1420,22 +1621,29 @@ class SessionManager {
       try { listener(chatId) } catch { /* A listener's failure is its own. */ }
     }
   }
-  async start(ref: ChatRef, options: { firstMessage?: string } = {}): Promise<StartResult> {
+  start(ref: ChatRef, options: { firstMessage?: string } = {}): Promise<StartResult> {
+    return this.begin(ref, options, false)
+  }
+  /** `start`, or with `moving` the host move's own start, which the move's hold on the chat lets through. */
+  private async begin(ref: ChatRef, options: { firstMessage?: string }, moving: boolean): Promise<StartResult> {
     const chat = this.chatFor(ref)
     this.assertGuiCapable(chat)
     this.assertParentLive(chat)
     if (this.deps.terminalLive(chat)) return { code: 'busy_elsewhere' }
-    this.assertOpen(chat)
+    this.assertOpen(chat, moving)
     const reserved = this.startingEntries.get(chat.id)
     if (reserved?.starting) return reserved.starting
     const previous = this.entries.get(chat.id)
     if (previous?.process && !previous.ending && !previous.cancelled) return this.snapshot(chat)
     const entry = newEntry(chat, previous)
+    entry.moving = moving
     this.startingEntries.set(chat.id, entry)
     // Reserve before yielding or publishing, but retain the old owner until its cleanup completes.
     entry.starting = this.beginStart(entry, previous, options.firstMessage).finally(() => {
       this.startingEntries.delete(chat.id)
       entry.starting = undefined
+      // A move's start is let through only while it starts; the running entry is held to the chat's other rules.
+      entry.moving = false
     })
     this.emit(entry, { type: 'status', status: 'starting' })
     return entry.starting
@@ -1482,7 +1690,39 @@ class SessionManager {
     const entry = this.entries.get(this.chatFor(ref).id)
     if (!entry?.process || entry.ending || entry.cancelled) throw new Error('The agent is not running.')
     this.assertCurrent(entry)
-    this.writeTurn(entry, input.text, images)
+    const handoff = this.handoff(this.chatFor(ref))
+    const wire = handoff?.text ? [handoff.text, input.text].filter(Boolean).join('\n\n') : input.text
+    this.writeTurn(entry, input.text, images, wire)
+    if (handoff === null) return
+    // The turn reached the host: it has now seen the transcript through this message.
+    const seen = this.chatFor(ref)
+    this.saveRecord(seen, { hostSessions: this.withHostSeen(seen) })
+  }
+  /**
+   * What the chat's current host has not seen, as the handoff its next turn starts with (`handoffAfter`): nothing (null)
+   * for a chat that never moved, or once its host has seen everything up to its arrival (`host_change` to it).
+   */
+  private handoff(chat: ChatRecord): { text: string | null } | null {
+    if (chat.hostSessions === undefined) return null
+    const items = this.deps.store.readTranscript(chat)?.items ?? []
+    const arrival = lastArrival(items, chat.agent)
+    if (arrival === null) return null
+    const fromLabel = this.deps.agentFor(arrival.item.from)?.displayName ?? arrival.item.from
+    return handoffAfter(items, arrival.index, chat.hostSessions[chat.agent], { sessionId: chat.sessionId, fromLabel })
+  }
+  /** The chat's `hostSessions` with its current host's entry as of now: its session, model and the last item it has seen. */
+  private withHostSeen(chat: ChatRecord): NonNullable<ChatRecord['hostSessions']> {
+    const last = this.deps.store.readTranscript(chat)?.items.at(-1)
+    return { ...chat.hostSessions, [chat.agent]: { sessionId: chat.sessionId, ...(chat.sessionStarted === undefined ? {} : { sessionStarted: chat.sessionStarted }),
+      model: chat.model, thinking: chat.thinking ?? null, ...(last === undefined ? {} : { seenThroughItemId: last.id }) } }
+  }
+  /** Writes the record outside a launch's own updates, keeping a live entry's copy current. */
+  private saveRecord(chat: ChatRecord, patch: Parameters<ChatStore['updateChat']>[1]): ChatRecord {
+    const updated = this.deps.store.updateChat(chat, mask(patch))
+    const entry = this.entries.get(chat.id)
+    if (entry) entry.chat = updated
+    this.deps.onChatChanged?.(updated)
+    return updated
   }
   async stageImage(ref: ChatRef, bytes: Uint8Array): Promise<ChatImageRef> {
     return this.deps.chatImages.put(imagesRef(this.chatFor(ref)), bytes)
@@ -1716,6 +1956,10 @@ class SessionManager {
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onIdle(listener: (chatId: string, completed: boolean) => void): () => void {
+    this.idleListeners.add(listener)
+    return () => { this.idleListeners.delete(listener) }
+  }
   onStatus(listener: (chatId: string, status: AgentChatSnapshot['status']) => void): () => void {
     this.statusListeners.add(listener)
     return () => { this.statusListeners.delete(listener) }
@@ -1807,10 +2051,10 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     siteChanged: event => manager.siteChanged(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     antigravityModelList: ref => manager.antigravityModelList(ref), setMode: (ref, mode) => manager.setMode(ref, mode),
-    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
+    setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener),
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener), onIdle: listener => manager.onIdle(listener),
     onStatus: listener => manager.onStatus(listener), childThread: (parent, item, claimPrompt) => manager.childThread(parent, item, claimPrompt) }
 }

@@ -334,6 +334,14 @@ export async function removeDmClientDescriptor(path: string): Promise<void> {
   await rm(path, { force: true })
 }
 
+/**
+ * Removes a deleted chat's whole Antigravity folder (`agents/antigravity/<chat id>`, its descriptors included). The id is
+ * validated before anything is touched, so a bad id throws and deletes nothing; a missing folder is not an error.
+ */
+export async function removeAntigravityFolder(userData: string, chatId: string): Promise<void> {
+  await rm(dirname(dmClientDir(userData, chatId, 'antigravity')), { recursive: true, force: true })
+}
+
 /** What a launch's descriptor is chosen from; a terminal and a GUI launch pass the same facts. */
 export interface LaunchDmClientOptions {
   userData: string

@@ -2,10 +2,11 @@ import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
 import '../../src/renderer/src/settings/settings.css'
 import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
-import { chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
+import { antigravityModelOptions, chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
 import ompFormPrompts from '../../src/main/agentChat/__fixtures__/omp/ask_form_prompts.json'
 import codexModelsGolden from '../../src/main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
+import antigravityInit from '../../src/main/agentChat/__fixtures__/antigravity/init.out.jsonl?raw'
 import type { Callsign } from '../../src/shared/agents/callsign'
 import type { ChatItem, ChatRecord } from '../../src/shared/agents/chat'
 import type { AgentView, TrackedFolderView } from '../../src/shared/desktop/api'
@@ -118,7 +119,15 @@ const conversation = scenarios.streaming.snapshot.items
 const codexCatalog = codexModelOptions(
   codexModelsGolden.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as { id?: number; result?: { data: unknown[] } })
     .find((frame) => frame.id === 2)?.result?.data ?? [], () => undefined)
+/** The recorded `session/new` result's models (agy 1.5.25), as `agentChat:models` serves an Antigravity chat. */
+const antigravityCatalog = antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result)
 const AT = conversation[0].at
+/** What `acpProtocol.ts` makes of agy's diffs: a new file is a `write`, a changed one an `edit`, both keyed `path`. */
+const ANTIGRAVITY_ITEMS: ChatItem[] = [
+  ...conversation,
+  { id: 'agy-write', at: AT, kind: 'tool_call', name: 'write', input: { path: 'src/card/changes.css', old_string: '', new_string: '.acc { gap: 8px }' }, status: 'completed', resultSummary: 'Written' },
+  { id: 'agy-edit', at: AT, kind: 'tool_call', name: 'edit', input: { path: 'src/card/ChangesCard.tsx', old_string: 'a', new_string: 'b' }, status: 'completed', resultSummary: 'Edited' }
+]
 const DM442: Callsign = { role: 'Acolyte', ticketKey: 'DM-442', ordinal: null, purpose: null, ticketVerified: true }
 /** A worker running in a GUI chat of its own, bound to the epic: what a clicked notification lands on. */
 const WORKER_DM2 = chatRecord({
@@ -249,6 +258,28 @@ function seedSkitariiEpic(context: Seeded): void {
 }
 
 // ---------------------------------------------------------------------------------------------- seeds
+
+/** An Antigravity Magos on Gemini 4 Neon · High whose session offers Auto, with the Changes card of agy's write and edit. */
+function antigravityChat(context: Seeded, patch: Pick<AgentChatSnapshot, 'status' | 'mode'>): void {
+  snapshot(context, {
+    ...scenarios.empty.snapshot, items: ANTIGRAVITY_ITEMS, model: 'gemini-4-neon', thinking: 'high',
+    modes: ['default', 'accept-edits', 'auto', 'plan'], ...patch
+  })
+  context.backend.agentChat.modelsResult = { ok: true, data: antigravityCatalog }
+  context.chats = [{ ...ORCHESTRATOR, agent: 'antigravity' }]
+  context.agents = [agentView({ kind: 'antigravity' })]
+}
+
+/** The Antigravity chat is open on its Agent tab with the mode chip reading `mode` and the model chip on Gemini 4 Neon · High. */
+async function antigravityReady(mode: string): Promise<void> {
+  await openAgentTab()
+  await chatLoaded()
+  await until(() => $('.mode-chip-button .model-picker-label')?.textContent === mode ? $('.mode-chip-button') : null, `the mode chip reading ${mode}`)
+  await until(() => $('.model-picker > .model-picker-chip .model-picker-label')?.textContent === 'Gemini 4 Neon · High' ? $('.model-picker-chip') : null,
+    'the model chip reading Gemini 4 Neon · High')
+  // The stage scrolls: bring the composer's chips into the capture.
+  $('.mode-chip-button')?.scrollIntoView({ block: 'end' })
+}
 
 const snapshot = (context: Seeded, data: AgentChatSnapshot): void => {
   context.backend.agentChat.snapshotResult = { ok: true, data }
@@ -2409,6 +2440,26 @@ const STATES: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
     }
   },
+  // The run's Magos as an Antigravity chat in the epic Agent tab (DM-1224): Gemini 4 Neon · High and the Auto mode chip in the
+  // composer and its Changes card (an agy write and edit).
+  'antigravity-chat': {
+    mount: 'epic',
+    seed: (context) => antigravityChat(context, { status: 'idle', mode: 'auto' }),
+    reach: async () => {
+      await antigravityReady('Auto')
+      await until(() => /^Changes · 2 files$/.test(text($('.acc-header')) ?? '') ? $('.acc-header') : null, 'the Changes card listing the write and the edit')
+    }
+  },
+  // DM-1224: the same chat busy in Ask mode with its mode menu open upward: the five modes, Unattended disabled with its reason.
+  'antigravity-mode-menu': {
+    mount: 'epic',
+    seed: (context) => antigravityChat(context, { status: 'busy', mode: 'default' }),
+    reach: async () => {
+      await antigravityReady('Ask')
+      await clickWhenPresent(() => $('.mode-chip-button'), 'the mode chip')
+      await until(() => $('.mode-chip-menu [role="menuitemradio"]'), 'the open mode menu')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -3255,9 +3306,44 @@ function modelMenuContents(menu: HTMLElement): Record<string, unknown> {
   }
 }
 
+/** The words a chip prints are not cut: its label fits its box. */
+const fits = (label: HTMLElement | null): boolean => label !== null && label.scrollWidth <= label.clientWidth
+
+/** The Antigravity mode chip: its label, its place before the model chip, whether the two chips overlap or clip, and its open menu. */
+function modeChipObservations(): Record<string, unknown> | null {
+  const chip = $('.mode-chip-button')
+  if (chip === null) return null
+  const model = $('.model-picker > .model-picker-chip')
+  return {
+    chip: text($('.model-picker-label', chip)),
+    beforeModel: chip.closest('.mode-chip')?.nextElementSibling === model?.closest('.model-picker'),
+    overlap: model !== null && intersects(chip.getBoundingClientRect(), model.getBoundingClientRect()),
+    clipped: !fits($('.model-picker-label', chip)) || !fits($('.model-picker-label', model ?? document)),
+    menu: modeMenuObservations(chip)
+  }
+}
+
+const intersects = (a: DOMRect, b: DOMRect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+/** The open mode menu's modes, the checked one, the disabled ones with their reason, and where it sits; null while closed. */
+function modeMenuObservations(chip: HTMLElement): Record<string, unknown> | null {
+  const menu = $('.mode-chip-menu')
+  if (menu === null) return null
+  const box = menu.getBoundingClientRect()
+  const name = (item: HTMLElement): string | null => text($('.model-picker-name', item))
+  return {
+    labels: [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map(name),
+    checked: [...menu.querySelectorAll<HTMLElement>('[aria-checked="true"]')].map(name),
+    disabled: [...menu.querySelectorAll<HTMLElement>('[aria-disabled="true"]')].map((item) => ({ label: name(item), reason: text($('.mode-chip-reason', item)) })),
+    upward: box.bottom <= chip.getBoundingClientRect().top,
+    inWindow: box.top >= 0 && box.left >= 0 && box.right <= window.innerWidth,
+    unclipped: box.top >= clipTop(chip)
+  }
+}
+
 /** The model-picker state's chip and its open menu; null on a page without both. */
 function modelPickerObservations(): Record<string, unknown> | null {
-  const menu = $('.model-picker-menu')
+  const menu = $('.model-picker > .model-picker-menu')
   const chip = menu === null ? null : $('.model-picker-chip', menu.closest('.model-picker') ?? document)
   if (chip === null || menu === null) return null
   return { chip: text($('.model-picker-label', chip)), ...modelMenuPlacement(chip, menu), ...modelMenuContents(menu) }
@@ -3437,7 +3523,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
-    modelPicker: modelPickerObservations(), codex: codexObservations(),
+    modelPicker: modelPickerObservations(), modeChip: modeChipObservations(), codex: codexObservations(),
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
@@ -3597,6 +3683,7 @@ const SIZED_STATES: Record<string, true> = {
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-epic': true, 'antics-bubble-behind-pane': true,
   'antics-bubble-behind-pane-epic': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
+  'antigravity-chat': true, 'antigravity-mode-menu': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
   'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true
 }

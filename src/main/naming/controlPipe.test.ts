@@ -498,6 +498,42 @@ it('lets a bound worker receive a repair notice with its grant but refuses repai
   expect(dispatched).toHaveBeenCalledOnce()
 })
 
+describe('the human_wait operation', () => {
+  const request = { op: 'human_wait', args: { question: 'Approve the rollout?', why: 'Deployment may not start without it.' } } as const
+  const claim = { op: 'human_wait', args: { waitId: '123e4567-e89b-42d3-a456-426614174000' } } as const
+
+  it('dispatches a registration and a claim for the chat the live grant is bound to', async () => {
+    const dispatched = vi.fn((operation: NamingOperation, _context: NamingOperationContext) => (
+      operation.op === 'human_wait' && 'waitId' in operation.args ? { question: 'q', why: 'w' } : { registered: true as const }
+    ))
+    const server = await endpoint(dispatched)
+    expect(await raw(server.address, [wire(request)]).reply).toMatchObject({ ok: true, data: { registered: true } })
+    expect(await raw(server.address, [wire(claim)]).reply).toMatchObject({ ok: true, data: { question: 'q', why: 'w' } })
+    expect(dispatched.mock.calls.map(([operation, context]) => [operation.op, context.binding.chatId])).toEqual([['human_wait', 'chat-one'], ['human_wait', 'chat-one']])
+  })
+
+  it('refuses a revoked grant before dispatching', async () => {
+    const dispatched = vi.fn(() => ({ registered: true as const }))
+    const server = await endpoint(dispatched)
+    await workspace.revokeGrant({ grantId: issued.grantId })
+    expect(await raw(server.address, [wire(request)]).reply).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+    expect(dispatched).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a question over its bound', { question: 'q'.repeat(1501), why: 'w' }],
+    ['a reason over its bound', { question: 'q', why: 'w'.repeat(1501) }],
+    ['a blank question', { question: '   ', why: 'w' }],
+    ['a request carrying both shapes', { question: 'q', why: 'w', waitId: claim.args.waitId }],
+    ['a wait id of the wrong length', { waitId: 'short' }]
+  ])('refuses %s without dispatching', async (_name, args) => {
+    const dispatched = vi.fn(() => ({ registered: true as const }))
+    const server = await endpoint(dispatched)
+    expect(await raw(server.address, [wire({ op: 'human_wait', args } as unknown as NamingOperation)]).reply).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    expect(dispatched).not.toHaveBeenCalled()
+  })
+})
+
 describe('reply bounds per operation', () => {
   const acolyte = (n: number) => ({
     name: `${'a'.repeat(76)}${String(n).padStart(4, '0')}`, model: 'm'.repeat(200), tier: 't'.repeat(20), state: 'active',

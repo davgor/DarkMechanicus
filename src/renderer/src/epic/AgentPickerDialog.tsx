@@ -1,13 +1,14 @@
 /**
  * Starting one of the epic's agents by role. The Lexmechanic starts the epic's planner chat and selects it; the Magos
  * opens the Start run dialog, so a run keeps its own agent, model, instructions and policy and is never started here.
- * When main will start the Lexmechanic on a Skitarii agent (`pickChatAgent`), its model and effort are chosen here
- * from that agent's OMP catalog first.
+ * When main will start the Lexmechanic on a Skitarii or Antigravity agent (`pickChatAgent`), its model and effort are
+ * chosen here from that agent's catalog first.
  */
 import './epicAgentPanel.css'
 import { useState, type ReactNode } from 'react'
 import { pickChatAgent } from '../../../shared/agents/pickChatAgent'
-import type { AgentId } from '../../../shared/desktop/api'
+import { chatModelCatalog, type ChatModelCatalog } from '../../../shared/agents/models'
+import type { AgentId, AgentView } from '../../../shared/desktop/api'
 import { AgentRolePicker } from '../agentRoles/AgentRolePicker'
 import type { AgentRole } from '../agentRoles/agentRoles'
 import type { StartingModel } from '../agents/ChatDialogs'
@@ -33,24 +34,32 @@ function disabledRoles(ws: WorkspaceHandle): Partial<Record<AgentRole, string>> 
 }
 
 interface PlannerModel {
-  /** The Skitarii agent main will start the Lexmechanic on (`pickChatAgent`); null for any other agent, which takes no model here. */
-  skitarii: AgentId | null
+  /** The Skitarii or Antigravity agent main will start the Lexmechanic on (`pickChatAgent`); null for any other agent, which takes no model here. */
+  catalogAgent: { id: AgentId; catalog: ChatModelCatalog } | null
   model: string | null
   thinking: StartingModel['thinking']
   choose(model: string | null, thinking: StartingModel['thinking']): void
-  /** What `startPlanner` carries: the model and effort when one was chosen for the Skitarii agent; nothing for Default. */
+  /** What `startPlanner` carries: the model and effort when one was chosen for the catalog agent; nothing for Default. */
   request: { model?: string; thinking?: NonNullable<StartingModel['thinking']> }
+}
+
+/** The agent main will start the Lexmechanic on, with its catalog, when it is a Skitarii or Antigravity one. */
+function plannerCatalogAgent(agents: readonly AgentView[], picked: AgentId | null): PlannerModel['catalogAgent'] {
+  const found = agents.find((agent) => agent.id === picked)
+  const catalog = found === undefined ? null : chatModelCatalog(found.kind)
+  return found === undefined || (catalog !== 'omp' && catalog !== 'antigravity') ? null : { id: found.id, catalog }
 }
 
 /** The Lexmechanic's model and effort, chosen for the agent main will pick; forgotten when that agent changes. */
 function usePlannerModel(ws: WorkspaceHandle): PlannerModel {
   const { agents, statuses } = ws.orchestration
   const picked = pickChatAgent(agents, statuses)?.agentId ?? null
-  const skitarii = agents.find((agent) => agent.id === picked && agent.kind === 'omp')?.id ?? null
+  const catalogAgent = plannerCatalogAgent(agents, picked)
+  const skitarii = catalogAgent?.id ?? null
   const [chosen, setChosen] = useState<StartingModel & { agent: AgentId | null }>({ agent: null, model: null, thinking: null })
   const { model, thinking } = chosen.agent !== null && chosen.agent === skitarii ? chosen : { model: null, thinking: null }
   return {
-    skitarii, model, thinking,
+    catalogAgent, model, thinking,
     choose: (next, level) => setChosen({ agent: skitarii, model: next, thinking: level }),
     request: { ...(model === null ? {} : { model }), ...(thinking === null ? {} : { thinking }) }
   }
@@ -98,7 +107,7 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
   return (
     <div className="eap-picker">
       <AgentRolePicker onChoose={choose} disabled={disabledRoles(ws)} />
-      {planner.skitarii !== null && <CatalogModelChoice folder={ws.folder.path} agent={planner.skitarii} label="Lexmechanic model"
+      {planner.catalogAgent !== null && <CatalogModelChoice folder={ws.folder.path} agent={planner.catalogAgent.id} catalog={planner.catalogAgent.catalog} label="Lexmechanic model"
         model={planner.model} thinking={planner.thinking} onChange={planner.choose} />}
       {starting && <p role="status" className="ew-muted">Starting the Lexmechanic…</p>}
       {problem !== null && <p role="alert" className="ew-notice-error">{problem}</p>}

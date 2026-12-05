@@ -36,13 +36,13 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-async function open(folder: string | null, surface?: ChatRecord['surface'], agent = 'claude'): Promise<ChatRecord> {
+async function open(folder: string | null, surface?: ChatRecord['surface'], agent: 'claude' | 'codex' | 'antigravity' = 'claude'): Promise<ChatRecord> {
   const chat = chatRecord({ id: 'chat_surface', title: 'Surface journey', folder, agent, surface, sessionId: 'same-session' })
   h.dm.chats.chats = [chat]
   h.mount()
   await settle()
   const agents = within(screen.getByRole('region', { name: 'Agents' }))
-  fireEvent.click(agents.getByRole('button', { name: `Chats of ${agent === 'claude' ? 'Claude Code' : 'Codex'}` }))
+  fireEvent.click(agents.getByRole('button', { name: `Chats of ${{ claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }[agent]}` }))
   await settle()
   fireEvent.click(agents.getByRole('button', { name: /^Surface journey/ }))
   await settle()
@@ -112,6 +112,17 @@ for (const folder of ['/a', null]) {
     })
   })
 }
+
+describe('ChatPane: an Antigravity chat', () => {
+  it('gives an Antigravity GUI chat a model chip and a mode chip', async () => {
+    h.dm.agents = [...h.dm.agents, agentView({ kind: 'antigravity' })]
+    h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: '' }
+    h.dm.agentChat.snapshotResult = { ok: true, data: { ...agentChatScenarios.streaming.snapshot, status: 'idle', pending: null, model: 'gemini-4-neon', thinking: 'high', mode: 'auto', modes: ['default', 'auto'] } }
+    await open('/a', 'gui', 'antigravity')
+    expect(screen.getByRole('button', { name: /^Model: / })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mode: Auto' })).toBeTruthy()
+  })
+})
 
 describe('ChatPane thread landings', () => {
   const EPIC = 'ep_01k8zq2a3b4c5d6e7f8g9h0j1k'

@@ -21,6 +21,8 @@ import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, parseDmClie
 import { MAIL_TOOL_NAMES, mailTools, type MailToolDefinition, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
+import { callControl } from '../../resources/skitarii/extension/recoveryClient'
+import { humanWaitTools } from './humanWaitTools'
 import { BoundedStdioServerTransport } from './transport'
 
 const ENTRY_SCRIPT = /(?:^|[\\/])chatBridge\.js$/
@@ -63,10 +65,14 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
   }
 }
 
-/** The registry: `dm_call` over `client`, and for a mailbox holder the five mail tools with the extension's names, limits and results. */
-export function bridgeTools(client: DmClient, mailbox = false): BridgeTool[] {
+/** The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, and the human-wait tools, all with the extension's names, limits and results. */
+export function bridgeTools(client: DmClient, deps: DmClientDeps, mailbox = false): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
-  return extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension)
+  const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
+  return [
+    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
+    ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES })
+  ]
 }
 
 /** Whether the launch's descriptor says its grant is bound to a mailbox; an unreadable or invalid one says no. */
@@ -113,7 +119,7 @@ export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const client = unavailable === null ? createDmClient(options.deps) : null
   let registry: Promise<Map<string, BridgeTool>> | undefined
   const tools = (): Promise<Map<string, BridgeTool>> => {
-    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, await holdsMailbox(options.deps))).map((tool) => [tool.name, tool])))()
+    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, options.deps, await holdsMailbox(options.deps))).map((tool) => [tool.name, tool])))()
     return registry
   }
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })

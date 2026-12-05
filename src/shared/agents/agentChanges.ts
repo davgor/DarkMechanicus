@@ -6,7 +6,8 @@ export const FILE_TOOLS = {
   Write: 'file_path',
   MultiEdit: 'file_path',
   NotebookEdit: 'notebook_path',
-  // OMP path keys are inferred in docs/reports/agent-chat-protocols.md, not live-verified.
+  // OMP path keys are inferred in docs/reports/agent-chat-protocols.md, not live-verified. Antigravity's calls are
+  // translated (`acpProtocol.ts` `diffShape`) to `write` (a new file) and `edit` with a `path` key, so they need no names of their own.
   edit: 'path',
   write: 'path'
 } as const
@@ -29,29 +30,38 @@ export function agentChanges(items: readonly ChatItem[], scope: Scope, folder: s
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
     if (!isFileCall(item, threads)) continue
-    const value = filePath(item)
-    if (value === null) continue
-    const absolutePath = resolvePath(value, root)
-    const key = /^[a-z]:/i.test(absolutePath) ? absolutePath.toLowerCase() : absolutePath
-    const existing = changes.get(key)
-    if (existing) {
-      existing.count++
-      continue
-    }
-    changes.set(key, {
-      ...displayPath(absolutePath, root),
-      absolutePath,
-      tool: item.name,
-      kind: item.name === 'Write' || item.name === 'write' ? 'written' : 'edited',
-      count: 1
-    })
+    for (const value of filePaths(item)) record(changes, item, resolvePath(value, root), root)
   }
   return [...changes.values()]
 }
 
-function filePath(item: Extract<ChatItem, { kind: 'tool_call' }>): string | null {
+function record(changes: Map<string, Change>, item: Extract<ChatItem, { kind: 'tool_call' }>, absolutePath: string, root: string | null): void {
+  const key = /^[a-z]:/i.test(absolutePath) ? absolutePath.toLowerCase() : absolutePath
+  const existing = changes.get(key)
+  if (existing) {
+    existing.count++
+    return
+  }
+  changes.set(key, {
+    ...displayPath(absolutePath, root),
+    absolutePath,
+    tool: item.name,
+    kind: item.name === 'Write' || item.name === 'write' ? 'written' : 'edited',
+    count: 1
+  })
+}
+
+const usable = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * The files a call changed: its path key, or for an Antigravity edit that touched several files (`acpProtocol.ts`
+ * `diffShape`: `path` is the first, `files` all of them) each of those.
+ */
+function filePaths(item: Extract<ChatItem, { kind: 'tool_call' }>): string[] {
   const value = item.input[FILE_TOOLS[item.name as keyof typeof FILE_TOOLS]]
-  return typeof value === 'string' && value.trim() !== '' ? value : null
+  const files = Array.isArray(item.input.files) ? item.input.files.filter(usable) : []
+  if (files.length > 0 && (item.name === 'write' || item.name === 'edit')) return files
+  return usable(value) ? [value] : []
 }
 
 function descendantThreads(items: readonly ChatItem[], threadId: string): Set<string> {

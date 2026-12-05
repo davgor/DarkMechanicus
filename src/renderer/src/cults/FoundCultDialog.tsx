@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { CULT_ARCHETYPES, ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
 import type { CultDefinitionInput, CultModelsView } from '../../../shared/cults/cultApi'
-import type { CultView } from '../../../shared/cults/cult'
+import type { CultAgent, CultView } from '../../../shared/cults/cult'
+import { AGENT_DEFINITIONS } from '../../../shared/desktop/agentKinds'
 import { formatDuration } from '../../../shared/cults/duration'
 import { cultistName } from '../../../shared/cults/names'
 import type { TrackedFolderView } from '../../../shared/desktop/api'
@@ -12,9 +13,11 @@ import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
 import { RosterEditor } from './RosterEditor'
 import { FoundingFiles } from './FoundingFiles'
-import { checkDraft, chooseArchetype, draftOf, insertTemplate, newDraft, offersTemplate, type DraftCheck, type FoundCultDraft } from './foundCultForm'
+import { checkDraft, chooseArchetype, chooseHost, draftOf, insertTemplate, newDraft, offersTemplate, type DraftCheck, type FoundCultDraft } from './foundCultForm'
 import type { CultPickers } from './useCults'
 import './cults.css'
+
+const HOST_NAME: Readonly<Record<CultAgent, string>> = { omp: AGENT_DEFINITIONS.omp.displayName, antigravity: AGENT_DEFINITIONS.antigravity.displayName }
 
 type Models = { status: 'loading' } | { status: 'ready'; view: CultModelsView }
 type Epics = { status: 'none' } | { status: 'loading' } | { status: 'ready'; epics: EpicSummaryView[] } | { status: 'error' }
@@ -24,6 +27,8 @@ type Errors = DraftCheck['errors']
 interface FoundCultDialogProps {
   /** The tracked folders a cult may work in. */
   folders: readonly TrackedFolderView[]
+  /** The hosts a new cult may run on (`cultHosts`); the choice shows only with two. Skitarii alone when omitted. */
+  hosts?: readonly CultAgent[]
   /** The cult being edited; absent to found a new one. */
   cult?: CultView
   /** Main's native pickers for the Documents and Portfolio folders sections. */
@@ -125,23 +130,23 @@ function PlaceFields({ draft, folders, change, errors }: { draft: FoundCultDraft
   )
 }
 
-function useModels(): { models: Models; refresh(): void } {
+function useModels(agent: CultAgent): { models: Models; refresh(): void } {
   const [models, setModels] = useState<Models>({ status: 'loading' })
-  const load = (refresh: boolean): void => {
+  const load = useCallback((refresh: boolean): void => {
     setModels({ status: 'loading' })
-    void window.dm.cults.models(refresh).then((result) =>
+    void window.dm.cults.models(agent, refresh).then((result) =>
       setModels({ status: 'ready', view: result.ok ? result.data : { options: [], reason: result.error.message } })
     )
-  }
-  useEffect(() => load(false), [])
+  }, [agent])
+  useEffect(() => load(false), [load])
   return { models, refresh: () => load(true) }
 }
 
-function ModelField({ models, value, onChange, onRefresh }: { models: Models; value: string | null; onChange(id: string): void; onRefresh(): void }): JSX.Element {
+function ModelField({ models, host, value, onChange, onRefresh }: { models: Models; host: CultAgent; value: string | null; onChange(id: string): void; onRefresh(): void }): JSX.Element {
   const reason = models.status === 'ready' ? models.view.reason : null
   const options = models.status === 'ready' ? models.view.options : []
   return (
-    <FormRow label="Magos model" error={reason ?? undefined} hint={models.status === 'loading' ? 'Asking OMP for its models…' : 'Cheapest first.'}>
+    <FormRow label="Magos model" error={reason ?? undefined} hint={models.status === 'loading' ? `Asking ${HOST_NAME[host]} for its models…` : `${HOST_NAME[host]}'s models, cheapest first.`}>
       {(id, describedBy) => (
         <div className="cult-model-line">
           {reason === null ? (
@@ -156,8 +161,21 @@ function ModelField({ models, value, onChange, onRefresh }: { models: Models; va
   )
 }
 
+function HostField({ draft, hosts, setDraft }: { draft: FoundCultDraft; hosts: readonly CultAgent[]; setDraft(next: FoundCultDraft): void }): JSX.Element | null {
+  if (hosts.length < 2) return null
+  return (
+    <FormRow label="Host" hint="Where the Magos and its acolytes run. It cannot be changed once the cult is founded.">
+      {(id, describedBy) => (
+        <select id={id} className="connect-select" value={draft.agent} aria-describedby={describedBy} onChange={(event) => setDraft({ ...draft, ...chooseHost(draft, event.target.value as CultAgent) })}>
+          {hosts.map((host) => <option key={host} value={host}>{HOST_NAME[host]}</option>)}
+        </select>
+      )}
+    </FormRow>
+  )
+}
+
 function MagosFields({ draft, change, errors }: { draft: FoundCultDraft; change: Change; errors: Errors }): JSX.Element {
-  const { models, refresh } = useModels()
+  const { models, refresh } = useModels(draft.agent)
   const options = models.status === 'ready' ? models.view.options : null
   const cheapest = options?.[0]?.id ?? null
   useEffect(() => {
@@ -170,7 +188,7 @@ function MagosFields({ draft, change, errors }: { draft: FoundCultDraft; change:
       <FormRow label="Magos name" error={errors.magosName}>
         {(id, describedBy) => <input id={id} className="input" value={draft.magosName} maxLength={80} aria-describedby={describedBy} onChange={(event) => change({ magosName: event.target.value })} />}
       </FormRow>
-      <ModelField models={models} value={draft.magosModelId} onChange={(magosModelId) => change({ magosModelId })} onRefresh={refresh} />
+      <ModelField models={models} host={draft.agent} value={draft.magosModelId} onChange={(magosModelId) => change({ magosModelId })} onRefresh={refresh} />
     </>
   )
 }
@@ -217,10 +235,18 @@ function shownErrors(check: DraftCheck, attempted: boolean): Errors {
   return Object.fromEntries(LIVE_ERRORS.filter((key) => check.errors[key] !== undefined).map((key) => [key, check.errors[key]]))
 }
 
+const SKITARII_ONLY: readonly CultAgent[] = ['omp']
+
 function useFoundCultForm(props: FoundCultDialogProps): { draft: FoundCultDraft; setDraft(next: FoundCultDraft): void; change: Change } {
+  const hosts = props.hosts ?? SKITARII_ONLY
   const [draft, setDraft] = useState<FoundCultDraft>(() =>
-    props.cult === undefined ? newDraft(cultistName([], 'magos', String(Date.now())), props.folders[0]?.path ?? null) : draftOf(props.cult)
+    props.cult === undefined ? newDraft(cultistName([], 'magos', String(Date.now())), props.folders[0]?.path ?? null, hosts[0]) : draftOf(props.cult)
   )
+  // A new cult's host is one that is ready; one that stops being ready (signed out meanwhile) gives way to the first that is.
+  const first = hosts[0]
+  useEffect(() => {
+    if (props.cult === undefined && first !== undefined && !hosts.includes(draft.agent)) setDraft((previous) => ({ ...previous, ...chooseHost(previous, first) }))
+  }, [props.cult, hosts, first, draft.agent])
   const change = useRef<Change>((patch) => setDraft((previous) => ({ ...previous, ...patch }))).current
   return { draft, setDraft, change }
 }
@@ -267,6 +293,7 @@ export function FoundCultDialog(props: FoundCultDialogProps): JSX.Element {
         <FoundingFiles draft={draft} change={change} pickers={props.pickers} locked={props.locked === true} />
         {errors.documents === undefined ? null : <p role="alert" className="form-error">{errors.documents}</p>}
         <PlaceFields draft={draft} folders={props.folders} change={change} errors={errors} />
+        {editing ? null : <HostField draft={draft} hosts={props.hosts ?? SKITARII_ONLY} setDraft={setDraft} />}
         <MagosFields draft={draft} change={change} errors={errors} />
         <LimitFields draft={draft} change={change} errors={errors} />
         <AdvancedTimings draft={draft} change={change} errors={errors} backstop={check.backstopMs} />

@@ -32,13 +32,20 @@ const recoveryOperationSchema = z.strictObject({ op: z.literal('recover_tooling'
 const recoveryContextSchema = z.strictObject({ op: z.literal('recovery_context'), args: z.strictObject({
   chatId: z.string().min(1).max(128), generation: z.string().min(1).max(128)
 }) })
-const OPERATIONS = [nameOperationSchema, recoveryOperationSchema, recoveryContextSchema, ...CHILD_OPERATION_SCHEMAS, ...CULT_OPERATION_SCHEMAS] as const
+/** A GUI chat's human wait: its request, or (once main woke the chat) the wake's id the chat now claims. */
+export const humanWaitArgsSchema = z.union([
+  z.strictObject({ question: z.string().trim().min(1).max(1500), why: z.string().trim().min(1).max(1500) }),
+  z.strictObject({ waitId: z.string().length(36) })
+])
+const humanWaitOperationSchema = z.strictObject({ op: z.literal('human_wait'), args: humanWaitArgsSchema })
+const OPERATIONS = [nameOperationSchema, recoveryOperationSchema, recoveryContextSchema, humanWaitOperationSchema, ...CHILD_OPERATION_SCHEMAS, ...CULT_OPERATION_SCHEMAS] as const
 export const namingOperationSchema = z.discriminatedUnion('op', OPERATIONS)
 export type NamingOperation = z.infer<typeof namingOperationSchema>
 const authority = { version: z.literal(1), requestId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/), token: z.string().min(1).max(1024).refine(serializedCredentialWithinBound) }
 export const namingRequestSchema = z.discriminatedUnion('op', [
   nameOperationSchema.extend(authority), recoveryOperationSchema.extend(authority), recoveryContextSchema.extend(authority),
   ...CHILD_OPERATION_SCHEMAS.map((operation) => operation.extend(authority)),
+  humanWaitOperationSchema.extend(authority),
   ...CULT_OPERATION_SCHEMAS.map((operation) => operation.extend(authority))
 ])
 export type NamingRequest = z.infer<typeof namingRequestSchema>
@@ -69,6 +76,8 @@ export type NamingErrorCode = z.infer<typeof namingErrorCodeSchema>
 export const namingReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({ version: z.literal(1), requestId: z.string().max(128), ok: z.literal(true), data: z.union([
     z.strictObject({ applied: z.boolean() }), toolingRecoveryResultSchema,
+    z.strictObject({ registered: z.literal(true) }),
+    z.strictObject({ question: z.string().max(1500), why: z.string().max(1500) }),
     z.strictObject({ messages: z.array(z.strictObject({ id: z.string(), text: z.string().max(6000) })).max(1) }),
     ...CHILD_RESULT_SCHEMAS, ...CULT_RESULT_SCHEMAS
   ]) }),

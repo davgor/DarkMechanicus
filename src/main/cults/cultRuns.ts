@@ -145,9 +145,10 @@ export function createCult(ctx: StoreContext, input: CultInput): CultView {
   const created = ctx.db.tx(() => {
     const stamp = ctx.now()
     ctx.db.run(
-      `INSERT INTO cults (id, created_at, ${CULT_COLUMNS}) VALUES (?, ?, ${CULT_COLUMNS.replace(/[a-z_]+/g, '?')})`,
+      `INSERT INTO cults (id, created_at, agent, ${CULT_COLUMNS}) VALUES (?, ?, ?, ${CULT_COLUMNS.replace(/[a-z_]+/g, '?')})`,
       id,
       stamp,
+      cult.agent,
       ...cultValues(cult, stamp)
     )
     writeSlots(ctx, id, cult)

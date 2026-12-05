@@ -122,6 +122,20 @@ describe('agentChanges path edges', () => {
     expect(changes.find((change) => change.path === '.')?.inFolder).toBe(true)
   })
 
+  it('lists what Antigravity edits and writes, as acpProtocol translates them: a new file once, a multi-file edit by every file', () => {
+    const items = [
+      call('1', 'write', { path: 'C:/Repo/new.ts', old_string: '', new_string: 'x' }),
+      call('2', 'write', { path: 'C:/Repo/new.ts', old_string: '', new_string: 'y' }),
+      call('3', 'edit', { path: 'C:/Repo/a.ts', files: ['C:/Repo/a.ts', 'C:/Repo/b.ts'] }),
+      call('4', 'shell', { command: 'ls' })
+    ]
+    expect(agentChanges(items, chat, 'C:/Repo').map(({ path, kind, count }) => ({ path, kind, count }))).toEqual([
+      { path: 'a.ts', kind: 'edited', count: 1 },
+      { path: 'b.ts', kind: 'edited', count: 1 },
+      { path: 'new.ts', kind: 'written', count: 2 }
+    ])
+  })
+
   it('collects a thread through every child thread spawned under it', () => {
     const threadItem = (id: string, threadId?: string): ChatItem =>
       ({ id, at: AT, kind: 'thread', parentItemId: null, label: id, state: 'running', ...(threadId === undefined ? {} : { threadId }) }) as ChatItem
