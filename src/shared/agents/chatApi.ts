@@ -236,6 +236,28 @@ export interface BoundThread {
  */
 export type ChatPushEvent = { type: 'chats_changed'; folder: string | null; chatId: string }
 
+/** A completed epic the person is asked about once: the non-archived chats that worked on it, by title and role. */
+export interface EpicCleanupPrompt {
+  folder: string
+  epicId: string
+  epicTitle: string
+  chats: { id: string; title: string; role: ChatRole }[]
+}
+
+/** What the person chose for an epic's chats: archive them, delete them, or keep them as they are. */
+export type EpicCleanupAction = 'archive' | 'delete' | 'keep'
+
+export interface EpicCleanupRequest {
+  folder: string
+  epicId: string
+  action: EpicCleanupAction
+  /** The chats the prompt listed; each is handled on its own. Empty for Keep. */
+  chatIds: string[]
+}
+
+/** One chat's outcome; a failed chat carries its error and the rest are still handled. */
+export type EpicCleanupChatResult = { chatId: string; ok: true } | { chatId: string; ok: false; error: string }
+
 /** Main pushes every `ChatMailPushEvent` to the app window on this channel: mailbox metadata only, never a message body. */
 export const CHAT_MAIL_EVENT_CHANNEL = 'chatMail:event'
 
@@ -412,6 +434,10 @@ export interface ChatsApi {
   rename(request: RenameChatRequest): Promise<CommandResult<ChatRecord>>
   /** Ends the chat's terminal (revoking its grants) and removes the chat and its transcript from the app-wide store, and a project-less chat's scratch folder. */
   delete(request: ChatRequestRef): Promise<CommandResult<null>>
+  /** The completed epics still to be asked about (each once), with their associated non-archived chats; oldest first. */
+  epicCleanups(): Promise<CommandResult<EpicCleanupPrompt[]>>
+  /** Archives or deletes the epic's listed chats (Keep changes none) and marks the epic asked; one result per chat. */
+  cleanUpEpic(request: EpicCleanupRequest): Promise<CommandResult<EpicCleanupChatResult[]>>
   /** Subscribes to pushed chat events; returns the unsubscribe function. */
   onEvent(listener: (event: ChatPushEvent) => void): () => void
   /** The person's view of OMP chats' mailboxes: inbox, seen cursor, wake credit and metadata pushes. */

@@ -76,15 +76,26 @@ const PANEL = { background: 'rgb(40, 33, 29)', alpha: 1, backdropFilter: 'none' 
 /** agent-glass-solid under emulated reduced transparency: every pane the fallback's --panel-2. */
 const SOLID_GLASS = { ...CHAT_GLASS, glass: { ...GLASS, reducedTransparency: true, header: PANEL, rail: PANEL, card: null, transcript: PANEL } }
 const ROLE_CARD = { background: 'rgba(33, 27, 24, 0.7)', backdropFilter: 'blur(16px) saturate(1.2)', artWidth: 160, artHeight: 160, clipped: false }
-/** The agent-role-picker state's two cards, Magos checked, as the preview measures them. */
+/** The selection colour (`--ring`) and the glass edge, as Chromium computes a card's border colour. */
+const RING = 'rgb(234, 65, 52)'
+const GLASS_EDGE = 'rgba(242, 215, 174, 0.12)'
+/** The agent-role-picker state's two cards, Magos checked and ringed, as the preview measures them. */
 const ROLE_CARDS = [
-  { ...ROLE_CARD, name: 'Magos', checked: true, reason: null, art: 'Magos: a hooded tech-priest with a cog halo' },
-  { ...ROLE_CARD, name: 'Lexmechanic', checked: false, reason: null, art: 'Lexmechanic: a scribe-priest with a data-slate, scrolls and a quill-servo arm' }
+  { ...ROLE_CARD, name: 'Magos', checked: true, reason: null, borderColor: RING, art: 'Magos: a hooded tech-priest with a cog halo' },
+  {
+    ...ROLE_CARD, name: 'Lexmechanic', checked: false, reason: null, borderColor: GLASS_EDGE,
+    art: 'Lexmechanic: a scribe-priest with a data-slate, scrolls and a quill-servo arm'
+  }
 ]
 /** The agent-empty state's cards: its run is active, so Magos shows why it cannot start and Lexmechanic is checked. */
 const ACTIVE_RUN_CARDS = [
-  { ...ROLE_CARDS[0], checked: false, reason: 'A run is active; its Magos is in the list' },
-  { ...ROLE_CARDS[1], checked: true }
+  { ...ROLE_CARDS[0], checked: false, reason: 'A run is active; its Magos is in the list', borderColor: GLASS_EDGE },
+  { ...ROLE_CARDS[1], checked: true, borderColor: RING }
+]
+/** Start run's agent rows once Claude Code is picked: Skitarii, then the checked Claude Code bordered in the selection colour. */
+const AGENT_ROWS = [
+  { name: 'Skitarii', checked: false, borderColor: 'rgba(0, 0, 0, 0)' },
+  { name: 'Claude Code', checked: true, borderColor: RING }
 ]
 /** The role card names a picker state reports beside its cards. */
 const ROLE_NAMES = ['Magos', 'Lexmechanic']
@@ -414,6 +425,7 @@ const newChatModelRecord = (patch = {}) => ready('new-chat-model', {
 const startRunModelRecord = (patch = {}) => ready('start-run-model', {
   railWidth: null, railRightOfStage: null, ...startModel({ dialog: 'Start run', model: 'GPT-6 Astra', effort: 'High', patch })
 })
+const startRunAgentsRecord = (agentChoice = AGENT_ROWS) => ready('start-run-agents', { railWidth: null, railRightOfStage: null, agentChoice })
 const lexmechanicModelRecord = (patch = {}) => ready('lexmechanic-model', {
   railWidth: null, railRightOfStage: null,
   ...startModel({ label: 'Lexmechanic model', dialog: null, model: 'Opus 5.5', effort: 'Max', patch })
@@ -625,6 +637,7 @@ function passing() {
     'model-picker-epic': epicModelPickerRecord(),
     'new-chat-model': newChatModelRecord(),
     'start-run-model': startRunModelRecord(),
+    'start-run-agents': startRunAgentsRecord(),
     'lexmechanic-model': lexmechanicModelRecord()
   }
 }
@@ -726,7 +739,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 140 states once each, in capture order', () => {
+  it('lists the 141 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -748,7 +761,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
       'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
       'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
-      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'lexmechanic-model',
+      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
+      'lexmechanic-model',
       'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -757,7 +771,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([140, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([141, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -808,9 +822,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2115 s overall bound: 140 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2130 s overall bound: 141 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_115_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_130_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1002,6 +1016,17 @@ describe('capture-agent-chat: the start surfaces\' model choice', () => {
     ])
     expect(validateObservations('start-run-model', ready('start-run-model', startModel({ dialog: null, model: 'GPT-6 Astra', effort: 'High' }))))
       .toEqual([expect.stringMatching(/^start-run-model: expected the Model field in the Start run dialog reads GPT-6 Astra · High; got /)])
+  })
+
+  it('passes Start run with only the picked agent row bordered, and fails a missing border or a border on an unpicked row (DM-1188)', () => {
+    expect(validateObservations('start-run-agents', startRunAgentsRecord())).toEqual([])
+    const rows = 'start-run-agents: expected the Start run dialog lists Claude Code (checked) and Skitarii, only the checked row bordered '
+      + 'in the selection colour (DM-1188); got '
+    const plain = [AGENT_ROWS[0], { ...AGENT_ROWS[1], borderColor: 'rgba(0, 0, 0, 0)' }]
+    expect(validateObservations('start-run-agents', startRunAgentsRecord(plain))).toEqual([`${rows}${JSON.stringify(plain)}`])
+    const both = [{ ...AGENT_ROWS[0], borderColor: RING }, AGENT_ROWS[1]]
+    expect(validateObservations('start-run-agents', startRunAgentsRecord(both))).toEqual([`${rows}${JSON.stringify(both)}`])
+    expect(validateObservations('start-run-agents', startRunAgentsRecord(null))).toEqual([`${rows}[]`])
   })
 })
 
@@ -1736,7 +1761,7 @@ describe('capture-agent-chat: agent-role-picker observations at 1024 and 1440 px
 
   it('fails a wrong check order, missing or shared or small art, a solid card and clipped text', () => {
     const [magos, lex] = ROLE_CARDS
-    expect(picker([{ ...magos, checked: false }, { ...lex, checked: true }])).toEqual([
+    expect(picker([{ ...magos, checked: false, borderColor: GLASS_EDGE }, { ...lex, checked: true, borderColor: RING }])).toEqual([
       'agent-role-picker-1440: expected the radios are Magos (checked) then Lexmechanic; got [["Magos",false],["Lexmechanic",true]]'
     ])
     expect(picker([magos, { ...lex, art: magos.art }])).toHaveLength(1)
@@ -1745,7 +1770,15 @@ describe('capture-agent-chat: agent-role-picker observations at 1024 and 1440 px
     expect(picker([magos, { ...lex, background: 'rgb(40, 33, 29)', backdropFilter: 'none' }])).toEqual(['agent-role-picker-1440: expected both cards are frosted glass'])
     expect(picker([magos, { ...lex, clipped: true }], 'agent-role-picker-1024'))
       .toEqual(['agent-role-picker-1024: expected no card clips its text or leaves the window'])
-    expect(validateObservations('agent-role-picker-1440', ready('agent-role-picker-1440', STANDALONE))).toHaveLength(5)
+    expect(validateObservations('agent-role-picker-1440', ready('agent-role-picker-1440', STANDALONE))).toHaveLength(6)
+  })
+
+  it('fails a checked card drawn without the selection-colour border, and a ring on an unchecked card (DM-1188)', () => {
+    const [magos, lex] = ROLE_CARDS
+    const ring = 'agent-role-picker-1440: expected the checked enabled card alone has a border in the selection colour; got '
+    expect(picker([{ ...magos, borderColor: GLASS_EDGE }, lex]))
+      .toEqual([`${ring}[["Magos",true,null,"${GLASS_EDGE}"],["Lexmechanic",false,null,"${GLASS_EDGE}"]]`])
+    expect(picker([magos, { ...lex, borderColor: RING }])).toEqual([`${ring}[["Magos",true,null,"${RING}"],["Lexmechanic",false,null,"${RING}"]]`])
   })
 
   it('reads the role card names and fails missing or reordered ones', () => {
@@ -1770,7 +1803,9 @@ describe('capture-agent-chat: epic Agent tab pickers', () => {
         + 'got [["Magos",false,"A run is active; its Magos is in the list"],["Lexmechanic",true,null]]'
     ])
     expect(epicPicker('agent-empty', ROLE_CARDS)).toHaveLength(1)
-    expect(epicPicker('epic-agent-picker', [])).toHaveLength(5)
+    expect(epicPicker('epic-agent-picker', [])).toHaveLength(6)
+    expect(epicPicker('agent-empty', [{ ...ACTIVE_RUN_CARDS[0], borderColor: RING }, ACTIVE_RUN_CARDS[1]]))
+      .toEqual([expect.stringMatching(/^agent-empty: expected the checked enabled card alone has a border in the selection colour; got /)])
     expect(epicPicker('epic-agent-picker', [ROLE_CARDS[0], { ...ROLE_CARDS[1], clipped: true }]))
       .toEqual(['epic-agent-picker: expected no card clips its text or leaves the window'])
   })

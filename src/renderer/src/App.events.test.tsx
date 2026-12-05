@@ -41,14 +41,14 @@ const pollTimer = (): Promise<void> => poll(10_000)
 describe('App event polling', () => {
   it('polls the selected folder every 1.5 seconds and refreshes the footer every 10', async () => {
     await openEpicA()
-    expect(sortedIntervals()).toEqual([1500, 10_000])
+    expect(sortedIntervals()).toEqual([1500, 10_000, 60_000]) // and the epic chat cleanup prompt asks main every minute
   })
 
   it('polls other expanded folders every 5 seconds', async () => {
     h.dm.folders = [...h.dm.folders, folderView({ path: '/b', name: 'beta', displayPath: '~/code/beta' })]
     h.mount()
     await settle()
-    expect(sortedIntervals()).toEqual([1500, 5000, 5000, 10_000]) // the folder page's Source control also reads its repository every 5 seconds
+    expect(sortedIntervals()).toEqual([1500, 5000, 5000, 10_000, 60_000]) // 60 s: the epic chat cleanup prompt; the folder page's Source control also reads its repository every 5 seconds
   })
 
   it('does not replay history when it starts', async () => {

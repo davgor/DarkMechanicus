@@ -78,6 +78,8 @@ const chats: ChatsApi = {
   boundTerminal: (request) => ipcRenderer.invoke('chats:boundTerminal', request),
   rename: (request) => ipcRenderer.invoke('chats:rename', request),
   delete: (request) => ipcRenderer.invoke('chats:delete', request),
+  epicCleanups: () => ipcRenderer.invoke('chats:epicCleanups'),
+  cleanUpEpic: (request) => ipcRenderer.invoke('chats:cleanUpEpic', request),
   onEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: ChatPushEvent): void => {
       listener(event)

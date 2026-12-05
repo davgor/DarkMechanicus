@@ -12,7 +12,7 @@ import { browserScheduler } from './app/scheduler'
 import type { Scheduler } from './app/scheduler'
 import { LoadingView, UnavailableView, WelcomeView } from './app/MainViews'
 import { useLatest } from './app/useLatest'
-import { ToastProvider } from './app/toasts'
+import { ToastProvider, useToasts } from './app/toasts'
 import { useShell } from './app/useShell'
 import type { ShellModel } from './app/useShell'
 import { AddAgentPane } from './agents/AddAgentPane'
@@ -21,6 +21,9 @@ import { agentName } from './agents/agentText'
 import { createLiveTerminals, LiveTerminalsContext } from './agents/liveTerminals'
 import { newChatAgent } from './agents/NewChatFields'
 import { FirstPromptDialog } from './agents/ChatDialogs'
+import { EpicCleanupDialog } from './agents/EpicCleanupDialog'
+import { useEpicCleanup } from './app/useEpicCleanup'
+import { useAnyOverlayOpen } from './components/overlays'
 import { SignInContext, type SignInRequest } from './agents/signInContext'
 import { SignInView } from './agents/SignInView'
 import { chatsFor } from './agents/useChats'
@@ -565,6 +568,26 @@ function ProvisionHost({ shell, scheduler, world, close, recovery }: {
   }} />
 }
 
+/**
+ * The completed-epic chat prompt, one epic at a time. It waits while any other dialog or overlay of the app is open
+ * (the app-wide overlay store), and once shown it stays until handled, even if another overlay opens over it.
+ */
+function EpicCleanupHost({ shell, scheduler }: { shell: ShellModel; scheduler: Scheduler }): JSX.Element | null {
+  const toasts = useToasts()
+  // The completed epics the open lists show, as one key: it changes when another epic completes while the app is open.
+  const completed = Object.values(shell.lists).flatMap(list => list.epics.filter(epic => epic.status === 'completed').map(epic => epic.id)).sort().join(' ')
+  const cleanup = useEpicCleanup(completed, scheduler, toasts.reportError)
+  const overlayOpen = useAnyOverlayOpen()
+  const [showing, setShowing] = useState<string | null>(null)
+  const current = cleanup.current
+  useEffect(() => {
+    if (current === null) setShowing(null)
+    else if (showing !== current.epicId && !overlayOpen) setShowing(current.epicId)
+  }, [current, showing, overlayOpen])
+  if (current === null || showing !== current.epicId) return null
+  return <EpicCleanupDialog key={current.epicId} prompt={current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={cleanup.done} />
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
@@ -607,6 +630,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             void actions.untrack(pending.path)
             setPending(null)
           }} />}
+          <EpicCleanupHost shell={shell} scheduler={scheduler} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>
