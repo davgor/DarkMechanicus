@@ -86,6 +86,8 @@ describe('routeChatModels', () => {
     chatAgent = 'omp'
     expect(ids(await route.chatModels(CHAT))).toEqual(['omp'])
     expect(ids(await route.catalogModels('claude'))).toEqual(['omp'])
+    chatAgent = null as never
+    expect(ids(await route.chatModels(CHAT))).toEqual(['omp'])
     chatAgent = 'antigravity'
     expect(ids(await route.chatModels(CHAT))).toEqual(['antigravity'])
     expect(ids(await route.catalogModels('antigravity'))).toEqual(['antigravity'])

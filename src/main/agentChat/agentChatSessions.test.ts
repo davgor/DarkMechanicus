@@ -3372,3 +3372,31 @@ describe('antigravity permission mode refusals', () => {
     }
   })
 })
+
+describe('antigravity permission mode: concurrent, redundant and elsewhere', () => {
+  it('refuses a second mode switch while one restarts the process, and the first still completes', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const first = r.sessions.setMode(chat, 'unattended')
+    await expect(r.sessions.setMode(chat, 'plan')).rejects.toMatchObject({ code: 'busy', message: 'The chat is already switching its mode.' })
+    expect(await first).toMatchObject({ status: 'idle', mode: 'unattended' })
+  })
+
+  it('refuses a mode switch while the chat starts or while its terminal runs', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    const starting = r.sessions.start(chat)
+    await expect(r.sessions.setMode(chat, 'plan')).rejects.toMatchObject({ code: 'busy', message: 'The chat is starting or stopping.' })
+    await starting
+    r.state.terminalLive = true
+    await expect(r.sessions.setMode(chat, 'plan')).rejects.toMatchObject({ code: 'busy_elsewhere' })
+  })
+
+  it('does nothing for the mode the chat already has', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const frames = r.writes.length
+    expect(await r.sessions.setMode(chat, 'auto')).toMatchObject({ mode: 'auto' })
+    expect(r.writes).toHaveLength(frames)
+    expect(r.children).toHaveLength(1)
+  })
+})

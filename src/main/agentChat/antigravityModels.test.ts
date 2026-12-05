@@ -151,6 +151,47 @@ describe('a catalog session that fails', () => {
   })
 })
 
+describe('a catalog session with odd frames', () => {
+  const sessionNew = JSON.parse(INIT_OUT[1]).result as Record<string, unknown>
+
+  it('lists once session/new answers even with no session id to close, and sends no close', async () => {
+    const seen: string[] = []
+    const r = stubRig((frame, say) => {
+      seen.push(String(frame.method))
+      if (frame.method === 'initialize') say({ jsonrpc: '2.0', id: 1, result: {} })
+      if (frame.method === 'session/new') say({ jsonrpc: '2.0', id: 2, result: { ...sessionNew, sessionId: undefined } })
+    })
+    expect(await r.models.catalogModels('antigravity')).toEqual(EXPECTED)
+    expect(seen).toEqual(['initialize', 'session/new'])
+  })
+
+  it('fails with the generic refusal when the error carries no message, and ignores an unrelated response id', async () => {
+    const r = stubRig((frame, say) => {
+      if (frame.method === 'initialize') { say({ jsonrpc: '2.0', id: 99, result: {} }); say({ jsonrpc: '2.0', id: 1, error: {} }) }
+    })
+    await expect(r.models.catalogModels('antigravity')).rejects.toMatchObject({ code: 'operation_unavailable', message: 'Antigravity could not list its models: it refused the request.' })
+  })
+
+  it('reports an exit without a code, and an agy that accepts no input', async () => {
+    const exited = stubRig((_frame, _say, exit) => exit(null as unknown as number))
+    await expect(exited.models.catalogModels('antigravity')).rejects.toMatchObject({ message: 'Antigravity ended before listing its models (exit code none).' })
+    const dead = stubRig(() => undefined, { start: spec => ({ ...stubProcess(() => undefined).child, write: () => { void spec; return false } }) })
+    await expect(dead.models.catalogModels('antigravity')).rejects.toMatchObject({ code: 'operation_unavailable', message: 'Antigravity did not start to list its models.' })
+  })
+
+  it('ignores lines that are not JSON objects', async () => {
+    const lines = new Set<(line: string) => void>()
+    const child: AgentProcess = { ...stubProcess(() => undefined).child, onLine: listener => { lines.add(listener); return () => lines.delete(listener) },
+      write: line => { const frame = JSON.parse(line) as Frame; queueMicrotask(() => {
+        for (const listener of lines) { listener('not json'); listener('null'); listener('"text"') }
+        if (frame.method === 'initialize') for (const listener of lines) listener(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }))
+        if (frame.method === 'session/new') for (const listener of lines) listener(JSON.stringify({ jsonrpc: '2.0', id: 2, result: sessionNew }))
+      }); return true } }
+    const r = stubRig(() => undefined, { start: () => child })
+    expect(await r.models.catalogModels('antigravity')).toEqual(EXPECTED)
+  })
+})
+
 describe('who may list', () => {
   it('refuses an agent that is not Antigravity and one that is not connected, and a chat that is gone', async () => {
     const r = stubRig(() => undefined)
