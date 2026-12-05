@@ -465,7 +465,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     forgeResolverFolders: deps.forgeResolverFolders,
-    checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    checkAuth: checkChatAuth,
     currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     gamedevFor: deps.gamedevFor,
@@ -677,6 +677,9 @@ function startToolingRecovery(ipc: Pick<IpcMain, 'handle'>, folders: Pick<Folder
   return recovery
 }
 
+/** Whether a chat agent is signed in: the GUI chats' check, shared with the child-chat service. */
+const checkChatAuth: AgentChatSessionsDeps['checkAuth'] = (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps())
+
 /** The child-chat service the control pipe's `summon_agent` family serves, over the GUI session manager. */
 function startChildChats({ store, agentChats, agents, chatModels, setChildChats }: {
   store: ChatStore
@@ -686,7 +689,7 @@ function startChildChats({ store, agentChats, agents, chatModels, setChildChats 
   setChildChats: ChatProcesses['setChildChats']
 }): ChildChats {
   const service = createChildChats({
-    store, sessions: agentChats, agents, models: chatModels, checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps())
+    store, sessions: agentChats, agents, models: chatModels, checkAuth: checkChatAuth
   })
   setChildChats(service)
   return service
@@ -768,7 +771,7 @@ function createGuiChats(
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
     reachFolders: deps.reachFolders,
-    checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    checkAuth: checkChatAuth,
     currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     gamedevFor: deps.gamedevFor,
