@@ -22,6 +22,7 @@ import { MAIL_TOOL_NAMES, mailTools, type MailToolDefinition, type ToolResult, t
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { callControl } from '../../resources/skitarii/extension/recoveryClient'
+import { summonTools } from '../../resources/skitarii/extension/agentSummon'
 import { humanWaitTools } from './humanWaitTools'
 import { BoundedStdioServerTransport } from './transport'
 
@@ -66,20 +67,22 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
 }
 
 /** The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, and the human-wait tools, all with the extension's names, limits and results. */
-export function bridgeTools(client: DmClient, deps: DmClientDeps, mailbox = false): BridgeTool[] {
+export function bridgeTools(client: DmClient, deps: DmClientDeps, mailbox = false, summon = false): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
   return [
     ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
-    ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES })
+    ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
+    ...(summon ? summonTools(deps, JSON_SCHEMA_TYPES).map((tool) => fromExtension(tool as unknown as MailToolDefinition)) : [])
   ]
 }
 
-/** Whether the launch's descriptor says its grant is bound to a mailbox; an unreadable or invalid one says no. */
-async function holdsMailbox(deps: DmClientDeps): Promise<boolean> {
+/** What the launch's descriptor grants the chat; an unreadable or invalid one grants nothing. */
+async function descriptorRights(deps: DmClientDeps): Promise<{ mailbox: boolean; summon: boolean }> {
   const path = envValue(deps.env, deps.platform, DM_CLIENT_DESCRIPTOR_ENV) ?? ''
   const descriptor = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
-  return descriptor.ok && descriptor.value.mailbox === true
+  if (!descriptor.ok) return { mailbox: false, summon: false }
+  return { mailbox: descriptor.value.mailbox === true, summon: descriptor.value.summon === true && descriptor.value.cultRole === undefined }
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */
@@ -119,7 +122,11 @@ export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const client = unavailable === null ? createDmClient(options.deps) : null
   let registry: Promise<Map<string, BridgeTool>> | undefined
   const tools = (): Promise<Map<string, BridgeTool>> => {
-    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, options.deps, await holdsMailbox(options.deps))).map((tool) => [tool.name, tool])))()
+    registry ??= (async () => {
+      if (client === null) return new Map<string, BridgeTool>()
+      const rights = await descriptorRights(options.deps)
+      return new Map(bridgeTools(client, options.deps, rights.mailbox, rights.summon).map((tool) => [tool.name, tool]))
+    })()
     return registry
   }
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })
