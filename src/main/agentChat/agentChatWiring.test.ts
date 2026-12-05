@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatPushEvent, StartOrchestratorResult } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
+import { desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../shared/desktop/notificationSettings'
 import type { AttemptTimelineView } from '../../shared/domain/activity'
@@ -770,5 +771,72 @@ describe('agent chat wiring: a Codex GUI chat ends with its whole process tree',
       await endingAgentChats(records, state.terminals.sessions, state.wiring.agentChats).deleteChat(chat)
       expect([seen, state.gui.store.getChat(chat)]).toEqual([[[false, false]], null])
     } finally { removeScratch(directory) }
+  })
+})
+
+const desktopItem = (chatId: string, promptId: string, title: string): AttentionItem =>
+  ({ chatId, promptId, kind: 'desktop_control', threadId: null, callsign: null, arbitration: 'off', title, shown: true })
+
+describe('agent chat wiring: a desktop-control end (DM-1165 c2)', () => {
+  it.each(['heartbeat-lost', 'hook-exited'])('a %s end raises one desktop_control notification and a needs-you item on the chat', reason => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    state.gui.store.updateChat(chat, { title: 'Desktop worker' })
+    const ref = { folder, chatId: chat.id }
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'ending', reason })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason })
+    const body = desktopEndText(reason)
+    expect(state.notify).toHaveBeenCalledExactlyOnceWith({
+      kind: 'desktop_control', key: `desktop-control:${chat.id}:1`, title: 'Desktop worker: desktop control ended', body,
+      target: { kind: 'chat', folder, chatId: chat.id }
+    })
+    const item = desktopItem(chat.id, 'desktop-control:1', body)
+    expect(state.wiring.agentChats.attention(folder)).toEqual([item])
+    expect(attentionPushes(state)).toEqual([{ type: 'attention', ...ref, items: [item] }])
+  })
+
+  it.each(['stopped', 'physical-esc', 'quit'])("the person's own end (%s) raises no notification and no needs-you item", reason => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    const ref = { folder, chatId: chat.id }
+    for (const phase of ['starting', 'active', 'ending', 'off'] as const) state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase, reason })
+    expect(state.notify).not.toHaveBeenCalled()
+    expect(state.wiring.agentChats.attention(folder)).toEqual([])
+    expect(attentionPushes(state)).toEqual([])
+  })
+})
+
+describe('agent chat wiring: a desktop-control end until control starts again (DM-1165 c2)', () => {
+  it('keeps the item until the chat starts control again, and a second end notifies again under its own key', () => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    const ref = { folder, chatId: chat.id }
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'process-exited' })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off' })
+    expect(state.wiring.agentChats.attention(folder)).toHaveLength(1)
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'starting' })
+    expect(state.wiring.agentChats.attention(folder)).toEqual([])
+    expect(attentionPushes(state).at(-1)).toEqual({ type: 'attention', ...ref, items: [] })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'status-unconfirmed' })
+    expect(state.notify.mock.calls.map(([event]) => event.key)).toEqual([`desktop-control:${chat.id}:1`, `desktop-control:${chat.id}:2`])
+    expect(state.wiring.agentChats.attention(folder)).toEqual([desktopItem(chat.id, 'desktop-control:2', 'Desktop control ended: computer use was not confirmed')])
+  })
+
+  it('through the real notifier, gated by the desktop_control setting, on by default', () => {
+    const shown: string[] = []
+    class ShownNotification {
+      static isSupported(): boolean { return true }
+      constructor(readonly options: { title: string; body: string; silent: boolean }) {}
+      on(): this { return this }
+      show(): void { shown.push(`${this.options.title} | ${this.options.body}`) }
+    }
+    let settings = DEFAULT_NOTIFICATION_SETTINGS
+    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
+    const state = open(undefined, {}, { notify: event => notifier.notify(event) }), chat = state.terminalChat(), folder = state.gui.repo
+    const end = (): void => state.wiring.desktopControl({ folder, chatId: chat.id, type: 'desktop_control', phase: 'off', reason: 'hook-exited' })
+    end()
+    expect(shown).toEqual(['New chat: desktop control ended | Desktop control ended: the Escape hook exited'])
+    settings = { ...DEFAULT_NOTIFICATION_SETTINGS, events: { ...DEFAULT_NOTIFICATION_SETTINGS.events, desktop_control: false } }
+    end()
+    expect(shown).toHaveLength(1)
+    // The item stands whether or not the OS notification shows.
+    expect(state.wiring.agentChats.attention(folder)).toHaveLength(1)
   })
 })

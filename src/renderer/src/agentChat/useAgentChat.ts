@@ -293,8 +293,11 @@ export function useAgentChat(
   // A refused switch keeps the chat as it was; its snapshot carries the switched model and effort into every view.
   const setModel = useCallback((choice: AgentChatModelChoice) =>
     load(() => api.setModel({ ...identity, ...choice }), true), [api, identity, load])
+  // Main owns the state: its `desktop_control` pushes move the header, the answer only reports a refusal.
+  const setDesktopControl = useCallback((on: boolean) => api.setDesktopControl({ ...identity, on }), [api, identity])
 
   return {
-    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel
+    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel,
+    setDesktopControl
   }
 }

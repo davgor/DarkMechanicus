@@ -2218,6 +2218,41 @@ const STATES: Record<string, StateDef> = {
       await until(() => text($('.agent-prompt-form-card .agent-prompt-count')) === '3 of 3 answered', '3 of 3 answered')
     }
   },
+  // DM-1165: a Skitarii chat's header with desktop control Off, Starting, On (the light red badge and Stop) and Ended by a
+  // fail-closed end, from main's pushed state; and the chat rail's tree with the lock on the owner's root row.
+  'desktop-header-off': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'off' } } },
+    reach: async () => { await until(() => desktopToggle(), 'the Desktop control: Off toggle') }
+  },
+  'desktop-header-starting': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'starting' } } },
+    reach: async () => { await until(() => text($('.agent-chat-desktop-note')) === 'Starting desktop control', 'Starting desktop control') }
+  },
+  'desktop-header-on': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'active' } } },
+    reach: async () => { await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge') }
+  },
+  'desktop-header-ended': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'active' } } },
+    reach: async (context) => {
+      await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge')
+      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'ending', reason: 'hook-exited' })
+      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'hook-exited' })
+      await until(() => $('.agent-chat-desktop-ended') && desktopToggle(), 'the Ended line and the toggle back')
+    }
+  },
+  'desktop-tree-lock': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.tree.snapshot, desktopControl: 'active' } } },
+    reach: async () => {
+      await clickWhenPresent(() => $('.agent-chat-agents'), 'the Agents button')
+      await until(() => $('.at-desktop-lock'), 'the lock on the root row')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -3061,6 +3096,39 @@ function codexObservations(): Record<string, unknown> | null {
   }
 }
 
+/** The header's Desktop control toggle, while it is off. */
+const desktopToggle = (): HTMLElement | null =>
+  [...document.querySelectorAll<HTMLElement>('.agent-chat-header button')].find((button) => text(button) === 'Desktop control: Off') ?? null
+
+/**
+ * The chat header's desktop control (DM-1165): the toggle, the badge (its text, role and the WCAG contrast of its text on
+ * its fill, with the fill's alpha: an opaque fill keeps that contrast over any glass or backdrop behind the header), Stop,
+ * the Starting/Ending note and the Ended line, and the tree rows that carry the lock; null with none of them.
+ */
+function desktopObservations(): Record<string, unknown> | null {
+  const header = $('.agent-chat-header')
+  const badge = $('.agent-chat-desktop-badge')
+  const locks = [...document.querySelectorAll<HTMLElement>('.at-desktop-lock')]
+  if (header === null || ($('.agent-chat-desktop') === null && locks.length === 0)) return null
+  const toggle = desktopToggle()
+  return {
+    toggle: toggle === null ? null : { text: text(toggle), pressed: toggle.getAttribute('aria-pressed') },
+    badge: badge === null ? null : { text: text(badge), role: badge.getAttribute('role'), ...badgeLegibility(badge) },
+    stop: [...header.querySelectorAll('button')].some((button) => text(button) === 'Stop desktop control'),
+    note: text($('.agent-chat-desktop-note')),
+    ended: text($('.agent-chat-desktop-ended')),
+    locks: locks.map((lock) => ({ row: lock.closest('[role="treeitem"]')?.getAttribute('aria-label') ?? null, name: lock.getAttribute('aria-label') }))
+  }
+}
+
+/** The badge's fill alpha and the WCAG contrast of its text on that fill, to two decimals. */
+function badgeLegibility(badge: HTMLElement): { fillAlpha: number; contrast: number } {
+  const style = getComputedStyle(badge)
+  const fill = rgbaOf(style.backgroundColor)
+  const [light, dark] = [luminance(rgbaOf(style.color)), luminance(fill)].sort((x, y) => y - x)
+  return { fillAlpha: fill.a, contrast: Math.round((light + 0.05) / (dark + 0.05) * 100) / 100 }
+}
+
 /** A start surface's Model field (`CatalogModelChoice`): its label, the dialog it is in (null outside one) and its hint. */
 function modelChoiceObservations(): Record<string, unknown> | null {
   const field = $('[role="dialog"] .model-choice') ?? $('.model-choice')
@@ -3215,7 +3283,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
-    modelPicker: modelPickerObservations(), codex: codexObservations(),
+    modelPicker: modelPickerObservations(), codex: codexObservations(), desktop: desktopObservations(),
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
@@ -3374,7 +3442,8 @@ const SIZED_STATES: Record<string, true> = {
   'antics-stumble': true, 'antics-bubble': true, 'antics-bubble-menu': true, 'antics-poke': true, 'antics-still': true, 'antics-off': true,
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
-  'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true
+  'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,
+  'desktop-header-off': true, 'desktop-header-starting': true, 'desktop-header-on': true, 'desktop-header-ended': true, 'desktop-tree-lock': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

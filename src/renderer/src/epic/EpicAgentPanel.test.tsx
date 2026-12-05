@@ -762,8 +762,9 @@ describe('EpicAgentPanel: one push subscription per GUI chat', () => {
     await waitFor(() => expect(selected.getAttribute('aria-selected')).toBe('true'))
     expect(within(stage).getByRole('region', { name: 'Lexmechanic-2 chat' })).toBeTruthy()
     // The lead and the selected chat appear in several views (feed, centre chat, changes card, row progress) and
-    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener.
-    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1))
+    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener and
+    // the bridge's one desktop-control owners listener (DM-1165).
+    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1 + 1))
     const reads = (backend.agentChat.callsOf('snapshot') as [{ chatId: string }][]).map(([request]) => request.chatId)
     expect(new Set(reads)).toEqual(new Set(['chat_orch', ...planners.map((chat) => chat.id)]))
   })

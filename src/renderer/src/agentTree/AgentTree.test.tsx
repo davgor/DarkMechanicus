@@ -245,3 +245,25 @@ describe('AgentTree Techmarine chip', () => {
     expect(row('Techmarine').querySelector('svg.role-art')?.getAttribute('aria-hidden')).toBe('true')
   })
 })
+
+describe('AgentTree desktop control lock (DM-1165)', () => {
+  const locks = (): string[] => screen.queryAllByRole('img', { name: 'Desktop control on' })
+    .map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label') ?? '')
+
+  it('shows the lock on the owner\'s root row and on no other row', () => {
+    const inputs = [...chain(), node('other', { name: 'Lexmechanic' })]
+    render(<AgentTree tree={buildAgentTree(inputs)} selectedId={null} onSelect={vi.fn()} now={now} desktopControl={new Set(['root'])} />)
+    expect(locks()).toEqual(['Magos'])
+    const lock = screen.getByRole('img', { name: 'Desktop control on' })
+    expect(lock.getAttribute('title')).toBe('Desktop control on')
+    expect(lock.querySelector('svg[data-icon="lock"]')).not.toBe(null)
+  })
+
+  it('never puts the lock on a thread row, even one whose id the set names, and shows none without an owner', () => {
+    render(<AgentTree tree={buildAgentTree(chain())} selectedId={null} onSelect={vi.fn()} now={now} desktopControl={new Set(['worker'])} />)
+    expect(locks()).toEqual([])
+    cleanup()
+    show()
+    expect(locks()).toEqual([])
+  })
+})

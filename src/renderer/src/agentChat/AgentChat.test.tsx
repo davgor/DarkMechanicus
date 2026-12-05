@@ -649,3 +649,107 @@ it('shows a generic error when a chat command throws something other than an Err
   await settle()
   expect(screen.getByText('The chat command failed.')).toBeTruthy()
 })
+
+/** A chat on Windows (the toggle's platform), with its desktop control in the snapshot and pushes of main's phases. */
+async function open(options: { modelCatalog?: 'omp' | 'codex'; phase?: 'off' | 'active'; watchOnly?: boolean } = {}) {
+  const api = new FakeAgentChat()
+  const scheduler = new ManualScheduler()
+  api.snapshotResult = { ok: true, data: { ...agentChatScenarios.empty.snapshot, desktopControl: options.phase ?? 'off' } }
+  render(<AgentChat {...ref} agentLabel="Skitarii" api={api} scheduler={scheduler}
+    {...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog })} {...(options.watchOnly ? { watchOnly: true } : {})} />)
+  await settle()
+  const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string }): void => {
+    act(() => {
+      api.emit({ ...ref, type: 'desktop_control', ...event })
+      scheduler.fireTimeouts(33)
+    })
+  }
+  return { api, push }
+}
+const onWindows = (): void => { Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true }) }
+const offWindows = (): void => { Reflect.deleteProperty(window.navigator, 'platform') }
+const header = (): HTMLElement => document.querySelector('header.agent-chat-header') as HTMLElement
+
+describe('desktop control toggle in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('offers "Desktop control: Off" and no badge for an OMP GUI chat that holds none', async () => {
+    await open({ modelCatalog: 'omp' })
+    const toggle = within(header()).getByRole('button', { name: 'Desktop control: Off' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+  })
+
+  it('offers no toggle for a Claude or Codex chat, off Windows, or to a watch-only chat', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'codex' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'omp', watchOnly: true })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true })
+    await open({ modelCatalog: 'omp' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+  })
+
+  it('turns control on with setDesktopControl {on:true}', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: true }]])
+  })
+})
+
+describe('desktop control badge, Stop and pushed phases in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('shows the light red badge and Stop while active, and Stop calls setDesktopControl {on:false}', async () => {
+    const { api } = await open({ modelCatalog: 'omp', phase: 'active' })
+    const badge = within(header()).getByText('Desktop control on')
+    expect(badge.getAttribute('role')).toBe('status')
+    expect(badge.className).toBe('agent-chat-desktop-badge')
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    fireEvent.click(within(header()).getByRole('button', { name: 'Stop desktop control' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: false }]])
+  })
+
+  it('follows the pushed phases: Starting, then the badge and Stop, then the Ended line with its reason', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'starting' })
+    expect(within(header()).getByText('Starting desktop control').getAttribute('role')).toBe('status')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    push({ phase: 'active' })
+    expect(within(header()).getByText('Desktop control on')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Stop desktop control' })).toBeTruthy()
+    push({ phase: 'ending', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ending desktop control')).toBeTruthy()
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    push({ phase: 'off', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ended: the Escape hook exited')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Desktop control: Off' })).toBeTruthy()
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    push({ phase: 'starting' })
+    expect(within(header()).queryByText(/^Ended:/)).toBe(null)
+  })
+
+  it('shows a refusal beside the toggle, and nothing for the person\'s own Cancel', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    api.failures.setDesktopControl = { code: 'cancelled', message: 'Desktop control was left off.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).queryByRole('alert')).toBe(null)
+    api.failures.setDesktopControl = { code: 'conflict', message: 'Desktop control is already on for chat other; stop it first.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).getByRole('alert').textContent).toBe('Desktop control is already on for chat other; stop it first.')
+  })
+})

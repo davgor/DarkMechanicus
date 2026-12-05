@@ -118,6 +118,28 @@ describe('createNotifier gates', () => {
   })
 })
 
+describe('createNotifier desktop_control (DM-1165)', () => {
+  const ended = event({ kind: 'desktop_control', key: 'desktop-control:chat-1:1', title: 'Worker: desktop control ended',
+    body: 'Desktop control ended: the Escape hook stopped answering', target: { kind: 'chat', folder: 'C:\\work\\repo', chatId: 'chat-1' } })
+
+  it('is on by default and shows one notification per end key, under the focus rules', () => {
+    expect(DEFAULT_NOTIFICATION_SETTINGS.events.desktop_control).toBe(true)
+    const h = harness()
+    h.notifier.notify(ended)
+    h.notifier.notify(ended)
+    expect(FakeNotification.instances.map(instance => instance.options)).toEqual([
+      { title: 'Worker: desktop control ended', body: 'Desktop control ended: the Escape hook stopped answering', silent: false }
+    ])
+    harness({ windows: [fakeWindow({ focused: true })] }).notifier.notify(ended)
+    expect(FakeNotification.instances).toEqual([])
+  })
+
+  it('shows nothing once the person turns desktop_control off', () => {
+    harness({ settings: { events: { ...DEFAULT_NOTIFICATION_SETTINGS.events, desktop_control: false } } }).notifier.notify(ended)
+    expect(FakeNotification.instances).toEqual([])
+  })
+})
+
 describe('createNotifier dedupe bound, sound and text', () => {
   it('holds at most 500 keys, forgetting the oldest first', () => {
     const h = harness()

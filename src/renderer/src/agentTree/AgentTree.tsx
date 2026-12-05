@@ -25,6 +25,8 @@ interface AgentTreeProps {
   needsYou?: NeedsYouControls
   /** A row's small trailing progress, such as its to-do count; null renders nothing. */
   progress?: (node: AgentTreeNode) => ReactNode
+  /** Root node ids whose chat holds desktop control: their row shows the lock (design D §5.3); no other row does. */
+  desktopControl?: ReadonlySet<string>
 }
 
 interface Row {
@@ -128,12 +130,15 @@ function TicketKey({ node }: { node: AgentTreeNode }): JSX.Element | null {
     title={node.ticket.verified ? undefined : 'Not confirmed by a claim'}>{node.ticket.key}</span></span>
 }
 
-function NodeDetails({ node, now, progress }: { node: AgentTreeNode; now: number; progress: Controls['progress'] }): JSX.Element {
+function NodeDetails({ node, now, progress, locked }: { node: AgentTreeNode; now: number; progress: Controls['progress']; locked: boolean }): JSX.Element {
   const elapsed = elapsedMs(node, now)
   const status = statuses[node.status]
   return <>
     <span className="at-dot" data-hue={node.hue} aria-hidden="true" />
     <span className="at-name">{node.name}</span>
+    {locked && <span className="at-desktop-lock" role="img" aria-label="Desktop control on" title="Desktop control on">
+      <Icon name="lock" size={13} />
+    </span>}
     {node.chip === 'Techmarine'
       ? <span className="at-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
       : node.chip !== null && <span className="at-chip">{node.chip}</span>}
@@ -152,6 +157,7 @@ interface Controls {
   now: number
   needsYou: NeedsYouControls | undefined
   progress: AgentTreeProps['progress']
+  desktopControl: ReadonlySet<string> | undefined
   register(key: string, element: HTMLLIElement | null): void
   focus(key: string): void
   toggle(row: Row): void
@@ -200,7 +206,9 @@ function TreeRow({ row, controls, children }: { row: Row; controls: Controls; ch
     }} onKeyDown={(event) => controls.keyDown(event, row)}>
     <div className="at-row" onClick={() => controls.activate(row)}>
       <Disclosure row={row} controls={controls} />
-      {row.node ? <NodeDetails node={row.node} now={controls.now} progress={controls.progress} /> : <span className="at-name">{row.name}</span>}
+      {/* Only the root row of a chat holding desktop control shows its lock (D §5.3). */}
+      {row.node ? <NodeDetails node={row.node} now={controls.now} progress={controls.progress}
+        locked={row.node.parentId === null && controls.desktopControl?.has(row.node.id) === true} /> : <span className="at-name">{row.name}</span>}
       <CollapsedDetails row={row} controls={controls} />
       <NeedsYouDot row={row} controls={controls} />
     </div>
@@ -252,7 +260,7 @@ function renderRows(rows: Row[], controls: Controls): ReactNode {
   return rows.filter((row) => row.parent === null).map((row) => rendered.get(row.key))
 }
 
-export function AgentTree({ tree, selectedId, onSelect, now, label = 'Agents', needsYou, progress }: AgentTreeProps): JSX.Element {
+export function AgentTree({ tree, selectedId, onSelect, now, label = 'Agents', needsYou, progress, desktopControl }: AgentTreeProps): JSX.Element {
   const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [focused, setFocused] = useState<string>()
   const elements = useRef(new Map<string, HTMLLIElement>())
@@ -268,7 +276,7 @@ export function AgentTree({ tree, selectedId, onSelect, now, label = 'Agents', n
     setExpansion((previous) => new Map(previous).set(row.key, !row.open))
   }
   const controls: Controls = {
-    focused: active?.key, selectedId, now, needsYou, progress, focus, toggle,
+    focused: active?.key, selectedId, now, needsYou, progress, desktopControl, focus, toggle,
     register: (key, element) => { if (element) elements.current.set(key, element); else elements.current.delete(key) },
     activate: (row) => { focus(row.key); if (row.node) { picked(row.node.id); onSelect(row.node.id) } else toggle(row) },
     keyDown: (event, row) => navigate(event, row, rows, controls)

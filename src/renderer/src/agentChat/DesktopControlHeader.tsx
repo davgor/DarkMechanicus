@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react'
+import type { AgentChatApi, DesktopControlPhase, DesktopControlState } from '../../../shared/agents/agentChat'
+import { desktopEndReason } from '../../../shared/agents/desktopControlEnd'
+import type { ChatModelCatalog } from '../../../shared/agents/models'
+import type { CommandResult } from '../../../shared/desktop/api'
+import { noteDesktopControl } from './useDesktopControlOwners'
+
+/**
+ * A chat header's desktop control: only a Skitarii (OMP) GUI chat has one, and only on Windows (design D §3.1) one the
+ * person steers may enable it; a watch-only chat may still Stop it. The chat's phase also reaches the agent trees
+ * mounted elsewhere, so a tree learns an owner from this chat's snapshot as well as from main's pushes.
+ */
+export function ChatDesktopControl({ api = window.dm.agentChat, chatId, catalog, watchOnly, phase, ended, set }: {
+  api: AgentChatApi | undefined
+  chatId: string
+  catalog: ChatModelCatalog | null | undefined
+  watchOnly: boolean
+  /** The chat's phase from its snapshot or main's pushes; undefined before it is read. */
+  phase: DesktopControlPhase | undefined
+  ended: string | undefined
+  set(on: boolean): Promise<CommandResult<DesktopControlState>>
+}): JSX.Element | null {
+  useEffect(() => { if (phase !== undefined) noteDesktopControl(api, chatId, phase) }, [api, chatId, phase])
+  if (catalog !== 'omp') return null
+  return <DesktopControlHeader phase={phase ?? 'off'} ended={ended} canEnable={!watchOnly && /^win/i.test(navigator.platform)} set={set} />
+}
+
+/**
+ * The chat header's desktop control (design D §5.2), drawn only from main's pushed state: the "Desktop control: Off"
+ * toggle while off (when the chat may enable it), "Starting desktop control" and "Ending desktop control" while main
+ * moves it, and the light red "Desktop control on" badge with Stop while active. An "Ended: <reason>" line follows an
+ * end. Stop never waits on an enable still under way. A refusal shows beside it; the person's own Cancel does not.
+ */
+function DesktopControlHeader({ phase, ended, canEnable, set }: {
+  phase: DesktopControlPhase
+  /** The reason of the last end, while off. */
+  ended: string | undefined
+  /** An OMP GUI chat on Windows the person steers: only it offers the toggle. */
+  canEnable: boolean
+  set(on: boolean): Promise<CommandResult<DesktopControlState>>
+}): JSX.Element | null {
+  const [enabling, setEnabling] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function request(on: boolean, busy: (value: boolean) => void): Promise<void> {
+    busy(true)
+    setError(null)
+    try {
+      const result = await set(on)
+      if (!result.ok && result.error.code !== 'cancelled') setError(result.error.message)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Desktop control did not answer.')
+    } finally {
+      busy(false)
+    }
+  }
+  const control = phaseControl(phase, canEnable, {
+    enable: { busy: enabling, run: () => void request(true, setEnabling) },
+    stop: { busy: stopping, run: () => void request(false, setStopping) }
+  })
+  const endedLine = phase === 'off' && ended !== undefined
+  if (control === null && !endedLine && error === null) return null
+  return (
+    <div className="agent-chat-desktop">
+      {control}
+      {endedLine && <span className="agent-chat-desktop-ended">Ended: {desktopEndReason(ended)}</span>}
+      {error !== null && <span className="agent-chat-desktop-error" role="alert">{error}</span>}
+    </div>
+  )
+}
+
+interface Action { busy: boolean; run(): void }
+
+function phaseControl(phase: DesktopControlPhase, canEnable: boolean, { enable, stop }: { enable: Action; stop: Action }): JSX.Element | null {
+  switch (phase) {
+    case 'active':
+      return <>
+        <span className="agent-chat-desktop-badge" role="status">Desktop control on</span>
+        <button className="btn btn-sm btn-danger" type="button" disabled={stop.busy} onClick={stop.run}>Stop desktop control</button>
+      </>
+    case 'starting':
+      return <span className="agent-chat-desktop-note" role="status">Starting desktop control</span>
+    case 'ending':
+      return <span className="agent-chat-desktop-note" role="status">Ending desktop control</span>
+    case 'off':
+      return canEnable
+        ? <button className="btn btn-sm" type="button" aria-pressed={false} disabled={enable.busy} onClick={enable.run}>Desktop control: Off</button>
+        : null
+  }
+}

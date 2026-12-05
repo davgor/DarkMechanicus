@@ -15,6 +15,8 @@ export interface AgentChatState extends Omit<AgentChatSnapshot, 'status' | 'todo
   status: AgentChatSnapshot['status'] | null
   statusDetail?: string
   streaming: Map<string, { text: string; thinking: string }>
+  /** Why the chat's desktop control last ended, from main's `desktop_control` push; cleared when it starts again. */
+  desktopEnded?: string
 }
 
 function snapshotTurnStartedAt(snapshot: AgentChatSnapshot | undefined, at: number): number | null {
@@ -62,10 +64,13 @@ export function agentChatState(snapshot?: AgentChatSnapshot, at = 0, baseline?: 
 export function reconcileAgentChatLifecycle(state: AgentChatState, live: AgentChatState): AgentChatState {
   const busy = state.status === 'busy'
   const turn = live.turn + Number(busy && live.status !== 'busy')
+  const controlOff = (state.desktopControl ?? 'off') === 'off'
   return {
     ...state, turn,
     todoMemory: advanceTodoMemory(state.todos, live.todoMemory, turn, busy),
-    turnStartedAt: state.status === live.status ? live.turnStartedAt : state.turnStartedAt
+    turnStartedAt: state.status === live.status ? live.turnStartedAt : state.turnStartedAt,
+    // Only pushes carry the end's reason: a snapshot read while control is off keeps it.
+    ...controlOff && live.desktopEnded !== undefined ? { desktopEnded: live.desktopEnded } : {}
   }
 }
 
@@ -104,18 +109,27 @@ function withoutStream(streaming: AgentChatState['streaming'], itemId: string): 
   return next
 }
 
+/** A streamed chunk appends to its item's live text or thinking. */
+function deltaState(state: AgentChatState, event: Extract<AgentChatEvent, { type: 'delta' }>, at: number): AgentChatState {
+  const previous = state.streaming.get(event.itemId) ?? { text: '', thinking: '' }
+  const streaming = new Map(state.streaming)
+  streaming.set(event.itemId, { ...previous, [event.kind]: previous[event.kind] + event.text })
+  return { ...state, lastEventAt: at, streaming }
+}
+
+/** Main's desktop control push: its phase, and the reason of an end while it is off. */
+function desktopControlState(state: AgentChatState, event: Extract<AgentChatEvent, { type: 'desktop_control' }>): AgentChatState {
+  return { ...state, desktopControl: event.phase, desktopEnded: event.phase === 'off' ? event.reason : undefined }
+}
+
 /** Durable items replace their stream, never append its text a second time. */
 export function reduceAgentChat(state: AgentChatState, event: AgentChatEvent, at = 0): AgentChatState {
   switch (event.type) {
     case 'item':
       return { ...state, lastEventAt: at, items: applyItem(state.items, event.item),
         streaming: withoutStream(state.streaming, event.item.id) }
-    case 'delta': {
-      const previous = state.streaming.get(event.itemId) ?? { text: '', thinking: '' }
-      const streaming = new Map(state.streaming)
-      streaming.set(event.itemId, { ...previous, [event.kind]: previous[event.kind] + event.text })
-      return { ...state, lastEventAt: at, streaming }
-    }
+    case 'delta':
+      return deltaState(state, event, at)
     case 'stream_end':
       return { ...state, lastEventAt: at, streaming: withoutStream(state.streaming, event.itemId) }
     case 'status':
@@ -126,6 +140,8 @@ export function reduceAgentChat(state: AgentChatState, event: AgentChatEvent, at
       return { ...state, lastEventAt: at, queued: event.count }
     case 'todos':
       return { ...replaceThreadTodos(state, event.threadId, event.phases), lastEventAt: at }
+    case 'desktop_control':
+      return desktopControlState(state, event)
     default:
       // `attention`: folder-level needs-you state; the chat's own card follows `pending`.
       return state
