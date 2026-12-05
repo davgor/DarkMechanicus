@@ -28,6 +28,8 @@ import { ChatAgentsRail, useChatRail, useThreadReveal, type RailChat } from './C
 import type { AgentChatState as ChatState } from './agentChatModel'
 import { useAgentChat, useMailTranscript, type TranscriptLine } from './useAgentChat'
 import { ChatImagesContext, useChatImages, type ChatImages, type ChatImagesHandle, type StageImage } from './useChatImages'
+import { EdgeResizeHandles, useEdgeResize } from './edgeResize'
+import { TRANSCRIPT_RESIZE } from './TranscriptResize'
 import '../agents/chatView.css'
 import './agentChat.css'
 import '../agents/chatThreads.css'
@@ -341,6 +343,7 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
   const pinned = useRef(true)
   // The scroll position the view last saw or set: only a move up from it (the person scrolling away) unpins.
   const lastTop = useRef(0)
+  const resize = useEdgeResize<HTMLDivElement>(TRANSCRIPT_RESIZE)
   useLayoutEffect(() => {
     const scroll = () => {
       const node = viewport.current
@@ -357,21 +360,25 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
     return () => observer.disconnect()
   }, [transcript, state.streaming])
   return (
-    // The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not.
-    <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
-      // The event of the view's own scroll comes before the resize observers in a frame: content that grew or a
-      // viewport that shrank since can leave the bottom out of reach without the person scrolling at all.
-      const node = event.currentTarget
-      if (node.scrollHeight - node.scrollTop - node.clientHeight <= 32) pinned.current = true
-      else if (node.scrollTop < lastTop.current) pinned.current = false
-      lastTop.current = node.scrollTop
-    }}>
-      <div ref={content}>
-        {state.items.length === 0 && transcript.length === 0 && state.streaming.size === 0 && <p className="agent-chat-empty">Send a message to {agentLabel} to begin.</p>}
-        <ChatTranscript folder={folder ?? ''} agentName={agentLabel} entries={transcript} imageSrc={imageSrc} status={state.status}
-          pendingId={state.pending?.id ?? null} />
-        {Array.from(state.streaming, ([id, stream]) => <StreamingBubble key={id} {...stream} />)}
+    // The person's size (edgeResize.tsx) is on the pane; the scroller inside it fills it, so the handles never scroll away.
+    <div className="agent-chat-pane" ref={resize.box} style={resize.boxStyle}>
+      {/* The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not. */}
+      <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
+        // The event of the view's own scroll comes before the resize observers in a frame: content that grew or a
+        // viewport that shrank since can leave the bottom out of reach without the person scrolling at all.
+        const node = event.currentTarget
+        if (node.scrollHeight - node.scrollTop - node.clientHeight <= 32) pinned.current = true
+        else if (node.scrollTop < lastTop.current) pinned.current = false
+        lastTop.current = node.scrollTop
+      }}>
+        <div ref={content}>
+          {state.items.length === 0 && transcript.length === 0 && state.streaming.size === 0 && <p className="agent-chat-empty">Send a message to {agentLabel} to begin.</p>}
+          <ChatTranscript folder={folder ?? ''} agentName={agentLabel} entries={transcript} imageSrc={imageSrc} status={state.status}
+            pendingId={state.pending?.id ?? null} />
+          {Array.from(state.streaming, ([id, stream]) => <StreamingBubble key={id} {...stream} />)}
+        </div>
       </div>
+      <EdgeResizeHandles resize={resize} />
     </div>
   )
 }

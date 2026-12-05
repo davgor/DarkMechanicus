@@ -1172,6 +1172,9 @@ for (const kind of ['claude', 'omp'] as const) describe(`${kind} native GUI inte
 
 it('omp treats an agent-started follow-up turn as active: it refuses a surface switch and interrupt writes an abort', async () => {
   const r = rig('omp'), tap = lineTap(r), chat = r.newChat()
+  // The first turn need only still be running when the follow-up is sent. At the default 200 ms a line, its 11 lines
+  // spent ~2.2 s of `eventually`'s 3 s before the follow-up could start, and a loaded Windows runner's spawn overran it.
+  r.env.FAKE_AGENT_SLOW_MS = '50'
   await r.sessions.send(chat, { text: '[slow]' })
   // Sent while busy: a `follow_up` the agent starts on its own once the first turn ends, held there by `[hung]`.
   await r.sessions.send(chat, { text: '[hung] queued' })

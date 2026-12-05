@@ -1,0 +1,66 @@
+/*
+ * A resizable box's edge handles (edgeResize.tsx): a thin hit strip on its bottom and right edges with a bar that shows
+ * faintly while the box is hovered and fully on the handle's hover, focus or drag. The box must be positioned.
+ */
+.edge-resize {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+
+.edge-resize::after {
+  content: '';
+  position: absolute;
+  border-radius: 2px;
+  background: var(--ring);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+:hover > .edge-resize::after {
+  opacity: 0.45;
+}
+
+.edge-resize:hover::after,
+.edge-resize:focus-visible::after,
+.edge-resize:active::after {
+  opacity: 1;
+}
+
+.edge-resize:focus-visible {
+  outline: none;
+}
+
+.edge-resize-height {
+  left: 18px;
+  right: 18px;
+  bottom: -5px;
+  height: 10px;
+  cursor: ns-resize;
+}
+
+.edge-resize-height::after {
+  left: calc(50% - 24px);
+  top: 4px;
+  width: 48px;
+  height: 3px;
+}
+
+.edge-resize-width {
+  top: 18px;
+  bottom: 18px;
+  right: -5px;
+  width: 10px;
+  cursor: ew-resize;
+}
+
+.edge-resize-width::after {
+  top: calc(50% - 24px);
+  left: 4px;
+  width: 3px;
+  height: 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-resize::after { transition: none; }
+}

@@ -16,7 +16,7 @@ import { AgentRolePicker } from '../../src/renderer/src/agentRoles/AgentRolePick
 import { ChatHeader } from '../../src/renderer/src/agents/ChatHeader'
 import { ChatRow } from '../../src/renderer/src/sidebar/ChatRow'
 import { AgentChat } from '../../src/renderer/src/agentChat/AgentChat'
-import { COMPOSER_SIZE_KEY, MIN_HEIGHT } from '../../src/renderer/src/agentChat/ComposerResize'
+import { COMPOSER_RESIZE, MIN_HEIGHT } from '../../src/renderer/src/agentChat/ComposerResize'
 import { FirstPromptDialog } from '../../src/renderer/src/agents/ChatDialogs'
 import { agentChatScenarioClockStart, agentChatScenarios } from '../../src/renderer/src/agentChat/__mocks__/agentChatScenario'
 import { FakeAgentChat } from '../../src/renderer/src/__mocks__/fakeAgentChat'
@@ -3100,7 +3100,7 @@ function composerObservations(): Record<string, unknown>[] {
       sendEnabled: form.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled === false,
       stop: shape(form.querySelector<HTMLElement>('button[aria-label="Stop"]')),
       attach: shape(form.querySelector<HTMLElement>('.chat-composer-row > button[aria-label="Attach images"]:first-child')),
-      resizeHandles: [...form.querySelectorAll<HTMLElement>(':scope > .chat-composer-resize[role="separator"]')].map((handle) => handle.getAttribute('aria-label')),
+      resizeHandles: [...form.querySelectorAll<HTMLElement>(':scope > .edge-resize[role="separator"]')].map((handle) => handle.getAttribute('aria-label')),
       images: imageChipObservations(form, input)
     }
   })
@@ -3788,7 +3788,7 @@ async function main(): Promise<void> {
   // One Electron profile serves every state: no rail, card or view memory may carry over from the previous one.
   window.localStorage.clear()
   const state = new URLSearchParams(window.location.search).get('state') ?? ''
-  if (ONE_LINE_COMPOSER_STATES[state] === true) window.localStorage.setItem(COMPOSER_SIZE_KEY, JSON.stringify({ height: MIN_HEIGHT, width: null }))
+  if (ONE_LINE_COMPOSER_STATES[state] === true) window.localStorage.setItem(COMPOSER_RESIZE.key, JSON.stringify({ height: MIN_HEIGHT, width: null }))
   measureFrames()
   const definition = definitionOf(state)
   if (definition === undefined) {
