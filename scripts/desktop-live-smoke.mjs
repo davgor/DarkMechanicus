@@ -16,7 +16,8 @@
  * the reason `foreground-left-fixture` and fails the run. It is disarmed before the smoke's own Stop and crash steps.
  * It caps exposure at about one action; it does not prevent it.
  *
- * The steps: the app starts with the omp agent connected through a shim (`dm-live-omp.cmd`) that runs the real omp
+ * The steps: the app starts with the omp agent connected through an npm-style shim (`dm-live-omp.cmd`, which the app
+ * follows to its `.js` and runs with Node, as it runs every npm shim) that runs the real omp
  * (or, rehearsing, the fake persona) with OMP's own `--max-time 5m` and `--max-cost` caps on a cheap model; a
  * fixture-only folder chat answers one plain turn; control is turned on from its header through the native
  * confirmation; a fixed prompt naming only the fixture window has the agent press its button and type "hello"; the
@@ -261,8 +262,9 @@ function writeOmpShim(session, { rehearse, omp }) {
   }
   const configPath = join(dir, 'dm-live-omp.json')
   writeFileSync(configPath, JSON.stringify(config))
-  writeFileSync(join(dir, 'dm-live-omp.cjs'), shimSource(configPath))
-  writeFileSync(join(dir, 'dm-live-omp.cmd'), '@ECHO off\r\nSETLOCAL\r\nnode "%~dp0dm-live-omp.cjs" %*\r\n')
+  // npm's shim shape (`"%dp0%\<name>.js"`), which the app follows to the script and runs with Node, without cmd.exe.
+  writeFileSync(join(dir, 'dm-live-omp.js'), shimSource(configPath))
+  writeFileSync(join(dir, 'dm-live-omp.cmd'), '@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\dm-live-omp.js" %*\r\n')
   return { executablePath: join(dir, 'dm-live-omp.cmd'), log: config.log }
 }
 
@@ -392,7 +394,7 @@ function preflight(out, rehearse) {
   const head = spawnSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout.trim()
   return {
     commit: head, builtVersion: version, mode: rehearse ? 'rehearse' : 'live', omp: rehearse ? { path: FAKE_AGENT_CLI, version: 'fake persona' } : installedOmp(),
-    dmProcesses: processes, config: { path: configPath, before: sha256File(configPath) }, realTempShotsBefore: shotsUnder(tmpdir()).length, out
+    dmProcesses: processes, config: { path: configPath, before: sha256File(configPath) }, realTempShotsBefore: fakeShotsIn(tmpdir()).length, out
   }
 }
 
