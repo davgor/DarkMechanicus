@@ -248,7 +248,7 @@ describe('child chats: the parent\'s thread (c3)', () => {
     const view = await summon(children, parent, { host: 'omp', prompt: 'Say hello' })
     const id = childThreadId(view.chatId)
     await children.wait({ parent, child: view.chatId, timeoutSeconds: 10 })
-    expect(threads(r, parent)).toEqual([expect.objectContaining({ id, kind: 'thread', childChatId: view.chatId, label: 'Servitor scout', parentItemId: null, state: 'done',
+    expect(threads(r, parent)).toEqual([expect.objectContaining({ id, kind: 'thread', childChatId: view.chatId, childHost: 'omp', label: 'Servitor scout', parentItemId: null, state: 'done',
       callsign: expect.objectContaining({ role: 'Servitor', ordinal: 1 }) })])
     await children.message({ parent, child: view.chatId, text: '[hung]' })
     expect(threads(r, parent)).toEqual([expect.objectContaining({ id, state: 'running' })])

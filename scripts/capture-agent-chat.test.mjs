@@ -8,6 +8,7 @@ import {
   ANTICS_STATES,
   BUILD_LIMIT_MS,
   CODEX_CHAT_CAPTURES,
+  SUMMONED_AGENT_CAPTURES,
   CODEX_MODEL_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
@@ -215,8 +216,24 @@ function passingRailStates() {
     'agent-glass-solid': ready('agent-glass-solid', SOLID_GLASS),
     'epic-agent-glass': epicGlass('epic-agent-glass'),
     'epic-agent-glass-1024': epicGlass('epic-agent-glass-1024'),
-    'epic-agent-glass-1440': epicGlass('epic-agent-glass-1440')
+    'epic-agent-glass-1440': epicGlass('epic-agent-glass-1440'),
+    ...summonedRecords()
   }
+}
+
+const SUMMONED_TREE = [row('Magos'), row('Acolyte:DM-9', false, 2)]
+const SUMMONED_OBSERVED = { hostLabels: ['Antigravity'], openChat: false, childComposer: null, relayView: false,
+  cardHeadings: ['Acolyte:DM-9 wants to run: npm run lint'] }
+const SUMMONED_OPEN = { ...SUMMONED_OBSERVED, openChat: true, childComposer: 'Message Acolyte:DM-9', cardHeadings: ['The agent wants to run: npm run lint'] }
+
+/** Passing records for DM-1235's summoned-agent states, each at both sizes. */
+function summonedRecords() {
+  return Object.fromEntries(['1024', '1440'].flatMap((size) => [
+    [`summoned-agent-tree-${size}`, ready(`summoned-agent-tree-${size}`, {
+      treeRows: SUMMONED_TREE, summoned: SUMMONED_OBSERVED, needsYouHeader: '1 needs you', badgedRows: 1 })],
+    [`summoned-agent-open-${size}`, ready(`summoned-agent-open-${size}`, {
+      treeRows: [row('Magos'), row('Acolyte:DM-9', true, 2)], summoned: SUMMONED_OPEN })]
+  ]))
 }
 
 /** Passing records for the standalone chat pages: the chat's own Agents rail and the shared composers. */
@@ -801,7 +818,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 162 states once each, in capture order', () => {
+  it('lists the 166 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -827,7 +844,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
       'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'antigravity-chat-1024', 'antigravity-chat-1440',
       'antigravity-mode-menu-1024', 'antigravity-mode-menu-1440', 'model-menu-two-hosts-1024', 'model-menu-two-hosts-1440',
-      'model-menu-move-disabled-1024', 'model-menu-move-disabled-1440', 'transcript-host-change-1024', 'transcript-host-change-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
+      'model-menu-move-disabled-1024', 'model-menu-move-disabled-1440', 'transcript-host-change-1024', 'transcript-host-change-1440', 'summoned-agent-tree-1024', 'summoned-agent-tree-1440',
+      'summoned-agent-open-1024', 'summoned-agent-open-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
       'lexmechanic-model', 'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -836,7 +854,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([162, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([166, true])
   })
 })
 
@@ -855,6 +873,39 @@ describe('capture-agent-chat: Antics capture sizes', () => {
     }
     // The states this set superseded are gone.
     expect(STATES.filter((state) => /^antics-(?:stage|cast)-/.test(state))).toEqual([])
+  })
+})
+
+describe('capture-agent-chat: summoned-agent capture sizes', () => {
+  it('captures the summoned-agent tree and open child chat (DM-1235) at 1024x768 and at 1440x900 only', () => {
+    expect(SUMMONED_AGENT_CAPTURES).toEqual(['summoned-agent-tree', 'summoned-agent-open'])
+    expect(Object.isFrozen(SUMMONED_AGENT_CAPTURES)).toBe(true)
+    expect(STATES.filter((state) => state.startsWith('summoned-agent-')))
+      .toEqual(SUMMONED_AGENT_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of SUMMONED_AGENT_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+    }
+  })
+})
+
+describe('capture-agent-chat: summoned-agent checks', () => {
+  const judge = (state, patch) => validateObservations(state, ready(state, patch))
+
+  it('fails the tree unless the node carries its host label and the child’s approval is docked under its callsign with the node dotted', () => {
+    expect(judge('summoned-agent-tree-1024', { treeRows: SUMMONED_TREE, summoned: SUMMONED_OBSERVED, needsYouHeader: '1 needs you', badgedRows: 1 })).toEqual([])
+    const failures = (patch) => judge('summoned-agent-tree-1440', { treeRows: SUMMONED_TREE, summoned: SUMMONED_OBSERVED, needsYouHeader: '1 needs you', badgedRows: 1, ...patch })
+    expect(failures({ summoned: { ...SUMMONED_OBSERVED, hostLabels: [] } })).toHaveLength(1)
+    expect(failures({ summoned: { ...SUMMONED_OBSERVED, cardHeadings: ['The agent wants to run: npm run lint'] } })).toHaveLength(1)
+    expect(failures({ badgedRows: 0 })).toHaveLength(1)
+  })
+
+  it('fails the open state unless the child is selected with its own chat and composer and no relay thread', () => {
+    const open = { treeRows: [row('Magos'), row('Acolyte:DM-9', true, 2)], summoned: SUMMONED_OPEN }
+    expect(judge('summoned-agent-open-1024', open)).toEqual([])
+    expect(judge('summoned-agent-open-1024', { ...open, summoned: { ...SUMMONED_OPEN, relayView: true } })).toHaveLength(1)
+    expect(judge('summoned-agent-open-1440', { ...open, summoned: { ...SUMMONED_OPEN, openChat: false } })).toHaveLength(1)
+    expect(judge('summoned-agent-open-1440', { ...open, treeRows: SUMMONED_TREE })).toHaveLength(1)
   })
 })
 
@@ -915,9 +966,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2445 s overall bound: 162 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2505 s overall bound: 166 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_445_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_505_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

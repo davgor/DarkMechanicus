@@ -2,10 +2,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
+import { cultControlTurnText } from '../../../resources/skitarii/extension/cultControl'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
 import { ompFilePaths } from '../terminals/ompSession'
 import { dmClientDescriptorPath } from '../terminals/terminalFiles'
+import { GRACEFUL_EXIT_MS } from './cultLauncher'
+import { cultMemberFolder } from './cultMemberFolder'
 import { createCultMemberHost } from './cultMemberHost'
 
 const KICKOFF = '[text] Begin the hunt.'
@@ -16,8 +19,8 @@ afterEach(async () => {
 })
 
 /** The GUI rig over the fake agent CLI, its grants issued with a mailbox (so the launch writes a full DM client descriptor), and a host over it. */
-function memberRig(env: NodeJS.ProcessEnv = {}) {
-  const r = agentChatRig('omp')
+function memberRig(env: NodeJS.ProcessEnv = {}, kind: 'omp' | 'antigravity' = 'omp') {
+  const r = agentChatRig(kind)
   cleanups.push(r.cleanup)
   Object.assign(r.env, env)
   const issue = r.deps.issueChatCli, specs: NodeJS.ProcessEnv[] = [], start = r.deps.startProcess!, grants: object[] = []
@@ -27,7 +30,7 @@ function memberRig(env: NodeJS.ProcessEnv = {}) {
   const exits: string[] = [], launches: string[] = []
   host.onExit(chatId => { exits.push(chatId) })
   host.onLaunch(chatId => { launches.push(chatId) })
-  const member = (): ChatRecord => r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: false,
+  const member = (): ChatRecord => r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'orchestrator', allowSave: false,
     firstPrompt: KICKOFF, cultRunId: 'run_1', cultRole: 'magos' })
   return { ...r, host, exits, launches, specs, member, grants }
 }
@@ -262,5 +265,111 @@ describe('CultMemberHost resume', () => {
     }
     await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
     await expect(r.host.resume(chat.id)).rejects.toMatchObject({ code: 'operation_unavailable' })
+  })
+})
+
+/** The member's ACP `session/prompt` texts, in order. */
+const acpPrompts = (writes: readonly string[]): string[] => writes.map(line => JSON.parse(line))
+  .filter(frame => frame.method === 'session/prompt')
+  .map(frame => frame.params.prompt.map((block: { text?: string }) => block.text ?? '').join('\n'))
+
+/** What main last wrote to the member's `cult-status.json`, or null before any write. */
+function statusOf(r: ReturnType<typeof memberRig>, chat: ChatRecord): string | null {
+  try {
+    return JSON.parse(readFileSync(join(cultMemberFolder(r.userData, chat.id, 'antigravity'), 'cult-status.json'), 'utf8')).state
+  } catch {
+    return null
+  }
+}
+
+describe('CultMemberHost on Antigravity: start and status', () => {
+  it('starts the member in its own Antigravity folder with its cultRole descriptor, its kickoff as the first prompt, and its status written by main', async () => {
+    const r = memberRig({}, 'antigravity'), chat = r.member(), states: string[] = []
+    r.sessions.onStatus((chatId, status) => { if (chatId === chat.id) states.push(status) })
+    const launch = await r.host.start(chat, { kickoff: `${KICKOFF} turn_text`, cultRole: 'magos', rules: RULES })
+    expect(launch).toEqual({ state: 'running', pid: r.children[0]!.pid })
+    expect(r.host.agentOf(chat.id)).toBe('antigravity')
+    expect(readFileSync(join(cultMemberFolder(r.userData, chat.id, 'antigravity'), 'cult-rules.md'), 'utf8')).toBe(RULES)
+    const generation = r.host.generationOf(chat.id)!
+    const path = dmClientDescriptorPath(r.userData, chat.id, generation, 'antigravity')
+    expect(r.specs[0]![DM_CLIENT_DESCRIPTOR_ENV]).toBe(path)
+    expect(parseDmClientDescriptor(path, readFileSync(path, 'utf8'))).toMatchObject({ ok: true, value: { chatId: chat.id, generation, cultRole: 'magos' } })
+    await eventually(() => acpPrompts(r.writes).length === 1 && states.includes('busy') && r.host.isBusy(chat.id) === false && statusOf(r, chat) === 'idle')
+    expect(acpPrompts(r.writes)[0]).toContain(KICKOFF)
+  })
+
+  it('writes working while the turn runs and idle once it ends, and resolves applyControl false for a Skitarii member', async () => {
+    const r = memberRig({}, 'antigravity'), chat = r.member()
+    await r.host.start(chat, { kickoff: 'question', cultRole: 'magos', rules: RULES })
+    await eventually(() => r.host.isBusy(chat.id) && statusOf(r, chat) === 'working')
+    await r.host.applyControl(chat.id, { action: 'interrupt' })
+    await eventually(() => !r.host.isBusy(chat.id) && statusOf(r, chat) === 'idle')
+    const omp = memberRig(), member = omp.member()
+    await omp.host.start(member, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(await omp.host.applyControl(member.id, { action: 'interrupt' })).toBe(false)
+    expect(omp.host.agentOf(member.id)).toBe('omp')
+  })
+})
+
+describe('CultMemberHost on Antigravity: control applied by main', () => {
+  it('interrupt ends the running turn without a new one; resume, conclude and a petition each go in as one turn of the fixed text', async () => {
+    const r = memberRig({}, 'antigravity'), chat = r.member()
+    await r.host.start(chat, { kickoff: 'question', cultRole: 'magos', rules: RULES })
+    await eventually(() => r.host.isBusy(chat.id))
+    expect(await r.host.applyControl(chat.id, { action: 'interrupt' })).toBe(true)
+    await eventually(() => !r.host.isBusy(chat.id))
+    expect(acpPrompts(r.writes)).toHaveLength(1)
+    expect(r.writes.map(line => JSON.parse(line)).some(frame => frame.method === 'session/cancel')).toBe(true)
+    const petition = { action: 'petition' as const, petition: { kind: 'acolytes' as const, approved: true, granted: 2 } }
+    for (const request of [{ action: 'resume' as const }, { action: 'conclude' as const }, petition]) {
+      expect(await r.host.applyControl(chat.id, request)).toBe(true)
+    }
+    await eventually(() => acpPrompts(r.writes).length === 4)
+    expect(acpPrompts(r.writes).slice(1)).toEqual([{ action: 'resume' as const }, { action: 'conclude' as const }, petition].map(request => cultControlTurnText(request)))
+  })
+
+  it('shutdown ends the member within the graceful bound and revokes its grant', async () => {
+    const r = memberRig({}, 'antigravity'), chat = r.member()
+    await r.host.start(chat, { kickoff: 'question', cultRole: 'magos', rules: RULES })
+    await eventually(() => r.host.isBusy(chat.id))
+    const pid = r.host.pidOf(chat.id)!, started = Date.now()
+    expect(await r.host.applyControl(chat.id, { action: 'shutdown' })).toBe(true)
+    await eventually(() => r.exits.includes(chat.id))
+    expect(Date.now() - started).toBeLessThan(GRACEFUL_EXIT_MS)
+    expect(r.host.isRunning(chat.id)).toBe(false)
+    expect(alive(pid)).toBe(false)
+    await eventually(() => r.revoked.includes('grant-1'))
+  })
+
+  it('a dismissed member leaves no process and no grant, and a later action never starts it again', async () => {
+    const r = memberRig({ FAKE_AGENT_IGNORE_STDIN_CLOSE: '1' }, 'antigravity'), chat = r.member()
+    await r.host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    const pid = r.host.pidOf(chat.id)!
+    await r.host.kill(chat.id)
+    expect(alive(pid)).toBe(false)
+    expect(r.revoked).toEqual(['grant-1'])
+    for (const action of ['resume', 'conclude', 'wind_down', 'shutdown'] as const) expect(await r.host.applyControl(chat.id, { action })).toBe(true)
+    expect(r.children).toHaveLength(1)
+    expect(r.host.isRunning(chat.id)).toBe(false)
+    expect(r.exits).toEqual([chat.id])
+  })
+})
+
+describe('CultMemberHost on Antigravity: a failed graceful end', () => {
+  it('interrupts first, then reports a graceful end that fails to onError without failing the shutdown', async () => {
+    const calls: string[] = [], errors: unknown[] = [], refused = new Error('The member could not be stopped.')
+    const sessions = {
+      start: async () => ({ status: 'idle' }), pidOf: () => 7, isRunning: () => true, onStatus: () => () => undefined,
+      interrupt: async () => { calls.push('interrupt') },
+      endChat: async () => { calls.push('endChat'); throw refused }
+    } as unknown as Parameters<typeof createCultMemberHost>[0]['sessions']
+    const r = memberRig({}, 'antigravity')
+    const host = createCultMemberHost({ userData: r.userData, sessions, onError: error => { errors.push(error) } })
+    const chat = r.member()
+    await host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(await host.applyControl(chat.id, { action: 'shutdown' })).toBe(true)
+    await eventually(() => errors.length === 1)
+    expect(calls).toEqual(['interrupt', 'endChat'])
+    expect(errors).toEqual([refused])
   })
 })

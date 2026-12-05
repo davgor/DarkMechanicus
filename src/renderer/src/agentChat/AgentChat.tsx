@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import type { AgentChatAnswer, AgentChatApi, AttentionItem } from '../../../shared/agents/agentChat'
 import type { BrowserApi } from '../../../shared/browser/browserApi'
@@ -24,6 +24,7 @@ import type { ChatPermissionMode } from '../../../shared/agents/chat'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { ChatImageAttachButton, ChatImageChips } from './ChatImageChips'
 import { ChatEvidenceProvider, useChatEvidence, type ChatEpic, type ChatImageSrc } from './ChatImages'
+import { ChildPane, ChildPrompts, useOpenChild, type OpenChild, type OpenChildHandle } from './ChildChats'
 import { TurnActivityLine } from './TurnActivityLine'
 import { ChatAgentsRail, useChatRail, useThreadReveal, type RailChat } from './ChatAgentsRail'
 import type { AgentChatState as ChatState } from './agentChatModel'
@@ -179,14 +180,13 @@ function ChatView({
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
   const command = useChatCommand()
   const agents = useChatRail(chatId)
-  const agentsOpen = !agents.state.collapsed
   const { reveal, show } = useThreadReveal(state, revealThreadId, onRevealed)
+  const child = useOpenChild(state.items, show)
   const railId = useId()
-  const busy = state.status === 'busy'
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
-  const controls = chatControls({ watchOnly, terminal }, busy, command, { interrupt, setSurface, answer })
+  const controls = chatControls({ watchOnly, terminal }, state.status === 'busy', command, { interrupt, setSurface, answer })
   const { stop } = controls
-  const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
+  const agentsOpen = !agents.state.collapsed, showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
     <section className="agent-chat" aria-label={`${agentLabel} chat`} data-backdrop={surface} data-watch-only={controls.watchOnly}
       onKeyDown={(event) => escapeStops(event, stop)}>
@@ -196,6 +196,7 @@ function ChatView({
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">
         <div className="agent-chat-main">
+          <ChatMain child={child} parent={agentLabel} chat={{ folder, folderKey, context, api, scheduler, epic, browser }}>
           {state.statusDetail && <p className="agent-chat-detail">{state.statusDetail}</p>}
           <RevealThreadContext.Provider value={reveal}><ChatEvidenceProvider value={evidence}>
             <Messages state={state} transcript={transcript} folder={folder} agentLabel={agentLabel} imageSrc={imageSrc} />
@@ -203,19 +204,35 @@ function ChatView({
           <AnticsBand />
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
           <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={controls.answer} browser={browser} />
+          <ChildPrompts folder={folder} items={state.items} api={api} />
           <TodoCard chatId={chatId} state={state} />
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
             model={modelCatalog ? <><ModeSlot catalog={modelCatalog} state={state} choose={setMode} />
               <ModelPicker key={modelCatalog} state={state} load={models} choose={setModel} transfer={transfer} catalog={modelCatalog} /></> : null} />}
+          </ChatMain>
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}
-            selected={reveal.target} select={show} />
+            selected={child.selected(reveal.target)} select={child.select} api={api} />
         </div>}
       </div></ChatImagesContext.Provider>
     </section>
   )
+}
+
+/** The chat's main column: the chat's own transcript and composer, or the summoned agent's chat once its node is selected. */
+function ChatMain({ child, parent, chat, children }: { child: OpenChildHandle; parent: string; chat: ChildChatProps; children: ReactNode }): JSX.Element {
+  return child.open === null ? <>{children}</>
+    : <ChildPane child={child.open} parent={parent} close={child.close}><ChildChat child={child.open} {...chat} /></ChildPane>
+}
+
+type ChildChatProps = Pick<Props, 'folder' | 'folderKey' | 'context' | 'api' | 'scheduler' | 'epic' | 'browser'>
+
+/** A summoned agent's own chat, opened in its parent's pane: a real chat with its composer and Stop, never a relay through the parent. */
+function ChildChat({ child, ...rest }: { child: OpenChild } & ChildChatProps): JSX.Element {
+  return <AgentChat {...rest} chatId={child.chatId} agentLabel={child.name} agentChip={child.host === null ? child.name : `${child.name} · ${child.host}`}
+    terminal={false} backdrop={false} />
 }
 
 /** An Antigravity chat's permission mode chip; no other host has one. */

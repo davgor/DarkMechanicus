@@ -336,7 +336,9 @@ export const chatItemSchema = z.discriminatedUnion('kind', [
     label: z.string().min(1),
     state: z.enum(THREAD_STATES),
     /** The child chat this thread is, when a chat summoned it on a host (`childChats.ts`); absent for a CLI's own subagents. */
-    childChatId: chatIdSchema.optional()
+    childChatId: chatIdSchema.optional(),
+    /** The host kind the child chat runs on, so the agent tree can label it without reading the hidden child record. */
+    childHost: z.enum(['omp', 'antigravity']).optional()
   })
 ])
 

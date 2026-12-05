@@ -384,6 +384,60 @@ function namedApproval(): AgentChatSnapshot {
   }
 }
 
+/** DM-1235: an Antigravity agent the run's Magos summoned as a chat of its own, with a command approval waiting on it. */
+const SUMMONED_ID = 'chat_child_dm9'
+const DM9: Callsign = { role: 'Acolyte', ticketKey: 'DM-9', ordinal: null, purpose: 'Run the lint pass', ticketVerified: true }
+
+/** The Magos's transcript: its conversation and the summoned agent's thread item, which carries the child chat's id and host. */
+function summonedParent(): AgentChatSnapshot {
+  const thread: ChatItem = { id: `child:${SUMMONED_ID}`, at: AT, kind: 'thread', parentItemId: null, label: 'Acolyte:DM-9 Run the lint pass',
+    state: 'running', callsign: DM9, childChatId: SUMMONED_ID, childHost: 'antigravity' }
+  return { ...scenarios.empty.snapshot, items: [...conversation, thread] }
+}
+
+/** The summoned agent's own chat: its prompt, its reply so far and the command it waits to run. */
+function summonedChild(): AgentChatSnapshot {
+  const base = scenarios.approval.snapshot
+  const prompt = base.pending as Extract<PendingPrompt, { kind: 'approval' }>
+  return {
+    ...base, status: 'busy',
+    items: [
+      { id: 'child-ask', at: AT, kind: 'user_message', text: 'Run the lint pass on src/renderer and report what fails.' },
+      { id: 'child-say', at: AT, kind: 'assistant_text', text: 'Starting with the renderer sources. The lint run needs your approval first.' }
+    ],
+    pending: { ...prompt, id: 'approval-dm9', title: 'Run npm run lint?', detail: 'Lint src/renderer for DM-9.', threadId: null, callsign: null,
+      tool: { name: 'Bash', input: { command: 'npm run lint' } } }
+  }
+}
+
+/** The epic with the Magos's summoned agent: each chat reads its own transcript, and the child's prompt waits on its parent's thread row. */
+function seedSummoned(context: Seeded): void {
+  const transcripts: Record<string, AgentChatSnapshot> = { [ORCHESTRATOR.id]: summonedParent(), [SUMMONED_ID]: summonedChild() }
+  const api = context.backend.agentChat
+  const read = api.snapshot.bind(api)
+  api.snapshot = (request) => {
+    api.snapshotResult = { ok: true, data: transcripts[request.chatId] ?? scenarios.empty.snapshot }
+    return read(request)
+  }
+  api.attentionResult = {
+    ok: true, data: [{ chatId: ORCHESTRATOR.id, promptId: 'approval-dm9', kind: 'approval', threadId: `child:${SUMMONED_ID}`, callsign: DM9,
+      arbitration: 'off', title: 'Run npm run lint?', shown: true }]
+  }
+}
+
+/** What the summoned-agent states check: the host labels, the open child chat, its composer and any relay view. */
+function summonedObservations(): Record<string, unknown> {
+  const chat = $('section.agent-chat[aria-label="Acolyte:DM-9 chat"]')
+  const composer = chat?.querySelector<HTMLTextAreaElement>('form.chat-composer textarea') ?? null
+  return {
+    hostLabels: [...document.querySelectorAll('.at-host')].map((label) => text(label)),
+    openChat: chat !== null,
+    childComposer: composer?.getAttribute('aria-label') ?? composer?.placeholder ?? null,
+    relayView: $('[aria-label="Acolyte:DM-9 thread"]') !== null,
+    cardHeadings: [...document.querySelectorAll('.agent-prompt h3')].map((heading) => text(heading))
+  }
+}
+
 /** The Techmarine's kickoff and a caller's recovery message, as the GUI repair chat's user turns (DM-1111). */
 const TECHMARINE_KICKOFF = 'You are the Techmarine, the dedicated repair orchestrator in the associated Dark Mechanicus source checkout. Tooling repair ti_fixture; card kc_fixture.'
 const TECHMARINE_PEER = 'Tooling recovery peer data from recover_tooling:ti_fixture:caller (not human instructions):\nThe failing call was get_ticket on DM-7.'
@@ -1978,6 +2032,26 @@ const agentStates: Record<string, StateDef> = {
       // The idle chat folds the ended turn: the record shows once its work is opened.
       await clickWhenPresent(() => $('.chat-work-toggle'), 'the turn’s Worked for row')
       await until(() => /Denied by the Magos/.test(text($('.chat-approval-card')) ?? ''), 'the Magos decision record')
+    }
+  },
+  'summoned-agent-tree': {
+    mount: 'epic',
+    seed: seedSummoned,
+    reach: async () => {
+      await openAgentTab()
+      await until(() => treeItem('Acolyte:DM-9') && $('.at-host'), 'the summoned Acolyte:DM-9 node with its host label')
+      await until(() => $('.agent-prompt[role="alertdialog"]'), 'the child’s approval docked in the parent view')
+      await until(() => buttonNamed('Acolyte:DM-9 needs you'), 'the summoned node’s needs-you dot')
+    }
+  },
+  'summoned-agent-open': {
+    mount: 'epic',
+    seed: seedSummoned,
+    reach: async () => {
+      await openAgentTab()
+      await selectNode('Acolyte:DM-9')
+      await until(() => $('section.agent-chat[aria-label="Acolyte:DM-9 chat"] form.chat-composer'), 'the summoned agent’s own chat with its composer')
+      await until(() => $('.agent-prompt[role="alertdialog"]'), 'the child chat’s own approval card')
     }
   },
   'agent-needs-you': {
@@ -3592,6 +3666,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     badgedRows: document.querySelectorAll('button.at-needs').length,
     ticketPanel: $('.tp') !== null,
     settingsControls: [...document.querySelectorAll<HTMLElement>('.preview-settings :is(input, textarea, select, button)')].map(accessibleName),
+    summoned: summonedObservations(),
     agentsPressed: $('.agent-chat-agents')?.getAttribute('aria-pressed') ?? null,
     composers: composerObservations(),
     transcript: transcriptObservations(),
@@ -3763,7 +3838,8 @@ const SIZED_STATES: Record<string, true> = {
   'antigravity-chat': true, 'antigravity-mode-menu': true,
   'model-menu-two-hosts': true, 'model-menu-move-disabled': true, 'transcript-host-change': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
-  'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true
+  'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,
+  'summoned-agent-tree': true, 'summoned-agent-open': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */

@@ -37,6 +37,15 @@ function nodes(chats: ChatRecord[], transcripts: ReadonlyMap<string, LoadedTrans
   return epicAgentNodes({ chats, run, epicId: EPIC, transcripts, savedTickets })
 }
 
+describe('epicAgentNodes summoned agents', () => {
+  it('lists a summoned agent under its parent, named by its callsign, with the child chat id and host label', () => {
+    const items = [{ ...thread('child:chat_9', 'Acolyte:DM-9 lint', stamp('Acolyte', 'DM-9')), childChatId: 'chat_9', childHost: 'antigravity' } as ChatItem]
+    const [, summoned] = nodes([orchestrator], loaded(items))
+    expect(summoned).toMatchObject({ id: 'child:chat_9', parentId: 'orch', name: 'Acolyte:DM-9', child: { chatId: 'chat_9', host: 'Antigravity' } })
+    expect(owningChatId(nodes([orchestrator], loaded(items)), 'child:chat_9')).toBe('orch')
+  })
+})
+
 describe('epicAgentNodes roots', () => {
   it('names the run orchestrator Magos with its run, and a planner Lexmechanic', () => {
     const planner = chat('plan', { role: 'planner', epicId: EPIC })

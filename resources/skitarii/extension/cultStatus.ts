@@ -48,7 +48,7 @@ export interface CultStatusApi {
 }
 
 /** Writes the member's state, in event order; a state already written is not written again. */
-class CultStatusWriter {
+export class CultStatusWriter {
   #last: CultState | null = null
   #chain: Promise<void> = Promise.resolve()
 
@@ -89,7 +89,11 @@ class CultStatusWriter {
 export function cultStatusWriter(env: Record<string, string | undefined>, io: CultStatusIo = NODE_IO, pid = process.pid): CultStatusWriter | null {
   const descriptor = env[DM_CLIENT_DESCRIPTOR_ENV]
   if (descriptor === undefined || !isAbsolute(descriptor) || !descriptor.endsWith('.json')) return null
-  const dir = dirname(dirname(descriptor))
+  return cultStatusWriterIn(dirname(dirname(descriptor)), io, pid)
+}
+
+/** The writer of the member whose own folder is `dir`; main writes an Antigravity member's file with it (`cultMemberHost.ts`). */
+export function cultStatusWriterIn(dir: string, io: CultStatusIo = NODE_IO, pid = process.pid): CultStatusWriter {
   return new CultStatusWriter(io, join(dir, CULT_STATUS_FILE), join(dir, `.${CULT_STATUS_FILE}.${pid}.tmp`))
 }
 

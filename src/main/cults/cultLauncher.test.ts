@@ -433,6 +433,56 @@ describe("cult launcher: the cult's host", () => {
   })
 })
 
+describe('cult launcher: an Antigravity cult (DM-1243)', () => {
+  async function antigravityRun() {
+    const cult = h.cults.createCult(folderCult({ name: 'Agy', agent: 'antigravity' }))
+    const { run, magos } = await h.launcher.launch(cult.id)
+    const acolyte = await h.launcher.startAcolyte(run, { name: 'Acolyte Agy', mission: 'Sweep the nave.' })
+    return { run, magos, acolyte }
+  }
+
+  it('starts the Magos and an acolyte as Antigravity GUI chats with their cult role, rules in their own folders and live grants', async () => {
+    const { run, magos, acolyte } = await antigravityRun()
+    expect(run.state).toBe('running')
+    for (const [member, role] of [[magos, 'magos'], [acolyte, 'acolyte']] as const) {
+      expect(member.start.state).toBe('running')
+      expect(member.chat).toMatchObject({ agent: 'antigravity', cultRunId: run.id, cultRole: role })
+      expect(ptyOf(member.chat).spec.args).toEqual(['acp'])
+      expect(h.host.agentOf(member.chat.id)).toBe('antigravity')
+      const rules = await readCultRules(h.rig.userData, member.chat.id, 'antigravity')
+      expect(rules).toContain('the Dark Mechanicus mailbox')
+      expect(rules).not.toContain('Skitarii mailbox')
+      const grantId = h.rig.store.getChat(member.chat)!.grantIds![0]!
+      expect((await grantsIn(h.rig.repo)).find((grant) => grant.id === grantId)?.active).toBe(true)
+    }
+    expect(existsSync(join(h.rig.userData, 'agents', 'omp', acolyte.chat.id))).toBe(false)
+  })
+
+  it('applies a graceful end at once (no extension poll), records it in the member\'s own folder and revokes its grant', async () => {
+    const { acolyte } = await antigravityRun()
+    await h.launcher.endMember(acolyte.chat.id, { graceful: true })
+    expect(h.host.applied).toEqual([{ chatId: acolyte.chat.id, action: 'shutdown' }])
+    expect([ptyOf(acolyte.chat).ended, ptyOf(acolyte.chat).kills, ptyOf(acolyte.chat).exited]).toEqual([1, 0, true])
+    expect(JSON.parse(readFileSync(cultControlPath(h.rig.userData, acolyte.chat.id, 'antigravity'), 'utf8')).actions).toEqual([{ seq: 1, action: 'shutdown' }])
+    await settle()
+    const grantId = h.rig.store.getChat(acolyte.chat)!.grantIds![0]!
+    expect((await grantsIn(h.rig.repo)).find((grant) => grant.id === grantId)?.active).toBe(false)
+  })
+
+  it('kills an Antigravity member that does not exit within the graceful window', async () => {
+    const { acolyte } = await antigravityRun()
+    ptyOf(acolyte.chat).deaf = true
+    const ending = h.launcher.endMember(acolyte.chat.id, { graceful: true })
+    await settle()
+    h.rig.clock.advance(EXIT_KEYS_AFTER_MS)
+    await settle()
+    h.rig.clock.advance(GRACEFUL_EXIT_MS - EXIT_KEYS_AFTER_MS)
+    await ending
+    expect(ptyOf(acolyte.chat).kills).toBe(1)
+    expect(h.host.isRunning(acolyte.chat.id)).toBe(false)
+  })
+})
+
 describe('cult launcher: the Magos', () => {
   it('runs on the cheapest model when the cult names none', async () => {
     const { magos } = await h.launcher.launch(h.cults.createCult(folderCult({ magosModelId: null })).id)

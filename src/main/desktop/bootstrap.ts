@@ -50,11 +50,11 @@ import { createActivityBindings, type ActivityBindings } from '../agents/activit
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
 import { createYoloDesktopRuntime } from '../../core/services/yoloFence'
 import { createChatHandlers } from '../agents/chatHandlers'
-import { createWorkerCatalog } from '../agents/workerCatalog'
+import { createWorkerCatalog, type AntigravityWorkers } from '../agents/workerCatalog'
 import type { PlannerAgents } from '../agents/plannerStart'
 import { createConversationDeliveries, type ConversationDeliveries } from '../agents/conversationDeliveries'
 import { createAgentContextDelivery, type AgentContextDelivery, type BoardContextTransport } from '../agents/agentContextDelivery'
-import { createMailTransport, pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
+import { createMailTransport, pasteBoardOnSurface, resumeChatOnSurface, type MailTransport } from '../agents/chatSurfaceStart'
 import type { ConversationReads } from '../agents/conversationTarget'
 import { createAgentMailDesktop, type AgentMailDesktop, type AgentMailDesktopDeps } from '../agents/agentMailDesktop'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, sendToWindows } from '../agents/chatIpc'
@@ -681,16 +681,16 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     context: contextDelivery, deliveries, resume: resumeChat
   })
   const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, terminals, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
-  let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null
+  let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null, cultWake: CultWake | null = null
   const children = createChildChatDispatcher({ store, chats: () => childChats })
   namingReady = listenControlPipe(grants, withHumanWait(humanWait, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults)), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
-  let cultWake: CultWake | null = null
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, mailTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
   return { chats, quit, store, terminals, agentChats: owners.agentChats, human: humanWait, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
-    setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
+    setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch },
+    setCultWake: wake => { cultWake = wake; mailTransport.gateCults(wake) },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
 }
 
@@ -880,9 +880,6 @@ function startAgentChats(
   registerAgentChatIpc(ipc, handlers, event => event.sender)
 }
 
-/** Main-owned peer mail delivery for the hosts with no mail watcher of their own (`AgentMailDesktopDeps.delivery.mail`). */
-type MailTransport = NonNullable<NonNullable<AgentMailDesktopDeps['delivery']>['mail']>
-
 /** The chat terminals and sign-in terminals with the context delivery that serves board messages through them. */
 interface ContextTerminals extends Pick<ChatProcesses, 'terminals' | 'logins' | 'deliveries' | 'contextDelivery' | 'resumeChat'> {
   boardTransport: BoardContextTransport
@@ -1067,6 +1064,15 @@ interface ChatServices {
   appDb: Db
 }
 
+/** Antigravity as a Skitarii Magos's worker catalog sees it: the connected agent, its sign-in state and its model catalog. */
+function antigravityWorkers(agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>, chatModels: Pick<ChatModels, 'catalogModels'>): AntigravityWorkers {
+  return {
+    agent: () => agents.list().find(agent => agent.kind === 'antigravity') ?? null,
+    signedIn: async agent => (await getCurrentAgentAuthStatus({ ...agent, kind: 'antigravity' }, codexPathResolver(agents), agentRunDeps())).state === 'signed_in',
+    models: chatModels
+  }
+}
+
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
 function plannerAgents(agents: Pick<AgentRegistry, 'list' | 'upsert'>): PlannerAgents {
   return {
@@ -1088,7 +1094,7 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     terminals,
     agentChats,
     plannerAgents: plannerAgents(agents),
-    workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id) }),
+    workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id), antigravity: antigravityWorkers(agents, chatModels) }),
     // New chats' Skitarii and Codex models are checked against the same catalogs (and caches) as agentChat:models.
     models: chatModels,
     // Every window hears of a chat created, renamed or deleted, so none keeps a stale list.
@@ -1502,8 +1508,8 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const documents = foundingDocuments(userData)
   const cults = createCultStore({ db: deps.appDb, documents })
   const { chats, store, agentChats, grants } = deps.processes
-  const host = createCultMemberHost({ userData, sessions: agentChats })
-  const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
+  const host = createCultMemberHost({ userData, sessions: agentChats, onError: logger.error.bind(logger, 'Cult member shutdown failed:') })
+  const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId), host })
   const models = cultModelCatalogs(deps)
   const council = createPlanForgeCouncil({
     cults, workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
@@ -1527,7 +1533,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   })
   void supervisor.reconcileOnStartup().catch((error: unknown) => logger.error('Cult startup recovery failed:', error))
   deps.processes.setCultWake(createCultWake({
-    userData, supervisor, chats: store, epochOf: (chatId) => host.generationOf(chatId),
+    userData, supervisor, chats: store, epochOf: (chatId) => host.generationOf(chatId), host,
     onError: (error) => logger.error('Cult wake failed:', error)
   }))
   const shrines = createCultShrines({ cults, supervisor, onError: (error) => logger.error('Cult Shrine watch failed:', error) })

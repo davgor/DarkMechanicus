@@ -116,6 +116,18 @@ function petitionText(p: CultPetition): string {
   return `${PERSON}approved your petition for folder access: run dm --repo ${JSON.stringify(p.folder ?? '')} --token-file ${JSON.stringify(p.tokenFile ?? '')} <command> to act in that folder for this run.`
 }
 
+/**
+ * The fixed text an action starts a turn with: `resume`, `wind_down`, `conclude` and a petition decision. Null for
+ * `interrupt` and `shutdown`, which start none. Main sends the same text as a turn to a member with no extension
+ * (`src/main/cults/cultMemberHost.ts`).
+ */
+export function cultControlTurnText(entry: { action: CultControlAction; petition?: CultPetition }): string | null {
+  if (entry.action === 'resume') return RESUMED
+  if (entry.action === 'wind_down') return WIND_DOWN
+  if (entry.action === 'conclude') return CONCLUDE
+  return entry.petition === undefined ? null : petitionText(entry.petition)
+}
+
 /** The last applied seq of one launch, shared by the watchers of its sessions. */
 interface CultControlCursor {
   lastApplied: number
@@ -183,15 +195,15 @@ export class CultControlWatcher {
     if (entry.action === 'interrupt') {
       deps.abort()
       deps.send(PAUSED, false)
-    } else if (entry.action === 'resume') deps.send(RESUMED, true)
-    else if (entry.action === 'wind_down') deps.send(WIND_DOWN, true)
-    else if (entry.action === 'conclude') deps.send(CONCLUDE, true)
-    else if (entry.action === 'shutdown') {
+    } else if (entry.action === 'shutdown') {
       // A busy turn is interrupted first, so the close does not wait for it (`docs/design/cults.md`, section 3).
       this.stop()
       deps.abort()
       deps.shutdown()
-    } else if (entry.petition !== undefined) deps.send(petitionText(entry.petition), true)
+    } else {
+      const text = cultControlTurnText(entry)
+      if (text !== null) deps.send(text, true)
+    }
   }
 }
 

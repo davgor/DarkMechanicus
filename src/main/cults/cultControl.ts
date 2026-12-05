@@ -9,12 +9,17 @@
  * The file is stamped with the `epoch` of the member's running launch: its generation, which also names the launch's
  * client descriptor. A watcher applies only a file of its own launch, so a restarted member never re-applies what an
  * earlier launch was told; and the first action for a new launch starts the list afresh.
+ *
+ * An Antigravity member has no extension: the file is still written in its own agent folder, as the record of what it
+ * was told, and the member host applies each action at once (`CultMemberHost.applyControl`).
  */
 import { rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { CULT_CONTROL_FILE, type CultControlAction, type CultPetition } from '../../../resources/skitarii/extension/cultControl'
-import { ompFilePaths } from '../terminals/ompSession'
+import type { CultAgent } from '../../shared/cults/cult'
 import { writePrivateFile } from '../terminals/privateFile'
+import { cultMemberFolder } from './cultMemberFolder'
+import type { CultMemberHost } from './cultMemberHost'
 
 /** What the file keeps, as the extension accepts; a member applies them long before this many pile up. */
 const KEPT_ACTIONS = 32
@@ -30,15 +35,17 @@ export interface CultControl {
   clear(chatId: string): Promise<void>
 }
 
-/** The chat's control file: `userData/agents/omp/<chatId>/cult-control.json`. Throws for a malformed chat id. */
-export function cultControlPath(userData: string, chatId: string): string {
-  return join(dirname(ompFilePaths(userData, chatId).config), CULT_CONTROL_FILE)
+/** The chat's control file in its own agent folder (`cultMemberFolder`); OMP's by default. Throws for a malformed chat id. */
+export function cultControlPath(userData: string, chatId: string, agent: CultAgent = 'omp'): string {
+  return join(cultMemberFolder(userData, chatId, agent), CULT_CONTROL_FILE)
 }
 
 interface CultControlOptions {
   userData: string
   /** The generation of the chat's running launch (`CultMemberHost.generationOf`); null while none runs. */
   epochOf: (chatId: string) => string | null
+  /** Each member's host, and main's own application of an action to a member without an extension. */
+  host?: Pick<CultMemberHost, 'agentOf' | 'applyControl'>
 }
 
 interface ChatControl {
@@ -61,7 +68,7 @@ export function createCultControl(options: CultControlOptions): CultControl {
   }
   return {
     send: (chatId, request) => {
-      const path = cultControlPath(options.userData, chatId)
+      const path = cultControlPath(options.userData, chatId, options.host?.agentOf(chatId))
       return queue(chatId, async (state) => {
         const epoch = options.epochOf(chatId)
         if (epoch === null) return
@@ -70,10 +77,11 @@ export function createCultControl(options: CultControlOptions): CultControl {
         state.seq += 1
         state.actions = [...state.actions, { seq: state.seq, ...request }].slice(-KEPT_ACTIONS)
         await writePrivateFile(path, JSON.stringify({ version: 1, chatId, epoch, actions: state.actions }), 0o600)
+        await options.host?.applyControl(chatId, request)
       })
     },
     clear: (chatId) => {
-      const path = cultControlPath(options.userData, chatId)
+      const path = cultControlPath(options.userData, chatId, options.host?.agentOf(chatId))
       return queue(chatId, async (state) => {
         state.actions = []
         await rm(path, { force: true })

@@ -12,6 +12,8 @@ export interface AgentTreeNodeInput {
   startedAt: number | null
   endedAt: number | null
   lastTool: string | null
+  /** A summoned agent that is a chat of its own: its chat id and the host label shown beside its name. */
+  child?: { chatId: string; host: string | null }
 }
 
 export interface AgentTreeNode extends AgentTreeNodeInput {

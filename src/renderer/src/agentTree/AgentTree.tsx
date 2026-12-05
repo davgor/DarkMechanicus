@@ -137,6 +137,7 @@ function NodeDetails({ node, now, progress }: { node: AgentTreeNode; now: number
     {node.chip === 'Techmarine'
       ? <span className="at-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
       : node.chip !== null && <span className="at-chip">{node.chip}</span>}
+    {node.child?.host && <span className="at-host">{node.child.host}</span>}
     <TicketKey node={node} />
     <span className="at-status" data-status={node.status} aria-label={status.text}>{status.glyph}</span>
     {elapsed !== null && <span className="at-elapsed">{formatElapsed(elapsed)}</span>}
@@ -198,7 +199,7 @@ function TreeRow({ row, controls, children }: { row: Row; controls: Controls; ch
     ref={(element) => controls.register(row.key, element)} onFocus={(event) => {
       if (event.target === event.currentTarget) controls.focus(row.key)
     }} onKeyDown={(event) => controls.keyDown(event, row)}>
-    <div className="at-row" onClick={() => controls.activate(row)}>
+    <div className="at-row" data-host={row.node?.child?.host ? '' : undefined} onClick={() => controls.activate(row)}>
       <Disclosure row={row} controls={controls} />
       {row.node ? <NodeDetails node={row.node} now={controls.now} progress={controls.progress} /> : <span className="at-name">{row.name}</span>}
       <CollapsedDetails row={row} controls={controls} />

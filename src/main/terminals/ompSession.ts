@@ -15,6 +15,7 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { ANTIGRAVITY_MODEL_PREFIX } from '../../core/hostCatalogs/antigravity'
 import { hostCatalog } from '../../core/schemas'
 import { chatIdSchema, type ChatRole } from '../../shared/agents/chat'
 import { SKITARII_THEME_NAME } from './ompSkitariiTheme'
@@ -116,9 +117,11 @@ async function workerModelGrants(userData: string, chatId: string): Promise<stri
     return ''
   }
   const catalog = hostCatalog.safeParse(parsed)
-  if (!catalog.success || catalog.data.models.length === 0) return ''
+  // An `agy/` model is started with summon_agent; OMP's task tool cannot run it, so it is never granted.
+  const granted = catalog.success ? catalog.data.models.map((model) => model.id).filter((id) => !id.startsWith(ANTIGRAVITY_MODEL_PREFIX)) : []
+  if (granted.length === 0) return ''
   // JSON strings and arrays are YAML flow scalars and sequences, so no id needs escaping.
-  return ['modelRoles:', `  ${OMP_WORKER_MODELS_ROLE}: ${JSON.stringify(catalog.data.models.map((model) => model.id))}`, ''].join('\n')
+  return ['modelRoles:', `  ${OMP_WORKER_MODELS_ROLE}: ${JSON.stringify(granted)}`, ''].join('\n')
 }
 
 /** The file name of the newest session in the chat's session folder (names start with a sortable timestamp), or null. */

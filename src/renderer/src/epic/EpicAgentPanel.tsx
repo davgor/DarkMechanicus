@@ -242,7 +242,29 @@ function railTabs(nodes: AgentTreeNodeInput[], { selectedId, onSelect, now, chan
   }, browser]
 }
 
-/** The selected root's chat (GUI or terminal), or one of its threads, read in its own folder; a GUI chat shares its composer's images. */
+/**
+ * One selected thread: a summoned agent is a chat of its own, shown live with a composer that writes to it and never
+ * through its parent; any other subagent is its read-only thread with the owner's relay.
+ */
+function ThreadPane({ ws, place, owner, ownerName, thread, threadId, items, epic }: {
+  ws: WorkspaceHandle
+  place: ChatPlace
+  owner: ChatRecord
+  ownerName: string
+  thread: AgentTreeNodeInput | undefined
+  threadId: string
+  items: readonly ChatItem[]
+  epic: ChatEpic
+}): JSX.Element {
+  const name = thread?.name ?? 'Subagent'
+  const child = thread?.child
+  if (child === undefined) return <ThreadView ws={ws} place={place} owner={owner} ownerName={ownerName} threadId={threadId} name={name} items={items} />
+  return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={child.chatId} agentLabel={name}
+    agentChip={child.host === null ? name : `${name} · ${child.host}`} context={ws.data.epic.title} epic={epic}
+    browser={window.dm.browser} terminal={false} backdrop={false} />
+}
+
+/** The selected root's chat (GUI or terminal), one of its threads, or a summoned agent's own chat, read in its own folder; a GUI chat shares its composer's images. */
 function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages }: {
   ws: WorkspaceHandle
   place: ChatPlace
@@ -256,7 +278,8 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
   const named = (id: string): string | undefined => nodes.find((node) => node.id === id)?.name
   const name = place.name ?? named(chat.id) ?? chat.title
   if (threadId !== null) {
-    return <ThreadView ws={ws} place={place} owner={chat} ownerName={name} threadId={threadId} name={named(threadId) ?? 'Subagent'} items={items} />
+    return <ThreadPane ws={ws} place={place} owner={chat} ownerName={name} thread={nodes.find((node) => node.id === threadId)} threadId={threadId}
+      items={items} epic={epic} />
   }
   if (chat.surface === 'gui') {
     return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}

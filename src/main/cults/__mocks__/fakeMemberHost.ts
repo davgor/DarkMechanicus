@@ -1,16 +1,20 @@
 /**
  * The cult member host (`cultMemberHost.ts`) with no processes, for the cult rig: a start issues the member's grant
  * through the real chat grants (bound to the launch's generation, stored on the chat record), writes its rules, and runs
- * a fake member with a pid, a generation and the OMP rpc-ui command line the GUI host launches. It records every start,
- * graceful end, kill and resume; a test ends a member with `exit`. Not shipped.
+ * a fake member with a pid, a generation and the command line the GUI host launches (OMP rpc-ui, or `agy acp` for an
+ * Antigravity chat). It records every start, graceful end, kill, resume and control action main applied (an Antigravity
+ * member's: `shutdown` ends it gracefully, as `CultMemberHost.applyControl` does); a test ends a member with `exit`.
+ * Not shipped.
  */
 import { DomainError } from '../../../core/errors'
 import type { ChatRecord } from '../../../shared/agents/chat'
+import type { CultAgent } from '../../../shared/cults/cult'
 import type { ChatGrants } from '../../agents/chatGrants'
 import { mailboxChat } from '../../agents/chatMailboxOperations'
 import type { ChatStore } from '../../agents/chatStore'
 import type { FakeClock } from '../../terminals/__mocks__/terminalSessionsRig'
 import { ompFilePaths } from '../../terminals/ompSession'
+import type { CultControlRequest } from '../cultControl'
 import type { CultMemberHost, CultMemberLaunch } from '../cultMemberHost'
 import { writeCultRules } from '../cultRules'
 
@@ -56,6 +60,10 @@ export class FakeMemberHost implements CultMemberHost {
   readonly ended: string[] = []
   readonly killed: string[] = []
   readonly resumed: string[] = []
+  /** Every control action main applied to an Antigravity member, in order. */
+  readonly applied: { chatId: string; action: CultControlRequest['action'] }[] = []
+  /** The host each started chat runs on. */
+  private readonly agents = new Map<string, CultAgent>()
   /** Runs right after each start, as the program starting; a test plays a CLI that exits at once with it. */
   onStart: (member: FakeMember) => void = () => {}
   private failure: string | null = null
@@ -89,7 +97,9 @@ export class FakeMemberHost implements CultMemberHost {
       throw new DomainError('invalid_input', `The chat is not a ${input.cultRole} of a cult run.`)
     }
     this.starts.push(chat.id)
-    await writeCultRules(this.deps.userData, chat.id, input.rules)
+    const agent: CultAgent = chat.agent === 'antigravity' ? 'antigravity' : 'omp'
+    this.agents.set(chat.id, agent)
+    await writeCultRules(this.deps.userData, chat.id, input.rules, agent)
     if (this.failure !== null) {
       const message = this.failure
       this.failure = null
@@ -115,6 +125,23 @@ export class FakeMemberHost implements CultMemberHost {
     if (live === undefined) return
     live.kills += 1
     live.exit({ exitCode: 137, signal: 9 })
+  }
+
+  /** As the real host: an Antigravity member's action is applied by main (recorded; `shutdown` ends it gracefully). */
+  async applyControl(chatId: string, request: CultControlRequest): Promise<boolean> {
+    if (this.agents.get(chatId) !== 'antigravity') return false
+    if (!this.live.has(chatId)) return true
+    this.applied.push({ chatId, action: request.action })
+    if (request.action === 'shutdown') await this.endGracefully(chatId)
+    return true
+  }
+
+  agentOf(chatId: string): CultAgent {
+    return this.agents.get(chatId) ?? 'omp'
+  }
+
+  isBusy(): boolean {
+    return false
   }
 
   async resume(chatId: string): Promise<boolean> {
@@ -169,15 +196,15 @@ export class FakeMemberHost implements CultMemberHost {
   private async launch(chat: ChatRecord, input: FakeMember['start']): Promise<Live> {
     const folder = chat.folder!
     const grant = {
-      role: chat.role, allowSave: chat.allowSave, label: `Skitarii · ${chat.title}`.slice(0, 120), cultMember: true,
+      role: chat.role, allowSave: chat.allowSave, label: `${chat.agent === 'antigravity' ? 'Antigravity' : 'Skitarii'} · ${chat.title}`.slice(0, 120), cultMember: true,
       ...(chat.cultRole === 'magos' ? { runSave: false } : {})
     }
-    const issued = await this.deps.grants.issueChatCli(folder, grant, { ...mailboxChat(chat), kind: 'omp' })
+    const issued = await this.deps.grants.issueChatCli(folder, grant, { ...mailboxChat(chat), kind: this.agentOf(chat.id) })
     const index = this.members.length + 1
     const generation = `generation-${index}`
     await this.deps.grants.bindChatGrant(issued.grantId, { folder, chatId: chat.id, generation })
     this.deps.store.updateChat(chat, { grantIds: [issued.grantId], ...(issued.endpointId === null ? {} : { endpointId: issued.endpointId }) })
-    const args = ['--mode', 'rpc-ui', '--cwd', folder, '--session-dir', ompFilePaths(this.deps.userData, chat.id).sessionDir,
+    const args = this.agentOf(chat.id) === 'antigravity' ? ['acp'] : ['--mode', 'rpc-ui', '--cwd', folder, '--session-dir', ompFilePaths(this.deps.userData, chat.id).sessionDir,
       ...(chat.model === null ? [] : ['--model', chat.model])]
     const live: Live = {
       chatId: chat.id, pid: 40_000 + index, generation, spec: { args, cwd: folder, env: issued.cli.env }, start: input,

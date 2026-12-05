@@ -39,6 +39,24 @@ function derive(items: ChatItem[], extra: { needsYou?: ReadonlySet<string>; root
   return chatAgentNodes({ root: extra.root ?? root, items, savedTickets, needsYou: extra.needsYou })
 }
 
+describe('chatAgentNodes summoned agents', () => {
+  it('gives a thread that is a chat of its own that chat id and its host label, and a CLI subagent neither', () => {
+    const nodes = derive([
+      thread('child:chat_9', 'Acolyte:DM-9 lint', callsign('Acolyte', 'DM-9'), { childChatId: 'chat_9', childHost: 'antigravity' } as Partial<ChatItem>),
+      thread('child:chat_10', 'Servitor scout', callsign('Servitor', null), { childChatId: 'chat_10', childHost: 'omp' } as Partial<ChatItem>),
+      thread('child:chat_11', 'Servitor older', callsign('Servitor', null), { childChatId: 'chat_11' } as Partial<ChatItem>),
+      thread('t1', 'Acolyte:DM-1 Add retry banner', callsign('Acolyte', 'DM-1'))
+    ])
+    expect(nodes.map(({ name, child }) => ({ name, child }))).toEqual([
+      { name: 'Magos', child: undefined },
+      { name: 'Acolyte:DM-9', child: { chatId: 'chat_9', host: 'Antigravity' } },
+      { name: 'Servitor', child: { chatId: 'chat_10', host: 'Skitarii' } },
+      { name: 'Servitor', child: { chatId: 'chat_11', host: null } },
+      { name: 'Acolyte:DM-1', child: undefined }
+    ])
+  })
+})
+
 describe('chatAgentNodes naming', () => {
   it('nests stamped threads under the record-named root by threadId', () => {
     const nodes = derive([
