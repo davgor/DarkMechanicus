@@ -405,30 +405,23 @@ export const MAX_STAGE_HEIGHT = 1080
 export const MIN_SCENE_UNIT = 0.3
 
 /**
- * Pixels per scene unit on a `width` x `height` stage whose scene spans `span` px of it: the stage height (at most
- * `MAX_STAGE_HEIGHT`) over `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop
- * raises the floor line, by the room above it for the platforms.
- */
-function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
-  const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
-  return Math.min(Math.min(height, MAX_STAGE_HEIGHT) / map.designHeight, span / map.minWidth, floorY / headroom(map))
-}
-
-/**
  * Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. The backdrop covers
- * the whole stage and sets the floor line; the scene itself spans `region` (the whole stage by default), and its
- * coordinates start at the region's left edge (`SceneLayout.x` on the stage). `maxUnit` (a short chat's floor band,
- * `AnticsStage.tsx`) caps the scene's own unit (`sceneUnit`), never raising it: the scene shrinks as a whole, its props,
+ * the whole reference stage and sets the default floor line. `floorY` translates that line while preserving the
+ * reference scale, unless the platforms need a smaller unit to fit above the actual floor. The scene spans `region`
+ * (the whole width by default); its x coordinates are local to that column. `maxUnit` (a short chat's floor band,
+ * `AnticsStage.tsx`) caps the scene's own unit, never raising it: the scene shrinks as a whole, its props,
  * dooders and `STATION_GAP` by the same factor, while the backdrop, its floor line and the floor spread stay as they
  * are, so every station the scene's own unit keeps still fits.
  */
-export function layoutScene(map: SceneMap, viewport: { width: number; height: number; maxUnit?: number },
+export function layoutScene(map: SceneMap, viewport: { width: number; height: number; floorY?: number; maxUnit?: number },
   region: { x: number; width: number } = { x: 0, width: viewport.width }): SceneLayout {
-  const { height } = viewport
   const width = region.width
-  const backdropHeight = Math.max(viewport.width / map.backdrop.aspect, height)
-  const floorY = height - (1 - map.backdrop.floor) * backdropHeight
-  const own = sceneUnit(map, viewport, width)
+  const backdropHeight = Math.max(viewport.width / map.backdrop.aspect, viewport.height)
+  const defaultFloor = viewport.height - (1 - map.backdrop.floor) * backdropHeight
+  const floorY = viewport.floorY ?? defaultFloor
+  const height = viewport.height + (floorY - defaultFloor)
+  const own = Math.min(Math.min(viewport.height, MAX_STAGE_HEIGHT) / map.designHeight, width / map.minWidth,
+    Math.min(floorY, defaultFloor) / headroom(map))
   const unit = Math.min(own, viewport.maxUnit ?? own)
   const spread = Math.max(own, Math.min(1, width / map.minWidth))
   const stage: Stage = { map, width, height, unit, spread, gap: STATION_GAP * unit / own, floorY, placed: new Map(), stations: [] }

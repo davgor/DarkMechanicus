@@ -41,8 +41,10 @@ z-index inside a pane keep their place in the page. Its `data-antics-*` attribut
 harness and the captures read.
 
 **The scene column.** On the epic Agent tab the scene is laid out over the centre column (`.eap-centre`), so no station
-stands under the rail; anywhere else it spans the whole surface. The backdrop still covers the whole stage, rail
-included (CSS `cover`, bottom-aligned on the laid-out stage height).
+stands under the rail; anywhere else it spans the whole surface. The backdrop is sized to cover the whole reference
+stage, rail included, with the empty three-line composer at its normal bottom edge. Pasting or removing screenshots,
+dragging the composer's height or docking a card moves the backdrop and floor together without zooming. The scene
+keeps its scale unless the actual room above the floor or the transcript's minimum height requires a smaller one.
 
 **The floor line and the floor band (DM-1084, re-anchored by DM-1176).** With a composer or a card docked above it
 (`FLOOR_EDGES`: `.chat-composer`, `.agent-prompt`, `.todo-card`, outside a rail), the scene's floor line rests on the
@@ -84,11 +86,10 @@ exception is the epic tab with a card docked at 1024x768: its pane is already ab
 [Known gaps](#known-gaps)). Without a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the
 activity line has no plate and the chat lays out as before. With Antics on the transcript is shorter by the band.
 
-**Measuring.** The stage measures once on mount, then on the trailing edge of each burst of changes
-(`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column, the floor edges and the activity
-line, and a `MutationObserver` that notices a card docking or leaving or the activity line showing or going. An
-unchanged size keeps the layout. A docked card lifts the floor line, a floor-only move (below), when the unit stays;
-on a stage the band shrinks, docking or leaving also changes the unit, so it is a carried relayout instead.
+**Measuring.** The stage measures on mount and follows changes before paint: a `ResizeObserver` watches the surface,
+epic centre column, floor edges and activity line; a `MutationObserver` notices cards and activity lines arriving or
+leaving. A floor-only move preserves ongoing tasks. A window resize can change the reference scale, and if a docked
+card leaves too little room, the band still fits the scene to the available space.
 
 **Relayout never restarts the scene.** `nextScene` compares the new layout with the running one:
 
@@ -113,8 +114,8 @@ spot. `loadSceneMap` validates it with zod plus cross-reference checks (unique i
 a door). Nothing in it is an image pixel (each image's aspect and alpha > 16 box are fractions of its own size), so the
 display-size downscale left it valid.
 
-- **The unit.** `sceneUnit` = `min(min(stage height, MAX_STAGE_HEIGHT) / designHeight, span / minWidth, room above the
-  floor line / headroom)`, with `designHeight` 900 and `minWidth` 1000. `MAX_STAGE_HEIGHT` is 1080, so **one unit is at
+- **The unit.** `min(min(reference stage height, MAX_STAGE_HEIGHT) / designHeight, span / minWidth, room above the
+  higher of the reference and actual floor lines / headroom)`, with `designHeight` 900 and `minWidth` 1000. `MAX_STAGE_HEIGHT` is 1080, so **one unit is at
   most 1.2 px** (DM-1087): a taller window keeps the 1920×1080 scene instead of growing it, so no layer is drawn above
   its committed size or with less relative blur than the contrast proof covers. A stage may cap it lower (`maxUnit`,
   down to `MIN_SCENE_UNIT`, 0.3 px) for a short chat's floor band; the cap never raises it.

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import sceneJson from '../assets/antics/scene/scene.json'
+import { DEFAULT_HEIGHT } from '../agentChat/ComposerResize'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
 import { AnticsBubbles, placeBubble, useBubble } from './AnticsBubble'
@@ -25,13 +26,13 @@ const MAP = loadSceneMap(sceneJson)
 export const STILL_STEPS = 240
 
 /**
- * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands on the
- * composer or the card docked above it, the stage's lower part behind them), `band` the floor band's height, 0 when
- * closed, `tier` how far it opened (`BandTier`), `x`/`span` the visible column the scene is laid out over (the epic
- * Agent tab's centre column, never under its rail; the whole stage elsewhere), `unit` the scene unit cap the band asked
+ * The scene's stage on its surface: `height` is its reference height with the default, empty composer. `floorY` moves
+ * the floor onto the actual composer or docked card without resizing the art. With no floor edge, the backdrop sets
+ * the floor. `band` is the floor band's height, 0 when closed, `tier` how far it opened, `x`/`span` the visible column
+ * (the epic Agent tab's centre column, never under its rail; the whole stage elsewhere), `unit` the scene unit cap the band asked
  * for (null: the scene's own unit) and `shrink` whether it shrank the scene to open the props tier (`Shrink`).
  */
-interface Size { width: number; height: number; band: number; tier: BandTier; x: number; span: number; unit: number | null; shrink: Shrink }
+interface Size { width: number; height: number; floorY?: number; band: number; tier: BandTier; x: number; span: number; unit: number | null; shrink: Shrink }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -118,7 +119,16 @@ function measureStage(surface: HTMLElement): Size {
   const top = surface.getBoundingClientRect().top + surface.clientTop
   const floorY = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top) - FLOOR_GAP
   if (floorY <= 0) return whole
-  const shut: Size = { ...whole, height: stageHeightFor(MAP, width, floorY) }
+  // The textarea's bottom is anchored by the controls below it. Reconstruct the top of the empty, default-height
+  // composer there: pasted chips and other notices above the textarea must not count, not even on the first measure.
+  const input = centre(surface, '.chat-composer > .chat-composer-input')[0]
+  let referenceFloor = floorY
+  if (input !== undefined) {
+    const composer = input.parentElement!
+    const inset = composer.clientTop + parseFloat(getComputedStyle(composer).paddingTop)
+    referenceFloor = Math.round(input.getBoundingClientRect().bottom - DEFAULT_HEIGHT - inset - top) - FLOOR_GAP
+  }
+  const shut: Size = { ...whole, height: stageHeightFor(MAP, width, referenceFloor), floorY }
   const band = centre(surface, '.antics-band')[0]
   const pane = centre(surface, '.agent-chat-scroll')[0]
   const layout = band === undefined || pane === undefined ? null : sceneLayout(shut)
@@ -171,7 +181,7 @@ function shrunkStage(shut: Size, natural: SceneLayout, room: BandRoom): Size | n
   return null
 }
 
-const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
+const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.floorY === b.floorY && a.band === b.band
   && a.tier === b.tier && a.x === b.x && a.span === b.span && a.unit === b.unit && a.shrink === b.shrink
 
 /**
@@ -239,7 +249,7 @@ function useStageShown(stage: RefObject<HTMLElement>): boolean {
 function sceneLayout(size: Size): SceneLayout | null {
   if (size.span <= 0 || size.height <= 0) return null
   try {
-    return layoutScene(MAP, { width: size.width, height: size.height, ...(size.unit === null ? {} : { maxUnit: size.unit }) }, { x: size.x, width: size.span })
+    return layoutScene(MAP, { width: size.width, height: size.height, floorY: size.floorY, ...(size.unit === null ? {} : { maxUnit: size.unit }) }, { x: size.x, width: size.span })
   } catch {
     return null
   }
@@ -506,12 +516,11 @@ function useFloorBand(stage: RefObject<HTMLElement>, band: number): void {
 }
 
 /**
- * The backdrop's CSS `cover` over the whole stage (rail included), bottom-aligned on the laid-out stage height (which may
- * run below the surface's box).
+ * Cover the reference stage (rail included) and translate the image with the actual floor line.
  */
 function backdropStyle(size: Size, layout: SceneLayout | null): { backgroundSize?: string; backgroundPosition?: string } {
   if (layout === null) return {}
-  const height = Math.max(size.width / MAP.backdrop.aspect, layout.height)
+  const height = Math.max(size.width / MAP.backdrop.aspect, size.height)
   return { backgroundSize: `${height * MAP.backdrop.aspect}px ${height}px`, backgroundPosition: `center ${layout.height - height}px` }
 }
 
