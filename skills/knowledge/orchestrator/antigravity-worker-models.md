@@ -9,7 +9,7 @@ priority: 85
 
 In Antigravity, do not type the catalog: your kickoff names `host-catalog.json`, written by the app with Antigravity's models as `agy/<id>` and, when Skitarii is signed in, its models as `provider/id`. Pass it to `register_host` through `dm_call` as written, with `canSelectWorkerModel: true`.
 
-Your `invoke_subagent` cannot choose a model, so start each claimed worker with `summon_agent` on the claimed model's host: `host: 'antigravity'` for an `agy/` id (`model` is the id without `agy/`), `host: 'omp'` (Skitarii) for any other (`model` is the `provider/id`). Pass the claimed `effort`, `label` `<Role>:<KEY> <purpose>`, and the claim packet with the worker guidance in `prompt`:
+Your native subagent tool cannot choose a model, so start each claimed worker with `summon_agent` on the claimed model's host: `host: 'antigravity'` for an `agy/` id (`model` is the id without `agy/`), `host: 'omp'` (Skitarii) for any other (`model` is the `provider/id`). Pass the claimed `effort`, `label` `<Role>:<KEY> <purpose>`, and the claim packet with the worker guidance in `prompt`:
 
 `summon_agent {"host": "omp", "model": "anthropic/claude-haiku-5-5", "effort": "low", "label": "Acolyte:DM-12 implement the parser", "prompt": "<packet and guidance>"}`
 
