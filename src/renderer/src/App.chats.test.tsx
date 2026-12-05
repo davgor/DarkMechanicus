@@ -200,6 +200,22 @@ describe('App new chat: a Skitarii model and effort', () => {
     }]])
   })
 
+  it('leaves model and thinking unset on Default', async () => {
+    connectSkitarii()
+    await clickNewChat()
+    await submitFirstPrompt()
+    expect(h.dm.chats.callsOf('create')).toEqual([[{ folder: '/a', agent: 'omp', model: null, role: 'orchestrator', allowSave: true, firstPrompt: FIRST_PROMPT }]])
+  })
+
+  it('asks no model of a Claude Code chat here', async () => {
+    connectClaude()
+    await clickNewChat()
+    expect(screen.queryByRole('button', { name: /^Model: / })).toBeNull()
+    expect((h.dm.agentChat as FakeAgentChat).callsOf('models')).toEqual([])
+  })
+})
+
+describe('App new chat: an Antigravity model and effort', () => {
   it('creates an Antigravity Magos on the bare base id and effort chosen: Gemini 4 Neon, XHigh', async () => {
     h.dm.agents = [agentView({ kind: 'antigravity' })]
     h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: 'x' }
@@ -218,20 +234,6 @@ describe('App new chat: a Skitarii model and effort', () => {
     expect(h.dm.chats.callsOf('create')).toEqual([[{
       folder: '/a', agent: 'antigravity', model: 'gemini-4-neon', thinking: 'xhigh', role: 'orchestrator', allowSave: true, firstPrompt: FIRST_PROMPT
     }]])
-  })
-
-  it('leaves model and thinking unset on Default', async () => {
-    connectSkitarii()
-    await clickNewChat()
-    await submitFirstPrompt()
-    expect(h.dm.chats.callsOf('create')).toEqual([[{ folder: '/a', agent: 'omp', model: null, role: 'orchestrator', allowSave: true, firstPrompt: FIRST_PROMPT }]])
-  })
-
-  it('asks no model of a Claude Code chat here', async () => {
-    connectClaude()
-    await clickNewChat()
-    expect(screen.queryByRole('button', { name: /^Model: / })).toBeNull()
-    expect((h.dm.agentChat as FakeAgentChat).callsOf('models')).toEqual([])
   })
 })
 
