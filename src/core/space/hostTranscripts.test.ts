@@ -161,6 +161,7 @@ describe('DM-1240: Antigravity transcript (sample from the integration probe, do
   })
 })
 
+const AGY_MAIN = fixture('antigravity/main-session.transcript.jsonl')
 const row = (step: number, sec: number, patch: Record<string, unknown>): Record<string, unknown> => ({ step_index: step, source: 'MODEL', status: 'DONE', created_at: new Date(T0 + sec * 1000).toISOString(), ...patch })
 const call = (name: string, args: Record<string, string>) => ({ name, args })
 const planner = (step: number, sec: number, calls: unknown[]): Record<string, unknown> => row(step, sec, { type: 'PLANNER_RESPONSE', model: 'm', input_tokens: 1, cache_read_tokens: 0, output_tokens: 1, tool_calls: calls })
@@ -198,7 +199,7 @@ describe('DM-1240: Antigravity claims and subagent threads', () => {
 
   it('reads a subagent conversation as a thread of main, named by its file; an open step keeps the last span open; ask_question is waiting', () => {
     const sub = jsonl([row(0, 0, { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: `${ATTEMPT_A}.secretA` }), planner(1, 1, [call('ask_question', {})]), row(2, 100, { type: 'GENERIC', status: 'RUNNING' })])
-    const read = readAntigravityTranscript(MAIN, [{ name: 'worker-1.jsonl', text: sub }])
+    const read = readAntigravityTranscript(AGY_MAIN, [{ name: 'worker-1.jsonl', text: sub }])
     expect(read.threads.map((thread) => [thread.name, thread.parent])).toEqual([['main', null], ['worker-1', 'main']])
     const worker = read.threads[1]
     expect(worker?.claims).toEqual([{ at: T0, attemptId: ATTEMPT_A }])
