@@ -193,6 +193,8 @@ export interface AgentChatSessions {
   detachGrant(chatId: string, grantId: string): boolean
   /** Tells `listener` the chat id of every GUI process that exits, however it ended; the returned function stops that. */
   onExit(listener: (chatId: string) => void): () => void
+  /** Tells `listener` the chat id of every turn that ends with the chat idle, and whether it ended normally (not stopped or failed); the returned function stops that. */
+  onIdle(listener: (chatId: string, completed: boolean) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
   /** Tells `listener` each status a GUI chat reports (`starting`, `busy`, `idle`, `exited`, ...); the returned function stops that. */
@@ -205,6 +207,8 @@ export interface AgentChatSessions {
 }
 interface Entry {
   chat: ChatRecord
+  /** The running turn was stopped or failed: set by its `turn_stopped` or `error` item, cleared when the next turn starts. */
+  turnBroken?: boolean
   status: AgentChatSnapshot['status']
   /** The detail of the status last emitted (a failed start's reason, an exit's stderr tail). */
   statusDetail?: string
@@ -430,6 +434,7 @@ class SessionManager {
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  private readonly idleListeners = new Set<(chatId: string, completed: boolean) => void>()
   private readonly statusListeners = new Set<(chatId: string, status: AgentChatSnapshot['status']) => void>()
   private disposing?: Promise<void>
 
@@ -453,22 +458,33 @@ class SessionManager {
     entry.toolCalls.set(event.item.id, event.item)
     return { ...event, item: withToolImages(event.item, entry.toolImages.get(event.item.id)) }
   }
+  private statusChanged(entry: Entry, status: AgentChatSnapshot['status'], detail: string | undefined): void {
+    const wasBusy = entry.status === 'busy'
+    entry.status = status
+    entry.statusDetail = detail
+    // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
+    if (status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
+    if (status === 'idle') {
+      entry.turnActive = false
+      this.clearInterrupt(entry)
+    }
+    this.watchStall(entry)
+    this.tellStatus(entry.chat.id, status)
+    if (status === 'busy') entry.turnBroken = false
+    if (status === 'idle' && wasBusy) {
+      for (const listener of this.idleListeners) {
+        try { listener(entry.chat.id, entry.turnBroken !== true) } catch { /* A listener's failure is its own. */ }
+      }
+    }
+  }
   private emit(entry: Entry, event: OmpEvent): void {
     if (event.type === 'pending') return // The registry publishes only the FIFO head.
     const safe = mask(this.stamped(entry, this.withHeldImages(entry, event)))
-    if (safe.type === 'item') this.deps.store.appendItems(entry.chat, [safe.item])
-    if (safe.type === 'status') {
-      entry.status = safe.status
-      entry.statusDetail = safe.detail
-      // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
-      if (safe.status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
-      if (safe.status === 'idle') {
-        entry.turnActive = false
-        this.clearInterrupt(entry)
-      }
-      this.watchStall(entry)
-      this.tellStatus(entry.chat.id, safe.status)
+    if (safe.type === 'item') {
+      this.deps.store.appendItems(entry.chat, [safe.item])
+      if (safe.item.kind === 'error' || safe.item.kind === 'turn_stopped') entry.turnBroken = true
     }
+    if (safe.type === 'status') this.statusChanged(entry, safe.status, safe.detail)
     if (safe.type === 'queued') entry.queued = safe.count
     if (safe.type === 'todos') {
       if (safe.phases.length) entry.todos.set(safe.threadId, safe.phases)
@@ -1940,6 +1956,10 @@ class SessionManager {
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onIdle(listener: (chatId: string, completed: boolean) => void): () => void {
+    this.idleListeners.add(listener)
+    return () => { this.idleListeners.delete(listener) }
+  }
   onStatus(listener: (chatId: string, status: AgentChatSnapshot['status']) => void): () => void {
     this.statusListeners.add(listener)
     return () => { this.statusListeners.delete(listener) }
@@ -2035,6 +2055,6 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener),
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener), onIdle: listener => manager.onIdle(listener),
     onStatus: listener => manager.onStatus(listener), childThread: (parent, item, claimPrompt) => manager.childThread(parent, item, claimPrompt) }
 }

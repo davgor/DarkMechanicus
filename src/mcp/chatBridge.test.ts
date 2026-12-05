@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { PassThrough, type Readable } from 'node:stream'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
@@ -8,10 +9,13 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DM_CLIENT_DESCRIPTOR_ENV, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
+import { DM_CLIENT_DESCRIPTOR_ENV, type DmClient, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
+import { CONTACT_DESCRIPTION, declaredText, queuedText, STALE_TEXT, UNAVAILABLE_TEXT, WAIT_DESCRIPTION } from '../../resources/skitarii/extension/humanWait'
+import { humanWaitCurrent, removeHumanWait } from '../../resources/skitarii/extension/humanWaitLease'
 import { DM_CALL_DATA_NOTE } from '../../resources/skitarii/extension/contextDelivery'
 import { mailTools } from '../../resources/skitarii/extension/messaging'
 import { removeScratch } from '../test/removeScratch'
+import { humanWaitTools, type HumanWaitControl } from './humanWaitTools'
 import { bridgeUnavailable, JSON_SCHEMA_TYPES, runChatBridgeIfEntry, startChatBridge, type BridgeProcess } from './chatBridge'
 
 const TOKEN = `dmg_${'b2'.repeat(32)}`
@@ -39,7 +43,7 @@ afterEach(async () => {
 })
 
 /** A folder with the fake `dm` as `cli.js` and a launch descriptor for it, as main writes one. */
-function scratch(mailbox = false) {
+function scratch(recoveryAddress?: string, mailbox = false) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm chat bridge ')))
   cleanups.push(() => removeScratch(root))
   const folder = join(root, 'repo')
@@ -52,7 +56,8 @@ function scratch(mailbox = false) {
   const descriptor = join(dir, `${GENERATION}.json`)
   writeFileSync(descriptor, JSON.stringify({
     version: 1, chatId: CHAT, generation: GENERATION, folder, command: process.execPath, args: [cli, '--repo', folder],
-    cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP'], ...(mailbox ? { mailbox: true } : {})
+    cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP'],
+    ...(recoveryAddress === undefined ? {} : { recoveryAddress }), ...(mailbox ? { mailbox: true } : {})
   }))
   return { root, descriptor }
 }
@@ -76,7 +81,7 @@ describe('the chat bridge with a descriptor and a grant', () => {
     const { client, logs } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
     const extension = mailTools({} as never, JSON_SCHEMA_TYPES).find((tool) => tool.name === 'dm_call')!
     const { tools } = await client.listTools()
-    expect(tools).toEqual([{ name: 'dm_call', description: extension.description, inputSchema: extension.parameters }])
+    expect(tools[0]).toEqual({ name: 'dm_call', description: extension.description, inputSchema: extension.parameters })
     expect(tools[0]!.inputSchema).toMatchObject({ type: 'object', required: ['command'], additionalProperties: false, properties: { args: { type: 'object' } } })
     expect(client.getServerVersion()).toEqual({ name: 'darkmechanicus', version: '1.2.3' })
     expect(logs).toEqual([])
@@ -141,19 +146,19 @@ describe('the chat bridge of a mailbox holder', () => {
   const SEND = { to: 'me_peer', body: 'hello', clientMessageId: 'msg-1' }
 
   it('lists the five mail tools with the extension\'s own definitions beside dm_call, and only for a holder', async () => {
-    const holder = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const holder = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, true).descriptor, DM_SESSION_TOKEN: TOKEN })
     const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
     const extension = mailTools({} as never, JSON_SCHEMA_TYPES).filter((tool) => MAIL.includes(tool.name))
     const { tools } = await holder.client.listTools()
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL].sort())
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL, 'wait_for_human', 'contact_waiting_human'].sort())
     for (const tool of extension) {
       expect(tools.find((listed) => listed.name === tool.name)).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.parameters })
     }
-    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call'])
+    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
   })
 
   it('runs each mail tool as its dm command with the given arguments', async () => {
-    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, true).descriptor, DM_SESSION_TOKEN: TOKEN })
     const calls: [string, Record<string, unknown>, string][] = [
       ['dm_agent_identity', {}, 'get_agent_identity'],
       ['dm_agent_peers', { limit: 5, role: 'worker' }, 'list_agent_peers'],
@@ -171,7 +176,7 @@ describe('the chat bridge of a mailbox holder', () => {
 
   it('refuses a 17 KiB body with the size message and runs no command', async () => {
     const spawn = vi.fn<DmClientDeps['spawn']>((command, args, options) => nodeSpawn(command, args, options))
-    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, true).descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
     const refused = await client.callTool({ name: 'dm_message_send', arguments: { ...SEND, body: 'x'.repeat(17 * 1024) } })
     expect(refused.isError).toBe(true)
     expect(textOf(refused)).toMatch(/16 KiB|body/)
@@ -260,7 +265,7 @@ describe('the chat bridge entry', () => {
     send({ id: 2, method: 'tools/list' })
     await vi.waitFor(() => expect(lines.map(line => line.id)).toEqual([1, 2]))
     expect(lines[0]!.result!.serverInfo).toEqual({ name: 'darkmechanicus', version: '9.8.7' })
-    expect(lines[1]!.result!.tools!.map(tool => tool.name)).toEqual(['dm_call'])
+    expect(lines[1]!.result!.tools!.map(tool => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
     expect([...fake.signals.keys()]).toEqual(['SIGINT', 'SIGTERM'])
     stdin.end()
     await vi.waitFor(() => expect(fake.exits).toEqual([0]))
@@ -287,5 +292,134 @@ describe('the chat bridge entry', () => {
     runChatBridgeIfEntry(join(root, 'out', 'main', 'chatBridge.js'), fake.proc)
     await vi.waitFor(() => expect(fake.exits).toEqual([1]))
     expect(stderr).toContain('Dark Mechanicus chat bridge: the server could not start.')
+  })
+})
+
+const WAKE_ID = '123e4567-e89b-42d3-a456-426614174000'
+const REQUEST = { question: 'Approve the blue fixture rollout?', why: 'Deployment may not start until you approve the target.' }
+
+function waitRig(control: HumanWaitControl) {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm human wait ')))
+  cleanups.push(() => removeScratch(home))
+  const run = vi.fn<DmClient['run']>(async (_command, input) => ({ ok: true, data: { questionId: (input as { waitId: string }).waitId, state: 'queued' } }))
+  const tools = new Map(humanWaitTools({ client: { run }, control: vi.fn(control), env: { DARKMECHANICUS_HOME: home }, types: JSON_SCHEMA_TYPES }).map((tool) => [tool.name, tool]))
+  const call = (name: string, args: unknown) => tools.get(name)!.call(args, new AbortController().signal)
+  const lease = (id: string) => humanWaitCurrent(home, id)
+  return { home, run, tools, call, lease }
+}
+const accept: HumanWaitControl = async (args) => ('waitId' in args ? { ok: true, data: REQUEST } : { ok: true, data: { registered: true } })
+
+describe('the human-wait tools', () => {
+  it('lists both tools with the extension\'s names, descriptions and parameters', async () => {
+    const { descriptor } = scratch()
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    const { tools } = await client.listTools()
+    expect(tools.map((tool) => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
+    expect(tools[1]).toMatchObject({ description: WAIT_DESCRIPTION, inputSchema: { type: 'object', required: ['question', 'why'], additionalProperties: false, properties: { question: { maxLength: 1500 }, why: { maxLength: 1500 } } } })
+    expect(tools[2]).toMatchObject({ description: CONTACT_DESCRIPTION, inputSchema: { required: ['waitId'], properties: { waitId: { minLength: 36, maxLength: 36 } } } })
+  })
+
+  it('wait_for_human sends the human_wait operation with the trimmed request and answers with the extension\'s text', async () => {
+    const control = vi.fn<HumanWaitControl>(accept)
+    const r = waitRig(control)
+    const result = await r.tools.get('wait_for_human')!.call({ question: ` ${REQUEST.question} `, why: REQUEST.why }, new AbortController().signal)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toBe(declaredText(REQUEST.question, REQUEST.why))
+    expect(r.run).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a missing why', { question: 'q' }],
+    ['a blank question', { question: '  ', why: 'w' }],
+    ['a question over its bound', { question: 'q'.repeat(1501), why: 'w' }],
+    ['a non-object', 'text']
+  ])('wait_for_human refuses %s without calling main', async (_name, args) => {
+    const control = vi.fn<HumanWaitControl>(accept)
+    const tool = humanWaitTools({ client: { run: vi.fn() }, control, env: {}, types: JSON_SCHEMA_TYPES })[0]!
+    const result = await tool.call(args, new AbortController().signal)
+    expect(result.isError).toBe(true)
+    expect(control).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['busy', 'already has an outstanding human request'],
+    ['operation_unavailable', 'Only an active main chat'],
+    ['timeout', 'could not be recorded']
+  ])('wait_for_human reports main\'s %s refusal', async (code, text) => {
+    const r = waitRig(async () => ({ ok: false, error: { source: 'dm', code, message: 'x' } }))
+    const result = await r.call('wait_for_human', REQUEST)
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain(text)
+  })
+
+})
+
+describe('contact_waiting_human', () => {
+  it('contact_waiting_human with the current id opens the lease and runs ask_human with the waitId', async () => {
+    const r = waitRig(accept)
+    const result = await r.call('contact_waiting_human', { waitId: WAKE_ID })
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toBe(queuedText(WAKE_ID))
+    expect(r.run).toHaveBeenCalledExactlyOnceWith('ask_human', {
+      question: `${REQUEST.question}\n\nWhy this is blocking progress: ${REQUEST.why}`, responseRequired: true, humanEngaged: false, waitId: WAKE_ID
+    }, expect.any(AbortSignal))
+    expect(r.lease(WAKE_ID)).toBe(true)
+    removeHumanWait(r.home, WAKE_ID)
+    expect(r.lease(WAKE_ID)).toBe(false)
+  })
+
+  it.each([
+    ['not found', { ok: false, error: { source: 'dm', code: 'not_found', message: 'x' } }, STALE_TEXT],
+    ['unavailable', { ok: false, error: { source: 'dm', code: 'unauthorized', message: 'x' } }, UNAVAILABLE_TEXT]
+  ] as const)('contact_waiting_human with an id main refuses (%s) runs nothing and opens no lease', async (_name, reply, text) => {
+    const r = waitRig(async () => reply)
+    const result = await r.call('contact_waiting_human', { waitId: WAKE_ID })
+    expect(result).toEqual({ content: [{ type: 'text', text }], isError: true })
+    expect(r.run).not.toHaveBeenCalled()
+    expect(r.lease(WAKE_ID)).toBe(false)
+  })
+
+  it('contact_waiting_human refuses a malformed id before asking main', async () => {
+    const control = vi.fn<HumanWaitControl>(accept)
+    const r = waitRig(control)
+    for (const args of [{ waitId: 'other' }, { waitId: WAKE_ID, extra: 1 }, {}]) {
+      expect(await r.call('contact_waiting_human', args)).toEqual({ content: [{ type: 'text', text: STALE_TEXT }], isError: true })
+    }
+    expect(r.run).not.toHaveBeenCalled()
+    expect(control).not.toHaveBeenCalled()
+  })
+
+  it('contact_waiting_human releases the lease when ask_human refuses', async () => {
+    const r = waitRig(accept)
+    r.run.mockResolvedValueOnce({ ok: false, error: { source: 'dm', code: 'operation_unavailable', message: 'x' } })
+    const result = await r.call('contact_waiting_human', { waitId: WAKE_ID })
+    expect(result).toEqual({ content: [{ type: 'text', text: UNAVAILABLE_TEXT }], isError: true })
+    expect(r.lease(WAKE_ID)).toBe(false)
+  })
+})
+
+describe('the human-wait tools over the desktop control pipe', () => {
+  it('sends human_wait with the launch grant to the descriptor\'s pipe and reads main\'s refusal', async () => {
+    const frames: Record<string, unknown>[] = []
+    const server = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        const frame = JSON.parse(chunk.toString()) as Record<string, unknown>
+        frames.push(frame)
+        const reply = frames.length === 1 ? { ok: true, data: { registered: true } } : { ok: false, error: { code: 'busy', message: 'The chat naming transport is busy.' } }
+        socket.end(JSON.stringify({ version: 1, requestId: frame.requestId, ...reply }) + '\n')
+      })
+    })
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\dm-bridge-test-${process.pid}-${Date.now()}` : join(realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-bridge-pipe-'))), 'pipe')
+    await new Promise<void>((resolve) => server.listen(address, resolve))
+    cleanups.push(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
+    const { descriptor } = scratch(address)
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    const first = await client.callTool({ name: 'wait_for_human', arguments: REQUEST })
+    expect(first.isError).toBeUndefined()
+    const second = await client.callTool({ name: 'wait_for_human', arguments: REQUEST })
+    expect(second.isError).toBe(true)
+    expect(textOf(second)).toContain('already has an outstanding human request')
+    expect(frames[0]).toMatchObject({ version: 1, token: TOKEN, op: 'human_wait', args: REQUEST })
+    expect(textOf(first)).not.toContain(TOKEN)
   })
 })

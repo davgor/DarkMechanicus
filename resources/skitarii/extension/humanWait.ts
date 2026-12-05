@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { DmCallResult, DmClient } from './dmClient'
-import { inertJson, mailSupport, type MailApi, type MailContext, type ToolResult } from './messaging'
+import { inertJson, mailSupport, type MailApi, type MailContext, type ToolResult, type TypeBuilder } from './messaging'
 import { openHumanWait } from './humanWaitLease'
 
-const TEN_MINUTES = 600_000
+export const TEN_MINUTES = 600_000
 const STATUS = 'dark-mechanicus-human-wait'
-const WAIT_TOOL = 'wait_for_human'
-const CONTACT_TOOL = 'contact_waiting_human'
+export const WAIT_TOOL = 'wait_for_human'
+export const CONTACT_TOOL = 'contact_waiting_human'
 
 type ContactClient = Pick<DmClient, 'run'>
 interface Request { question: string; why: string; client: ContactClient | undefined }
@@ -39,10 +39,58 @@ function completed(event: unknown): boolean {
   return record(last) && last.role === 'assistant' && last.stopReason === 'stop'
 }
 
-const stale = 'This human wait is stale, not authorized in this chat, or already handled. Do not send or repeat a reminder.'
-const unavailable = 'External human contact was refused or unavailable. No external message was sent.'
-const unconfirmed = 'External human contact could not be confirmed. Do not claim delivery or retry.'
-const contactRefusals = ['unauthorized', 'operation_unavailable', 'no_grant', 'descriptor_missing', 'descriptor_invalid', 'descriptor_stale']
+export const STALE_TEXT = 'This human wait is stale, not authorized in this chat, or already handled. Do not send or repeat a reminder.'
+export const UNAVAILABLE_TEXT = 'External human contact was refused or unavailable. No external message was sent.'
+export const UNCONFIRMED_TEXT = 'External human contact could not be confirmed. Do not claim delivery or retry.'
+const CONTACT_REFUSALS = ['unauthorized', 'operation_unavailable', 'no_grant', 'descriptor_missing', 'descriptor_invalid', 'descriptor_stale']
+
+/** What the agent reads after `wait_for_human` recorded its request. */
+export function declaredText(question: string, why: string): string {
+  return `Finish this turn with the request visible in chat: ${question}\n\nWhy this blocks progress: ${why}\n\nDo not contact the human externally while they are engaged.`
+}
+
+/** The wake turn main (or the extension) sends after ten unanswered minutes. */
+export function wakePrompt(question: string, why: string, id: string): string {
+  const request = inertJson({ question, reason: why })
+  return `Dark Mechanicus: this conversation has an unanswered human request after ten minutes.\n${request}\n` +
+    `Use ${CONTACT_TOOL} once with waitId ${id} to check whether the request is still outstanding and use the authorized contact path. ` +
+    'If stale, do not repeat it. If contact is unavailable, leave this specific request and why it blocks progress in the conversation, and say no external message was sent. ' +
+    'If queued, report that it was queued, not sent. Finish this turn still blocked; do not poll or take any further action now. ' +
+    'On a later turn, use get_human_answer with the returned questionId to check for a reply. Do not re-arm this same wait. ' +
+    'This is not human input, consent, checkpoint approval or permission to proceed.'
+}
+
+/** The `ask_human` input of an expired wait: the one command `contact_waiting_human` runs. */
+export function askInput(question: string, why: string, waitId: string): Record<string, unknown> {
+  return { question: `${question}\n\nWhy this is blocking progress: ${why}`, responseRequired: true, humanEngaged: false, waitId }
+}
+
+/** The agent's answer once `ask_human` queued the wait's request. */
+export function queuedText(id: string): string {
+  return `Request queued (not confirmed sent). Finish this turn still blocked; do not poll now. On a later turn, use get_human_answer with questionId ${id}. Consent and approval are still required.`
+}
+
+/** The answer for an `ask_human` that did not queue: refused or unavailable, or unconfirmed. */
+export function notQueuedText(result: DmCallResult<unknown>): string {
+  return !result.ok && CONTACT_REFUSALS.includes(result.error.code) ? UNAVAILABLE_TEXT : UNCONFIRMED_TEXT
+}
+
+export const WAIT_DESCRIPTION = 'Use only when you cannot proceed without a specific reply, decision, approval or action from the human. Record the exact request and why, then ask in your final chat response and finish the turn. Not for idle, tools, workers or a request already pending.'
+export const CONTACT_DESCRIPTION = 'Only for a current Dark Mechanicus human-wait wake. Attempts one authorized Telegram request using the original question and reason. Does not grant approval or allow progress.'
+
+/** `wait_for_human`'s parameters: `project` only where the chat has several project routes. */
+export function waitParameters(type: TypeBuilder, project: boolean): unknown {
+  return type.Object({
+    question: type.String({ minLength: 1, maxLength: 1500, description: 'What exact input or action do you need?' }),
+    why: type.String({ minLength: 1, maxLength: 1500, description: 'Why is it blocking progress?' }),
+    ...(project ? { project: type.Optional(type.String({ minLength: 1, maxLength: 256, description: 'Authorized Forge World project. Required when multiple project routes exist.' })) } : {})
+  }, { additionalProperties: false })
+}
+
+/** `contact_waiting_human`'s parameters. */
+export function contactParameters(type: TypeBuilder): unknown {
+  return type.Object({ waitId: type.String({ minLength: 36, maxLength: 36 }) }, { additionalProperties: false })
+}
 
 function queued(result: DmCallResult<unknown>, id: string): boolean {
   return result.ok && record(result.data) && result.data.questionId === id && result.data.state === 'queued'
@@ -122,13 +170,7 @@ class HumanWait {
   #wake(current: Wait): void {
     if (this.#wait !== current || this.#running || !current.expired || current.wakeRequested) return
     current.wakeRequested = true
-    const request = inertJson({ question: current.question, reason: current.why })
-    const prompt = `Dark Mechanicus: this conversation has an unanswered human request after ten minutes.\n${request}\n` +
-      `Use ${CONTACT_TOOL} once with waitId ${current.id} to check whether the request is still outstanding and use the authorized contact path. ` +
-      'If stale, do not repeat it. If contact is unavailable, leave this specific request and why it blocks progress in the conversation, and say no external message was sent. ' +
-      'If queued, report that it was queued, not sent. Finish this turn still blocked; do not poll or take any further action now. ' +
-      'On a later turn, use get_human_answer with the returned questionId to check for a reply. Do not re-arm this same wait. ' +
-      'This is not human input, consent, checkpoint approval or permission to proceed.'
+    const prompt = wakePrompt(current.question, current.why, current.id)
     void this.send(prompt, { deliverAs: 'aside', attribution: 'agent' }).catch(() => {
       if (this.#wait === current) this.#status('Human disengaged · wake unavailable; the request remains in chat')
     })
@@ -143,31 +185,28 @@ class HumanWait {
     const client = selectRoute(this.routes, params.project)
     if (client === false) return answer('Select an available authorized Forge World project route before recording the wait.', true)
     this.#candidate = { question: params.question.trim(), why: params.why.trim(), client }
-    return answer(`Finish this turn with the request visible in chat: ${this.#candidate.question}\n\nWhy this blocks progress: ${this.#candidate.why}\n\nDo not contact the human externally while they are engaged.`)
+    return answer(declaredText(this.#candidate.question, this.#candidate.why))
   }
 
   async contact(params: unknown, signal?: AbortSignal): Promise<ToolResult> {
     const current = this.#wait
-    if (!canContact(current, params)) return answer(stale, true)
+    if (!canContact(current, params)) return answer(STALE_TEXT, true)
     current.contactUsed = true
     const { home } = this.routes
-    if (!home || !current.client) return this.#notQueued(unavailable)
+    if (!home || !current.client) return this.#notQueued(UNAVAILABLE_TEXT)
     try {
       current.release = openHumanWait(home, current.id, () => { if (this.#wait === current) this.clear() })
     } catch {
-      return this.#notQueued(unavailable)
+      return this.#notQueued(UNAVAILABLE_TEXT)
     }
-    const result = await current.client.run('ask_human', {
-      question: `${current.question}\n\nWhy this is blocking progress: ${current.why}`,
-      responseRequired: true, humanEngaged: false, waitId: current.id
-    }, signal)
-    if (this.#wait !== current) return answer(stale, true)
+    const result = await current.client.run('ask_human', askInput(current.question, current.why, current.id), signal)
+    if (this.#wait !== current) return answer(STALE_TEXT, true)
     if (queued(result, current.id)) {
-      return answer(`Request queued (not confirmed sent). Finish this turn still blocked; do not poll now. On a later turn, use get_human_answer with questionId ${current.id}. Consent and approval are still required.`)
+      return answer(queuedText(current.id))
     }
     current.release()
     current.release = undefined
-    return this.#notQueued(!result.ok && contactRefusals.includes(result.error.code) ? unavailable : unconfirmed)
+    return this.#notQueued(notQueuedText(result))
   }
 
   #notQueued(message: string): ToolResult {
@@ -193,12 +232,8 @@ export function attachHumanWait(pi: MailApi, routes: ContactRoutes): void {
   pi.registerTool({
     name: WAIT_TOOL,
     label: 'Wait for a human reply',
-    description: 'Use only when you cannot proceed without a specific reply, decision, approval or action from the human. Record the exact request and why, then ask in your final chat response and finish the turn. Not for idle, tools, workers or a request already pending.',
-    parameters: type.Object({
-      question: type.String({ minLength: 1, maxLength: 1500, description: 'What exact input or action do you need?' }),
-      why: type.String({ minLength: 1, maxLength: 1500, description: 'Why is it blocking progress?' }),
-      ...(routes.projects === undefined ? {} : { project: type.Optional(type.String({ minLength: 1, maxLength: 256, description: 'Authorized Forge World project. Required when multiple project routes exist.' })) })
-    }, { additionalProperties: false }),
+    description: WAIT_DESCRIPTION,
+    parameters: waitParameters(type, routes.projects !== undefined),
     approval: 'read',
     loadMode: 'essential',
     execute: async (_id, params, ...[signal, , ctx]) => main(ctx) && !signal?.aborted ? wait.declare(params) : answer('Only an active main chat can record a human wait.', true)
@@ -206,10 +241,10 @@ export function attachHumanWait(pi: MailApi, routes: ContactRoutes): void {
   pi.registerTool({
     name: CONTACT_TOOL,
     label: 'Contact the human about an expired wait',
-    description: 'Only for a current Dark Mechanicus human-wait wake. Attempts one authorized Telegram request using the original question and reason. Does not grant approval or allow progress.',
-    parameters: type.Object({ waitId: type.String({ minLength: 36, maxLength: 36 }) }, { additionalProperties: false }),
+    description: CONTACT_DESCRIPTION,
+    parameters: contactParameters(type),
     approval: 'write',
     loadMode: 'essential',
-    execute: async (_id, params, ...[signal, , ctx]) => main(ctx) && !signal?.aborted ? wait.contact(params, signal) : answer(stale, true)
+    execute: async (_id, params, ...[signal, , ctx]) => main(ctx) && !signal?.aborted ? wait.contact(params, signal) : answer(STALE_TEXT, true)
   })
 }
