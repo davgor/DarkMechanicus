@@ -17,6 +17,7 @@ import { attachWorldMessaging } from './worldMessaging'
 import { Skitarii, type MascotFrames, type SkitariiUi, type Timers } from './skitarii'
 import { attachHumanWait } from './humanWait'
 import { attachCultControl } from './cultControl'
+import { attachAgentSummon } from './agentSummon'
 import { attachCultStatus, cultStatusWriter } from './cultStatus'
 
 /** The slice of OMP's `ExtensionAPI` this extension uses (`packages/coding-agent/src/extensibility/extensions/types.ts`). */
@@ -150,5 +151,6 @@ export default async function skitariiExtension(pi: OmpApi): Promise<void> {
   if (world === null) attachCultControl(pi, PROCESS_TIMERS, process.env)
   const status = cult === undefined ? null : cultStatusWriter(process.env)
   if (status !== null) attachCultStatus(pi, status)
+  attachAgentSummon(pi, deps)
   attachDmClient(pi, client)
 }

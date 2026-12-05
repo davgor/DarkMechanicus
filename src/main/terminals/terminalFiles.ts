@@ -278,6 +278,8 @@ interface DmClientOptions {
   kind?: DmClientKind
   /** The grant is bound to a mailbox; an Antigravity chat bridge then serves the mail tools. */
   mailbox?: boolean
+  /** The chat may summon agents on other hosts: no parent and no cult role. */
+  summon?: boolean
 }
 
 /** The descriptor for one launch: the pinned runtime and folder, and the inherited names; never a grant. */
@@ -295,7 +297,8 @@ function dmClientDescriptor(options: Omit<DmClientOptions, 'userData'>): DmClien
     inherit: options.platform === 'win32' ? [...DM_CLIENT_INHERITED, ...DM_CLIENT_INHERITED_WINDOWS] : [...DM_CLIENT_INHERITED],
     ...(options.cli.env['DM_DESKTOP_PIPE'] === undefined ? {} : { recoveryAddress: options.cli.env['DM_DESKTOP_PIPE'] }),
     ...(options.cultRole === undefined ? {} : { cultRole: options.cultRole }),
-    ...(options.mailbox === true && options.kind === 'antigravity' ? { mailbox: true as const } : {})
+    ...(options.mailbox === true && options.kind === 'antigravity' ? { mailbox: true as const } : {}),
+    ...(options.summon === true ? { summon: true as const } : {})
   }
 }
 
@@ -329,15 +332,17 @@ export async function writeRecoveryClientDescriptor(options: Pick<DmClientOption
 
 /** Each world route keeps its own folder pin and token file; no grant is copied into the descriptor. */
 export async function writeWorldMailDescriptor(options: DmClientOptions & { reach: readonly ReachTarget[] }): Promise<string> {
+  const { summon, ...member } = options
   const path = dmClientDescriptorPath(options.userData, options.chatId, options.generation)
   const descriptor: WorldMailDescriptor = {
     version: 1, kind: 'forge-world', chatId: options.chatId, generation: options.generation, folder: options.folder,
     routes: options.reach.map(target => ({
       project: posix.basename(target.folder.replaceAll('\\', '/')),
       tokenFile: target.tokenFile,
-      descriptor: dmClientDescriptor({ ...options, folder: target.folder, cli: { ...options.cli, args: [...options.cli.args, '--repo', target.folder] } }),
+      descriptor: dmClientDescriptor({ ...member, folder: target.folder, cli: { ...options.cli, args: [...options.cli.args, '--repo', target.folder] } }),
     })),
     ...(options.cli.env.DM_DESKTOP_PIPE === undefined ? {} : { recoveryAddress: options.cli.env.DM_DESKTOP_PIPE }),
+    ...(summon === true ? { summon: true as const } : {}),
   }
   const earlier = await readdir(dirname(path)).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -380,11 +385,18 @@ export interface LaunchDmClientOptions {
   /** The folders a world or project-less launch reaches; undefined for a plain project launch. */
   reach: readonly ReachTarget[] | undefined
   cultRole?: 'magos' | 'acolyte'
+  /** The chat's summoner; a summoned chat cannot summon. */
+  parentChatId?: string
 }
 
 /** Whether the launch has a mailbox, so its instructions name the mail tools: an OMP or Antigravity launch that is not project-less. */
 export function launchHasMailbox(kind: AgentView['kind'], chatFolder: string | null, reach: readonly ReachTarget[] | undefined): boolean {
   return kind === 'antigravity' ? reach === undefined : kind === 'omp' && (reach === undefined || chatFolder !== null)
+}
+
+/** A chat that no one summoned and that is no cult member may summon agents on other hosts. */
+function mayEverSummon(options: Pick<LaunchDmClientOptions, 'cultRole' | 'parentChatId'>): boolean {
+  return options.cultRole === undefined && options.parentChatId === undefined
 }
 
 /**
@@ -401,11 +413,11 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {
-    return writeWorldMailDescriptor({ userData, chatId, generation, folder, cli, platform, reach: options.reach })
+    return writeWorldMailDescriptor({ userData, chatId, generation, folder, cli, platform, reach: options.reach, summon: mayEverSummon(options) })
   }
   const address = cli.env['DM_DESKTOP_PIPE']
   if (options.endpointId === null) {
     return address === undefined ? null : writeRecoveryClientDescriptor({ userData, chatId, generation, address })
   }
-  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, ...cultRole })
+  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, summon: mayEverSummon(options), ...cultRole })
 }

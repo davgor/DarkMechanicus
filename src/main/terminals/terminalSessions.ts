@@ -1269,7 +1269,9 @@ async function withDmClient(context: StartContext, files: TerminalFiles, issued:
   const { userData, platform } = manager.deps
   const dmClient = await writeLaunchDmClient({
     userData, platform, kind: agent.kind, chatId: chat.id, chatFolder: chat.folder, folder, generation, cli: issued.cli,
-    endpointId: issued.endpointId, reach: context.reach
+    endpointId: issued.endpointId, reach: context.reach,
+    ...(chat.cultRole === undefined ? {} : { cultRole: chat.cultRole }),
+    ...(chat.parentChatId === undefined ? {} : { parentChatId: chat.parentChatId })
   })
   return dmClient === null ? files : { ...files, omp: { ...files.omp, dmClient } }
 }
