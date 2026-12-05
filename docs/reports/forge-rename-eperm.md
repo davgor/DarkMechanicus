@@ -1,6 +1,6 @@
 # forge-world.json rename refusals on Windows · DM-1065
 
-**Decision: keep the bounded backoff in `replaceForgeFile`.** No handle of Dark Mechanicus's own process can be open on `forge-world.json` while that process renames over it, so there is no handle lifetime to fix. The refusal did not reproduce on this host with the current writers. That covers 46,486 standalone renames and 12 instrumented runs of the forge test files. The pre-Sprint-4 hard-linking `createForge` did not reproduce it in 8 more runs either, so the holder behind the recorded refusals is still not captured. The only holders this investigation could produce were other processes reading the manifest. A single read by one of Dark Mechanicus's own git children let go before the first 50 ms pause ended.
+**Decision: keep the bounded backoff in `replaceForgeFile`.** The recorded refusals came from a kernel handle (System, PID 4) on the manifest. Dark Mechanicus's own publish caused it: `createForge` hard-linked a temporary file into place, then deleted the temporary name. Sprint 4 isolated that holder with a handle lister and a recorded A/B, then fixed it in `8f9e9611` with regression tests. DM-1065 re-tested on the same host, with holders captured at every refusal. The current writers produced no refusal in 46,486 standalone renames or in 12 instrumented runs of the forge test files. No handle of Dark Mechanicus's own process can be open on the manifest during its own rename. The only holders this re-test could produce were brief readers in other processes, such as a git child or a second node process, and the bounded backoff outlasts them.
 
 ## The refusal
 
@@ -12,9 +12,24 @@ Recorded refusals:
 - **Sprint 2:** `forgeService.test.ts` failed 1 of 29 runs on the base revision.
 - **Sprint 3 acceptance gate (DM-767), 2026-11-27:** no git child was in flight, the owner had closed, CPU was at 17% and Defender real-time protection was on. A 300-cycle Restart Manager loop in `%TEMP%` found no refusal. Sprint 3 widened the backoff from 300 ms to `RENAME_PAUSES_MS`, which is 50, 100, 200, 400, 800 and 1,000 ms (2,550 ms in all).
 
-All three predate Sprint 4 (2026-11-28). Before Sprint 4, `createForge` wrote `<uuid>.tmp`, hard-linked it as `forge-world.json` and deleted the `.tmp` name. Sprint 4 replaced that with the locked temp-and-rename write. Its code comment says that deleting the temporary second name left a kernel handle (System, PID 4) on the manifest. That handle lasted up to a second on a quiet host. No capture of it was kept.
+All three predate Sprint 4's fix. Before it, `createForge` wrote `<uuid>.tmp`, hard-linked that file as `forge-world.json` and deleted the `.tmp` name.
 
-## Dark Mechanicus's own handles
+### Sprint 4's capture
+
+The Sprint 4 acceptance gate (run `rn_01m8dkxc4sq5042d6k76q2r5x3`, DM-768) failed `forgeService.setup.test.ts`: `updateForge`'s rename onto `forge-world.json` was refused (`EPERM`) for the whole 2,550 ms. Commit `8f9e9611` ("Forge: publish a new forge-world.json by rename, not a hard link, so its next rewrite is not refused", 2026-11-27) records what was measured on this Windows host:
+
+- **Holder.** Deleting the temporary second name of the hard-linked manifest leaves a kernel handle (System, PID 4) on the manifest.
+- **Effect.** That handle refuses a replacing rename, with legacy or POSIX semantics. The refusal lasted up to a second on a quiet host and past 15 s under load.
+- **A/B by creation method.** Link and delete was refused 5–9 times in 120. Plain write, rename and exclusive-copy creation were refused 0 times in 120 each.
+- **A/B across the fix.** `createForge` then `updateForge` was refused 8 of 150 times before the change and 0 of 150 after.
+
+The run's gate notes record the root cause as "a kernel (PID 4) handle left by createForge's hard-link-then-delete". The retrospective adds that the flake "was root-caused with a handle lister (kernel PID 4 handle after hard-link-then-delete) and fixed in production instead of tolerated."
+
+The fix publishes a new manifest whole under a temporary name and renames it into place under the writers' lock. `src/main/desktop/forgeManifest.test.ts` guards it: no second name of the manifest is ever deleted, an existing manifest or a held lock is refused untouched, and a busy publishing rename is noted. Commit `806971d3` also releases the writers' lock when a temporary file cannot be deleted.
+
+So Dark Mechanicus itself was the cause, through the handle lifetime its own link-then-delete publish left in the kernel, and Sprint 4 removed that cause. DM-1065 checks what can still hold the manifest now.
+
+## Dark Mechanicus's own handles now
 
 Every source outside tests that opens `forge-world.json`:
 
@@ -86,12 +101,21 @@ The hard-link rows had 2,600 hard-link creates. Each was followed at once by 5 r
 
 **Installed app.** The installed app (2.1.6) logs every busy retry as `Forge file rename refused (<code>) for <file>; trying again.`. Its `main.log` covers 2026-11-22 to 2026-12-05. It has no such line, and no `EPERM`, `EACCES` or `EBUSY`.
 
+**Why the hard-link pattern no longer reproduces.** Sprint 4 measured 5–9 refusals in 120 for link and delete on this host 8 days earlier. DM-1065's standalone `hardlink` rows and arm B measured 0, a discrepancy this investigation could not explain. One bounded check of what changed found:
+
+- **OS.** Windows is build 26300.9974 (26H2). The newest installed update is from 2026-11-11, before Sprint 4.
+- **Defender versions.** Defender runs platform 4.18.26100.4 and engine 1.1.26100.4, with signatures 1.463.608.0 updated daily. Its event log shows no engine change, but an earlier platform version is not visible.
+- **Defender features.** On 2026-12-02 18:14, Defender's cloud-delivered configuration turned on feature controls 203, 381 and 402 and `MpFc_SDPv2` (event 5007).
+- **Load.** The host load differs from Sprint 4's.
+
+Whether the Defender feature change removed the PID 4 hold is not known [inference]. Sprint 4's own A/B stays the evidence for the holder.
+
 ## Conclusion
 
-- **Not Dark Mechanicus's process.** No source in the app keeps a handle on the manifest across its own rename, and no capture named the writing process.
+- **Holder of the recorded refusals: Dark Mechanicus's own publish.** The holder was a kernel handle (System, PID 4) that `createForge`'s hard-link-then-delete left on the manifest. Sprint 4 isolated it with a handle lister and the recorded A/Bs (5–9 of 120 against 0 of 120, and 8 of 150 against 0 of 150), and fixed it in `8f9e9611`. The regression tests in `src/main/desktop/forgeManifest.test.ts` keep it fixed.
+- **No handle of Dark Mechanicus's process today.** No source in the app keeps a handle on the manifest across its own rename, and no capture named the writing process.
 - **Dark Mechanicus's other processes hold it briefly.** A git child or an owner reading the manifest can refuse a rename while the read lasts. In the git control, each such refusal ended within the first 50 ms pause. `ForgeService` writes only after its own git work has settled, and the backoff covers any other reader.
 - **Nothing external held the manifest here.** Defender real-time protection was on and the Search indexer was running. Neither the indexed nor the unindexed folder produced a refusal, whether the updates ran back to back, under parallel load, or spaced out to give a delayed scan time to start.
-- **The recorded refusals stay uncaptured.** All of them predate Sprint 4's removal of the hard-link create. Neither the standalone hard-link pattern nor arm B reproduced them. Sprint 4's System (PID 4) attribution remains the only named holder on record, and no capture of it was kept.
 
 **The backoff stays as it is:**
 
@@ -102,7 +126,7 @@ The hard-link rows had 2,600 hard-link creates. Each was followed at once by 5 r
 **Rejected alternatives:**
 
 - **A longer schedule.** It is only worth adding with a capture of a holder that outlasts the current one.
-- **Replacing an open target with POSIX rename semantics** (`FileRenameInfoEx` with `FILE_RENAME_FLAG_POSIX_SEMANTICS`). Node's `fs` cannot do this without native code.
+- **Replacing an open target with POSIX rename semantics** (`FileRenameInfoEx` with `FILE_RENAME_FLAG_POSIX_SEMANTICS`). Sprint 4 measured that the PID 4 handle refused it too, and Node's `fs` cannot request it without native code.
 
 ## Capturing the next refusal
 

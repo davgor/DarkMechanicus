@@ -49,11 +49,12 @@ export type RenameRetryNote = (code: string, file: string) => void
 /** What Windows answers a rename onto a file another handle holds open (a reader such as git, a scan) for a while. */
 const RENAME_BUSY: Record<string, true> = { EPERM: true, EACCES: true, EBUSY: true }
 /**
- * Waits after each busy refusal: doubling from 50 ms, 2,550 ms in all. This process holds no handle on the manifest
- * across its own rename, since each of its reads is synchronous. Another process's read (a git child of a sync, an
- * owner) can refuse a rename briefly; a git read let go within the first pause. The refusals that outlasted the
- * earlier 300 ms predate Sprint 4, and their holder was never captured. The schedule stays bounded because a pause
- * blocks this thread (docs/reports/forge-rename-eperm.md).
+ * Waits after each busy refusal: doubling from 50 ms, 2,550 ms in all. The refusals that outlasted the earlier 300 ms
+ * were a kernel handle (System, PID 4) that createForge's old hard-link-then-delete publish left on the manifest, fixed
+ * in Sprint 4. This process holds no handle on the manifest across its own rename, since each of its reads is
+ * synchronous. Another process's read (a git child of a sync, an owner) can refuse a rename briefly, and a git read let
+ * go within the first pause. The schedule stays bounded because a pause blocks this thread
+ * (docs/reports/forge-rename-eperm.md).
  */
 export const RENAME_PAUSES_MS: readonly number[] = [50, 100, 200, 400, 800, 1_000]
 
