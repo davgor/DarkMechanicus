@@ -35,6 +35,8 @@ interface InstructionOptions {
   reach?: readonly ReachTarget[]
   /** A multi-project chat whose working directory and reach belong to one Forge World. */
   forgeWorld?: boolean
+  /** An Antigravity GUI chat whose agy serves the chat bridge: `dm_call` on the `darkmechanicus` MCP server. */
+  mcpBridge?: boolean
 }
 
 /** How a chat of a folder runs `dm`. */
@@ -114,6 +116,25 @@ function browserGuidance(lead: string, how: string): string[] {
   ]
 }
 
+/** The paragraph of a chat that reaches Dark Mechanicus only through the CLI. */
+const NO_MCP_SERVER = [
+  `You reach Dark Mechanicus by running the \`dm\` CLI. There is no MCP server in this chat, and no`,
+  '`mcp__darkmechanicus__*` tool: do not look for one, and do not report that you have no access.'
+]
+
+/** The paragraph of an Antigravity GUI chat, whose agy runs the chat bridge (`src/mcp/chatBridge.ts`). */
+const MCP_BRIDGE_ACCESS = [
+  'You reach Dark Mechanicus through the `dm_call` tool of the `darkmechanicus` MCP server in this chat. Pass',
+  '`command`, the command name (`claim_ticket` or `claimTicket`), and `args`, its arguments as one JSON object (an',
+  'object, not a string; leave it out for `{}`), for example `{"command":"get_capabilities"}`. It runs with this',
+  "chat's grant, with no shell and no quoting, and returns the command's JSON `data`, or its error code and message.",
+  'Wherever these instructions, your first message or a skill say to run `call <command> \'<json>\'`, call `dm_call`.',
+  'Your grant decides which commands you may run; a refusal is an answer, not a reason to retry through the shell.',
+  'If it stops a command (`timeout`, `aborted`, `output_too_large`), the command may already have taken effect: read',
+  'the state first, and only then retry. Use the `dm` CLI below only for `--list`, `--describe <command>`, or when',
+  '`dm_call` is missing or reports `descriptor_missing` or `descriptor_stale`.'
+]
+
 /**
  * The instructions every chat is given: appended to Claude's system prompt, sent as Codex's
  * `developerInstructions` of each thread, and leading the first prompt of each ACP process.
@@ -131,8 +152,7 @@ export function cliInstructions(options: InstructionOptions): string {
   return [
     '## Dark Mechanicus',
     '',
-    `You reach Dark Mechanicus by running the \`dm\` CLI. There is no MCP server in this chat, and no`,
-    '`mcp__darkmechanicus__*` tool: do not look for one, and do not report that you have no access.',
+    ...(options.mcpBridge === true ? MCP_BRIDGE_ACCESS : NO_MCP_SERVER),
     '',
     ...(options.reach === undefined ? folderCommands(line) : reachAccess(line, options.role, options.reach, options.forgeWorld)),
     '',

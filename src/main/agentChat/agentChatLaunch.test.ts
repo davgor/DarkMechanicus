@@ -396,3 +396,41 @@ describe('the Antigravity GUI launch environment', () => {
     expect(spec.env).not.toHaveProperty('TERM')
   })
 })
+
+describe('the Antigravity GUI launch chat bridge (DM-1226)', () => {
+  /** An Antigravity launch whose descriptor was written for its chat bridge. */
+  function bridgedInput(): AgentChatLaunchInput {
+    const input = antigravityInput()
+    input.paths = { ...input.paths, antigravity: { dmClient: join(root, 'agents', 'antigravity', 'ch_test', 'dm-client', 'gen.json') } }
+    return input
+  }
+
+  it('passes exactly one darkmechanicus server: the dm runtime running chatBridge.js beside the pinned cli.js', () => {
+    const spec = agentChatLaunch(bridgedInput())
+    expect(spec.acpSession!.mcpServers).toEqual([{ name: 'darkmechanicus', command: process.execPath, args: [join(root, 'out', 'chatBridge.js')], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }])
+  })
+
+  it('holds no grant in the entry: the token and the descriptor path reach the bridge only through agy\'s environment', () => {
+    const input = bridgedInput()
+    input.grant = { ...input.grant, env: { DM_SESSION_TOKEN: 'dmg_fixture_bridge_grant' } }
+    const spec = agentChatLaunch(input)
+    const [server] = spec.acpSession!.mcpServers
+    expect(JSON.stringify([server!.command, server!.args, server!.env])).not.toContain('dmg_')
+    expect(JSON.stringify(spec.acpSession)).not.toContain('dmg_')
+    expect(spec.env).toMatchObject({ DM_SESSION_TOKEN: 'dmg_fixture_bridge_grant', DM_SKITARII_CLIENT_DESCRIPTOR: input.paths.antigravity!.dmClient })
+  })
+
+  it('passes the same server again on a resume', () => {
+    const input = bridgedInput()
+    input.chat.sessionId = 'session-0001'
+    input.chat.sessionStarted = true
+    const spec = agentChatLaunch(input)
+    expect(spec.acpSession).toMatchObject({ sessionId: 'session-0001', mcpServers: [expect.objectContaining({ name: 'darkmechanicus' })] })
+  })
+
+  it('passes no server and names no descriptor when the launch has none', () => {
+    const spec = agentChatLaunch(antigravityInput())
+    expect(spec.acpSession!.mcpServers).toEqual([])
+    expect(spec.env).not.toHaveProperty('DM_SKITARII_CLIENT_DESCRIPTOR')
+  })
+})

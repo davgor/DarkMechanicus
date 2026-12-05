@@ -7,7 +7,11 @@
  * With FAKE_AGENT_SIGNED_OUT=1 a session start is refused with the `auth_required` golden's -32000 error. With
  * FAKE_AGENT_CONTROL_LOG, every frame received is recorded there as the client sent it. A `[crash]` prompt writes a
  * stderr line (holding the launch's DM_SESSION_TOKEN, so a test sees it masked) and exits 3.
+ * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
+ * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
+ * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
  */
+import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -145,11 +149,57 @@ function crash() {
   process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\n`, () => process.exit(3))
 }
 
+/** MCP over the server's stdio: `initialize`, `tools/list` and one `dm_call`; settles with the call's result. */
+function mcpCall(server) {
+  return new Promise((resolve) => {
+    if (server === undefined) { resolve({ isError: true, content: [{ type: 'text', text: 'The session has no mcpServers entry.' }] }); return }
+    const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map(({ name, value }) => [name, value])) }
+    const child = spawn(server.command, server.args ?? [], { env, cwd: process.cwd(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+    const failed = (text) => resolve({ isError: true, content: [{ type: 'text', text }] })
+    child.on('error', () => failed('The MCP server could not be started.'))
+    child.on('exit', (code) => failed(`The MCP server exited with code ${code}.`))
+    const steps = {
+      1: () => { send({ method: 'notifications/initialized' }); send({ id: 2, method: 'tools/list' }) },
+      2: (result) => {
+        if (!result?.tools?.some((tool) => tool.name === 'dm_call')) { failed('The MCP server lists no dm_call.'); child.stdin.end(); return }
+        send({ id: 3, method: 'tools/call', params: { name: 'dm_call', arguments: { command: 'get_capabilities' } } })
+      },
+      3: (result) => { resolve(result); child.stdin.end() }
+    }
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      let message
+      try { message = JSON.parse(line) } catch { return }
+      steps[message.id]?.(message.result)
+    })
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-agy', version: '0' } } })
+  })
+}
+
+/** The `bridge` turn: a `call_mcp_tool` tool call to the session's first MCP server, completed with its answer. */
+function bridgeTurn(acp, id, sessionId) {
+  const server = acp.mcpServers?.[0]
+  const update = (body) => acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: body } })
+  acp.currentId = id
+  update({ sessionUpdate: 'tool_call', toolCallId: 'tc-bridge', title: 'call_mcp_tool', kind: 'other', status: 'in_progress',
+    rawInput: { server_name: server?.name, tool_name: 'dm_call', arguments: { command: 'get_capabilities' } } })
+  void mcpCall(server).then((result) => {
+    const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n')
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-bridge', status: result?.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] })
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'The bridge answered.' } })
+    if (acp.currentId === id) { acp.reply(id, { result: { stopReason: 'end_turn' } }); acp.currentId = null }
+  })
+}
+
 /** One handler per method the fake answers. */
 const REQUESTS = {
   initialize: (acp, id) => acp.reply(id, answerFor('init', 'initialize')),
-  'session/new': (acp, id) => acp.reply(id, signedOut() ?? answerFor('init', 'session/new')),
+  'session/new': (acp, id, params) => {
+    acp.mcpServers = params?.mcpServers ?? []
+    acp.reply(id, signedOut() ?? answerFor('init', 'session/new'))
+  },
   'session/resume': (acp, id, params) => {
+    acp.mcpServers = params?.mcpServers ?? []
     const unknown = params?.sessionId !== KNOWN_SESSION
     acp.reply(id, signedOut() ?? answerFor(unknown ? 'resume_unknown' : 'resume', 'session/resume'))
   },
@@ -162,6 +212,7 @@ const REQUESTS = {
   'session/prompt': (acp, id, params) => {
     const text = promptText(params)
     if (text.includes('[crash]')) { crash(); return }
+    if (/\bbridge\b/.test(text)) { bridgeTurn(acp, id, params?.sessionId); return }
     const turn = turnOf(scenarioIn(text))
     acp.promptId = turn.promptId
     acp.currentId = id

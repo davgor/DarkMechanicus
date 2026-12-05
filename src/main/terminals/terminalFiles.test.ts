@@ -428,12 +428,32 @@ describe('writeLaunchDmClient: the one descriptor rule of terminal and GUI launc
     expect(JSON.parse(readFileSync(projectless!, 'utf8'))).toEqual({ version: 1, chatId: 'ch_1', generation: 'gen-2', recoveryAddress: PIPE })
   })
 
-  it('writes none for any agent but OMP, and names the mail tools only for an OMP launch that is not project-less', async () => {
+  it('writes none for Claude or a custom agent, and names the mail tools only for an OMP launch that is not project-less', async () => {
     const [shared] = pair()
     for (const kind of ['claude', 'custom'] as const) expect(await writeLaunchDmClient(facts(shared, { kind }))).toBeNull()
     expect(existsSync(join(shared, 'agents'))).toBe(false)
     expect([launchHasMailbox('omp', FOLDER, undefined), launchHasMailbox('omp', FOLDER, reach), launchHasMailbox('omp', null, reach), launchHasMailbox('claude', FOLDER, undefined)])
       .toEqual([true, true, false, false])
+  })
+})
+
+describe('writeLaunchDmClient: an Antigravity launch\'s chat bridge descriptor', () => {
+  let roots: string[]
+  beforeEach(() => { roots = [mkdtempSync(join(tmpdir(), 'dm-launch-rule-')), mkdtempSync(join(tmpdir(), 'dm-launch-direct-'))] })
+  afterEach(() => { for (const root of roots) removeScratch(root) })
+
+  it('writes a launch of a folder the full client in its own antigravity folder, mailbox or not, and a project-less one none', async () => {
+    const [shared, direct] = roots as [string, string]
+    const path = await writeLaunchDmClient(facts(shared, { kind: 'antigravity', endpointId: null }))
+    const expected = await writeDmClientDescriptor({ userData: direct, chatId: 'ch_1', generation: 'gen-1', folder: FOLDER, cli: facts(direct).cli, platform: 'win32', kind: 'antigravity' })
+    expect(path).toBe(join(shared, 'agents', 'antigravity', 'ch_1', 'dm-client', 'gen-1.json'))
+    expect(path).toBe(dmClientDescriptorPath(shared, 'ch_1', 'gen-1', 'antigravity'))
+    expect(readFileSync(path!, 'utf8')).toBe(readFileSync(expected, 'utf8'))
+    expect(parseDmClientDescriptor(path!, readFileSync(path!, 'utf8')).ok).toBe(true)
+    expect(readFileSync(path!, 'utf8')).not.toContain('grant-token')
+    expect(existsSync(join(shared, 'agents', 'omp'))).toBe(false)
+    expect(await writeLaunchDmClient(facts(shared, { kind: 'antigravity', chatFolder: null, reach, generation: 'gen-2' }))).toBeNull()
+    expect(() => dmClientDescriptorPath(shared, '../escape', 'gen-1', 'antigravity')).toThrow(/is not a chat id/)
   })
 })
 

@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createActivityBindings } from '../agents/activityBindings'
 import { createChatStore, type ChatRef } from '../agents/chatStore'
@@ -2970,7 +2971,7 @@ describe('antigravity native GUI start and resume', () => {
     // Antigravity gets no Claude settings or Skitarii files: its instructions go over the protocol.
     expect(existsSync(join(r.userData, 'agents', 'settings', `${chat.id}.json`))).toBe(false)
     expect(existsSync(join(r.userData, 'agents', 'omp', chat.id))).toBe(false)
-    expect(sentAcp(r, 'session/new')[0].params).toMatchObject({ cwd: r.repo, mcpServers: [], _meta: { antigravity: { systemPrompt: { append: expect.stringContaining('Dark Mechanicus') } } } })
+    expect(sentAcp(r, 'session/new')[0].params).toMatchObject({ cwd: r.repo, mcpServers: [expect.objectContaining({ name: 'darkmechanicus' })], _meta: { antigravity: { systemPrompt: { append: expect.stringContaining('Dark Mechanicus') } } } })
   })
 
   it('resumes the stored session on the next send: session/resume with its id, then the prompt', async () => {
@@ -3247,5 +3248,49 @@ describe('the other GUI protocols keep their own branches beside antigravity', (
     expect(snapshot).toMatchObject({ status: 'idle' })
     expect(snapshot).not.toHaveProperty('mode')
     expect(r.writes.filter(line => /"method":"session\//.test(line))).toEqual([])
+  })
+})
+
+/** The chat bridge, bundled as `npm run build` emits it, beside a fake `dm` (`cli.js`) in the rig's app folder. */
+async function builtBridge(r: Rig): Promise<void> {
+  const out = join(r.root, 'out', 'main')
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, 'cli.js'), `
+let input = ''
+process.stdin.on('data', chunk => { input += chunk })
+process.stdin.on('end', () => {
+  const data = { from: 'fake dm', argv: process.argv.slice(4), input: JSON.parse(input), granted: process.env.DM_SESSION_TOKEN === ${JSON.stringify(r.token)} }
+  process.stdout.write(JSON.stringify({ ok: true, data }))
+})
+`)
+  await build({ entryPoints: [join(import.meta.dirname, '..', '..', 'mcp', 'chatBridge.ts')], outfile: join(out, 'chatBridge.js'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' })
+}
+
+describe('antigravity native GUI chat bridge (DM-1226)', () => {
+  it('passes one darkmechanicus MCP server, holding no grant, on the start and again on the resume', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), received = acpReceived(r)
+    await r.sessions.start(chat)
+    await r.sessions.stop(chat)
+    await r.sessions.send(chat, { text: 'Again, turn_text' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    const starts = received().filter(entry => entry.frame.method === 'session/new' || entry.frame.method === 'session/resume')
+    expect(starts.map(entry => entry.frame.method)).toEqual(['session/new', 'session/resume'])
+    for (const { frame } of starts) {
+      expect(frame.params!.mcpServers).toEqual([{ name: 'darkmechanicus', command: process.execPath, args: [join(r.root, 'out', 'main', 'chatBridge.js')], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }])
+    }
+    expect(JSON.stringify(received())).not.toContain(r.token)
+  })
+
+  it('shows a completed dm_call tool card whose result came from the fake dm, through the fake agy\'s bridge scenario', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await builtBridge(r)
+    await r.sessions.send(chat, { text: 'Call the bridge' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    const tool = r.store.readTranscript(chat)!.items.find((item): item is Extract<ChatItem, { kind: 'tool_call' }> => item.kind === 'tool_call')!
+    expect(tool).toMatchObject({ name: 'dm_call', status: 'completed', input: { command: 'get_capabilities' } })
+    expect(tool.resultSummary).toContain('"from": "fake dm"')
+    expect(tool.resultSummary).toContain('"granted": true')
+    expect(tool.resultSummary).toContain('"call",\n    "get_capabilities",\n    "-"')
+    expect(JSON.stringify(r.store.readTranscript(chat))).not.toContain(r.token)
   })
 })

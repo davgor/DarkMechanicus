@@ -88,6 +88,16 @@ describe('cliInstructions', () => {
   })
 })
 
+describe('cliInstructions: an Antigravity GUI chat', () => {
+  it('tells it to call dm_call on the darkmechanicus MCP server instead', () => {
+    const bridged = cliInstructions({ cli: CLI, role: 'orchestrator', allowSave: true, mcpBridge: true })
+    expect(bridged).not.toContain('no MCP server')
+    expect(bridged).toContain('`dm_call` tool of the `darkmechanicus` MCP server')
+    expect(bridged).toContain('{"command":"get_capabilities"}')
+    expect(bridged).toContain('node /app/out/main/cli.js --repo /work/repo --list')
+  })
+})
+
 describe('cliInstructions: a project-less chat', () => {
   const unpinned: DarkMechanicusCli = { command: 'node', args: ['/app/out/main/cli.js'], env: { DM_SESSION_TOKEN: 'dmg_secret' } }
   const reach = [
