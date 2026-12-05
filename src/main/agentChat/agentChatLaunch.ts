@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { DomainError } from '../../core/errors'
-import type { ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
+import type { ChatPermissionMode, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
 import { CODEX_EFFORTS, isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { pinnedCliScript } from '../terminals/dmLauncher'
 import { terminalEnv } from '../terminals/terminalEnv'
 import type { TerminalFiles } from '../terminals/terminalFiles'
 import { stdioAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
+import type { AcpSessionSpec } from './acpProtocol'
 import { CODEX_CONTAINMENT_ARGS, CODEX_DISABLED_PLUGIN_IDS } from './codexContainment'
 
 export interface AgentChatLaunchInput {
@@ -34,11 +35,16 @@ export interface AgentChatLaunchSpec {
   env: Record<string, string>
   sessionId: string | null
   resumed: boolean
-  protocol: 'omp' | 'claude' | 'codex'
+  protocol: 'omp' | 'claude' | 'codex' | 'antigravity'
   firstMessage: string | null
   /** A Codex launch's thread and turn params (`codexThreadFor`); absent for every other kind. */
   codexThread?: CodexThreadSpec
+  /** An Antigravity launch's `session/new` or `session/resume` spec; absent for every other kind. */
+  acpSession?: AcpSession
 }
+
+/** The ACP session spec plus the chat's stored permission mode (`auto` when it has none). */
+export type AcpSession = AcpSessionSpec & { mode: ChatPermissionMode }
 
 /**
  * What main sends Codex over the protocol: `thread/start` or `thread/resume`, and the containment fields of every
@@ -76,10 +82,12 @@ function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
 /** Claude gets a session id up front; OMP and Codex resume a stored one (Codex's thread id: a stored id means `thread/resume`). */
 function sessionFor(input: AgentChatLaunchInput): Pick<AgentChatLaunchSpec, 'sessionId' | 'resumed'> {
   const { chat } = input
-  const storedId = chat.sessionId !== null && UUID.test(chat.sessionId) ? chat.sessionId : null
+  // Antigravity's session ids are agy's own and travel only inside JSON-RPC, never argv, so they need not be UUIDs.
+  const acp = input.agent.kind === 'antigravity'
+  const storedId = chat.sessionId !== null && (acp ? chat.sessionId !== '' : UUID.test(chat.sessionId)) ? chat.sessionId : null
   const resumed = storedId !== null && (chat.sessionStarted || input.agent.kind === 'codex')
   const sessionId = input.agent.kind === 'claude' ? storedId ?? input.newSessionId() : resumed ? storedId : null
-  if (sessionId !== null && !UUID.test(sessionId)) throw new DomainError('invalid_input', 'The launch session id must be a UUID.')
+  if (sessionId !== null && !acp && !UUID.test(sessionId)) throw new DomainError('invalid_input', 'The launch session id must be a UUID.')
   return { sessionId, resumed }
 }
 
@@ -136,6 +144,19 @@ function codexThreadFor(paths: TerminalFiles, cwd: string, chat: Pick<ChatRecord
 }
 
 /**
+ * `agy acp` and nothing else, plus `--dangerously-skip-permissions` only when the chat's stored mode is `unattended`.
+ * No flag comes from the renderer, and no API key is added here: sign-in is agy's own.
+ */
+function antigravityArgs(mode: ChatPermissionMode): string[] {
+  return mode === 'unattended' ? ['acp', '--dangerously-skip-permissions'] : ['acp']
+}
+
+/** `mcpServers` stays empty until the bridge fills it; secrets never go in its `env` (agy stores that in plaintext). */
+function acpSessionFor(paths: TerminalFiles, cwd: string, mode: ChatPermissionMode, sessionId: string | null): AcpSession {
+  return { cwd, sessionId, mcpServers: [], systemPromptAppend: readFileSync(paths.instructions, 'utf8'), mode }
+}
+
+/**
  * Main-only, shell-free launch builder. No files are written and no process is started here; a Codex launch reads the
  * instructions file `writeTerminalFiles` wrote, for its `developerInstructions`.
  */
@@ -143,18 +164,21 @@ export function agentChatLaunch(input: AgentChatLaunchInput): AgentChatLaunchSpe
   const { chat, agent, paths, platform } = input
   if (chat.agent !== agent.id) throw new DomainError('invalid_input', 'The chat and launch agent do not match.')
   const protocol = agent.kind
-  if (protocol !== 'claude' && protocol !== 'omp' && protocol !== 'codex') throw new DomainError('invalid_input', 'This agent has no GUI protocol.')
+  if (protocol !== 'claude' && protocol !== 'omp' && protocol !== 'codex' && protocol !== 'antigravity') throw new DomainError('invalid_input', 'This agent has no GUI protocol.')
   pinnedCliScript(input.grant, input.reach === undefined ? input.folder : null)
   const cwd = input.repairCheckout ?? input.folder
   const env = environmentFor(input)
   const program = stdioAgentProgram(agent, env, platform, input.shimFs)
   const { sessionId, resumed } = sessionFor(input)
+  const mode = chat.permissionMode ?? 'auto'
   const args = protocol === 'claude'
     ? claudeArgs(paths, chat.model, sessionId!, resumed)
-    : protocol === 'omp' ? ompArgs(paths, cwd, chat, sessionId) : ['app-server', ...CODEX_CONTAINMENT_ARGS]
+    : protocol === 'omp' ? ompArgs(paths, cwd, chat, sessionId)
+      : protocol === 'antigravity' ? antigravityArgs(mode) : ['app-server', ...CODEX_CONTAINMENT_ARGS]
   return {
     file: program.file, args: [...program.leading, ...args], cwd, env, sessionId, resumed, protocol,
     firstMessage: firstMessageFor(input, resumed),
-    ...(protocol === 'codex' ? { codexThread: codexThreadFor(paths, cwd, chat, sessionId) } : {})
+    ...(protocol === 'codex' ? { codexThread: codexThreadFor(paths, cwd, chat, sessionId) } : {}),
+    ...(protocol === 'antigravity' ? { acpSession: acpSessionFor(paths, cwd, mode, sessionId) } : {})
   }
 }

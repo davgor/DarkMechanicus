@@ -10,6 +10,7 @@ import { ompSessionId } from '../terminals/ompSession'
 import { instructionsTextFor, terminalLaunchSpec, windowsAgentProgram } from '../terminals/terminalLaunchSpec'
 import { terminalInstructions } from '../terminals/terminalFiles'
 import { agentChatLaunch, type AgentChatLaunchInput } from './agentChatLaunch'
+import { agentChatRig } from './__mocks__/agentChatRig'
 import { CODEX_CONTAINMENT_ARGS, CODEX_DISABLED_PLUGIN_IDS } from './codexContainment'
 
 const SESSION = '0b6f6c1e-3c58-4f8e-9a0b-3d2f4b7c9e11'
@@ -20,7 +21,7 @@ let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'dm-agent-launch-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
-function inputFor(kind: 'claude' | 'omp' | 'codex', platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
+function inputFor(kind: 'claude' | 'omp' | 'codex' | 'antigravity', platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
   const folder = join(root, 'repo')
   return {
     chat: { id: 'ch_test', folder, agent: kind, model: 'haiku', role: 'orchestrator', allowSave: false, title: 'Test', createdAt: '', updatedAt: '', sessionId: SESSION, sessionStarted: false, kickoffSent: false },
@@ -305,5 +306,87 @@ describe('the Codex GUI launch', () => {
     const input = codexInput()
     input.chat.thinking = thinking
     expect(agentChatLaunch(input).codexThread).toMatchObject({ effort: thinking })
+  })
+})
+
+/** A new Antigravity chat with its instructions file on disk; `agy` has no stored session. */
+function antigravityInput(platform: 'win32' | 'darwin' = 'win32'): AgentChatLaunchInput {
+  const input = inputFor('antigravity', platform)
+  writeFileSync(input.paths.instructions, INSTRUCTIONS)
+  input.chat.sessionId = null
+  return input
+}
+
+describe('the Antigravity GUI launch', () => {
+  it.each(['win32', 'darwin'] as const)('runs exactly acp, in auto mode, when the chat stores no mode (%s)', platform => {
+    const input = antigravityInput(platform)
+    const spec = agentChatLaunch(input)
+    expect(spec.args).toEqual(['acp'])
+    expect(spec).toMatchObject({ file: input.agent.executablePath, cwd: input.folder, protocol: 'antigravity', resumed: false, sessionId: null, firstMessage: KICKOFF })
+    expect(spec.acpSession).toEqual({ cwd: input.folder, sessionId: null, mcpServers: [], systemPromptAppend: INSTRUCTIONS, mode: 'auto' })
+  })
+
+  it('adds --dangerously-skip-permissions only for the stored unattended mode', () => {
+    const input = antigravityInput()
+    input.chat.permissionMode = 'unattended'
+    const spec = agentChatLaunch(input)
+    expect(spec.args).toEqual(['acp', '--dangerously-skip-permissions'])
+    expect(spec.acpSession?.mode).toBe('unattended')
+  })
+
+  it.each(['default', 'accept-edits', 'auto', 'plan'] as const)('runs acp alone for the stored mode %s and reports it', mode => {
+    const input = antigravityInput()
+    input.chat.permissionMode = mode
+    const spec = agentChatLaunch(input)
+    expect(spec.args).toEqual(['acp'])
+    expect(spec.acpSession?.mode).toBe(mode)
+  })
+
+  it('resumes a stored session once it has started, with any id agy gave, and starts fresh before that', () => {
+    const input = antigravityInput()
+    input.chat.sessionId = 'session-0001'
+    input.chat.sessionStarted = true
+    expect(agentChatLaunch(input)).toMatchObject({ resumed: true, sessionId: 'session-0001', firstMessage: null, acpSession: { sessionId: 'session-0001' } })
+    input.chat.sessionStarted = false
+    expect(agentChatLaunch(input)).toMatchObject({ resumed: false, sessionId: null, acpSession: { sessionId: null } })
+  })
+
+  it('ignores a renderer-shaped flag or mode on the record: only the schema-checked mode reaches argv', () => {
+    const input = antigravityInput()
+    Object.assign(input.chat, { args: ['--dangerously-skip-permissions'], flags: ['--yolo'], permissionMode: 'auto' })
+    input.agent.args = []
+    expect(agentChatLaunch(input).args).toEqual(['acp'])
+  })
+
+  it('starts the rig\'s fake CLI with the real launch argv and replays the turn_text golden byte for byte', async () => {
+    const rig = agentChatRig('antigravity')
+    try {
+      const { args } = agentChatLaunch(antigravityInput())
+      const lines = readFileSync(join(import.meta.dirname, '__fixtures__', 'antigravity', 'turn_text.in.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
+        .map(line => line.replace('Think briefly, then reply with exactly one short sentence about the number 7.', 'turn_text'))
+      const command = process.platform === 'win32' ? rig.env.ComSpec ?? 'cmd.exe' : rig.executable
+      const argv = process.platform === 'win32' ? ['/d', '/s', '/c', `""${rig.executable}" ${args.join(' ')}"`] : args
+      const result = await new Promise<{ stdout: string }>(done => {
+        const child = spawn(command, argv, { env: rig.env, windowsVerbatimArguments: true })
+        let stdout = ''
+        child.stdout.on('data', chunk => { stdout += chunk })
+        child.on('close', () => done({ stdout }))
+        child.stdin.end(`${lines.join('\n')}\n`)
+      })
+      const golden = readFileSync(join(import.meta.dirname, '__fixtures__', 'antigravity', 'turn_text.synthetic.out.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
+      expect(result.stdout.split(/\r?\n/).filter(Boolean)).toEqual(golden)
+      expect(readFileSync(rig.env.FAKE_AGENT_LOG!, 'utf8')).toContain('"persona":"antigravity"')
+    } finally {
+      await rig.cleanup()
+    }
+  })
+
+  it('adds no API key and keeps the grant out of argv and the session spec', () => {
+    const input = antigravityInput()
+    input.env = { ...input.env, GEMINI_API_KEY: 'g-main' }
+    const spec = agentChatLaunch(input)
+    expect(JSON.stringify([spec.args, spec.acpSession])).not.toContain(TOKEN)
+    expect(spec.env.DM_SESSION_TOKEN).toBe(TOKEN)
+    expect(spec.env).not.toHaveProperty('TERM')
   })
 })

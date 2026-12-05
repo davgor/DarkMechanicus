@@ -34,7 +34,7 @@ function nativeFixture(fixture: string, kind: AgentChatRigKind) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm GUI sessions ')))
   const repo = join(root, 'repo'), userData = join(root, 'userData')
   mkdirSync(repo); mkdirSync(userData)
-  const executable = fakeAgentShim(join(root, 'agent with spaces'), fixture, process.platform, kind === 'codex' ? 'codex' : 'claude')
+  const executable = fakeAgentShim(join(root, 'agent with spaces'), fixture, process.platform, kind === 'codex' || kind === 'antigravity' ? kind : 'claude')
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, USERPROFILE: root, APPDATA: root,
     FAKE_AGENT_LOG: join(root, 'agent.jsonl'), FAKE_AGENT_SESSION_FILES: '1' }
   const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
@@ -72,7 +72,7 @@ function claimStubs(userData: string) {
 }
 
 /** The agent a rig chats with: Claude and OMP run the `fake-claude` shim, Codex the `fake-codex` one. */
-type AgentChatRigKind = 'claude' | 'omp' | 'codex'
+type AgentChatRigKind = 'claude' | 'omp' | 'codex' | 'antigravity'
 
 /** `fixture` replaces the fake CLI, for a test that replays its own copy of the golden fixtures. */
 export function agentChatRig(kind: AgentChatRigKind = 'claude', overrides: Partial<AgentChatSessionsDeps> = {}, fixture = fakeAgentFixture) {

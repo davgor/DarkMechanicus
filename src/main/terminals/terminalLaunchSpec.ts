@@ -351,7 +351,7 @@ function shimNode(shimPath: string, env: TerminalLaunchInput['env'], shimFs: Shi
 type ProgramInput = Pick<TerminalLaunchInput, 'env' | 'platform' | 'shimFs'> & { agent: Pick<AgentView, 'kind' | 'executablePath'> }
 
 /** The kinds whose npm `.cmd` shims are followed to their program, and those of them whose other `.cmd`s are refused. */
-const FOLLOWS_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, omp: true, codex: true }
+const FOLLOWS_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, omp: true, codex: true, antigravity: true }
 const REFUSES_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, omp: true }
 
 /**

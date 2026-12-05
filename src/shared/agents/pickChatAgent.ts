@@ -6,7 +6,7 @@ import type { ChatRecord } from './chat'
  * The GUI kinds a new chat prefers, best first. Explicit rather than `GUI_PROTOCOL_KINDS` order, so a newly added GUI
  * kind never changes whom a person with several signed-in agents gets by default.
  */
-const DEFAULT_GUI_ORDER = ['omp', 'claude', 'codex'] as const satisfies ReadonlyArray<typeof GUI_PROTOCOL_KINDS[number]>
+const DEFAULT_GUI_ORDER = ['omp', 'claude', 'codex', 'antigravity'] as const satisfies ReadonlyArray<typeof GUI_PROTOCOL_KINDS[number]>
 
 /** Installed agents only; an explicit choice is never replaced by this default. */
 export function pickChatAgent(

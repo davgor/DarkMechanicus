@@ -8,7 +8,7 @@ import type { ChatModelOption } from './models'
 
 export { CHAT_IMAGE_MAX_BYTES, chatImageIdSchema, chatImageRefSchema }
 
-export const GUI_PROTOCOL_KINDS = ['omp', 'claude', 'codex'] as const
+export const GUI_PROTOCOL_KINDS = ['omp', 'claude', 'codex', 'antigravity'] as const
 export const TODO_TOOL_NAMES = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'todo'] as const
 export const AGENT_CHAT_CHANNELS = {
   start: 'agentChat:start', send: 'agentChat:send', interrupt: 'agentChat:interrupt',

@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
+import { antigravityLog, antigravityMode, antigravityRun } from './fakeAntigravity.mjs'
 import { codexMode, codexPersona, codexRun } from './fakeCodex.mjs'
 import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
@@ -25,6 +26,8 @@ let mode = argv.includes('--version') ? 'version'
         : argv.includes('-p') && outputFormat === 'stream-json' ? 'claude' : 'tui'
 /** A Codex subcommand runs as its own mode (`fakeCodex.mjs`), `login status` as `auth`; every other line as above. */
 mode = codexMode(argv) ?? mode
+/** `agy acp` runs as its own mode (`fakeAntigravity.mjs`). */
+mode = antigravityMode(argv) ?? mode
 /**
  * The CLI this run plays: OMP for an rpc-ui (or rpc) run, for OMP's own auth probe (`usage --json`) and model list
  * (`models --json`), and for any run of a `fake-omp` shim, which sets FAKE_AGENT_PERSONA so `--version` names OMP;
@@ -43,7 +46,7 @@ const log = (extra = {}) => {
   if (process.env.FAKE_AGENT_LOG) {
     const token = process.env.DM_SESSION_TOKEN
     appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify({
-      mode, persona: codexPersona(argv, process.env) ?? persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
+      mode, persona: mode === 'acp' ? 'antigravity' : codexPersona(argv, process.env) ?? persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
       env: { DM_SESSION_TOKEN: token === undefined ? 'absent' : 'present' },
       grantHash: token === undefined ? null : createHash('sha256').update(token.trim()).digest('hex'), ...extra,
     })}\n`)
@@ -981,9 +984,9 @@ if (mode === 'arbiter') {
     emit(protocol === 'claude' ? { type: 'result', subtype: 'success', is_error: false, result: text, session_id: '00000000-0000-4000-8000-000000000000' } : text)
   }
 } else {
-  log()
+  log(mode === 'acp' ? antigravityLog(argv) : {})
   const io = { input: process.stdin, write: emit, stderr: (text) => process.stderr.write(text), exit: (code) => { process.exitCode = code } }
-  ;(codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
+  ;(antigravityRun({ mode, io }) ?? codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
 }
 
 /** Every run but the arbiter's and Codex's (`fakeCodex.mjs`). */
