@@ -49,6 +49,9 @@ function card(root: string, id: string, content: string): void {
 function publishedWorld(parent: string, bare: string, world: string): void {
   gitIn(parent, 'init', '--bare', '--initial-branch=main', bare)
   gitIn(parent, 'clone', bare, world)
+  // The service commits with the checkout's own identity while no GitHub account is signed in.
+  gitIn(world, 'config', 'user.name', 'Test')
+  gitIn(world, 'config', 'user.email', 'test@example.test')
   createForge(world, 'owner')
   updateForge(world, manifest => manifest.projects.push({ folder: 'Tickets', repository: 'https://github.com/owner/code.git' }))
   const store = join(world, 'Tickets', '.darkmechanicus')
@@ -142,36 +145,54 @@ it('publishes a merge past a rejection origin already holds, and warns with the 
   expect(await forge.memberStatus()).toMatchObject({ error: null, warning })
 })
 
-it('holds back a merge that adds a rejected record, names it, and keeps holding it back on retry and restart until it is fixed', async () => {
+const HELD = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\n'
+  + `Tickets: .darkmechanicus/kanban/kc_bad/card.json (also on origin): ${INVALID}`
+
+/**
+ * A clean world whose checkout already accepted no problems, then a peer pushes an invalid card and this checkout
+ * commits its own work: the next sync has a merge to hold back. `peer` is origin's main after the peer's push.
+ */
+function heldMergeWorld() {
   const f = twoCheckoutWorld()
-  let forge = f.start()
-  await forge.ready
-  await forge.sync()
+  mkdirSync(join(f.accepted, '..'), { recursive: true })
+  writeFileSync(f.accepted, JSON.stringify({ format: 'darkmechanicus.forge-accepted-problems/1', members: { Tickets: [] } }))
   const peer = f.peerPushes('kc_bad', '{')
   card(f.world, 'kc_local', '{"title":"Local card"}')
-  const held = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\n'
-    + `Tickets: .darkmechanicus/kanban/kc_bad/card.json (also on origin): ${INVALID}`
+  return { ...f, peer }
+}
 
-  await expect(forge.sync()).rejects.toThrow(held)
-  expect(f.remoteMain()).toBe(peer)
-  expect(await forge.status()).toMatchObject({ error: held, warning: null })
-  expect(await forge.memberStatus()).toMatchObject({ error: held })
+it('holds back a merge that adds a rejected record, names it, and keeps holding it back on retry and after a restart', async () => {
+  const f = heldMergeWorld()
+  let forge = f.start()
+  await forge.ready
+
+  await expect(forge.sync()).rejects.toThrow(HELD)
+  expect(f.remoteMain()).toBe(f.peer)
+  expect(await forge.status()).toMatchObject({ error: HELD, warning: null })
+  expect(await forge.memberStatus()).toMatchObject({ error: HELD })
 
   // The held merge is now this checkout's HEAD; it is still not this checkout's to publish.
-  await expect(forge.sync()).rejects.toThrow(held)
-  expect(f.remoteMain()).toBe(peer)
+  await expect(forge.sync()).rejects.toThrow(HELD)
+  expect(f.remoteMain()).toBe(f.peer)
   forge.stop()
   forge = f.start()
   await forge.ready
-  await expect(forge.sync()).rejects.toThrow(held)
-  expect(f.remoteMain()).toBe(peer)
+  await expect(forge.sync()).rejects.toThrow(HELD)
+  expect(f.remoteMain()).toBe(f.peer)
+})
+
+it('publishes the held merge once the record is fixed, and the same record breaking again is new', async () => {
+  const f = heldMergeWorld()
+  const forge = f.start()
+  await forge.ready
+  await expect(forge.sync()).rejects.toThrow(HELD)
 
   card(f.world, 'kc_bad', '{"title":"Repaired"}')
   await forge.sync()
   expect(f.remoteMain()).toBe(f.head())
   expect(await forge.status()).toMatchObject({ error: null, warning: null })
 
-  // Fixed, the problem left the accepted set: the same record breaking again is new.
+  // Fixed, the problem left the accepted set.
   card(f.world, 'kc_bad', '{')
   await expect(forge.sync()).rejects.toThrow(`Tickets: .darkmechanicus/kanban/kc_bad/card.json: ${INVALID}`)
 })

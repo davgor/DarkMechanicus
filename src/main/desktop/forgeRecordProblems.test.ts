@@ -1,5 +1,8 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { judgeProblems, knownProblemsWarning, problemKey, recordProblems } from './forgeRecordProblems'
+import { scratchDir } from '../../test/gitScratch'
+import { judgeProblems, knownProblemsWarning, problemKey, readAcceptedProblems, recordProblems, writeAcceptedProblems } from './forgeRecordProblems'
 
 it('names every kind of reconcile problem by its record, with the importer\'s reason', () => {
   const problems = recordProblems({
@@ -27,4 +30,15 @@ it('treats a reason that changed for the same record as a new problem and keeps 
   expect(introduced).toEqual([{ folder: 'Tickets', problems: [after] }])
   expect(known).toEqual([{ folder: 'Tickets', problems: [] }])
   expect(next).toEqual(new Map([['Tickets', new Set()], ['Other', new Set(['kept'])]]))
+})
+
+it('reads back the accepted problems it wrote, and nothing from a file of another shape', () => {
+  const scratch = scratchDir('forge-accepted-')
+  try {
+    const accepted = new Map([['Tickets', new Set([problemKey({ path: 'a.json', message: 'Invalid JSON' })])]])
+    writeAcceptedProblems(scratch.path, accepted)
+    expect(readAcceptedProblems(scratch.path)).toEqual(accepted)
+    writeFileSync(join(scratch.path, 'darkmechanicus', 'forge-accepted-problems.json'), JSON.stringify({ format: 'other', members: { Tickets: ['x'] } }))
+    expect(readAcceptedProblems(scratch.path)).toEqual(new Map())
+  } finally { scratch.cleanup() }
 })
