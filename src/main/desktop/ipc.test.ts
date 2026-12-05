@@ -316,6 +316,16 @@ describe('agent channels never carry an executable path', () => {
     expect(calls).toEqual([['agentStatus', 'claude']])
   })
 
+  it('mcp forwards only the agent id and the action, dropping any command or path the renderer adds', async () => {
+    const ipc = createFakeIpcMain()
+    const { handlers, calls } = createRecordingHandlers()
+    registerDesktopIpc(ipc, handlers)
+
+    await ipc.invoke('agents:mcp', 'antigravity', 'register', 'C:\\evil.exe', { command: 'calc' })
+
+    expect(calls).toEqual([['agentMcp', 'antigravity', 'register']])
+  })
+
   it('hands a payload that carries a credential to the handler untouched, for it to reject', async () => {
     const ipc = createFakeIpcMain()
     const { handlers, calls } = createRecordingHandlers()
