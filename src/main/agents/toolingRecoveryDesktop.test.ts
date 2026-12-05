@@ -38,12 +38,13 @@ function ompTranscript(userData: string) {
  * The terminal start and the one GUI manager over one launch, which takes the chat's kickoff as its first input. Like
  * the real manager (`chatFor`), `isLive` refuses `not_found` for a chat the store no longer has.
  */
-function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>, store: Pick<ChatStore, 'getChat'>) {
+function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Promise<void>, live: Set<string>, store: Pick<ChatStore, 'getChat' | 'updateChat'>) {
   return {
     terminalStart: async (chat: ChatRecord, options: { kickoff: string }) => { await start(chat, options.kickoff); return { state: 'running' as const, pid: 123 } },
     agentChats: {
       start: vi.fn(async (chat: ChatRecord, options: { firstMessage?: string } = {}) => { await start(chat, options.firstMessage); return GUI_SNAPSHOT }),
       send: vi.fn(async (_chat: ChatRecord, _input: { text: string }) => {}),
+      setSurface: vi.fn(async (chat: ChatRecord, _surface: 'gui' | 'terminal') => { store.updateChat(chat, { surface: 'gui' }); return GUI_SNAPSHOT }),
       isLive: (ref: { folder: string | null; id: string }) => {
         if (store.getChat(ref) === null) throw new DomainError('not_found', 'No such chat.')
         return live.has(ref.id)
@@ -52,17 +53,18 @@ function launchers(start: (chat: ChatRecord, kickoff: string | undefined) => Pro
   }
 }
 
-async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'codex' = 'omp') {
+async function recoveryFixture(projectless: boolean, kind: 'omp' | 'claude' | 'codex' | 'cursor' | 'antigravity' = 'omp') {
   const source = createHarness(); const customer = createHarness(); harnesses.push(source, customer)
   const sourceWs = source.open('desktop'); const customerWs = customer.open('desktop')
   await sourceWs.initializeRepository({ name: 'Dark Mechanicus source fixture' }); await customerWs.initializeRepository({ name: 'Customer fixture' })
   const userData = join(source.root, 'userData')
   const store = createChatStore({ root: join(userData, 'agents', 'chats') })
-  const caller = store.createChat({ folder: projectless ? null : customer.root, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, title: 'Unfinished original work' })
+  const caller = store.createChat({ folder: projectless ? null : customer.root, agent: kind === 'antigravity' ? 'antigravity' : 'omp', model: null, role: 'orchestrator', allowSave: false, title: 'Unfinished original work' })
   const ledger = createConversationDeliveries({ userData, onChanged() {} })
-  const agentKind = (id: string) => id === 'claude' || id === 'codex' ? id : kind
-  // Claude Code's session files live under this fixture's own config folder, never the person's.
-  const claudeEnv = { CLAUDE_CONFIG_DIR: join(userData, 'claude-config') }
+  const agentKind = (id: string) => id === 'claude' || id === 'codex' || id === 'antigravity' ? id : kind
+  // Claude Code's and Antigravity's session files live under this fixture's own folders, never the person's.
+  const home = join(userData, 'home')
+  const claudeEnv = { CLAUDE_CONFIG_DIR: join(userData, 'claude-config'), USERPROFILE: home, HOME: home }
   const delivery = createAgentContextDelivery({ userData, deliveries: ledger, agentKind: chat => agentKind(chat.agent), env: claudeEnv })
   const live = new Set([caller.id])
   const persist = ompTranscript(userData)
@@ -246,10 +248,10 @@ it.each(['folder', 'missing', 'run', 'card', 'role', 'expired'] as const)('refus
   expect(f.start).not.toHaveBeenCalled()
 })
 
-it('retains an unsupported selected host without pausing its workflow or creating a repair', async () => {
-  const f = await recoveryFixture(false, 'codex')
+it.each(['codex', 'cursor'] as const)('retains an unsupported %s host without pausing its workflow or creating a repair', async unsupported => {
+  const f = await recoveryFixture(false, unsupported)
   const result = await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'unsupported', diagnostic } }, context(f.caller))
-  expect(result).toMatchObject({ waitingForRepair: true, cardId: null, repairChatId: null, startup: 'not_started', connection: 'unavailable' })
+  expect(result).toMatchObject({ waitingForRepair: true, cardId: null, repairChatId: null, startup: 'not_started', connection: 'unavailable', problem: expect.stringContaining('OMP, Claude and Antigravity are supported') })
   expect(f.sourceCheckout.requireAvailable).not.toHaveBeenCalled()
   expect(f.start).not.toHaveBeenCalled()
   expect(f.store.listChats(f.source.root)).toEqual([])
@@ -411,6 +413,82 @@ describe('Techmarine repair chats on the GUI surface (DM-1111)', () => {
     expect(await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'message', incidentId: result.incidentId, messageId: 'q', text: 'Which ticket?' } }, context(f.caller))).toMatchObject({ messageDelivery: 'delivered' })
     expect(f.resume).toHaveBeenCalledWith(expect.objectContaining({ id: repair.id }))
     expect(f.agentChats.send).not.toHaveBeenCalled()
+  })
+})
+
+/** Antigravity's own `transcript_full.jsonl` row for a user turn: the only receipt of an Antigravity GUI input. */
+function persistAgy(f: RecoveryFixture, chat: ChatRecord, text: string): void {
+  const sessionId = f.store.getChat(chat)!.sessionId!
+  const dir = join(f.claudeEnv.HOME, '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs'); mkdirSync(dir, { recursive: true })
+  const content = `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>`
+  appendFileSync(join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: agyStep++, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content }) + '\n')
+}
+let agyStep = 0
+
+/** Antigravity GUI chats on both sides: launches write the kickoff to the host transcript; sends are recorded with their ledger claim. */
+async function agyGuiFixture() {
+  const f = await recoveryFixture(false, 'antigravity')
+  const caller = f.store.updateChat(f.caller, { surface: 'gui', sessionId: randomUUID() })!
+  f.start.mockImplementation(async (chat, kickoff) => {
+    await f.desktop.assertLaunch(chat)
+    const stored = f.store.updateChat(chat, { sessionId: f.store.getChat(chat)!.sessionId ?? randomUUID() })!
+    if (kickoff !== undefined) { persistAgy(f, stored, kickoff); f.store.updateChat(chat, { firstPromptDelivery: 'submitted', kickoffSent: true }) }
+    f.live.add(chat.id)
+  })
+  // A running GUI chat: activation is a no-op; an Antigravity chat has no recovery_context poll.
+  f.resume.mockImplementation(async () => null)
+  const turns: { chatId: string; text: string; claimed: boolean }[] = []
+  f.agentChats.send.mockImplementation(async (chat, input) => {
+    const claim = f.ledger.pending().find(entry => entry.source === 'recovery' && entry.chatId === chat.id && entry.text === input.text)
+    turns.push({ chatId: chat.id, text: input.text, claimed: claim?.inputUncertain === true })
+    persistAgy(f, f.store.getChat(chat)!, input.text)
+  })
+  const call = async (from: ChatRecord, args: Record<string, unknown>) => await f.desktop.dispatch({ op: 'recover_tooling', args: args as never }, context(from)) as Record<string, unknown>
+  return { f, caller, turns, call }
+}
+
+describe('Techmarine repair chats for an Antigravity caller (DM-1230)', () => {
+  it('escalates into a card and an Antigravity GUI Techmarine, reporting startup, prompt and connection separately, once per replay', async () => {
+    const { f, call, caller } = await agyGuiFixture()
+    const first = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic })
+    expect(first).toMatchObject({ startup: 'running', prompt: 'delivered', connection: 'connected', cardId: expect.any(String) })
+    const repair = f.store.getChat({ folder: f.source.root, id: first.repairChatId as string })!
+    expect(repair).toMatchObject({ agent: 'antigravity', surface: 'gui', role: 'orchestrator', repairIncidentId: first.incidentId })
+    expect(f.agentChats.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: repair.id }), { firstMessage: repair.firstPrompt })
+    expect(await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic })).toMatchObject({ repairChatId: repair.id })
+    expect([f.store.listChats(f.source.root).length, f.agentChats.start.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('delivers each message to the other Antigravity GUI chat exactly once, and available then resume closes the incident', async () => {
+    const { f, call, caller, turns } = await agyGuiFixture()
+    const { incidentId, repairChatId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string; repairChatId: string }
+    const repair = f.store.getChat({ folder: f.source.root, id: repairChatId })!
+    expect(await call(repair, { action: 'message', incidentId, messageId: 'q', text: 'Which saved ticket failed?' })).toMatchObject({ messageDelivery: 'delivered' })
+    expect(await call(caller, { action: 'message', incidentId, messageId: 'a', text: 'The fixture ticket.' })).toMatchObject({ messageDelivery: 'delivered' })
+    for (const folder of [f.customer.root, f.source.root]) { await f.desktop.poll(folder); await f.desktop.poll(folder) }
+    expect(turns.every(turn => turn.claimed)).toBe(true)
+    expect(turns.filter(turn => turn.text.includes('Which saved ticket failed?')).map(turn => turn.chatId)).toEqual([caller.id])
+    expect(turns.filter(turn => turn.text.includes('The fixture ticket.')).map(turn => turn.chatId)).toEqual([repair.id])
+    expect(f.ledger.pending().filter(entry => entry.source === 'recovery')).toEqual([])
+    expect(await call(repair, { action: 'available', incidentId, version: '1.0.0', evidence: 'Fixture verified' })).toMatchObject({ availableVersion: '1.0.0' })
+    expect(await call(caller, { action: 'resume', incidentId })).toMatchObject({ closed: { reason: 'caller_resumed', at: expect.any(String) } })
+    expect(await call(caller, { action: 'status', incidentId })).toMatchObject({ closed: { reason: 'caller_resumed', at: expect.any(String) } })
+    expect(f.paste).not.toHaveBeenCalled()
+  })
+
+  it('switches a terminal-surface Antigravity recipient to the GUI before sending, and waits while its terminal still runs', async () => {
+    const { f, call, caller, turns } = await agyGuiFixture()
+    const { incidentId } = await call(caller, { action: 'escalate', incidentId: 'agy', diagnostic }) as { incidentId: string }
+    const repair = f.store.listChats(f.source.root)[0]!
+    f.store.updateChat(caller, { surface: 'terminal' })
+    f.live.add(caller.id)
+    expect(await call(repair, { action: 'message', incidentId, messageId: 'held', text: 'Terminal question' })).toMatchObject({ messageDelivery: 'pending' })
+    expect(f.agentChats.setSurface).not.toHaveBeenCalled()
+    expect(f.ledger.proof(f.customer.root, caller.id, 'recovery', `recovery_${incidentId}_repair_held`)).toMatchObject({ state: 'pending', problem: expect.stringContaining('terminal') })
+    f.live.delete(caller.id)
+    await f.desktop.poll(f.customer.root)
+    expect(f.agentChats.setSurface).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: caller.id }), 'gui')
+    expect(turns.filter(turn => turn.text.includes('Terminal question')).map(turn => turn.chatId)).toEqual([caller.id])
   })
 })
 
