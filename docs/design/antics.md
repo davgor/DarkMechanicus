@@ -74,14 +74,21 @@ floor spread stay those of the scene's own unit, so every station it keeps still
 `MIN_SCENE_UNIT` (0.3 px: a dooder about 29 px tall, the door 72 px) and never above 1.2. A stage that would need less
 keeps its own unit and opens `dooders`, else stays `closed`. The stage records the outcome as `data-antics-shrink`
 (`none`, `fit` or `bound`) and the laid-out unit as `data-antics-unit`. A new unit is an ordinary relayout: the
-dooders are carried over and the step count goes on. The contrast proof covers the smallest unit too (below). Without
-a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the activity line has no plate and the chat
-lays out as before. With Antics on the transcript is shorter by the band.
+dooders are carried over and the step count goes on. The contrast proof covers the smallest unit too (below).
+
+With the current scene every floor-anchor capture cell opens `props`: the folder chat at its own unit at 1024x768 and
+1440x900, with or without a card docked; the epic Agent tab at its own unit at 1440x900 and shrunk at 1024x768 (unit
+about 0.36, dooders about 35 px); and the epic tab with a card docked, shrunk at 1440x900 (unit about 0.46). The one
+exception is the epic tab with a card docked at 1024x768: its pane is already about 159 px with the band shut, under
+`MIN_TRANSCRIPT`, so the band stays `closed` (`bound`) and about 69 px of the props stand behind the pane (see
+[Known gaps](#known-gaps)). Without a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the
+activity line has no plate and the chat lays out as before. With Antics on the transcript is shorter by the band.
 
 **Measuring.** The stage measures once on mount, then on the trailing edge of each burst of changes
 (`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column, the floor edges and the activity
 line, and a `MutationObserver` that notices a card docking or leaving or the activity line showing or going. An
-unchanged size keeps the layout; a docked card only lifts the floor line (a floor-only move, below).
+unchanged size keeps the layout. A docked card lifts the floor line, a floor-only move (below), when the unit stays;
+on a stage the band shrinks, docking or leaving also changes the unit, so it is a carried relayout instead.
 
 **Relayout never restarts the scene.** `nextScene` compares the new layout with the running one:
 
@@ -350,3 +357,8 @@ C2PA manifests are on the `antics-art-originals-s6` release. See the [Antics doc
   its cast with `folderCastInput` (`useAnticsCast.ts`), which carries no `leadRepair`, so `leadOf` (`cast.ts`) defaults
   its Techmarine lead to `repairing` for the whole repair: it never salutes on that stage. The visiting Techmarine on
   the caller's stage, and the lead of the epic Techmarine tab, do turn `fixed`.
+- **The docked epic tab at 1024x768 keeps props behind its pane.** With a card docked above the composer, the epic
+  Agent tab's transcript pane is about 159 px with the floor band shut, already under `MIN_TRANSCRIPT` (240 px), so
+  the band stays `closed` (`data-antics-shrink` `bound`): fitting the props under the pane would take a unit near
+  0.15 (dooders about 14 px), well under `MIN_SCENE_UNIT`. About 69 px of the standing floor props stand behind the
+  pane, and only while a card is docked; undocked, the tab shrinks the scene and opens `props` (DM-1106).
