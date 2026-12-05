@@ -6,9 +6,10 @@
  * the ticket and Standards context of each run's folder. Quit waits for both owners and cancels every arbiter,
  * deleting a chat stops its GUI process before its terminal and record go, untracking a folder or removing an agent
  * stops both owners' processes, and the one native confirmation that may stop a live terminal is built here over an
- * injected dialog. Browser tool approvals are registered never-arbitrated, and each chat's pending browser origin
- * prompt becomes a `browser_site` notification and a needs-you item. Free of Electron runtime imports so it is unit
- * tested; `bootstrap.ts` only passes the real factories, settings, workspaces and Electron's dialog in.
+ * injected dialog. Browser tool approvals and desktop control (the owner chat's prompts, computer use) are registered
+ * never-arbitrated, and each chat's pending browser origin prompt becomes a `browser_site` notification and a needs-you
+ * item. Free of Electron runtime imports so it is unit tested; `bootstrap.ts` only passes the real factories, settings,
+ * workspaces and Electron's dialog in.
  */
 import type { MessageBoxOptions } from 'electron'
 import { readdirSync, rmSync } from 'node:fs'
@@ -59,6 +60,8 @@ interface AgentChatWiringOptions<T extends TerminalOwners> {
   arbiter: ArbiterWiring
   /** The OS notifier for escalated prompts, questions and stalled Magos chats, and the chat record it names. */
   attention: AgentChatAttention
+  /** The desktop-control owner (`DesktopControl.owner`), read at each arbitration: its chat is never arbitrated. */
+  desktopControlOwner: () => DesktopControlHolder | null
 }
 
 export interface AgentChatWiring<T extends TerminalOwners> {
@@ -132,9 +135,40 @@ function browserToolApproval({ prompt }: ArbitrationInput): boolean {
   return tool.name === 'Bash' && CLI_BROWSER_CALL.test(String(tool.input['command'] ?? '').replace(SHELL_QUOTING, ''))
 }
 
-export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, agentChatsFactory, push, arbiter, attention }: AgentChatWiringOptions<T>): AgentChatWiring<T> {
+/** The chat holding desktop control (`DesktopControl.owner`). */
+export interface DesktopControlHolder {
+  folder: string | null
+  chatId: string
+}
+
+/** A call on OMP's `computer` eval prelude (`computer.click(…)`, `computer .screenshot()`). */
+const COMPUTER_CALL = /\bcomputer\s*\./
+/** The held-control approval OMP names `computer.control`. */
+const COMPUTER_CONTROL = /\bcomputer\.control\b/
+
+/**
+ * Desktop control is never arbitrated (`dc-never-arbitrate`): every prompt of the chat that holds control, on any of
+ * its threads, and any prompt about computer use (an `eval` whose code calls `computer.`, a `computer*` tool, a title or
+ * detail naming `computer.control`) goes to the person. The owner is read at each check, so control ending lifts the
+ * chat rule at once. A false positive only sends a prompt to the person.
+ */
+export function desktopControlPrompt(owner: () => DesktopControlHolder | null): (input: ArbitrationInput) => boolean {
+  return ({ chat, prompt }) => {
+    const holder = owner()
+    if (holder !== null && holder.chatId === chat.id && holder.folder === chat.folder) return true
+    const tool = prompt.tool
+    if (tool !== undefined) {
+      if (tool.name.startsWith('computer')) return true
+      if (tool.name === 'eval' && COMPUTER_CALL.test(String(tool.input['code'] ?? ''))) return true
+    }
+    return COMPUTER_CONTROL.test(prompt.title) || COMPUTER_CONTROL.test(prompt.detail)
+  }
+}
+
+export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, agentChatsFactory, push, arbiter, attention, desktopControlOwner }: AgentChatWiringOptions<T>): AgentChatWiring<T> {
   sweepArbiterRoot(arbiter.arbiterRoot)
   const unregisterBrowser = registerNeverArbitrate(browserToolApproval)
+  const unregisterDesktop = registerNeverArbitrate(desktopControlPrompt(desktopControlOwner))
   const onAttention = notifiedAttention(attention)
   const notifySite = notifiedSite(attention)
   const magos = arbitration(arbiter, onAttention)
@@ -169,6 +203,7 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
     busy: () => terminals.busy() || gui.busy(),
     dispose: async () => {
       unregisterBrowser()
+      unregisterDesktop()
       await Promise.all([terminals.dispose(), gui.dispose(), magos.dispose()])
     }
   }

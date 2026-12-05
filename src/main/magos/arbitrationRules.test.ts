@@ -4,6 +4,7 @@ import { join, posix, win32 } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
+import { desktopControlPrompt, type DesktopControlHolder } from '../agentChat/agentChatWiring'
 import {
   arbitrationExclusion, exclusionText, registerNeverArbitrate, type ArbitrationInput, type ExclusionReason
 } from './arbitrationRules'
@@ -507,6 +508,55 @@ describe('registerNeverArbitrate', () => {
   it('ranks below the built-in rules', () => {
     removals.push(registerNeverArbitrate(() => true))
     expect(exclusion('win32', bash('cat /etc/passwd'))).toBe('outside_folder')
+  })
+})
+
+describe('the desktop-control predicate registered (DM-1164)', () => {
+  const removals: (() => void)[] = []
+  afterEach(() => { for (const remove of removals.splice(0)) remove() })
+  const evalTool = (code: string): Tool => ({ name: 'eval', input: { code } })
+  let holder: DesktopControlHolder | null = null
+  const register = (owner: () => DesktopControlHolder | null = () => holder): void => { removals.push(registerNeverArbitrate(desktopControlPrompt(owner))) }
+  afterEach(() => { holder = null })
+
+  it('excludes an eval prompt that calls `computer.` and lets the same prompt without it through (c1)', () => {
+    register()
+    for (const code of ['await computer.click(10, 20)', 'computer.screenshot()', 'const shot = computer .screenshot()']) {
+      expect([code, arbitrationExclusion(inputFor('linux', approval(evalTool(code))))]).toEqual([code, { reason: 'never_arbitrate' }])
+    }
+    for (const code of ['await click(10, 20)', 'const computers = 2; computers.toString()', 'mycomputer.click()']) {
+      expect([code, exclusion('linux', evalTool(code))]).toEqual([code, null])
+    }
+    expect(exclusion('linux', bash('echo computer.click'))).toBeNull()
+  })
+
+  it('excludes a `computer*` tool and a title or detail naming `computer.control`', () => {
+    register()
+    expect(exclusion('linux', { name: 'computer_click', input: { x: 1 } })).toBe('never_arbitrate')
+    expect(exclusion('linux', { name: 'computer', input: {} })).toBe('never_arbitrate')
+    expect(arbitrationExclusion(inputFor('linux', approval(bash('npm test'), { title: 'Approve computer.control' })))?.reason).toBe('never_arbitrate')
+    expect(arbitrationExclusion(inputFor('linux', approval(bash('npm test'), { detail: 'Hold computer.control for this task' })))?.reason).toBe('never_arbitrate')
+    expect(exclusion('linux', { name: 'mycomputer', input: {} })).toBeNull()
+  })
+
+  it('excludes every prompt of the owner chat, only while it owns control (c2)', () => {
+    register()
+    const owner = magosChat({ id: 'chat-owner' })
+    holder = { folder: owner.folder, chatId: owner.id }
+    expect(exclusion('linux', bash('npm test'), { chat: owner })).toBe('never_arbitrate')
+    expect(arbitrationExclusion(inputFor('linux', { ...approval(bash('npm test')), threadId: 'thread-sub' }, { chat: owner }))?.reason).toBe('never_arbitrate')
+    // Another chat, or the same id in another folder, is not the owner.
+    expect(exclusion('linux', bash('npm test'))).toBeNull()
+    expect(exclusion('linux', bash('npm test'), { chat: magosChat({ id: 'chat-owner', folder: '/home/me/other' }) })).toBeNull()
+    holder = null
+    expect(exclusion('linux', bash('npm test'), { chat: owner })).toBeNull()
+  })
+
+  it('excludes when reading the owner throws, and nothing once unregistered', () => {
+    register(() => { throw new Error('owner unreadable') })
+    expect(exclusion('linux', bash('npm test'))).toBe('never_arbitrate')
+    for (const remove of removals.splice(0)) remove()
+    expect(exclusion('linux', evalTool('computer.click(1, 2)'))).toBeNull()
   })
 })
 
