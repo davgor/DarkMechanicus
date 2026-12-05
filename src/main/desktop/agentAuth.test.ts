@@ -368,15 +368,17 @@ describe('status for OMP reads the account lists of `omp usage --json`', () => {
 })
 
 describe('status for the agent currently connected', () => {
+  const agy = { ...builtInAgent('antigravity'), kind: 'antigravity' as const }
+
   it('reports unknown with the lookup error when its executable cannot be found', async () => {
     const deps = statusWorld(exited(0, AGY_SIGNED_IN)).deps
-    const status = await getCurrentAgentAuthStatus(builtInAgent('antigravity'), () => Promise.reject(new Error('no executable')), deps)
+    const status = await getCurrentAgentAuthStatus(agy, () => Promise.reject(new Error('no executable')), deps)
     expect(status).toEqual({ state: 'unknown', reason: 'no executable' })
   })
 
   it('checks the executable the lookup returns', async () => {
     const deps = statusWorld(exited(0, AGY_SIGNED_IN)).deps
-    const status = await getCurrentAgentAuthStatus(builtInAgent('antigravity'), () => Promise.resolve(POSIX_PATHS.antigravity), deps)
+    const status = await getCurrentAgentAuthStatus(agy, () => Promise.resolve(POSIX_PATHS.antigravity), deps)
     expect(status.state).toBe('signed_in')
   })
 })
