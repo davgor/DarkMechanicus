@@ -125,7 +125,7 @@ describe('evaluateAudit tar under node-gyp', () => {
 
   it('allows the listed tar advisories when the vulnerable tar is installed only under node-gyp', () => {
     const audit = { vulnerabilities: {
-      tar: tarAt(['node_modules/node-gyp/node_modules/tar'], ['GHSA-mhqm-9wj8-w7r4', 'GHSA-7c32-79xj-j3jp']),
+      tar: tarAt(['node_modules/node-gyp/node_modules/tar'], ['GHSA-mhqm-9wj8-w7r4', 'GHSA-7c32-79xj-j3jp', 'GHSA-9239-v992-p74f']),
       'node-gyp': nodeGyp
     } }
     expect(evaluateAudit(audit)).toEqual({ allowed: ['node-gyp', 'tar'], blocked: [] })
