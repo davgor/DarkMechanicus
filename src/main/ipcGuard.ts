@@ -28,9 +28,10 @@ interface IpcGuardOptions {
   onRefused?: (channel: string, senderUrl: string) => void
   /**
    * True when a trusted call must be refused because desktop control is active (D §5.6 rule 1): it is answered with
-   * `desktop_control_active` and the handler never runs. Absent, nothing is locked.
+   * `desktop_control_active` and the handler never runs. A promise defers the verdict (the lock check has not reported
+   * yet at startup); the handler runs only once it resolves false. Absent, nothing is locked.
    */
-  locked?: (channel: string, args: readonly unknown[]) => boolean
+  locked?: (channel: string, args: readonly unknown[]) => boolean | Promise<boolean>
 }
 
 const REFUSED_MESSAGE = 'Refused an IPC call that did not come from the Dark Mechanicus window.'
@@ -80,7 +81,9 @@ export function guardIpc(ipcMain: IpcRegistrar, options: IpcGuardOptions): IpcRe
           options.onRefused?.(channel, describeSender(event.senderFrame))
           return refusal()
         }
-        return options.locked?.(channel, args) === true ? lockedRefusal() : listener(event, ...args)
+        const locked = options.locked?.(channel, args) ?? false
+        if (typeof locked === 'boolean') return locked ? lockedRefusal() : listener(event, ...args)
+        return locked.then(refused => refused ? lockedRefusal() : listener(event, ...args))
       })
     }
   }

@@ -141,6 +141,7 @@ function sharedMachine(mutex: SharedMutex, order: string[], early?: EscKill) {
     }),
     held: () => mutex.held,
     probeFailing: () => false,
+    firstReport: async () => {},
     holder: async () => mutex.held ? { owner: null, note: ANOTHER_WINDOW } : null,
     onChange: () => () => {},
     dispose: vi.fn(async () => {})

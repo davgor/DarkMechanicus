@@ -131,6 +131,35 @@ describe('machineOwner startup and probe exit', () => {
     probe.report('free')
     expect(owner.held()).toBe(true)
   })
+
+  it('settles firstReport on the first line, and only then', async () => {
+    const probe = fakeProbe()
+    const owner = ownerWith(probe)
+    let settled = false
+    void owner.firstReport().then(() => { settled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    probe.report('free')
+    await owner.firstReport()
+    expect([settled, owner.held()]).toEqual([true, false])
+  })
+
+  it('settles firstReport when the probe exits or stays silent before any line, still reading held', async () => {
+    const exiting = fakeProbe()
+    const exited = ownerWith(exiting)
+    exiting.end()
+    await exited.firstReport()
+    expect(exited.held()).toBe(true)
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const silent = ownerWith(fakeProbe())
+    let settled = false
+    void silent.firstReport().then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(PROBE_SILENCE_LIMIT_MS)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect([settled, silent.held()]).toEqual([true, true])
+  })
 })
 
 /** A new fake probe for each start, so a test drives the restarted one. */

@@ -140,6 +140,7 @@ vi.mock('../../desktopControl/machineOwner', async (original) => {
     release: async () => {},
     held: () => desktop.machineHeld(),
     probeFailing: () => false,
+    firstReport: async () => {},
     holder: async () => desktop.machineHeld() ? { owner: null, note: actual.ANOTHER_WINDOW } : null,
     onChange: () => () => {},
     dispose: async () => {}

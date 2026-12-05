@@ -315,6 +315,24 @@ export function refusedWhileLocked(channel: string, args: readonly unknown[]): b
   return rule.kind === 'locked-when' && rule.when(args)
 }
 
+/** The desktop lock as the IPC guard reads it: its verdict now, and when that verdict first rests on a check. */
+export interface GuardLock {
+  locked(): boolean
+  settled(): Promise<void>
+}
+
+/**
+ * The IPC guard's `locked` verdict: a call that `refusedWhileLocked` names is refused while the lock holds, and at once
+ * before the lock exists. While the lock reads held it waits for the first check (`settled`) and asks again, so a call
+ * in the moment after startup, before the mutex probe has reported, is not refused only because nothing was checked.
+ */
+export function guardLockVerdict(lock: GuardLock | undefined, channel: string, args: readonly unknown[]): boolean | Promise<boolean> {
+  if (!refusedWhileLocked(channel, args)) return false
+  if (lock === undefined) return true
+  if (!lock.locked()) return false
+  return lock.settled().then(() => lock.locked())
+}
+
 /** A native confirmation that answers "not confirmed" without its dialog while desktop control is active (rule 3). */
 export function confirmUnlessLocked<A extends unknown[]>(locked: () => boolean, confirm: (...args: A) => Promise<boolean>): (...args: A) => Promise<boolean> {
   return (...args) => locked() ? Promise.resolve(false) : confirm(...args)

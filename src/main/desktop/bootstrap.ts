@@ -393,6 +393,8 @@ interface DesktopBridge {
   github: GithubBridge
   /** True while desktop control is on in this or any other Dark Mechanicus window: the IPC guard's lock (D §5.6). */
   locked: () => boolean
+  /** Resolves once `locked` rests on a check; the guard waits for it before refusing a locked call at startup. */
+  lockSettled: () => Promise<void>
 }
 
 /** The desktop's own workspace for a tracked folder; the run commands of a chat never reach a folder that is not tracked. */
@@ -1715,10 +1717,16 @@ function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings): voi
 /**
  * Desktop control's lock for what is built before its owner: the native confirmations (D §5.6 rule 3), the human-only
  * commands and the IPC guard. The owner starts with the chats, before any IPC is registered; until then it reads locked.
+ * `settled` resolves once the lock rests on a check (`DesktopControl.settled`), which the IPC guard waits for.
  */
-function desktopLock(): { locked: () => boolean; bind(control: Pick<DesktopControl<WebContents>, 'locked'>): void } {
-  let control: Pick<DesktopControl<WebContents>, 'locked'> | null = null
-  return { locked: () => control === null || control.locked(), bind: next => { control = next } }
+type LockSource = Pick<DesktopControl<WebContents>, 'locked' | 'settled'>
+function desktopLock(): { locked: () => boolean; settled: () => Promise<void>; bind(control: LockSource): void } {
+  let control: LockSource | null = null
+  return {
+    locked: () => control === null || control.locked(),
+    settled: () => control?.settled() ?? Promise.resolve(),
+    bind: next => { control = next }
+  }
 }
 
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
@@ -1769,5 +1777,5 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled }
 }

@@ -8,7 +8,7 @@ import { registerShrineScheme } from './cults/shrineProtocol'
 import { registerAttachmentScheme } from './desktop/attachmentProtocol'
 import { startDesktopBridge } from './desktop/bootstrap'
 import { hardenWebContents, resolveAppUrl } from './desktop/navigation'
-import { refusedWhileLocked } from './desktopControl/lockClassification'
+import { guardLockVerdict, type GuardLock } from './desktopControl/lockClassification'
 import { guardIpc } from './ipcGuard'
 import { logger, setupGlobalErrorLogging } from './logger'
 import { disposeBeforeQuit } from './quitDisposal'
@@ -99,19 +99,19 @@ function startDesktop(): void {
   app.whenReady().then(() => {
     app.dock?.setIcon(appIcon)
     // Every handler goes through the guard: app page only; the person's decisions locked under desktop control (D §5.6).
-    let desktopLocked: (() => boolean) | undefined
+    let desktopLock: GuardLock | undefined
     const ipc = guardIpc(ipcMain, {
       appUrl,
       onRefused: (channel, senderUrl) => {
         logger.warn(`Refused IPC call on ${channel} from ${senderUrl}`)
       },
-      locked: (channel, args) => desktopLocked?.() !== false && refusedWhileLocked(channel, args)
+      locked: (channel, args) => guardLockVerdict(desktopLock, channel, args)
     })
     registerAppVersionHandler(ipc)
     registerAutoUpdateHandlers(ipc)
     initAutoUpdate()
     const bridge = startDesktopBridge(SKILLS, ipc)
-    desktopLocked = bridge.locked
+    desktopLock = { locked: bridge.locked, settled: bridge.lockSettled }
     // Agent chat processes and chat terminals are children of this app: dispose every one before it
     // exits, and only then close the workspaces and app.sqlite, exactly once.
     disposeBeforeQuit(app, {

@@ -12,7 +12,7 @@ import type { FsAdapter } from '../core/repo/types'
 import { guardIpc, isTrustedSender, type SenderFrame } from './ipcGuard'
 import { idleAgentDeps } from '../test/idleAgents'
 import { heldElsewhere } from './desktopControl/__mocks__/lockedDesktop'
-import { refusedWhileLocked } from './desktopControl/lockClassification'
+import { guardLockVerdict, refusedWhileLocked, type GuardLock } from './desktopControl/lockClassification'
 
 const PAGE = pathToFileURL('/opt/app/out/renderer/index.html').href
 const DEV = 'http://localhost:5173'
@@ -242,6 +242,55 @@ describe('guardIpc while desktop control is active', () => {
   })
 })
 
+/** A lock that reads held until its first check settles, then reads `after`. */
+function startingLock(after: boolean): GuardLock & { settle(): void } {
+  let settled = false
+  let settle!: () => void
+  const first = new Promise<void>((resolve) => { settle = () => { settled = true; resolve() } })
+  return { locked: () => !settled || after, settled: () => first, settle: () => settle() }
+}
+
+describe('guardIpc at startup, before the desktop-control lock check has reported', () => {
+  const START = [{ folder: FOLDER, agent: 'claude', firstPrompt: 'hello first' }]
+
+  function startGuard(lock: GuardLock | undefined) {
+    const ipc = createFakeIpcMain()
+    const reached: unknown[] = []
+    guardIpc(ipc, { appUrl: PAGE, locked: (channel, args) => guardLockVerdict(lock, channel, args) })
+      .handle('chats:create', (_event, ...args) => { reached.push(args); return 'handled' })
+    return { reached, invoke: () => ipc.invoke('chats:create', frameAt(PAGE), ...START) }
+  }
+
+  it('runs a new chat started at once once the first check reads free, instead of refusing it as locked', async () => {
+    const lock = startingLock(false)
+    const guard = startGuard(lock)
+    const answer = guard.invoke()
+    await Promise.resolve()
+    expect(guard.reached).toEqual([])
+    lock.settle()
+    expect(await answer).toBe('handled')
+    expect(guard.reached).toEqual([START])
+  })
+
+  it('still refuses it when the first check reads control held elsewhere, and before the lock exists', async () => {
+    const lock = startingLock(true)
+    const held = startGuard(lock)
+    const answer = held.invoke()
+    lock.settle()
+    expect(await answer).toEqual(LOCKED)
+    const unbound = startGuard(undefined)
+    expect(await unbound.invoke()).toEqual(LOCKED)
+    expect([held.reached, unbound.reached]).toEqual([[], []])
+  })
+
+  it('answers an unlocked or unclassified-open call at once, without waiting for the check', () => {
+    const lock = startingLock(false)
+    expect(guardLockVerdict(lock, 'chats:list', [FOLDER])).toBe(false)
+    lock.settle()
+    expect(guardLockVerdict(lock, 'chats:create', START)).toBe(false)
+  })
+})
+
 describe('guardIpc in instance B while instance A holds desktop control', () => {
   it('refuses approveAndAdvance and chats:startOrchestrator over the machine owner seam (the probe reads the mutex held)', async () => {
     const b = heldElsewhere()
@@ -411,8 +460,8 @@ describe('main-process IPC registration', () => {
     expect(index.match(/\bipcMain\b/g)).toHaveLength(2)
     expect(index).toMatch(/guardIpc\(\s*ipcMain\b/)
     // The guard refuses the classified calls while desktop control is on in any window (D §5.6 rule 1).
-    expect(index).toContain('locked: (channel, args) => desktopLocked?.() !== false && refusedWhileLocked(channel, args)')
-    expect(index).toContain('desktopLocked = bridge.locked')
+    expect(index).toContain('locked: (channel, args) => guardLockVerdict(desktopLock, channel, args)')
+    expect(index).toContain('desktopLock = { locked: bridge.locked, settled: bridge.lockSettled }')
     expect(sources.filter(([, text]) => /\.ipc\.(?:handle|handleOnce|on|once)\(/.test(text))).toEqual([])
   })
 })

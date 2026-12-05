@@ -103,6 +103,11 @@ export interface DesktopControl<S> {
   /** True while this instance owns control or another instance on the desktop does (fail closed while unknown). */
   locked(): boolean
   /**
+   * Resolves once `locked()` rests on a check: at once without a machine-wide owner, else on the mutex probe's first
+   * report or failure (`MachineOwner.firstReport`), so a call at startup is not refused only because nothing was checked.
+   */
+  settled(): Promise<void>
+  /**
    * True while another instance on the desktop holds control (fail closed while the lock check is not reporting) and
    * this one has no owner or enable under way; each change is pushed as `desktop_control_elsewhere`.
    */
@@ -175,6 +180,10 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
 
   locked(): boolean {
     return this.current !== null || this.deps.machine?.held() === true
+  }
+
+  settled(): Promise<void> {
+    return this.deps.machine?.firstReport() ?? Promise.resolve()
   }
 
   async set(sender: S, ref: ChatRef, on: boolean): Promise<DesktopControlState> {

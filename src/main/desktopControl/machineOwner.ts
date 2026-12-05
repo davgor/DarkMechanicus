@@ -49,6 +49,11 @@ export interface MachineOwner {
   held(): boolean
   /** The probe has exited `PROBE_FAILING_AFTER` times in a row without a line: the lock check keeps failing (held stays true). */
   probeFailing(): boolean
+  /**
+   * Resolves once the probe's first check is decided: its first line, or the first failure (an exit, silence over the
+   * limit, dispose). Until then `held()` reads true only because nothing has been checked yet.
+   */
+  firstReport(): Promise<void>
   /** The holder's record and lock note while `held()`; null (and a stale record removed) while free. */
   holder(): Promise<MachineHolder | null>
   /** Every change of `held()`. Returns the unsubscribe. */
@@ -110,6 +115,9 @@ class MachineOwnerState implements MachineOwner {
   private removal: Promise<void> = Promise.resolve()
   private hook: EscHook | null = null
   private acquiring = false
+  // The repository's ES library predates Promise.withResolvers.
+  private reportFirst!: () => void
+  private readonly firstReported = new Promise<void>((resolve) => { this.reportFirst = resolve })
 
   constructor(private readonly options: MachineOwnerOptions) {
     const localAppData = process.env['LOCALAPPDATA'] ?? join(homedir(), 'AppData', 'Local')
@@ -137,6 +145,7 @@ class MachineOwnerState implements MachineOwner {
   /** Fail closed until a restarted probe reports again; restart with a doubling delay, and report one that keeps failing. */
   private probeExited(): void {
     this.probeEnded = true
+    this.reportFirst()
     this.state = null
     clearTimeout(this.silenceTimer)
     this.changed()
@@ -212,6 +221,10 @@ class MachineOwnerState implements MachineOwner {
     return this.failing
   }
 
+  firstReport(): Promise<void> {
+    return this.firstReported
+  }
+
   async holder(): Promise<MachineHolder | null> {
     if (!this.held()) {
       await this.removeStale()
@@ -228,6 +241,7 @@ class MachineOwnerState implements MachineOwner {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.reportFirst()
     clearTimeout(this.silenceTimer)
     clearTimeout(this.restartTimer)
     this.listeners.clear()
@@ -236,6 +250,7 @@ class MachineOwnerState implements MachineOwner {
 
   private observe(state: MutexState): void {
     this.state = state
+    this.reportFirst()
     this.silent = false
     this.exitsInRow = 0
     if (this.failing) {
@@ -255,6 +270,7 @@ class MachineOwnerState implements MachineOwner {
     clearTimeout(this.silenceTimer)
     this.silenceTimer = setTimeout(() => {
       this.silent = true
+      this.reportFirst()
       this.changed()
     }, PROBE_SILENCE_LIMIT_MS + 1)
   }
