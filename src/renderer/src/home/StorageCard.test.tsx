@@ -118,7 +118,7 @@ describe('StorageCard images and failed exports', () => {
         attachments: { count: 12, bytes: 4.3 * 1024 * 1024, missing: 1 }
       })
     )
-    expect(row('Images')).toBe('12 (4.3 MB), 1 missing')
+    expect(row('Attachments')).toBe('12 (4.3 MB), 1 missing')
     expect(row('Save queue')).toContain('comment cm_1: failed 3 times — EACCES')
   })
 
@@ -136,12 +136,12 @@ describe('StorageCard images and failed exports', () => {
 
   it('omits the missing count and formats small sizes', () => {
     renderCard(storageStatus({ attachments: { count: 1, bytes: 512, missing: 0 } }))
-    expect(row('Images')).toBe('1 (512 B)')
+    expect(row('Attachments')).toBe('1 (512 B)')
   })
 
   it('hides the images row when the status carries none', () => {
     renderCard(storageStatus())
-    expect(screen.queryByText('Images')).toBeNull()
+    expect(screen.queryByText('Attachments')).toBeNull()
   })
 })
 

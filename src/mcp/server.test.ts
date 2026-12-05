@@ -42,6 +42,7 @@ const TOOLS: Record<string, { method: CommandName; kind: Kind }> = {
   standardize_project_work: { method: 'standardizeProjectWork', kind: 'idempotent' },
   set_delivery_standards: { method: 'setDeliveryStandards', kind: 'write' },
   set_definition_of_done: { method: 'setDefinitionOfDone', kind: 'idempotent' },
+  set_gamedev_skills: { method: 'setGamedevSkills', kind: 'idempotent' },
   rescan_repositories: { method: 'rescanRepositories', kind: 'idempotent' },
   list_projects: { method: 'getProject', kind: 'read' },
   initialize_repository: { method: 'initializeRepository', kind: 'idempotent' },
@@ -159,7 +160,7 @@ const TOOLS: Record<string, { method: CommandName; kind: Kind }> = {
 }
 
 /** Tools only a planner (or the desktop) holds the capability for: an orchestrator session does not list them. */
-const PLANNER_ONLY = ['set_definition_of_done', 'set_delivery_standards', 'standardize_project_work']
+const PLANNER_ONLY = ['set_definition_of_done', 'set_gamedev_skills', 'set_delivery_standards', 'standardize_project_work']
 
 /** What an orchestrator allowed to save lists: every tool except the planner-only ones. */
 const ORCHESTRATOR_TOOLS = Object.fromEntries(Object.entries(TOOLS).filter(([name]) => !PLANNER_ONLY.includes(name)))
@@ -231,14 +232,20 @@ const CULT_MEMBER_ONLY: CommandName[] = [
   'cultCreateWorkerType',
   'cultDismissAcolyte',
   'cultListAcolytes',
+  'cultListJobs',
   'cultListWorkerTypes',
   'cultOrderAll',
   'cultPetition',
   'cultPublishShrine',
+  'cultRecordFactCheck',
+  'cultRecordJob',
+  'cultRecordResume',
   'cultRecordSynthesis',
+  'cultRecordVerdict',
   'cultRetireWorkerType',
   'cultStatus',
-  'cultSummonAcolyte'
+  'cultSummonAcolyte',
+  'cultWithdrawJob'
 ]
 
 function kindOf(annotations: ToolAnnotations | undefined): Kind {
@@ -258,6 +265,7 @@ const PROJECT: ProjectView = {
   repoRoot: '/repo',
   createdAt: '2026-01-01T00:00:00.000Z',
   definitionOfDone: [{ name: 'lint', command: 'npm run lint', description: 'oxlint' }],
+  gamedev: { setting: 'auto', detected: null, active: false },
   repositories: null
 }
 

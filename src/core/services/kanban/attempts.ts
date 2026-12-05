@@ -32,6 +32,7 @@ import { addSeconds, isBefore } from '../../clock'
 import type { Ctx } from '../../context'
 import { parseJson, toJson } from '../../db/database'
 import { DomainError, fail } from '../../errors'
+import { gamedevPacket } from '../../gamedevGuidance'
 import { LIMITS } from '../../schemas'
 import { claimEvidenceAttachments } from '../attachments'
 import { heartbeatIntervalSeconds, maskNote, normalizeEvidence, normalizeOutputs, verifyClaimToken } from '../attempts'
@@ -312,6 +313,8 @@ function packetOf(ctx: Ctx, cardId: string, claim: NewClaim): KanbanPacket {
   const definitionOfDone = ctx.definitionOfDone()
   const deliveryStandards = claimWorkflow(ctx, cardId, 'kanban', cardId)
   const link = learningLinkOf(ctx, cardId)
+  const repositories = ctx.repositoryEntries()
+  const gamedev = gamedevPacket(ctx, repositories?.flatMap(({ name, missing }) => missing === true ? [] : [name]) ?? [null])
   const packet: KanbanPacket = {
     ...(deliveryStandards && { deliveryStandards: { revision: deliveryStandards.revision, prompt: deliveryStandards.prompt } }),
     cardId: card.id,
@@ -333,9 +336,10 @@ function packetOf(ctx: Ctx, cardId: string, claim: NewClaim): KanbanPacket {
     branch,
     reviewComments,
     reporting: reportingOf(branch, reviewComments.length > 0, definitionOfDone.length > 0, deliveryStandards?.workflow),
-    definitionOfDone
+    definitionOfDone,
+    ...(gamedev && { gamedev })
   }
-  // DM-938: only a card with a sprint learning link gets the section; an ordinary packet keeps its exact shape.
+  // DM-938: only a card with a sprint learning link gets the learning section.
   if (link !== null) {
     const learning = learningPacketOf(link)
     packet.learning = learning

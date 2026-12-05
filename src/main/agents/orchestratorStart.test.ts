@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 import { DomainError } from '../../core/errors'
 import { ompHostCatalog } from '../../core/hostCatalogs/omp'
 import { hostCatalog } from '../../core/schemas'
@@ -21,7 +22,8 @@ import { CLAIM_TOKEN_MASK, maskClaimTokens } from './claimTokenMask'
 import { orchestratorGuidance, orchestratorKickoff } from './orchestratorKickoff'
 import { startOrchestratorRun, type OrchestratorRuns } from './orchestratorStart'
 import { createWorkerCatalog, workerCatalogLine } from './workerCatalog'
-import { settle, terminalRig, type TerminalRig } from '../terminals/__mocks__/terminalSessionsRig'
+import { settle, startTerminal, terminalRig, type TerminalRig } from '../terminals/__mocks__/terminalSessionsRig'
+import { OMP_WORKER_MODELS_ROLE } from '../terminals/ompSession'
 import { endingTerminals } from '../terminals/terminalSessions'
 
 const EPIC = {
@@ -200,6 +202,47 @@ describe('Start run with a Skitarii (OMP) Magos', () => {
     expect(result.problem).toBeNull()
     expect(firstMessage()).not.toContain('Worker models:')
     expect(errors).toEqual([failure])
+  })
+})
+
+/**
+ * OMP 19.2's task tool approves a per-call model only when a chat role outside project settings names it, so the
+ * models the Magos registers must be the models its OMP process was granted, on its first start and on a resume.
+ */
+describe('Start run with a Skitarii (OMP) Magos in a terminal: worker-model grants', () => {
+  beforeEach(() => {
+    terminals.cleanup()
+    terminals = terminalRig({ agents: [builtInAgent('claude'), builtInAgent('omp')] })
+  })
+
+  /** The `--config` overlay the spawn at `index` was given, parsed. */
+  function overlayOf(index: number): Record<string, unknown> {
+    const args = argsOf(index)
+    return parse(readFileSync(args[args.indexOf('--config') + 1] ?? '', 'utf8')) as Record<string, unknown>
+  }
+
+  it('grants every model of its host catalog, and only those, in the overlay its OMP process starts and resumes with', async () => {
+    const records = onTerminalSurface(endingTerminals(createChatRecords({ store: terminals.store, agentFor: WITH_OMP }), terminals.sessions), terminals.store)
+    const workerCatalog = createWorkerCatalog({ userData: terminals.userData, agentFor: WITH_OMP, models: { catalogModels: async () => chatModelOptions(OMP_HOST) } })
+    const runs: OrchestratorRuns = { getEpic: async () => EPIC, queueRun: async () => RUN }
+
+    const result = await startOrchestratorRun({ runs, chats: records, terminals: terminals.sessions, agentChats, workerCatalog }, request('omp', 'anthropic/claude-opus-4-8'))
+
+    expect(result.problem).toBeNull()
+    const chat = result.chat as ChatRecord
+    const catalog = JSON.parse(readFileSync(join(terminals.userData, 'agents', 'omp', chat.id, 'host-catalog.json'), 'utf8')) as HostCatalog
+    const ids = catalog.models.map((model) => model.id)
+    expect(ids).toEqual(ompHostCatalog(chatModelOptions(OMP_HOST), 'anthropic/claude-opus-4-8').models.map((model) => model.id))
+    expect(catalog.canSelectWorkerModel).toBe(true)
+    expect(overlayOf(0)).toMatchObject({ task: { perCallModel: 'on' }, modelRoles: { [OMP_WORKER_MODELS_ROLE]: ids } })
+    expect(Object.keys(overlayOf(0).modelRoles as object)).toEqual([OMP_WORKER_MODELS_ROLE])
+
+    // The app restarts the chat later (a resume): the overlay it writes again grants the same models.
+    terminals.host.spawns[0]?.exit({ exitCode: 0, signal: null })
+    await settle()
+    await startTerminal(terminals, chat)
+    expect(terminals.host.spawns).toHaveLength(2)
+    expect(overlayOf(1)).toMatchObject({ modelRoles: { [OMP_WORKER_MODELS_ROLE]: ids } })
   })
 })
 

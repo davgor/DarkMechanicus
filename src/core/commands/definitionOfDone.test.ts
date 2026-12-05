@@ -7,6 +7,7 @@ import { prettyJson } from '../canonical'
 
 const LINT = { name: 'lint', command: 'npm run lint', description: 'oxlint over src and scripts' }
 const BUILD = { name: 'build', command: 'npm run build', description: 'electron-vite production build' }
+const gamedev = { setting: 'auto', detected: null, active: false }
 
 let harness: Harness
 
@@ -152,8 +153,8 @@ describe('setDefinitionOfDone in a folder of repositories', () => {
     await planner.setDefinitionOfDone({ checks: [LINT, BUILD], repo: 'beta' })
     const view = await planner.setDefinitionOfDone({ checks: [BUILD], repo: 'alpha' })
     expect(view.repositories).toEqual([
-      { name: 'alpha', missing: false, definitionOfDone: [BUILD] },
-      { name: 'beta', missing: false, definitionOfDone: [LINT, BUILD] }
+      { name: 'alpha', missing: false, gamedev, definitionOfDone: [BUILD] },
+      { name: 'beta', missing: false, gamedev, definitionOfDone: [LINT, BUILD] }
     ])
     expect(view.definitionOfDone).toEqual([])
     expect(await harness.open('reader').getProject()).toEqual(view)
@@ -164,8 +165,8 @@ describe('setDefinitionOfDone in a folder of repositories', () => {
     await planner.setDefinitionOfDone({ checks: [LINT], repo: 'alpha' })
     const view = await planner.setDefinitionOfDone({ checks: [], repo: 'alpha' })
     expect(view.repositories).toEqual([
-      { name: 'alpha', missing: false },
-      { name: 'beta', missing: false }
+      { name: 'alpha', missing: false, gamedev },
+      { name: 'beta', missing: false, gamedev }
     ])
   })
 
@@ -181,9 +182,9 @@ describe('setDefinitionOfDone in a folder of repositories', () => {
     await harness.open('planner').setDefinitionOfDone({ checks: [LINT], repo: 'beta' })
     addRepo('gamma')
     expect(await harness.open('orchestrator').rescanRepositories()).toEqual([
-      { name: 'alpha', missing: false },
-      { name: 'beta', missing: false, definitionOfDone: [LINT] },
-      { name: 'gamma', missing: false }
+      { name: 'alpha', missing: false, gamedev },
+      { name: 'beta', missing: false, gamedev, definitionOfDone: [LINT] },
+      { name: 'gamma', missing: false, gamedev }
     ])
   })
 })

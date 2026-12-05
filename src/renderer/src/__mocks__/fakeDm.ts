@@ -12,6 +12,7 @@ import { FakeAgentChat } from './fakeAgentChat'
 import { FakeBrowser } from './fakeBrowser'
 import { FakeSettings } from './fakeSettings'
 import { FakeNotifications } from './fakeNotifications'
+import { projectView } from '../epic/__mocks__/fixtures'
 import type { Deferred } from './deferred'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
 import type { BoardRemovalResultView, BoardRemovalView } from '../../../shared/domain/views'
@@ -52,6 +53,7 @@ type PlainMethod =
   | 'pickFolder'
   | 'untrackFolder'
   | 'getMcpConfig'
+  | 'getGamedevPackVersion'
   | 'installSkills'
   | 'connectClaudeCode'
   | 'previewBoardRemoval'
@@ -80,7 +82,7 @@ export class FakeDm implements DmApi {
   folders: TrackedFolderView[] = []
   pickQueue: FolderPickResult[] = []
   responses: Partial<Record<CommandName, unknown>> = {
-    getProject: {},
+    getProject: projectView(),
     listEpics: [],
     getEventHead: 0,
     getKanbanOpenCount: 0,
@@ -150,6 +152,11 @@ export class FakeDm implements DmApi {
     })
   }
 
+  gamedevPackVersion: string | null = null
+  getGamedevPackVersion(): Promise<string | null> {
+    return this.answer('getGamedevPackVersion', () => this.gamedevPackVersion)
+  }
+
   getMcpConfig(folder: string): Promise<McpConfigView> {
     this.calls.push(`getMcpConfig:${folder}`)
     return this.answer('getMcpConfig', () => this.mcpConfig)
@@ -186,6 +193,14 @@ export class FakeDm implements DmApi {
   openExternal(url: string): Promise<boolean> {
     this.opened.push(url)
     return Promise.resolve(true)
+  }
+
+  /** Attachments passed to openAttachment, oldest first, and the answer each gets. */
+  openedAttachments: Array<{ folderKey: string; attachmentId: string }> = []
+  openAttachmentResult: CommandResult<null> = { ok: true, data: null }
+  openAttachment(folderKey: string, attachmentId: string): Promise<CommandResult<null>> {
+    this.openedAttachments.push({ folderKey, attachmentId })
+    return Promise.resolve(this.openAttachmentResult)
   }
 
   /** Connected agents, as listAgents answers them. */

@@ -1,15 +1,14 @@
 /**
  * A cult's page (`docs/design/cults.md`, the chamber): the command bar across the top; the room on the left, with the
  * pending petitions as banners over its top edge, the member inspector anchored over it and the roster strip under it;
- * the comms pane on the right, about 40% wide, holding the Magos's interactive terminal, the Pipeline and watch-only
- * acolyte terminals; and the Past runs drawer. The room is DM-664's decorative chamber; every fact and control it hints
+ * the comms pane on the right, about 40% wide, holding the Magos's interactive GUI chat, the Pipeline and watch-only
+ * acolyte chats; and the Past runs drawer. The room is DM-664's decorative chamber; every fact and control it hints
  * at is also here as text, so nothing depends on it, with reduced motion or without.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { CultRunDetail } from '../../../shared/cults/cultApi'
 import type { CultView } from '../../../shared/cults/cult'
 import type { Scheduler } from '../app/scheduler'
-import type { TerminalKit } from '../agents/terminalView'
 import { CultChamber, type ChamberMember } from './chamber/CultChamber'
 import type { ChamberEvent } from './chamber/chamberState'
 import { CultCommandBar } from './CultCommandBar'
@@ -28,7 +27,6 @@ interface CultPageProps {
   cultId: string
   /** The display name of the agent the members run on (OMP's). */
   agentName: string
-  kit: TerminalKit
   scheduler: Scheduler
   /** The comms tab to open when the page shows a member's terminal asked for from elsewhere (the sidebar). */
   openMember?: { chatId: string } | null
@@ -108,8 +106,8 @@ function RunStage({ cult, run, roster, selected, onSelect, onWatch, scheduler }:
   return (
     <>
       <div className="cult-room" data-active="true" data-selected-member={selected ?? undefined}>
-        <RoomScene key={run.run.id} run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} scheduler={scheduler} />
-        <PetitionBanners run={run} petitioner={magos?.member.displayName ?? cult.magosName} />
+        <RoomScene key={run.run.id} run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} scheduler={scheduler}
+          petitioner={magos?.member.displayName ?? cult.magosName} />
         {inspected === null ? null : <MemberInspector run={run} entry={inspected} onClose={() => onSelect(null)} onWatch={() => onWatch(inspected.member)} />}
       </div>
       <RosterStrip run={run} roster={roster} selectedMemberId={selected} onSelectMember={onSelect} />
@@ -132,7 +130,7 @@ function DarkRoom(): JSX.Element {
   )
 }
 
-function CultPageBody({ cult, runs, agentName, kit, scheduler, openMember, onOpenEpic, onStarted }: BodyProps): JSX.Element {
+function CultPageBody({ cult, runs, agentName, scheduler, openMember, onOpenEpic, onStarted }: BodyProps): JSX.Element {
   const run = activeRunOf(runs)
   const roster = useMemo(() => (run === null ? [] : rosterOf(run)), [run])
   const [selected, setSelected] = useState<string | null>(null)
@@ -148,10 +146,10 @@ function CultPageBody({ cult, runs, agentName, kit, scheduler, openMember, onOpe
           {run === null ? <DarkRoom />
             : <RunStage cult={cult} run={run} roster={roster} selected={selected} onSelect={setSelected} onWatch={watch} scheduler={scheduler} />}
         </div>
-        <CultComms run={run} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
-          agentName={agentName} kit={kit} scheduler={scheduler} />
+        <CultComms run={run} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
+          agentName={agentName} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
-      {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} onClose={() => setPastOpen(false)} /> : null}
+      {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} jobHunt={cult.archetype === 'job_hunt'} onClose={() => setPastOpen(false)} /> : null}
     </div>
   )
 }
@@ -162,18 +160,22 @@ interface RoomProps {
   selectedMemberId: string | null
   onSelectMember(id: string): void
   scheduler: Scheduler
+  /** Who raises the run's petitions: the Magos. */
+  petitioner: string
 }
 
 /**
  * The live chamber for the active run (keyed by run): fed its snapshots and its pipeline (`chamberFeed`), from the run
- * as it is when the room opens. Its viewscreen shows the run's Shrine, live (compact, with Enlarge).
+ * as it is when the room opens. Its viewscreen shows the run's Shrine, live (compact, with Enlarge); the pending
+ * petitions hang as banners beside or below it, never over it.
  */
-function RoomScene({ run, roster, selectedMemberId, onSelectMember, scheduler }: RoomProps): JSX.Element {
+function RoomScene({ run, roster, selectedMemberId, onSelectMember, scheduler, petitioner }: RoomProps): JSX.Element {
   const members = useMemo(() => chamberMembers(roster), [roster])
   const memberChatIds = useMemo(() => run.members.map((member) => member.chatId), [run.members])
   const { state: pipeline } = useCultPipeline(run.run.id, { live: scheduler, memberChatIds })
   const seed = useMemo(() => [...run.run.id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 7), [run.run.id])
   const events = useChamberLog(run, pipeline.entries, seed)
   return <CultChamber events={events} seed={seed} members={members} selectedMemberId={selectedMemberId} onSelectMember={onSelectMember}
-    viewscreen={<ShrinePanel runId={run.run.id} shrine={run.shrine} compact />} />
+    viewscreen={<ShrinePanel runId={run.run.id} shrine={run.shrine} compact />}
+    banners={<PetitionBanners run={run} petitioner={petitioner} />} />
 }

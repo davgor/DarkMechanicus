@@ -150,6 +150,8 @@ export interface KanbanPacket {
   }
   /** The project's Definition of Done, each check to be reported by name; empty when the project has none. */
   definitionOfDone: DefinitionOfDoneCheck[]
+  /** Reference guidance, only when this card's project folder has active gamedev skills. */
+  gamedev?: { instructions: string }
   /** DM-938: present only on a generated sprint learning card; an ordinary card's packet never has it. */
   learning?: KanbanLearningPacket
 }

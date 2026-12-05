@@ -65,6 +65,18 @@ describe('terminalInstructions: which dm is named', () => {
 })
 
 describe('terminalInstructions', () => {
+  it('puts one gamedev router section after collaboration policy and before task guidance only when supplied', () => {
+    const router = join('pack', 'router', 'SKILL.md')
+    const gamedev = `## Video game project\n\nRead \`${router}\`.`
+    const options = { cli: cliFor(FOLDER), role: 'orchestrator', allowSave: false, launcherDir: null } as const
+    const plain = terminalInstructions({ ...options, orchestratesRun: false })
+
+    expect(plain).not.toContain('## Video game project')
+    const text = terminalInstructions({ ...options, orchestratesRun: true, gamedev })
+    expect(text).toBe(`${plain}\n\n${gamedev}\n\n${orchestratorGuidance()}`)
+    expect(text.match(/^## Video game project$/gm)).toHaveLength(1)
+  })
+
   it('names the macOS launcher by its absolute path, not the runtime and script behind it', () => {
     const text = terminalInstructions({ cli: cliFor(FOLDER), role: 'planner', allowSave: true, launcherDir: '/data/agents/bin/ch_1', orchestratesRun: false })
 

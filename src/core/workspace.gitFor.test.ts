@@ -223,9 +223,10 @@ describe('opening a folder of repositories with the real root adapter', () => {
 
     const workspace = openWorkspace(options())
     try {
+      const gamedev = { setting: 'auto', detected: null, active: false }
       expect((await workspace.getProject()).repositories).toEqual([
-        { name: 'alpha', missing: false },
-        { name: 'beta', missing: false }
+        { name: 'alpha', missing: false, gamedev },
+        { name: 'beta', missing: false, gamedev }
       ])
       await expect(workspace.getStorageStatus()).resolves.toBeDefined()
     } finally {

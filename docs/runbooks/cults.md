@@ -26,7 +26,17 @@ Before you start, OMP must be installed and signed in: every member runs on a si
    - **Acolyte cap**: 1 to 24 (6 to 24 for a Plan Forge), default 6. The most acolytes that may serve at once.
    - **Advanced timings**: **Acolyte grace** (default 3m) and **Magos window** (default 2m), each 30s to 60m. The dialog
      shows the backstop: a run still going grace + window + 1 minute after shutdown starts is killed.
+   - **Documents**: founding files every member may read, picked in a file dialog: PDF, DOCX, TXT, Markdown, PNG or
+     JPEG, at most 10 MiB each and 20 per cult. The type is judged by the file's bytes, not only its name
+     (`document_type`, `document_too_large`, `document_limit`, `document_unreadable` otherwise). A Job hunt cult needs at
+     least one: your resume (`resume_required`).
+   - **Portfolio folders**: up to 20 existing folders members may **read** without a petition; they never write there.
+     A folder inside the app's own data is refused (`portfolio_refused`).
 3. Save. The cult appears under **Cults**; open it to see its page.
+
+The app keeps its own copy of each document, outside the cult's workspace, so no member can change it; a run reads the
+list as it was when the run started. Documents and portfolio folders cannot change while a run is active (`run_active`):
+end the run first. Members read documents through their model, so their contents reach your model provider.
 
 ## Start a run and talk to the Magos
 
@@ -34,17 +44,20 @@ Press **Start** in the command bar. You may override the run's time limit, cap a
 goes `starting` → `running`: the Magos is launched with the charter and its cult rules, and the countdown starts (or
 "Unlimited · … elapsed").
 
-The comms pane on the right opens on the Magos's terminal, which is interactive: type to it as to any chat. The Magos
-summons acolytes itself (`cult_summon_acolyte`), on the cheapest model unless it gives a reason for a higher tier, and
-names each one (for example "Acolyte Ferrum-7").
+The comms pane on the right opens on the **Magos** tab: the Magos's GUI chat (bubbles, tool cards and a composer), which
+is interactive: type to it as to any chat. The Magos summons acolytes itself (`cult_summon_acolyte`), on the cheapest
+model unless it gives a reason for a higher tier, and names each one (for example "Acolyte Ferrum-7"). Every member lives
+only in its chat tab: no separate window opens for any member, and a member's chat offers no button to move it to another
+surface. A cult member always runs where its supervisor started it; a switch is refused (`cult_member_surface`).
 
 ## Watch the acolytes
 
 Each acolyte has a chip in the roster strip under the room. Select a chip to open the **inspector**: name, working or
 idle, model, tier and its reason, worker type with its origin and report state, and latest activity. From there:
 
-- **Watch terminal** opens a watch-only tab in the comms pane. It shows the acolyte's terminal but takes no input and
-  never resizes it: you cannot type into an acolyte. Talk to the Magos instead.
+- **Watch chat** opens a watch-only tab in the comms pane: the acolyte's GUI chat with its bubbles and tool cards, but
+  no composer, Stop or prompt answers. You cannot type to an acolyte; talk to the Magos instead. On the Magos's own chip
+  the button reads **Open chat** and brings up its interactive tab.
 - **Dismiss** (with a confirm) ends that acolyte.
 
 ## Pause, resume, stop, kill
@@ -61,11 +74,11 @@ All controls are in the command bar; each end is confirmed.
 - **Kill now**: every member ends at once; the run ends `killed`.
 - **Raise**: lift the cap by hand (never past 24).
 
-Each member is asked to exit, sent Ctrl+D after 2 s if it did not, and killed after 5 s. When a run ends, every pending
-petition is denied and every right a petition granted is taken back. Ended runs are in **Past runs**, read-only, with
-their pipeline and chronicle.
+Each member is first told to shut down, ended gracefully after 2 s if it is still running, and killed after 5 s. When a
+run ends, every pending petition is denied and every right a petition granted is taken back. Ended runs are in **Past
+runs**, read-only, with their pipeline and chronicle.
 
-If the Magos's terminal exits on its own while the run is running or paused, the run ends `failed` and its acolytes are
+If the Magos's chat process exits on its own while the run is running or paused, the run ends `failed` and its acolytes are
 killed.
 
 ## Petitions
@@ -117,7 +130,10 @@ never marks anything read for the agents.
 
 Any member can publish what the run makes as the run's **Shrine** with `cult_shrine` and one file in the run's own work
 folder: `png`, `jpg`, `jpeg`, `svg` or `html`, at most 10 MiB, no symlink out of the folder. Editing the file updates
-the Shrine live. It shows on the room's viewscreen; **Enlarge** opens it large with the file, publisher and update time.
+the Shrine live. It shows on the room's viewscreen, which takes most of the room: its window is at least half the room's
+width in a room up to 1.9 times as wide as it is tall, and in a wider room at least 0.45 of the height down to the floor.
+It never covers a prop, and petition banners sit top-left beside it or below it. **Enlarge** opens it large with the
+file, publisher and update time.
 
 The content is untrusted: images and SVG are shown as images (SVG scripts never run); HTML runs in a sandboxed frame
 with no network and no access to the app.
@@ -157,6 +173,7 @@ tickets to agents).
 | **Delivery** | Architecture/team lead, Implementation engineering, Quality, Delivery/Scrum | defaults you may edit |
 | **Audit / Red Team** | Security, Quality, Architecture/team lead, Implementation engineering, each analysis-only | defaults you may edit |
 | **Research / Creative** | UI/UX, Implementation engineering, Quality | defaults you may edit |
+| **Job hunt** | Job hunter, Disgruntled Recruiter, Outsourcing recruiter (required), Fact Checker (on demand) | **enforced**: cannot be edited; needs a resume |
 | **Custom** | the slots you write | you supply them |
 
 A roster's slot ids, labels and missions must be unique and the cap at least the number of required slots. Required
@@ -222,6 +239,51 @@ Rules:
 - **Creation cap**: at most 24 created types per run, **counting retired ones** (`worker_type_limit`). Names that collide
   with a built-in type or one already in the run are refused (`worker_type_name_taken`).
 
+## Job hunt, end to end
+
+A Job hunt cult finds jobs that fit you, has them vetted, targets your resume to each one it keeps, and fact-checks
+every targeted resume against what you supplied. **Agents never apply for a job, log in to any site, scrape behind a
+login, or contact anyone** (employers, recruiters or references). Applying is yours, after Export to epic.
+
+1. **Found it.** Choose **Job hunt**, with or without a folder. Add your resume under **Documents** (required) and any
+   portfolio folders. The charter starts from a template: target salary, location and remote rules, roles, seniority,
+   industries, exclusions, the number of ready jobs you want, links or files to consider, and portfolio notes. Fill it in.
+2. **The four roles** (fixed; you cannot edit them):
+   - **Job hunter** finds postings and records each one (`cult_record_job`) with company, title, link, location,
+     remote kind, salary, source, why it matches and evidence. A link is recorded once per run (`job_duplicate`).
+   - **Disgruntled Recruiter** keeps or rejects every job (`cult_record_verdict`). **A reject is final**: no later
+     verdict changes it (`job_rejected`), and a job is kept only once (`verdict_exists`).
+   - **Outsourcing recruiter** writes a targeted resume for each kept job, one `.md` file in the run's folder of at
+     most 256 KiB (`cult_record_resume`; `job_not_kept`, `resume_refused`). The app keeps an unchangeable copy of each
+     revision.
+   - **Fact Checker** (on demand, not required to report) verifies or refutes the latest resume revision against your
+     documents and portfolio (`cult_record_fact_check`); a check of an older revision is `resume_stale`.
+3. **What Ready means.** A job is **ready** when the recruiter kept it, it has a targeted resume, and the Fact Checker
+   verified that resume's latest revision. A new revision sends it back to waiting for a fact check. Other states:
+   `candidate`, `resume_pending`, `fact_check_pending`, `refuted`, `rejected`, `withdrawn` (the Magos withdrew it with
+   `cult_withdraw_job`).
+4. **The Jobs tab.** In the comms pane, after Pipeline, the Jobs tab groups the run's jobs by state with each group's
+   count in the tab label.
+5. **Conclusion.** The Magos may conclude only when the three required roles have reported and every job is ready,
+   rejected or withdrawn. Otherwise it is refused with `reports_missing` or `jobs_unsettled` (listing up to 20 unsettled
+   jobs and their states), and the run keeps running. Stop and the time limit end the run regardless.
+
+## Export to epic
+
+From the Jobs tab, **Export to epic** turns ready jobs into an epic you work through yourself.
+
+1. Tick the ready jobs, choose a **tracked folder** and optionally a title (default `Job applications - <cult> - <date>`).
+2. In a **repo**-mode folder the dialog warns: "Resumes are written into this folder's Git repository and pushed with
+   it. Use a private or database-mode folder for personal data." The warning does not block.
+3. The app creates and saves a new epic. Sprint 1 holds one ticket per job, titled `Apply: <title> at <company>`, with
+   the posting link as a reference; its body gives the job's details, why it was kept, the verified fact check and what
+   the resume changed; the targeted resume is attached as both PDF (`application/pdf`) and Markdown. Its acceptance
+   criteria are that the application was submitted through the posting link and the confirmation recorded as a ticket
+   comment; the sprint's acceptance node covers every job.
+4. **Re-export.** A job already in a saved export is refused (`already_exported`, naming that epic). If an export
+   failed after its epic was created, the error names the epic, and exporting again rebuilds that epic instead of
+   creating a second one.
+
 ## What happens on quit
 
 Quitting the app while a run is live ends it: every member is ended at once and the run ends `interrupted`. If the app
@@ -232,10 +294,12 @@ right a petition granted. A run cannot be resumed after quit; start a new run.
 
 - **OMP signed out or not installed**: the Magos model list is empty with "OMP is not connected, so no model can be
   offered." Sign in to OMP, then press **Refresh models**. There is never a fallback model.
-- **No models**: OMP is signed in but lists no chat model for your providers, or did not answer in time. Check `omp
-  models` in a terminal, then **Refresh models**.
+- **No models**: OMP is signed in but lists no chat model for your providers, or did not answer in time. Run `omp
+  models` from a shell, then **Refresh models**.
 - **Cap reached**: the Magos's summon is refused with `cap_reached`. It petitions for more acolytes; approve the banner,
   or press **Raise**. The cap never exceeds 24.
 - **The Magos is quiet while paused**: a paused run does not wake members; press **Resume**.
 - **A Shrine does not appear**: the file must be one `png`, `jpg`, `jpeg`, `svg` or `html` file of at most 10 MiB inside
   the run's work folder (`shrine_refused` otherwise).
+- **A document is refused**: it must be a PDF, DOCX, TXT, Markdown, PNG or JPEG file of at most 10 MiB, and a cult
+  keeps at most 20. **Documents cannot be changed**: end the active run first (`run_active`).

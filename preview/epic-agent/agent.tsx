@@ -1,8 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
-import '../../src/renderer/src/styles.css'
 import '../../src/renderer/src/settings/settings.css'
-import './preview.css'
 import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { chatModelOptions } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
@@ -41,6 +39,10 @@ import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 import { createSeek, seekFrames } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
+// After the components, as main.tsx imports it after App: the theme sheet's `.glass` then loads after the component
+// sheets, so the capture sees the cascade the app ships (DM-1188: a checked role card's ring hidden under `.glass`).
+import '../../src/renderer/src/styles.css'
+import './preview.css'
 
 /**
  * The epic Agent tab's states for `scripts/capture-agent-chat.mjs`: the real `EpicWorkspace` (or a standalone
@@ -61,6 +63,8 @@ interface StateDef {
   chatId?: string
   /** The `chat` mount's chat record (its role names the Antics lead); a run's orchestrator (the Magos) when unset. */
   chat?: RailChat
+  /** The `chat` mount's chat is watched only: no composer, model chip, Terminal, Stop or prompt answers. */
+  watchOnly?: true
   /**
    * Whether the state seeks its Antics scene (`seekScene`): its animation frames are parked from the first script on and
    * run only on the simulated clock, so the frame it captures depends on the seed, never on the host.
@@ -1778,6 +1782,13 @@ const STATES: Record<string, StateDef> = {
     reach: reachGraph
   },
   ...agentStates,
+  'chat-watch-only': {
+    mount: 'models',
+    chat: { role: 'worker' },
+    watchOnly: true,
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: scenarios.approval.snapshot } },
+    reach: async () => { await until(() => $('.agent-chat-watch-only') && $('.agent-prompt-readonly'), 'the Watch only badge and the read-only prompt') }
+  },
   'chat-rail': {
     mount: 'chat',
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: scenarios.tree.snapshot } },
@@ -1981,6 +1992,26 @@ const STATES: Record<string, StateDef> = {
         'the Magos card')
       await until(() => $('[role="dialog"] .model-choice'), 'Start run’s Model field')
       await chooseCatalogModel('GPT-6 Astra', 'High')
+    }
+  },
+  // DM-1188: Start run with a signed-in Claude Code agent beside the Skitarii one, Claude Code then picked, so the capture
+  // shows which agent row is selected: the picked row bordered in the selection colour, the other not.
+  'start-run-agents': {
+    mount: 'epic',
+    seed: (context) => {
+      seedSkitariiEpic(context)
+      context.agents.push(agentView({ kind: 'claude' }))
+      context.statuses.claude = { state: 'signed_in', reason: 'Signed in.' }
+    },
+    reach: async () => {
+      await openAgentTab()
+      await until(() => roleCardsShown('.eap-empty'), 'the epic’s Magos and Lexmechanic cards')
+      await clickWhenPresent(() => [...document.querySelectorAll('.eap-empty .arc')].find((card) => text($('.arc-name', card)) === 'Magos') ?? null,
+        'the Magos card')
+      const claude = await until(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .chat-choice')]
+        .find((row) => text($('span', row)) === 'Claude Code')?.querySelector('input') ?? null, 'the Claude Code agent row')
+      claude.click()
+      await until(() => (claude as HTMLInputElement).checked ? claude : null, 'Claude Code checked')
     }
   },
   // The epic's Lexmechanic card with the Skitarii agent main will pick: Opus 5.5 · Max chosen under the cards.
@@ -2247,8 +2278,18 @@ function roleCardObservation(card: HTMLElement): Record<string, unknown> {
     name: accessibleName(radio), checked: radio.getAttribute('aria-checked') === 'true', reason: text($('.arc-reason', card)),
     art: art.getAttribute('aria-label'),
     artWidth: artBox.width, artHeight: artBox.height, background: style.backgroundColor, backdropFilter: style.backdropFilter,
+    borderColor: style.borderTopColor, borderWidth: style.borderTopWidth, boxWidth: box.width,
     overflowing, clipped: offscreen || overflowing.length > 0
   }
+}
+
+/** The agent radio rows (`AgentChoice`) of an open dialog: each row's name, whether it is checked and its border colour. */
+function agentChoiceObservations(): Record<string, unknown>[] | null {
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="dialog"] .chat-choice')]
+  return rows.length === 0 ? null : rows.map((row) => ({
+    name: text($('span', row)), checked: row.querySelector<HTMLInputElement>('input')?.checked === true,
+    borderColor: getComputedStyle(row).borderTopColor
+  }))
 }
 
 /** The role picker's cards in order; null when the page shows none. */
@@ -2722,7 +2763,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     formCard: formObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
-    rolePicker: rolePickerObservations(),
+    rolePicker: rolePickerObservations(), agentChoice: agentChoiceObservations(),
     newChat: newChatObservations(),
     needsYouHeader: text($('.at-header')),
     badgedRows: document.querySelectorAll('button.at-needs').length,
@@ -2805,14 +2846,14 @@ function newChatDialog(mount: 'newChat' | 'newChatModel', context: Seeded): JSX.
  * scene) and the chat record `chat` (a run's orchestrator unless a state sets one), inside the app's Appearance provider
  * with the state's backdrop (`antics` unless it sets one).
  */
-function folderChat(context: Seeded, skitarii: boolean, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' } }: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
+function folderChat(context: Seeded, skitarii: boolean, { chatId = 'fixture-chat', chat = { role: 'orchestrator', runId: 'rn_fixture' }, watchOnly }: Pick<StateDef, 'chatId' | 'chat' | 'watchOnly'>): JSX.Element {
   const dm = new FakeDm()
   dm.agentChat = context.chatApi
   dm.settings.appearance = { version: 1, backdrop: context.backdrop }
   window.dm = dm
   return <ClockContext.Provider value={context.clock}><AppearanceProvider><div className="preview-chat">
     <AgentChat folder={null} chatId={chatId} agentLabel="Magos" agentChip="Magos · Skitarii" context="dark-mechanicus"
-      api={context.chatApi} rail="toggle" chat={chat} skitarii={skitarii} />
+      api={context.chatApi} rail="toggle" chat={chat} skitarii={skitarii} watchOnly={watchOnly} />
   </div></AppearanceProvider></ClockContext.Provider>
 }
 
@@ -2826,7 +2867,7 @@ function settingsPage(mount: 'settings' | 'appearance', context: Seeded): JSX.El
   </div></AppearanceProvider></ToastProvider>
 }
 
-function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatId' | 'chat'>): JSX.Element {
+function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatId' | 'chat' | 'watchOnly'>): JSX.Element {
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }

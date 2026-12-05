@@ -1,8 +1,9 @@
 /**
  * Cult runs over the real pieces, for the launcher's and the supervisor's tests: desktop workspaces (a sanctum's in db
  * mode, on a folder that is not a Git repository, through the real Git adapter), real chat grants with mailbox binding,
- * the cult store on a real app database, the sanctum registry and the members' control files on disk, and the terminal
- * session manager on the fake PTY host (`terminalSessionsRig`). Not shipped.
+ * the cult store on a real app database, the sanctum registry and the members' control files on disk, and the members
+ * on the fake GUI member host (`fakeMemberHost.ts`); the chat store and its non-cult chats are the terminal rig's
+ * (`terminalSessionsRig`). Not shipped.
  */
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,16 +21,18 @@ import { createChatHandlers, type ChatHandlers } from '../../agents/chatHandlers
 import { createChatRecords, type ChatRecords } from '../../agents/chatRecords'
 import { createTestWorkspacePool, type TestWorkspacePool } from '../../desktop/__mocks__/projectWorkspaceFixture'
 import { openAppDatabase } from '../../desktop/appDatabase'
-import type { FakePty } from '../../terminals/__mocks__/fakePtyHost'
 import { cliFor, terminalRig, type TerminalRig } from '../../terminals/__mocks__/terminalSessionsRig'
-import { ompFilePaths, removeOmpFolder } from '../../terminals/ompSession'
+import { removeOmpFolder } from '../../terminals/ompSession'
 import { endingTerminals } from '../../terminals/terminalSessions'
 import { createCultControl, type CultControl } from '../cultControl'
+import { createCultDocuments, type CultDocuments } from '../cultDocuments'
 import { createCultLauncher, type CultLauncher } from '../cultLauncher'
 import { createCultStore, type CultStore } from '../cultStore'
 import { cheapest, parseOmpModels } from '../ompModels'
 import { createSanctumRegistry, withSanctums, type SanctumRegistry } from '../sanctumRegistry'
 import { createPlanForgeCouncil, type PlanForgeCouncil } from '../planForgeCouncil'
+import type { CultMemberHost } from '../cultMemberHost'
+import { FakeMemberHost, type FakeMember } from './fakeMemberHost'
 
 const MODELS = readFileSync(new URL('../__fixtures__/omp-models.json', import.meta.url), 'utf8')
 export const CHEAPEST = cheapest(parseOmpModels(MODELS, ['anthropic']) ?? [])!.id
@@ -38,6 +41,8 @@ export const CHARTER = 'Polish the brass reliquary until it reflects the Omnissi
 
 export interface CultHarness {
   rig: TerminalRig
+  /** The cult members' host: every member's fake launch, and what was done to it. */
+  host: FakeMemberHost
   pool: TestWorkspacePool
   cults: CultStore
   sanctums: SanctumRegistry
@@ -52,13 +57,15 @@ export interface CultHarness {
   council: PlanForgeCouncil
   /** The cult store's app database (`app-*` under the scratch folder); the harness closes it before removing the folder. */
   appDb: Db
+  /** Founding documents under the rig's user data, through a scripted native dialog (`picks`). */
+  documents: CultDocuments
+  /** What the documents' native dialog answers next. */
+  picks: { next: { canceled: boolean; filePaths: string[] } }
 }
 
 interface CultHarnessOptions {
   /** The cult store's clock; the store's own by default. */
   now?: () => string
-  /** A killed fake PTY exits, as `killPtyTree` ends a real tree; by default a fake PTY only counts the kill. */
-  exitOnKill?: boolean
 }
 
 function workspacePool(root: string, dmHome: string): TestWorkspacePool {
@@ -96,19 +103,6 @@ function handlersOver(gates: CultHarness['gates'], records: ChatRecords): ChatHa
   return createChatHandlers({ registry: gates, agents: { get: () => builtInAgent('omp') }, chats: records, terminals: unused, agentChats: unused, plannerAgents: unused, runs: unused, transfers: unused, kanban: unused })
 }
 
-/** Makes every PTY the rig spawns exit once killed. */
-function exitingOnKill(rig: TerminalRig): void {
-  rig.host.onSpawn = (pty) => {
-    const kill = pty.kill.bind(pty)
-    pty.kill = () => {
-      kill()
-      queueMicrotask(() => {
-        if (!pty.exited) pty.exit({ exitCode: 137, signal: 9 })
-      })
-    }
-  }
-}
-
 function rigOver(late: { gates: CultHarness['gates'] | null; grants: ChatGrants | null }): TerminalRig {
   const rig = terminalRig({
     agents: [builtInAgent('omp')],
@@ -134,27 +128,30 @@ function rigOver(late: { gates: CultHarness['gates'] | null; grants: ChatGrants 
 export async function cultHarness(options: CultHarnessOptions = {}): Promise<CultHarness> {
   const late: { gates: CultHarness['gates'] | null; grants: ChatGrants | null } = { gates: null, grants: null }
   const rig = rigOver(late)
-  if (options.exitOnKill === true) exitingOnKill(rig)
   const dmHome = join(rig.root, 'dm-home')
   const pool = workspacePool(rig.root, dmHome)
   await pool.get(rig.repo).initializeRepository({ name: 'repo', mode: 'db' })
   const sanctums = createSanctumRegistry({ userData: rig.userData })
   const gates = (late.gates = gatesOf(rig, sanctums))
   const grants = (late.grants = grantsOver(gates, pool))
+  const host = new FakeMemberHost({ userData: rig.userData, store: rig.store, grants, clock: rig.clock, revoked: rig.revoked, renewed: rig.renewed })
   const records = endingTerminals(
     createChatRecords({ store: rig.store, agentFor: connectedAgents([builtInAgent('omp')]), removeOmpFolder: (id) => removeOmpFolder(rig.userData, id) }),
     rig.sessions
   )
   const appDb = openAppDatabase(mkdtempSync(join(rig.root, 'app-')))
-  const cults = createCultStore({ db: appDb, ...(options.now === undefined ? {} : { now: options.now }) })
-  const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => rig.sessions.generationOf(chatId) })
+  // Picked files: what the native dialog answers next, set by a test (cancelled by default).
+  const picks: CultHarness['picks'] = { next: { canceled: true, filePaths: [] } }
+  const documents = createCultDocuments({ userData: rig.userData, dialog: async () => picks.next })
+  const cults = createCultStore({ db: appDb, documents, ...(options.now === undefined ? {} : { now: options.now }) })
+  const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => host.generationOf(chatId) })
   const workspaceFor = (folder: string) => {
     if (gates.resolve(folder) !== folder) throw new DomainError('unauthorized', 'That folder is not tracked by Dark Mechanicus.')
     return pool.get(folder)
   }
   const council = createPlanForgeCouncil({ cults, workspaceFor, grantIdsOf: (run, chatId) => rig.store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? [] })
   const launcher = createCultLauncher({
-    cults, folders: { resolve: (path) => (rig.tracked.has(path) ? path : null) }, sanctums, chats: records, terminals: rig.sessions, control,
+    cults, folders: { resolve: (path) => (rig.tracked.has(path) ? path : null) }, sanctums, chats: records, host, control,
     workspaceFor: (folder) => {
       const workspace = workspaceFor(folder)
       // The chat store keeps chats only in folders it can find; a sanctum is one from now on.
@@ -165,9 +162,10 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
     cheapestModel: async () => CHEAPEST,
     userData: rig.userData,
     dmHome,
-    bindTarget: (run) => council.bind(run)
+    bindTarget: (run) => council.bind(run),
+    clock: rig.clock
   })
-  return { rig, pool, cults, sanctums, gates, records, grants, control, launcher, handlers: handlersOver(gates, records), dmHome, council, appDb }
+  return { rig, host, pool, cults, sanctums, gates, records, grants, control, launcher, handlers: handlersOver(gates, records), dmHome, council, appDb, documents, picks }
 }
 
 /**
@@ -175,6 +173,7 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
  * folder. Windows cannot delete a database file that is still open, and the removal's retries would outlast the hook.
  */
 export async function disposeCultHarness(h: CultHarness): Promise<void> {
+  h.host.dispose()
   const disposing = h.rig.sessions.dispose()
   for (const pty of h.rig.host.spawns) if (!pty.exited) pty.exit({ exitCode: 0, signal: null })
   await disposing
@@ -190,11 +189,27 @@ export function folderCultInput(h: CultHarness, overrides: Partial<CultInput> = 
   }
 }
 
-/** The chat's PTY (a chat record's, or a member's): the one started with the chat's own OMP session folder. */
-export function ptyOf(h: CultHarness, chat: { id: string } | { chatId: string }): FakePty {
-  const chatId = 'chatId' in chat ? chat.chatId : chat.id
-  const { sessionDir } = ompFilePaths(h.rig.userData, chatId)
-  const pty = h.rig.host.spawns.find((candidate) => (candidate.spec.args as string[]).includes(sessionDir))
-  if (pty === undefined) throw new Error(`No PTY was spawned for ${chatId}.`)
-  return pty
+/** The member's latest launch on the fake host (a chat record's, or a member's). */
+export function ptyOf(h: CultHarness, chat: { id: string } | { chatId: string }): FakeMember {
+  return h.host.memberOf('chatId' in chat ? chat.chatId : chat.id)
+}
+
+/** The harness's host for a supervisor, hearing members' exits only while `hearing()` holds (a crashed app hears none). */
+export function hearingHost(h: CultHarness, hearing: () => boolean): CultMemberHost {
+  const { host } = h
+  return {
+    start: (chat, input) => host.start(chat, input),
+    endGracefully: (chatId) => host.endGracefully(chatId),
+    kill: (chatId) => host.kill(chatId),
+    resume: (chatId) => host.resume(chatId),
+    onExit: (listener) => host.onExit((chatId) => {
+      if (hearing()) listener(chatId)
+    }),
+    onLaunch: (listener) => host.onLaunch(listener),
+    isRunning: (chatId) => host.isRunning(chatId),
+    generationOf: (chatId) => host.generationOf(chatId),
+    pidOf: (chatId) => host.pidOf(chatId),
+    attachGrant: (chatId, grantId) => host.attachGrant(chatId, grantId),
+    detachGrant: (chatId, grantId) => host.detachGrant(chatId, grantId)
+  }
 }

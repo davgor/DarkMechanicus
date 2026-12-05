@@ -520,7 +520,8 @@ describe('chat preload bridge', () => {
   it('invokes exactly the chats channels main registers, and none of the removed ones', () => {
     const invoked = [...preload.matchAll(/ipcRenderer\.invoke\(\s*'(chats:[A-Za-z]+)'/g)].map((match) => match[1]).sort()
 
-    expect(invoked).toEqual(CHAT_CHANNELS)
+    // The epic chat cleanup channels are registered beside these (`registerEpicCleanupIpc`).
+    expect(invoked).toEqual([...CHAT_CHANNELS, 'chats:cleanUpEpic', 'chats:epicCleanups'].sort())
     expect(REMOVED_CHANNELS.filter((channel) => preload.includes(`'${channel}'`))).toEqual([])
   })
 

@@ -6,6 +6,7 @@ import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { DomainError } from '../errors'
 
 let harness: Harness
+const gamedev = { setting: 'auto', detected: null, active: false }
 
 function addRepo(name: string): void {
   mkdirSync(join(harness.root, name, '.git'), { recursive: true })
@@ -45,8 +46,8 @@ describe('a folder of repositories', () => {
 
   it('reports its repositories in getProject', async () => {
     expect((await harness.open('reader').getProject()).repositories).toEqual([
-      { name: 'alpha', missing: false },
-      { name: 'beta', missing: false }
+      { name: 'alpha', missing: false, gamedev },
+      { name: 'beta', missing: false, gamedev }
     ])
   })
 
@@ -54,9 +55,9 @@ describe('a folder of repositories', () => {
     addRepo('gamma')
     const listed = await harness.open('planner').rescanRepositories()
     expect(listed).toEqual([
-      { name: 'alpha', missing: false },
-      { name: 'beta', missing: false },
-      { name: 'gamma', missing: false }
+      { name: 'alpha', missing: false, gamedev },
+      { name: 'beta', missing: false, gamedev },
+      { name: 'gamma', missing: false, gamedev }
     ])
     expect((await harness.open('reader').getProject()).repositories).toEqual(listed)
   })
@@ -65,18 +66,18 @@ describe('a folder of repositories', () => {
     const orchestrator = harness.open('orchestrator')
     removeRepo('alpha')
     expect(await orchestrator.rescanRepositories()).toEqual([
-      { name: 'alpha', missing: true },
-      { name: 'beta', missing: false }
+      { name: 'alpha', missing: true, gamedev },
+      { name: 'beta', missing: false, gamedev }
     ])
     removeRepo('beta')
     expect(await orchestrator.rescanRepositories()).toEqual([
-      { name: 'alpha', missing: true },
-      { name: 'beta', missing: true }
+      { name: 'alpha', missing: true, gamedev },
+      { name: 'beta', missing: true, gamedev }
     ])
     addRepo('alpha')
     expect(await orchestrator.rescanRepositories()).toEqual([
-      { name: 'alpha', missing: false },
-      { name: 'beta', missing: true }
+      { name: 'alpha', missing: false, gamedev },
+      { name: 'beta', missing: true, gamedev }
     ])
   })
 })

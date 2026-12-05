@@ -239,6 +239,7 @@ export function bridgeOver(registry: DesktopHandlerDeps['registry'], pool: Deskt
     pickDirectory: () => never('the folder dialog'),
     writeClipboard: () => never('the clipboard'),
     openExternal: () => never('opening a link'),
+    gamedevPackVersion: () => never('the gamedev pack version'),
     mcpConfig: () => never('the MCP snippet'),
     installSkills: () => never('installing skills'),
     connectClaudeCode: () => never('connecting Claude Code'),

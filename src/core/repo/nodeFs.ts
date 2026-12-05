@@ -12,6 +12,7 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync
 } from 'node:fs'
 import type { FsAdapter } from './types'
@@ -65,9 +66,10 @@ export const nodeFs: FsAdapter = {
   isSymlink: isLink,
   isDirectory: (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false,
   remove: (path) => {
-    // Windows removes directory links (including junctions) with rmdir; it never traverses their target.
-    if (process.platform === 'win32' && isLink(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
-      rmdirSync(path)
+    // A link is unlinked itself, never traversed: rmSync refuses a link to a directory on some Node versions, and on
+    // Windows unlink removes a directory link (including a junction) without touching its target.
+    if (isLink(path)) {
+      unlinkSync(path)
       return
     }
     rmSync(path, { force: true })

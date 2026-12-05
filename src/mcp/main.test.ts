@@ -211,6 +211,7 @@ describe('startMcpServer tool list', () => {
     expect([worker.includes('create_kanban_card'), planner.includes('create_kanban_card')]).toEqual([false, true])
     expect([worker.includes('submit_attempt'), planner.includes('submit_attempt')]).toEqual([true, false])
     expect([worker.includes('set_definition_of_done'), planner.includes('set_definition_of_done')]).toEqual([false, true])
+    expect([worker.includes('set_gamedev_skills'), planner.includes('set_gamedev_skills')]).toEqual([false, true])
     expect(saver.filter((name) => !planner.includes(name))).toEqual(['save_plan'])
   })
 
@@ -286,6 +287,30 @@ describe('startMcpServer shutdown', () => {
     expect(rig.workspace.closes).toBe(1)
     expect(rig.closedWith).toEqual([failure])
     expect(rig.jobs[0]?.cancelled).toBe(true)
+  })
+
+  it('still closes the workspace when the transport fails to close', async () => {
+    const workspace = createStubWorkspace()
+    const failure = new Error('transport failed to close')
+    const closed: unknown[] = []
+    const handle = await startMcpServer({
+      argv: [],
+      env: {},
+      cwd: '/cwd',
+      open: () => workspace,
+      transport: {
+        start: async () => undefined,
+        send: async () => undefined,
+        close: async () => { throw failure }
+      },
+      log: () => undefined,
+      version: '1.2.3',
+      packaged: false,
+      onClosed: (error) => { closed.push(error) }
+    })
+    await expect(handle.close()).rejects.toBe(failure)
+    expect(workspace.closes).toBe(1)
+    expect(closed).toEqual([failure])
   })
 })
 

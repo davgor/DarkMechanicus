@@ -32,6 +32,9 @@ import type {
   ConversationStateResult,
   ChatRequestRef,
   ChatsApi,
+  EpicCleanupChatResult,
+  EpicCleanupPrompt,
+  EpicCleanupRequest,
   CreateChatRequest,
   SummonChatRequest,
   KickBackKanbanCardRequest,
@@ -76,6 +79,8 @@ type Method =
   | 'read'
   | 'boundThreads'
   | 'boundTerminal'
+  | 'epicCleanups'
+  | 'cleanUpEpic'
 
 /** What main does around an orchestrator chat that the fake cannot: queue the run, and name the epic. */
 interface FakeOrchestration {
@@ -183,7 +188,7 @@ export class FakeChats implements ChatsApi {
 
   /** Every stored chat, newest first: the fake tracks every folder its chats name. */
   listAll(): Promise<CommandResult<ChatRecord[]>> {
-    return this.call('listAll', [], () => ({ ok: true, data: this.newestFirst(this.chats) }))
+    return this.call('listAll', [], () => ({ ok: true, data: this.newestFirst(this.chats.filter((chat) => chat.archived !== true)) }))
   }
 
   /** A folder chat as asked, or a project-less one as main makes it: an orchestrator that may save. */
@@ -415,6 +420,35 @@ export class FakeChats implements ChatsApi {
     })
   }
 
+  /** The epics main would ask about, oldest first; a test seeds them. Each disappears once `cleanUpEpic` names it. */
+  cleanups: EpicCleanupPrompt[] = []
+  /** Chats whose archive or delete fails with this message, as one chat's failure in main does. */
+  cleanupFailures: Record<string, string> = {}
+
+  epicCleanups(): Promise<CommandResult<EpicCleanupPrompt[]>> {
+    return this.call('epicCleanups', [], () => ({ ok: true, data: this.cleanups.map(prompt => ({ ...prompt, chats: [...prompt.chats] })) }))
+  }
+
+  /** Archive marks and Delete removes each named chat, unless `cleanupFailures` names it; Keep changes none. */
+  cleanUpEpic(request: EpicCleanupRequest): Promise<CommandResult<EpicCleanupChatResult[]>> {
+    return this.call('cleanUpEpic', [request], () => {
+      this.cleanups = this.cleanups.filter(prompt => prompt.epicId !== request.epicId)
+      if (request.action === 'keep') return { ok: true, data: [] }
+      const results = request.chatIds.map((chatId): EpicCleanupChatResult => {
+        const failure = this.cleanupFailures[chatId]
+        const chat = this.find(chatId)
+        if (failure !== undefined) return { chatId, ok: false, error: failure }
+        if (chat === undefined) return { chatId, ok: false, error: NOT_FOUND.message }
+        this.chats = request.action === 'delete'
+          ? this.chats.filter(candidate => candidate.id !== chatId)
+          : this.chats.map(candidate => (candidate.id === chatId ? { ...candidate, archived: true } : candidate))
+        this.changed(chat)
+        return { chatId, ok: true }
+      })
+      return { ok: true, data: results }
+    })
+  }
+
   read(request: ChatRequestRef): Promise<CommandResult<ChatReadView>> {
     return this.call('read', [request], () => {
       const chat = this.find(request.chatId)
@@ -454,7 +488,8 @@ export class FakeChats implements ChatsApi {
   }
 
   private inFolder(folder: string): ChatRecord[] {
-    return this.newestFirst(this.chats.filter((chat) => chat.folder === folder))
+    // As main's `listChats`: an archived chat is never listed.
+    return this.newestFirst(this.chats.filter((chat) => chat.folder === folder && chat.archived !== true))
   }
 
   private newestFirst(chats: readonly ChatRecord[]): ChatRecord[] {

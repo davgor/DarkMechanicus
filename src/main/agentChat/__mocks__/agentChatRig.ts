@@ -90,6 +90,7 @@ export function agentChatRig(kind: 'claude' | 'omp' = 'claude', overrides: Parti
       return { state: state.signedOut ? 'signed_out' : 'signed_in', reason: 'Fake sign-in status.' }
     },
     cliFor, reachFolders: () => [repo],
+    gamedevFor: async () => undefined,
     issueChatCli: async folder => {
       steps.push('issue')
       return { cli: { ...cliFor(folder), env: { ...cliFor(folder).env, DM_SESSION_TOKEN: token } }, grantId: `grant-${++state.grantCount}`, endpointId: null }

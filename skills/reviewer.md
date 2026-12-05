@@ -20,6 +20,8 @@ Follow the common `darkmechanicus-collaboration` policy (`skills/collaboration.m
 3. Read the submission: `outputs` (summary, artifacts, commits, changed files, branch) and `evidence` (checks, per-criterion claims, notes).
 4. Look at the real result: the diff between the sprint integration branch and the submitted commits, the listed artifacts, and the files changed.
 
+When present, read and follow `gamedev.instructions` before reviewing game code. Use it only for the project or repositories named in the claim.
+
 ## Verify independently
 
 - Judge each ticket against its own criteria and the worker's targeted evidence: the tests for the files it touched, typecheck when types changed, and actual-surface visual evidence for visible UI changes even without an explicit screenshot criterion. Do not run the full sweep, and make no per-ticket merge commit on the epic branch. Row checks and the sprint's acceptance node cover the combined work.

@@ -15,9 +15,9 @@ Cults are verified on **Windows only**. Precisely:
   `src/shared/cults/*.test.ts`, the renderer `src/renderer/src/cults/**` tests). That checks logic, not the Windows runtime.
 - Windows CI runs the test shards (`.github/workflows/pr-checks.yml`, job `test-shards`, `runs-on: windows-latest`).
 - The packaged Windows app is verified at the epic's acceptance node, **DM-621**.
-- The Windows-specific runtime paths are verified there, not on macOS: ConPTY exit (the `ctx.shutdown()`, Ctrl+D and kill
-  sequence below), `taskkill /t /f` for member trees and leftover processes (`cultLedger.ts`), and the CIM command-line
-  lookup (`Get-CimInstance Win32_Process`) that decides whether a recorded pid is still a member's.
+- The Windows-specific runtime paths are verified there, not on macOS: the member end sequence below (the `shutdown`
+  write, the host's graceful end and the kill), `taskkill /t /f` for member trees and leftover processes (`cultLedger.ts`),
+  and the CIM command-line lookup (`Get-CimInstance Win32_Process`) that decides whether a recorded pid is still a member's.
 
 macOS is not a verified platform for Cults. The DM-622 probes in the appendix ran on macOS arm64 against OMP 19.2.1.
 
@@ -28,8 +28,8 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Definition | `src/shared/cults/cult.ts`, `archetypes.ts`; store `src/main/cults/cultStore.ts`, `cultRecords.ts`, `cultRuns.ts` | A cult: name, charter, scope (`folder` or `sanctum`), folder, archetype, roster slots, Plan Forge target epic, Magos name and model, default cap, time limit and shutdown timings. Cults are app-level (app database v5 tables), not per folder. Every write is one transaction with its pipeline event. |
 | Run | `cultRuns.ts`, `src/shared/cults/runState.ts` | One active run at a time per cult (`cult_runs_one_active`). Holds the state, end reason, time limit, banked running time, cap, work dir, chronicle and Shrine. |
 | Members | `cultMembers.ts` | The Magos and acolytes of a run. States `joining`, `active` (live), `concluded`, `dismissed`, `left`. Display names are unique in a run, case-insensitively. |
-| Launcher | `cultLauncher.ts` | Creates the workspace (tracked folder or sanctum) and each member as an ordinary OMP chat with `cultRunId`/`cultRole`, its model (`--model`, `isSafeModelId`), its grant and its cult rules. Ends a member gracefully or by killing its tree. |
-| Supervisor | `cultSupervisor.ts`, `runTimer.ts` | One per app. Drives the state machine, the timer, pause/resume, shutdown, Kill now, quit and startup reconciliation; decides petitions and applies upgrades (`cultUpgrades.ts`); records processes and upgrades in the crash ledger (`cultLedger.ts`, `userData/cults/ledger.json`, mode 0600). Emits `cult_changed` with a run snapshot. |
+| Launcher | `cultLauncher.ts`, `cultMemberHost.ts` | Creates the workspace (tracked folder or sanctum) and each member as an ordinary OMP chat with `cultRunId`/`cultRole`, its model (`--model`, `isSafeModelId`), its grant and its cult rules. Every member runs as a GUI chat (`omp --mode rpc-ui`) through `CultMemberHost` (`createCultMemberHost` over `AgentChatSessions`): `start`, `endGracefully`, `kill`, `resume`, `isRunning`, `onExit`, `onLaunch`, plus grant attach and detach. Ends a member gracefully or by killing its tree (below). |
+| Supervisor | `cultSupervisor.ts`, `runTimer.ts` | One per app. Drives the state machine, the timer, pause/resume, shutdown, Kill now, quit and startup reconciliation; decides petitions and applies upgrades (`cultUpgrades.ts`); records processes and upgrades in the crash ledger (`cultLedger.ts`, `userData/cults/ledger.json`, mode 0600). Emits `cult_changed` with a run snapshot. Talks to members only through `CultMemberHost` and the control files. |
 | Commands | core `src/core/commands/cults.ts`; main `src/main/cults/cultCommands.ts`; schemas `src/shared/cults/cultControl.ts` | The `cult_*` operations members send over the desktop control pipe (below). |
 | Control file | `src/main/cults/cultControl.ts`; extension `resources/skitarii/extension/cultControl.ts` | `cult-control.json` per member: fixed actions `interrupt`, `resume`, `wind_down`, `conclude`, `shutdown`, `petition`. |
 | Standing wake | `src/main/cults/cultWake.ts`; extension `cultWake.ts` | `cult-wake.json` per member: wakes an idle member on mail from its own running run. |
@@ -38,11 +38,14 @@ macOS is not a verified platform for Cults. The DM-622 probes in the appendix ra
 | Pipeline | `cultPipeline.ts` | A run-wide, read-only timeline of member mail and run events (below). |
 | Shrine | `cultShrine.ts`, `shrineProtocol.ts`, `src/shared/cults/shrine.ts` | One file a member publishes, served sandboxed through `dm-shrine:`. |
 | Plan Forge council | `planForgeCouncil.ts`, `cultPlanRecords.ts` | The gate a Plan Forge run passes before its Magos may conclude. |
+| Job hunt council | `jobHuntCouncil.ts` | The gate a Job hunt run passes before its Magos may conclude: required reports and a settled board. |
 | Run worker types | `dynamicWorkerTypes.ts`, `src/shared/cults/archetypes.ts` | Worker types a Magos creates for one run. |
 | Sanctum | `sanctumRegistry.ts` | App-owned workspaces of project-less cults. |
+| Founding documents | `cultDocuments.ts`, `src/shared/cults/cult.ts` | A cult's documents and read-only portfolio folders (app database v9), below. |
+| Job board and export | `cultJobs.ts`, `cultResumeFile.ts`, `cultJobExport.ts`, `resumePdf.ts`, `src/shared/cults/jobs.ts` | The Job hunt board (app database v10), resume copies, and Export to epic (v11). |
 | Models | `ompModels.ts` | The signed-in chat models from `omp models --json`, cheapest first, with their cost tier. |
-| IPC | `cultHandlers.ts`, `src/shared/cults/cultApi.ts` | `cults:<method>` channels (`list`, `get`, `create`, `update`, `delete`, `models`, `archetypes`, `start`, `pause`, `resume`, `stop`, `killNow`, `raiseCap`, `decidePetition`, `dismissAcolyte`, `runs`, `pipeline`) and the `cults:event` push. Every argument is parsed by a strict zod schema. |
-| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog, and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (Magos terminal, Pipeline, watch-only acolyte terminals), Shrine and Past runs. |
+| IPC | `cultHandlers.ts`, `src/shared/cults/cultApi.ts` | `cults:<method>` channels (`list`, `get`, `create`, `update`, `delete`, `models`, `archetypes`, `start`, `pause`, `resume`, `stop`, `killNow`, `raiseCap`, `decidePetition`, `dismissAcolyte`, `runs`, `pipeline`, `jobs`, `pickDocuments`, `pickPortfolioFolder`, `exportJobs`, `exports`) and the `cults:event` push. Every argument is parsed by a strict zod schema. |
+| UI | `src/renderer/src/cults/**`, `src/renderer/src/sidebar/CultsSection.tsx` | The Cults sidebar section, the Found a cult dialog (with Documents and Portfolio folders, `FoundingFiles.tsx`), and the Cult page: command bar, chamber, roster and inspector, council coverage, petition banners, comms pane (the Magos's GUI chat, Pipeline, a Job hunt's Jobs board with Export to epic, watch-only acolyte GUI chats), Shrine and Past runs. |
 
 **Workspace.** A folder cult works in a tracked folder of the Folders registry, checked again at every launch. A
 project-less cult works in its **sanctum**, `realpath(userData)/cults/<cultId>`, registered in
@@ -85,12 +88,13 @@ engineering), `delivery_scrum` (Delivery/Scrum), `security` (Security), `quality
 | Delivery (`delivery`) | architecture/team lead, implementation engineering, quality, delivery/Scrum | editable defaults |
 | Audit / Red Team (`audit_red_team`) | security, quality, architecture/team lead, implementation engineering, each "Analysis only" | editable defaults |
 | Research / Creative (`research_creative`) | UI/UX, implementation engineering, quality | editable defaults |
+| Job hunt (`job_hunt`) | `job_hunter`, `disgruntled_recruiter`, `outsourcing_recruiter` (required), `fact_checker` (optional, on demand) | **enforced**; at least one founding document (`resume_required`) |
 | Custom (`custom`) | slots the person supplies | supplied |
 
 Every roster is validated (`validateRoster`): ids, labels and missions non-blank and unique; known worker types; and the
 cap at least the number of required slots (`cap_below_required`). A run's roster is frozen at its start. In a cult with a
-roster the Magos summons by `slotId` (`slot_unknown`, `slot_occupied`); for any archetype except Plan Forge, conclusion
-waits until every required slot has reported (`reports_missing`).
+roster the Magos summons by `slotId` (`slot_unknown`, `slot_occupied`); for any archetype except Plan Forge and Job hunt,
+conclusion waits until every required slot has reported (`reports_missing`).
 
 **Run worker types** (`dynamicWorkerTypes.ts`). When the roster lacks a perspective the charter materially needs, the
 Magos may create a type with `cult_create_worker_type` (display name ≤ 80, description ≤ 500, mission ≤ 2000, rationale
@@ -142,7 +146,7 @@ petition or Raise cap lifts it, never past 24.
 | Acolyte grace (`DEFAULT_ACOLYTE_GRACE_MS`) | 3 minutes, customizable 30 s to 60 min | `runState.ts` |
 | Magos window (`DEFAULT_MAGOS_WINDOW_MS`) | 2 minutes, customizable 30 s to 60 min | `runState.ts` |
 | Backstop (`backstopMs`) | grace + window + 1 minute (`BACKSTOP_MARGIN_MS`); derived, never stored | `runState.ts` |
-| Ctrl+D (`EXIT_KEYS_AFTER_MS`) | 2 s after the `shutdown` action | `cultLauncher.ts` |
+| Graceful end (`EXIT_KEYS_AFTER_MS`) | 2 s after the `shutdown` action: `CultMemberHost.endGracefully` closes stdin, kills the tree 3 s later if it still runs, bounded at 5 s | `cultLauncher.ts`, `cultMemberHost.ts` |
 | Kill (`GRACEFUL_EXIT_MS`) | 5 s after the `shutdown` action | `cultLauncher.ts` |
 | Extension control poll (`CULT_CONTROL_POLL_MS`) | 1 s | extension `cultControl.ts` |
 
@@ -156,18 +160,33 @@ Shutdown (Stop, expiry, or the Magos concluding the run with `cult_conclude_run`
 4. At the **backstop**, every member still running is killed. The run ends with its reason; its pending petitions are
    denied in the same transaction; every petition upgrade is revoked.
 
-Ending one member (`endMember`): write `shutdown` to its control file (the extension calls `ctx.shutdown()`), type Ctrl+D
-after 2 s for a CLI whose extension did not act, and kill its tree after 5 s. Its grants are revoked by the terminal on
-every way out.
+Ending one member (`endMember`, `gracefulEnd`): write `shutdown` to its control file; if it still runs 2 s later, call
+`CultMemberHost.endGracefully` (close the rpc-ui process's stdin; its tree is killed if it still runs 3 s later, and the
+call resolves within 5 s); if it still runs 5 s after the write, `kill` its tree. The `shutdown` write alone is not relied
+on: rpc mode carries out `ctx.shutdown()` only after its next serial command
+([GUI probe](../reports/cult-gui-probe.md), mechanisms 3 and 7). Its grants are revoked by the chat host on every way out.
 
 **Kill now** ends every member at once (`killed`). **Quit** (`dispose`; a live run keeps the app's quit busy) does the
 same with `interrupted`. **Startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member
-process that survived through the ledger (a pid is ended only when its command line still names the chat's own OMP session
-folder: `ps` on macOS/Linux, CIM and `taskkill` on Windows) and revokes the upgrades it left. A Magos whose terminal exits
-on its own (`left`) during a running or paused run ends the run `failed` and kills every acolyte.
+process that survived through the ledger (a pid is ended only when its command line is still a member's OMP rpc-ui launch,
+`--mode rpc-ui`, naming the chat's own OMP session folder: `ps` on macOS/Linux, CIM and `taskkill` on Windows) and revokes
+the upgrades it left. A Magos whose chat process exits on its own (`left`) during a running or paused run ends the run
+`failed` and kills every acolyte.
 
 **Pause** writes `interrupt` (the extension calls `ctx.abort()` and shows the fixed "paused" notice) and closes the
-standing wake; **Resume** sends the fixed "resumed" notice. No process restarts.
+standing wake; **Resume** writes `resume` to each member's control file (the fixed "resumed" notice) and then sends rpc
+`resume` through `CultMemberHost.resume`: a pause's abort holds every later turn back (OMP's `autoResumeSuppressed`), so
+the control file alone starts none ([GUI probe](../reports/cult-gui-probe.md), mechanism 2). No process restarts.
+
+**Member surface.** A cult member's chat runs only where its supervisor started it: `AgentChatSessions` refuses any
+surface switch for a chat with a `cultRunId` (`cult_member_surface`). The comms pane shows the Magos as an interactive
+`AgentChat` and each acolyte as a watch-only one (`watchOnly`); the inspector's button reads **Open chat** for the Magos
+and **Watch chat** for an acolyte, and no member chat shows the Terminal button (`terminal={false}`).
+
+**Terminal transport: superseded.** Members first ran in PTY terminals, ended with Ctrl+D typed at 2 s and watched in a
+watch-only terminal pane. Sprint 2 of the Job hunt epic (DM-1144 to DM-1148) replaced that path with GUI chats and
+deleted it; the appendix's PTY decisions (Q3 graceful exit, Q6 watch-only terminal) record that history only. The
+evidence for the GUI path is the [DM-1144 probe report](../reports/cult-gui-probe.md).
 
 ## Control, wake and status files
 
@@ -211,6 +230,12 @@ are `CULT_TOOLS` in `src/main/cults/cultRules.ts`, which the cult rules teach:
 | `cult_retire_worker_type` | `cult_retire_worker_type` | Magos |
 | `cult_record_synthesis` | `cult_record_synthesis` | Magos |
 | `cult_shrine` | `cult_publish_shrine` | Magos, acolyte |
+| `cult_record_job` | `cult_record_job` | acolyte in slot `job_hunter` (Job hunt) |
+| `cult_record_verdict` | `cult_record_verdict` | acolyte in slot `disgruntled_recruiter` (Job hunt) |
+| `cult_withdraw_job` | `cult_withdraw_job` | Magos (Job hunt) |
+| `cult_list_jobs` | `cult_list_jobs` | Magos, acolyte (Job hunt) |
+| `cult_record_resume` | `cult_record_resume` | acolyte in slot `outsourcing_recruiter` (Job hunt) |
+| `cult_record_fact_check` | `cult_record_fact_check` | acolyte in slot `fact_checker` (Job hunt) |
 
 Every command needs the capability `cult.act`. Arguments never name a run, a role or a sender: main resolves the caller
 from the pipe's **bound grant** only. Its chat must be a live member of a run this app supervises, in the run's own
@@ -218,9 +243,93 @@ folder; a Magos-only operation from an acolyte, an acolyte-only one from the Mag
 `unauthorized`. Refusals are typed (`CULT_ERROR_CODES`): `cap_reached`, `model_unavailable`, `tier_reason_required`,
 `run_paused`, `run_ending`, `name_taken`, `folder_not_tracked`, `no_acolytes`, `slot_unknown`, `slot_occupied`,
 `reports_missing`, `target_stale`, `plan_invalid`, `synthesis_missing`, `worker_type_name_taken`, `worker_type_limit`,
-`worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `invalid_state`. Data rides only
-on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types) and `plan_invalid` (up to 20
-validation errors). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a report at most 32 KiB (`MAX_REPORT_BYTES`).
+`worker_type_required`, `worker_type_assigned`, `worker_type_unknown`, `shrine_refused`, `job_duplicate`, `job_rejected`,
+`verdict_exists`, `resume_refused`, `job_not_kept`, `resume_stale`, `jobs_unsettled`, `invalid_state`. Data rides only
+on `model_unavailable` (signed-in ids), `reports_missing` (missing fixed and created types), `plan_invalid` (up to 20
+validation errors) and `jobs_unsettled` (up to 20 `{jobId, state}`). Order text is at most 16 KiB (`MAX_ORDER_BYTES`); a
+report at most 32 KiB (`MAX_REPORT_BYTES`).
+
+### The Job hunt board
+
+The board operations (`JOB_HUNT_OPERATIONS`) are `invalid_state` outside a `job_hunt` run. Every acolyte sees the
+`cult_record_job`, `cult_record_verdict`, `cult_record_resume` and `cult_record_fact_check` tools, but main allows each
+only to its roster slot (`SLOT_OPERATIONS`); any other caller, the Magos included, is `unauthorized`. A job is one https
+posting per run (a repeated URL is `job_duplicate`). A recruiter reject is final: any later recruiter verdict on that job
+is `job_rejected`, and a second keep is `verdict_exists`. A withdrawn job takes no verdict. Each write runs in one
+transaction with its `cult_events` row (`job_recorded`, `job_kept`, `job_rejected`, `job_withdrawn`, `resume_recorded`,
+`fact_check_verified`, `fact_check_refuted`), so the pipeline shows it. `cult_list_jobs` returns at most
+`MAX_LISTED_JOBS` jobs, oldest first, each with its derived `jobState`, its latest recruiter verdict, its latest resume
+revision (`revision`, `sha256`, `changeSummary`) and its latest fact check with the `resumeSha256` it judged.
+The `cult_changed` snapshot carries `jobCounts`, the run's jobs counted by state.
+
+A targeted resume (`cult_record_resume`, `src/main/cults/cultResumeFile.ts`) is one `.md` file in the run's work dir:
+main resolves its realpath and refuses anything outside the work dir's own realpath (a symlink or `..` out of it), not
+a regular file, over 256 KiB or not valid UTF-8, with `resume_refused`. Only a job the recruiter kept takes one
+(`job_not_kept`). Main reads the bytes once and keeps an immutable copy at
+`realpath(userData)/cult-documents/<cultId>/runs/<runId>/resumes/<sha256>.md` (directories 0700, file 0600), recording
+the job's next `revision` with that sha256; a later edit of the work-dir file needs a new record. A fact check names
+the sha256 it checked and is `resume_stale` unless that is the job's latest revision, and `jobState` counts a check
+only for the revision it names, so a new revision returns a ready job to `fact_check_pending`.
+
+Errors for the board and export, all in `src/shared/domain/errors.ts`: `job_duplicate`, `job_rejected`,
+`verdict_exists`, `job_not_kept`, `resume_refused`, `resume_stale`, `jobs_unsettled` (member operations) and
+`already_exported` (the person's export).
+
+## Founding documents
+
+`cultDocuments.ts` (DM-1124). The person picks files in a native dialog (`cults:pickDocuments`); the renderer gets a
+staged id (`cd_<ulid>`) with name, type and size, never a path. Each file is read once (no symlink, a regular file, at
+most `MAX_DOCUMENT_BYTES` = 10 MiB) and its type sniffed from its bytes and checked against its extension: PDF, DOCX,
+UTF-8 text without NUL (Markdown for `.md`/`.markdown`), PNG or JPEG. At most `MAX_CULT_DOCUMENTS` = 20 documents and
+`MAX_PORTFOLIO_FOLDERS` = 20 portfolio folders per cult. Refusals: `document_type`, `document_too_large`,
+`document_limit`, `document_unreadable`, `portfolio_refused` (a missing path, not a folder, or one that holds or lies
+inside user data). A Job hunt cult without a document is `resume_required`; changing documents or folders while a run
+is active is `run_active`.
+
+Staged files sit under `realpath(userData)/cult-documents/staging` (unclaimed ones are pruned when main starts). Once
+the cult's transaction commits, each moves to `realpath(userData)/cult-documents/<cultId>/<sha256>.<ext>` (directory
+0700, file 0600, content-addressed, never rewritten): **outside the sanctum** (`userData/cults/<cultId>`), so no member
+can overwrite it. A portfolio folder is kept as its realpath.
+
+**App database v9**: `cult_documents` (id, cult, name, mime, bytes, sha256, position), `cult_portfolio_folders` (cult,
+path, position) and `cult_runs.documents_json`. At start a run **freezes** the list in `documents_json`; the cult rules
+name each document's absolute path (or say it is missing) and each portfolio folder as read-only. Reading a portfolio
+folder needs no petition; writing there does.
+
+## Export to epic
+
+`cultJobExport.ts` (DM-1141), IPC `cults:exportJobs` and `cults:exports`. The person exports a run's ready jobs to a
+new saved epic of a tracked folder, as the person: every write goes through the folder's desktop workspace
+(`uploadAttachment`, `createEpic`, `getPlan`, `updatePlanDraft`, `savePlan`), never its database.
+
+- **Refusals.** The folder must be tracked (`folder_not_tracked`); every job must be `ready` (`invalid_state`); a job
+  a saved export already holds is `already_exported`, with that export's epic id.
+- **Documents.** Each job's resume is read from main's immutable copy (sha256 checked again), printed to PDF by
+  `renderResumePdf` (`resumePdf.ts`) and uploaded with the Markdown as `reference` attachments (`application/pdf`,
+  `text/markdown`).
+- **Plan.** Sprint 1 holds one micro work ticket per job, `Apply: <title> at <company>`, with its posting as a `url`
+  reference and both attachments; the sprint's acceptance node covers each one. The plan is then saved.
+- **App database v11**: `cult_job_exports` (run, folder, epic id, job ids, `saved_at`). Once the epic exists the row is
+  written with `saved_at` NULL and its epic id rides on any later error, so a retry rebuilds that epic's draft instead
+  of creating a second epic.
+- **PII.** The dialog warns, without blocking, when the folder is in repo mode: resumes are written into its Git
+  repository.
+
+**Resume PDF rendering.** The Markdown goes through the renderer's pure parser (never HTML) and `resumeHtml`, which
+escapes every text node and writes no loading attribute. A hidden, sandboxed `BrowserWindow` with JavaScript off, on
+the in-memory partition `dm-resume-pdf` (`RESUME_PDF_PARTITION`), prints it; the partition cancels every request that
+is not `data:`, so the network is blocked; a print times out after 20 s.
+
+## App database versions
+
+| Version | Tables | Ticket |
+| --- | --- | --- |
+| v9 | `cult_documents`, `cult_portfolio_folders`, `cult_runs.documents_json` | DM-1124 |
+| v10 | `cults` rebuilt to admit the `job_hunt` archetype; `cult_jobs`, `cult_job_verdicts`, `cult_job_resumes` | Job hunt board |
+| v11 | `cult_job_exports` | DM-1141 |
+
+The project database's attachments rebuild for documents shipped as core schema **v42** (not v40 as planned, since v40
+and v41 already existed); see [decision 0006](../decisions/0006-image-attachments.md#superseded-in-part-documents-dm-1137-2026-12-02).
 
 ## Petitions and grant upgrades
 
@@ -253,6 +362,19 @@ refuses, leaving the run running, with:
 
 Saving is not part of the gate. Acolytes hold `worker` grants and cannot edit the draft (`draft.edit`) or save.
 
+## Job hunt council
+
+A Job hunt run concludes through its own council (`jobHuntCouncil.ts`); `cultCommands.ts` picks the council that governs
+the run's archetype. Conclusion refuses, leaving the run running, with:
+
+- `reports_missing`: a required slot (`job_hunter`, `disgruntled_recruiter`, `outsourcing_recruiter`) or an active
+  Magos-created required type has no report; the on-demand Fact Checker never gates;
+- `jobs_unsettled`: a job is `candidate`, `resume_pending`, `fact_check_pending` or `refuted`, listing up to 20 of them as
+  `{jobId, state}`. The Magos settles each with a verdict, a resume, a fact check or `cult_withdraw_job`.
+
+A board of only ready, rejected and withdrawn jobs, or none at all, may conclude. Time expiry and Stop end the run
+regardless. `cult_status` carries the council's missing reports and job counts by state as `jobHunt`.
+
 ## Pipeline
 
 `cultPipeline.ts` builds a run-wide, human-only, read-only timeline: every message between the run's members (read through
@@ -271,6 +393,12 @@ petition banners, the comms pane on the right, and the Past runs drawer.
 - **Layout.** A side-view room (`chamber/layout.ts`, measured art in `src/renderer/src/assets/chamber/props.json`):
   backdrop, viewscreen (the compact Shrine), props, a teleport pad, a door, and the **helm**, where the Magos stands. Each
   acolyte is the mascot sprite (`MascotSprite`), tinted with its roster colour and name-plated.
+- **Viewscreen box.** The viewscreen is sized independently of the prop scale: as large as fits with its opaque frame at
+  most `VIEWSCREEN_SHARE` (0.9) of the room width, clear of the door, consoles, pad and helm, nearest the centre, hung
+  from the ceiling (raised past it, frame top cropped, only as far as clearing the props needs). Its window is at least
+  0.5 of the room width when W/H ≤ 1.9, otherwise at least 0.45·floorY tall (`layout.test.ts`), and overlaps no prop.
+  Petition banners sit top-left beside the window when at least `BANNER_MIN_WIDTH` (260 px) fits there, otherwise
+  below it, left-aligned, at most `BANNER_MAX_WIDTH` (520 px) wide.
 - **Animations.** The Magos (never tinted) plays its action at the helm. Acolytes join through the teleport pad (beam),
   wander, work and leave. Effects (`effects.ts`): **packets** fly for an order, a report or peer mail; an `order_all`
   sweeps a **ring** from the helm across the room; **beam** and **sparks** mark arrivals.
@@ -315,8 +443,16 @@ preload or top window). Images and SVG are shown as `<img>` (an SVG's scripts ne
 - **The sanctum bypass** is one predicate over app-created paths; its limit is that a sanctum never joins Folders, reach
   grants or forge membership, and nothing from IPC creates one.
 - **The Shrine** is served through `dm-shrine:` with CSP and sandbox as above.
-- **Acolyte terminals** in the comms pane are **watch-only**: no input subscription, `disableStdin`, no focus, no PTY
-  resize. Only the Magos's terminal takes input.
+- **Founding documents reach the model provider.** They sit outside the sanctum, 0600 and content-addressed, so no
+  member can change them, but any member that reads one sends its text to its model's provider. Portfolio folders are
+  read-only by rule; writing there still needs `folder_access`.
+- **Resume PDFs** are printed by a hidden sandboxed window, JavaScript off, whose partition cancels every non-`data:`
+  request; the HTML builder escapes every text node.
+- **Agents never apply, log in or contact anyone**: the Job hunt rules forbid logging in, scraping behind a login,
+  applying or contacting employers, recruiters or references. Applying is the person's, through an exported epic.
+- **Acolyte chats** in the comms pane are **watch-only** GUI chats (`AgentChat` `watchOnly`): they are only read, never
+  started, and offer no composer, Stop, Terminal or prompt answers. Only the Magos's chat takes input, and no member
+  chat offers the Terminal button.
 - **Inert text.** Names, missions, worker type contracts and rationales are JSON-quoted in the rules; pipeline bodies,
   bubbles and reports are rendered as text; created types carry no authority.
 
@@ -333,8 +469,9 @@ separate team runtime.
 
 The rest of this record is the DM-622 investigation as written before the build. Its decisions were implemented as
 described above; where the build differs, the sections above are correct. Notable differences: the extension polls the
-control file every 1 s (`CULT_CONTROL_POLL_MS`), not through `MailWatcher`'s timer; the Ctrl+D fallback is typed after 2 s
-and the kill follows at 5 s; the control file carries an `epoch` and an `actions` list rather than a single `action`; the
+control file every 1 s (`CULT_CONTROL_POLL_MS`), not through `MailWatcher`'s timer; members run as GUI chats, not PTYs
+(the terminal transport, its Ctrl+D fallback and the watch-only terminal are superseded: see Shutdown above); the
+control file carries an `epoch` and an `actions` list rather than a single `action`; the
 standing wake uses its own `cult-wake.json`; the pipeline is the `cults:pipeline` channel over the app-database
 `cult_pipeline` table rather than `cultMail:read`; and the Q10 `runSave` opt-out was built (schema v38). The "Limits" below
 describe the investigation only; current verification is in [Verification status](#verification-status-verified-on-windows-only).

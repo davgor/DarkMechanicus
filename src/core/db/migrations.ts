@@ -3,7 +3,7 @@ import { redactedJson } from '../storedSecrets'
 import type { Db } from './database'
 
 /** Highest schema version this build understands. Newer databases are refused, never downgraded. */
-export const SCHEMA_VERSION = 41
+export const SCHEMA_VERSION = 42
 
 export interface Migration {
   version: number
@@ -1347,6 +1347,43 @@ CREATE TABLE ticket_closures (
 );
 `
 
+// ─── DM-1137: PDF and Markdown document attachments ───
+/**
+ * v42 (DM-1137) lets an attachment be a PDF or Markdown document as well as a PNG or JPEG image. A document has no
+ * pixels, so `width` and `height` become nullable: set for every image and absent for every document. SQLite cannot
+ * alter a CHECK constraint, so the table is rebuilt the way v22 rebuilt it, copying every row unchanged.
+ */
+const V42 = `
+CREATE TABLE attachments_v42 (
+  id TEXT PRIMARY KEY,
+  sha256 TEXT NOT NULL,
+  mime TEXT NOT NULL CHECK (mime IN ('image/png','image/jpeg','application/pdf','text/markdown')),
+  bytes INTEGER NOT NULL CHECK (bytes >= 1),
+  width INTEGER CHECK (width >= 1),
+  height INTEGER CHECK (height >= 1),
+  label TEXT NOT NULL,
+  purpose TEXT NOT NULL CHECK (purpose IN ('evidence','reference')),
+  owner_kind TEXT CHECK (owner_kind IN ('attempt','kanban_attempt','kanban_message','comment','kanban_card','ticket')),
+  owner_id TEXT,
+  missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0,1)),
+  data BLOB,
+  created_by_role TEXT NOT NULL,
+  created_by_label TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  CHECK ((owner_kind IS NULL) = (owner_id IS NULL)),
+  CHECK ((mime LIKE 'image/%') = (width IS NOT NULL AND height IS NOT NULL)),
+  CHECK ((width IS NULL) = (height IS NULL))
+);
+INSERT INTO attachments_v42
+  SELECT id, sha256, mime, bytes, width, height, label, purpose, owner_kind, owner_id, missing, data,
+    created_by_role, created_by_label, created_at
+  FROM attachments;
+DROP TABLE attachments;
+ALTER TABLE attachments_v42 RENAME TO attachments;
+CREATE INDEX attachments_owner ON attachments(owner_kind, owner_id);
+`
+// ─── End DM-1137 ───
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
@@ -1401,7 +1438,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 38, sql: V38 },
   { version: 39, sql: V39 },
   { version: 40, sql: V40 },
-  { version: 41, sql: V41 }
+  { version: 41, sql: V41 },
+  { version: 42, sql: V42 }
 ]
 
 export function readSchemaVersion(db: Db): number {

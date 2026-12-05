@@ -8,6 +8,7 @@ import type { EpicBranch, PlanBundle } from '../../shared/domain/bundle'
 import type { Ctx } from '../context'
 import { parseJson, toJson } from '../db/database'
 import { fail } from '../errors'
+import type { CommitResolution, GitAdapter } from '../repo/types'
 import { appendEvent } from './events'
 import { loadBundle } from './execution'
 import { enqueueOutbox } from './outbox'
@@ -20,6 +21,30 @@ interface EpicBranchRow {
 /** True for a folder of repositories (the project lists its repositories), false for a single repository. */
 export function isRepositoryFolder(ctx: Ctx): boolean {
   return ctx.repositories() !== null
+}
+
+/**
+ * The Git adapter of the repository that holds the epic branch bound for `repository`: that child repository in a
+ * folder of repositories, else the project's code repository (`gitFor(null)`; a single repository's `repository` is
+ * only a label). Increment verification and `set_epic_branch` both ask through here, so a start commit is checked in
+ * the repository that later verifies against it.
+ */
+export function epicBranchGit(ctx: Ctx, repository: string | null): GitAdapter {
+  return ctx.gitFor(isRepositoryFolder(ctx) ? repository : null)
+}
+
+/**
+ * Resolves `startCommit` in the epic branch's repository (`epicBranchGit`). `git_failed` when git cannot be asked:
+ * no adapter can be opened for the repository (an unmapped code checkout, a missing repository), or git itself fails.
+ */
+export function resolveStartCommit(ctx: Ctx, repository: string | null, startCommit: string): CommitResolution {
+  let git: GitAdapter
+  try {
+    git = epicBranchGit(ctx, repository)
+  } catch {
+    return { status: 'git_failed' }
+  }
+  return git.resolveCommit(startCommit)
 }
 
 /** Refuses a run of a folder of repositories whose epic has no branch name when none is supplied either. */

@@ -26,6 +26,7 @@ import { LINEAR_SETUP_LINES } from '../shared/domain/linearSetup'
 import type { LinearTransferPacket, TransferView } from '../shared/domain/transfer'
 import type { EpicDetailView } from '../shared/domain/views'
 import { openWorkspace, type OpenWorkspaceOptions, type Workspace } from '../core/workspace'
+import { headlessGamedevPackRoot } from '../main/gamedev/gamedevPack'
 import { transferKickoff } from '../mcp/transferKickoff'
 import { CLI_USAGE, type CallInput, type CliOptions, parseCliArgs, TOKEN_ENV } from './args'
 import { reportHostUsage } from './usage'
@@ -407,14 +408,16 @@ function runIfEntry(entry: string | undefined, run: () => void): boolean {
 }
 
 function nodeHost(): CliHost {
+  const cliPath = process.argv[1] ?? __filename
   return {
     argv: process.argv.slice(2),
     env: process.env,
     cwd: process.cwd(),
     execPath: process.execPath,
-    cliPath: process.argv[1] ?? __filename,
+    cliPath,
     open: (options) => openWorkspace({
       ...options,
+      gamedevPackRoot: headlessGamedevPackRoot(cliPath, process.resourcesPath),
       onWriterBusy: () => { if (process.connected) process.send?.(DM_WRITER_BUSY) }
     }),
     readFile: (path) => readFileSync(path, 'utf8'),

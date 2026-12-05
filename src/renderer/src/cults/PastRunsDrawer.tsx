@@ -1,14 +1,35 @@
 /**
  * The Past runs drawer: each ended run with when it started, its end reason, how long it lasted and its chronicle. The
  * chronicle is the Magos's own text, so it is rendered as inert text (React escapes it; nothing is parsed as HTML or
- * Markdown). Each run shows its pipeline read-only (`PipelinePanel` without live updates), opened on request.
+ * Markdown). Each run shows its pipeline read-only (`PipelinePanel` without live updates), opened on request, and a Job
+ * hunt run its job board read-only (`JobBoard`, loaded once when opened).
  */
+import { useState } from 'react'
 import type { CultRunDetail } from '../../../shared/cults/cultApi'
 import { Button } from '../components/Button'
 import { END_TEXT, runDuration } from './cultPageModel'
+import { JobBoard } from './JobBoard'
 import { PipelinePanel } from './PipelinePanel'
 
-export function PastRunsDrawer({ runs, onClose }: { runs: readonly CultRunDetail[]; onClose(): void }): JSX.Element {
+interface PastRunsProps {
+  runs: readonly CultRunDetail[]
+  /** A Job hunt cult: each run also offers its job board. */
+  jobHunt: boolean
+  onClose(): void
+}
+
+/** A past run's job board, mounted (and so loaded) only once its disclosure is opened. */
+function PastJobs({ detail }: { detail: CultRunDetail }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="cult-past-pipeline-toggle" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Jobs</summary>
+      {open ? <JobBoard runId={detail.run.id} jobs={detail.jobs} readOnly /> : null}
+    </details>
+  )
+}
+
+export function PastRunsDrawer({ runs, jobHunt, onClose }: PastRunsProps): JSX.Element {
   return (
     <aside className="cult-past-drawer" aria-label="Past runs" onKeyDown={(event) => event.key === 'Escape' && onClose()}>
       <header className="cult-past-head">
@@ -31,6 +52,7 @@ export function PastRunsDrawer({ runs, onClose }: { runs: readonly CultRunDetail
                 <summary>Pipeline</summary>
                 <div className="cult-past-pipeline" data-slot="past-pipeline" data-run-id={run.id}><PipelinePanel run={detail} live={null} /></div>
               </details>
+              {jobHunt ? <PastJobs detail={detail} /> : null}
             </li>
             )
           })}

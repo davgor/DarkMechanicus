@@ -288,6 +288,7 @@ function rigDeps(rig: RigBase, options: RigOptions): TerminalSessionsDeps {
       return rig.auth.held === null ? rig.auth.status : rig.auth.held.promise
     },
     cliFor,
+    gamedevFor: async () => undefined,
     runs: rigRuns(rig),
     ...rigGrants(rig),
     // Counts every release, so a release made twice shows.

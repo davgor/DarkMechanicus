@@ -78,6 +78,8 @@ const chats: ChatsApi = {
   boundTerminal: (request) => ipcRenderer.invoke('chats:boundTerminal', request),
   rename: (request) => ipcRenderer.invoke('chats:rename', request),
   delete: (request) => ipcRenderer.invoke('chats:delete', request),
+  epicCleanups: () => ipcRenderer.invoke('chats:epicCleanups'),
+  cleanUpEpic: (request) => ipcRenderer.invoke('chats:cleanUpEpic', request),
   onEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: ChatPushEvent): void => {
       listener(event)
@@ -107,6 +109,11 @@ const cults: CultsApi = {
   dismissAcolyte: (runId, chatId) => ipcRenderer.invoke('cults:dismissAcolyte', runId, chatId),
   runs: (cultId) => ipcRenderer.invoke('cults:runs', cultId),
   pipeline: (runId, request) => ipcRenderer.invoke('cults:pipeline', runId, request),
+  jobs: (runId) => ipcRenderer.invoke('cults:jobs', runId),
+  pickDocuments: (held) => ipcRenderer.invoke('cults:pickDocuments', held),
+  pickPortfolioFolder: (held) => ipcRenderer.invoke('cults:pickPortfolioFolder', held),
+  exportJobs: (input) => ipcRenderer.invoke('cults:exportJobs', input),
+  exports: (runId) => ipcRenderer.invoke('cults:exports', runId),
   onEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, event: CultPushEvent): void => {
       listener(event)
@@ -289,6 +296,7 @@ const dm: DmApi = {
   openTrackedFolder: (folder, expectedPath) => ipcRenderer.invoke('dm:openTrackedFolder', folder, expectedPath),
   command: (folder, name, input) => ipcRenderer.invoke('dm:command', folder, name, input),
   approveLearningCard: (folder, input) => ipcRenderer.invoke('dm:approveLearningCard', folder, input),
+  getGamedevPackVersion: () => ipcRenderer.invoke('dm:getGamedevPackVersion'),
   getMcpConfig: (folder) => ipcRenderer.invoke('dm:getMcpConfig', folder),
   installSkills: (folder) => ipcRenderer.invoke('dm:installSkills', folder),
   connectClaudeCode: (folder, request) => ipcRenderer.invoke('dm:connectClaudeCode', folder, request),
@@ -297,6 +305,7 @@ const dm: DmApi = {
   yolo: (folder, grantId, action) => ipcRenderer.invoke('dm:yolo', folder, grantId, action),
   copyText: (text) => ipcRenderer.invoke('dm:copyText', text),
   openExternal: (url) => ipcRenderer.invoke('dm:openExternal', url),
+  openAttachment: (folderKey, attachmentId) => ipcRenderer.invoke('attachments:openExternal', folderKey, attachmentId),
   listAgents: () => ipcRenderer.invoke('agents:list'),
   findAgent: (kind) => ipcRenderer.invoke('agents:find', kind),
   removeAgent: (id) => ipcRenderer.invoke('agents:remove', id),

@@ -32,7 +32,8 @@ describe('catalog', () => {
       'delivery',
       'audit_red_team',
       'research_creative',
-      'custom'
+      'custom',
+      'job_hunt'
     ])
     expect(STANDARD_WORKER_TYPES).toEqual([
       'ui_ux',
@@ -266,5 +267,27 @@ describe('run-scoped dynamic worker type limits and lifecycle', () => {
     expect(retireRunWorkerType(opt, 1, 'later').ok).toBe(false)
     const r = retireRunWorkerType(opt, 0, 'later')
     expect(r.ok && r.type.retiredAt).toBe('later')
+  })
+})
+
+describe('the Job hunt roster (DM-1129)', () => {
+  it('is fixed: four custom slots in order, the Fact Checker optional, ignoring supplied slots', () => {
+    const roster = materializeRoster('job_hunt', { slots: [slot('x')] })
+    expect(ARCHETYPE_INFO.job_hunt.presetKind).toBe('fixed')
+    expect(roster.map((s) => [s.id, s.workerType, s.label, s.required])).toEqual([
+      ['job_hunter', 'custom', 'Job hunter', true],
+      ['disgruntled_recruiter', 'custom', 'Disgruntled Recruiter', true],
+      ['outsourcing_recruiter', 'custom', 'Outsourcing recruiter', true],
+      ['fact_checker', 'custom', 'Fact Checker (on demand)', false]
+    ])
+    expect(roster.every((s) => s.mission.length > 0 && Object.isFrozen(s))).toBe(true)
+    expect(materializeRoster('job_hunt')).toEqual(roster)
+  })
+
+  it('validates at the default cap of six, and a cap of three still covers its required slots', () => {
+    const roster = materializeRoster('job_hunt')
+    expect(validateRoster({ archetype: 'job_hunt', slots: roster, cap: 6 })).toEqual([])
+    expect(validateRoster({ archetype: 'job_hunt', slots: roster, cap: 3 })).toEqual([])
+    expect(codes(validateRoster({ archetype: 'job_hunt', slots: roster, cap: 2 }))).toEqual(['cap_below_required'])
   })
 })

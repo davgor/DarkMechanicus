@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { type Db, openDatabase } from '../../core/db/database'
-import { type Migration, migrate } from '../../core/db/migrations'
+import { type Migration, migrate, readSchemaVersion } from '../../core/db/migrations'
+import { fail } from '../../core/errors'
 
 const V1 = `
 CREATE TABLE agents (
@@ -324,6 +325,148 @@ CREATE TABLE cult_pipeline_cursors (
 );
 `
 
+/**
+ * Founding documents and portfolio folders (DM-1124, `src/main/cults/cultDocuments.ts`). A document's bytes live outside
+ * the cult's work dir at `realpath(userData)/cult-documents/<cultId>/<sha256>.<ext>`; its row keeps the name, the sniffed
+ * type, the size and the hash, in the person's order. A portfolio folder is a realpath outside user data. A run's
+ * `documents_json` is the frozen list it started with (null until the rules ticket fills it).
+ */
+const V9 = `
+CREATE TABLE cult_documents (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'cd_'),
+  cult_id TEXT NOT NULL REFERENCES cults(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 255),
+  mime TEXT NOT NULL CHECK (mime IN ('application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','text/plain','text/markdown','image/png','image/jpeg')),
+  bytes INTEGER NOT NULL CHECK (bytes BETWEEN 1 AND 10485760),
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  position INTEGER NOT NULL CHECK (position >= 0),
+  created_at TEXT NOT NULL,
+  UNIQUE (cult_id, position)
+);
+
+CREATE TABLE cult_portfolio_folders (
+  cult_id TEXT NOT NULL REFERENCES cults(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 0),
+  PRIMARY KEY (cult_id, path),
+  UNIQUE (cult_id, position)
+);
+
+ALTER TABLE cult_runs ADD COLUMN documents_json TEXT CHECK (documents_json IS NULL OR json_valid(documents_json));
+`
+
+/**
+ * The Job hunt board (DM-1129). `cults.archetype` gains `job_hunt`: SQLite cannot alter a CHECK, so `cults` is rebuilt
+ * with the same columns and checks and every row copied. Its slots, runs (and all they hold), documents and portfolio
+ * folders reference it with ON DELETE CASCADE, so the rebuild runs with foreign keys off (`openAppDatabase` switches
+ * them off around `migrate`, as a transaction cannot) and checks every reference before it commits; dropping the old
+ * table with foreign keys on would cascade them all away, so `rebuildCults` refuses that.
+ *
+ * A run's jobs (`cj_` ids) are what its Job hunter recorded; each job's verdicts are recruiter keeps and rejects and
+ * fact checks of one resume revision (named by its hash); each job's targeted resumes are numbered revisions.
+ * Deleting a run cascades to its jobs, and a job to its verdicts and resumes.
+ */
+const V10_CULTS = `
+CREATE TABLE cults_v10 (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'ct_'),
+  name TEXT NOT NULL,
+  charter TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('folder','sanctum')),
+  folder_path TEXT,
+  archetype TEXT NOT NULL CHECK (archetype IN ('general','plan_forge','delivery','audit_red_team','research_creative','custom','job_hunt')),
+  target_epic_id TEXT,
+  magos_name TEXT NOT NULL,
+  magos_model_id TEXT,
+  default_time_limit_ms INTEGER CHECK (default_time_limit_ms IS NULL OR default_time_limit_ms >= 60000),
+  default_cap INTEGER NOT NULL CHECK (default_cap BETWEEN 1 AND 24),
+  acolyte_grace_ms INTEGER NOT NULL CHECK (acolyte_grace_ms BETWEEN 30000 AND 3600000),
+  magos_window_ms INTEGER NOT NULL CHECK (magos_window_ms BETWEEN 30000 AND 3600000),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK ((scope = 'folder') = (folder_path IS NOT NULL)),
+  CHECK (archetype <> 'plan_forge' OR (scope = 'folder' AND target_epic_id IS NOT NULL))
+);
+INSERT INTO cults_v10 (id, name, charter, scope, folder_path, archetype, target_epic_id, magos_name, magos_model_id, default_time_limit_ms, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at)
+  SELECT id, name, charter, scope, folder_path, archetype, target_epic_id, magos_name, magos_model_id, default_time_limit_ms, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at FROM cults;
+DROP TABLE cults;
+ALTER TABLE cults_v10 RENAME TO cults;
+`
+
+const V10_JOBS = `
+CREATE TABLE cult_jobs (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'cj_'),
+  run_id TEXT NOT NULL REFERENCES cult_runs(id) ON DELETE CASCADE,
+  recorded_by TEXT NOT NULL,
+  company TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  location TEXT NOT NULL,
+  remote TEXT NOT NULL CHECK (remote IN ('remote','hybrid','onsite','unknown')),
+  salary_text TEXT NOT NULL,
+  salary_min INTEGER,
+  salary_max INTEGER,
+  currency TEXT,
+  source TEXT NOT NULL,
+  match_rationale TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  withdrawn_reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX cult_jobs_run ON cult_jobs(run_id, created_at);
+
+CREATE TABLE cult_job_verdicts (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES cult_jobs(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('recruiter','fact_check')),
+  verdict TEXT NOT NULL CHECK (verdict IN ('keep','reject','verified','refuted')),
+  resume_sha256 TEXT,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX cult_job_verdicts_job ON cult_job_verdicts(job_id, created_at);
+
+CREATE TABLE cult_job_resumes (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES cult_jobs(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  sha256 TEXT NOT NULL,
+  path TEXT NOT NULL,
+  change_summary TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (job_id, revision)
+);
+`
+
+/**
+ * v11: a run's ready jobs exported to a new epic of a tracked folder (`cultJobExport.ts`). The row is written once the
+ * epic exists, so a retry after a later failure reuses that epic; `saved_at` is set once its plan is saved. Deleting the
+ * run cascades to its exports; the epic stays in its folder.
+ */
+const V11 = `
+CREATE TABLE cult_job_exports (
+  id TEXT PRIMARY KEY CHECK (substr(id, 1, 3) = 'cx_'),
+  run_id TEXT NOT NULL REFERENCES cult_runs(id) ON DELETE CASCADE,
+  folder_path TEXT NOT NULL,
+  epic_id TEXT NOT NULL,
+  job_ids_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  saved_at TEXT
+);
+CREATE INDEX cult_job_exports_run ON cult_job_exports(run_id, created_at);
+`
+
+/** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
+function rebuildCults(db: Db): void {
+  const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
+  if (enforced && db.get('SELECT 1 FROM cults LIMIT 1') !== undefined) {
+    fail('internal', 'Rebuilding cults with foreign keys on would delete every cult row that references it.')
+  }
+  db.exec(V10_CULTS)
+  if (db.all('PRAGMA foreign_key_check').length > 0) fail('internal', 'The cults rebuild left a dangling reference.')
+}
+
 /** Schema of the app-wide database in user data. Separate from the per-folder `MIGRATIONS`. */
 export const APP_MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
@@ -333,17 +476,25 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 5, sql: V5 },
   { version: 6, sql: V6 },
   { version: 7, sql: V7 },
-  { version: 8, sql: V8 }
+  { version: 8, sql: V8 },
+  { version: 9, sql: V9 },
+  { version: 10, sql: V10_JOBS, data: rebuildCults },
+  { version: 11, sql: V11 }
 ]
 
 /**
  * Opens `<userDataDir>/app.sqlite` and brings it to the latest app schema. A file written by a
- * newer build throws `incompatible_schema`; callers let that propagate.
+ * newer build throws `incompatible_schema`; callers let that propagate. A file that may hold cults (v5 on) migrates
+ * with foreign keys off, so V10's `cults` rebuild cannot cascade; they are on again before anything else uses it. An
+ * older file keeps them on: V4's `agents` rebuild relies on the cascade, and its `cults` table is still empty at V10.
  */
 export function openAppDatabase(userDataDir: string): Db {
   const db = openDatabase(join(userDataDir, 'app.sqlite'))
   try {
+    const mayHoldCults = readSchemaVersion(db) >= 5
+    if (mayHoldCults) db.exec('PRAGMA foreign_keys = OFF')
     migrate(db, APP_MIGRATIONS)
+    if (mayHoldCults) db.exec('PRAGMA foreign_keys = ON')
   } catch (error: unknown) {
     db.close()
     throw error

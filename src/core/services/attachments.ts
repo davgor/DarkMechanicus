@@ -1,10 +1,12 @@
 /**
- * Image attachments: PNG and JPEG images stored in SQLite with their metadata and bytes. An image is staged (no owner)
- * until a record claims it; a staged image nobody claims is pruned after seven days. Bytes read back exactly as stored.
- * This module holds the storage, staging and claiming rules; the commands adapt it and nothing here touches the UI.
+ * Attachments: PNG and JPEG images and PDF and Markdown documents, stored in SQLite with their metadata and bytes. An
+ * attachment is staged (no owner) until a record claims it; a staged one nobody claims is pruned after seven days.
+ * Bytes read back exactly as stored. This module holds the storage, staging and claiming rules; the commands adapt it
+ * and nothing here touches the UI.
  */
 import { createHash } from 'node:crypto'
-import { inspectImageBytes, readImageFile } from '../attachments/intake'
+import { inspectAttachmentBytes, readAttachmentFile, readImageFile } from '../attachments/intake'
+import { attachmentRefOfColumns, type AttachmentRefColumns } from '../attachments/refs'
 import { requireCapability } from '../authz'
 import type {
   AttachmentMime,
@@ -31,10 +33,12 @@ const STAGED_ATTACHMENT_MAX_AGE_DAYS = 7
 const OWNER_KINDS: readonly AttachmentOwnerKind[] = ['attempt', 'kanban_attempt', 'kanban_message', 'comment', 'kanban_card', 'ticket']
 
 export interface StagedAttachmentInput {
-  /** The image file's bytes. Its hash, type and size are read from them. */
+  /** The file's bytes. Its hash, type, size and any dimensions are read from them. */
   bytes: Uint8Array
   label: string
   purpose: AttachmentPurpose
+  /** Declares Markdown, which has no magic bytes to sniff; images and PDFs are always typed from their bytes. */
+  declaredMime?: 'text/markdown'
 }
 
 interface AttachmentRow {
@@ -42,8 +46,9 @@ interface AttachmentRow {
   sha256: string
   mime: AttachmentMime
   bytes: number
-  width: number
-  height: number
+  /** NULL for a document. */
+  width: number | null
+  height: number | null
   label: string
   purpose: AttachmentPurpose
   owner_kind: AttachmentOwnerKind | null
@@ -59,14 +64,7 @@ const COLUMNS = `id, sha256, mime, bytes, width, height, label, purpose, owner_k
 
 function toAttachmentView(row: AttachmentRow): AttachmentView {
   return {
-    id: row.id,
-    sha256: row.sha256,
-    mime: row.mime,
-    bytes: row.bytes,
-    width: row.width,
-    height: row.height,
-    label: row.label,
-    purpose: row.purpose,
+    ...attachmentRefOfColumns(row),
     owner: row.owner_kind === null || row.owner_id === null ? null : { kind: row.owner_kind, id: row.owner_id },
     missing: row.missing === 1,
     createdBy: { role: row.created_by_role, label: row.created_by_label },
@@ -82,12 +80,14 @@ function checkStagedInput(input: StagedAttachmentInput): void {
 }
 
 /**
- * Stores one image with no owner (staged) and returns its metadata. The hash, type and size come from the bytes
- * (`inspectImageBytes`), never from the caller; anything it refuses (not a PNG or JPEG, truncated, too large) is
- * refused with its `invalid_input` message and nothing is stored.
+ * Stores one image or document with no owner (staged) and returns its metadata. The hash, type, size and any
+ * dimensions come from the bytes (`inspectAttachmentBytes`), never from the caller; anything it refuses (an unsupported
+ * type, a truncated image or PDF, Markdown with a NUL, too large) is refused with its `invalid_input` message and
+ * nothing is stored. Documents store NULL width and height.
  */
 export function createStagedAttachment(ctx: Ctx, input: StagedAttachmentInput): AttachmentView {
-  const { mime, width, height } = inspectImageBytes(input.bytes)
+  const inspection = inspectAttachmentBytes(input.bytes, input.declaredMime)
+  const { width, height } = 'width' in inspection ? inspection : { width: null, height: null }
   checkStagedInput(input)
   const sha256 = createHash('sha256').update(input.bytes).digest('hex')
   const id = ctx.ids.next('attachment')
@@ -97,7 +97,7 @@ export function createStagedAttachment(ctx: Ctx, input: StagedAttachmentInput): 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?, ?, ?)`,
     id,
     sha256,
-    mime,
+    inspection.mime,
     input.bytes.byteLength,
     width,
     height,
@@ -118,19 +118,23 @@ interface StageFileInput {
   roots: readonly string[]
   label: string
   purpose: AttachmentPurpose
+  /** Refuse documents: the browser screenshot path stages PNG or JPEG only. */
+  imagesOnly?: true
 }
 
 /**
- * Stages the image at `path`. Its type, size, dimensions and hash come from the file's own bytes (`readImageFile`),
- * never from the caller. Refuses a session without `attachment.write`.
+ * Stages the image or document at `path` (`imagesOnly`: an image). Its type, size, dimensions and hash come from the
+ * file's own bytes, with a `.md`/`.markdown` path declaring Markdown (`readAttachmentFile`), never from the caller.
+ * Refuses a session without `attachment.write`.
  */
 export function stageAttachmentFile(ctx: Ctx, input: StageFileInput): AttachmentView {
   requireCapability(ctx.session, 'attachment.write')
-  const image = readImageFile(input.path, input.roots)
+  const file = input.imagesOnly === true ? readImageFile(input.path, input.roots) : readAttachmentFile(input.path, input.roots)
   return createStagedAttachment(ctx, {
-    bytes: image.bytes,
+    bytes: file.bytes,
     label: input.label,
-    purpose: input.purpose
+    purpose: input.purpose,
+    ...(file.mime === 'text/markdown' ? { declaredMime: 'text/markdown' as const } : {})
   })
 }
 
@@ -220,29 +224,21 @@ export function claimAttachments(ctx: Ctx, ids: readonly string[], owner: Attach
   })
 }
 
-/** The metadata a record keeps about an image: its reference, without the owner, the bytes or the audit fields. */
+/** The metadata a record keeps about an attachment: its reference, without the owner, the bytes or the audit fields. */
 export function attachmentRefOf(view: AttachmentView): AttachmentRef {
-  return {
-    id: view.id,
-    sha256: view.sha256,
-    mime: view.mime,
-    bytes: view.bytes,
-    width: view.width,
-    height: view.height,
-    label: view.label,
-    purpose: view.purpose
-  }
+  const { id, sha256, mime, bytes, width, height, label, purpose } = view
+  return attachmentRefOfColumns({ id, sha256, mime, bytes, width: width ?? null, height: height ?? null, label, purpose })
 }
 
-/** The references of the images `owner` holds, oldest id first; empty when it holds none. */
+/** The references of the attachments `owner` holds, oldest id first; empty when it holds none. */
 export function listAttachmentRefs(db: Db, owner: AttachmentOwner): AttachmentRef[] {
   return db
-    .all<Omit<AttachmentRow, 'owner_kind' | 'owner_id' | 'missing' | 'created_by_role' | 'created_by_label' | 'created_at'>>(
+    .all<AttachmentRefColumns>(
       'SELECT id, sha256, mime, bytes, width, height, label, purpose FROM attachments WHERE owner_kind = ? AND owner_id = ? ORDER BY id',
       owner.kind,
       owner.id
     )
-    .map((row) => ({ ...row }))
+    .map(attachmentRefOfColumns)
 }
 
 /**
