@@ -104,6 +104,9 @@ function settledItems(items: readonly ChatItem[]): ChatItem[] {
   })
 }
 
+/** The agents that keep a per-chat folder of their own: OMP's session folder and Antigravity's dm-client folder. */
+const AGENT_FOLDER_KINDS: readonly string[] = ['omp', 'antigravity']
+
 /**
  * Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under
  * way. A chat's summoned children (`parentChatId`) are deleted with it, before its own record goes.
@@ -119,9 +122,7 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
       await deps.mailboxes?.delete(chat)
       await deps.beforeDelete?.(chat)
       deps.activity?.forgetChat(chat)
-      if (chat.agent === 'omp' || chat.agent === 'antigravity') {
-        await deps.removeOmpFolder?.(chat.id)
-      }
+      if (AGENT_FOLDER_KINDS.includes(chat.agent)) await deps.removeOmpFolder?.(chat.id)
       // Multi-project chats keep their private reach tokens here even when their cwd is a Forge World.
       if (chat.folder === null || hasForgeManifest(chat.folder)) await deps.removeScratch?.(chat.id)
       for (const child of deps.store.listChats(chat.folder).filter(candidate => candidate.parentChatId === chat.id)) await deleteChat(child)
