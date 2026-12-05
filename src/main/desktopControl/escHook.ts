@@ -4,9 +4,15 @@ import { performance } from 'node:perf_hooks'
 import { createInterface } from 'node:readline'
 import { shouldKill } from './escDecision'
 
+/** The session-scoped mutex the hook helper holds while desktop control is on (D §4): one owner per desktop. */
+export const DESKTOP_CONTROL_MUTEX = String.raw`Local\DarkMechanicus.DesktopControl`
+
 // The physical-ESC hook helper, ported from the DM-1042 spike (`scripts/spike/desktop/esc-hook.ps1`). Its fixed C#
 // source is bundled here, never loaded from cwd (as `src/main/agentChat/windowsAgentJob.ts` bundles its supervisor).
 // A WH_KEYBOARD_LL hook on its own thread pumps that thread's message loop and prints one JSON line per event:
+//   {"type":"mutex","state":"owned"|"already-owned","abandoned":..}  always the first line: it opened or created the
+//     session's desktop-control mutex and `WaitOne(0)` decided ownership (abandoned: the previous holder died). On
+//     `already-owned` it closes its handle and exits at once, before any hook. It holds the mutex until it exits.
 //   {"type":"ready","pid":..,"hook":true|false,"error":..}  hook installed (false: SetWindowsHookEx failed; it exits)
 //   {"type":"key","vk":27,"down":..,"injected":..,"lowerIl":..,"own":..,"kind":..}  every Escape and own-tagged key
 //   {"type":"hb","n":..}  a WM_TIMER on the hook thread: the thread that runs the hook is pumping
@@ -18,7 +24,7 @@ import { shouldKill } from './escDecision'
 // installed: Windows removes a low-level hook silently when its callback overruns LowLevelHooksTimeout.
 // stdin commands, one per line: `esc` (send a tagged self-test Escape) and `quit`. stdin EOF or the -ParentPid process
 // ending also ends it. On the way out it stops the ping thread before unhooking: a ping sent after the unhook would
-// reach the person's foreground window.
+// reach the person's foreground window. The mutex is released last, after the message loop has ended.
 const HOOK_SOURCE = String.raw`
 using System;
 using System.Collections.Concurrent;
@@ -51,6 +57,7 @@ public static class DmEscHook {
   static readonly LowLevelKeyboardProc Proc = Callback;
   static readonly BlockingCollection<string> Queue = new BlockingCollection<string>();
   static readonly ManualResetEvent StopPings = new ManualResetEvent(false);
+  static Mutex mutex;
   static readonly object SendLock = new object();
   static IntPtr hook = IntPtr.Zero;
   static Thread pinger;
@@ -99,11 +106,17 @@ public static class DmEscHook {
     hookThread = GetCurrentThreadId();
     Thread writer = new Thread(() => { foreach (string line in Queue.GetConsumingEnumerable()) { Console.Out.Write(line + "\n"); Console.Out.Flush(); } });
     writer.IsBackground = true; writer.Start();
+    // Ownership is WaitOne(0), never createdNew: a probe's momentary handle also makes the mutex exist.
+    mutex = new Mutex(false, @"${DESKTOP_CONTROL_MUTEX}");
+    bool owned, abandoned = false;
+    try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; abandoned = true; }
+    Emit("{\"type\":\"mutex\",\"state\":\"" + (owned ? "owned" : "already-owned") + "\",\"abandoned\":" + B(abandoned) + ",\"qpcNs\":" + NowNs() + "}");
+    if (!owned) { mutex.Dispose(); Queue.CompleteAdding(); writer.Join(); return 2; }
     hook = SetWindowsHookEx(WH_KEYBOARD_LL, Proc, GetModuleHandle("user32.dll"), 0);
     int error = Marshal.GetLastWin32Error();
     Emit("{\"type\":\"ready\",\"pid\":" + self + ",\"hook\":" + B(hook != IntPtr.Zero) + ",\"error\":" + error + ",\"qpcNs\":" + NowNs() + "}");
     // Drain the writer first so the ready line (with the Win32 error) reaches stdout before the exit line.
-    if (hook == IntPtr.Zero) { Queue.CompleteAdding(); writer.Join(); Quit("hook-failed"); return 1; }
+    if (hook == IntPtr.Zero) { Queue.CompleteAdding(); writer.Join(); Quit("hook-failed"); ReleaseOwnership(); return 1; }
     pinger = new Thread(() => { while (!StopPings.WaitOne(pingMs)) Send(1, 0xE8); });
     pinger.IsBackground = true; pinger.Start();
     Thread stdin = new Thread(() => {
@@ -126,7 +139,14 @@ public static class DmEscHook {
     while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {
       if (m.message == WM_TIMER) Emit("{\"type\":\"hb\",\"n\":" + (++hb) + ",\"qpcNs\":" + NowNs() + "}");
     }
+    ReleaseOwnership();
     return 0;
+  }
+
+  // On the thread that took ownership (Run's), so a normal exit leaves the mutex free rather than abandoned.
+  static void ReleaseOwnership() {
+    mutex.ReleaseMutex();
+    mutex.Dispose();
   }
 
   // Exit order: the ping thread stops and is joined first, then no key can be sent, then the hook is removed.
@@ -166,6 +186,7 @@ interface EscKeyLine {
 }
 
 export type EscHookLine =
+  | { type: 'mutex'; state: 'owned' | 'already-owned'; abandoned: boolean }
   | { type: 'ready'; pid: number; hook: boolean; error: number }
   | EscKeyLine
   | { type: 'hb'; n: number }
@@ -176,6 +197,7 @@ type Fields = Record<string, unknown>
 
 /** Each line type's fields and their JSON types; a line keeps only these fields. */
 const LINE_FIELDS: Record<EscHookLine['type'], Record<string, 'number' | 'boolean' | 'string'>> = {
+  mutex: { state: 'string', abandoned: 'boolean' },
   ready: { pid: 'number', hook: 'boolean', error: 'number' },
   key: { vk: 'number', down: 'boolean', injected: 'boolean', lowerIl: 'boolean', own: 'boolean', kind: 'number' },
   hb: { n: 'number' },
@@ -191,6 +213,7 @@ function hookLineOf(value: Fields): EscHookLine | null {
     if (typeof value[field] !== kind) return null
     line[field] = value[field]
   }
+  if (line['type'] === 'mutex' && line['state'] !== 'owned' && line['state'] !== 'already-owned') return null
   return line as unknown as EscHookLine
 }
 
@@ -299,6 +322,14 @@ export interface EscHook {
   stop(): Promise<void>
 }
 
+/** The helper found the desktop-control mutex held by another process (`WaitOne(0)` false) and exited. */
+export class EscHookAlreadyOwnedError extends Error {
+  constructor() {
+    super('Desktop control is already owned by another process on this desktop')
+    this.name = 'EscHookAlreadyOwnedError'
+  }
+}
+
 function spawnPowerShell(file: string, args: string[]): ChildProcessWithoutNullStreams {
   if (process.platform !== 'win32') throw new Error('The Escape hook helper runs on Windows only')
   return spawn(file, args, { stdio: 'pipe', windowsHide: true })
@@ -314,6 +345,7 @@ class EscHookSession implements EscHook {
   private timer: NodeJS.Timeout | undefined
   private readyTimer: NodeJS.Timeout | undefined
   private settled = false
+  private mutexOwned = false
   private resolveReady: (hook: EscHook) => void = () => {}
   private rejectReady: (error: Error) => void = () => {}
 
@@ -366,8 +398,14 @@ class EscHookSession implements EscHook {
       this.decide(this.watchdog.observe(line), line.type === 'key' ? line : undefined)
       return
     }
+    if (line.type === 'mutex') {
+      if (line.state === 'owned') this.mutexOwned = true
+      else this.fail(new EscHookAlreadyOwnedError())
+      return
+    }
     if (line.type !== 'ready') return
     clearTimeout(this.readyTimer)
+    if (!this.mutexOwned) return this.fail('Escape hook helper reported ready without owning the desktop-control mutex')
     if (!line.hook) return this.fail(`Escape hook helper could not install the hook (error ${line.error})`)
     const watchdog = createEscWatchdog(this.now)
     this.watchdog = watchdog
@@ -388,18 +426,19 @@ class EscHookSession implements EscHook {
     this.onKill(line && reason === 'physical-esc' ? { reason, atMs, line } : { reason, atMs })
   }
 
-  private fail(message: string): void {
+  private fail(reason: string | Error): void {
     if (this.settled) return
     this.finish()
     if (this.running()) this.child.kill()
-    this.rejectReady(new Error(message))
+    this.rejectReady(typeof reason === 'string' ? new Error(reason) : reason)
   }
 }
 
 /**
- * Starts the hook helper and its watchdog. Resolves once the hook is installed; rejects when the helper fails to
- * install it, exits first or says nothing within 30 s. After that, a physical Escape, a heartbeat or ping gap over its
- * limit or the helper's exit each decide one kill through `onKill` (fail closed).
+ * Starts the hook helper and its watchdog. Resolves once the helper owns the desktop-control mutex and the hook is
+ * installed; rejects with `EscHookAlreadyOwnedError` when another process holds the mutex, and otherwise when the
+ * helper fails to install the hook, exits first or says nothing within 30 s. After that, a physical Escape, a heartbeat
+ * or ping gap over its limit or the helper's exit each decide one kill through `onKill` (fail closed).
  */
 export function startEscHook(options: EscHookOptions): Promise<EscHook> {
   const { file, args } = escHookCommand(options.parentPid ?? process.pid, options.heartbeatMs, options.pingMs)
