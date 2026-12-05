@@ -499,8 +499,9 @@ describe('recovery notices and pending messages for Antigravity and unsupported 
 
   it('sends the advisory once as a GUI turn to a live Antigravity GUI peer, and never to a terminal-surface or not running one', async () => {
     const { f, call, caller } = await agyGuiFixture()
-    const gui = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui', sessionId: randomUUID() })
-    const terminal = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal', sessionId: randomUUID() })
+    const gui = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    const terminal = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal' })
+    for (const peer of [gui, terminal]) f.store.updateChat(peer, { sessionId: randomUUID() })
     for (const peer of [gui, terminal]) f.live.add(peer.id)
     await call(caller, { action: 'escalate', incidentId: 'notice', diagnostic })
     expect(noticeTurns(f).map(([chat]) => chat.id)).toEqual([gui.id])
