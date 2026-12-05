@@ -377,69 +377,85 @@ function paneGeometry(pane: HTMLElement, box: { content: number; view: number })
   })
 }
 
+const MAIL_FOLDER = 'C:\\project'
+
+interface MailedChat {
+  mail: FakeChatMail
+  /** The chat's view, by chat id (another tab shows another chat). */
+  chat(chatId: string): JSX.Element
+  /** Delivers a resize to every observer the shown view holds. */
+  resized(): void
+  /** The mail cards the Lexmechanic's mailbox serves. */
+  cards: ChatMailEntry[]
+}
+
+/** The Lexmechanic's chat in an epic page with the shell's mail store, its resize observers driven by hand. */
+function mailedChat(): MailedChat {
+  const observers = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe() { observers.add(this.notify) }
+    disconnect() { observers.delete(this.notify) }
+  })
+  const mail = new FakeChatMail()
+  const dm = new FakeDm()
+  dm.chats.mail = mail
+  vi.stubGlobal('dm', dm)
+  const store = createAgentMailStore(mail)
+  store.track([MAIL_FOLDER])
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: agentChatScenarios.tool.snapshot }
+  const chat = (chatId: string): JSX.Element => (
+    <AgentMailContext.Provider value={store}>
+      <AgentChat folder={MAIL_FOLDER} chatId={chatId} agentLabel="Lexmechanic" api={api} scheduler={new ManualScheduler()} />
+    </AgentMailContext.Provider>
+  )
+  const resized = (): void => act(() => { for (const notify of observers) notify() })
+  return { mail, chat, resized, cards: [] }
+}
+
+/**
+ * The shown chat's pane at its bottom: its own scroll's event arrives after the viewport shrank, and then a mail card
+ * arrives. The pane is pinned to the newest card throughout.
+ */
+async function staysPinned({ mail, resized, cards }: MailedChat, body: string): Promise<void> {
+  const pane = screen.getByLabelText('Chat messages')
+  const box = { content: 1000, view: 400 }
+  paneGeometry(pane, box)
+  resized()
+  expect(pane.scrollTop).toBe(600)
+  fireEvent.scroll(pane)
+  // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
+  // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
+  box.content = 1100
+  resized()
+  expect(pane.scrollTop).toBe(700)
+  box.view = 340
+  fireEvent.scroll(pane)
+  resized()
+  expect(pane.scrollTop).toBe(760)
+  // A mail card arrives: a transcript change, which moves only a pinned view.
+  box.content = 1190
+  cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: { label: 'Lexmechanic', kind: 'callsign' }, to: { label: 'Magos', kind: 'callsign' }, body }))
+  mail.setConversation(MAIL_FOLDER, 'lex-chat', [...cards])
+  act(() => { mail.put({ folder: MAIL_FOLDER, chatId: 'lex-chat' }, true) })
+  await settle()
+  expect(within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.textContent).toContain(body)
+  expect(pane.scrollTop).toBe(850)
+}
+
 describe('DM-1063: a pinned transcript stays at its newest item', () => {
-  const folder = 'C:\\project'
-  const lexmechanic = { label: 'Lexmechanic', kind: 'callsign' as const }
-  const magos = { label: 'Magos', kind: 'callsign' as const }
-
   it('keeps the bottom through a scroll event its own layout caused, for a new mail card and after switching tabs back', async () => {
-    const observers = new Set<() => void>()
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private notify: () => void) {}
-      observe() { observers.add(this.notify) }
-      disconnect() { observers.delete(this.notify) }
-    })
-    const mail = new FakeChatMail()
-    const dm = new FakeDm()
-    dm.chats.mail = mail
-    vi.stubGlobal('dm', dm)
-    const store = createAgentMailStore(mail)
-    store.track([folder])
-    const api = new FakeAgentChat()
-    api.snapshotResult = { ok: true, data: agentChatScenarios.tool.snapshot }
-    const chat = (chatId: string): JSX.Element => (
-      <AgentMailContext.Provider value={store}>
-        <AgentChat folder={folder} chatId={chatId} agentLabel="Lexmechanic" api={api} scheduler={new ManualScheduler()} />
-      </AgentMailContext.Provider>
-    )
-    const resized = (): void => act(() => { for (const notify of [...observers]) notify() })
-    const cards: ChatMailEntry[] = []
-
-    async function staysPinned(body: string): Promise<void> {
-      const pane = screen.getByLabelText('Chat messages')
-      const box = { content: 1000, view: 400 }
-      paneGeometry(pane, box)
-      resized()
-      expect(pane.scrollTop).toBe(600)
-      fireEvent.scroll(pane)
-      // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
-      // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
-      box.content = 1100
-      resized()
-      expect(pane.scrollTop).toBe(700)
-      box.view = 340
-      fireEvent.scroll(pane)
-      resized()
-      expect(pane.scrollTop).toBe(760)
-      // A mail card arrives: a transcript change, which moves only a pinned view.
-      box.content = 1190
-      cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: lexmechanic, to: magos, body }))
-      mail.setConversation(folder, 'lex-chat', [...cards])
-      act(() => { mail.put({ folder, chatId: 'lex-chat' }, true) })
-      await settle()
-      expect(within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.textContent).toContain(body)
-      expect(pane.scrollTop).toBe(850)
-    }
-
-    const view = render(chat('lex-chat'))
+    const page = mailedChat()
+    const view = render(page.chat('lex-chat'))
     await settle()
-    await staysPinned('Fake coordination mail for the orchestrator.')
+    await staysPinned(page, 'Fake coordination mail for the orchestrator.')
     // Another tab, then back: the chat's view mounts again.
-    view.rerender(chat('magos-chat'))
+    view.rerender(page.chat('magos-chat'))
     await settle()
-    view.rerender(chat('lex-chat'))
+    view.rerender(page.chat('lex-chat'))
     await settle()
-    await staysPinned('A second mail for the orchestrator.')
+    await staysPinned(page, 'A second mail for the orchestrator.')
   })
 })
 
