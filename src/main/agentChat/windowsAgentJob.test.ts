@@ -14,6 +14,7 @@ const children: { child: ChildProcessWithoutNullStreams; closed: Promise<number 
 beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), 'dm-job-frame-')) })
 afterEach(async () => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   for (const { child, closed } of children.splice(0)) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await closed
@@ -87,6 +88,13 @@ it('frames the build-time assembly ahead of the launch data and never compiles C
   const script = Buffer.from(job.args[job.args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le')
   expect(script).toContain('[Reflection.Assembly]::Load(')
   expect(script).not.toMatch(/Add-Type|TypeDefinition|csc/i)
+})
+
+it('starts Windows PowerShell from SystemRoot, or from C:\\Windows when SystemRoot is unset', () => {
+  vi.stubEnv('SystemRoot', 'D:\\Win')
+  expect(windowsAgentJob(process.execPath, []).file).toBe('D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+  vi.stubEnv('SystemRoot', undefined)
+  expect(windowsAgentJob(process.execPath, []).file).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
 })
 
 describe.runIf(process.platform === 'win32')('native exact-read launch framing', () => {
