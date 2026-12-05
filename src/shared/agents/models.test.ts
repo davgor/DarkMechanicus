@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { AGENT_KINDS } from '../desktop/agentKinds'
-import { agentModels, chatModelOption, chatModelOptions, featuredModels, isSafeModelId, providerLabel, type ChatModelOption } from './models'
+import { agentModels, antigravityModelId, antigravityModelOptions, chatModelOption, chatModelOptions, featuredModels, isSafeModelId, providerLabel, type ChatModelOption } from './models'
 
 describe('agentModels', () => {
   it('offers Claude Code the curated list: its own default first, then its aliases', () => {
@@ -152,5 +152,39 @@ describe('featuredModels', () => {
     }
     const twins = [{ provider: 'p', id: 'widget-b', name: 'Widget 3' }, { provider: 'p', id: 'widget-a', name: 'Widget 3' }]
     expect(featuredModels(chatModelOptions({ models: twins }))).toMatchObject({ featured: [{ id: 'widget-a' }], more: [{ models: [{ id: 'widget-b' }] }] })
+  })
+})
+
+describe('antigravityModelOptions', () => {
+  const recorded = () => {
+    const line = readFileSync(fileURLToPath(new URL('../../main/agentChat/__fixtures__/antigravity/init.out.jsonl', import.meta.url)), 'utf8').split(/\r?\n/)[1]
+    return (JSON.parse(line) as { result: unknown }).result
+  }
+
+  it('lists each model value of the recorded session/new result with exactly the efforts that exist', () => {
+    const options = antigravityModelOptions(recorded())
+    expect(options.map((option) => option.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator',
+      'gemini-pro-orchestrator-argon', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+    const efforts = Object.fromEntries(options.map((option) => [option.id, option.efforts]))
+    expect(efforts['gemini-4-neon']).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(efforts['gemini-4-carbon']).toEqual(['low', 'medium', 'high'])
+    expect(efforts['claude-sonnet-5-5']).toEqual(['low', 'medium', 'high'])
+    for (const id of ['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon']) expect(efforts[id]).toEqual([])
+    expect(options.find((option) => option.id === 'gemini-pro-orchestrator')).toMatchObject({ reasoning: false, name: 'Orchestrator (Carbon)' })
+    expect(options.find((option) => option.id === 'gemini-4-neon')).toMatchObject({ provider: 'antigravity', reasoning: true, isDefault: true, name: 'Gemini 4 Neon' })
+    expect(options.filter((option) => option.isDefault)).toHaveLength(1)
+  })
+
+  it('rebuilds the wire id from a value and its effort', () => {
+    expect(antigravityModelId('gemini-4-neon', 'xhigh')).toBe('gemini-4-neon-xhigh')
+    expect(antigravityModelId('gemini-pro-orchestrator')).toBe('gemini-pro-orchestrator')
+  })
+
+  it('reads efforts from the available ids when the thought_level option is missing, and gives nothing for a result without models', () => {
+    const result = { models: { availableModels: [{ modelId: 'm-high' }, { modelId: 'm-low' }, { modelId: 'm-weird' }] },
+      configOptions: [{ id: 'model', currentValue: 'x', options: [{ value: 'm', name: 'M' }, { value: '' }] }] }
+    expect(antigravityModelOptions(result)).toMatchObject([{ id: 'm', efforts: ['low', 'high'], isDefault: false }])
+    expect(antigravityModelOptions({})).toEqual([])
+    expect(antigravityModelOptions(null)).toEqual([])
   })
 })

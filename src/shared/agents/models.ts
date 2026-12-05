@@ -10,7 +10,7 @@
  * (`terminalLaunchSpec.ts`); Start run checks a typed one too, to say so before the run starts.
  */
 import type { AgentView } from '../desktop/api'
-import type { ThinkingLevel } from './chat'
+import { thinkingLevelSchema, type ThinkingLevel } from './chat'
 
 /** A model a built-in agent takes, as the model choice shows it. */
 export interface ModelOption {
@@ -93,6 +93,9 @@ export interface ChatModelOption {
  */
 export const CODEX_PROVIDER = 'codex'
 
+/** The provider an Antigravity catalog's options carry: it keys the chip only; the chat stores the bare model value. */
+export const ANTIGRAVITY_PROVIDER = 'antigravity'
+
 /** Which app-side model catalog a chat of the agent has: Skitarii's (`ompModels.ts`) or Codex's `model/list` (`codexModels.ts`). */
 export type ChatModelCatalog = 'omp' | 'codex'
 
@@ -127,7 +130,7 @@ const REVISION = /^\d+(?:\.\d+)*$/
 /** A dated snapshot (`claude-haiku-4-5-20251001`): never featured, the undated id of its line stands for it. */
 const DATED_SNAPSHOT = /-\d{8}$/
 
-const PROVIDER_LABELS: Readonly<Record<string, string>> = { anthropic: 'Claude', 'openai-codex': 'Codex', [CODEX_PROVIDER]: 'Codex' }
+const PROVIDER_LABELS: Readonly<Record<string, string>> = { anthropic: 'Claude', 'openai-codex': 'Codex', [CODEX_PROVIDER]: 'Codex', [ANTIGRAVITY_PROVIDER]: 'Antigravity' }
 
 /** The provider as a picker shows it: Claude and Codex for OMP's two subscriptions and Codex's own list, any other by its own name. */
 export function providerLabel(provider: string): string {
@@ -270,6 +273,40 @@ function codexModelOption(value: unknown, log: (line: string) => void): ChatMode
  */
 export function codexModelOptions(models: readonly unknown[], log: (line: string) => void): ChatModelOption[] {
   return models.map((model) => codexModelOption(model, log)).filter((option): option is ChatModelOption => option !== null)
+}
+
+/** agy's wire model id: the `model` config option's value, plus `-<effort>` for a model that has efforts. */
+export function antigravityModelId(value: string, effort?: string): string {
+  return effort ? `${value}-${effort}` : value
+}
+
+const arrayOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+/**
+ * The models of an Antigravity `session/new` (or `session/resume`) result: one option per value of its `model` config
+ * option. A value's efforts are the suffixes `s` for which `value-s` is in `models.availableModels`, in the order of the
+ * `thought_level` option (else the thinking levels); a value that is itself in `availableModels` has no efforts. The model
+ * a chat sends is `antigravityModelId(value, effort)`. The `model` option's current value is the default.
+ */
+export function antigravityModelOptions(result: unknown): ChatModelOption[] {
+  const root = object(result)
+  const available = new Set(arrayOf(object(root.models).availableModels).map((model) => text(object(model).modelId, MAX_NAME_CHARS)).filter(Boolean))
+  const options = arrayOf(root.configOptions).map(object)
+  const values = (option: ObjectValue | undefined): ObjectValue[] => arrayOf(option?.options).map(object)
+  const model = options.find((option) => option.id === 'model')
+  const levels = values(options.find((option) => option.id === 'thought_level')).map((level) => text(level.value, 32)).filter(Boolean)
+  const universe: string[] = levels.length > 0 ? levels : thinkingLevelSchema.options.filter((level) => level !== 'off')
+  return values(model).flatMap((entry): ChatModelOption[] => {
+    const id = text(entry.value, MAX_NAME_CHARS)
+    if (!id) {
+      return []
+    }
+    const efforts = available.has(id) ? [] : universe.filter((effort) => available.has(antigravityModelId(id, effort)))
+    return [{
+      provider: ANTIGRAVITY_PROVIDER, id, name: text(entry.name, MAX_NAME_CHARS) || id, line: id.toLowerCase(), revision: null, efforts,
+      images: true, contextWindow: null, reasoning: efforts.length > 0, inputCost: null, isDefault: model?.currentValue === id
+    }]
+  })
 }
 
 /** Anthropic first, then every other provider alphabetically. */
