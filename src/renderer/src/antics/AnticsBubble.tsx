@@ -5,10 +5,10 @@ import {
 import type { DooderSpec } from './engine/behaviors'
 
 /**
- * The Antics speech bubble: one short line over a dooder's head. The bubble layer (`.antics-bubbles`) is a sibling of the
- * stage drawn above the panes' glass, where the line stays sharp, yet it is decoration like the stage: `aria-hidden`, no
- * pointer events, so it never takes a click or reaches a screen reader. The line is plain React text: no Markdown, link,
- * HTML or image is ever made of it.
+ * The Antics speech bubble: one short line over a dooder's head. The bubble layer (`.antics-bubbles`) is the stage's next
+ * sibling, part of the scene behind the panes' glass (a pane over a bubble covers it as it covers a dooder), and it is
+ * decoration like the stage: `aria-hidden`, no pointer events, so it never takes a click or reaches a screen reader. The
+ * line is plain React text: no Markdown, link, HTML or image is ever made of it.
  */
 
 /** How far down a dooder's drawn box its head starts: the atlas cells keep transparent room over every character. */
@@ -68,7 +68,7 @@ export function AnticsBubble({ speaker, text }: { speaker: string; text: string 
   return <div className="antics-bubble" data-speaker={speaker} data-placement="above" style={{ visibility: 'hidden' }}>{text}</div>
 }
 
-/** The stage's bubble layer, above the glass: empty, or the one bubble shown. */
+/** The stage's bubble layer, behind the glass: empty, or the one bubble shown. */
 export function AnticsBubbles({ bubble }: { bubble: Bubble | null }): JSX.Element {
   return (
     <div className="antics-bubbles" aria-hidden="true" data-antics-bubble={bubble?.speaker ?? 'none'}>

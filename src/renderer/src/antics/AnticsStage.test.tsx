@@ -153,6 +153,30 @@ describe('the Antics stage behind a folder GUI chat', () => {
   })
 })
 
+describe('the speech bubble layer behind a folder GUI chat’s panes', () => {
+  it('draws the bubble layer behind every pane (DM-1211): the stage’s next sibling at z-index 0, no pane lifted over it', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.empty.snapshot }
+    const view = render(<AgentChat folder="/work/dm" chatId="chat_1" agentLabel="Magos" api={api} scheduler={new ManualScheduler()}
+      chat={{ role: 'orchestrator', runId: 'rn_1' }} />)
+    await settle()
+    const chat = view.getByRole('region', { name: 'Magos chat' })
+    const layer = chat.children[1] as HTMLElement
+    expect(layer.className).toBe('antics-bubbles')
+    expect(layer.previousElementSibling!.className).toBe('antics-stage')
+    // Every pane comes after the layer in tree order: at z-index auto it paints over the layer at z-index 0.
+    const panes = [...chat.children].slice(2)
+    expect(panes.map((pane) => pane.className)).toEqual(expect.arrayContaining([expect.stringContaining('agent-chat-header')]))
+    expect(declarations('antics/anticsStage.css', '.antics-bubbles')).toMatchObject({
+      position: 'absolute', inset: '0', 'z-index': '0', 'pointer-events': 'none'
+    })
+    // Nothing in the stage's sheet is stacked above the stage's level, and no open-popup rule lifts a pane over the layer.
+    const css = readFileSync(join(RENDERER, 'antics', 'anticsStage.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect([...css.matchAll(/z-index:\s*(-?\d+)/g)].map((match) => Number(match[1])).every((z) => z <= 0)).toBe(true)
+    expect(css).not.toMatch(/aria-haspopup|aria-expanded/)
+  })
+})
+
 describe('the dooders drawn on whole device pixels', () => {
   const offsets = (transform: string): number[] => /translate\(([-\d.e]+)px, ([-\d.e]+)px/.exec(transform)!.slice(1, 3).map(Number)
   const whole = (value: number, dpr: number): boolean => Math.abs(value * dpr - Math.round(value * dpr)) < 1e-6

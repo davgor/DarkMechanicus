@@ -33,7 +33,7 @@ describe('the bubble is inert text', () => {
     expect(view.container.querySelector('.antics-bubble')!.textContent).toBe(text)
   })
 
-  it('sits in an aria-hidden layer that takes no pointer events, above the glass', () => {
+  it('sits in an aria-hidden layer that takes no pointer events, at the stage’s level under the glass', () => {
     const view = render(<AnticsBubbles bubble={{ speaker: 'lead', text: 'Hi.', at: 1 }} />)
     const layer = view.container.querySelector<HTMLElement>('.antics-bubbles')!
     expect(layer.getAttribute('aria-hidden')).toBe('true')
@@ -42,7 +42,7 @@ describe('the bubble is inert text', () => {
     const css = readFileSync(join(RENDERER, 'antics', 'anticsStage.css'), 'utf8')
     const rule = /\.antics-bubbles \{([^}]*)\}/.exec(css)![1]!
     expect(rule).toMatch(/pointer-events: none;/)
-    expect(rule).toMatch(/z-index: 1;/)
+    expect(rule).toMatch(/z-index: 0;/)
     expect(rule).toMatch(/position: absolute;/)
     expect(/\.antics-bubble \{([^}]*)\}/.exec(css)![1]).toMatch(/background: var\(--antics-bubble\);/)
   })
