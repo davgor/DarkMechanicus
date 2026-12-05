@@ -7,11 +7,12 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/dmClient'
 import { MailWatcher } from '../../../resources/skitarii/extension/messaging'
+import { createAgentMailDesktop } from '../agents/agentMailDesktop'
 import { createAgentContextDelivery } from '../agents/agentContextDelivery'
-import { resumeChatOnSurface } from '../agents/chatSurfaceStart'
+import { deliverMailOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
 import { createConversationDeliveries } from '../agents/conversationDeliveries'
 import { agentChatRig } from './__mocks__/agentChatRig'
 
@@ -83,5 +84,77 @@ describe('a GUI omp chat with a mailbox gets each message exactly once (DM-1118)
     await context.publishBoard(chat)
     expect(await client.readBoard()).toEqual({ ok: true, data: [] })
     expect(turns().map(frame => frame.message)).toEqual(['board body once'])
+  })
+})
+
+/** DM-1228: an Antigravity GUI chat has no inbox watcher, so the mail desktop sends its unread mail as one turn. */
+const SESSION = 'session-0001'
+const sender = { endpointId: 'me_peer', name: 'Peer', deleted: false }
+const unread = [1, 2].map(seq => ({ id: `mm_${seq}`, seq, from: sender, inReplyTo: null, bodyBytes: 9, acceptedAt: '2026-11-28T10:00:00.000Z', acknowledgedAt: null, expiresAt: null, body: `mail body ${seq}` }))
+const prompts = (writes: string[]) => writes.map(line => JSON.parse(line) as { method?: string; params?: { prompt?: { text: string }[] } })
+  .filter(frame => frame.method === 'session/prompt')
+
+async function setup(surface: 'gui' | 'terminal') {
+  const r = agentChatRig('antigravity')
+  cleanups.push(r.cleanup)
+  const chat = r.store.updateChat(r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface }),
+    { endpointId: 'me_agy', sessionId: SESSION })!
+  const deliveries = createConversationDeliveries({ userData: r.userData, onChanged: () => undefined })
+  const context = createAgentContextDelivery({ userData: r.userData, deliveries, agentKind: () => 'antigravity', env: r.env, platform: process.platform })
+  const workspace = { current: true, call: (name: string) => Promise.resolve(name === 'mailState'
+    ? { humanSeenSeq: 0, unseenCount: 2, pendingCount: 2, retainedCount: 2, retentionDays: 7 }
+    : { messages: unread, hasMore: false, nextCursor: 2, snapshotHighWater: 2 }) }
+  let sweeps = 0
+  const desk = createAgentMailDesktop({
+    registry: { resolve: folder => folder }, store: r.store, folders: () => [r.repo], pollMs: 15, workspaceFor: () => workspace as never,
+    delivery: {
+      hasMessage: (recipient, message) => { sweeps += 1; return context.hasMessage(recipient, message) },
+      resume: () => { throw new Error('an Antigravity chat is never woken without its mail') },
+      mail: {
+        owns: () => true,
+        deliver: (recipient, messages) => deliverMailOnSurface({ agentChats: r.sessions, claimPeerInput: (to, bodies) => context.claimPeerInput(to, bodies) }, recipient, messages)
+      }
+    }
+  })
+  cleanups.unshift(() => Promise.resolve(desk.dispose()))
+  const transcript = join(r.root, '.gemini', 'antigravity-cli', 'brain', SESSION, '.system_generated', 'logs', 'transcript_full.jsonl')
+  /** Resolves once the monitor has read the mailbox `count` more times (each read checks both messages). */
+  const sweepsLater = async (count: number): Promise<void> => {
+    const target = sweeps + 2 * count
+    await vi.waitFor(() => { expect(sweeps).toBeGreaterThanOrEqual(target) }, { timeout: 5000, interval: 5 })
+  }
+  return { r, chat, deliveries, desk, transcript, sweepsLater }
+}
+
+describe('an Antigravity chat with unread mail gets it as one turn (DM-1228)', () => {
+  it('sends both messages in one turn across repeated sweeps, then marks them delivered from the transcript and stays quiet', async () => {
+    const { r, chat, deliveries, transcript, sweepsLater } = await setup('gui')
+    await vi.waitFor(() => { expect(prompts(r.writes)).toHaveLength(1) }, { timeout: 5000, interval: 5 })
+    await sweepsLater(3)
+    const turns = prompts(r.writes)
+    expect(turns).toHaveLength(1)
+    const text = turns[0]!.params!.prompt![0]!.text
+    expect(text.startsWith('Skitarii mail data (JSON).')).toBe(true)
+    for (const message of unread) {
+      expect(text).toContain(`"id": "${message.id}"`)
+      expect(text).toContain(message.body)
+    }
+    expect(text).toContain('"name": "Peer"')
+    // The agent's host records the turn: both messages are delivered from that row and nothing is sent again.
+    mkdirSync(join(transcript, '..'), { recursive: true })
+    const row = { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-05T05:09:43Z', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>` }
+    writeFileSync(transcript, `${JSON.stringify(row)}\n`)
+    await vi.waitFor(() => { expect(unread.map(message => deliveries.proof(r.repo, chat.id, 'peer', message.id)?.state)).toEqual(['delivered', 'delivered']) }, { timeout: 5000, interval: 5 })
+    await sweepsLater(3)
+    expect(prompts(r.writes)).toHaveLength(1)
+  })
+
+  it('never writes to a GUI process for a terminal-surface chat and says which surface blocks it', async () => {
+    const { r, desk, sweepsLater } = await setup('terminal')
+    await sweepsLater(3)
+    expect(r.children).toHaveLength(0)
+    expect(r.writes).toEqual([])
+    const snapshot = await desk.handlers.snapshot(r.repo)
+    expect(snapshot).toMatchObject({ ok: true, data: { chats: [{ delivery: { pendingCount: 2, problem: expect.stringContaining('terminal surface') } }] } })
   })
 })

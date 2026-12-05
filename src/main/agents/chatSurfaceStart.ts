@@ -5,7 +5,7 @@
  * `resumeChatOnSurface` wakes an existing chat with no kickoff (peer and board delivery), and `pasteBoardOnSurface`
  * puts a pending person body into it as input. Failures that are not DomainErrors are reported to `onError` too.
  */
-import { boardContextText, type BoardContextBody } from '../../../resources/skitarii/extension/contextDelivery'
+import { boardContextText, peerContextPacket, type BoardContextBody, type PeerContextBody } from '../../../resources/skitarii/extension/contextDelivery'
 import { DomainError } from '../../core/errors'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentChatSessions, StartResult } from '../agentChat/agentChatSessions'
@@ -96,5 +96,29 @@ export async function pasteBoardOnSurface(deps: BoardPasters, chat: ChatRecord, 
   if (started.state !== 'running') return started.message
   if (!deps.reserveBoardInput(chat, message.id, content)) return ALREADY_SENT
   await deps.agentChats.send(chat, { text: content })
+  return null
+}
+
+interface MailDeliverers {
+  agentChats: Pick<AgentChatSessions, 'start' | 'send'>
+  /** The ledger's claim on the bodies (`AgentContextDelivery.claimPeerInput`): those with no earlier input attempt. */
+  claimPeerInput(chat: ChatRecord, messages: readonly PeerContextBody[]): PeerContextBody[]
+}
+
+const MAIL_ALREADY_SENT = 'The mail was already sent to this chat; it is not sent again until the agent’s transcript shows it.'
+
+/**
+ * Unread peer mail as one input turn for a chat whose host has no mail watcher of its own (Antigravity): the GUI process
+ * is started when stopped and the turn queues behind a running one, never interrupting it. A terminal chat is never
+ * written to here: its mail stays pending, naming the surface. The ledger claim precedes the send, so a body is sent at most
+ * once; only the host transcript proves delivery. Null once the turn was handed over, else why not.
+ */
+export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null> {
+  if (chat.surface !== 'gui') return `This chat is on the ${chat.surface ?? 'terminal'} surface; its mail is delivered once it runs in the GUI.`
+  const started = guiLaunch(await deps.agentChats.start(chat))
+  if (started.state !== 'running') return started.message
+  const claimed = deps.claimPeerInput(chat, messages)
+  if (claimed.length === 0) return MAIL_ALREADY_SENT
+  await deps.agentChats.send(chat, { text: peerContextPacket(claimed, claimed[0]!.project) })
   return null
 }

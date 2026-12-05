@@ -3,7 +3,7 @@ import { DomainError } from '../../core/errors'
 import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { TerminalListener, TerminalStart } from '../terminals/terminalSessions'
-import { launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
+import { deliverMailOnSurface, launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
 
 const at = '2026-11-26T00:00:00.000Z'
 
@@ -109,5 +109,40 @@ describe('resumeChatOnSurface', () => {
   it('lets a GUI refusal reach the caller, as a terminal attach refusal does', async () => {
     const deps = resumers(() => Promise.reject(new DomainError('unsupported', 'Forge World merge resolvers run only in the terminal.')))
     await expect(resumeChatOnSurface(deps, chat('gui'))).rejects.toMatchObject({ code: 'unsupported' })
+  })
+})
+
+describe('deliverMailOnSurface', () => {
+  const mail = [{ id: 'mm_1', seq: 1, body: 'first' }, { id: 'mm_2', seq: 2, body: 'second' }]
+  const deliverers = (gui: () => Promise<GuiStart>, claimed = mail) => ({
+    agentChats: { start: vi.fn(gui), send: vi.fn((_ref: unknown, _input: { text: string }) => Promise.resolve()) },
+    claimPeerInput: vi.fn(() => claimed)
+  })
+
+  it('starts the GUI session and sends the claimed messages as one turn', async () => {
+    const deps = deliverers(() => Promise.resolve(snapshot('idle')))
+    expect(await deliverMailOnSurface(deps, chat('gui'), mail)).toBeNull()
+    expect(deps.agentChats.send).toHaveBeenCalledTimes(1)
+    const text = deps.agentChats.send.mock.calls[0]![1].text
+    expect(text).toContain('"id": "mm_1"')
+    expect(text).toContain('"id": "mm_2"')
+  })
+
+  it.each(['terminal', undefined] as const)('names the surface of a %s chat and starts, claims and sends nothing', async surface => {
+    const deps = deliverers(() => Promise.resolve(snapshot('idle')))
+    expect(await deliverMailOnSurface(deps, chat(surface), mail)).toBe('This chat is on the terminal surface; its mail is delivered once it runs in the GUI.')
+    expect([deps.agentChats.start, deps.claimPeerInput, deps.agentChats.send].map(fn => fn.mock.calls.length)).toEqual([0, 0, 0])
+  })
+
+  it('claims nothing and sends nothing when the GUI agent did not start', async () => {
+    const deps = deliverers(() => Promise.resolve(snapshot('failed')))
+    expect(await deliverMailOnSurface(deps, chat('gui'), mail)).toBe('The agent process did not start.')
+    expect([deps.claimPeerInput.mock.calls.length, deps.agentChats.send.mock.calls.length]).toEqual([0, 0])
+  })
+
+  it('sends nothing when every message was already claimed', async () => {
+    const deps = deliverers(() => Promise.resolve(snapshot('idle')), [])
+    expect(await deliverMailOnSurface(deps, chat('gui'), mail)).toMatch(/already sent/)
+    expect(deps.agentChats.send).not.toHaveBeenCalled()
   })
 })

@@ -51,7 +51,7 @@ import { createWorkerCatalog } from '../agents/workerCatalog'
 import type { PlannerAgents } from '../agents/plannerStart'
 import { createConversationDeliveries, type ConversationDeliveries } from '../agents/conversationDeliveries'
 import { createAgentContextDelivery, type AgentContextDelivery, type BoardContextTransport } from '../agents/agentContextDelivery'
-import { pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
+import { deliverMailOnSurface, pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
 import type { ConversationReads } from '../agents/conversationTarget'
 import { createAgentMailDesktop, type AgentMailDesktop, type AgentMailDesktopDeps } from '../agents/agentMailDesktop'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, sendToWindows } from '../agents/chatIpc'
@@ -630,7 +630,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const forgeResolverFolders = (root: string): string[] => folders.list().flatMap(folder => folder.forgeParent === root && folder.available && folder.initialized ? [folder.path] : [])
   const gamedevFor = desktopChatGamedev(folders, workspaces)
   let recovery: DesktopToolingRecovery
-  const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport } = createChatOwners(store, {
+  const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport } = createChatOwners(store, {
     grants: { ...grants, runs: chatRunCommands(folders, workspaces), onChatChanged: (ref) => push({ type: 'chats_changed', folder: ref.folder, chatId: ref.id }) },
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
@@ -645,7 +645,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
   let cultWake: CultWake | null = null
-  const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, recovery,
+  const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, mailTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
   return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
@@ -817,9 +817,13 @@ function startAgentChats(
   registerAgentChatIpc(ipc, handlers, event => event.sender)
 }
 
+/** Main-owned peer mail delivery for the hosts with no mail watcher of their own (`AgentMailDesktopDeps.delivery.mail`). */
+type MailTransport = NonNullable<NonNullable<AgentMailDesktopDeps['delivery']>['mail']>
+
 /** The chat terminals and sign-in terminals with the context delivery that serves board messages through them. */
 interface ContextTerminals extends Pick<ChatProcesses, 'terminals' | 'logins' | 'deliveries' | 'contextDelivery' | 'resumeChat'> {
   boardTransport: BoardContextTransport
+  mailTransport: MailTransport
 }
 
 /**
@@ -850,7 +854,11 @@ function createContextTerminals(
       terminals, agentChats: agentChats(), reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
     }, chat, message)
   }
-  return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport }
+  const mailTransport: MailTransport = {
+    owns: (chat) => options.agents.get(chat.agent)?.kind === 'antigravity',
+    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: agentChats(), claimPeerInput: (recipient, bodies) => contextDelivery.claimPeerInput(recipient, bodies) }, chat, messages)
+  }
+  return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport }
 }
 
 /**
@@ -1324,6 +1332,7 @@ function createChatMail(services: {
   contextDelivery: AgentContextDelivery
   resumeChat: (chat: ChatRecord) => Promise<string | null>
   boardTransport: BoardContextTransport
+  mailTransport: MailTransport
   recovery: { poll(folder: string): Promise<void> }
   cultWake: NonNullable<AgentMailDesktopDeps['cultWake']>
 }): AgentMailDesktop {
@@ -1341,7 +1350,7 @@ function createChatMail(services: {
     },
     folders: () => [...services.folders.list().flatMap((folder) => folder.initialized && folder.available ? [folder.path] : []), ...services.sanctums.list()],
     workspaceFor: (folder, background) => desktopWorkspace(services.folders, services.workspaces, folder, background),
-    delivery: { hasMessage: (chat, message) => services.contextDelivery.hasMessage(chat, message), resume: services.resumeChat },
+    delivery: { hasMessage: (chat, message) => services.contextDelivery.hasMessage(chat, message), resume: services.resumeChat, mail: services.mailTransport },
     cultWake: services.cultWake,
     board: { poll: async (folder) => {
       await services.contextDelivery.reconcileBoard(folder, services.boardTransport)
