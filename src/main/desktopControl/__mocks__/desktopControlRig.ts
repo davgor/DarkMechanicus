@@ -15,17 +15,28 @@ import type { MutexProbe, MutexState } from '../mutexProbe'
 /** The window a test's requests come from. */
 export const SENDER = { window: 'app' }
 
-interface FakeProbe extends MutexProbe { report(state: MutexState): void }
+interface FakeProbe extends MutexProbe { report(state: MutexState): void; dispose(): void }
 
-/** A mutex probe stream the test drives (`machineOwner`'s `startProbe` seam). */
+/** How often the fake probe repeats its last state, well inside `machineOwner`'s probe-silence fail-closed. */
+const PROBE_REPEAT_MS = 200
+
+/**
+ * A mutex probe stream the test drives (`machineOwner`'s `startProbe` seam). Like the real helper it never goes
+ * silent: it repeats the last reported state until disposed, so `locked()` reflects ownership, never probe silence.
+ */
 function fakeProbe(): FakeProbe {
   const states = new Set<(state: MutexState) => void>()
+  let last: MutexState | undefined
+  const emit = (): void => { if (last !== undefined) for (const listener of states) listener(last) }
+  const repeat = setInterval(emit, PROBE_REPEAT_MS)
+  repeat.unref()
   return {
     pid: 777,
     onState(listener) { states.add(listener); return () => { states.delete(listener) } },
     onExit: () => () => {},
-    stop: async () => {},
-    report(state) { for (const listener of states) listener(state) }
+    stop: async () => { clearInterval(repeat) },
+    report(state) { last = state; emit() },
+    dispose: () => { clearInterval(repeat) }
   }
 }
 
@@ -93,6 +104,7 @@ export function desktopControlRig(
   return {
     control, machine, probe, kills, hooks, dialogs, pushes, ownerDir, overlay,
     dispose: async () => {
+      probe.dispose()
       await control.dispose()
       if (options.ownerDir === undefined) rmSync(ownerDir, { recursive: true, force: true })
     }
