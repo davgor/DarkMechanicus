@@ -29,7 +29,7 @@ import { gate, settle, startTerminal, terminalRig, type TerminalRig } from '../t
 import { agentChatRig } from './__mocks__/agentChatRig'
 import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
 import { createAgentChatHandlers, registerAgentChatIpc } from './agentChatIpc'
-import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type ArbiterWiring } from './agentChatWiring'
+import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type ArbiterWiring, type DesktopControlHolder } from './agentChatWiring'
 
 type Listener = Parameters<IpcMain['handle']>[1]
 const APP_URL = 'http://localhost:5173'
@@ -61,6 +61,7 @@ function app(
   const attention: AgentChatAttention = { notify, chat: ref => gui.store.getChat(ref), onError, ...attentionOverrides }
   let terminalsRig: TerminalRig | undefined
   const pushes: ChatPushEvent[] = []
+  let controlHolder: DesktopControlHolder | null = null
   const wiring = wireAgentChats({
     terminalsFactory: agentChatLive => {
       terminalsRig = terminalRig({ killSettlesAtOnce: true, deps: () => ({ store: gui.store, folders: { trackedFolder: path => path }, agentChatLive }) })
@@ -68,8 +69,7 @@ function app(
     },
     agentChatsFactory: deps => { owned = deps; return gui.sessions },
     push: event => { pushes.push(event) },
-    arbiter,
-    attention
+    arbiter, attention, desktopControlOwner: () => controlHolder
   })
   const showMessageBox = vi.fn(dialog)
   const listeners = new Map<string, Listener>()
@@ -84,7 +84,8 @@ function app(
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)
   const invoke = async <T>(channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<T>
   const terminalChat = (): ChatRecord => gui.store.createChat({ folder: gui.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal' })
-  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned! }
+  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned!,
+    setControlOwner: (holder: DesktopControlHolder | null) => { controlHolder = holder } }
 }
 
 let current: ReturnType<typeof app> | undefined
@@ -458,6 +459,45 @@ describe('agent chat wiring: quoted, escaped and camelCase `dm call browser*` ne
     for (const command of ['echo tests', 'echo browser_navigate', 'dm call status', 'grep -r browser_click src']) {
       expect([command, browserGate(state, chat, browserApproval(`n-${command}`, { name: 'Bash', input: { command } })).state]).toEqual([command, 'deciding'])
     }
+  })
+})
+
+describe('agent chat wiring: desktop control never reaches the arbiter (DM-1164)', () => {
+  const escalation = (gate: ReturnType<typeof browserGate>) => [gate.state, gate.state === 'deciding' ? null : gate.reason]
+
+  it("escalates every prompt of the owner chat while it owns control, and computer use from any chat; other prompts reach the runner", async () => {
+    const runner = stubRunner({ verdict: { decision: 'allow_once', reason: 'Routine.' } })
+    const state = open(undefined, { startArbiter: runner.start, arbiterReads: () => projectReads() })
+    const owner = magosChat(state), other = magosChat(state)
+    state.setControlOwner({ folder: owner.folder, chatId: owner.id })
+    const bash = (id: string) => browserApproval(id, { name: 'Bash', input: { command: 'echo tests' } })
+    expect(escalation(browserGate(state, owner, bash('p-owner')))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    expect(escalation(browserGate(state, owner, { ...bash('p-owner-sub'), threadId: WORKER_THREAD }))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    // A title without the word `eval`, which the built-in inline-code rule would exclude first.
+    const screenshot = { ...browserApproval('p-eval', { name: 'eval', input: { code: 'await computer.screenshot()' } }), title: 'Run code' }
+    expect(escalation(browserGate(state, other, screenshot))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    expect(runner.start).not.toHaveBeenCalled()
+    // Another chat's plain prompt is not the owner's: it reaches the runner.
+    expect(browserGate(state, other, bash('p-other')).state).toBe('deciding')
+    await vi.waitFor(() => expect(runner.start).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    // Control ended: the former owner's plain prompt is arbitrated again.
+    state.setControlOwner(null)
+    expect(browserGate(state, owner, bash('p-after')).state).toBe('deciding')
+    await vi.waitFor(() => expect(runner.start).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+  })
+
+  it('the rule is removed when the wiring is disposed', async () => {
+    const state = open(), chat = magosChat(state)
+    const record = state.gui.store.getChat(chat)!
+    state.setControlOwner({ folder: chat.folder, chatId: chat.id })
+    const input = (prompt: PendingPrompt) => ({
+      chat: record, agentKind: 'claude', folder: record.folder, settings: DEFAULT_NOTIFICATION_SETTINGS, platform: process.platform, allowedRoots: [], prompt
+    })
+    const computer = { ...browserApproval('p-eval', { name: 'eval', input: { code: 'computer.click(1, 2)' } }), title: 'Run code' }
+    expect(arbitrationExclusion(input(computer))).toEqual({ reason: 'never_arbitrate' })
+    await state.wiring.dispose()
+    expect(arbitrationExclusion(input(computer))).toBeNull()
+    expect(arbitrationExclusion(input(browserApproval('p-echo', { name: 'Bash', input: { command: 'echo tests' } })))).toBeNull()
   })
 })
 
