@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -10,8 +10,11 @@ import { agentChatScenarios } from './__mocks__/agentChatScenario'
 import { KEY_STEP } from './edgeResize'
 import { TRANSCRIPT_MIN_HEIGHT, TRANSCRIPT_MIN_WIDTH, TRANSCRIPT_RESIZE } from './TranscriptResize'
 
+// A handle tells a double-click from two drags by `performance.now()`; each test owns that clock.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   localStorage.clear()
 })
@@ -47,10 +50,22 @@ async function mount() {
 
 const handle = (axis: 'height' | 'width'): HTMLElement => screen.getByRole('separator', { name: TRANSCRIPT_RESIZE.labels[axis] })
 
+/** A separate drag: a second past the last press, so it is never taken for a double-click. */
 function drag(target: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }): void {
+  vi.advanceTimersByTime(1_000)
   fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y })
   fireEvent.pointerMove(target, { pointerId: 1, clientX: to.x, clientY: to.y })
   fireEvent.pointerUp(target, { pointerId: 1, clientX: to.x, clientY: to.y })
+}
+
+/** A double-click made of the handle's own presses (it cancels pointerdown, so the browser fires no dblclick). */
+function doubleClick(target: HTMLElement): void {
+  vi.advanceTimersByTime(1_000)
+  for (let press = 0; press < 2; press++) {
+    fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 5, clientY: 5 })
+    fireEvent.pointerUp(target, { pointerId: 1, clientX: 5, clientY: 5 })
+    vi.advanceTimersByTime(150)
+  }
 }
 
 it('fills the chat with no size of its own until the person sets one, its scroller inside the pane', async () => {
@@ -58,6 +73,13 @@ it('fills the chat with no size of its own until the person sets one, its scroll
   expect(pane.className).toBe('agent-chat-pane')
   expect([pane.style.height, pane.style.width, pane.style.flex]).toEqual(['', '', ''])
   expect(pane.firstElementChild?.classList.contains('agent-chat-scroll')).toBe(true)
+})
+
+it('leaves an unset axis to the layout when an edge is only clicked, so a filling pane keeps filling', async () => {
+  const { pane } = await mount()
+  for (const axis of ['height', 'width'] as const) drag(handle(axis), { x: 5, y: 5 }, { x: 5, y: 5 })
+  expect([pane.style.height, pane.style.width, pane.style.flex]).toEqual(['', '', ''])
+  expect(localStorage.getItem(TRANSCRIPT_RESIZE.key)).toBe(JSON.stringify({ height: null, width: null }))
 })
 
 it('drags the bottom edge up to shorten the pane from its laid-out height, clamped to the minimum and the column', async () => {
@@ -104,7 +126,7 @@ it('remembers the size across a remount, steps it with the arrow keys and fills 
   expect(pane.style.height).toBe(`${300 + KEY_STEP}px`)
   fireEvent.keyDown(handle('width'), { key: 'ArrowLeft' })
   expect(pane.style.width).toBe(`${868 - KEY_STEP}px`)
-  fireEvent.doubleClick(handle('height'))
-  fireEvent.doubleClick(handle('width'))
+  doubleClick(handle('height'))
+  doubleClick(handle('width'))
   expect([pane.style.height, pane.style.width, pane.style.flex]).toEqual(['', '', ''])
 })
