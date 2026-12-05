@@ -1871,10 +1871,15 @@ const agentStates: Record<string, StateDef> = {
       await until(() => ($('.agent-prompt-single button[type="submit"]') as HTMLButtonElement | null)?.disabled === false, 'an enabled Submit')
     }
   },
-  // DM-1213: OMP 19.4's recorded planning form, its defaults answering all six questions.
+  // DM-1213: OMP 19.4's recorded planning form docked in the run's Magos as a Skitarii chat, its defaults answering all
+  // six questions.
   'question-html-form': {
     mount: 'epic',
-    seed: (context) => snapshot(context, htmlFormQuestion()),
+    seed: (context) => {
+      snapshot(context, htmlFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
     reach: async () => {
       await openAgentTab()
       await until(() => $('.agent-prompt-form-card .agent-prompt-form'), 'the docked planning form')
@@ -1882,10 +1887,14 @@ const agentStates: Record<string, StateDef> = {
       await floorSettled('section.eap')
     }
   },
-  // DM-1213: a form main cannot show, Decline chosen.
+  // DM-1213: a form main cannot show, in the same Skitarii chat, Decline chosen.
   'question-form-decline': {
     mount: 'epic',
-    seed: (context) => snapshot(context, declinedFormQuestion()),
+    seed: (context) => {
+      snapshot(context, declinedFormQuestion())
+      context.chats = [{ ...ORCHESTRATOR, agent: 'omp' }]
+      context.agents = [agentView({ kind: 'omp' })]
+    },
     reach: async () => {
       await openAgentTab()
       click(await until(() => $('.agent-prompt-single input[type="radio"]'), 'the docked Decline option'))

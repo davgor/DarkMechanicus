@@ -5,7 +5,7 @@ import { thinkingLevelSchema, type ChatItem } from '../../shared/agents/chat'
 import type { OmpCommand, OmpEvent, OmpState } from './ompProtocol'
 import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 import { ompTodoPhases } from './todoLists'
-import { askDesired, askDriveStep, askFormData, askFormProse, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type AskFormProse, type OmpAskDrive } from './ompAskForm'
+import { askDesired, askDriveStep, askFormData, askFormProse, askFormTitle, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
 import { ompAnswerForm, ompAnswerPrompt, ompFormSummary, ompHoldPrompt } from './ompPrompts'
 import { liftToolImages, type ToolResultBlob } from './toolResultImages'
 import { threadClaim, type CommandResultEvent, type ThreadClaimEvent } from './translatorEvents'
@@ -260,14 +260,14 @@ export class OmpReducer {
   /**
    * OMP 19.4+'s whole ask form in one `form` request, held as one form prompt answered by one `data` reply
    * (`answerForm`); null once held. A form main cannot show returns as the frame of a Decline-only question
-   * (`ompHoldPrompt`), its first heading the title and its text the detail.
+   * (`ompHoldPrompt`), its first heading or legend the title and its text the detail.
    */
   htmlForm(frame: ObjectValue, html: string): ObjectValue | null {
     const prose = askFormProse(html)
     const fields = parseAskForm(html)
     const toolCallId = this.state.ask && !this.state.ask.wireId ? this.state.ask.toolCallId : null
-    if (fields && this.holdForm(fields, frame, toolCallId, prose)) return null
-    return { ...frame, title: prose.heading || UNSHOWN_FORM, message: prose.text }
+    if (fields && this.holdForm(fields, frame, toolCallId, { title: askFormTitle(prose, fields), text: prose.text })) return null
+    return { ...frame, title: askFormTitle(prose, []) || UNSHOWN_FORM, message: prose.text }
   }
   attributed(): boolean { return ![...this.state.threads.values()].some(thread => thread.state === 'running') }
   hold(held: OmpState['pending'][number]): void {
@@ -308,13 +308,14 @@ export class OmpReducer {
   }
   /**
    * Holds the form prompt for `frame`; false when it is no prompt the contract carries (too many fields or options).
-   * One field is titled by its question; several by the form's first heading, else their count.
+   * One field is titled by its question; several by the form's `shown` title (its first heading or legend), else their
+   * count. `shown.text` is the form's own text above the fields.
    */
-  holdForm(fields: AskField[], frame: ObjectValue, toolCallId: string | null, prose?: AskFormProse): boolean {
+  holdForm(fields: AskField[], frame: ObjectValue, toolCallId: string | null, shown?: { title: string; text: string }): boolean {
     const wireId = string(frame.id)
-    const title = fields.length === 1 ? fields[0].question : prose?.heading || `Answer ${fields.length} questions`
+    const title = fields.length === 1 ? fields[0].question : shown?.title || `Answer ${fields.length} questions`
     const prompt = pendingPromptSchema.safeParse({
-      id: maskAgentChatSecretsDeep(wireId), title: maskAgentChatSecretsDeep(title), detail: maskAgentChatSecretsDeep(prose?.text ?? ''), threadId: null, callsign: null,
+      id: maskAgentChatSecretsDeep(wireId), title: maskAgentChatSecretsDeep(title), detail: maskAgentChatSecretsDeep(shown?.text ?? ''), threadId: null, callsign: null,
       arbitration: { state: 'off', reason: null }, attributed: this.attributed(), kind: 'question', options: [], form: askPromptForm(fields, maskAgentChatSecretsDeep)
     })
     if (!wireId || !prompt.success || this.state.pending.some(pending => pending.wireId === wireId)) return false

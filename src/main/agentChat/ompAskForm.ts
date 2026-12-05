@@ -16,6 +16,8 @@ export interface AskField {
   question: string
   kind: 'choice' | 'text'
   multi: boolean
+  /** OMP 19.4's `data` carries an array for it: a multi field listing two or more options, disabled ones included. */
+  list: boolean
   /** OMP adds an "Other (type your own)" free-text choice. */
   other: boolean
   required: boolean
@@ -279,19 +281,19 @@ class FormParser {
     const multi = control.token.attrs.has('multiple')
     const first = options.find(option => !option.disabled)
     if (!multi && first && !options.some(option => option.checked)) first.checked = true
-    this.add({ name: control.name, question: this.question(control.label) || control.name, kind: 'choice', multi, other: false, required: control.required, options: enabled(options), value: '', multiline: false })
+    this.add({ name: control.name, question: this.question(control.label) || control.name, kind: 'choice', multi, list: multi && options.length > 1, other: false, required: control.required, options: enabled(options), value: '', multiline: false })
   }
   private textarea(control: Control): void {
     const body = this.tokens[control.index + 1]
     const value = body?.kind === 'text' ? body.text.replace(/^\r?\n/, '') : ''
-    this.add({ name: control.name, question: this.question(control.label || control.name.replace(/[_-]+/g, ' ')) || control.name, kind: 'text', multi: false, other: false, required: control.required, options: [], value, multiline: true })
+    this.add({ name: control.name, question: this.question(control.label || control.name.replace(/[_-]+/g, ' ')) || control.name, kind: 'text', multi: false, list: false, other: false, required: control.required, options: [], value, multiline: true })
   }
   private input(control: Control): void {
     const type = (control.token.attrs.get('type') ?? 'text').toLowerCase()
     if (IGNORED_INPUTS.has(type)) return
     const value = control.token.attrs.get('value')
     if (type === 'radio' || type === 'checkbox') { this.choice(control, type, value); return }
-    this.add({ name: control.name, question: this.question(control.label || control.name.replace(/[_-]+/g, ' ')) || control.name, kind: 'text', multi: false, other: false, required: control.required, options: [], value: value ?? '', multiline: false })
+    this.add({ name: control.name, question: this.question(control.label || control.name.replace(/[_-]+/g, ' ')) || control.name, kind: 'text', multi: false, list: false, other: false, required: control.required, options: [], value: value ?? '', multiline: false })
   }
   /** Radios and checkboxes sharing a name are one field, titled by the text before its first control. */
   private choice(control: Control, type: string, value: string | undefined): void {
@@ -299,7 +301,7 @@ class FormParser {
     const key = `${type}\0${control.name}`
     const group = this.groups.get(key)
     if (group) { this.choices.get(group)?.push(choice); group.required ||= control.required; return }
-    const field: AskField = { name: control.name, question: collapse(this.previous || this.title), kind: 'choice', multi: type === 'checkbox', other: false, required: control.required, options: [], value: '', multiline: false }
+    const field: AskField = { name: control.name, question: collapse(this.previous || this.title), kind: 'choice', multi: type === 'checkbox', list: false, other: false, required: control.required, options: [], value: '', multiline: false }
     this.groups.set(key, field)
     this.choices.set(field, [choice])
     this.add(field)
@@ -321,6 +323,7 @@ function finishField(field: AskField, choices: RawChoice[] | undefined): void {
     field.options = enabled(choices)
     field.question ||= field.options.length === 1 ? field.options[0].label : field.name
     field.other = field.options.length >= 2 && !field.options.some(option => /^\s*other\b/i.test(option.label))
+    field.list = field.multi && choices.length > 1
   }
   const labels = unique(field.options.map(option => option.label))
   field.options = field.options.map((option, index) => ({ ...option, label: labels[index] }))
@@ -347,15 +350,15 @@ const NOT_PROSE = new Set([...LABEL_SKIPPED, 'label', 'legend', 'option'])
 /** Tags that end a block of the form's prose: a table row is one line, its cells apart. */
 const PROSE_BREAKS = new Set([...BREAKS, ...CONTROLS, 'br', 'fieldset', 'table', 'caption', 'tr'])
 const CELLS = new Set(['td', 'th'])
-/** The form's prose: its first heading and its text blocks, one per line. */
-export interface AskFormProse { heading: string; text: string }
+/** The form's prose: its first heading, its legends and its text blocks, one per line. */
+interface AskFormProse { heading: string; legends: string[]; text: string }
 /**
  * The form's prose, inertly: its text blocks outside labels, legends and controls (paragraphs, list items, headings),
- * each whitespace-collapsed on a line of its own, and its first heading.
+ * each whitespace-collapsed on a line of its own, its first heading and its legends.
  */
 export function askFormProse(html: string): AskFormProse {
   const tokens = tokenize(html.slice(0, ASK_HTML_MAX_BYTES))
-  const blocks: string[] = []
+  const blocks: string[] = [], legends: string[] = []
   let heading = '', pending = '', lead = '', inHeading = false
   const flush = (): void => {
     const text = collapse(pending)
@@ -366,7 +369,12 @@ export function askFormProse(html: string): AskFormProse {
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]
     if (token.kind === 'text') pending += token.text
-    else if (token.kind === 'open' && NOT_PROSE.has(token.name)) { flush(); index = closing(tokens, index) }
+    else if (token.kind === 'open' && NOT_PROSE.has(token.name)) {
+      flush()
+      const end = closing(tokens, index)
+      if (token.name === 'legend') legends.push(textOf(tokens, index + 1, end))
+      index = end
+    }
     else if (CELLS.has(token.name)) pending += ' '
     else if (PROSE_BREAKS.has(token.name)) {
       flush()
@@ -374,19 +382,25 @@ export function askFormProse(html: string): AskFormProse {
     }
   }
   flush()
-  return { heading, text: blocks.join('\n') }
+  return { heading, legends: legends.filter(Boolean), text: blocks.join('\n') }
+}
+/** The form's title: its first heading, else its first legend that is no field's own question; empty when neither. */
+export function askFormTitle(prose: AskFormProse, fields: readonly AskField[]): string {
+  return prose.heading || (prose.legends.find(legend => !fields.some(field => field.question === legend)) ?? '')
 }
 
 /**
  * OMP 19.4's one reply to a `form` request: each field's answer by its name, as option values, never labels. A radio
- * or single select takes its value or the Other text; a checkbox group or multi select its values in option order,
- * then the Other text; a text field its string. Hidden inputs are OMP's own and never sent.
+ * or single select takes its value or the Other text; a `list` field (a checkbox group or multi select) its values in
+ * option order, then the Other text, once each; a lone checkbox its value, omitted when unchecked; a text field its
+ * string. Hidden inputs are OMP's own and never sent.
  */
 export function askFormData(fields: readonly AskField[], desired: readonly AskDesired[]): Record<string, string | string[]> {
-  return Object.fromEntries(fields.map((field, index) => {
+  return Object.fromEntries(fields.flatMap((field, index): [string, string | string[]][] => {
     const answer = desired[index]
-    const values = [...answer.chosen.map(choice => field.options[choice].value), ...(answer.text === undefined ? [] : [answer.text])]
-    return [field.name, field.multi ? values : values[0]]
+    const values = [...new Set([...answer.chosen.map(choice => field.options[choice].value), ...(answer.text === undefined ? [] : [answer.text])])]
+    if (field.list) return [[field.name, values]]
+    return values.length ? [[field.name, values[0]]] : []
   }))
 }
 
@@ -556,6 +570,6 @@ export function checkboxField(frame: ObjectValue): AskField | null {
   const other = options[markable - 1] === OTHER_LABEL
   const labels = options.slice(0, other ? markable - 1 : markable)
   if (!labels.length || checked.has(labels.length)) return null
-  return { name: 'field_0', question: asked(frame.title), kind: 'choice', multi: true, other, required: options.length === markable,
+  return { name: 'field_0', question: asked(frame.title), kind: 'choice', multi: true, list: labels.length > 1, other, required: options.length === markable,
     options: labels.map((label, index) => ({ value: label, label, checked: checked.has(index) })), value: '', multiline: false }
 }

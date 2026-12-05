@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askDesired, askDriveStep, askFormProse, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
+import { askDesired, askDriveStep, askFormData, askFormProse, askFormTitle, askFrameMatches, askPromptForm, askSummary, checkboxField, parseAskForm, type AskField, type OmpAskDrive } from './ompAskForm'
 
 const identity = (text: string): string => text
 /** Each parsed field as [name, question, kind, options as `label=value` with `*` for a default]. */
@@ -134,11 +134,11 @@ describe('parseAskForm: controls', () => {
 })
 
 const choice = (name: string, labels: string[], patch: Partial<AskField> = {}): AskField => ({
-  name, question: `${name}?`, kind: 'choice', multi: false, other: false, required: false, value: '', multiline: false,
+  name, question: `${name}?`, kind: 'choice', multi: false, list: false, other: false, required: false, value: '', multiline: false,
   options: labels.map(label => ({ value: label.toLowerCase(), label, checked: false })), ...patch
 })
 const text = (name: string, patch: Partial<AskField> = {}): AskField => ({
-  name, question: `${name}?`, kind: 'text', multi: false, other: false, required: false, options: [], value: '', multiline: false, ...patch
+  name, question: `${name}?`, kind: 'text', multi: false, list: false, other: false, required: false, options: [], value: '', multiline: false, ...patch
 })
 
 describe('askPromptForm', () => {
@@ -280,7 +280,7 @@ describe('askDriveStep', () => {
 describe('checkboxField', () => {
   it('reads a lone checkbox select as an optional multi field with its checked options, Other and a missing Done', () => {
     expect(checkboxField(checkbox('Ctx\n(1 selected) Pick', ['A', 'B', 'Other (type your own)', '✔ Done selecting'], [1], 3))).toEqual({
-      name: 'field_0', question: 'Pick', kind: 'choice', multi: true, other: true, required: false, value: '', multiline: false,
+      name: 'field_0', question: 'Pick', kind: 'choice', multi: true, list: true, other: true, required: false, value: '', multiline: false,
       options: [{ value: 'A', label: 'A', checked: false }, { value: 'B', label: 'B', checked: true }]
     })
     expect(checkboxField(request({ title: 'Pick', options: ['A', 'B'], selectionMarker: 'checkbox' }))).toMatchObject({ required: true, other: false, options: [{ label: 'A' }, { label: 'B' }] })
@@ -308,10 +308,44 @@ describe('askFormProse: the form text a prompt shows above its fields', () => {
     const prose = askFormProse('<h2>Plan  &amp; scope</h2><form><p>Context\n  line<br>two</p><ul><li>One <b>bold</b></li><li>Two</li></ul><script>x()</script>'
       + '<fieldset><legend>Pick</legend><label><input type="radio" name="a" value="1"> Label</label></fieldset><select name="s"><option>Opt</option></select>'
       + '<textarea name="t">Body</textarea><h3>Later</h3><div>Tail</div></form>')
-    expect(prose).toEqual({ heading: 'Plan & scope', text: 'Plan & scope\nContext line\ntwo\n• One bold\n• Two\nLater\nTail' })
+    expect(prose).toEqual({ heading: 'Plan & scope', legends: ['Pick'], text: 'Plan & scope\nContext line\ntwo\n• One bold\n• Two\nLater\nTail' })
   })
 
   it('has no heading or text for a form of controls only', () => {
-    expect(askFormProse('<form><label>Who <input name="who"></label></form>')).toEqual({ heading: '', text: '' })
+    expect(askFormProse('<form><label>Who <input name="who"></label></form>')).toEqual({ heading: '', legends: [], text: '' })
+  })
+})
+
+describe('askFormTitle: a heading, else a legend that titles no question', () => {
+  const titled = (html: string): string => askFormTitle(askFormProse(html), parseAskForm(html) ?? [])
+  it('takes the first heading over any legend', () => {
+    expect(titled(form('<fieldset><legend>Setup</legend><h2>Release</h2><label><input type="radio" name="a" value="1"> One</label></fieldset>'))).toBe('Release')
+  })
+
+  it('takes an outer legend, never a legend that is already a question, and is empty without either', () => {
+    const nested = '<fieldset><legend>Release plan</legend><fieldset><legend>When?</legend><input type="radio" name="w" value="now"><input type="radio" name="w" value="later"></fieldset></fieldset>'
+    expect(parseAskForm(form(nested))?.map(field => field.question)).toEqual(['When?'])
+    expect(titled(form(nested))).toBe('Release plan')
+    expect(titled(form('<fieldset><legend>When?</legend><input type="radio" name="w" value="now"><input type="radio" name="w" value="later"></fieldset>'))).toBe('')
+    expect(titled(form('<fieldset><legend> </legend></fieldset><input name="a">'))).toBe('')
+  })
+})
+
+describe('askFormData: the data OMP 19.4 takes for a form', () => {
+  it('sends a lone checkbox as one value, or nothing when unchecked, and a group listing a disabled option as an array', () => {
+    const fields = parseAskForm(form('<label><input type="checkbox" name="agree" value="yes"> I agree</label>'
+      + '<input type="checkbox" name="c" value="a"><input type="checkbox" name="c" value="b" disabled>'
+      + '<select name="m" multiple><option value="x">X</option><option value="y">Y</option></select>'))
+    if (!fields) throw new Error('Not a form.')
+    expect(fields.map(field => [field.name, field.multi, field.list])).toEqual([['agree', true, false], ['c', true, true], ['m', true, true]])
+    expect(askFormData(fields, [{ chosen: [0] }, { chosen: [0] }, { chosen: [] }])).toEqual({ agree: 'yes', c: ['a'], m: [] })
+    expect(askFormData(fields, [{ chosen: [] }, { chosen: [] }, { chosen: [1, 0] }])).toEqual({ c: [], m: ['y', 'x'] })
+  })
+
+  it('sends Other text after the picked values once, and a text field its string', () => {
+    const fields = parseAskForm(form('<p>Pick</p><input type="checkbox" name="c" value="a"><input type="checkbox" name="c" value="b"><p>Name</p><input name="n">'))
+    if (!fields) throw new Error('Not a form.')
+    expect(askFormData(fields, [{ chosen: [0], text: 'a' }, { chosen: [], text: 'Ada' }])).toEqual({ c: ['a'], n: 'Ada' })
+    expect(askFormData(fields, [{ chosen: [1], text: 'more' }, { chosen: [], text: '' }])).toEqual({ c: ['b', 'more'], n: '' })
   })
 })
