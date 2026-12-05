@@ -21,7 +21,7 @@ import { ensureForgeConfig, FORGE_CONFIG, readForgeReference } from '../../core/
 import { requireTracked } from './handlers'
 import { readForgeCheckout } from './forgeCheckout'
 import { FORGE_FILE, createForge, githubRemote, parseForge, projectName, updateForge } from './forgeManifest'
-import { ForgeGit, type WorldCheckout } from './forgeGit'
+import { ForgeGit, type ForgeSyncPhase, type WorldCheckout } from './forgeGit'
 import { createForgeProvisioning, type ForgeProvisioning } from './forgeProvisioning'
 import { bundledRecipebookFile, createForgeProvisioningWork } from './forgeProvisioningWork'
 import { bundledForgeRecipes, verifyForgeScaffold } from './forgeScaffold'
@@ -48,12 +48,36 @@ interface Services {
   setup?: Omit<ForgeSetupOnboardingOptions, 'resolveMember' | 'discover' | 'resolveCheckout' | 'mutate' | 'sync'>
   /** Told the code and file of each busy rename that is asked again; this module stays free of the Electron logger. */
   onRenameRetry?: RenameRetryNote
+  /** Told of each failed Forge World sync and each one that runs past `SLOW_SYNC_MS`, with the world and its phase. */
+  syncLog?: { warn(message: string): void }
 }
 interface MemberIdentity { key: string; identity: string }
 interface MemberPreparation { key: string | undefined; promise: Promise<void> }
 interface ForgeMove { root: string; member: string; source: string; folder: string; repository: string }
 function ensureReconciled(result: import('../../shared/domain/views').ReconcileResultView): void {
   if (result.rejected.length || result.conflicts.length || result.profileConflicts.length || result.kanbanConflicts.length) throw new Error('Ticket records need reconciliation.')
+}
+
+/** How long a Forge World sync may run before the sync log is told where it is. */
+const SLOW_SYNC_MS = 60_000
+
+/** Where a world's sync is: its check before committing, a stage of `ForgeGit.sync`, or the follow-up after publishing. */
+type SyncStage = 'check' | ForgeSyncPhase | 'finish'
+
+/** Tells `log` of a world's sync that fails or runs past `SLOW_SYNC_MS`, with the stage it was in. */
+function watchSync(root: string, log: Services['syncLog']) {
+  const started = Date.now()
+  const watch = {
+    stage: 'check' as SyncStage,
+    failed(message: string) { log?.warn(`Forge World sync of ${root} failed in phase ${watch.stage}: ${message}`) },
+    finished() {
+      clearTimeout(slow)
+      const elapsed = Date.now() - started
+      if (elapsed >= SLOW_SYNC_MS) log?.warn(`Forge World sync of ${root} took ${elapsed} ms, ending in phase ${watch.stage}`)
+    }
+  }
+  const slow = log && setTimeout(() => log.warn(`Forge World sync of ${root} still running after ${SLOW_SYNC_MS} ms, in phase ${watch.stage}`), SLOW_SYNC_MS)
+  return watch
 }
 
 function localForgeBinding(home: string, source: string): string | undefined {
@@ -231,6 +255,7 @@ class ForgeService {
   }
   private async syncWorld(root: string, attachmentKey: string | undefined, current?: () => void): Promise<void> {
     let pendingMerge = false
+    const watch = watchSync(root, this.deps.syncLog)
     try {
       this.assertSyncTarget(root, attachmentKey, 'repair')
       pendingMerge = await this.hasPendingMerge(root)
@@ -248,7 +273,8 @@ class ForgeService {
             await this.prepareMember(root, member, attachmentKey)
           }
         }
-      }, () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked)
+      }, { beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked, onPhase: phase => { watch.stage = phase } })
+      watch.stage = 'finish'
       this.assertSyncTarget(root, attachmentKey)
       await this.deps.onSynced(root)
       this.assertSyncTarget(root, attachmentKey)
@@ -258,14 +284,16 @@ class ForgeService {
       this.last.set(root, Date.now())
     } catch (error) {
       if (this.stopped || attachmentKey === undefined || this.rootKey(root, 'repair') !== attachmentKey) throw error
-      this.errors.set(root, error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      this.errors.set(root, message)
+      watch.failed(message)
       if (pendingMerge || await this.hasPendingMerge(root)) {
         this.assertSyncTarget(root, attachmentKey, 'repair')
         this.resolving.add(root)
         await this.startResolver(root, attachmentKey)
       }
       throw error
-    }
+    } finally { watch.finished() }
   }
 
   private rootKey(root: string, mode?: 'repair'): string | undefined {

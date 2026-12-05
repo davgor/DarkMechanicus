@@ -1522,7 +1522,7 @@ function startForgeBridge(ipc: Pick<IpcMain, 'handle'>, options: ForgeBridgeOpti
   const onRenameRetry = (code: string, file: string): void => logger.info(`Forge file rename refused (${code}) for ${file}; trying again.`)
   return startForge(ipc, {
     registry, pool, session: github, home: darkMechanicusHome(), pickDirectory, cleanup: source => cleanupForgeSource(source, skills, onRenameRetry),
-    onRenameRetry,
+    onRenameRetry, syncLog: logger,
     onFoldersChanged: () => {
       for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('forge:foldersChanged')
     },
