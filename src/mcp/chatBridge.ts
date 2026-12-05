@@ -41,6 +41,7 @@ export interface BridgeTool {
   call: (args: unknown, signal: AbortSignal) => Promise<ToolResult>
 }
 
+const RECOVERY_TOOL_NAME = 'recover_tooling'
 const OPTIONAL = new WeakSet<object>()
 
 /** The extension's schema builders as plain JSON Schema, so a tool keeps the extension's exact parameters. */
@@ -57,7 +58,9 @@ export const JSON_SCHEMA_TYPES: TypeBuilder = {
     const optional = { ...(schema as object) }
     OPTIONAL.add(optional)
     return optional
-  }
+  },
+  Null: () => ({ type: 'null' }),
+  Union: (schemas) => ({ anyOf: schemas })
 }
 
 /** An extension tool (a mail or cult tool) as the bridge serves it: its name, description and parameters, run with the request's signal. */
@@ -77,14 +80,16 @@ interface BridgeLaunch {
 }
 
 /**
- * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, the human-wait tools, and for a cult
- * member the cult tools of its role, all with the extension's names, limits and results.
+ * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control
+ * pipe, the human-wait tools, and for a cult member the cult tools of its role, all with the extension's names, limits
+ * and results.
  */
 export function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
+  const mail = (name: string): boolean => launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(name)
   return [
-    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
+    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || mail(tool.name)).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
     ...cultTools(client, JSON_SCHEMA_TYPES, launch.cultRole).map(fromExtension)
   ]

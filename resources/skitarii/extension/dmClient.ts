@@ -256,6 +256,8 @@ export interface DmClientDescriptor {
   cultRole?: 'magos' | 'acolyte'
   /** Set for an Antigravity chat whose grant is bound to a mailbox: its chat bridge then serves the mail tools. */
   mailbox?: true
+  /** Set for the main chat of a launch that may summon agents on other hosts: no parent, not a cult member. */
+  summon?: true
 }
 
 const DESCRIPTOR_KEYS = ['version', 'chatId', 'generation', 'folder', 'command', 'args', 'cwd', 'env', 'inherit'] as const
@@ -303,12 +305,13 @@ function pinnedArgsOk(d: Record<string, unknown>): boolean {
 function optionalValuesOk(d: Record<string, unknown>): boolean {
   return (d.recoveryAddress === undefined || typeof d.recoveryAddress === 'string') &&
     (d.cultRole === undefined || d.cultRole === 'magos' || d.cultRole === 'acolyte') &&
-    (d.mailbox === undefined || d.mailbox === true)
+    (d.mailbox === undefined || d.mailbox === true) &&
+    (d.summon === undefined || d.summon === true)
 }
 
 function keysOk(d: Record<string, unknown>): boolean {
   const keys = Object.keys(d)
-  const optional = (d.recoveryAddress === undefined ? 0 : 1) + (d.cultRole === undefined ? 0 : 1) + (d.mailbox === undefined ? 0 : 1)
+  const optional = (d.recoveryAddress === undefined ? 0 : 1) + (d.cultRole === undefined ? 0 : 1) + (d.mailbox === undefined ? 0 : 1) + (d.summon === undefined ? 0 : 1)
   return keys.length === DESCRIPTOR_KEYS.length + optional && DESCRIPTOR_KEYS.every((key) => keys.includes(key)) && optionalValuesOk(d)
 }
 

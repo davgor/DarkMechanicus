@@ -152,11 +152,11 @@ describe('the chat bridge of a mailbox holder', () => {
     const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
     const extension = mailTools({} as never, JSON_SCHEMA_TYPES).filter((tool) => MAIL.includes(tool.name))
     const { tools } = await holder.client.listTools()
-    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL, 'wait_for_human', 'contact_waiting_human'].sort())
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', 'recover_tooling', ...MAIL, 'wait_for_human', 'contact_waiting_human'].sort())
     for (const tool of extension) {
       expect(tools.find((listed) => listed.name === tool.name)).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.parameters })
     }
-    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
+    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human'])
   })
 
   it('runs each mail tool as its dm command with the given arguments', async () => {
@@ -193,7 +193,7 @@ describe('the chat bridge of a mailbox holder', () => {
   })
 })
 
-const BRIDGE_BASE = ['dm_call', 'wait_for_human', 'contact_waiting_human']
+const BRIDGE_BASE = ['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human']
 /** Valid arguments for every cult tool, so each runs its command. */
 const CULT_ARGS: Record<string, Record<string, unknown>> = {
   cult_status: {}, cult_summon_acolyte: { mission: 'Sweep.' }, cult_dismiss_acolyte: { name: 'Acolyte Brass' }, cult_list_acolytes: {},
@@ -329,7 +329,7 @@ describe('the chat bridge entry', () => {
     send({ id: 2, method: 'tools/list' })
     await vi.waitFor(() => expect(lines.map(line => line.id)).toEqual([1, 2]))
     expect(lines[0]!.result!.serverInfo).toEqual({ name: 'darkmechanicus', version: '9.8.7' })
-    expect(lines[1]!.result!.tools!.map(tool => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
+    expect(lines[1]!.result!.tools!.map(tool => tool.name)).toEqual(['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human'])
     expect([...fake.signals.keys()]).toEqual(['SIGINT', 'SIGTERM'])
     stdin.end()
     await vi.waitFor(() => expect(fake.exits).toEqual([0]))
@@ -378,9 +378,9 @@ describe('the human-wait tools', () => {
     const { descriptor } = scratch()
     const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
     const { tools } = await client.listTools()
-    expect(tools.map((tool) => tool.name)).toEqual(['dm_call', 'wait_for_human', 'contact_waiting_human'])
-    expect(tools[1]).toMatchObject({ description: WAIT_DESCRIPTION, inputSchema: { type: 'object', required: ['question', 'why'], additionalProperties: false, properties: { question: { maxLength: 1500 }, why: { maxLength: 1500 } } } })
-    expect(tools[2]).toMatchObject({ description: CONTACT_DESCRIPTION, inputSchema: { required: ['waitId'], properties: { waitId: { minLength: 36, maxLength: 36 } } } })
+    expect(tools.map((tool) => tool.name)).toEqual(['dm_call', 'recover_tooling', 'wait_for_human', 'contact_waiting_human'])
+    expect(tools[2]).toMatchObject({ description: WAIT_DESCRIPTION, inputSchema: { type: 'object', required: ['question', 'why'], additionalProperties: false, properties: { question: { maxLength: 1500 }, why: { maxLength: 1500 } } } })
+    expect(tools[3]).toMatchObject({ description: CONTACT_DESCRIPTION, inputSchema: { required: ['waitId'], properties: { waitId: { minLength: 36, maxLength: 36 } } } })
   })
 
   it('wait_for_human sends the human_wait operation with the trimmed request and answers with the extension\'s text', async () => {
@@ -485,5 +485,54 @@ describe('the human-wait tools over the desktop control pipe', () => {
     expect(textOf(second)).toContain('already has an outstanding human request')
     expect(frames[0]).toMatchObject({ version: 1, token: TOKEN, op: 'human_wait', args: REQUEST })
     expect(textOf(first)).not.toContain(TOKEN)
+  })
+})
+
+describe('the recover_tooling tool over the desktop control pipe', () => {
+  const DIAGNOSTIC = { command: 'get_ticket', code: 'internal_error', message: 'Fixture failure', reproduction: 'Read it', expected: 'Return it', argumentsJson: null }
+  const NULLS = { diagnostic: null, messageId: null, text: null, version: null, evidence: null }
+  const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ['escalate', { action: 'escalate', incidentId: 'inc-1', ...NULLS, diagnostic: DIAGNOSTIC }, { action: 'escalate', incidentId: 'inc-1', diagnostic: { command: 'get_ticket', code: 'internal_error', message: 'Fixture failure', reproduction: 'Read it', expected: 'Return it' } }],
+    ['status', { action: 'status', incidentId: 'inc-1', ...NULLS }, { action: 'status', incidentId: 'inc-1' }],
+    ['message', { action: 'message', incidentId: 'inc-1', ...NULLS, messageId: 'm1', text: 'Which ticket?' }, { action: 'message', incidentId: 'inc-1', messageId: 'm1', text: 'Which ticket?' }],
+    ['available', { action: 'available', incidentId: 'inc-1', ...NULLS, version: '1.0.0', evidence: 'Verified' }, { action: 'available', incidentId: 'inc-1', version: '1.0.0', evidence: 'Verified' }],
+    ['resume', { action: 'resume', incidentId: 'inc-1', ...NULLS }, { action: 'resume', incidentId: 'inc-1' }]
+  ]
+
+  async function pipe() {
+    const frames: Record<string, unknown>[] = []
+    const server = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        const frame = JSON.parse(chunk.toString()) as Record<string, unknown>
+        frames.push(frame)
+        socket.end(JSON.stringify({ version: 1, requestId: frame.requestId, ok: true, data: { incidentId: 'inc-1', startup: 'running' } }) + '\n')
+      })
+    })
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\dm-bridge-recovery-${process.pid}-${Date.now()}` : join(realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-bridge-pipe-'))), 'pipe')
+    await new Promise<void>((resolve) => server.listen(address, resolve))
+    cleanups.push(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(address).descriptor, DM_SESSION_TOKEN: TOKEN })
+    return { frames, client }
+  }
+
+  it.each(cases)('%s sends the recover_tooling control operation with only its own fields, under the launch grant', async (_action, input, args) => {
+    const { frames, client } = await pipe()
+    const result = await client.callTool({ name: 'recover_tooling', arguments: input })
+    expect(result.isError).toBeUndefined()
+    expect(frames).toHaveLength(1)
+    expect(frames[0]).toMatchObject({ version: 1, token: TOKEN, op: 'recover_tooling', args })
+    expect(textOf(result)).toContain('"incidentId": "inc-1"')
+    expect(textOf(result)).not.toContain(TOKEN)
+  })
+
+  it.each([
+    ['a field the action does not use', { action: 'status', incidentId: 'inc-1', ...NULLS, text: 'extra' }],
+    ['a missing required field', { action: 'message', incidentId: 'inc-1', ...NULLS, messageId: 'm1' }],
+    ['an unknown action', { action: 'close', incidentId: 'inc-1', ...NULLS }]
+  ])('refuses %s without contacting main', async (_name, input) => {
+    const { frames, client } = await pipe()
+    const result = await client.callTool({ name: 'recover_tooling', arguments: input })
+    expect(result.isError).toBe(true)
+    expect(frames).toEqual([])
   })
 })

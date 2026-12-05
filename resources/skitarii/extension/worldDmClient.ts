@@ -16,6 +16,8 @@ export interface WorldMailDescriptor {
   folder: string
   routes: WorldMailRoute[]
   recoveryAddress?: string
+  /** The world chat may summon agents on other hosts (no parent, no cult role). */
+  summon?: true
 }
 
 export interface WorldMailClients {
@@ -33,8 +35,8 @@ function header(value: unknown): value is WorldMailDescriptor {
 }
 
 function keysOk(value: WorldMailDescriptor): boolean {
-  const keys = ['version', 'kind', 'chatId', 'generation', 'folder', 'routes', ...(value.recoveryAddress === undefined ? [] : ['recoveryAddress'])]
-  return Object.keys(value).every(key => keys.includes(key)) && (value.recoveryAddress === undefined || typeof value.recoveryAddress === 'string')
+  const keys = ['version', 'kind', 'chatId', 'generation', 'folder', 'routes', ...(value.recoveryAddress === undefined ? [] : ['recoveryAddress']), ...(value.summon === undefined ? [] : ['summon'])]
+  return Object.keys(value).every(key => keys.includes(key)) && (value.recoveryAddress === undefined || typeof value.recoveryAddress === 'string') && (value.summon === undefined || value.summon === true)
 }
 
 function routeOk(path: string, world: WorldMailDescriptor, route: unknown, tokens: string): route is WorldMailRoute {
