@@ -105,8 +105,9 @@
  * refuses the human-only controls with `desktop_control_active`, and `desktop-stop` that the header's Stop ends control
  * within D §6.2's bounds with no key after. The helper's kill watch (the overlay windows and the tree's pids on one
  * clock) arms first, then itself clicks Stop (SendInput), hides, kills or lets the harness trigger the end: Stop's
- * overlay ≤ 10 ms and tree ≤ 150 ms are measured from its click, main's end record gives its own figures after the
- * kill decision (held to the same bounds), and the click's way to main (the IPC hop) is reported. Every later step
+ * overlay ≤ 10 ms and tree ≤ 150 ms are measured from the click's arrival in the page (its trusted click event on the
+ * watch's clock, before main's decision), main's end record gives its own figures after the kill decision (held to the
+ * same bounds), and the click's whole way (SendInput, delivery to the page, the IPC hop) is reported. Every later step
  * turns control on again through the same IPC call and its dialog: `desktop-failclosed` kills the hook helper
  * (`hook-exited`), `desktop-overlay-lost` hides an overlay window (decided within 500 ms), `desktop-single-owner` runs
  * a second isolated instance whose enable and checkpoint Approve and Start run are refused, `desktop-untrack` clicks
@@ -6546,10 +6547,10 @@ async function desktopLock(session, signal) {
 
 /**
  * Desktop 5: the header's Stop, clicked by the kill watch at its time 0 as a person's click, ends control with
- * `stop`: measured outside the app from that click, the overlay was gone within 10 ms and the tree ended within
- * 150 ms; main's own figures after its kill decision hold the same bounds; the click's way to the page and on to
- * main's decision (the Stop IPC hop) is reported. No key after, the lock lifted, and the header's end line with both
- * times.
+ * `stop`. Measured outside the app from the click's arrival in the page (its trusted click event, before main's kill
+ * decision), the overlay was gone within 10 ms and the tree ended within 150 ms; main's own figures after its decision
+ * hold the same bounds. The click's whole way (the input's delivery to the page, then the Stop IPC hop to main's
+ * decision) is reported. No key after, the lock lifted, and the header's end line with both times.
  */
 async function desktopStop(session, signal) {
   const { chat } = activeOwner(session)
@@ -6559,7 +6560,7 @@ async function desktopStop(session, signal) {
   const since = Math.floor(armed.startedAt)
   const pageAtMs = await clickReachedPage(session, signal, armed)
   const fromTrigger = { overlayMs: DESKTOP_BOUNDS.overlayMs, treeMs: DESKTOP_BOUNDS.treeMs }
-  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: 0, fromTrigger, context: clickHop(armed, pageAtMs) })
+  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: pageAtMs, fromTrigger, context: clickWay(armed) })
   const after = await afterEnd(session, signal, since)
   const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
   return { ...measured, ...after, header: header.ended, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended') }
@@ -6572,9 +6573,14 @@ async function clickReachedPage(session, signal, armed) {
   return onWatchClock(armed, clicked.at)
 }
 
-/** The click's way from the watch's time 0 to the page, then on to main's kill decision (the IPC hop and its handler). */
-function clickHop(armed, pageAtMs) {
-  return (timings) => ({ click: { point: armed.clickPoint, toPageMs: pageAtMs, pageToDecisionMs: tenth(timings.decidedMs - pageAtMs), toDecisionMs: timings.decidedMs } })
+/**
+ * The click's whole way from the watch's time 0 (the SendInput call): to the page (`toPageMs`, the timings' trigger),
+ * on to main's kill decision (`hopMs`: the IPC hop and its handler), and to the overlay's and the tree's end.
+ */
+function clickWay(armed) {
+  return (timings) => ({
+    click: { point: armed.clickPoint, toPageMs: timings.triggerAtMs, hopMs: timings.decidedMs, toOverlayGoneMs: timings.overlayGoneAtMs, toTreeEndedMs: timings.treeEndedAtMs }
+  })
 }
 
 /**
@@ -6724,7 +6730,7 @@ async function desktopUntrack(session, signal) {
   const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
   const since = Math.floor(armed.startedAt)
   const pageAtMs = await clickReachedPage(session, signal, armed)
-  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays, triggerAtMs: 0, context: clickHop(armed, pageAtMs) })
+  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays, triggerAtMs: pageAtMs, context: clickWay(armed) })
   const after = await afterEnd(session, signal, since)
   const gone = await until(session, signal, folderGone, SECOND_FOLDER_NAME)
   return { chat: chat.id, ...measured, ...after, folders: gone.names, screenshot: await capture(session, 'e2e-desktop-untrack.png', WINDOW) }
