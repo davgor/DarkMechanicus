@@ -39,7 +39,7 @@ afterEach(async () => {
 })
 
 /** A folder with the fake `dm` as `cli.js` and a launch descriptor for it, as main writes one. */
-function scratch() {
+function scratch(mailbox = false) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm chat bridge ')))
   cleanups.push(() => removeScratch(root))
   const folder = join(root, 'repo')
@@ -52,7 +52,7 @@ function scratch() {
   const descriptor = join(dir, `${GENERATION}.json`)
   writeFileSync(descriptor, JSON.stringify({
     version: 1, chatId: CHAT, generation: GENERATION, folder, command: process.execPath, args: [cli, '--repo', folder],
-    cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP']
+    cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP'], ...(mailbox ? { mailbox: true } : {})
   }))
   return { root, descriptor }
 }
@@ -133,6 +133,56 @@ describe('the chat bridge and the grant', () => {
       client.listTools()
     ])
     expect(JSON.stringify([results, logs])).not.toContain(TOKEN)
+  })
+})
+
+describe('the chat bridge of a mailbox holder', () => {
+  const MAIL = ['dm_agent_identity', 'dm_agent_peers', 'dm_message_send', 'dm_inbox_read', 'dm_inbox_ack']
+  const SEND = { to: 'me_peer', body: 'hello', clientMessageId: 'msg-1' }
+
+  it('lists the five mail tools with the extension\'s own definitions beside dm_call, and only for a holder', async () => {
+    const holder = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const plain = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
+    const extension = mailTools({} as never, JSON_SCHEMA_TYPES).filter((tool) => MAIL.includes(tool.name))
+    const { tools } = await holder.client.listTools()
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['dm_call', ...MAIL].sort())
+    for (const tool of extension) {
+      expect(tools.find((listed) => listed.name === tool.name)).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.parameters })
+    }
+    expect((await plain.client.listTools()).tools.map((tool) => tool.name)).toEqual(['dm_call'])
+  })
+
+  it('runs each mail tool as its dm command with the given arguments', async () => {
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN })
+    const calls: [string, Record<string, unknown>, string][] = [
+      ['dm_agent_identity', {}, 'get_agent_identity'],
+      ['dm_agent_peers', { limit: 5, role: 'worker' }, 'list_agent_peers'],
+      ['dm_message_send', SEND, 'send_agent_message'],
+      ['dm_inbox_read', { afterSeq: 3 }, 'read_agent_inbox'],
+      ['dm_inbox_ack', { messageIds: ['m1'] }, 'acknowledge_agent_messages']
+    ]
+    for (const [name, args, command] of calls) {
+      const result = await client.callTool({ name, arguments: args })
+      expect(result.isError, name).toBeUndefined()
+      const text = textOf(result)
+      expect(JSON.parse(text.slice(text.indexOf('{')))).toMatchObject({ argv: ['call', command, '-'], input: args })
+    }
+  })
+
+  it('refuses a 17 KiB body with the size message and runs no command', async () => {
+    const spawn = vi.fn<DmClientDeps['spawn']>((command, args, options) => nodeSpawn(command, args, options))
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(true).descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
+    const refused = await client.callTool({ name: 'dm_message_send', arguments: { ...SEND, body: 'x'.repeat(17 * 1024) } })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toMatch(/16 KiB|body/)
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('does not serve a mail tool to a chat without a mailbox', async () => {
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch().descriptor, DM_SESSION_TOKEN: TOKEN })
+    const result = await client.callTool({ name: 'dm_message_send', arguments: SEND })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('There is no tool "dm_message_send"')
   })
 })
 

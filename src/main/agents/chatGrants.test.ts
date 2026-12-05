@@ -137,6 +137,18 @@ describe('chat grants: revoked through the workspace they were issued in', () =>
     expect(state.logged).toEqual([])
   })
 
+  it('binds an Antigravity chat’s grant to a mailbox and leaves a Claude chat without one', async () => {
+    const state = await rig()
+    const grant = { role: 'worker' as const, allowSave: false, label: 'Chat' }
+    const agy = await state.grants.issueChatCli(repo, grant, { id: 'chat_agy', agent: 'antigravity', title: 'Agy', kind: 'antigravity' })
+    const claude = await state.grants.issueChatCli(repo, grant, { id: 'chat_claude', agent: 'claude', title: 'Claude', kind: 'claude' })
+    expect(agy.endpointId).toMatch(/^me_/)
+    expect(claude.endpointId).toBeNull()
+    await state.grants.revokeChatGrant(agy.grantId)
+    await state.grants.revokeChatGrant(claude.grantId)
+    await state.pool.close(repo)
+  })
+
   it('binds an OMP chat’s grant to its mailbox at issue, and closes that binding with the revoke after an untrack', async () => {
     const state = await rig()
     const issued = await state.grants.issueChatCli(repo, { role: 'worker', allowSave: false, label: 'OMP · Scout' }, { id: 'chat_scout', agent: 'omp', title: 'Scout', kind: 'omp' })

@@ -108,7 +108,7 @@ function conversationGuidance(conversation: ConversationTarget): string {
 /** The guidance for what the chat is for: Skitarii mail, the run it orchestrates, the epic it transfers, the card it carries, its cult rules. */
 function taskGuidance(options: InstructionOptions): string[] {
   return [
-    ...(options.skitariiMail === true ? [skitariiMailGuidance()] : []),
+    ...(options.skitariiMail === true ? [skitariiMailGuidance(options.mcpBridge === true ? 'antigravity' : 'omp')] : []),
     ...(options.skitariiMail === true && options.forgeWorld === true ? ['## Forge World mail\n\nThis chat has one local mailbox per available member project. Native dm_agent_identity and dm_agent_peers list them with project names. Set the project argument on dm_message_send, dm_inbox_read, dm_inbox_ack and dm_call to select that member. Inbox sequence cursors and message ids belong to their project; retain the project when replying or acknowledging. A project selector never adds a grant. Read get_project for the chosen member before planning or delivering work.'] : []),
     ...(options.orchestratesRun ? [orchestratorGuidance()] : []),
     ...(options.transferEpicId === undefined ? [] : [transferGuidance(options.transferEpicId)]),
@@ -257,6 +257,8 @@ interface DmClientOptions {
   cultRole?: 'magos' | 'acolyte'
   /** Whose folder it goes in; `omp` when absent. */
   kind?: DmClientKind
+  /** The grant is bound to a mailbox; an Antigravity chat bridge then serves the mail tools. */
+  mailbox?: boolean
 }
 
 /** The descriptor for one launch: the pinned runtime and folder, and the inherited names; never a grant. */
@@ -273,7 +275,8 @@ function dmClientDescriptor(options: Omit<DmClientOptions, 'userData'>): DmClien
     env: runtime.env,
     inherit: options.platform === 'win32' ? [...DM_CLIENT_INHERITED, ...DM_CLIENT_INHERITED_WINDOWS] : [...DM_CLIENT_INHERITED],
     ...(options.cli.env['DM_DESKTOP_PIPE'] === undefined ? {} : { recoveryAddress: options.cli.env['DM_DESKTOP_PIPE'] }),
-    ...(options.cultRole === undefined ? {} : { cultRole: options.cultRole })
+    ...(options.cultRole === undefined ? {} : { cultRole: options.cultRole }),
+    ...(options.mailbox === true && options.kind === 'antigravity' ? { mailbox: true as const } : {})
   }
 }
 
@@ -352,9 +355,9 @@ export interface LaunchDmClientOptions {
   cultRole?: 'magos' | 'acolyte'
 }
 
-/** Whether the launch has a mailbox, so its instructions name the mail tools: an OMP launch that is not project-less. */
+/** Whether the launch has a mailbox, so its instructions name the mail tools: an OMP or Antigravity launch that is not project-less. */
 export function launchHasMailbox(kind: AgentView['kind'], chatFolder: string | null, reach: readonly ReachTarget[] | undefined): boolean {
-  return kind === 'omp' && (reach === undefined || chatFolder !== null)
+  return kind === 'antigravity' ? reach === undefined : kind === 'omp' && (reach === undefined || chatFolder !== null)
 }
 
 /**
@@ -367,7 +370,7 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   const { userData, platform, chatId, folder, generation, cli } = options
   const cultRole = options.cultRole === undefined ? {} : { cultRole: options.cultRole }
   if (options.kind === 'antigravity') {
-    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', ...cultRole }) : null
+    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', mailbox: options.endpointId !== null, ...cultRole }) : null
   }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {

@@ -406,6 +406,17 @@ describe('writeLaunchDmClient: the one descriptor rule of terminal and GUI launc
     expect(readFileSync(path!, 'utf8')).not.toContain('grant-token')
   })
 
+  it('marks an Antigravity launch\'s descriptor with its mailbox only when the grant is bound to one', async () => {
+    const [shared] = pair()
+    const bound = await writeLaunchDmClient(facts(shared, { kind: 'antigravity', endpointId: 'me_1' }))
+    expect(JSON.parse(readFileSync(bound!, 'utf8')).mailbox).toBe(true)
+    const unbound = await writeLaunchDmClient(facts(shared, { kind: 'antigravity', endpointId: null, generation: 'gen-2' }))
+    expect(JSON.parse(readFileSync(unbound!, 'utf8'))).not.toHaveProperty('mailbox')
+    expect(launchHasMailbox('antigravity', '/work', undefined)).toBe(true)
+    expect(launchHasMailbox('antigravity', '/work', [])).toBe(false)
+    expect(launchHasMailbox('claude', '/work', undefined)).toBe(false)
+  })
+
   it('writes the recovery-only descriptor with no mailbox but a desktop pipe, and none with neither', async () => {
     const [shared, direct] = pair()
     const path = await writeLaunchDmClient(facts(shared, { endpointId: null }))

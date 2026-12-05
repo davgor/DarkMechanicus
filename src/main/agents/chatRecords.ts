@@ -116,7 +116,7 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
       await deps.mailboxes?.delete(chat)
       await deps.beforeDelete?.(chat)
       deps.activity?.forgetChat(chat)
-      if (chat.agent === 'omp') {
+      if (chat.agent === 'omp' || chat.agent === 'antigravity') {
         await deps.removeOmpFolder?.(chat.id)
       }
       // Multi-project chats keep their private reach tokens here even when their cwd is a Forge World.

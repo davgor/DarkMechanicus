@@ -32,12 +32,12 @@ export function mailboxChat(chat: ChatRecord): MailboxChat {
   }
 }
 
-/** The only agent whose chats have mailboxes: the bundled Skitarii extension runs in OMP. */
-const MAILBOX_AGENT = 'omp'
+/** The agents whose chats have mailboxes: OMP (the bundled Skitarii extension) and Antigravity (its chat bridge). */
+const MAILBOX_AGENTS: readonly string[] = ['omp', 'antigravity']
 
-/** Whether the chat has a mailbox: an OMP chat by its stored agent id, and by the connected agent's `kind` when given. */
+/** Whether the chat has a mailbox: an OMP or Antigravity chat by its stored agent id, and by the connected agent's `kind` when given. */
 export function hasMailbox(chat: Pick<ChatRecord, 'agent'>, kind?: string): boolean {
-  return chat.agent === MAILBOX_AGENT && (kind === undefined || kind === MAILBOX_AGENT)
+  return MAILBOX_AGENTS.includes(chat.agent) && (kind === undefined || kind === chat.agent)
 }
 
 /** The endpoint's display name: the chat's title, trimmed to the store's limit; an empty title reads as "Chat". */

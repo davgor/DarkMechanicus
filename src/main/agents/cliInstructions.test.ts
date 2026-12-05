@@ -88,6 +88,18 @@ describe('cliInstructions', () => {
   })
 })
 
+describe('skitariiMailGuidance: an Antigravity GUI chat', () => {
+  it('names the mail tools of the MCP server and leaves out OMP-only claims', () => {
+    const text = skitariiMailGuidance('antigravity')
+    expect(text).toContain('tools of the `darkmechanicus` MCP server')
+    expect(text).toContain('`dm_message_send`')
+    expect(text).toContain('Antigravity chats')
+    expect(text).not.toContain('arrive automatically')
+    expect(text).not.toContain('recover_tooling')
+    expect(skitariiMailGuidance()).toContain('arrive automatically')
+  })
+})
+
 describe('cliInstructions: an Antigravity GUI chat', () => {
   it('tells it to call dm_call on the darkmechanicus MCP server instead', () => {
     const bridged = cliInstructions({ cli: CLI, role: 'orchestrator', allowSave: true, mcpBridge: true })
