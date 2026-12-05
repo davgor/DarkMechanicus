@@ -2,10 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
+import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
+import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
+import { AgentMailContext, createAgentMailStore } from '../agents/useAgentMail'
 import { AgentChat } from './AgentChat'
 import { agentChatScenarios } from './__mocks__/agentChatScenario'
 
@@ -361,6 +365,82 @@ it('repins viewport-only resizes without moving a person who scrolled up', async
   expect(scroll.scrollTop).toBe(850)
   unmount()
   expect(observers.size).toBe(0)
+})
+
+/** The transcript pane laid out as a browser would: its scroll position clamped to its content and viewport. */
+function paneGeometry(pane: HTMLElement, box: { content: number; view: number }): void {
+  let top = 0
+  Object.defineProperties(pane, {
+    scrollHeight: { configurable: true, get: () => box.content },
+    clientHeight: { configurable: true, get: () => box.view },
+    scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, box.content - box.view)) } }
+  })
+}
+
+describe('DM-1063: a pinned transcript stays at its newest item', () => {
+  const folder = 'C:\\project'
+  const lexmechanic = { label: 'Lexmechanic', kind: 'callsign' as const }
+  const magos = { label: 'Magos', kind: 'callsign' as const }
+
+  it('keeps the bottom through a scroll event its own layout caused, for a new mail card and after switching tabs back', async () => {
+    const observers = new Set<() => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe() { observers.add(this.notify) }
+      disconnect() { observers.delete(this.notify) }
+    })
+    const mail = new FakeChatMail()
+    const dm = new FakeDm()
+    dm.chats.mail = mail
+    vi.stubGlobal('dm', dm)
+    const store = createAgentMailStore(mail)
+    store.track([folder])
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: agentChatScenarios.tool.snapshot }
+    const chat = (chatId: string): JSX.Element => (
+      <AgentMailContext.Provider value={store}>
+        <AgentChat folder={folder} chatId={chatId} agentLabel="Lexmechanic" api={api} scheduler={new ManualScheduler()} />
+      </AgentMailContext.Provider>
+    )
+    const resized = (): void => act(() => { for (const notify of [...observers]) notify() })
+    const cards: ChatMailEntry[] = []
+
+    async function staysPinned(body: string): Promise<void> {
+      const pane = screen.getByLabelText('Chat messages')
+      const box = { content: 1000, view: 400 }
+      paneGeometry(pane, box)
+      resized()
+      expect(pane.scrollTop).toBe(600)
+      fireEvent.scroll(pane)
+      // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
+      // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
+      box.content = 1100
+      resized()
+      expect(pane.scrollTop).toBe(700)
+      box.view = 340
+      fireEvent.scroll(pane)
+      resized()
+      expect(pane.scrollTop).toBe(760)
+      // A mail card arrives: a transcript change, which moves only a pinned view.
+      box.content = 1190
+      cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: lexmechanic, to: magos, body }))
+      mail.setConversation(folder, 'lex-chat', [...cards])
+      act(() => { mail.put({ folder, chatId: 'lex-chat' }, true) })
+      await settle()
+      expect(within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.textContent).toContain(body)
+      expect(pane.scrollTop).toBe(850)
+    }
+
+    const view = render(chat('lex-chat'))
+    await settle()
+    await staysPinned('Fake coordination mail for the orchestrator.')
+    // Another tab, then back: the chat's view mounts again.
+    view.rerender(chat('magos-chat'))
+    await settle()
+    view.rerender(chat('lex-chat'))
+    await settle()
+    await staysPinned('A second mail for the orchestrator.')
+  })
 })
 
 it('clears local draft and error state when selecting another chat', async () => {
