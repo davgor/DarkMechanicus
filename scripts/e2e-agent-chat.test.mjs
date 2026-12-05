@@ -4,13 +4,19 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CODEX_CONTAINMENT_ARGS as APP_CODEX_CONTAINMENT_ARGS } from '../src/main/agentChat/codexContainment'
 import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
+  CODEX_CONTAINMENT_ARGS,
+  LIVE_CAPABILITIES_PROMPT,
+  LIVE_FIRST_PROMPT,
   RESTART_SEED_SOURCE,
   SEED_SOURCE,
   actionsOf,
   addedView,
+  assertCodexResumeArgv,
+  assertCodexSameThread,
   assertEscalated,
   assertHandoffOrder,
   assertStatus,
@@ -19,6 +25,13 @@ import {
   canAskToQuit,
   castStates,
   chatLaunches,
+  codexAnswers,
+  codexCatalog,
+  codexLaunches,
+  codexThreadOpens,
+  codexTurnControls,
+  codexTurnStart,
+  codexTurnStarts,
   checklistProblems,
   claudeSessionPath,
   consoleText,
@@ -36,6 +49,7 @@ import {
   isAlive,
   isolatedEnv,
   launchModelFlags,
+  liveCodexHome,
   loopEnd,
   mark,
   newChatLaunch,
@@ -43,6 +57,7 @@ import {
   newerVersion,
   newTargets,
   parseArgs,
+  rehearsalEnv,
   pngSize,
   refusedImages,
   removeStaleRoots,
@@ -59,6 +74,7 @@ import {
   resumedTranscript,
   runStep,
   seededAgents,
+  sessionEnv,
   sendToChild,
   sha12,
   siteFile,
@@ -344,7 +360,7 @@ describe('writeShim: fake-omp', () => {
 })
 
 describe('seededAgents', () => {
-  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd' }
+  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd', codex: 'C:\\run\\shim\\fake-codex.cmd' }
 
   it('connects the claude fake alone by default, and the omp fake beside it for --agent omp or when asked to', () => {
     expect(seededAgents(shims, 'claude')).toEqual([{ kind: 'claude', executablePath: shims.claude, version: '2.1.329' }])
@@ -354,6 +370,11 @@ describe('seededAgents', () => {
     ]
     expect(seededAgents(shims, 'omp')).toEqual(both)
     expect(seededAgents(shims, 'claude', true)).toEqual(both)
+  })
+
+  it('connects only the codex fake, by its shim, for --agent codex (DM-1102: "only Codex signed in")', () => {
+    expect(seededAgents(shims, 'codex')).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
+    expect(seededAgents(shims, 'codex', true)).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
   })
 })
 
@@ -558,9 +579,11 @@ describe('fakeAgentPids', () => {
       { mode: 'tui', pid: 13, argv: [] },
       { mode: 'omp', pid: 14, argv: ['--mode', 'rpc'] },
       { mode: 'arbiter', pid: 15, argv: ['-p', '--output-format', 'json'] },
-      { mode: 'claude', pid: 12, argv: ['-p'] }
+      { mode: 'claude', pid: 12, argv: ['-p'] },
+      // A Codex GUI chat's `app-server` is long-lived too, so quit and cleanup checks wait for it (DM-1102).
+      { mode: 'codex', pid: 16, argv: ['app-server'] }
     ].map(line).join('\r\n')
-    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14])
+    expect(fakeAgentPids(`${log}\r\n`)).toEqual([12, 13, 14, 16])
     expect(fakeAgentPids('')).toEqual([])
   })
 
@@ -598,6 +621,54 @@ describe('chatLaunches and assertToggleLaunches', () => {
   })
 })
 
+describe('codex-toggle helpers (DM-1101)', () => {
+  const T = '01a237c7-a863-7f73-9160-82ca45e22707'
+  const resume = ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon']
+
+  it('pins the harness containment list to the one every Codex launch carries', () => {
+    expect(CODEX_CONTAINMENT_ARGS).toEqual(APP_CODEX_CONTAINMENT_ARGS)
+  })
+
+  it('splits the fake codex launches into app-server (GUI) and resume (terminal) runs, ignoring other personas', () => {
+    const log = [
+      { mode: 'auth', persona: 'codex', pid: 1, at: 1, argv: ['login', 'status'] },
+      { mode: 'codex', persona: 'codex', pid: 2, at: 10, argv: ['app-server'], grantHash: 'g1' },
+      { mode: 'tui', persona: 'claude', pid: 3, at: 15, argv: ['--resume', U] },
+      { mode: 'tui', persona: 'codex', pid: 4, at: 20, argv: [...resume, T], grantHash: 'g2' },
+      { mode: 'codex', persona: 'codex', pid: 5, at: 30, argv: ['app-server'], grantHash: 'g3' }
+    ].map(line).join('\n')
+    expect(codexLaunches(log)).toEqual({
+      gui: [{ mode: 'codex', pid: 2, at: 10, argv: ['app-server'], grantHash: 'g1' }, { mode: 'codex', pid: 5, at: 30, argv: ['app-server'], grantHash: 'g3' }],
+      terminal: [{ mode: 'tui', pid: 4, at: 20, argv: [...resume, T], grantHash: 'g2' }]
+    })
+  })
+
+  it('accepts only a contained `resume --no-daemon` of the thread, with or without the chat model', () => {
+    expect(assertCodexResumeArgv([...resume, T], T)).toEqual({ model: null })
+    expect(assertCodexResumeArgv([...resume, '-m', 'gpt-6.2-astra', T], T)).toEqual({ model: 'gpt-6.2-astra' })
+    expect(() => assertCodexResumeArgv(['-C', '/repo', ...CODEX_CONTAINMENT_ARGS, '--no-daemon'], T)).toThrow(`did not resume thread ${T}`)
+    expect(() => assertCodexResumeArgv(['resume', '--no-daemon', T], T)).toThrow('contained')
+    expect(() => assertCodexResumeArgv([...resume, U], T)).toThrow('did not resume')
+  })
+
+  it('reads the thread opens from the control log and requires one start, then a resume of that thread in another process', () => {
+    const controls = [
+      { pid: 2, at: 1, frame: { id: 0, method: 'initialize', params: {} } },
+      { pid: 2, at: 2, frame: { id: 1, method: 'thread/start', params: { cwd: '/repo' } } },
+      { pid: 2, at: 3, frame: { id: 2, method: 'turn/start', params: { threadId: T } } },
+      { pid: 5, at: 4, frame: { id: 1, method: 'thread/resume', params: { threadId: T, excludeTurns: true } } }
+    ].map(line).join('\n')
+    const opens = codexThreadOpens(controls)
+    expect(opens).toEqual([{ pid: 2, method: 'thread/start', threadId: null }, { pid: 5, method: 'thread/resume', threadId: T }])
+    expect(assertCodexSameThread(opens, T)).toEqual({ gui: 2, resumed: 5 })
+    expect(codexTurnStarts(controls)).toEqual([{ pid: 2, method: 'turn/start', threadId: T }])
+    expect(() => assertCodexSameThread(opens, U)).toThrow(`thread/resume ${U}`)
+    expect(() => assertCodexSameThread([opens[0], { ...opens[1], pid: 2 }], T)).toThrow('from two processes')
+    expect(() => assertCodexSameThread([opens[0], { pid: 5, method: 'thread/start', threadId: null }], T)).toThrow('Expected')
+    expect(() => assertCodexSameThread(opens.slice(0, 1), T)).toThrow('Expected')
+  })
+})
+
 describe('assertHandoffOrder', () => {
   const order = { confirmedAt: 100, terminalExitedAt: 120, grantRevokedAt: 110, resumedAt: 200 }
 
@@ -625,6 +696,133 @@ describe('pngSize', () => {
   })
 })
 
+describe('parseArgs: codex steps (DM-1101, DM-1102)', () => {
+  const CODEX = ['codex-new-chat', 'codex-stream', 'codex-approval', 'codex-question', 'codex-stop', 'codex-steer', 'codex-model', 'codex-toggle', 'codex-quit']
+
+  it('excludes every codex step from the default run, and runs them all in order with --agent codex', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('codex-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--agent', 'codex'])).toMatchObject({ agent: 'codex', keys: ['ready', ...CODEX] })
+    expect(parseArgs(['--out', 'x', '--agent', 'codex', '--steps', CODEX.join(',')])).toMatchObject({ agent: 'codex', keys: ['ready', ...CODEX] })
+    expect(parseArgs(['--out', 'x', '--steps', 'codex-stream'])).toMatchObject({ agent: 'codex', keys: ['ready', 'codex-stream'] })
+  })
+
+  it('gives each codex step a stated deadline and keeps codex-toggle in three phases', () => {
+    const phases = stepPhases(CODEX)
+    expect(phases.map((phase) => phase.name)).toEqual([...CODEX.slice(0, 7), 'codex-toggle gui', 'codex-toggle terminal', 'codex-toggle back', 'codex-quit'])
+    expect(phases.every((phase) => Number.isInteger(phase.deadlineMs) && phase.deadlineMs >= 10_000 && phase.deadlineMs <= 20_000)).toBe(true)
+  })
+
+  it('refuses any other step under --agent codex, and a codex step under any other agent', () => {
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'codex-toggle,quit']))
+      .toThrow(`--agent codex runs only ready, ${CODEX.join(', ')}; quit drive another fake.`)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'codex', '--steps', 'new-chat'])).toThrow('new-chat drive another fake.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'codex-toggle'])).toThrow('codex-toggle drive the codex fake: use --agent codex.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'codex-new-chat,codex-quit'])).toThrow('codex-new-chat, codex-quit drive the codex fake: use --agent codex.')
+  })
+
+  it('sets the control log for codex steps alone among the plain chat steps', () => {
+    const root = 'C:\\tmp\\run'
+    for (const key of CODEX) expect(sessionEnv({}, root, ['ready', key]).FAKE_AGENT_CONTROL_LOG).toBe(join(root, 'fake-controls.jsonl'))
+    expect(sessionEnv({}, root, ['ready', 'new-chat', 'stream', 'quit']).FAKE_AGENT_CONTROL_LOG).toBeUndefined()
+    expect(sessionEnv({}, root, ['ready', 'codex-stream'])).toMatchObject({ FAKE_AGENT_CONTINUE_TURNS: '1', CODEX_HOME: join(root, 'home', '.codex') })
+  })
+})
+
+describe('parseArgs: live Codex steps (DM-1104)', () => {
+  const LIVE = ['live-codex-find', 'live-codex-chat', 'live-codex-containment', 'live-codex-capabilities', 'live-codex-toggle', 'live-codex-quit']
+
+  it('runs every live step, in order, with --live alone, and never by default or with --agent codex', () => {
+    expect(parseArgs(['--out', 'x', '--live'])).toMatchObject({ agent: 'codex', keys: ['ready', ...LIVE] })
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('live-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--agent', 'codex']).keys.filter((key) => key.startsWith('live-'))).toEqual([])
+  })
+
+  it('refuses a live step without --live, and a fake step with it', () => {
+    expect(() => parseArgs(['--out', 'x', '--steps', 'live-codex-find'])).toThrow('live-codex-find run the person\'s real Codex: add --live.')
+    expect(() => parseArgs(['--out', 'x', '--live', '--steps', 'live-codex-find,codex-stream'])).toThrow('--live runs only the live-codex steps; codex-stream drive a fake.')
+  })
+
+  it('bounds each live step within the run\'s 30 minutes', () => {
+    const phases = stepPhases(LIVE)
+    expect(phases.every((phase) => Number.isInteger(phase.deadlineMs))).toBe(true)
+    expect(phases.reduce((total, phase) => total + phase.deadlineMs, 0)).toBeLessThanOrEqual(30 * 60_000)
+  })
+
+  it('passes the person\'s CODEX_HOME to a live run alone, and no fake control log', () => {
+    const root = 'C:\\tmp\\run'
+    const env = sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', ...LIVE])
+    expect(env.CODEX_HOME).toBe(join('C:\\Users\\someone', '.codex'))
+    expect(env.FAKE_AGENT_CONTROL_LOG).toBeUndefined()
+    expect(sessionEnv({ codex_home: 'D:\\codex' }, root, ['ready', 'live-codex-find']).CODEX_HOME).toBe('D:\\codex')
+    expect(liveCodexHome({}, 'C:\\h')).toBe(join('C:\\h', '.codex'))
+    expect(sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', 'codex-stream']).CODEX_HOME).toBe(join(root, 'home', '.codex'))
+  })
+
+  it('asks for an escalated read-only command first, then the grant check, in two fixed prompts', () => {
+    expect(LIVE_FIRST_PROMPT).toContain('`git ls-files`')
+    expect(LIVE_FIRST_PROMPT).toContain('require_escalated')
+    expect(LIVE_CAPABILITIES_PROMPT).toContain('call get_capabilities \'{}\'')
+  })
+
+  it('rehearses every live step on the fake with --live-rehearse: fake codex first on PATH, isolated CODEX_HOME', () => {
+    expect(parseArgs(['--out', 'x', '--live-rehearse'])).toMatchObject({ agent: 'codex', keys: ['ready', ...LIVE], rehearse: true })
+    expect(parseArgs(['--out', 'x', '--live'])).toMatchObject({ rehearse: false })
+    expect(() => parseArgs(['--out', 'x', '--live', '--live-rehearse'])).toThrow('--live and --live-rehearse are one or the other')
+    const root = 'C:\\tmp\\run'
+    const env = sessionEnv({ USERPROFILE: 'C:\\Users\\someone', Path: 'C:\\bin' }, root, ['ready', ...LIVE], true)
+    expect(env.CODEX_HOME).toBe(join(root, 'home', '.codex'))
+    expect(env.FAKE_CODEX_REHEARSE).toBe('1')
+    expect(rehearsalEnv({ Path: 'C:\\n;C:\\bin' }, root, 'win32')).toEqual({ Path: 'C:\\tmp\\run\\rehearsal-bin;C:\\n;C:\\bin', FAKE_CODEX_REHEARSE: '1' })
+    expect(sessionEnv({ USERPROFILE: 'C:\\Users\\someone' }, root, ['ready', ...LIVE]).FAKE_CODEX_REHEARSE).toBeUndefined()
+  })
+})
+
+describe('codex step helpers (DM-1102)', () => {
+  const T = '01a237c7-a863-7f73-9160-82ca45e22707'
+  const turnA = 'aaaaaaaa-0000-4000-8000-000000000001'
+  const turnB = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const input = (text) => [{ type: 'text', text }]
+  const controls = [
+    { pid: 2, at: 1, activeTurnId: null, frame: { id: 0, method: 'initialize', params: {} } },
+    { pid: 2, at: 2, activeTurnId: null, frame: { id: 2, method: 'turn/start', params: { threadId: T, input: input('hello'), approvalsReviewer: 'user' } } },
+    { pid: 2, at: 3, activeTurnId: turnA, frame: { id: 0, result: { decision: 'accept' } } },
+    { pid: 2, at: 4, activeTurnId: turnA, frame: { id: 3, method: 'turn/interrupt', params: { threadId: T, turnId: turnA } } },
+    { pid: 2, at: 5, activeTurnId: turnB, frame: { id: 4, method: 'turn/steer', params: { threadId: T, expectedTurnId: turnA, input: input('steer') } } },
+    { pid: 2, at: 6, activeTurnId: null, frame: { id: 5, method: 'turn/start', params: { threadId: T, input: input('hello'), model: 'gpt-6.2-astra', effort: 'high' } } },
+    { pid: 2, at: 7, activeTurnId: turnB, frame: { id: 1, result: { answers: { colour: { answers: ['Blue'] } } } } },
+    { pid: 2, at: 8, activeTurnId: null, frame: { id: 9, error: { code: -1, message: 'no' } } }
+  ].map(line).join('\n')
+
+  it('reads the answers to the fake\'s own requests, in order, leaving out requests and errors', () => {
+    expect(codexAnswers(controls)).toEqual([
+      { pid: 2, id: 0, result: { decision: 'accept' } },
+      { pid: 2, id: 1, result: { answers: { colour: { answers: ['Blue'] } } } }
+    ])
+    expect(codexAnswers('')).toEqual([])
+  })
+
+  it('finds the last turn/start for a message, with its model and effort', () => {
+    expect(codexTurnStart(controls, 'hello')).toEqual({ pid: 2, id: 5, params: { threadId: T, input: input('hello'), model: 'gpt-6.2-astra', effort: 'high' } })
+    expect(codexTurnStart(controls, 'steer')).toBeNull()
+  })
+
+  it('reads interrupts and steers with the turn they named beside the one the fake was running', () => {
+    expect(codexTurnControls(controls, 'turn/interrupt')).toEqual([{ pid: 2, threadId: T, named: turnA, active: turnA, input: null }])
+    expect(codexTurnControls(controls, 'turn/steer')).toEqual([{ pid: 2, threadId: T, named: turnA, active: turnB, input: input('steer') }])
+  })
+
+  it('lists the fake catalog as the models golden records it, hidden models left out', () => {
+    const golden = [
+      { id: 1, result: {} },
+      { id: 2, result: { data: [{ model: 'm-1', displayName: 'M 1' }, { model: 'm-2', displayName: 'M 2', hidden: true }, { model: 'm-3', displayName: 'M 3', hidden: false }] } }
+    ].map(line).join('\n')
+    expect(codexCatalog(golden)).toEqual([{ id: 'm-1', name: 'M 1' }, { id: 'm-3', name: 'M 3' }])
+    const recorded = codexCatalog(readFileSync(resolve('src/main/agentChat/__fixtures__/codex/models.out.jsonl'), 'utf8'))
+    expect(recorded.map((model) => model.id)).toContain('gpt-6.2-astra')
+    expect(recorded[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' })
+  })
+})
+
 describe('parseArgs', () => {
   it('runs every step in scenario order without --steps, and refuses unknown steps', () => {
     expect(parseArgs(['--out', 'x']).keys).toEqual(['ready', 'new-chat', 'stream', 'tool', 'approval', 'todo', 'toggle', 'epic-agent', 'quit', 'restart-resume'])
@@ -645,8 +843,8 @@ describe('parseArgs', () => {
     expect(parseArgs(['--out', 'x', '--agent', 'omp'])).toMatchObject({ agent: 'omp', keys: ['ready', 'new-chat', 'quit'] })
     expect(parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,new-chat']).keys).toEqual(['ready', 'new-chat'])
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow('--agent omp runs only ready, new-chat, quit, coord-tabs, coord-mail, coord-wake, coord-close, model-pick, model-busy, model-restart, polish-multiquestion; stream drive the claude fake.')
-    expect(() => parseArgs(['--out', 'x', '--agent', 'codex'])).toThrow('--agent takes claude or omp, not codex.')
-    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude or omp, not nothing.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, not cursor.')
+    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, not nothing.')
   })
 
   it('runs the polish steps only when named, in the order given, after ready; claude only but polish-multiquestion', () => {
@@ -793,18 +991,18 @@ describe('polish verdict', () => {
 
 describe('checklistProblems', () => {
   const box = { kind: 'checkbox', checklist: true, hasChecklist: true, rows: 4, stacked: true, rowBorder: 0, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: true }
-  const radio = { kind: 'radio', checklist: false, hasChecklist: false, rows: 4, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(0, 0, 0, 0)'], boxesVisible: false }
-  const text = { ...radio, kind: 'text', rows: 0 }
+  const radio = { ...box, kind: 'radio', rows: 3 }
+  const text = { kind: 'text', checklist: true, hasChecklist: false, rows: 0, stacked: true, rowBorder: 0, rowBackgrounds: [], boxesVisible: false }
   const fields = (patch = {}, radioPatch = {}) => [
     { legend: 'Which databases? (optional)', layout: { ...box, ...patch } }, { legend: 'Which region?', layout: { ...radio, ...radioPatch } },
     { legend: 'Anything else? (optional)', layout: text }
   ]
 
-  it('passes a checkbox group drawn as a checklist beside a radio group and a text field that are not', () => {
+  it('passes checkbox and radio groups drawn as lists beside a text field', () => {
     expect(checklistProblems(fields())).toEqual([])
   })
 
-  it('names each way a checkbox group falls short of a checklist, a radio group drawn as one and a form without one', () => {
+  it('names each way a checkbox or radio group falls short of a list, and a form without a checkbox group', () => {
     expect(checklistProblems(fields({ checklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'], boxesVisible: false }))).toEqual([
       'Which databases? (optional): its rows are not in ul.agent-prompt-checklist',
       'Which databases? (optional): its rows are not stacked one per line',
@@ -812,7 +1010,14 @@ describe('checklistProblems', () => {
       'Which databases? (optional): row backgrounds ["rgba(214, 155, 74, 0.14)"]',
       'Which databases? (optional): a checkbox is not visible'
     ])
-    expect(checklistProblems(fields({}, { hasChecklist: true }))).toEqual(['Which region?: a radio group drawn as a checklist'])
+    // The grid of bordered option cards a form's radios used to be.
+    expect(checklistProblems(fields({}, { checklist: false, hasChecklist: false, stacked: false, rowBorder: 1, rowBackgrounds: ['rgba(214, 155, 74, 0.14)'] }))).toEqual([
+      'Which region?: its rows are not in ul.agent-prompt-checklist',
+      'Which region?: its rows are not stacked one per line',
+      'Which region?: a 1 px row border',
+      'Which region?: row backgrounds ["rgba(214, 155, 74, 0.14)"]'
+    ])
+    expect(checklistProblems(fields({}, { boxesVisible: false }))).toEqual(['Which region?: a radio is not visible'])
     expect(checklistProblems(fields().slice(1))).toEqual(['no checkbox group'])
   })
 })

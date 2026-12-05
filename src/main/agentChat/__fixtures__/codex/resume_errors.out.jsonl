@@ -1,0 +1,5 @@
+{"id":1,"result":{"userAgent":"dark_mechanicus_probe/0.171.0-alpha.13.2 (Windows 10.0.26200; x86_64) dumb (dark_mechanicus_probe; 0.0.0)","codexHome":"C:/fixture\\.codex","platformFamily":"windows","platformOs":"windows"}}
+{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"server","installationId":"52c9cdd5-fc0d-498f-9aa7-b3449af885c1","environmentId":null},"emittedAtMs":1796234439576}
+{"error":{"code":-32600,"message":"thread 01a237c7-a863-7f73-9160-82ca45e22707 already has an active writer"},"id":2}
+{"error":{"code":-32600,"message":"no rollout found for thread id 00000000-0000-7000-8000-000000000000"},"id":3}
+{"error":{"code":-32600,"message":"invalid session id: invalid character: expected an optional prefix of `urn:uuid:` followed by [0-9a-fA-F-], found `n` at 1"},"id":4}

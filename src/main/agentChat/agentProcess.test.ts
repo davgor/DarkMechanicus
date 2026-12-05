@@ -309,9 +309,25 @@ it('escalates a real process tree ignoring EOF: stop() is bounded by the shutdow
   const logged = JSON.parse(readFileSync(join(scratch, 'fake.jsonl'), 'utf8')) as { pid: number }
   expect(descendant.pid).toBe(logged.pid)
   expect(descendant.pid).not.toBe(runner.pid)
+  let exitedAt: number | null = null
+  const ended = exited(runner).then((exit) => { exitedAt = performance.now(); return exit })
+  const killTree = processTree.killProcessTree
+  const escalations: { at: number; exitedBefore: boolean }[] = []
+  vi.spyOn(processTree, 'killProcessTree').mockImplementation((child, overrides) => {
+    escalations.push({ at: performance.now(), exitedBefore: exitedAt !== null })
+    return killTree(child, overrides)
+  })
   const start = performance.now()
   await runner.stop()
+  // stop() is bounded by its own deadline timer (STOP_BOUND_MS: the deadline plus timer slack). What the test means:
+  // EOF did not end the wrapper; stop() escalated to one tree kill while it still ran, at its 3 s escalation timer, and
+  // that kill took down the wrapper and its descendant. The tree kill may finish after the deadline let stop()
+  // return, so the exits are awaited, not raced.
   expect(performance.now() - start).toBeLessThan(STOP_BOUND_MS)
+  expect(escalations).toHaveLength(1)
+  expect(escalations[0].exitedBefore).toBe(false)
+  expect(escalations[0].at - start).toBeGreaterThanOrEqual(2_900)
+  await ended
   // stop() is bounded, not the kill: the tree kill it escalated to keeps going until both processes are gone.
   await expectGone(runner.pid!, logged.pid)
 }, REAL_TREE_TIMEOUT_MS)

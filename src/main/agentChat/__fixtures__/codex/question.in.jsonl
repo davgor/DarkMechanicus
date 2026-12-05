@@ -1,0 +1,6 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/start","params":{"cwd":"C:/fixture","sandbox":"workspace-write","approvalPolicy":"on-request","approvalsReviewer":"user","developerInstructions":"You are being driven by an automated protocol probe. Keep replies short. Follow the user instructions literally.","disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"]}}
+{"id":3,"method":"model/list","params":{}}
+{"id":4,"method":"turn/start","params":{"threadId":"01a237dd-fc7a-7d03-8eb1-94745649800f","input":[{"type":"text","text":"Before doing anything else, use your request_user_input tool to ask me one multiple-choice question: which colour do I prefer (red or blue). After my answer, reply with just the colour."}],"disabledPluginIds":["computer-use@openai-bundled","unified-computer-use@openai-bundled","browser@openai-bundled","chrome@openai-bundled"],"approvalsReviewer":"user","collaborationMode":{"mode":"plan","settings":{"model":"gpt-6.2-sol","reasoning_effort":"low","developer_instructions":null}}}}
+{"id":0,"result":{"answers":{"colour":{"answers":["Red (Recommended)"]}}}}

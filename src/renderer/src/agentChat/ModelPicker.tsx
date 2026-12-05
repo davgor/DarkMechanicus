@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import type { AgentChatModelChoice } from '../../../shared/agents/agentChat'
 import { thinkingLevelSchema, type ThinkingLevel } from '../../../shared/agents/chat'
-import { featuredModels, providerLabel, type ChatModelOption } from '../../../shared/agents/models'
+import { featuredModels, providerLabel, type ChatModelCatalog, type ChatModelOption } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { Icon } from '../components/Icon'
 import type { AgentChatState } from './agentChatModel'
@@ -20,7 +20,7 @@ const MENU_MAX_PX = 600
 const MENU_CLEARANCE_PX = 18
 
 interface ModelPickerProps {
-  /** The chat's model (`provider/id`) and thinking level as its snapshot reports them, and whether it is busy. */
+  /** The chat's model (Skitarii `provider/id`, Codex bare id) and thinking level as its snapshot reports them, and whether it is busy. */
   state: Pick<AgentChatState, 'model' | 'thinking' | 'status'>
   /** Reads the chat's model catalog (`agentChat:models`). */
   load(): Promise<CommandResult<ChatModelOption[]>>
@@ -31,6 +31,12 @@ interface ModelPickerProps {
    * effort, so OMP starts on the person's configured default. The chip reads Default while no model is chosen.
    */
   onDefault?(): void
+  /**
+   * Whose catalog it is (default `omp`). A Skitarii one shows the latest model of each line by provider, the rest under
+   * More models. A Codex one is short: flat, in `model/list` order, its default model marked, each model starting on
+   * its default effort; the chat names its model by the bare id.
+   */
+  catalog?: ChatModelCatalog
 }
 
 type Catalog = { status: 'loading' } | { status: 'ready'; options: ChatModelOption[] } | { status: 'failed'; message: string }
@@ -39,9 +45,10 @@ type Apply = (option: ChatModelOption, effort: ThinkingLevel | null) => void
 type Group = { provider: string; label: string; models: ChatModelOption[] }
 
 const isLevel = (value: string): value is ThinkingLevel => thinkingLevelSchema.safeParse(value).success
-/** The efforts a model takes that a switch can name. */
-const effortsOf = (option: ChatModelOption): ThinkingLevel[] => option.efforts.filter(isLevel)
 const keyOf = (option: ChatModelOption): string => `${option.provider}/${option.id}`
+/** How the chat's snapshot names the model: Skitarii as `provider/id`, Codex by its bare id. */
+const storedAs = (option: ChatModelOption, catalog: ChatModelCatalog): string => (catalog === 'codex' ? option.id : keyOf(option))
+const effortsOf = (option: ChatModelOption): ThinkingLevel[] => option.efforts.filter(isLevel)
 const messageOf = (cause: unknown, fallback: string): string => cause instanceof Error ? cause.message : fallback
 
 /** The model's name under its provider's heading: `Claude Opus 5.5` reads `Opus 5.5`; other names stay whole. */
@@ -56,10 +63,15 @@ function contextLabel(tokens: number | null): string | null {
   return tokens >= 1_000_000 ? `${Number((tokens / 1_000_000).toFixed(1))}M` : `${Math.round(tokens / 1_000)}K`
 }
 
-/** The effort a model starts on in the menu: the chat's current one when it takes it, else Medium, else its lowest. */
+/**
+ * The effort a model starts on in the menu: the chat's current one when it takes it, else the model's own default
+ * (Codex `defaultReasoningEffort`), else Medium, else its lowest.
+ */
 function startingEffort(option: ChatModelOption, thinking: ThinkingLevel | null): ThinkingLevel | null {
   const efforts = effortsOf(option)
   if (thinking !== null && efforts.includes(thinking)) return thinking
+  const own = efforts.find((level) => level === option.defaultEffort)
+  if (own !== undefined) return own
   return efforts.includes('medium') ? 'medium' : efforts[0] ?? null
 }
 
@@ -78,7 +90,10 @@ function chipText(current: ChatModelOption | null, { model, thinking }: { model:
   return effort === null ? name : `${name} · ${EFFORT_LABELS[effort]}`
 }
 
-/** The chat's catalog, read once per chat and again on `retry` after a failure. */
+/**
+ * The chat's catalog, read once per chat and again on `retry`: after a failure, or (a Codex chat) when it came back
+ * empty, since its chip mounts before its app-server is ready and lists nothing until it is.
+ */
 function useCatalog(load: ModelPickerProps['load']): { catalog: Catalog; retry(): void } {
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' })
   const request = useRef(0)
@@ -142,16 +157,17 @@ function useDismiss(open: boolean, anchor: RefObject<HTMLElement>, close: (focus
 }
 
 /**
- * A Skitarii chat's model chip, just left of Send: `Opus 5.5 · High`. It opens an upward menu of the latest model of
- * each line by provider, a More models expander with every other model, and an Effort control for the chosen model.
+ * A Skitarii or Codex chat's model chip, just left of Send: `Opus 5.5 · High`. It opens an upward menu of the chat's
+ * models (Skitarii: the latest model of each line by provider, a More models expander with every other model; Codex:
+ * its short list as listed), and an Effort control for the chosen model.
  * Choosing a model and effort switches the chat once; the chip spins while it runs and reverts with an inline error
  * when it fails. While the agent works, the switch applies to its next response, and the chip says it is queued.
  */
-export function ModelPicker({ state, load, choose, onDefault }: ModelPickerProps): JSX.Element {
+export function ModelPicker({ state, load, choose, onDefault, catalog: source = 'omp' }: ModelPickerProps): JSX.Element {
   const busy = state.status === 'busy'
   const thinking = state.thinking ?? null
   const { catalog, retry } = useCatalog(load)
-  const current = catalog.status === 'ready' ? catalog.options.find((option) => keyOf(option) === state.model) ?? null : null
+  const current = catalog.status === 'ready' ? catalog.options.find((option) => storedAs(option, source) === state.model) ?? null : null
   const [open, setOpen] = useState(false)
   const chip = useRef<HTMLButtonElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
@@ -165,14 +181,14 @@ export function ModelPicker({ state, load, choose, onDefault }: ModelPickerProps
   function toggle(): void {
     if (open) return close(false)
     setOpen(true)
-    if (catalog.status === 'failed') retry()
+    if (catalog.status === 'failed' || (source === 'codex' && catalog.status === 'ready' && catalog.options.length === 0)) retry()
   }
   return (
     <div className="model-picker" ref={anchor}>
       {change.error !== null && <span className="model-picker-error" role="alert">{change.error}</span>}
       <ModelChip chipRef={chip} open={open} menuId={menuId} label={chipText(current, { model: state.model ?? null, thinking }, change.pending)}
         spinning={change.pending !== null} queued={change.queued} busy={busy} toggle={toggle} close={close} />
-      {open && <ModelMenu id={menuId} anchor={anchor} catalog={catalog} current={current} thinking={thinking} busy={busy} queued={change.queued}
+      {open && <ModelMenu id={menuId} anchor={anchor} catalog={catalog} source={source} current={current} thinking={thinking} busy={busy} queued={change.queued}
         retry={retry} close={close} apply={(option, effort) => {
           close(true)
           void change.apply(option, effort)
@@ -220,6 +236,8 @@ interface MenuProps {
   anchor: RefObject<HTMLElement>
   id: string
   catalog: Catalog
+  /** Whose catalog it is: a Codex one shows flat, in `model/list` order. */
+  source: ChatModelCatalog
   current: ChatModelOption | null
   thinking: ThinkingLevel | null
   busy: boolean
@@ -300,9 +318,14 @@ function visibleModels({ featured, more }: { featured: ChatModelOption[]; more: 
   return { featured: groups, more: more.map((group) => ({ ...group, models: group.models.filter(matches) })).filter((group) => group.models.length > 0) }
 }
 
+/** A Codex catalog as one flat group in its own order, nothing under More; a Skitarii one by `featuredModels`. */
+function menuGroups(options: ChatModelOption[], source: ChatModelCatalog): { featured: ChatModelOption[]; more: Group[] } {
+  return source === 'codex' ? { featured: options, more: [] } : featuredModels(options)
+}
+
 /** The open menu: models by provider, More models, Effort; arrows move, typing filters by name, Escape closes. */
-function ModelMenu({ id, anchor, catalog, current, thinking, busy, queued, retry, apply, close, fallback }: MenuProps): JSX.Element {
-  const groups = useMemo(() => featuredModels(catalog.status === 'ready' ? catalog.options : []), [catalog])
+function ModelMenu({ id, anchor, catalog, source, current, thinking, busy, queued, retry, apply, close, fallback }: MenuProps): JSX.Element {
+  const groups = useMemo(() => menuGroups(catalog.status === 'ready' ? catalog.options : [], source), [catalog, source])
   const [draft, setDraft] = useState(current)
   const [query, setQuery] = useState('')
   const [moreOpen, setMoreOpen] = useState(() => current !== null && !groups.featured.includes(current))
@@ -404,6 +427,7 @@ function ModelGroup({ group, name, checked, pick }: {
             data-menu-item data-model tabIndex={-1} onClick={() => pick(option)}>
             <span className="model-picker-check" aria-hidden="true">{isChecked && <Icon name="check" size={14} strokeWidth={2} />}</span>
             <span className="model-picker-name">{shortName(option)}</span>
+            {option.isDefault === true && <span className="model-picker-context"><span className="sr-only">, </span>default</span>}
             {context !== null && <span className="model-picker-context"><span className="sr-only">, context </span>{context}</span>}
             {option.images && <span className="model-picker-images" title="Reads images">
               <Icon name="image" size={14} /><span className="sr-only">, reads images</span>

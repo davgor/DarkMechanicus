@@ -41,7 +41,7 @@ import { resolveHomeDir } from '../../core/repo/storageMode'
 import { startTelegram } from '../telegram'
 import { boundForgeRoot, currentForgeTransfer } from '../../core/repo/forgeBinding'
 import type { ChatRecord } from '../../shared/agents/chat'
-import type { AgentDownloadProgress, AgentId, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
+import type { AgentDownloadProgress, AgentId, AgentView, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
 import { isActiveRunState, isLeasedAttemptState } from '../../shared/domain/status'
 import { createActivityBindings, type ActivityBindings } from '../agents/activityBindings'
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
@@ -60,7 +60,7 @@ import { createChatRecords, type ChatRecords } from '../agents/chatRecords'
 import { createChatMailboxes, type ChatMailboxes } from '../agents/chatMailboxes'
 import { forgeReachFolders } from './forgeContext'
 import { removeScratchFolder } from '../agents/scratchFolder'
-import { createChatStore, nodeChatStoreFs, type ChatStore } from '../agents/chatStore'
+import { createChatStore, nodeChatStoreFs, type ChatRef, type ChatStore } from '../agents/chatStore'
 import { listBoundThreads } from '../agents/boundThreads'
 import { findBoundTerminal, type GrantBindingReads } from '../agents/grantBindings'
 import { createCloneParentStore, createCloner, type Cloner } from '../git/clone'
@@ -92,12 +92,13 @@ import { createTerminalSessions, type TerminalSessions, type TerminalSessionsDep
 import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
+import { createCodexModels, routeChatModels, type ChatModels } from '../agentChat/codexModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
-import { getAgentAuthStatus } from './agentAuth'
+import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
 import {
   createAgentInstaller,
   installDialogOptions,
@@ -112,6 +113,7 @@ import {
 } from './agentInstallerNode'
 import { agentDialogOptions, probeAgent, type AgentProbeDeps } from './agentProbe'
 import { inspectExecutable, runProcess } from './agentProbeNode'
+import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
@@ -228,6 +230,16 @@ function agentRunDeps(): AgentProbeDeps {
 
 function probeExecutable(kind: BuiltInAgentKind, executablePath: string): ReturnType<typeof probeAgent> {
   return probeAgent(kind, executablePath, agentRunDeps())
+}
+
+/** What finding Codex reads of this machine: its PATH, the Codex Desktop package, the install recipe's folder. */
+function codexLocatorDeps(): CodexLocatorDeps {
+  return { environment: nodeInstallEnvironment(), env: process.env, run: runProcess, inspect: inspectExecutable }
+}
+
+/** A Codex Desktop row re-resolved to the installed package (and the row updated) before each sign-in check and launch. */
+function codexPathResolver(agents: Pick<AgentRegistry, 'upsert'>): (agent: AgentView) => Promise<string> {
+  return (agent) => currentCodexPath(agent, { locateDesktop: () => locateCodexDesktop(codexLocatorDeps()), agents })
 }
 
 /**
@@ -425,7 +437,7 @@ interface TerminalDeps {
   /** What a project-less chat reaches: the tracked folders set up for Dark Mechanicus. */
   reachFolders: TerminalSessionsDeps['reachFolders']
   forgeResolverFolders: NonNullable<TerminalSessionsDeps['forgeResolverFolders']>
-  agents: Pick<AgentRegistry, 'get'>
+  agents: Pick<AgentRegistry, 'get' | 'upsert'>
   beforeContextPaste: NonNullable<TerminalSessionsDeps['beforeContextPaste']>
   assertRecoveryLaunch: NonNullable<TerminalSessionsDeps['assertRecoveryLaunch']>
   assertForgeSetupLaunch: NonNullable<TerminalSessionsDeps['assertForgeSetupLaunch']>
@@ -448,6 +460,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     reachFolders: deps.reachFolders,
     forgeResolverFolders: deps.forgeResolverFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     gamedevFor: deps.gamedevFor,
     ...deps.grants,
@@ -482,7 +495,7 @@ interface ChatProcessOptions {
   /** The sanctum-aware gates (`withSanctums`): tracked folders, then registered cult sanctums. */
   folders: Pick<FolderRegistry, 'resolve' | 'list'>
   sanctums: Pick<SanctumRegistry, 'list'>
-  agents: Pick<AgentRegistry, 'get'>
+  agents: Pick<AgentRegistry, 'get' | 'upsert'>
   workspaces: Pick<WorkspacePool, 'get' | 'background'>
   activity: ActivityBindings
   /** The main store's Notifications & approvals settings, read by the Magos arbiter at each prompt. */
@@ -732,6 +745,7 @@ function createGuiChats(
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps()),
+    currentCodexPath: codexPathResolver(deps.agents),
     cliFor: cliConfigFor,
     gamedevFor: deps.gamedevFor,
     keepAwake: () => awake.hold(),
@@ -739,6 +753,7 @@ function createGuiChats(
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     platform: process.platform,
     env: process.env,
+    appVersion: app.getVersion(),
     push: createAgentChatPush(() => BrowserWindow.getAllWindows())
   })
 }
@@ -752,6 +767,15 @@ function skitariiModels(sessions: AgentChatSessions, agents: Pick<AgentRegistry,
 }
 
 /**
+ * The model catalogs `agentChat:models`, `setModel` and new chats' model checks read: a Codex chat's from its live
+ * `model/list` (and the last list kept per agent), every other from the Skitarii service, which refuses non-OMP agents.
+ */
+function chatModelCatalogs(sessions: AgentChatSessions, agents: Pick<AgentRegistry, 'get'>, store: Pick<ChatStore, 'getChat'>, omp: OmpModels): ChatModels {
+  const deps = { agentFor: (id: AgentId) => agents.get(id), chatAgent: (ref: ChatRef) => store.getChat(ref)?.agent ?? null }
+  return routeChatModels(createCodexModels({ ...deps, sessions, log: line => logger.debug(line) }), omp, deps)
+}
+
+/**
  * Serves `agentChat:*` over the one GUI session manager, and Skitarii model catalogs (`agentChat:models`) from a live
  * chat's session or the registered OMP executable (`models`, shared with Start run's worker catalog). Only an explicit
  * `agentChat:setSurface` from the app window may stop a live terminal, after the native confirmation modal to that
@@ -762,11 +786,12 @@ function startAgentChats(
   ipc: Pick<IpcMain, 'handle'>,
   registry: Pick<FolderRegistry, 'resolve'>,
   sessions: AgentChatSessions,
-  { models, store, workspaces, chatImages }: {
-    models: OmpModels
+  { models, store, workspaces, chatImages, agents }: {
+    models: ChatModels
     store: Pick<ChatStore, 'getChat'>
     workspaces: Pick<WorkspacePool, 'get' | 'background'>
     chatImages: Pick<ChatImages, 'read'>
+    agents: Pick<AgentRegistry, 'get'>
   }
 ): void {
   const confirmTerminalStop = nativeTerminalStopConfirmation<WebContents, BrowserWindow>({
@@ -774,7 +799,8 @@ function startAgentChats(
       const window = BrowserWindow.fromWebContents(sender)
       return window === null || window.isDestroyed() ? null : window
     },
-    showMessageBox: (window, options) => dialog.showMessageBox(window, options)
+    showMessageBox: (window, options) => dialog.showMessageBox(window, options),
+    agentKind: chat => agents.get(chat.agent)?.kind
   })
   const handlers = createAgentChatHandlers({
     registry, sessions, confirmTerminalStop, models,
@@ -945,7 +971,7 @@ function conversationReads(workspaces: Pick<WorkspacePool, 'get' | 'background'>
 /** What the `chats:*` channels run over: the tracked folders, the connected agents, the chats and their terminals, the workspaces and the bindings old chats stored. */
 interface ChatServices {
   folders: Pick<FolderRegistry, 'resolve' | 'list'>
-  agents: Pick<AgentRegistry, 'get' | 'list'>
+  agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>
   chats: ChatRecords
   store: ChatStore
   terminals: TerminalSessions
@@ -960,6 +986,8 @@ interface ChatServices {
   resumeChat: (chat: ChatRecord) => Promise<string | null>
   /** Skitarii model catalogs, for the worker catalog Start run writes for a Skitarii Magos. */
   ompModels: Pick<OmpModels, 'catalogModels'>
+  /** Every chat model catalog (`chatModelCatalogs`), which new chats' models and thinking levels are checked against. */
+  chatModels: Pick<ChatModels, 'catalogModels'>
   /** Suspends an archived chat's mailbox (the epic chat cleanup's Archive). */
   suspendChatMail: (chat: ChatRecord) => Promise<void>
   /** The desktop-local app database: the epic chat cleanup's "already asked" markers live here, never in a project. */
@@ -967,18 +995,18 @@ interface ChatServices {
 }
 
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
-function plannerAgents(agents: Pick<AgentRegistry, 'list'>): PlannerAgents {
+function plannerAgents(agents: Pick<AgentRegistry, 'list' | 'upsert'>): PlannerAgents {
   return {
     list: () => agents.list(),
     checkAuth: async (agent) => agent.kind === 'custom'
       ? { state: 'unchecked', reason: 'A custom CLI has no sign-in check.' }
-      : getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps())
+      : getCurrentAgentAuthStatus({ ...agent, kind: agent.kind }, codexPathResolver(agents), agentRunDeps())
   }
 }
 
 /** Serves the `chats:*` and `chatMail:*` channels over the chat records; Start run starts the orchestrator chat's terminal. */
 function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void {
-  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels } = services
+  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels } = services
   const reads = conversationReads(workspaces)
   const handlers = createChatHandlers({
     registry: folders,
@@ -988,8 +1016,8 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     agentChats,
     plannerAgents: plannerAgents(agents),
     workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id) }),
-    // New chats' Skitarii models are checked against the same catalog (and cache) as agentChat:models.
-    models: ompModels,
+    // New chats' Skitarii and Codex models are checked against the same catalogs (and caches) as agentChat:models.
+    models: chatModels,
     // Every window hears of a chat created, renamed or deleted, so none keeps a stale list.
     push: createChatPush(() => BrowserWindow.getAllWindows()),
     boundThreads: (folder, target) => listBoundThreads(activity, folder, target),
@@ -1510,7 +1538,7 @@ function startForgeBridge(ipc: Pick<IpcMain, 'handle'>, options: ForgeBridgeOpti
       checkAuth: async id => {
         const agent = options.agents.get(id)
         return agent === null || agent.kind === 'custom' || agent.needsReview ? 'unchecked' :
-          (await getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps())).state
+          (await getCurrentAgentAuthStatus({ ...agent, kind: agent.kind }, codexPathResolver(options.agents), agentRunDeps())).state
       },
       beforeArchive: options.suspendChatMail,
       onError: error => logger.error('Forge resolver start failed:', error)
@@ -1566,9 +1594,10 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
       return mode === 'forge-world' ? forge.openWorld(source) : forge.openProject(source)
     },
     pickExecutable,
+    locateCodex: () => locateCodex(codexLocatorDeps()),
     probeAgent: probeExecutable,
     installAgent: (kind) => installer.download(kind),
-    checkAuth: (agent) => getAgentAuthStatus(agent.kind, agent.executablePath, agentRunDeps()),
+    checkAuth: (agent) => getCurrentAgentAuthStatus(agent, codexPathResolver(agents), agentRunDeps()),
     customAgents: createCustom(agents),
     // Removing an agent ends its chats' terminals and GUI processes, and its sign-in terminal.
     endAgentSessions: async (id) => {
@@ -1670,10 +1699,10 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
-  const ompModels = skitariiModels(agentChats, agents, store)
-  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, suspendChatMail, appDb })
+  const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
+  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
-  startAgentChats(ipc, gates, agentChats, { models: ompModels, store, workspaces: pool, chatImages })
+  startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }

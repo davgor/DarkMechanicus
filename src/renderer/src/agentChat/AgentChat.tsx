@@ -19,6 +19,7 @@ import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
 import { ChatComposer } from './ChatComposer'
 import { ModelPicker } from './ModelPicker'
+import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { ChatImageAttachButton, ChatImageChips } from './ChatImageChips'
 import { ChatEvidenceProvider, useChatEvidence, type ChatEpic, type ChatImageSrc } from './ChatImages'
 import { TurnActivityLine } from './TurnActivityLine'
@@ -52,8 +53,11 @@ interface Props {
   onRevealed?(): void
   /** The epic the chat works in, whose images it may attach as evidence; none outside an epic. */
   epic?: ChatEpic
-  /** A Skitarii (OMP) chat: the composer offers its model and effort chip. Claude and every other chat has none. */
-  skitarii?: boolean
+  /**
+   * The app-side model catalog the chat has (`chatModelCatalog`): a Skitarii (`omp`) or Codex (`codex`) chat's composer
+   * offers its model and effort chip. Claude and every other chat has none.
+   */
+  modelCatalog?: ChatModelCatalog | null
   /** The in-app browser (`window.dm.browser`): its pending site prompt docks above the composer. None shows no site card. */
   browser?: BrowserApi
   /**
@@ -165,7 +169,7 @@ function ChatStage(props: { folder: string | null; chatId: string; chat: RailCha
 
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, skitarii, browser, shareImages, backdrop, watchOnly, terminal
+  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -200,7 +204,7 @@ function ChatView({
           <TodoCard chatId={chatId} state={state} />
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
-            model={skitarii ? <ModelPicker state={state} load={models} choose={setModel} /> : null} />}
+            model={modelCatalog ? <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} /> : null} />}
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}

@@ -11,12 +11,14 @@
  * use-point is a fraction of its prop's trimmed box. An `x` offset from the stage's own
  * anchor (a platform, or a prop on the floor or wall) is in the stage's spread, `max(unit, min(1, stage width /
  * minWidth))` px: a short stage shrinks the props but keeps their spacing across its unchanged width, so the fixed
- * `STATION_GAP` still holds between floor stations. An offset on a deck shrinks with the deck, in units.
+ * `STATION_GAP` still holds between floor stations. An offset on a deck shrinks with the deck, in units. A stage may
+ * cap the unit lower (`maxUnit`, a short chat's floor band): the scene then shrinks as a whole, the station gap with
+ * it, on the spread and floor line of its own unit.
  *
  * Fitting. Props are placed in file order. A prop is dropped, never squeezed, when it would leave the stage, overlap a
  * placed prop it does not stand on or climb to, stand on a dropped platform or off its deck, or put a station nearer
- * than `STATION_GAP` px to another station or to an end of its surface. A platform no door can reach is then dropped
- * with everything on it.
+ * than `STATION_GAP` px (shrunk with a capped unit) to another station or to an end of its surface. A platform no door
+ * can reach is then dropped with everything on it.
  */
 import { z } from 'zod'
 import { buildGraph, findRoute } from './engine/graph'
@@ -209,6 +211,8 @@ interface Stage {
   unit: number
   /** Pixels per unit of an offset from the stage's own anchors (see the file header). */
   spread: number
+  /** The px between stations and from a station to a surface end: `STATION_GAP`, shrunk with a capped unit. */
+  gap: number
   floorY: number
   placed: Map<string, Placed>
   stations: Array<{ x: number; surface: WalkSurface }>
@@ -296,8 +300,9 @@ function related(a: MapProp, b: MapProp): boolean {
 }
 
 /**
- * The use-points a placed prop adds, or null when one is nearer than `STATION_GAP` to an end of its surface or to
- * another station's use-point (the distance between the two points, so a deck station may stand above a floor one).
+ * The use-points a placed prop adds, or null when one is nearer than the stage's station gap (`STATION_GAP`, shrunk
+ * with a capped unit) to an end of its surface or to another station's use-point (the distance between the two points,
+ * so a deck station may stand above a floor one).
  */
 function stationPoints(stage: Stage, placed: Placed): Array<{ x: number; surface: WalkSurface }> | null {
   const { item, box, surface } = placed
@@ -305,8 +310,8 @@ function stationPoints(stage: Stage, placed: Placed): Array<{ x: number; surface
   const points = item.stations.map((entry) => ({ x: box.x + entry.at * box.width, surface }))
   const taken = [...stage.stations]
   for (const point of points) {
-    if (point.x - surface.x < STATION_GAP || surface.x + surface.width - point.x < STATION_GAP) return null
-    if (taken.some((other) => Math.hypot(other.x - point.x, other.surface.y - surface.y) < STATION_GAP)) return null
+    if (point.x - surface.x < stage.gap || surface.x + surface.width - point.x < stage.gap) return null
+    if (taken.some((other) => Math.hypot(other.x - point.x, other.surface.y - surface.y) < stage.gap)) return null
     taken.push(point)
   }
   return points
@@ -392,11 +397,19 @@ export function stageHeightFor(map: SceneMap, width: number, floorY: number): nu
 export const MAX_STAGE_HEIGHT = 1080
 
 /**
+ * The smallest scene unit (px per unit) a stage's floor band shrinks the scene to (`maxUnit`, `AnticsStage.tsx`), so
+ * its transcript pane clears the standing floor props: at 0.3 a dooder stands about 29 px tall and the door 72 px. A
+ * stage that would need a smaller unit keeps the scene's own and opens the dooder band instead. Every essential prop
+ * still fits at it, and the Antics contrast proof covers it (a smaller drawing is only ever more blurred).
+ */
+export const MIN_SCENE_UNIT = 0.3
+
+/**
  * Pixels per scene unit on a `width` x `height` stage whose scene spans `span` px of it: the stage height (at most
  * `MAX_STAGE_HEIGHT`) over `designHeight`, capped by the span over `minWidth` and, on a wide short stage whose backdrop
  * raises the floor line, by the room above it for the platforms.
  */
-export function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
+function sceneUnit(map: SceneMap, { width, height }: { width: number; height: number }, span = width): number {
   const floorY = height - (1 - map.backdrop.floor) * Math.max(width / map.backdrop.aspect, height)
   return Math.min(Math.min(height, MAX_STAGE_HEIGHT) / map.designHeight, span / map.minWidth, floorY / headroom(map))
 }
@@ -404,17 +417,21 @@ export function sceneUnit(map: SceneMap, { width, height }: { width: number; hei
 /**
  * Lays the map out on a `width` x `height` stage (CSS px): the props to draw and the engine scene. The backdrop covers
  * the whole stage and sets the floor line; the scene itself spans `region` (the whole stage by default), and its
- * coordinates start at the region's left edge (`SceneLayout.x` on the stage).
+ * coordinates start at the region's left edge (`SceneLayout.x` on the stage). `maxUnit` (a short chat's floor band,
+ * `AnticsStage.tsx`) caps the scene's own unit (`sceneUnit`), never raising it: the scene shrinks as a whole, its props,
+ * dooders and `STATION_GAP` by the same factor, while the backdrop, its floor line and the floor spread stay as they
+ * are, so every station the scene's own unit keeps still fits.
  */
-export function layoutScene(map: SceneMap, viewport: { width: number; height: number },
+export function layoutScene(map: SceneMap, viewport: { width: number; height: number; maxUnit?: number },
   region: { x: number; width: number } = { x: 0, width: viewport.width }): SceneLayout {
   const { height } = viewport
   const width = region.width
   const backdropHeight = Math.max(viewport.width / map.backdrop.aspect, height)
   const floorY = height - (1 - map.backdrop.floor) * backdropHeight
-  const unit = sceneUnit(map, viewport, width)
-  const spread = Math.max(unit, Math.min(1, width / map.minWidth))
-  const stage: Stage = { map, width, height, unit, spread, floorY, placed: new Map(), stations: [] }
+  const own = sceneUnit(map, viewport, width)
+  const unit = Math.min(own, viewport.maxUnit ?? own)
+  const spread = Math.max(own, Math.min(1, width / map.minWidth))
+  const stage: Stage = { map, width, height, unit, spread, gap: STATION_GAP * unit / own, floorY, placed: new Map(), stations: [] }
   for (const item of map.props) place(stage, item)
   // The herd spot's ground is read after each drop, so a herd on a dropped platform falls back to the floor.
   const herdOf = (): SurfacePoint => {

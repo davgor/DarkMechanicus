@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
-import { chatModelOptions, type ChatModelOption } from '../../../shared/agents/models'
+import { chatModelOptions, codexModelOptions, type ChatModelCatalog, type ChatModelOption } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
@@ -10,6 +10,7 @@ import { settle } from '../__mocks__/settle'
 import { AgentChat } from './AgentChat'
 import { ModelPicker } from './ModelPicker'
 import hostCatalog from '../../../main/agentChat/__fixtures__/omp/models.json'
+import codexGolden from '../../../main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
 
 /** The Windows host's catalog (omp 18.20.2): anthropic ×21 and openai-codex ×8. */
 const CATALOG = chatModelOptions(hostCatalog)
@@ -17,14 +18,21 @@ const ref = { folder: null, chatId: 'fixture-chat' }
 const OPUS_HIGH: AgentChatSnapshot = {
   items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [], model: 'anthropic/claude-opus-5-5', thinking: 'high'
 }
+/** The `models` golden's `model/list` (codex-cli 0.171.0-alpha.13.2), plus a hidden model `model/list` would leave out. */
+const CODEX_LIST = [
+  ...(codexGolden.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as { id?: number; result?: { data: unknown[] } })
+    .find((frame) => frame.id === 2)?.result?.data ?? []),
+  { model: 'gpt-secret', displayName: 'Secret', hidden: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }], isDefault: false }
+]
+const CODEX_ASTRA_LOW: AgentChatSnapshot = { ...OPUS_HIGH, model: 'gpt-6.2-astra', thinking: 'low' }
 
 afterEach(cleanup)
 
-async function mount({ status = 'idle', skitarii = true }: { status?: AgentChatSnapshot['status']; skitarii?: boolean } = {}) {
+async function mount({ status = 'idle', modelCatalog = 'omp' }: { status?: AgentChatSnapshot['status']; modelCatalog?: ChatModelCatalog | null } = {}) {
   const api = new FakeAgentChat()
   api.snapshotResult = { ok: true, data: { ...OPUS_HIGH, status } }
   api.modelsResult = { ok: true, data: CATALOG }
-  render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Skitarii" api={api} scheduler={new ManualScheduler()} skitarii={skitarii} />)
+  render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Skitarii" api={api} scheduler={new ManualScheduler()} modelCatalog={modelCatalog} />)
   await settle()
   return api
 }
@@ -171,7 +179,7 @@ it('opens from the keyboard, moves with the arrows, filters as the person types 
 })
 
 it('gives a Claude chat no model chip and reads no catalog for it', async () => {
-  const api = await mount({ skitarii: false })
+  const api = await mount({ modelCatalog: null })
   expect(screen.queryByRole('button', { name: /^Model: / })).toBe(null)
   expect(document.querySelector('.model-picker')).toBe(null)
   expect(api.callsOf('models')).toEqual([])
@@ -190,7 +198,7 @@ it('bounds the menu to the room above the chip inside the stage that scrolls it,
   api.modelsResult = { ok: true, data: CATALOG }
   // jsdom does not expand the `overflow` shorthand; the epic stage's `overflow: auto` computes to this in Chromium.
   render(<div className="preview-stage" style={{ overflowY: 'auto' }}>
-    <AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} skitarii />
+    <AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="omp" />
   </div>)
   await settle()
   fireEvent.click(chip())
@@ -225,6 +233,31 @@ function picker({ load, choose = vi.fn<Choose>(async () => ({ ok: true, data: nu
 }
 const ready = (...options: ChatModelOption[]): Load => async () => ({ ok: true, data: options })
 const defaultItem = (): HTMLElement => within(within(menu()).getByRole('group', { name: 'Default' })).getByRole('menuitemradio')
+
+it('reads an empty Codex catalog again when the menu opens (its app-server not ready yet), a non-empty one only once, and an empty omp one never', async () => {
+  const load = vi.fn<Load>()
+    .mockResolvedValueOnce({ ok: true, data: [] })
+    .mockResolvedValueOnce({ ok: true, data: [PLAIN] })
+  const choose = vi.fn<Choose>(async () => ({ ok: true, data: null }))
+  render(<ModelPicker state={{ model: 'plain', thinking: 'high', status: 'idle' }} load={load} choose={choose} catalog="codex" />)
+  await settle()
+  expect(load).toHaveBeenCalledTimes(1)
+  fireEvent.click(chip())
+  await settle()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(model('Plain')).toBeTruthy()
+  fireEvent.click(chip())
+  fireEvent.click(chip())
+  await settle()
+  expect(load).toHaveBeenCalledTimes(2)
+  cleanup()
+  const omp = vi.fn<Load>(async () => ({ ok: true, data: [] }))
+  picker({ load: omp })
+  await settle()
+  fireEvent.click(chip())
+  await settle()
+  expect(omp).toHaveBeenCalledTimes(1)
+})
 
 it('names the model by its id before the catalog arrives, and reads the catalog again on Retry or reopening after a failure', async () => {
   const load = vi.fn<Load>()
@@ -354,4 +387,82 @@ it('closes on a press outside the picker or Tab, not on a press inside, and on E
   fireEvent.click(chip())
   fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
   expect(screen.queryByRole('menu')).toBe(null)
+})
+
+describe('a Codex chat (catalog codex, fed by model/list)', () => {
+  const log = vi.fn<(line: string) => void>()
+  const codexCatalog = (): ChatModelOption[] => codexModelOptions(CODEX_LIST, log)
+
+  async function mountCodex(snapshot: AgentChatSnapshot = CODEX_ASTRA_LOW, options: ChatModelOption[] = codexCatalog()) {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot }
+    api.modelsResult = { ok: true, data: options }
+    render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Codex" api={api} scheduler={new ManualScheduler()} modelCatalog="codex" />)
+    await settle()
+    return api
+  }
+
+  it('renders the codex catalog flat in model/list order, without hidden models, the default marked and the bare id checked', async () => {
+    const api = await mountCodex()
+    expect(api.callsOf('models')).toEqual([[ref]])
+    expect(chipText()).toBe('GPT-6.2-Astra · Low')
+    fireEvent.click(chip())
+    expect(names('Codex')).toEqual(['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna'])
+    expect(within(menu()).queryByText('Secret')).toBe(null)
+    expect(within(menu()).queryByRole('menuitem', { name: 'More models' })).toBe(null)
+    expect(model('GPT-6.2-Sol').textContent).toContain('default')
+    expect(model('GPT-6.2-Astra').textContent).not.toContain('default')
+    expect(model('GPT-6.2-Astra').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('offers low through max, never ultra (logged instead), and picks a model and effort as one setModel with the codex provider and bare id', async () => {
+    const api = await mountCodex()
+    expect(log).toHaveBeenCalledWith('Codex model gpt-6.2-sol: efforts not offered in the chat (no thinking level carries them): ultra')
+    fireEvent.click(chip())
+    expect(efforts()).toEqual(['Low', 'Medium', 'High', 'XHigh', 'Max'].map((label) => ({ label, checked: label === 'Low' ? 'true' : 'false' })))
+    fireEvent.click(model('GPT-6-Luna'))
+    // The chat's own effort stays checked when the new model takes it.
+    expect(efforts().find((entry) => entry.checked === 'true')?.label).toBe('Low')
+    fireEvent.click(effort('XHigh'))
+    await settle()
+    expect(api.callsOf('setModel')).toEqual([[{ ...ref, provider: 'codex', modelId: 'gpt-6-luna', effort: 'xhigh' }]])
+    expect(chipText()).toBe('GPT-6-Luna · XHigh')
+  })
+
+})
+
+describe('a Codex chat: default efforts and the kept list', () => {
+  const log = vi.fn<(line: string) => void>()
+  async function mountCodex(snapshot: AgentChatSnapshot = CODEX_ASTRA_LOW, options: ChatModelOption[] = codexModelOptions(CODEX_LIST, log)) {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot }
+    api.modelsResult = { ok: true, data: options }
+    render(<AgentChat {...ref} agentLabel="Magos" agentChip="Magos · Codex" api={api} scheduler={new ManualScheduler()} modelCatalog="codex" />)
+    await settle()
+    return api
+  }
+
+  it('starts a model on its own default effort when the chat has none', async () => {
+    await mountCodex({ ...CODEX_ASTRA_LOW, model: null, thinking: null })
+    expect(chipText()).toBe('Default')
+    fireEvent.click(chip())
+    fireEvent.click(model('GPT-6-Luna'))
+    // `defaultReasoningEffort`: medium for GPT-6-Luna, low for GPT-6.2-Sol.
+    expect(efforts().find((entry) => entry.checked === 'true')?.label).toBe('Medium')
+    fireEvent.click(model('GPT-6.2-Sol'))
+    expect(efforts().find((entry) => entry.checked === 'true')?.label).toBe('Low')
+  })
+
+  it('shows the cached list on an idle chip after a relaunch, and only the CLI default with no list kept yet', async () => {
+    await mountCodex({ ...CODEX_ASTRA_LOW, status: 'exited' })
+    expect(chipText()).toBe('GPT-6.2-Astra · Low')
+    fireEvent.click(chip())
+    expect(names('Codex')).toHaveLength(8)
+    cleanup()
+    await mountCodex({ ...CODEX_ASTRA_LOW, status: 'exited', model: null, thinking: null }, [])
+    expect(chipText()).toBe('Default')
+    fireEvent.click(chip())
+    await settle()
+    expect(within(menu()).getByText('No models are available.')).toBeTruthy()
+  })
 })

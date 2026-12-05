@@ -4,7 +4,7 @@
  * - a live chat: its own session, `get_available_models` over the RPC stdin it already owns (`ompRequest`), which
  *   names exactly the providers that process is signed into;
  * - before a chat starts (New chat, Start run), or a chat that is not running: `omp models --json`, run through the
- *   registered executable as the GUI launch runs it (`windowsAgentProgram`: an npm shim followed to its script, never
+ *   registered executable as the GUI launch runs it (`stdioAgentProgram`: an npm shim followed to its script, never
  *   cmd.exe), argv only with no shell, stopped after `CATALOG_TIMEOUT_MS`, and cached for `CATALOG_CACHE_MS` per
  *   executable path and version unless the caller asks for a refresh.
  */
@@ -13,7 +13,7 @@ import { chatModelOptions, type ChatModelOption } from '../../shared/agents/mode
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import type { ChatRef } from '../agents/chatStore'
 import type { ProcessRunner } from '../desktop/agentProbe'
-import { windowsAgentProgram } from '../terminals/terminalLaunchSpec'
+import { stdioAgentProgram } from '../terminals/terminalLaunchSpec'
 import type { AgentChatSessions } from './agentChatSessions'
 
 export const CATALOG_TIMEOUT_MS = 15_000
@@ -66,7 +66,7 @@ export function createOmpModels(deps: OmpModelsDeps): OmpModels {
   const cache = new Map<string, { at: number; options: ChatModelOption[] }>()
 
   async function listCatalog(agent: AgentView): Promise<ChatModelOption[]> {
-    const program = windowsAgentProgram(agent, deps.env, deps.platform)
+    const program = stdioAgentProgram(agent, deps.env, deps.platform)
     const outcome = await deps.run({ file: program.file, args: [...program.leading, ...CATALOG_ARGS], verbatimArguments: false }, CATALOG_TIMEOUT_MS, MAX_CATALOG_CHARS)
     if (outcome.kind === 'timed_out') throw new DomainError('timeout', `OMP did not list its models within ${CATALOG_TIMEOUT_MS / 1000} seconds.`)
     if (outcome.kind === 'spawn_failed') throw new DomainError('operation_unavailable', 'OMP did not start to list its models.')

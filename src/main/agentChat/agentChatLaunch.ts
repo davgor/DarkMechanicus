@@ -1,11 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { DomainError } from '../../core/errors'
 import type { ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
-import { isSafeModelId } from '../../shared/agents/models'
+import { CODEX_EFFORTS, isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { pinnedCliScript } from '../terminals/dmLauncher'
 import { terminalEnv } from '../terminals/terminalEnv'
 import type { TerminalFiles } from '../terminals/terminalFiles'
-import { windowsAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
+import { stdioAgentProgram, type TerminalLaunchInput } from '../terminals/terminalLaunchSpec'
+import { CODEX_CONTAINMENT_ARGS, CODEX_DISABLED_PLUGIN_IDS } from './codexContainment'
 
 export interface AgentChatLaunchInput {
   /** Main prepares these facts: Claude uses claudeSessionExists; OMP uses ompSessionId(paths.omp.sessionDir). */
@@ -32,8 +34,30 @@ export interface AgentChatLaunchSpec {
   env: Record<string, string>
   sessionId: string | null
   resumed: boolean
-  protocol: 'omp' | 'claude'
+  protocol: 'omp' | 'claude' | 'codex'
   firstMessage: string | null
+  /** A Codex launch's thread and turn params (`codexThreadFor`); absent for every other kind. */
+  codexThread?: CodexThreadSpec
+}
+
+/**
+ * What main sends Codex over the protocol: `thread/start` or `thread/resume`, and the containment fields of every
+ * `turn/start`. Consumers read it as `NonNullable<AgentChatLaunchSpec['codexThread']>`.
+ */
+interface CodexThreadSpec {
+  /** The stored thread id: `thread/resume` with `excludeTurns: true` (DM keeps its own transcript); null: `thread/start`. */
+  threadId: string | null
+  excludeTurns: boolean
+  cwd: string
+  sandbox: 'workspace-write'
+  approvalPolicy: 'on-request'
+  approvalsReviewer: 'user'
+  developerInstructions: string
+  /** Sent on every `turn/start` (`thread/start` ignores it; `docs/reports/codex-app-server.md`, correction 2). */
+  disabledPluginIds: string[]
+  /** The stored bare Codex model id, or null for Codex's default. */
+  model: string | null
+  effort: string | null
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -49,17 +73,24 @@ function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
   })
 }
 
+/** Claude gets a session id up front; OMP and Codex resume a stored one (Codex's thread id: a stored id means `thread/resume`). */
 function sessionFor(input: AgentChatLaunchInput): Pick<AgentChatLaunchSpec, 'sessionId' | 'resumed'> {
   const { chat } = input
   const storedId = chat.sessionId !== null && UUID.test(chat.sessionId) ? chat.sessionId : null
-  const resumed = chat.sessionStarted && storedId !== null
+  const resumed = storedId !== null && (chat.sessionStarted || input.agent.kind === 'codex')
   const sessionId = input.agent.kind === 'claude' ? storedId ?? input.newSessionId() : resumed ? storedId : null
   if (sessionId !== null && !UUID.test(sessionId)) throw new DomainError('invalid_input', 'The launch session id must be a UUID.')
   return { sessionId, resumed }
 }
 
+/** The stored model as it may reach the agent: null when there is none, it is `default`, or it fails the check. */
+function usableModel(model: string | null): string | null {
+  return model !== null && model !== 'default' && isSafeModelId(model) ? model : null
+}
+
 function modelArgs(model: string | null): string[] {
-  return model !== null && model !== 'default' && isSafeModelId(model) ? ['--model', model] : []
+  const usable = usableModel(model)
+  return usable === null ? [] : ['--model', usable]
 }
 
 function claudeArgs(paths: TerminalFiles, model: string | null, sessionId: string, resumed: boolean): string[] {
@@ -90,22 +121,40 @@ function firstMessageFor(input: AgentChatLaunchInput, resumed: boolean): string 
   return chat.firstPrompt ?? input.kickoff
 }
 
-/** Main-only, shell-free launch builder. No files are written and no process is started here. */
+/**
+ * The params of Codex's `thread/start` (or `thread/resume` with `excludeTurns`) and every `turn/start`. Approvals
+ * always go to the person in the dock (`approvalsReviewer: 'user'`, never `auto_review`); the instructions travel
+ * in the protocol, never in argv.
+ */
+function codexThreadFor(paths: TerminalFiles, cwd: string, chat: Pick<ChatRecord, 'model' | 'thinking'>, threadId: string | null): CodexThreadSpec {
+  const model = usableModel(chat.model)
+  return {
+    threadId, excludeTurns: threadId !== null, cwd, sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'user',
+    developerInstructions: readFileSync(paths.instructions, 'utf8'), disabledPluginIds: [...CODEX_DISABLED_PLUGIN_IDS], model,
+    effort: chat.thinking && CODEX_EFFORTS[chat.thinking] ? chat.thinking : null
+  }
+}
+
+/**
+ * Main-only, shell-free launch builder. No files are written and no process is started here; a Codex launch reads the
+ * instructions file `writeTerminalFiles` wrote, for its `developerInstructions`.
+ */
 export function agentChatLaunch(input: AgentChatLaunchInput): AgentChatLaunchSpec {
   const { chat, agent, paths, platform } = input
   if (chat.agent !== agent.id) throw new DomainError('invalid_input', 'The chat and launch agent do not match.')
   const protocol = agent.kind
-  if (protocol !== 'claude' && protocol !== 'omp') throw new DomainError('invalid_input', 'This agent has no GUI protocol.')
+  if (protocol !== 'claude' && protocol !== 'omp' && protocol !== 'codex') throw new DomainError('invalid_input', 'This agent has no GUI protocol.')
   pinnedCliScript(input.grant, input.reach === undefined ? input.folder : null)
   const cwd = input.repairCheckout ?? input.folder
   const env = environmentFor(input)
-  const program = windowsAgentProgram(agent, env, platform, input.shimFs)
+  const program = stdioAgentProgram(agent, env, platform, input.shimFs)
   const { sessionId, resumed } = sessionFor(input)
   const args = protocol === 'claude'
     ? claudeArgs(paths, chat.model, sessionId!, resumed)
-    : ompArgs(paths, cwd, chat, sessionId)
+    : protocol === 'omp' ? ompArgs(paths, cwd, chat, sessionId) : ['app-server', ...CODEX_CONTAINMENT_ARGS]
   return {
     file: program.file, args: [...program.leading, ...args], cwd, env, sessionId, resumed, protocol,
-    firstMessage: firstMessageFor(input, resumed)
+    firstMessage: firstMessageFor(input, resumed),
+    ...(protocol === 'codex' ? { codexThread: codexThreadFor(paths, cwd, chat, sessionId) } : {})
   }
 }

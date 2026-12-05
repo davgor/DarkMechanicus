@@ -217,6 +217,25 @@ export async function getAgentAuthStatus(
   return 'state' in run ? run : interpretStatus(kind, run.outcome)
 }
 
+/**
+ * The status of a connected agent's program as it is installed now: `currentPath` first (a Codex Desktop row is
+ * re-resolved, `currentCodexPath`), then the status command. An agent whose program cannot be found is `unknown`
+ * with that reason; its stale path is never run.
+ */
+export async function getCurrentAgentAuthStatus(
+  agent: BuiltInAgentView,
+  currentPath: (agent: AgentView) => Promise<string>,
+  deps: AgentProbeDeps
+): Promise<AgentAuthStatus> {
+  let executablePath: string
+  try {
+    executablePath = await currentPath(agent)
+  } catch (error) {
+    return unknown(error instanceof Error ? error.message : String(error))
+  }
+  return getAgentAuthStatus(agent.kind, executablePath, deps)
+}
+
 async function runStatusCommand(
   kind: BuiltInAgentKind,
   executablePath: string,

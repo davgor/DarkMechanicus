@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { contrastSet } from '../../../../scripts/antics/check-atlas.mjs'
+import { contrastSet, MIN_SCENE_UNIT as CONTRAST_MIN_UNIT } from '../../../../scripts/antics/check-atlas.mjs'
 import { blurredDisplay, paneTheme, type BlurredDisplayResult, type ContrastLayer } from '../../../../scripts/antics/contrast.mjs'
 import sceneJson from '../assets/antics/scene/scene.json'
 import downscale from '../assets/antics/downscale.json'
-import { loadSceneMap, MAX_STAGE_HEIGHT } from './sceneMap'
+import { loadSceneMap, MAX_STAGE_HEIGHT, MIN_SCENE_UNIT } from './sceneMap'
 
 /**
  * The glass over the Antics scene keeps its text readable (revision 24's blurred-display rule, scripts/antics/contrast.mjs):
@@ -79,6 +79,37 @@ describe('the Antics glass: tint and blur while Antics is on', () => {
     expect(stageCss).not.toMatch(/scrim/i)
     expect(rule(stageCss, '.antics-stage')['background-color']).toBe('var(--bg)')
   })
+
+  it('sets the turn activity line and its Stop button over the scene on plates of the Antics glass, every text at 4.5:1', () => {
+    // DM-1176: the floor rests on the composer, so the activity line above it stands over the scene's props and dooders.
+    const chatCss = readFileSync(join(RENDERER, 'agentChat', 'agentChat.css'), 'utf8')
+    const plate = rule(chatCss, ":where(.agent-chat, .eap)[data-backdrop='antics'] .turn-activity > :is(span, .btn)")
+    expect(plate.background).toBe('var(--glass-bg)')
+    expect(plate['backdrop-filter']).toBe('blur(var(--glass-blur)) saturate(1.2)')
+    // The plate's tint is the surface's --glass-bg, the Antics pane tint the proof below holds --ink and --muted under.
+    expect(rgba(resolve(antics['--glass-bg']))).toEqual(theme.pane)
+    // The Stop button (a transparent .btn) shows --ink on that plate; the line's text is --muted or, stalled, --accent.
+    expect(rule(STYLES, '.btn').color).toBe('var(--ink)')
+    // One pass judges both: the set always judges --ink, and --accent stands in for --muted. Decoding and blurring every
+    // sheet is the slow part (two passes took 47 s to 71 s on CI against a 60 s bound), so it runs once.
+    const accent = /--accent:\s*#([0-9a-f]{6});/.exec(STYLES)![1]!
+    const colour = { r: parseInt(accent.slice(0, 2), 16), g: parseInt(accent.slice(2, 4), 16), b: parseInt(accent.slice(4, 6), 16), a: 1 }
+    const plated = contrastSet({ root: ROOT, theme: { ...theme, muted: colour }, scrim: 0 })
+    expect(plated.passes).toBe(true)
+    expect(plated.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    expect(['--ink', '--muted']).toContain(plated.worst.text)
+  }, 60_000)
+})
+
+describe('the contrast set at the smallest scene unit', () => {
+  it(`holds at the smallest scene unit too (MIN_SCENE_UNIT, ${MIN_SCENE_UNIT} px): a short stage's shrunk props and dooders`, () => {
+    // DM-1106: a short chat's floor band shrinks the scene down to MIN_SCENE_UNIT; the set is judged there as well.
+    expect(CONTRAST_MIN_UNIT).toBe(MIN_SCENE_UNIT)
+    const smallest = contrastSet({ root: ROOT, theme, scrim: 0, scale: MIN_SCENE_UNIT * 100 / downscale.recipe.actorCellCss })
+    expect(smallest.passes).toBe(true)
+    expect(smallest.worst.contrast).toBeGreaterThanOrEqual(4.5)
+    for (const layer of smallest.layers) expect(layer.passes, layer.name).toBe(true)
+  }, 60_000)
 })
 
 describe('the contrast set at its largest display size', () => {

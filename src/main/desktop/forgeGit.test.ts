@@ -4,14 +4,20 @@ import { seedForgeFixture } from '../../test/forgeFixture'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createGitRunner, type GitRunner } from '../git/runner'
 import { FORGE_GIT_MAINTENANCE, ForgeGit } from './forgeGit'
 import { ensureForgeDirections } from './forgeDirections'
 import { createForge, githubRemote, parseForge } from './forgeManifest'
 
 const cleanups: Array<() => void> = []
-afterEach(() => { while (cleanups.length) cleanups.pop()?.() })
+// The code under test's git (a sync's commit, fetch, merge and push into a local bare origin) writes thrown-away
+// repositories, as the fixtures' `gitIn` does: no hardware flush, about 56 of them per sync test otherwise.
+beforeEach(() => { vi.stubEnv('GIT_TEST_FSYNC', '0') })
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()?.()
+  vi.unstubAllEnvs()
+})
 
 function repositoryPair() {
   const scratch = scratchDir('forge-git-')

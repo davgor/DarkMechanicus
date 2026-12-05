@@ -508,7 +508,7 @@ describe('watch only', () => {
   async function watch(status: 'idle' | 'busy' = 'idle') {
     const api = new FakeAgentChat()
     api.snapshotResult = { ok: true, data: { ...agentChatScenarios.streaming.snapshot, status, pending: question } }
-    render(<AgentChat {...ref} agentLabel="Acolyte" api={api} scheduler={new ManualScheduler()} rail="toggle" skitarii watchOnly />)
+    render(<AgentChat {...ref} agentLabel="Acolyte" api={api} scheduler={new ManualScheduler()} rail="toggle" modelCatalog="omp" watchOnly />)
     await settle()
     return api
   }

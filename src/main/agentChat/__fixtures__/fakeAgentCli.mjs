@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
+import { codexMode, codexPersona, codexRun } from './fakeCodex.mjs'
 import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
 const argv = process.argv.slice(2)
@@ -16,16 +17,18 @@ const option = (name) => argv[argv.indexOf(name) + 1]
 const outputFormat = argv.includes('--output-format') ? option('--output-format') : ''
 const arbiter = argv.includes('-p') && (outputFormat === 'json' || argv.includes('--no-tools'))
 const protocol = outputFormat === 'json' || outputFormat === 'stream-json' ? 'claude' : 'omp'
-const mode = argv.includes('--version') ? 'version'
+let mode = argv.includes('--version') ? 'version'
   : (argv[0] === 'auth' && argv[1] === 'status') || (argv[0] === 'usage' && argv.includes('--json')) ? 'auth'
     : argv[0] === 'models' && argv.includes('--json') ? 'models'
     : arbiter ? 'arbiter'
       : argv.includes('--mode') && ['rpc-ui', 'rpc'].includes(option('--mode')) ? 'omp'
         : argv.includes('-p') && outputFormat === 'stream-json' ? 'claude' : 'tui'
+/** A Codex subcommand runs as its own mode (`fakeCodex.mjs`), `login status` as `auth`; every other line as above. */
+mode = codexMode(argv) ?? mode
 /**
  * The CLI this run plays: OMP for an rpc-ui (or rpc) run, for OMP's own auth probe (`usage --json`) and model list
  * (`models --json`), and for any run of a `fake-omp` shim, which sets FAKE_AGENT_PERSONA so `--version` names OMP;
- * Claude Code otherwise.
+ * Claude Code otherwise. A Codex run (`codexPersona`) never reads it: the launch log records its persona as `codex`.
  */
 const persona = mode === 'omp' || argv[0] === 'usage' || mode === 'models' || process.env.FAKE_AGENT_PERSONA === 'omp' ? 'omp' : 'claude'
 const root = dirname(fileURLToPath(import.meta.url))
@@ -40,7 +43,7 @@ const log = (extra = {}) => {
   if (process.env.FAKE_AGENT_LOG) {
     const token = process.env.DM_SESSION_TOKEN
     appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify({
-      mode, persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
+      mode, persona: codexPersona(argv, process.env) ?? persona, pid: process.pid, at: Date.now(), argv, cwd: process.cwd(),
       env: { DM_SESSION_TOKEN: token === undefined ? 'absent' : 'present' },
       grantHash: token === undefined ? null : createHash('sha256').update(token.trim()).digest('hex'), ...extra,
     })}\n`)
@@ -979,6 +982,12 @@ if (mode === 'arbiter') {
   }
 } else {
   log()
+  const io = { input: process.stdin, write: emit, stderr: (text) => process.stderr.write(text), exit: (code) => { process.exitCode = code } }
+  ;(codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
+}
+
+/** Every run but the arbiter's and Codex's (`fakeCodex.mjs`). */
+function runCli() {
   const loggedIn = process.env.FAKE_AGENT_SIGNED_OUT !== '1'
   if (mode === 'version') {
     emit(persona === 'omp' ? 'omp/18.16.0' : '2.1.329 (Claude Code)')

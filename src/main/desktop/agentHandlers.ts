@@ -12,6 +12,7 @@ import { AGENT_KINDS, agentIdSchema } from '../../shared/desktop/agentKinds'
 import type { AgentDownloadResult, AgentFindResult, AgentView, BuiltInAgentKind } from '../../shared/desktop/api'
 import { DOWNLOADABLE_AGENT_KINDS, type DownloadableAgentKind } from './agentInstallRecipes'
 import type { AgentProbeResult } from './agentProbe'
+import type { CodexLocation } from './codexLocator'
 import type { AgentRegistry } from './agentRegistry'
 import type { CustomAgents } from './customAgent'
 
@@ -40,8 +41,10 @@ export interface AgentHandlerDeps {
   customAgents: CustomAgents
   /** Ends the live chat processes of an agent that was removed (`SessionManager.endAgentSessions`). */
   endAgentSessions: (id: AgentView['id']) => Promise<void>
-  /** Native file dialog for the kind's executable; null when the person cancels. The only source of a path to run. */
+  /** Native file dialog for the kind's executable; null when the person cancels. The only source of a path to run besides `locateCodex`. */
   pickExecutable: (kind: BuiltInAgentKind) => Promise<string | null>
+  /** Codex on PATH, in the Desktop app or where its installer puts it (`locateCodex`, wired in main); never a renderer path. */
+  locateCodex: () => Promise<CodexLocation | null>
   /** Runs the executable's version flag and says whether it is that kind's CLI (`probeAgent`, wired in main). */
   probeAgent: (kind: BuiltInAgentKind, executablePath: string) => Promise<AgentProbeResult>
   /** Confirms, downloads, installs, probes and stores a kind's CLI (`createAgentInstaller`, wired in main). Owns the source URL, command and location. */
@@ -59,9 +62,26 @@ export interface AgentHandlers {
   downloadAgent(kind: unknown): Promise<AgentDownloadResult>
 }
 
+/**
+ * Codex found without a dialog, verified: only while no Codex is connected (detection never replaces a row), and
+ * null when nothing is found or what was found is not Codex, so the dialog opens as before.
+ */
+async function detectCodex(deps: AgentHandlerDeps): Promise<AgentFindResult | null> {
+  if (deps.agents.get('codex') !== null) return null
+  const found = await deps.locateCodex()
+  if (found === null) return null
+  const probe = await deps.probeAgent('codex', found.path)
+  if (!probe.ok) return null
+  return { outcome: 'connected', agent: deps.agents.upsert({ kind: 'codex', executablePath: found.path, version: probe.version, connectedVia: 'found' }) }
+}
+
 /** Picks, verifies, and only then stores: a cancelled or refused pick leaves the registry as it was. */
 async function findAgent(deps: AgentHandlerDeps, input: unknown): Promise<AgentFindResult> {
   const kind = parseInput(agentKindSchema, input, 'agent kind')
+  const detected = kind === 'codex' ? await detectCodex(deps) : null
+  if (detected !== null) {
+    return detected
+  }
   const executablePath = await deps.pickExecutable(kind)
   if (executablePath === null) {
     return { outcome: 'cancelled' }

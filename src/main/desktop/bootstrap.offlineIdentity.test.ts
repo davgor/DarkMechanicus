@@ -4,7 +4,9 @@ import { expect, it, vi } from 'vitest'
 import { GITHUB_ACCOUNT_CHANGED_CHANNEL } from '../../shared/github/api'
 import type * as GhCli from '../github/ghCli'
 import { bridgeFixture, desktop, logged } from './__mocks__/desktopBridgeFixture'
+import type { ProbeLaunch } from './agentProbe'
 import type * as AgentProbeNode from './agentProbeNode'
+import { APPX_QUERY_ARGS } from './codexLocator'
 
 const gh = vi.hoisted(() => ({
   exists: vi.fn<(path: string) => boolean>(() => false),
@@ -19,9 +21,13 @@ vi.mock('../github/ghCli', async original => ({
   runGhProcess: gh.run
 }))
 
+// Finding Codex first asks Windows for the Codex Desktop package: no package is installed here. Nothing else may run.
 vi.mock('./agentProbeNode', async original => ({
   ...await original<typeof AgentProbeNode>(),
-  runProcess: async () => { throw new Error('Unexpected agent process') }
+  runProcess: async (launch: ProbeLaunch) => {
+    if (launch.args.join('\n') === APPX_QUERY_ARGS.join('\n')) return { kind: 'exited', exitCode: 0, output: '' }
+    throw new Error('Unexpected agent process')
+  }
 }))
 
 const accountFile = 'github-account.json'

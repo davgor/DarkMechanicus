@@ -26,7 +26,8 @@ import { isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { windowsProgramKind } from '../desktop/agentProbe'
 import { planShimLaunch } from '../agents/shimLaunch'
-import { readShimFile, resolveAgentExecutable, SHIM_HELP } from './agentExecutable'
+import { CODEX_CONTAINMENT_ARGS } from '../agentChat/codexContainment'
+import { CODEX_SHIM_HELP, readShimFile, resolveAgentExecutable, SHIM_HELP } from './agentExecutable'
 import type { ReachTarget } from '../agents/chatReach'
 import { pinnedCliScript } from './dmLauncher'
 import { LOGIN_ARGS } from '../desktop/agentAuth'
@@ -108,6 +109,8 @@ type Placeholder = (typeof PLACEHOLDERS)[number]
 const ABSOLUTE_WINDOWS_FOLDER = /^(?:[A-Za-z]:\\|\\\\)/
 const NO_NODE_HELP =
   "Claude Code's npm shim runs a script with node.exe, and none was found beside it or on Path. Connect claude.exe instead (the native installer puts it in %USERPROFILE%\\.local\\bin)."
+const CODEX_CONTAINED_HELP =
+  'Dark Mechanicus cannot start Codex contained through that .cmd file. Connect codex.exe instead: Find connects the one the Codex Desktop app bundles, or the npm codex.cmd shim.'
 
 const nodeShimFs: ShimFs = {
   readFile: readShimFile,
@@ -209,11 +212,25 @@ function autonomousLaunch(context: KindContext): KindLaunch {
   }
 }
 
-/** Codex and Cursor: flags inferred in the design (neither CLI is installed where it was written). */
+/**
+ * Codex: contained like the GUI launch (`CODEX_CONTAINMENT_ARGS`), and `--no-daemon`, so it never attaches to or
+ * leaves behind a shared background server that would outlive `taskkill /t` and run with another config. A
+ * `codex.cmd` that is not an npm shim (`viaShim`) is refused: the containment list holds a quote, which one cmd.exe
+ * parse cannot carry, and Codex never starts uncontained.
+ */
 function codexLaunch(context: KindContext): KindLaunch {
+  if (context.viaShim) {
+    throw new DomainError('invalid_input', CODEX_CONTAINED_HELP)
+  }
   const resumed = context.sessionStarted ? context.sessionId : null
   return {
-    args: [...(resumed === null ? ['-C', context.folder] : ['resume', resumed]), ...(context.model === null ? [] : ['-m', context.model])],
+    args: [
+      ...(resumed === null ? ['-C', context.folder] : ['resume']),
+      ...CODEX_CONTAINMENT_ARGS,
+      '--no-daemon',
+      ...(context.model === null ? [] : ['-m', context.model]),
+      ...(resumed === null ? [] : [resumed])
+    ],
     pasteFirst: firstPrompt(context, resumed !== null),
     kickoffIn: routeOf(kickoffFor(context, resumed !== null), 'paste'),
     sessionId: resumed,
@@ -221,6 +238,7 @@ function codexLaunch(context: KindContext): KindLaunch {
   }
 }
 
+/** Cursor: flags inferred in the design (the CLI is not installed where it was written). */
 function cursorLaunch(context: KindContext): KindLaunch {
   const resumed = context.sessionStarted ? context.sessionId : null
   return {
@@ -320,12 +338,19 @@ function shimNode(shimPath: string, env: TerminalLaunchInput['env'], shimFs: Shi
 /** What choosing the program and building its line reads: the agent's program, main's environment, the platform. */
 type ProgramInput = Pick<TerminalLaunchInput, 'env' | 'platform' | 'shimFs'> & { agent: Pick<AgentView, 'kind' | 'executablePath'> }
 
-/** Claude and OMP npm shims are followed to their program; one that is not an npm shim is never started through cmd.exe. */
+/** The kinds whose npm `.cmd` shims are followed to their program, and those of them whose other `.cmd`s are refused. */
+const FOLLOWS_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, omp: true, codex: true }
+const REFUSES_SHIMS: Partial<Record<AgentView['kind'], true>> = { claude: true, omp: true }
+
+/**
+ * Claude, OMP and Codex npm shims are followed to their program. A Claude or OMP `.cmd` that is not an npm shim is
+ * never started through cmd.exe; a Codex one comes back `viaShim`, and `codexLaunch` refuses it (its containment
+ * cannot cross cmd.exe).
+ */
 function windowsProgram(input: ProgramInput): Program {
   const shimFs = input.shimFs ?? nodeShimFs
   const { executablePath } = input.agent
-  const followsShims = input.agent.kind === 'claude' || input.agent.kind === 'omp'
-  const path = followsShims ? resolveAgentExecutable(executablePath, 'win32', shimFs.readFile) : executablePath
+  const path = FOLLOWS_SHIMS[input.agent.kind] === true ? resolveAgentExecutable(executablePath, 'win32', shimFs.readFile) : executablePath
   if (path !== executablePath && path.toLowerCase().endsWith('.js')) {
     return { file: shimNode(executablePath, input.env, shimFs), leading: [path], viaShim: false }
   }
@@ -333,15 +358,15 @@ function windowsProgram(input: ProgramInput): Program {
   if (kind === null) {
     throw new DomainError('invalid_input', 'That file is not a program Windows can run (.exe or .cmd).')
   }
-  if (followsShims && kind === 'shim') {
+  if (REFUSES_SHIMS[input.agent.kind] === true && kind === 'shim') {
     throw new Error(SHIM_HELP)
   }
   return { file: path, leading: [], viaShim: kind === 'shim' }
 }
 
 /**
- * The shell-free program shared by terminal, GUI and arbiter launches. Claude and OMP never come back `viaShim`
- * (their shims are followed or refused); callers of other kinds must refuse `viaShim` for stdio.
+ * The shell-free program shared by terminal, GUI and arbiter launches. Claude, OMP and Codex npm shims are followed;
+ * Claude and OMP never come back `viaShim` (other shims are refused). Stdio launches use `stdioAgentProgram`.
  */
 export function windowsAgentProgram(
   agent: ProgramInput['agent'],
@@ -350,6 +375,20 @@ export function windowsAgentProgram(
   shimFs?: ShimFs
 ): Program {
   return platform === 'win32' ? windowsProgram({ agent, env, platform, shimFs }) : { file: agent.executablePath, leading: [], viaShim: false }
+}
+
+/** The program a GUI or arbiter launch runs over stdio, which a `.cmd` going through cmd.exe cannot carry: `viaShim` is refused. */
+export function stdioAgentProgram(
+  agent: ProgramInput['agent'],
+  env: ProgramInput['env'],
+  platform: NodeJS.Platform,
+  shimFs?: ShimFs
+): Program {
+  const program = windowsAgentProgram(agent, env, platform, shimFs)
+  if (program.viaShim) {
+    throw new DomainError('invalid_input', agent.kind === 'codex' ? CODEX_SHIM_HELP : 'Dark Mechanicus cannot run that .cmd file outside a terminal.')
+  }
+  return program
 }
 
 /** The chat's model as it may go on a command line: null when there is none, or when it fails the check. */

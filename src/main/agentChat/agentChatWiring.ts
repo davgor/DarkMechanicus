@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import type { ChatPushEvent } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { formatCallsign, rootCallsignOf } from '../../shared/agents/callsign'
-import type { AgentId } from '../../shared/desktop/api'
+import type { AgentId, AgentView } from '../../shared/desktop/api'
 import type { ActivityBindings } from '../agents/activityBindings'
 import type { ChatRef } from '../agents/chatStore'
 import type { SitePromptEvent } from '../browser/browserHost'
@@ -24,7 +24,7 @@ import { readArbiterContext, ticketKeyOfAttempt, type ArbiterReads } from '../ma
 import { registerNeverArbitrate, type ArbitrationInput } from '../magos/arbitrationRules'
 import type { NotificationEvent } from '../notify/notifier'
 import { endingTerminals, type TerminalSessions } from '../terminals/terminalSessions'
-import type { AgentChatSessions, AgentChatSessionsDeps } from './agentChatSessions'
+import { startsNewCodexThread, type AgentChatSessions, type AgentChatSessionsDeps } from './agentChatSessions'
 import type { AttentionEvent } from './pendingPrompts'
 import { createPromptArbitration } from './promptArbitration'
 
@@ -278,18 +278,23 @@ export function releasingChatOwners(
 /** The button the person clicks to stop a live terminal; Cancel (index 0) is the default and the escape answer. */
 const STOP_BUTTON = 1
 
-/** The native confirmation for an explicit terminal→GUI switch: a live terminal's busy state is never inferred. */
-function terminalStopDialog(chat: ChatRecord): MessageBoxOptions {
-  return {
-    type: 'warning',
+/**
+ * The native confirmation for an explicit terminal→GUI switch: a live terminal's busy state is never inferred. A legacy
+ * terminal Codex chat (no stored thread id) cannot carry its terminal session over: the GUI starts a new Codex thread.
+ */
+function terminalStopDialog(chat: ChatRecord, newCodexThread: boolean): MessageBoxOptions {
+  const choice = newCodexThread ? {
+    title: 'Switch to the GUI on a new Codex thread?',
+    message: `Continue "${chat.title}" in the GUI on a new Codex thread?`,
+    detail: 'A new Codex thread starts in the GUI: the terminal history does not carry over. A running terminal is stopped, and any work the agent is doing in it right now may be interrupted.',
+    stop: 'Start new thread and switch'
+  } : {
     title: 'Stop the terminal and switch to the GUI?',
     message: `Stop the running terminal of "${chat.title}" and continue in the GUI?`,
     detail: 'Any work the agent is doing in the terminal right now may be interrupted. The same session is kept: the GUI resumes the conversation where the terminal left it.',
-    buttons: ['Cancel', 'Stop terminal and switch'],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true
+    stop: 'Stop terminal and switch'
   }
+  return { type: 'warning', title: choice.title, message: choice.message, detail: choice.detail, buttons: ['Cancel', choice.stop], defaultId: 0, cancelId: 0, noLink: true }
 }
 
 interface NativeConfirmationDeps<S, W> {
@@ -297,6 +302,8 @@ interface NativeConfirmationDeps<S, W> {
   windowFor(sender: S): W | null
   /** Electron's `dialog.showMessageBox`, modal to `window`. */
   showMessageBox(window: W, options: MessageBoxOptions): Promise<{ response: number }>
+  /** The chat's agent kind, so a legacy terminal Codex chat's dialog says a new thread starts; omitted, none does. */
+  agentKind?(chat: ChatRecord): AgentView['kind'] | undefined
 }
 
 /**
@@ -309,7 +316,7 @@ export function nativeTerminalStopConfirmation<S, W>(deps: NativeConfirmationDep
     try {
       const window = deps.windowFor(sender)
       if (window === null) return false
-      const { response } = await deps.showMessageBox(window, terminalStopDialog(chat))
+      const { response } = await deps.showMessageBox(window, terminalStopDialog(chat, startsNewCodexThread(chat, deps.agentKind?.(chat))))
       return response === STOP_BUTTON
     } catch {
       return false
