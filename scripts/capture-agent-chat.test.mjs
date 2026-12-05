@@ -575,7 +575,7 @@ function passingAnticsStates() {
       bubbleBehindPane: BEHIND_PANE }),
     ...sized('antics-bubble-behind-pane-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS, bubble: BUBBLE,
       bubbleBehindPane: BEHIND_PANE }),
-    ...sized('antics-bubble-menu', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
+    ...sized('antics-bubble-menu', { ...chat, bubble: BUBBLE, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
     ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
     ...sized('antics-still', { ...chat, glass: { ...GLASS, card: null, transcript: ANTICS_PANE },
       antics: { ...CAST, paused: 'true', frames: 0, frameMs: null }, backdrop: STILL }),
@@ -1358,6 +1358,9 @@ describe('capture-agent-chat: a bubble behind the panes and under an open menu (
       .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
     expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
     expect(with_(null)).toHaveLength(2)
+    // The bubble under the menu sits in its layer behind the glass, as in every bubble state.
+    expect(validateObservations('antics-bubble-menu-1024', { ...record, observations: { ...record.observations,
+      bubble: { ...BUBBLE, layer: { ...BUBBLE.layer, zIndex: '1' } } } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage at its level/)])
   })
 })
 

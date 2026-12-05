@@ -798,7 +798,7 @@ const STATE_CHECKS = {
   'antics-bubble-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_CHECKS],
   'antics-bubble-behind-pane': [...anticsStageChecks('folder', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
   'antics-bubble-behind-pane-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
-  'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
+  'antics-bubble-menu': [...BUBBLE_LAYER_CHECKS, ...MENU_OVER_BUBBLE_CHECKS],
   'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
   'antics-off': ANTICS_OFF_CHECKS,
   'antics-still': ANTICS_STILL_CHECKS,

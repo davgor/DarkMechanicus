@@ -1034,6 +1034,12 @@ function bubbleReach(stage: HTMLElement): number | null {
 }
 
 /**
+ * How far up under the transcript pane the behind-pane seeks hold a bubble (px): twice the 8 px overlap the capture's
+ * behind-pane check asks for, so the held frame clears it.
+ */
+const UNDER_PANE = 16
+
+/**
  * With a seeking state's frames parked, waits for the stage's first bubble (its speaker and line are seeded per chat),
  * then runs the scene on (`seekScene`; the stage places the bubble over its speaker after each frame) until the bubble's
  * reach over the floor band (`bubbleReach`) is one `held` takes. The seek runs synchronously inside the bubble's 4 s,
@@ -1538,15 +1544,17 @@ const agentStates: Record<string, StateDef> = {
       seekScene('section.agent-chat', 'the failed Acolyte stumbling', (stage) => actorsOf(stage, 'acolyte')[0]?.dataset.action === 'stumble')
     }
   },
-  // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, behind the glass.
+  // DM-1085: the cast's scene with one speech bubble shown over a dooder standing in the floor band, behind the glass,
+  // held on a frame where the bubble stays in the open band (DM-1211).
   'antics-bubble': {
     mount: 'chat',
     chatId: 'fixture-cast',
+    seek: true,
     seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: anticsBubbleSnapshot() } },
     reach: async () => {
       await chatLoaded()
-      await reachAnticsStage('section.agent-chat')
-      await untilCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await settledCast('section.agent-chat', 'magos acolyte inquisitor servitor')
+      await seekBubble('section.agent-chat', 'a bubble in the open floor band', (reach) => reach <= 0)
       await until(bubbleInOpenBand, 'a speech bubble placed over a dooder in the open floor band')
     }
   },
@@ -1569,7 +1577,7 @@ const agentStates: Record<string, StateDef> = {
     }
   },
   // DM-1211: the Magos alone in a folder chat, held on a frame where it stands high enough (on the catwalk or a ladder)
-  // that its bubble reaches 16 px or more up under the transcript pane, whose glass and text paint over the bubble's top.
+  // that its bubble reaches `UNDER_PANE` px or more up under the transcript pane, whose glass and text paint over its top.
   'antics-bubble-behind-pane': {
     mount: 'chat',
     seek: true,
@@ -1577,7 +1585,7 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await chatLoaded()
       await settledCast('section.agent-chat', 'magos')
-      await seekBubble('section.agent-chat', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= 16)
+      await seekBubble('section.agent-chat', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= UNDER_PANE)
       await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
     }
   },
@@ -1594,7 +1602,7 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await settledCast('section.eap', 'magos')
-      await seekBubble('section.eap', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= 16)
+      await seekBubble('section.eap', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= UNDER_PANE)
       await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
     }
   },
