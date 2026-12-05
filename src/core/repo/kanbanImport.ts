@@ -14,14 +14,22 @@
  * no event carries stays as this database holds it: an attempt's claim secret and progress note, and the lease and
  * heartbeat this computer extended. An attempt imported from another computer keeps that computer's id and gets a
  * secret no token was ever made for, so this computer refuses to report on it (`card_not_owned`).
+ *
+ * A card's key is where its `rekeyed` events lead from the key it was created with. A key two cards (or a card and a
+ * plan ticket) reach is never refused: the card that yields moves to a fresh key with a new `rekeyed` event, queued for
+ * export so every other computer takes the same move (`kanbanKeys.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import { KANBAN_OPEN_ATTEMPT_STATES, type KanbanAttemptState, type KanbanLane } from '../../shared/domain/kanban'
 import { contentHash } from '../canonical'
+import type { Clock } from '../clock'
 import { type Db, parseJson, toJson } from '../db/database'
 import { fail } from '../errors'
+import { derivedStableId } from '../ids'
+import { enqueueOutbox } from '../services/outbox'
 import { insertOwnedRow } from './attachmentImport'
 import { type FileHashCache, readUnlessSynced } from './fileHashes'
+import { createdKey, keyAfterMoves, type KeyMove, nextProjectKey, storedMoves, TICKET_KEYS_SQL } from './kanbanKeys'
 import { assertContained, displayPath, ownedPaths } from './paths'
 import {
   type KanbanCardRecord,
@@ -300,8 +308,11 @@ function markSynced(db: Db, entry: { kind: KanbanConflict['kind']; entityId: str
   )
 }
 
-/** Inserts a new card, or replaces an existing card's definition (its lane and attempts are rebuilt afterwards). */
-function applyDefinition(db: Db, record: KanbanCardRecord): void {
+/**
+ * Inserts a new card, or replaces an existing card's definition (its lane and attempts are rebuilt afterwards); `key` is
+ * the key the card holds here, which its moves may have taken from the record's created key.
+ */
+function applyDefinition(db: Db, record: KanbanCardRecord, key: string): void {
   db.run(
     `INSERT INTO kanban_cards (id, key, title, body, acceptance_criteria_json, expected_artifacts_json, references_json,
        priority, size, lane, created_by_role, created_by_label, created_at, updated_at, revision)
@@ -312,7 +323,7 @@ function applyDefinition(db: Db, record: KanbanCardRecord): void {
        created_by_role = excluded.created_by_role, created_by_label = excluded.created_by_label,
        created_at = excluded.created_at, revision = kanban_cards.revision + 1`,
     record.id,
-    record.key,
+    key,
     record.title,
     record.body,
     toJson(record.acceptanceCriteria),
@@ -369,6 +380,7 @@ function syncMessageAttachments(db: Db, events: readonly KanbanEventRecord[]): v
 const STREAM_STEP: Record<KanbanEventRecord['kind'], number> = {
   created: 0,
   updated: 1,
+  rekeyed: 1,
   played: 2,
   claimed: 3,
   running: 4,
@@ -644,21 +656,105 @@ function rebuildCard(db: Db, cardId: string, events: KanbanEventRecord[], attemp
   )
 }
 
-/** Applies one staged card: its definition, its new events, and everything rebuilt from the whole stream. */
-export function applyCard(db: Db, card: StagedCard, now: string): void {
+/** What a move this reconcile makes needs: its time, the clock its export is queued with, and this computer's id. */
+interface MoveContext {
+  now: string
+  clock: Clock
+  machineId: string
+}
+
+/** What applying cards needs besides the database. */
+interface CardApply extends MoveContext {
+  /** Every key the scan's cards name (`stagedKeys`), so a fresh key is never one a card applied later holds. */
+  staged: readonly string[]
+}
+
+/** Who a move made by a reconcile is recorded as. */
+const RECONCILE_ACTOR = { role: 'desktop', label: 'Reconcile' } as const
+
+/** Every key the scan's cards name: the keys their definitions were created with, and both ends of their moves. */
+export function stagedKeys(scan: KanbanScan): string[] {
+  return scan.cards.flatMap((card) => [
+    ...(card.definition === null ? [] : [card.definition.record.key]),
+    ...card.events.flatMap(({ record }) => (record.kind === 'rekeyed' ? [record.payload.from, record.payload.to] : []))
+  ])
+}
+
+/**
+ * Records a move of a card held here as a `rekeyed` event, queued for export like any transition. Its id derives from
+ * this computer and the move, so a repeated reconcile here makes the same record, and another computer's move of the
+ * same card never takes its file name.
+ */
+function recordMove(db: Db, move: { cardId: string; from: string; to: string }, context: MoveContext): void {
+  const id = derivedStableId('kanbanEvent', JSON.stringify(['kanban-rekey', context.machineId, move.cardId, move.from, move.to]))
+  db.run(
+    `INSERT INTO kanban_events (id, card_id, kind, attempt_id, actor_role, actor_label, payload_json, created_at)
+     VALUES (?, ?, 'rekeyed', NULL, ?, ?, ?, ?)`,
+    id,
+    move.cardId,
+    RECONCILE_ACTOR.role,
+    RECONCILE_ACTOR.label,
+    toJson({ from: move.from, to: move.to }),
+    context.now
+  )
+  enqueueOutbox({ db, clock: context.clock }, { kind: 'kanban_event', entityId: id })
+}
+
+/** Moves a card held here, whose stream is not rebuilt now, to a fresh key. */
+function moveHeldCard(db: Db, move: { cardId: string; from: string; to: string }, context: MoveContext): void {
+  recordMove(db, move, context)
+  db.run('UPDATE kanban_cards SET key = ?, updated_at = MAX(updated_at, ?) WHERE id = ?', move.to, context.now, move.cardId)
+}
+
+/**
+ * The key a card takes: the one its records reach, unless another card holds that key here. Then the card created first
+ * (by `createdAt`, then id) keeps it, and the other moves to a fresh key: a holder that yields moves now, and the card
+ * itself gets the fresh key, which the caller records as its move once the card is written.
+ */
+function settleKey(db: Db, card: { id: string; createdAt: string; key: string }, apply: CardApply): string {
+  const holder = db.get<{ id: string; created_at: string }>('SELECT id, created_at FROM kanban_cards WHERE key = ? AND id <> ?', card.key, card.id)
+  if (holder === undefined) {
+    return card.key
+  }
+  const fresh = nextProjectKey(db, apply.staged)
+  if ((holder.created_at.localeCompare(card.createdAt) || holder.id.localeCompare(card.id)) < 0) {
+    return fresh
+  }
+  moveHeldCard(db, { cardId: holder.id, from: card.key, to: fresh }, apply)
+  return card.key
+}
+
+/** The key and creation time of a card held here whose definition did not change. */
+function heldCard(db: Db, card: StagedCard): { key: string; createdAt: string } {
+  const row = db.get<{ key: string; created_at: string }>('SELECT key, created_at FROM kanban_cards WHERE id = ?', card.cardId)
+  return row === undefined ? reject(card.path, 'has no imported card record') : { key: row.key, createdAt: row.created_at }
+}
+
+/**
+ * Applies one staged card: its key (where its moves lead, settled against the card holding it here), its definition,
+ * its new events, and everything rebuilt from the whole stream.
+ */
+export function applyCard(db: Db, card: StagedCard, apply: CardApply): void {
+  const { now } = apply
+  const moves: KeyMove[] = [
+    ...storedMoves(db, card.cardId),
+    ...card.events.flatMap(({ record }) => (record.kind === 'rekeyed' ? [{ id: record.id, createdAt: record.createdAt, ...record.payload }] : []))
+  ]
+  const own = card.definition === null ? heldCard(db, card) : card.definition.record
+  const reached = keyAfterMoves(createdKey(own.key, moves), moves)
+  const key = settleKey(db, { id: card.cardId, createdAt: own.createdAt, key: reached }, apply)
   if (card.definition !== null) {
     const { record, trackedHash } = card.definition
-    const holder = db.get<{ id: string }>('SELECT id FROM kanban_cards WHERE key = ? AND id <> ?', record.key, record.id)
-    if (holder !== undefined) {
-      reject(card.path, `has key ${record.key}, which card ${holder.id} already holds here`)
-    }
-    applyDefinition(db, record)
+    applyDefinition(db, record, key)
     markSynced(db, { kind: 'kanban_card', entityId: card.cardId, hash: trackedHash, generation: record.generation, now })
-  } else if (db.get('SELECT id FROM kanban_cards WHERE id = ?', card.cardId) === undefined) {
-    reject(card.path, 'has no imported card record')
+  } else {
+    db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', key, card.cardId)
   }
   for (const event of [...card.events].sort((a, b) => byStreamOrder(a.record, b.record))) {
     insertEvent(db, event.record)
+  }
+  if (key !== reached) {
+    recordMove(db, { cardId: card.cardId, from: reached, to: key }, apply)
   }
   const events = cardEvents(db, card.cardId, card.path)
   syncMessageAttachments(db, events)
@@ -672,6 +768,23 @@ export function applyCard(db: Db, card: StagedCard, now: string): void {
   for (const event of [...card.events, ...card.syncedEvents]) {
     markSynced(db, { kind: 'kanban_event', entityId: event.eventId, hash: event.trackedHash, generation: 0, now })
   }
+}
+
+/** The cards holding a plan ticket's key, the first created first. */
+export function cardsOnTicketKeys(db: Db): { id: string; key: string }[] {
+  return db.all<{ id: string; key: string }>(`SELECT id, key FROM kanban_cards WHERE key IN (${TICKET_KEYS_SQL}) ORDER BY created_at, id`)
+}
+
+/**
+ * Moves every card holding a plan ticket's key to a fresh key, the first created first: a ticket's key never moves, as
+ * plan revisions, runs and branches carry it. Returns the cards it moved.
+ */
+export function yieldTicketKeys(db: Db, context: MoveContext): string[] {
+  const cards = cardsOnTicketKeys(db)
+  for (const card of cards) {
+    moveHeldCard(db, { cardId: card.id, from: card.key, to: nextProjectKey(db) }, context)
+  }
+  return cards.map((card) => card.id)
 }
 
 /** Whether every conflict is already stored as `storeKanbanConflicts` would store it, so storing them writes nothing new. */

@@ -44,6 +44,7 @@ import { metricObservationSchema } from '../space/contract'
 import { parseScorecardSnapshot } from '../space/snapshot'
 import { ledgerProblem } from '../space/ledger'
 import { assertContained, displayPath } from './paths'
+import { createdKey, storedMoves } from './kanbanKeys'
 // DM-935: learning records
 import {
   LEARNING_EVIDENCE_KINDS,
@@ -659,9 +660,10 @@ export const attachmentSidecar = z.strictObject({
 })
 
 /**
- * A Kanban card's definition (`kanban/<cardId>/card.json`): what an edit can change, its key and author. Only a create
- * or an edit rewrites it, at the next `generation`; where the card is (lane, attempts, summary) is rebuilt from its
- * events. The local edit revision is not tracked: the events carry it.
+ * A Kanban card's definition (`kanban/<cardId>/card.json`): what an edit can change, the key it was created with and its
+ * author. Only a create or an edit rewrites it, at the next `generation`; where the card is (lane, attempts, summary)
+ * and the key it holds now (after any `rekeyed` events, `kanbanKeys.ts`) are rebuilt from its events. The local edit
+ * revision is not tracked: the events carry it.
  */
 export const kanbanCardRecord = z.strictObject({
   format: z.literal('darkmechanicus.kanban-card'),
@@ -725,6 +727,8 @@ export const kanbanEventRecord = z.discriminatedUnion('kind', [
   cardEvent('created', z.strictObject({ revision: positiveInt })),
   cardEvent('updated', z.strictObject({ revision: positiveInt, fields: z.array(z.enum(KANBAN_EDITABLE_FIELDS)).max(KANBAN_EDITABLE_FIELDS.length) })),
   cardEvent('played', z.strictObject({})),
+  /** A key collision moved the card from one key to another (`kanbanKeys.ts`). */
+  cardEvent('rekeyed', z.strictObject({ from: ticketKey, to: ticketKey })),
   cardEvent('migration_restarted', z.strictObject({ reason: shortText })),
   cardEvent(
     'message',
@@ -1395,7 +1399,10 @@ interface KanbanCardRow {
   created_at: string
 }
 
-/** A card's definition as a record; `updatedAt` is when the definition last changed (its latest create or edit event). */
+/**
+ * A card's definition as a record; `updatedAt` is when the definition last changed (its latest create or edit event),
+ * and `key` the key it was created with, which its `rekeyed` events move from.
+ */
 export function buildKanbanCardRecord(db: Db, cardId: string, meta: { generation: number }): KanbanCardRecord {
   const row = db.get<KanbanCardRow>('SELECT * FROM kanban_cards WHERE id = ?', cardId) ?? fail('not_found', `Kanban card ${cardId} does not exist.`)
   const edited = db.get<{ at: string | null }>(
@@ -1408,7 +1415,7 @@ export function buildKanbanCardRecord(db: Db, cardId: string, meta: { generation
     ...(row.standards_json ? { standards: encodeStandards(readStandards(row.standards_json)) } : {}),
     formatVersion: 1,
     id: row.id,
-    key: row.key,
+    key: createdKey(row.key, storedMoves(db, cardId)),
     title: row.title,
     body: row.body,
     acceptanceCriteria: parseJson<unknown>(row.acceptance_criteria_json, []),

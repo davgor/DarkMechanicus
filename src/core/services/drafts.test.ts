@@ -11,7 +11,7 @@ import {
 import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { isStableId } from '../ids'
 import { META_KEYS, setMeta } from '../meta'
-import { nextProjectKey } from './draftDeps'
+import { nextProjectKey } from '../repo/kanbanKeys'
 import { discardPlanDraft, openDraft, updatePlanDraft } from './drafts'
 import { createEpic } from './epics'
 import { getPlan } from './plans'
@@ -202,13 +202,37 @@ describe('updatePlanDraft ticket keys', () => {
       )
     }
     insertCard('kc_41', 'DM-41')
-    const cardKey = nextProjectKey(ctx)
+    const cardKey = nextProjectKey(ctx.db)
     expect(cardKey).toBe('DM-42')
     insertCard('kc_42', cardKey)
     const later = createEpic(ctx, { title: 'Later' })
     updatePlanDraft(ctx, { epicId: later.id, ops: [addTicket('After the cards')] })
     expect(draftBundle(ctx, later.id).tickets.map((ticket) => ticket.key)).toEqual(['DM-43', 'DM-44'])
-    expect(nextProjectKey(ctx)).toBe('DM-45')
+    expect(nextProjectKey(ctx.db)).toBe('DM-45')
+  })
+})
+
+describe('ticket keys after Kanban key collisions', () => {
+  it('never hands out again a key a card moved from, nor one a move that lost a race named', () => {
+    const ctx = createTestCtx()
+    ctx.db.run(
+      `INSERT INTO kanban_cards (id, key, title, body, acceptance_criteria_json, expected_artifacts_json, references_json,
+         priority, lane, created_by_role, created_by_label, created_at, updated_at, revision)
+       VALUES ('kc_1', 'DM-3', 'Card', '', '[]', '[]', '[]', 'normal', 'backlog', 'desktop', 'Ada', 't', 't', 1)`
+    )
+    const move = (id: string, from: string, to: string): void => {
+      ctx.db.run(
+        `INSERT INTO kanban_events (id, card_id, kind, attempt_id, actor_role, actor_label, payload_json, created_at)
+         VALUES (?, 'kc_1', 'rekeyed', NULL, 'desktop', 'Reconcile', ?, 't')`,
+        id,
+        JSON.stringify({ from, to })
+      )
+    }
+    move('ke_1', 'DM-1', 'DM-3')
+    move('ke_2', 'DM-1', 'DM-7')
+    expect(nextProjectKey(ctx.db)).toBe('DM-8')
+    const epic = createEpic(ctx, { title: 'After the moves' })
+    expect(draftBundle(ctx, epic.id).tickets.map((ticket) => ticket.key)).toEqual(['DM-8'])
   })
 })
 

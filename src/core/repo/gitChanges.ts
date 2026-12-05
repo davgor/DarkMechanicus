@@ -13,7 +13,7 @@ import type { GitDiffPaths, GitPathChange, GitStatusPaths } from './types'
  * Bumped whenever import semantics change (what a record file means, which files are imported, how they are checked),
  * so a marker stored by an older importer forces one full reconcile.
  */
-export const IMPORTER_VERSION = 1
+export const IMPORTER_VERSION = 2
 
 /** Why every record has to be read. */
 type FullReason =

@@ -41,6 +41,7 @@ const GIT_HEAVY = [
   'src/core/services/learningLifecycle.test.ts',
   'src/main/desktop/forgeGit.test.ts',
   'src/main/desktop/forgeGitLineEndings.test.ts',
+  'src/main/desktop/forgeKanbanKeys.test.ts',
   'src/main/desktop/forgeResolver.test.ts',
   'src/main/desktop/forgeService.setup.test.ts',
   'src/main/desktop/sourceCheckoutIpc.test.ts',

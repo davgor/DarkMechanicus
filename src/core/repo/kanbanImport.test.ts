@@ -160,16 +160,6 @@ describe('Kanban records between two computers', () => {
     expect([getKanbanCard(a.s.desktop, { cardId: card.id }).title, getKanbanCard(b.s.desktop, { cardId: card.id }).title]).toEqual(['A', 'A'])
     expect(reconcile(a).kanbanConflicts).toEqual([])
   })
-
-  it("refuses a card whose key a card made here already holds, naming both", () => {
-    const a = machineA()
-    const b = machineB()
-    const theirs = createKanbanCard(a.s.desktop, { title: 'Made on A' })
-    const mine = createKanbanCard(b.s.desktop, { title: 'Made on B' })
-    expect(mine.key).toBe(theirs.key)
-    const result = pull(a, b)
-    expect(result.rejected).toEqual([{ path: `.darkmechanicus/kanban/${theirs.id}`, message: expect.stringContaining(`has key ${theirs.key}, which card ${mine.id} already holds here`) }])
-  })
 })
 
 describe('Kanban import conflicts', () => {
