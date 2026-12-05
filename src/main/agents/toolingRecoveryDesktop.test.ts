@@ -492,6 +492,43 @@ describe('Techmarine repair chats for an Antigravity caller (DM-1230)', () => {
   })
 })
 
+
+describe('recovery notices and pending messages for Antigravity and unsupported peers (DM-1230)', () => {
+  const noticeText = 'a Techmarine is already repairing a Dark Mechanicus failure'
+  const noticeTurns = (f: RecoveryFixture) => f.agentChats.send.mock.calls.filter(([, input]) => input.text.includes(noticeText))
+
+  it('sends the advisory once as a GUI turn to a live Antigravity GUI peer, and never to a terminal-surface or not running one', async () => {
+    const { f, call, caller } = await agyGuiFixture()
+    const gui = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui', sessionId: randomUUID() })
+    const terminal = f.store.createChat({ folder: f.customer.root, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal', sessionId: randomUUID() })
+    for (const peer of [gui, terminal]) f.live.add(peer.id)
+    await call(caller, { action: 'escalate', incidentId: 'notice', diagnostic })
+    expect(noticeTurns(f).map(([chat]) => chat.id)).toEqual([gui.id])
+    await f.desktop.poll(f.customer.root)
+    expect(noticeTurns(f)).toHaveLength(1)
+    expect(f.ledger.pending().filter(entry => entry.chatId === terminal.id)).toEqual([expect.objectContaining({ state: 'pending' })])
+  })
+
+  it('does not paste a pending advisory to a Claude peer whose terminal stopped', async () => {
+    const f = await recoveryFixture(false)
+    const claude = f.store.createChat({ folder: f.customer.root, agent: 'claude', model: null, role: 'worker', allowSave: false })
+    f.live.add(claude.id)
+    await f.desktop.dispatch({ op: 'recover_tooling', args: { action: 'escalate', incidentId: 'stopped', diagnostic } }, context(f.caller))
+    expect(f.pasteIfRunning).toHaveBeenCalledOnce()
+    f.live.delete(claude.id)
+    await f.desktop.poll(f.customer.root)
+    expect(f.pasteIfRunning).toHaveBeenCalledOnce()
+  })
+
+  it('leaves a pending recovery message for an unsupported host untouched', async () => {
+    const f = await recoveryFixture(false)
+    const codex = f.store.createChat({ folder: f.customer.root, agent: 'codex', model: null, role: 'worker', allowSave: false })
+    await f.delivery.queueRecovery(codex, { id: 'recovery_x_repair_q', text: 'Question' })
+    await f.desktop.poll(f.customer.root)
+    for (const spy of [f.resume, f.paste, f.agentChats.send, f.agentChats.setSurface]) expect(spy).not.toHaveBeenCalled()
+    expect(f.ledger.proof(f.customer.root, codex.id, 'recovery', 'recovery_x_repair_q')).toMatchObject({ state: 'pending' })
+  })
+})
 it('starts the repair without opening the caller workspace during its Forge transfer', async () => {
   const f = await recoveryFixture(false)
   let entered!: () => void

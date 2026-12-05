@@ -162,7 +162,7 @@ class DesktopRecovery implements DesktopToolingRecovery {
         return
       }
       await this.deps.agentChats.setSurface(chat, 'gui')
-      target = this.deps.store.getChat({ folder: chat.folder, id: chat.id }) ?? chat
+      target = { ...chat, surface: 'gui' }
     }
     await this.#sendRecovery(target, entry, text)
   }
