@@ -16,6 +16,7 @@ import { AgentRolePicker } from '../../src/renderer/src/agentRoles/AgentRolePick
 import { ChatHeader } from '../../src/renderer/src/agents/ChatHeader'
 import { ChatRow } from '../../src/renderer/src/sidebar/ChatRow'
 import { AgentChat } from '../../src/renderer/src/agentChat/AgentChat'
+import { COMPOSER_SIZE_KEY, MIN_HEIGHT } from '../../src/renderer/src/agentChat/ComposerResize'
 import { FirstPromptDialog } from '../../src/renderer/src/agents/ChatDialogs'
 import { agentChatScenarioClockStart, agentChatScenarios } from '../../src/renderer/src/agentChat/__mocks__/agentChatScenario'
 import { FakeAgentChat } from '../../src/renderer/src/__mocks__/fakeAgentChat'
@@ -3099,6 +3100,7 @@ function composerObservations(): Record<string, unknown>[] {
       sendEnabled: form.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled === false,
       stop: shape(form.querySelector<HTMLElement>('button[aria-label="Stop"]')),
       attach: shape(form.querySelector<HTMLElement>('.chat-composer-row > button[aria-label="Attach images"]:first-child')),
+      resizeHandles: [...form.querySelectorAll<HTMLElement>(':scope > .chat-composer-resize[role="separator"]')].map((handle) => handle.getAttribute('aria-label')),
       images: imageChipObservations(form, input)
     }
   })
@@ -3765,11 +3767,29 @@ function definitionOf(state: string): StateDef | undefined {
   return base === state || SIZED_STATES[base] === true ? STATES[base] : undefined
 }
 
+/**
+ * The states laid out for the room a one-line composer leaves in their window, which open with the person's composer
+ * dragged to one line (DM-1250's stored size, `MIN_HEIGHT`). DM-1250 made the composer a fixed, person-resizable three
+ * lines, 42 px taller than the one-line composer these states were drawn for. At 1024x768 that closes the epic Agent
+ * tab's floor band (the band never squeezes the transcript under `MIN_TRANSCRIPT`), so no dooder or bubble stands in
+ * it; it squeezes a docked form or multi-select card to the transcript's minimum, so its checked defaults scroll out of
+ * view; and it lowers the Browser rail's narrow stage until the catwalk's cogitator no longer clears the floor
+ * stations. The default three-line composer at those windows stays captured by every other state (`antics-epic-1024`
+ * with its band closed, the question cards' fields scrolling with Submit in view, `question-html-form-1024`).
+ */
+const ONE_LINE_COMPOSER_STATES: Record<string, true> = {
+  'antics-bubble-epic-1024': true, 'antics-bubble-behind-pane-epic-1024': true, 'antics-floor-anchor-epic-1024': true,
+  'antics-techmarine-lead-1024': true, 'antics-techmarine-repairing-1024': true, 'antics-techmarine-fixed-1024': true,
+  'question-multi': true, 'question-form-1024': true, 'browser-origin-1024': true, 'browser-origin-page-1024': true,
+  'browser-origin-person-1024': true
+}
+
 async function main(): Promise<void> {
   // One Electron profile serves every state: no rail, card or view memory may carry over from the previous one.
   window.localStorage.clear()
-  measureFrames()
   const state = new URLSearchParams(window.location.search).get('state') ?? ''
+  if (ONE_LINE_COMPOSER_STATES[state] === true) window.localStorage.setItem(COMPOSER_SIZE_KEY, JSON.stringify({ height: MIN_HEIGHT, width: null }))
+  measureFrames()
   const definition = definitionOf(state)
   if (definition === undefined) {
     window.__errors.push(`Unknown state "${state}"`)

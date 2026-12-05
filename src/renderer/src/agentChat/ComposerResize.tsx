@@ -11,10 +11,13 @@ interface ComposerSize {
 }
 
 export const COMPOSER_SIZE_KEY = 'dm.chatComposer.size'
-/** Three lines of the border-box text area: 24 px lines (16 px text at line-height 1.5) plus its 8 px of padding. */
-export const DEFAULT_HEIGHT = 80
+/**
+ * Three lines of the border-box text area: 21 px lines (the body's 14 px text, which the composer inherits, at its
+ * line-height of 1.5) plus its 8 px of padding.
+ */
+export const DEFAULT_HEIGHT = 71
 /** One whole line plus the padding, so no line is ever cut off. */
-export const MIN_HEIGHT = 32
+export const MIN_HEIGHT = 29
 export const MIN_WIDTH = 280
 /** The text area grows to at most this share of the chat pane. */
 const MAX_PANE_SHARE = 0.6

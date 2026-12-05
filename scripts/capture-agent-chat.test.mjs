@@ -8,6 +8,8 @@ import {
   BUILD_LIMIT_MS,
   CODEX_CHAT_CAPTURES,
   CODEX_MODEL_CAPTURES,
+  COMPOSER_DEFAULT_LINES,
+  COMPOSER_HANDLES,
   DESKTOP_CONTROL_CAPTURES,
   DESKTOP_LOCK_CAPTURES,
   DEFAULT_VIEWPORT,
@@ -110,14 +112,15 @@ const STANDALONE = { viewButtons: [], agentFontWeight: null, header: null, agent
 /** The agent-composer state's idle and busy composers, as Chromium reports the shipped styles. */
 const COMPOSER = {
   radius: '18px', background: 'rgba(33, 27, 24, 0.7)', backdropFilter: 'blur(16px) saturate(1.2)', width: 480,
-  placeholder: 'Reply to Magos…', chips: ['Magos · Skitarii', 'dark-mechanicus', '2 queued'], send: null, stop: null
+  placeholder: 'Reply to Magos…', chips: ['Magos · Skitarii', 'dark-mechanicus', '2 queued'], send: null, stop: null,
+  lines: COMPOSER_DEFAULT_LINES, resizeHandles: COMPOSER_HANDLES
 }
 const COMPOSERS = [
-  { ...COMPOSER, lines: 2, send: { radius: '50%', width: 32, height: 32 } },
-  { ...COMPOSER, lines: 1, stop: { radius: '8px', width: 32, height: 32 } }
+  { ...COMPOSER, send: { radius: '50%', width: 32, height: 32 } },
+  { ...COMPOSER, stop: { radius: '8px', width: 32, height: 32 } }
 ]
-/** The idle and busy composers' heights in px as the Windows host measured them: the idle draft's two lines stand taller. */
-const COMPOSER_HEIGHTS = { idle: 112, busy: 91 }
+/** The idle and busy composers' heights in px as the Windows host measured them: the same fixed three-line card. */
+const COMPOSER_HEIGHTS = { idle: 133, busy: 133 }
 /** An agent-composer record at either width: a standalone chat page, so no epic header, View group or rail. */
 const composerRecord = (composers, state = 'agent-composer-1440', heights = COMPOSER_HEIGHTS) => ready(state, {
   viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, railWidth: null, railRightOfStage: null, composers,
@@ -1727,20 +1730,25 @@ describe('capture-agent-chat: agent-composer at 1024 and 1440 px', () => {
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected a round 32 px Send and a square 32 px Stop; got /)])
   })
 
-  it('fails a card rounded under 16 px, a missing queue chip and a draft that did not grow', () => {
+  it('fails a card rounded under 16 px, a missing queue chip and a draft that grew or shrank the text area', () => {
     expect(validateObservations('agent-composer-1440', composer(() => ({ radius: '8px' }))))
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected each composer is a frosted glass card rounded 16 px or more/)])
     expect(validateObservations('agent-composer-1440', composer(() => ({ chips: ['Magos · Skitarii', 'dark-mechanicus'] }))))
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected both composers chip the agent, the context and 2 queued/)])
-    expect(validateObservations('agent-composer-1440', composer(() => ({ lines: 1 }))))
-      .toEqual(['agent-composer-1440: expected the idle draft grew to two lines and the empty busy composer holds one; got [1,1]'])
+    expect(validateObservations('agent-composer-1440', composer((index) => ({ lines: index === 0 ? 2 : 1 }))))
+      .toEqual([expect.stringMatching(/^agent-composer-1440: expected both text areas keep the person’s fixed three-line height \(DM-1250\).*; got \[2,1\]$/)])
   })
 
-  it('reads the idle and busy heights and fails an idle composer no taller than the busy one or a missing one', () => {
-    expect(validateObservations('agent-composer-1024', composerRecord(COMPOSERS, 'agent-composer-1024', { idle: 88, busy: 88 })))
-      .toEqual(['agent-composer-1024: expected the idle composer stands taller than the busy one; got {"idle":88,"busy":88}'])
-    expect(validateObservations('agent-composer-1440', composerRecord(COMPOSERS, 'agent-composer-1440', { idle: 112, busy: null })))
-      .toEqual(['agent-composer-1440: expected the idle composer stands taller than the busy one; got {"idle":112,"busy":null}'])
+  it('fails a composer missing an edge handle', () => {
+    expect(validateObservations('agent-composer-1024', composer((index) => index === 1 ? { resizeHandles: [COMPOSER_HANDLES[0]] } : {}, 'agent-composer-1024')))
+      .toEqual([expect.stringMatching(/^agent-composer-1024: expected each composer has its two edge handles.*; got \[\["Resize message height","Resize message width"\],\["Resize message height"\]\]$/)])
+  })
+
+  it('reads the idle and busy heights and fails a draft that resized the card or a missing one', () => {
+    expect(validateObservations('agent-composer-1024', composerRecord(COMPOSERS, 'agent-composer-1024', { idle: 166, busy: 142 })))
+      .toEqual(['agent-composer-1024: expected the idle and busy composers stand the same height: a draft never resizes the card; got {"idle":166,"busy":142}'])
+    expect(validateObservations('agent-composer-1440', composerRecord(COMPOSERS, 'agent-composer-1440', { idle: 142, busy: null })))
+      .toEqual(['agent-composer-1440: expected the idle and busy composers stand the same height: a draft never resizes the card; got {"idle":142,"busy":null}'])
   })
 
   it('judges each width’s capture at its own window size', () => {

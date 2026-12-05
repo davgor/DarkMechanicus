@@ -517,6 +517,10 @@ const agentRows = (o) => Array.isArray(o.agentChoice) ? o.agentChoice : []
 const composersOf = (o) => Array.isArray(o.composers) ? o.composers : []
 /** Which of Send and Stop a composer shows: `send`, `stop`, `both` or `none`. */
 const composerButtons = (card) => card?.send && card?.stop ? 'both' : card?.send ? 'send' : card?.stop ? 'stop' : 'none'
+/** The composer text area's default height in lines (DM-1250's `DEFAULT_HEIGHT`, three lines), whatever its draft. */
+export const COMPOSER_DEFAULT_LINES = 3
+/** Each composer card's edge handles (`ComposerResizeHandles`), by their accessible names: bottom, then right. */
+export const COMPOSER_HANDLES = ['Resize message height', 'Resize message width']
 const round = (button) => button?.radius === '50%' && near(button.width, 32) && near(button.height, 32)
 const square = (button) => button?.radius === '8px' && near(button.width, 32) && near(button.height, 32)
 /** The image-result transcript's thumbnails as the page measured them; empty when it reported none. */
@@ -962,11 +966,15 @@ const STATE_CHECKS = {
     ['both composers chip the agent, the context and 2 queued', (o) => composersOf(o).length === 2 && composersOf(o).every((card) =>
       JSON.stringify(card.chips) === JSON.stringify(['Magos · Skitarii', 'dark-mechanicus', '2 queued'])),
       (o) => JSON.stringify(composersOf(o).map((card) => card.chips))],
-    ['the idle draft grew to two lines and the empty busy composer holds one', (o) => composersOf(o)[0]?.lines === 2
-      && composersOf(o)[1]?.lines === 1, (o) => JSON.stringify(composersOf(o).map((card) => card.lines))],
+    ['both text areas keep the person’s fixed three-line height (DM-1250): the idle two-line draft does not grow it, the empty busy one does not shrink it',
+      (o) => composersOf(o).length === 2 && composersOf(o).every((card) => card.lines === COMPOSER_DEFAULT_LINES),
+      (o) => JSON.stringify(composersOf(o).map((card) => card.lines))],
+    ['each composer has its two edge handles: the bottom one for the height, the right one for the width',
+      (o) => composersOf(o).length === 2 && composersOf(o).every((card) => JSON.stringify(card.resizeHandles) === JSON.stringify(COMPOSER_HANDLES)),
+      (o) => JSON.stringify(composersOf(o).map((card) => card.resizeHandles))],
     ['both placeholders reply to the Magos', (o) => composersOf(o).every((card) => card.placeholder === 'Reply to Magos…')],
-    ['the idle composer stands taller than the busy one', (o) => o.composerHeights?.busy > 0 && o.composerHeights.idle > o.composerHeights.busy,
-      (o) => JSON.stringify(o.composerHeights)]
+    ['the idle and busy composers stand the same height: a draft never resizes the card', (o) => o.composerHeights?.busy > 0
+      && o.composerHeights.idle === o.composerHeights.busy, (o) => JSON.stringify(o.composerHeights)]
   ],
   'chat-images': [
     ['four image chips and no transcript thumbnail', (o) => o.imageChips === 4 && o.thumbnails === 0,

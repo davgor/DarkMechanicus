@@ -132,8 +132,14 @@
   margin: 0 0 4px;
 }
 
-/* A form's text above its fields (an OMP form's paragraphs and lists) scrolls on its own, so the fields and Submit keep their room. */
+/*
+ * A form's text above its fields (an OMP form's paragraphs and lists) scrolls on its own, so the fields and Submit keep
+ * their room: at most three lines, and on a card squeezed to its transcript's minimum it yields first (its shrink far
+ * outweighs the form's), down to nothing, so the heading and Submit stay whole.
+ */
 .agent-prompt-form-card > .agent-prompt-detail {
+  flex: 0 1000 auto;
+  min-height: 0;
   max-height: 3lh;
   overflow: auto;
 }
