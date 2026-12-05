@@ -9,6 +9,7 @@ import { chatRecord } from '../__mocks__/fixtures'
 import { FakeChats } from '../__mocks__/fakeChats'
 import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore } from '../agents/useAgentMail'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { installDomShims } from './__mocks__/domShims'
 import type { OpenRepair, RecoveryEvent } from '../../../shared/agents/toolingRecovery'
 import { chatModelOptions } from '../../../shared/agents/models'
@@ -362,6 +363,36 @@ describe('AgentPickerDialog', () => {
     fireEvent.click(roleCard(screen.getByRole('dialog'), 'Magos'))
     expect([opened.count, closed.count]).toEqual([1, 1])
     expect((backend.chats as FakeChats).callsOf('startOrchestrator')).toEqual([])
+  })
+
+  it('locks both role cards with the note while desktop control is on, and lifts them when control ends (dc-lock-ui)', () => {
+    const backend = noRunBackend()
+    const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
+    render(<AgentPickerDialog ws={ws} onClose={() => undefined} />)
+    const dialog = screen.getByRole('dialog')
+    const locks = (): (string | null)[] => (['Magos', 'Lexmechanic'] as const).map((name) => within(dialog).getByRole('radio', { name }).getAttribute('aria-disabled'))
+    act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId: 'chat_owner', phase: 'active' }))
+    expect(locks()).toEqual(['true', 'true'])
+    expect(within(roleCard(dialog, 'Magos')).getByText(DESKTOP_LOCK_NOTE)).toBeTruthy()
+    expect(within(roleCard(dialog, 'Lexmechanic')).getByText(DESKTOP_LOCK_NOTE)).toBeTruthy()
+    act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId: 'chat_owner', phase: 'off' }))
+    expect(locks()).toEqual([null, null])
+  })
+
+  it('keeps the relay composer open while its own chat holds desktop control and locks it for another owner (dc-lock-ui)', async () => {
+    const backend = backendWith()
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    fireEvent.click(within(await within(stage).findByRole('treeitem', { name: 'Acolyte:DM-201' })).getByText('Acolyte:DM-201'))
+    const relay = within(stage).getByRole('textbox', { name: 'Message Acolyte:DM-201' }) as HTMLTextAreaElement
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId, phase }))
+    pushed('chat_orch', 'active')
+    expect(relay.disabled).toBe(false)
+    pushed('chat_orch', 'off')
+    pushed('chat_other', 'active')
+    expect(relay.disabled).toBe(true)
+    pushed('chat_other', 'off')
+    expect(relay.disabled).toBe(false)
   })
 
   it('starts the planner for Lexmechanic, selects its chat and closes', async () => {

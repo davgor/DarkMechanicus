@@ -337,6 +337,32 @@ describe('KanbanCardPanel while desktop control is on (dc-lock-ui)', () => {
     control('off')
     expect([disabled(panel, 'Delete…'), disabled(dialog, 'Start')]).toEqual([false, false])
   })
+
+  it("locks the confirm dialog's Delete card with the note, keeping Keep, and lifts it when control ends", async () => {
+    seed(cardView({ id: 'kc_a', key: 'DM-7', title: 'Fix login' }))
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Delete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete DM-7' })
+    control('active')
+    expect([disabled(dialog, 'Delete card'), disabled(dialog, 'Keep')]).toEqual([true, false])
+    expect(within(dialog).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    control('off')
+    expect(disabled(dialog, 'Delete card')).toBe(false)
+    expect(within(dialog).queryByRole('note')).toBeNull()
+  })
+
+  it('locks Send kick back with a comment typed, keeping Cancel, and lifts it when control ends', async () => {
+    seed(reviewCard())
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Kick back' }))
+    fireEvent.change(within(panel).getByLabelText('Kick-back comment'), { target: { value: 'Handle the timeout.' } })
+    control('active')
+    expect([disabled(panel, 'Send kick back'), disabled(panel, 'Cancel')]).toEqual([true, false])
+    control('off')
+    expect(disabled(panel, 'Send kick back')).toBe(false)
+  })
 })
 
 describe('KanbanCardPanel kick back', () => {
