@@ -114,6 +114,18 @@ afterEach(cleanup)
     expect(view.result.current.state.surface).toBe('terminal')
   })
 
+  it('switches the mode and the model with the chat identity, applying the snapshot each returns', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot({ mode: 'auto', modes: ['default', 'auto'] }) }
+    const view = mount(api)
+    await settle()
+    await act(async () => { await view.result.current.setMode('plan') })
+    await act(async () => { await view.result.current.setModel({ provider: 'antigravity', modelId: 'gemini-4-neon', effort: 'high' }) })
+    expect(view.api.callsOf('setMode')).toEqual([[{ ...ref, mode: 'plan' }]])
+    expect(view.api.callsOf('setModel')).toEqual([[{ ...ref, provider: 'antigravity', modelId: 'gemini-4-neon', effort: 'high' }]])
+    expect(view.result.current.state).toMatchObject({ mode: 'plan', model: 'gemini-4-neon', thinking: 'high' })
+  })
+
   it('starts an exited GUI session once on mount, retaining snapshot todos', async () => {
     const api = new FakeAgentChat()
     const todos = [{ threadId: null, phases: [{ name: 'Work', tasks: [] }] }]

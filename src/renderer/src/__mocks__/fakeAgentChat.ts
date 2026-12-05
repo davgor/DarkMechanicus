@@ -1,6 +1,6 @@
 import type { AgentChatApi, AgentChatEvent, AgentChatSnapshot, AttentionItem } from '../../../shared/agents/agentChat'
 import type { ChatImageRef } from '../../../shared/agents/chat'
-import { CODEX_PROVIDER, type ChatModelOption } from '../../../shared/agents/models'
+import { ANTIGRAVITY_PROVIDER, CODEX_PROVIDER, type ChatModelOption } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
 import { deferred, type Deferred } from './deferred'
@@ -87,8 +87,8 @@ export class FakeAgentChat implements AgentChatApi {
 
   setModel(request: Parameters<AgentChatApi['setModel']>[0]) {
     return this.call('setModel', request, () => {
-      // Main keeps a Codex chat's bare model id; a Skitarii chat's as `provider/id`.
-      const model = request.provider === CODEX_PROVIDER ? request.modelId : `${request.provider}/${request.modelId}`
+      // Main keeps a Codex or Antigravity chat's bare model id; a Skitarii chat's as `provider/id`.
+      const model = request.provider === CODEX_PROVIDER || request.provider === ANTIGRAVITY_PROVIDER ? request.modelId : `${request.provider}/${request.modelId}`
       if (this.snapshotResult.ok) this.snapshotResult = { ok: true, data: { ...this.snapshotResult.data, model, thinking: request.effort ?? this.snapshotResult.data.thinking ?? null } }
       return this.snapshotResult
     })

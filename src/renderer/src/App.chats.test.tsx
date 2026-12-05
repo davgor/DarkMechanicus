@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chatModelOptions } from '../../shared/agents/models'
+import { antigravityModelOptions, chatModelOptions } from '../../shared/agents/models'
+import antigravityInit from '../../main/agentChat/__fixtures__/antigravity/init.out.jsonl?raw'
 import hostCatalog from '../../main/agentChat/__fixtures__/omp/models.json'
 import { AppHarness } from './__mocks__/appHarness'
 import type { FakeAgentChat } from './__mocks__/fakeAgentChat'
@@ -211,6 +212,28 @@ describe('App new chat: a Skitarii model and effort', () => {
     await clickNewChat()
     expect(screen.queryByRole('button', { name: /^Model: / })).toBeNull()
     expect((h.dm.agentChat as FakeAgentChat).callsOf('models')).toEqual([])
+  })
+})
+
+describe('App new chat: an Antigravity model and effort', () => {
+  it('creates an Antigravity Magos on the bare base id and effort chosen: Gemini 4 Neon, XHigh', async () => {
+    h.dm.agents = [agentView({ kind: 'antigravity' })]
+    h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: 'x' }
+    const api = h.dm.agentChat as FakeAgentChat
+    api.modelsResult = { ok: true, data: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) }
+    await clickNewChat()
+    const dialog = within(screen.getByRole('dialog', { name: 'Start a new chat' }))
+    expect(api.callsOf('models')).toEqual([[{ folder: '/a', agentId: 'antigravity' }]])
+    fireEvent.click(dialog.getByRole('radio', { name: 'Magos' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Model: Default' }))
+    const menu = within(dialog.getByRole('menu', { name: 'Model and effort' }))
+    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini 4 Neon')!)
+    fireEvent.click(within(menu.getByRole('group', { name: 'Effort' })).getByRole('menuitemradio', { name: 'XHigh' }))
+    await settle()
+    await submitFirstPrompt()
+    expect(h.dm.chats.callsOf('create')).toEqual([[{
+      folder: '/a', agent: 'antigravity', model: 'gemini-4-neon', thinking: 'xhigh', role: 'orchestrator', allowSave: true, firstPrompt: FIRST_PROMPT
+    }]])
   })
 })
 

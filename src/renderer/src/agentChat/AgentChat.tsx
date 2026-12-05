@@ -18,7 +18,9 @@ import { StreamingBubble } from './StreamingBubble'
 import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
 import { ChatComposer } from './ChatComposer'
+import { ModeChip } from './ModeChip'
 import { ModelPicker } from './ModelPicker'
+import type { ChatPermissionMode } from '../../../shared/agents/chat'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { ChatImageAttachButton, ChatImageChips } from './ChatImageChips'
 import { ChatEvidenceProvider, useChatEvidence, type ChatEpic, type ChatImageSrc } from './ChatImages'
@@ -54,7 +56,7 @@ interface Props {
   /** The epic the chat works in, whose images it may attach as evidence; none outside an epic. */
   epic?: ChatEpic
   /**
-   * The app-side model catalog the chat has (`chatModelCatalog`): a Skitarii (`omp`) or Codex (`codex`) chat's composer
+   * The app-side model catalog the chat has (`chatModelCatalog`): a Skitarii (`omp`), Codex (`codex`) or Antigravity (`antigravity`) chat's composer
    * offers its model and effort chip. Claude and every other chat has none.
    */
   modelCatalog?: ChatModelCatalog | null
@@ -171,7 +173,7 @@ function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
   epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
-  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
+  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setMode } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
   const images = useComposerImages(stageImage, shareImages)
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
@@ -204,7 +206,8 @@ function ChatView({
           <TodoCard chatId={chatId} state={state} />
           {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
-            model={modelCatalog ? <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} /> : null} />}
+            model={modelCatalog ? <><ModeSlot catalog={modelCatalog} state={state} choose={setMode} />
+              <ModelPicker state={state} load={models} choose={setModel} catalog={modelCatalog} /></> : null} />}
         </div>
         {showRail && <div id={railId} className="agent-chat-rail">
           <ChatAgentsRail folder={folder} folderKey={folderKey} chatId={chatId} chat={chat} agentLabel={agentLabel} state={state} rail={agents}
@@ -213,6 +216,11 @@ function ChatView({
       </div></ChatImagesContext.Provider>
     </section>
   )
+}
+
+/** An Antigravity chat's permission mode chip; no other host has one. */
+function ModeSlot({ catalog, state, choose }: { catalog: ChatModelCatalog; state: ChatState; choose(mode: ChatPermissionMode): Promise<CommandResult<unknown>> }): JSX.Element | null {
+  return catalog === 'antigravity' ? <ModeChip state={state} choose={choose} /> : null
 }
 
 /** Escape stops the turn (`stop` acts only while busy); a watch-only chat (no `stop`) ignores it. */
@@ -276,7 +284,7 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
   images: ChatImages
   send(message: { text: string; imageIds: readonly string[] }): Promise<CommandResult<null>>
   stop(): void
-  /** The model chip, just left of Send; none for a chat that cannot switch models. */
+  /** The model chip (and an Antigravity chat's mode chip before it), just left of Send; none for a chat that cannot switch models. */
   model: JSX.Element | null
 }): JSX.Element {
   const busy = state.status === 'busy'

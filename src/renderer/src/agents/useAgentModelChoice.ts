@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ThinkingLevel } from '../../../shared/agents/chat'
-import { agentModels, isSafeModelId } from '../../../shared/agents/models'
-import type { AgentModels, ModelOption } from '../../../shared/agents/models'
+import { agentModels, chatModelCatalog, isSafeModelId } from '../../../shared/agents/models'
+import type { AgentModels, ChatModelCatalog, ModelOption } from '../../../shared/agents/models'
 import type { AgentId, AgentView } from '../../../shared/desktop/api'
 import { chattableAgents } from './NewChatFields'
 import type { AgentStatuses } from './useAgents'
@@ -12,6 +12,8 @@ export interface AgentModelChoice {
   agent: AgentId | null
   /** How the chosen agent's model is chosen (`agentModels`); `cli` while no agent is chosen. */
   models: AgentModels
+  /** Whose catalog a `catalog` model comes from (Skitarii `provider/id`, Antigravity bare id); null while no agent is chosen. */
+  catalog: ChatModelCatalog | null
   /** What the model choice shows: the listed model picked (else the first), the text typed, or the catalog model (`provider/id`). */
   value: string
   /** The model the agent starts on: null for the CLI's own default (`default`, an empty text, Default, or an agent that takes none). */
@@ -77,6 +79,11 @@ export function startModel(choice: Pick<AgentModelChoice, 'model' | 'thinking'>)
   return choice.thinking === null ? { model: choice.model } : { model: choice.model, thinking: choice.thinking }
 }
 
+/** How the agent's model is chosen and, for a catalog, whose it is; `cli` and no catalog while no agent is chosen. */
+function modelsOf(agent: AgentView | null): { models: AgentModels; catalog: ChatModelCatalog | null } {
+  return agent === null ? { models: { kind: 'cli' }, catalog: null } : { models: agentModels(agent.kind), catalog: chatModelCatalog(agent.kind) }
+}
+
 /**
  * Agent, then model, as Start run asks for them. Until one is picked, the preferred agent (a folder's
  * default) stands in when it can chat, and otherwise the first that can.
@@ -90,11 +97,12 @@ export function useAgentModelChoice(
   const ready = chattableAgents(agents, statuses)
   const usable = (id: AgentId | null): AgentView | undefined => ready.find((candidate) => candidate.id === id)
   const agent = usable(picked.agent) ?? usable(preferredAgentId) ?? ready[0] ?? null
-  const models: AgentModels = agent === null ? { kind: 'cli' } : agentModels(agent.kind)
+  const { models, catalog } = modelsOf(agent)
   const model = modelFor(agent !== null && agent.id === picked.agent ? picked : UNPICKED, models)
   return {
     agent: agent?.id ?? null,
     models,
+    catalog,
     ...model,
     chooseAgent: (id) => setPicked({ agent: id, model: null, thinking: null }),
     chooseModel: (value, thinking = null) => setPicked({ agent: agent?.id ?? null, model: value, thinking })

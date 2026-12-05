@@ -1,6 +1,7 @@
 import { useCallback, useId } from 'react'
 import type { AgentChatModelChoice } from '../../../shared/agents/agentChat'
 import type { ThinkingLevel } from '../../../shared/agents/chat'
+import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { pickChatAgent } from '../../../shared/agents/pickChatAgent'
 import { AGENT_DEFINITIONS, AGENT_KINDS } from '../../../shared/desktop/agentKinds'
 import type { AgentAuthStatus, AgentId, AgentView } from '../../../shared/desktop/api'
@@ -120,9 +121,11 @@ export function AgentChoice(props: AgentChoiceProps): JSX.Element {
 interface CatalogModelChoiceProps {
   /** The tracked folder the chat starts in (null when none is known yet); main checks it with the catalog request. */
   folder: string | null
-  /** A Skitarii (OMP) agent, whose catalog is listed (`agentChat:models`). */
+  /** A Skitarii (OMP) or Antigravity agent, whose catalog is listed (`agentChat:models`). */
   agent: AgentId
-  /** The model chosen (`provider/id`), or null for Default. */
+  /** Whose catalog it is (default `omp`): Skitarii names a model `provider/id`, Antigravity by its bare id. */
+  catalog?: ChatModelCatalog
+  /** The model chosen (`provider/id`, or the bare id for Antigravity), or null for Default. */
   model: string | null
   thinking: ThinkingLevel | null
   /** A model and its effort; null and null for Default. */
@@ -135,18 +138,18 @@ interface CatalogModelChoiceProps {
  * picker (`ModelPicker`: the latest model of each line, More models and Effort), plus Default, which leaves both to
  * the person's OMP configuration.
  */
-export function CatalogModelChoice({ folder, agent, model, thinking, onChange, label = 'Model' }: CatalogModelChoiceProps): JSX.Element {
+export function CatalogModelChoice({ folder, agent, catalog = 'omp', model, thinking, onChange, label = 'Model' }: CatalogModelChoiceProps): JSX.Element {
   const labelId = useId()
   const load = useCallback(() => window.dm.agentChat.models({ folder, agentId: agent }), [folder, agent])
   const choose = (choice: AgentChatModelChoice): Promise<{ ok: true; data: null }> => {
-    onChange(`${choice.provider}/${choice.modelId}`, choice.effort ?? null)
+    onChange(catalog === 'omp' ? `${choice.provider}/${choice.modelId}` : choice.modelId, choice.effort ?? null)
     return Promise.resolve({ ok: true, data: null })
   }
   return (
     <div className="chat-field model-choice" role="group" aria-labelledby={labelId}>
       <span id={labelId} className="field-label">{label}</span>
-      <ModelPicker key={agent} state={{ model, thinking, status: 'idle' }} load={load} choose={choose} onDefault={() => onChange(null, null)} />
-      <span className="field-hint">Default starts on the model and effort set in OMP.</span>
+      <ModelPicker key={agent} state={{ model, thinking, status: 'idle' }} load={load} choose={choose} catalog={catalog} onDefault={() => onChange(null, null)} />
+      <span className="field-hint">Default starts on the model and effort set in {catalog === 'antigravity' ? 'Antigravity' : 'OMP'}.</span>
     </div>
   )
 }
@@ -166,8 +169,8 @@ interface ModelChoiceProps {
 export function ModelChoice({ choice, folder }: ModelChoiceProps): JSX.Element {
   const { models, value, valid } = choice
   const id = useId()
-  if (models.kind === 'catalog' && choice.agent !== null) {
-    return <CatalogModelChoice folder={folder} agent={choice.agent} model={choice.model} thinking={choice.thinking}
+  if (models.kind === 'catalog' && choice.agent !== null && choice.catalog !== null) {
+    return <CatalogModelChoice folder={folder} agent={choice.agent} catalog={choice.catalog} model={choice.model} thinking={choice.thinking}
       onChange={(model, thinking) => choice.chooseModel(model ?? '', thinking)} />
   }
   return (
