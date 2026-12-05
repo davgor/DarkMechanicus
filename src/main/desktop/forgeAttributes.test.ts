@@ -27,9 +27,12 @@ it('writes the content-addressed rules into a world without .gitattributes', () 
   expect(readFileSync(file, 'utf8')).toBe(MANAGED + '\n')
 })
 
-it("keeps the world's own rules and adds the managed section after them", () => {
+it.each([
+  ['without', '*.png binary\r\n*.sh text eol=lf'],
+  ['with', '*.png binary\r\n*.sh text eol=lf\r\n']
+])("keeps the world's own rules, ending %s a newline, and adds the managed section after them", (_ending, existing) => {
   const { root, file } = world()
-  writeFileSync(file, '*.png binary\r\n*.sh text eol=lf')
+  writeFileSync(file, existing)
   ensureForgeAttributes(root)
   expect(readFileSync(file, 'utf8')).toBe('*.png binary\n*.sh text eol=lf\n' + MANAGED + '\n')
 })
