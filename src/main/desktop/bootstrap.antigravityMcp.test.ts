@@ -61,7 +61,7 @@ it('serves agents:mcp from the connected agy: Cancel adds nothing, OK adds the a
   await expect(f.invoke('agents:mcp', 'omp', 'status')).rejects.toMatchObject({ code: 'not_found' })
 })
 
-it('remembers a decline of the terminal registration in the app data, and a terminal start asks nothing more', async () => {
+it('reads the entry through agy\'s list alone, with no decline recorded in a fresh app data', async () => {
   const agy = fakeAgyProcess()
   const f = await bridgeFixture({ seed: () => undefined })
   connectAgy(f)

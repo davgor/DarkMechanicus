@@ -414,8 +414,16 @@ describe('a human wait on a chat in an agy terminal: wiring', () => {
         onIdle: (listener: (chatId: string, completed: boolean) => void) => { listeners.push(listener); return () => undefined },
         onExit: () => () => undefined
       }
-      const terminals = { isRunning: vi.fn((chatId: string) => chatId === CHAT.id), pasteIfRunning: vi.fn((_chat: ChatRef, _text: string) => true) }
+      const typed: ((chatId: string) => void)[] = []
+      const terminals = {
+        isRunning: vi.fn((chatId: string) => chatId === CHAT.id), pasteIfRunning: vi.fn((_chat: ChatRef, _text: string) => true),
+        onPersonInput: vi.fn((listener: (chatId: string) => void) => { typed.push(listener); return () => undefined })
+      }
       const host = wireHumanWait(fake, { home: () => 'unused', terminals, onError: vi.fn() })
+      host.register(CHAT, REQUEST)
+      typed[0]!(CHAT.id)
+      vi.advanceTimersByTime(TEN_MINUTES)
+      expect(terminals.pasteIfRunning).not.toHaveBeenCalled()
       host.register(CHAT, REQUEST)
       vi.advanceTimersByTime(TEN_MINUTES)
       expect(terminals.pasteIfRunning).toHaveBeenCalledOnce()

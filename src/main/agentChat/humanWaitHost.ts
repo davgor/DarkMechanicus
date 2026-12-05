@@ -175,7 +175,7 @@ type WaitingSessions = Pick<AgentChatSessions, 'send' | 'snapshot' | 'onIdle' | 
  * The host over the GUI session manager: a turn that ends idle arms a registered wait, the chat's exit clears it, and
  * the wake is a user turn of the chat. `home` is the Dark Mechanicus home the `ask_human` lease lives in.
  */
-export function wireHumanWait(sessions: WaitingSessions, options: { home(): string; terminals?: Pick<TerminalSessions, 'isRunning' | 'pasteIfRunning'>; onError(error: unknown): void }): HumanWaitHost {
+export function wireHumanWait(sessions: WaitingSessions, options: { home(): string; terminals?: Pick<TerminalSessions, 'isRunning' | 'pasteIfRunning' | 'onPersonInput'>; onError(error: unknown): void }): HumanWaitHost {
   const { terminals } = options
   const host = createHumanWaitHost({
     ...(terminals === undefined ? {} : { terminal: { running: chat => terminals.isRunning(chat.id), paste: (chat, text) => terminals.pasteIfRunning(chat, text) } }),
@@ -185,6 +185,7 @@ export function wireHumanWait(sessions: WaitingSessions, options: { home(): stri
     onError: options.onError
   })
   sessions.onIdle(host.turnEnded.bind(host))
+  terminals?.onPersonInput(host.personMessage.bind(host))
   sessions.onExit(host.stopped.bind(host))
   return host
 }

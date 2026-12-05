@@ -40,7 +40,7 @@ function rig(options: { answer?: boolean; agyPath?: string | null; platform?: No
   const confirm = vi.fn<(detail: string) => Promise<boolean>>(async () => options.answer ?? true)
   const state = { bridge: BRIDGE }
   const mcp = createAntigravityMcp({
-    agyPath: () => (options.agyPath === undefined ? AGY : options.agyPath),
+    agyPath: () => (options.agyPath === undefined ? AGY : options.agyPath ?? undefined),
     probe: { platform: options.platform ?? 'linux', inspect: () => 'ok' },
     run: agy.run,
     bridge: () => state.bridge,

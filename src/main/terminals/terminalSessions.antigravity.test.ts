@@ -30,9 +30,10 @@ function setup(answer: boolean, extra: { onPersonInput?: (chatId: string) => voi
     agyPath: () => '/opt/agy', probe: { platform: 'linux', inspect: () => 'ok' }, run: agy.run, bridge: () => BRIDGE, configFile: '/home/dev/.gemini/config/mcp_config.json',
     confirm, consent: { declined: () => declined, setDeclined: value => { declined = value } }, onError: () => {}
   })
-  const nativeTools = vi.fn(() => mcp.ensureForTerminal())
-  rig = terminalRig({ agents: [builtInAgent('antigravity')], deps: () => ({ nativeTools, ...extra }) })
-  return { agy, confirm, nativeTools, rig }
+  const nativeTools = { ensureForTerminal: vi.fn(() => mcp.ensureForTerminal()) }
+  rig = terminalRig({ agents: [builtInAgent('antigravity')], deps: () => ({ nativeTools }) })
+  if (extra.onPersonInput !== undefined) rig.sessions.onPersonInput(extra.onPersonInput)
+  return { agy, confirm, nativeTools: nativeTools.ensureForTerminal, rig }
 }
 
 const instructionsOf = (r: TerminalRig, chatId: string): string => readFileSync(terminalFilePaths(r.userData, chatId, 'darwin').instructions, 'utf8')
@@ -93,7 +94,7 @@ describe('the first terminal start of an Antigravity chat', () => {
   it('does not ask for any other agent', async () => {
     const { nativeTools, rig: r } = setup(true)
     r.cleanup()
-    rig = terminalRig({ deps: () => ({ nativeTools }) })
+    rig = terminalRig({ deps: () => ({ nativeTools: { ensureForTerminal: nativeTools } }) })
     await startAndStop(rig, rig.newChat('claude'))
     expect(nativeTools).not.toHaveBeenCalled()
   })
@@ -142,6 +143,17 @@ describe('the person typing in the terminal', () => {
     const chat = r.newChat('antigravity')
     await startTerminal(r, chat)
     r.sessions.write(chat.id, data)
+    expect(onPersonInput).not.toHaveBeenCalled()
+  })
+
+  it('stops telling a listener that unsubscribed', async () => {
+    const onPersonInput = vi.fn()
+    const { rig: r } = setup(true)
+    const stop = r.sessions.onPersonInput(onPersonInput)
+    const chat = r.newChat('antigravity')
+    await startTerminal(r, chat)
+    stop()
+    r.sessions.write(chat.id, 'hello')
     expect(onPersonInput).not.toHaveBeenCalled()
   })
 

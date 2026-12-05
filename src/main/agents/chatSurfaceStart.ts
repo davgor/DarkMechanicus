@@ -74,8 +74,8 @@ export async function resumeChatOnSurface(deps: ChatResumers, chat: ChatRecord):
 
 interface BoardPasters {
   terminals: Pick<TerminalSessions, 'paste' | 'isRunning'>
-  /** Whether a terminal chat's delivery waits for its terminal to run, rather than starting it (an Antigravity chat). */
-  holdsWhileStopped(chat: ChatRecord): boolean
+  /** The agent kind of a chat's agent; an Antigravity terminal chat's delivery waits for its terminal to run rather than starting it. */
+  agentKind(chat: ChatRecord): AgentView['kind']
   agentChats: Pick<AgentChatSessions, 'start' | 'send'>
   /** The ledger's claim on the body (`AgentContextDelivery.reserveBoardInput`): false once it was delivered or an input attempt is unverified. */
   reserveBoardInput(chat: ChatRecord, messageId: string, content: string): boolean
@@ -94,7 +94,7 @@ const ALREADY_SENT = 'The person message was already sent to this chat; it is no
 export async function pasteBoardOnSurface(deps: BoardPasters, chat: ChatRecord, message: BoardContextBody): Promise<string | null> {
   const content = boardContextText(message)
   if (chat.surface !== 'gui') {
-    if (deps.holdsWhileStopped(chat) && !deps.terminals.isRunning(chat.id)) return TERMINAL_STOPPED
+    if (deps.agentKind(chat) === 'antigravity' && !deps.terminals.isRunning(chat.id)) return TERMINAL_STOPPED
     const pasted = await deps.terminals.paste(chat, content, message.id)
     return pasted.state === 'running' ? null : pasted.message
   }

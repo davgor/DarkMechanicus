@@ -104,6 +104,7 @@ import { writeClaudeSettings } from './claudeSettingsFile'
 import type { PtyExit, PtyHost, PtyProcess } from './ptyHost'
 import { terminalLaunchSpec, type TerminalLaunchSpec } from './terminalLaunchSpec'
 import { writeHostSessions } from '../agentChat/hostSessions'
+import type { AntigravityMcp } from '../desktop/antigravityMcp'
 import { dmClientOf, hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from './terminalFiles'
 import { createTerminalScreen, type TerminalScreen } from './terminalScreen'
 import { DomainError } from '../../core/errors'
@@ -194,6 +195,8 @@ export interface TerminalSessions {
   detach(chatId: string, listener: TerminalListener): void
   /** Input for the chat's running PTY, as typed; nothing when none runs. */
   write(chatId: string, data: string): void
+  /** Hears the chat whose running terminal the person typed in (never a paste main made, nor the terminal's own replies); returns the unsubscribe. */
+  onPersonInput(listener: (chatId: string) => void): () => void
   /** Resizes the chat's running PTY and its screen together. */
   resize(chatId: string, cols: number, rows: number): void
   /**
@@ -320,9 +323,7 @@ export interface TerminalSessionsDeps {
    * Antigravity's native tools in its terminal (`antigravityMcp.ts`): true when the global bridge entry is registered, asking
    * the person once when it is not. Absent, an Antigravity terminal keeps the `dm` CLI instructions.
    */
-  nativeTools?: () => Promise<boolean>
-  /** The person typed in the chat's terminal pane (not a paste main made, and not the terminal's own replies). */
-  onPersonInput?: (chatId: string) => void
+  nativeTools?: Pick<AntigravityMcp, 'ensureForTerminal'>
   /** Durably reserves uncertain board input BEFORE any physical write; false means already observed or reserved. */
   beforeContextPaste?: (chat: ChatRecord, messageId: string, content: string) => boolean
   /** Recovery startup checks exact source identity and the live initiating authority at every launch fence. */
@@ -422,7 +423,7 @@ interface Starting {
 }
 
 interface Manager {
-  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools' | 'onPersonInput'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools' | 'onPersonInput'>
+  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools'>
   onError: (error: unknown) => void
   entries: Map<string, Live | Starting>
   /** Owners whose screen closed before their process-tree cleanup or grant revocation. */
@@ -434,6 +435,8 @@ interface Manager {
   deleting: Set<string>
   /** Folders being untracked, in which nothing may start. */
   releasing: Set<string>
+  /** Who hears the person's keyboard input (`TerminalSessions.onPersonInput`). */
+  personInput: Set<(chatId: string) => void>
   closing: boolean
 }
 
@@ -568,7 +571,7 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
  * global bridge entry (the person is asked once, when it has none). A project-less chat has no descriptor, so none.
  */
 async function nativeToolsFor({ manager, agent, reach }: StartContext): Promise<boolean> {
-  return agent.kind === 'antigravity' && reach === undefined && manager.deps.nativeTools !== undefined && await manager.deps.nativeTools()
+  return agent.kind === 'antigravity' && reach === undefined && manager.deps.nativeTools !== undefined && await manager.deps.nativeTools.ensureForTerminal()
 }
 
 /**
@@ -1721,7 +1724,7 @@ function writeRunning(manager: Manager, chatId: string, data: string): void {
   const live = runningTerminal(manager, chatId)
   if (live !== null && live.handoff !== true) {
     writeInput(manager, live, data)
-    if (isPersonInput(data)) manager.deps.onPersonInput?.(chatId)
+    if (isPersonInput(data)) for (const listener of manager.personInput) listener(chatId)
   }
 }
 
@@ -1754,6 +1757,11 @@ function isLive(manager: Manager, ref: ChatRef): boolean {
   return chat !== null && (manager.entries.has(chat.id) || [...manager.retiring].some(live => live.chat.id === chat.id))
 }
 
+function subscribePersonInput(manager: Manager, listener: (chatId: string) => void): () => void {
+  manager.personInput.add(listener)
+  return () => { manager.personInput.delete(listener) }
+}
+
 export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSessions {
   const { onError, ...rest } = deps
   const manager: Manager = {
@@ -1772,6 +1780,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
     pending: new Set(),
     deleting: new Set(),
     releasing: new Set(),
+    personInput: new Set(),
     closing: false
   }
   return {
@@ -1779,6 +1788,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
     start: (ref, options) => start(manager, ref, options),
     detach: (chatId, listener) => { manager.listeners.get(chatId)?.delete(listener) },
     write: (chatId, data) => writeRunning(manager, chatId, data),
+    onPersonInput: (listener) => subscribePersonInput(manager, listener),
     paste: (ref, text, contextId) => paste(manager, ref, text, contextId),
     resize: (chatId, cols, rows) => {
       const live = runningTerminal(manager, chatId)

@@ -23,6 +23,7 @@ import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
 import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
+import type { AntigravityMcp } from '../desktop/antigravityMcp'
 import { type ManifestChat, writeHostSessions } from './hostSessions'
 import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
@@ -44,7 +45,7 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
   'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
   /** Whether agy's global bridge entry is registered and current: then an Antigravity launch passes no bridge of its own. */
-  nativeBridgeRegistered?: () => Promise<boolean>
+  nativeBridge?: Pick<AntigravityMcp, 'registered'>
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
   terminalLive(ref: ChatRef): boolean
   /** The live terminal owner's generation; null when no PTY runs. */
@@ -1489,7 +1490,7 @@ class SessionManager {
       return path
     }))
     if (dmClient === null) return paths
-    if (entry.protocol === 'antigravity') entry.globalBridge = deps.nativeBridgeRegistered !== undefined && await this.step(entry, deps.nativeBridgeRegistered())
+    if (entry.protocol === 'antigravity') entry.globalBridge = deps.nativeBridge !== undefined && await this.step(entry, deps.nativeBridge.registered())
     // An Antigravity launch's descriptor is its chat bridge's (`agentChatLaunch.ts`); an OMP launch's, its mail client's.
     return paths.omp === undefined ? { ...paths, antigravity: { dmClient } } : { ...paths, omp: { ...paths.omp, dmClient } }
   }

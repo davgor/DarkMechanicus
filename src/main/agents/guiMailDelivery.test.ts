@@ -50,7 +50,7 @@ const AGY_SESSION = 'agy-session-gui'
 
 function rig(kind: 'omp' | 'claude' | 'antigravity', surface: ChatRecord['surface'], gui = guiManager()) {
   // An Antigravity terminal chat's delivery waits for its terminal to run (`bootstrap`'s `holdsWhileStopped`).
-  const holdsWhileStopped = (): boolean => kind === 'antigravity'
+  const agentKind = (): typeof kind => kind
   const root = mkdtempSync(join(tmpdir(), 'dm1048-gui-mail-'))
   roots.push(root)
   const config = join(root, 'claude-config')
@@ -78,7 +78,7 @@ function rig(kind: 'omp' | 'claude' | 'antigravity', surface: ChatRecord['surfac
     getChat: () => chat,
     resume: recipient => resumeChatOnSurface({ terminals, agentChats: gui }, recipient),
     paste: (recipient, message) => pasteBoardOnSurface({
-      terminals, agentChats: gui, holdsWhileStopped, reserveBoardInput: (target, id, content) => delivery.reserveBoardInput(target, id, content)
+      terminals, agentChats: gui, agentKind, reserveBoardInput: (target, id, content) => delivery.reserveBoardInput(target, id, content)
     }, recipient, message)
   }
   const proof = () => ledger.proof(FOLDER, chat.id, 'board', MESSAGE.id)

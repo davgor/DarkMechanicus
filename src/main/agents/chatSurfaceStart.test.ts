@@ -202,7 +202,7 @@ describe('pasteBoardOnSurface for a terminal chat', () => {
   const pasters = (running: boolean, holds: boolean) => ({
     terminals: { paste: vi.fn((_chat: ChatRecord, _text: string, _id?: string): Promise<TerminalStart> => Promise.resolve({ state: 'running', pid: 4 })), isRunning: vi.fn(() => running) },
     agentChats: { start: vi.fn(), send: vi.fn() },
-    holdsWhileStopped: vi.fn(() => holds),
+    agentKind: vi.fn((): AgentView['kind'] => (holds ? 'antigravity' : 'claude')),
     reserveBoardInput: vi.fn(() => true)
   })
 

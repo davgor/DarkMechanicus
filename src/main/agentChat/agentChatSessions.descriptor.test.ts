@@ -131,7 +131,7 @@ describe('antigravity GUI launch: the chat bridge descriptor (DM-1226)', () => {
 
 describe('antigravity GUI launch: agy\'s global bridge entry (DM-1246)', () => {
   it.each([[true, 0], [false, 1]])('passes agy no server of its own when the global entry is registered: %s (servers passed: %s)', async (registered, count) => {
-    const r = agentChatRig('antigravity', { nativeBridgeRegistered: async () => registered })
+    const r = agentChatRig('antigravity', { nativeBridge: { registered: async () => registered } })
     cleanups.push(r.cleanup)
     held.written = []
     held.gate = Promise.resolve()

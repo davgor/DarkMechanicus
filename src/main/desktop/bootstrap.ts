@@ -273,7 +273,7 @@ async function confirmYolo(detail: string): Promise<boolean> {
 let antigravityMcp: AntigravityMcp | undefined
 function antigravityMcpFor(agents: Pick<AgentRegistry, 'get'>): AntigravityMcp {
   antigravityMcp ??= createAntigravityMcp({
-    agyPath: () => agents.get('antigravity')?.executablePath ?? null,
+    agyPath: () => agents.get('antigravity')?.executablePath,
     probe: { platform: process.platform, inspect: inspectExecutable },
     run: runProcess,
     bridge: () => chatBridgeCommand({ packaged: app.isPackaged, execPath: process.execPath, appPath: app.getAppPath() }),
@@ -285,7 +285,7 @@ function antigravityMcpFor(agents: Pick<AgentRegistry, 'get'>): AntigravityMcp {
       return decision.response === 1
     },
     consent: fileConsent(join(app.getPath('userData'), 'antigravity-mcp.json')),
-    onError: (error) => { logger.warn('Antigravity MCP entry:', error) }
+    onError: logger.warn.bind(logger, 'Antigravity MCP entry:')
   })
   return antigravityMcp
 }
@@ -479,8 +479,6 @@ interface TerminalDeps {
   agentChatLive: NonNullable<TerminalSessionsDeps['agentChatLive']>
   /** Antigravity's global bridge entry: asked at a terminal start, read at a GUI launch. */
   antigravityMcp: Pick<AntigravityMcp, 'ensureForTerminal' | 'registered'>
-  /** The person typed in a chat's terminal pane. */
-  onPersonInput: NonNullable<TerminalSessionsDeps['onPersonInput']>
 }
 
 /** The chat terminals and the sign-in terminals, over one PTY host loaded at the first start (an app where it cannot run still opens). */
@@ -506,8 +504,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
     assertForgeSetupLaunch: deps.assertForgeSetupLaunch,
     agentChatLive: deps.agentChatLive,
-    nativeTools: () => deps.antigravityMcp.ensureForTerminal(),
-    onPersonInput: deps.onPersonInput,
+    nativeTools: deps.antigravityMcp,
     userData: app.getPath('userData'),
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     onError: (error) => {
@@ -673,7 +670,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport } = createChatOwners(store, {
     grants: { ...grants, runs: chatRunCommands(folders, workspaces), onChatChanged: (ref) => push({ type: 'chats_changed', folder: ref.folder, chatId: ref.id }) },
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
-    assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch, antigravityMcp: antigravityMcpFor(agents), onPersonInput: chatId => humanWait.personMessage(chatId)
+    assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch, antigravityMcp: antigravityMcpFor(agents)
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
@@ -803,7 +800,7 @@ function createGuiChats(
     store,
     agentFor: (id) => deps.agents.get(id),
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
-    nativeBridgeRegistered: () => deps.antigravityMcp.registered(),
+    nativeBridge: deps.antigravityMcp,
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: checkChatAuth,
@@ -910,7 +907,7 @@ function createContextTerminals(
     getChat: (ref) => store.getChat(ref),
     resume: resumeChat,
     paste: (chat, message) => pasteBoardOnSurface({
-      terminals, agentChats: agentChats(), holdsWhileStopped: chat => agentKind(chat) === 'antigravity', reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
+      terminals, agentChats: agentChats(), agentKind, reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
     }, chat, message)
   }
   const mailTransport: MailTransport = createMailTransport({ agentKind, agentChats, terminals, delivery: contextDelivery })

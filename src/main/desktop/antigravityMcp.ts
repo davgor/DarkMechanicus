@@ -34,7 +34,7 @@ export interface AntigravityMcpView {
 
 export interface AntigravityMcpDeps {
   /** The connected Antigravity agent's executable; null when none is connected. */
-  agyPath(): string | null
+  agyPath(): string | undefined
   probe: Pick<AgentProbeDeps, 'platform' | 'inspect' | 'comspec'>
   run: ProcessRunner
   bridge(): BridgeCommand
@@ -111,7 +111,7 @@ class Registration implements AntigravityMcp {
 
   async #agy(args: readonly string[], what: string): Promise<string> {
     const path = this.deps.agyPath()
-    if (path === null) throw new Error('Antigravity is not connected.')
+    if (path === undefined) throw new Error('Antigravity is not connected.')
     const plan = planCliLaunch(path, args, this.deps.probe)
     if ('ok' in plan) throw new Error(`${what} could not run: ${plan.reason}`)
     const outcome = await this.deps.run(plan.launch, COMMAND_TIMEOUT_MS)
