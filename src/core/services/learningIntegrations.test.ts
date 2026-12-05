@@ -191,7 +191,9 @@ describe('preparing a learning integration', () => {
     expect(await prepareLearningIntegration(w.desktop, { cardId: packet.cardId, attemptId: packet.attemptId, draftsHash, recover: true })).toEqual(prepared)
     expect({ rows: integrations(w.desktop), outbox: queued(w.desktop) }).toEqual(before)
   })
+})
 
+describe('learning integration preparation refusals', () => {
   it('binds the exact approval: other drafts, an unapproved card and a manifest Git no longer proves are refused', async () => {
     const w = world([null])
     const { packet, draftsHash, manifests } = await approvedCard(w)

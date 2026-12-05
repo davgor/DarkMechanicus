@@ -220,7 +220,7 @@ describe('learning card packet across repositories and claims', () => {
   })
 })
 
-describe('learning card submission', () => {
+describe('learning branches across card re-keys', () => {
   it('accepts only the branch issued to a legacy attempt, even after a re-key', async () => {
     const w = world()
     const packet = claimKanbanCard(w.orchestrator, { cardId: learningCard(w) })
@@ -260,7 +260,9 @@ describe('learning card submission', () => {
     const view = await submitCommand(w, retry, completeLearning(retry, codify(w, retry)))
     expect(view.evidence?.learning?.manifests).toMatchObject([{ branch: 'learnings/DM-97/root', passed: true }])
   })
+})
 
+describe('learning card submission', () => {
   it('verifies the manifests read-only, stages the drafts and moves the card to Ready for review', async () => {
     const w = world(['api', 'web'])
     const packet = claimKanbanCard(w.orchestrator, { cardId: learningCard(w) })

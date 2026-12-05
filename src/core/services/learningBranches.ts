@@ -38,7 +38,11 @@ export function assignedLearningKey(db: Db, cardId: string, current: string, att
     "SELECT json_extract(payload_json, '$.learningKey') AS key FROM kanban_events WHERE card_id = ? AND attempt_id = ? AND kind = 'claimed'",
     cardId, attemptId
   )
-  if (claimed?.key != null) return claimed.key
+  return claimed?.key ?? legacyLearningKey(db, cardId, current, attemptId)
+}
+
+/** Recovers a namespace issued before the portable claim recorded it. */
+function legacyLearningKey(db: Db, cardId: string, current: string, attemptId: string): string {
   const moves = storedMoves(db, cardId)
   if (moves.length === 0) return current
   // Legacy local claims logged the issued key in a workspace event rather than the portable claim.
