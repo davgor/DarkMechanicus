@@ -673,6 +673,32 @@ describe('model switching', () => {
   })
 })
 
+describe("desktop control's computer_status request", () => {
+  it('sends /computer status as a prompt with no transcript item and answers its printed line, never a turn', () => {
+    const h = initialized()
+    expect(h.send({ type: 'computer_status', id: 'computer_1' })).toEqual(['{"type":"prompt","id":"computer_1","message":"/computer status"}'])
+    expect(h.items()).toEqual([])
+    expect(h.state.inFlight).toBe(false)
+    const line = 'Computer use: enabled · prelude: active · configured: display=all'
+    expect(h.feed({ type: 'command_output', text: line })).toEqual([])
+    expect(h.feed({ id: 'computer_1', type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })).toEqual([])
+    expect(h.internalEvents).toEqual([{ type: 'command_result', id: 'computer_1', ok: true, data: { output: line } }])
+    expect(h.state.commands.size).toBe(0)
+    expect(h.events).toEqual([])
+  })
+
+  it('answers a null output when OMP printed none, and stays quiet about command output nobody asked for', () => {
+    const h = initialized()
+    expect(h.feed({ type: 'command_output', text: 'Computer use: enabled' })).toEqual([])
+    h.send({ type: 'computer_status', id: 'computer_2' })
+    h.feed({ id: 'computer_2', type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })
+    h.send({ type: 'computer_status', id: 'computer_3' })
+    h.feed({ id: 'computer_3', type: 'response', command: 'prompt', success: false, error: 'busy' })
+    expect(h.internalEvents).toEqual([{ type: 'command_result', id: 'computer_2', ok: true, data: { output: null } }, { type: 'command_result', id: 'computer_3', ok: false, data: undefined }])
+    expect(h.events).toEqual([])
+  })
+})
+
 const swatch = readFileSync(join(import.meta.dirname, '__fixtures__', 'images', 'swatch.png'))
 const swatchBase64 = swatch.toString('base64')
 

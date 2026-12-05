@@ -12,6 +12,11 @@ import { startMutexProbe, type MutexProbe, type MutexState } from './mutexProbe'
 
 /** A probe silent for longer than this reads as held (fail closed): 6 missed 250 ms ticks, above the 1047 ms gap. */
 export const PROBE_SILENCE_LIMIT_MS = 1500
+/** The first restart delay after the probe exits; it doubles with each exit in a row, up to `PROBE_RESTART_MAX_MS`. */
+export const PROBE_RESTART_MS = 500
+const PROBE_RESTART_MAX_MS = 30_000
+/** Exits in a row, with no line between them, after which the probe is reported failing (logged, `probeFailing()`). */
+export const PROBE_FAILING_AFTER = 3
 /** The lock note when the mutex is held but no readable owner record names the holder. */
 export const ANOTHER_WINDOW = 'another Dark Mechanicus window'
 
@@ -25,12 +30,12 @@ export interface OwnerRecord {
 }
 
 /** Who holds control, for the lock note. */
-export interface MachineHolder {
+interface MachineHolder {
   owner: OwnerRecord | null
   note: string
 }
 
-export type AcquireResult = { ok: true; hook: EscHook } | { ok: false; reason: 'already-owned' }
+type AcquireResult = { ok: true; hook: EscHook } | { ok: false; reason: 'already-owned' }
 
 export interface MachineOwner {
   /**
@@ -40,13 +45,15 @@ export interface MachineOwner {
   acquire(owner: { folder: string; chatId: string }, onKill: (kill: EscKill) => void): Promise<AcquireResult>
   /** Deletes this instance's owner record, then stops the hook helper, which releases the mutex. */
   release(): Promise<void>
-  /** The probe reads the mutex held, or it is not (yet) reporting: exited, or silent over the limit. */
+  /** The probe reads the mutex held, or it is not (yet) reporting: exited, restarting, or silent over the limit. */
   held(): boolean
+  /** The probe has exited `PROBE_FAILING_AFTER` times in a row without a line: the lock check keeps failing (held stays true). */
+  probeFailing(): boolean
   /** The holder's record and lock note while `held()`; null (and a stale record removed) while free. */
   holder(): Promise<MachineHolder | null>
   /** Every change of `held()`. Returns the unsubscribe. */
   onChange(listener: (held: boolean) => void): () => void
-  /** Stops the probe. */
+  /** Stops the probe and its restarts. Call `release()` first: dispose leaves a held hook running. */
   dispose(): Promise<void>
 }
 
@@ -57,6 +64,8 @@ interface MachineOwnerOptions {
   ownerDir?: string
   startProbe?: () => MutexProbe
   startHook?: (onKill: (kill: EscKill) => void) => Promise<EscHook>
+  /** Reports a probe that keeps failing, and its recovery. */
+  log?: (message: string) => void
 }
 
 const RECORD_FIELDS: Record<keyof OwnerRecord, 'number' | 'string'> = {
@@ -82,13 +91,19 @@ function recordOf(text: string): OwnerRecord | null {
 
 class MachineOwnerState implements MachineOwner {
   private readonly ownerFile: string
-  private readonly probe: MutexProbe
+  private probe: MutexProbe
+  private readonly spawnProbe: () => MutexProbe
   private readonly startHook: (onKill: (kill: EscKill) => void) => Promise<EscHook>
   private readonly listeners = new Set<(held: boolean) => void>()
   private state: MutexState | null = null
   private silent = false
   private probeEnded = false
   private silenceTimer: NodeJS.Timeout | undefined
+  private restartTimer: NodeJS.Timeout | undefined
+  /** Probe exits since its last line; a line resets it. */
+  private exitsInRow = 0
+  private failing = false
+  private disposed = false
   private lastHeld = true
   private cleanedAtStartup = false
   /** The latest stale-record removal; an acquire waits for it, so it can never delete the record acquire writes. */
@@ -100,14 +115,50 @@ class MachineOwnerState implements MachineOwner {
     const localAppData = process.env['LOCALAPPDATA'] ?? join(homedir(), 'AppData', 'Local')
     this.ownerFile = join(options.ownerDir ?? join(localAppData, 'DarkMechanicus', 'desktop-control'), 'owner.json')
     this.startHook = options.startHook ?? ((onKill) => startEscHook({ onKill }))
-    this.probe = (options.startProbe ?? (() => startMutexProbe()))()
-    this.probe.onState((state) => this.observe(state))
-    this.probe.onExit(() => {
-      this.probeEnded = true
-      clearTimeout(this.silenceTimer)
-      this.changed()
+    this.spawnProbe = options.startProbe ?? (() => startMutexProbe())
+    this.probe = this.watchProbe(this.spawnProbe())
+  }
+
+  /** Follows one probe until it exits; a line it reports after its exit is ignored. */
+  private watchProbe(probe: MutexProbe): MutexProbe {
+    let exited = false
+    probe.onState((state) => {
+      if (!exited && !this.disposed) this.observe(state)
+    })
+    probe.onExit(() => {
+      if (exited) return
+      exited = true
+      this.probeExited()
     })
     this.armSilence()
+    return probe
+  }
+
+  /** Fail closed until a restarted probe reports again; restart with a doubling delay, and report one that keeps failing. */
+  private probeExited(): void {
+    this.probeEnded = true
+    this.state = null
+    clearTimeout(this.silenceTimer)
+    this.changed()
+    if (this.disposed) return
+    this.exitsInRow += 1
+    if (this.exitsInRow >= PROBE_FAILING_AFTER && !this.failing) {
+      this.failing = true
+      this.options.log?.(`The desktop-control mutex probe exited ${this.exitsInRow} times in a row; desktop control stays locked until it reports.`)
+    }
+    const delay = Math.min(PROBE_RESTART_MS * 2 ** (this.exitsInRow - 1), PROBE_RESTART_MAX_MS)
+    this.restartTimer = setTimeout(() => this.restartProbe(), delay)
+  }
+
+  private restartProbe(): void {
+    if (this.disposed) return
+    this.probeEnded = false
+    try {
+      this.probe = this.watchProbe(this.spawnProbe())
+    } catch (error: unknown) {
+      this.options.log?.(`The desktop-control mutex probe could not start: ${error instanceof Error ? error.message : String(error)}`)
+      this.probeExited()
+    }
   }
 
   async acquire(owner: { folder: string; chatId: string }, onKill: (kill: EscKill) => void): Promise<AcquireResult> {
@@ -157,6 +208,10 @@ class MachineOwnerState implements MachineOwner {
     return this.probeEnded || this.silent || this.state !== 'free'
   }
 
+  probeFailing(): boolean {
+    return this.failing
+  }
+
   async holder(): Promise<MachineHolder | null> {
     if (!this.held()) {
       await this.removeStale()
@@ -172,7 +227,9 @@ class MachineOwnerState implements MachineOwner {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true
     clearTimeout(this.silenceTimer)
+    clearTimeout(this.restartTimer)
     this.listeners.clear()
     await this.probe.stop()
   }
@@ -180,6 +237,11 @@ class MachineOwnerState implements MachineOwner {
   private observe(state: MutexState): void {
     this.state = state
     this.silent = false
+    this.exitsInRow = 0
+    if (this.failing) {
+      this.failing = false
+      this.options.log?.('The desktop-control mutex probe reports again.')
+    }
     this.armSilence()
     if (state === 'free' && !this.cleanedAtStartup) {
       this.cleanedAtStartup = true

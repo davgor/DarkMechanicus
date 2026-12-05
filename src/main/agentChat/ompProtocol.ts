@@ -15,7 +15,8 @@ type ToolItem = Extract<ChatItem, { kind: 'tool_call' }>
 type ThreadItem = Extract<ChatItem, { kind: 'thread' }>
 type Block = { kind: 'text' | 'thinking'; text: string; held: string }
 type Message = { id: string; at: string; blocks: Map<number, Block>; tools: Map<number, ObjectValue>; arguments: Map<number, string>; committed: Set<number> }
-type CommandRecord = { type: string; awaited?: true; threadId?: string; fromByte?: number }
+/** `output`: the `command_output` text OMP printed for main's own slash command (`computer_status`) before its reply. */
+type CommandRecord = { type: string; awaited?: true; threadId?: string; fromByte?: number; output?: string }
 export interface OmpState extends OmpFraming {
   /** Main supplies a fresh process-generation namespace; wire/provider ids remain unchanged. */
   idNamespace: string
@@ -53,9 +54,14 @@ export type OmpCommand =
   | { type: 'set_thinking_level'; id: string; level: ThinkingLevel }
   /** Starts the next turn of a session a user-interrupt abort left paused (OMP's `autoResumeSuppressed`; DM-1144 probe, 2b). */
   | { type: 'resume'; id: string }
+  /**
+   * `/computer status`, which OMP answers itself (a `command_output` line, then the prompt's reply, and no agent turn):
+   * desktop control's confirmation (`desktopControl.ts`). Its reply's data is `{ output }`, the printed status line.
+   */
+  | { type: 'computer_status'; id: string }
 /** The commands whose reply settles main's own awaiting request (`ompRequest`) instead of reaching the transcript. */
-export type OmpRequest = Extract<OmpCommand, { type: 'get_available_models' | 'get_state' | 'set_model' | 'set_thinking_level' | 'resume' }>
-const REQUESTS: Readonly<Record<OmpRequest['type'], true>> = { get_available_models: true, get_state: true, set_model: true, set_thinking_level: true, resume: true }
+export type OmpRequest = Extract<OmpCommand, { type: 'get_available_models' | 'get_state' | 'set_model' | 'set_thinking_level' | 'resume' | 'computer_status' }>
+const REQUESTS: Readonly<Record<OmpRequest['type'], true>> = { get_available_models: true, get_state: true, set_model: true, set_thinking_level: true, resume: true, computer_status: true }
 type Result = { events: OmpEvent[]; state: OmpState }
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {}
 const string = (value: unknown): string => typeof value === 'string' ? value : ''

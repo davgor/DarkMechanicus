@@ -3,7 +3,7 @@ import {
   AGENT_CHAT_CHANNELS, GUI_PROTOCOL_KINDS, TODO_TOOL_NAMES, agentChatStartSchema, agentChatSendSchema,
   agentChatInterruptSchema, agentChatStopSchema, agentChatAnswerSchema, agentChatSetSurfaceSchema, agentChatSnapshotRequestSchema,
   agentChatEventSchema, agentChatSnapshotSchema, pendingPromptSchema, agentTodoTaskSchema, agentTodoPhaseSchema,
-  agentChatAttentionSchema, attentionItemSchema, agentChatStageImageSchema, agentChatAttachEvidenceSchema, agentChatSetModelSchema,
+  agentChatAttentionSchema, attentionItemSchema, agentChatStageImageSchema, agentChatAttachEvidenceSchema, agentChatSetModelSchema, agentChatSetDesktopControlSchema,
   CHAT_IMAGE_MAX_BYTES, CHAT_IMAGES_PER_MESSAGE, chatImageIdSchema, chatImageRefSchema,
   type AgentChatEvent, type AttentionItem, type PendingPrompt
 } from './agentChat'
@@ -198,9 +198,32 @@ describe('agent chat events and snapshots', () => {
   })
 
   it('fixes channel and protocol/tool names for all consumers', () => {
-    expect(AGENT_CHAT_CHANNELS).toEqual(Object.fromEntries(['start', 'send', 'interrupt', 'answer', 'setSurface', 'snapshot', 'event', 'attention', 'stageImage', 'attachEvidence', 'models', 'setModel', 'stop'].map(name => [name, `agentChat:${name}`])))
+    expect(AGENT_CHAT_CHANNELS).toEqual(Object.fromEntries(['start', 'send', 'interrupt', 'answer', 'setSurface', 'snapshot', 'event', 'attention', 'stageImage', 'attachEvidence', 'models', 'setModel', 'stop', 'setDesktopControl'].map(name => [name, `agentChat:${name}`])))
     expect(GUI_PROTOCOL_KINDS).toEqual(['omp', 'claude', 'codex'])
     expect(TODO_TOOL_NAMES).toEqual(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'todo'])
+  })
+})
+
+describe('agent chat desktop control contract (DM-1156)', () => {
+  it('takes exactly a chat reference and on, and no argv, env, path or config text', () => {
+    expect(agentChatSetDesktopControlSchema.safeParse({ ...ref, on: true }).success).toBe(true)
+    expect(agentChatSetDesktopControlSchema.safeParse({ ...ref, on: false }).success).toBe(true)
+    for (const bad of [{ ...ref }, { ...ref, on: 'true' }, { ...ref, on: true, args: ['--config'] }, { ...ref, on: true, env: { TEMP: 'C:\\t' } },
+      { ...ref, on: true, path: 'C:\\config.yml' }, { ...ref, on: true, config: 'computer:\n  enabled: true\n' }, { ...ref, on: true, confirmed: true }]) {
+      expect(agentChatSetDesktopControlSchema.safeParse(bad).success).toBe(false)
+    }
+  })
+
+  it('pushes each phase, and off with its reason, on the chat event channel; a snapshot may carry the phase', () => {
+    for (const event of [{ ...ref, type: 'desktop_control', phase: 'starting' }, { ...ref, type: 'desktop_control', phase: 'active' },
+      { ...ref, type: 'desktop_control', phase: 'off', reason: 'status-unconfirmed' }]) {
+      expect(agentChatEventSchema.parse(event)).toEqual(event)
+    }
+    expect(agentChatEventSchema.safeParse({ ...ref, type: 'desktop_control', phase: 'on' }).success).toBe(false)
+    expect(agentChatEventSchema.safeParse({ ...ref, type: 'desktop_control', phase: 'active', pid: 1 }).success).toBe(false)
+    const snapshot = { items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] }
+    expect(agentChatSnapshotSchema.safeParse({ ...snapshot, desktopControl: 'active' }).success).toBe(true)
+    expect(agentChatSnapshotSchema.safeParse({ ...snapshot, desktopControl: 'enabled' }).success).toBe(false)
   })
 })
 

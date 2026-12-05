@@ -2930,3 +2930,40 @@ describe('codex native GUI disposal ends the process tree', () => {
     expect([treeAlive(log), r.revoked, r.sessions.isLive(chat)]).toEqual([[false, false], ['grant-1'], false])
   })
 })
+
+describe('a desktop-control launch (DM-1156)', () => {
+  const launch = (tempDir: string) => ({ tempDir, writeOverlay: vi.fn(async () => { throw new Error('No overlay is written in this test.') }) })
+
+  it('is refused busy while the chat runs or starts, and nothing is written for it', async () => {
+    const r = rig('omp')
+    const chat = r.newChat()
+    const starting = r.sessions.start(chat)
+    const computer = launch(join(r.root, 'computer'))
+    await expect(r.sessions.start(chat, { computer })).rejects.toMatchObject({ code: 'busy' })
+    await starting
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    await expect(r.sessions.start(chat, { computer })).rejects.toMatchObject({ code: 'busy' })
+    expect(computer.writeOverlay).not.toHaveBeenCalled()
+    expect(r.steps.filter(step => step === 'spawn')).toHaveLength(1)
+  })
+
+  it('refuses a Claude chat unsupported_agent before any file, status or process', async () => {
+    const r = rig('claude')
+    const chat = r.newChat()
+    const computer = launch(join(r.root, 'computer'))
+    await expect(r.sessions.start(chat, { computer })).rejects.toMatchObject({ code: 'unsupported_agent', message: 'Desktop control is for Skitarii (OMP) chats only.' })
+    expect(r.pushes).toEqual([])
+    expect(computer.writeOverlay).not.toHaveBeenCalled()
+    expect(r.steps).toEqual([])
+  })
+
+  it('refuses a switch to the terminal while the chat holds desktop control; the GUI switch stays open', async () => {
+    let holds = true
+    const r = rig('omp', { holdsDesktopControl: () => holds })
+    const chat = r.newChat()
+    await expect(r.sessions.setSurface(chat, 'terminal')).rejects.toMatchObject({ code: 'busy' })
+    expect(r.store.getChat(chat)!.surface).toBe('gui')
+    holds = false
+    expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+  })
+})

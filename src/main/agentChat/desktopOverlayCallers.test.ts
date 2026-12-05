@@ -39,12 +39,9 @@ function computerCallers(sources: [string, string][]): string[] {
 }
 
 describe('the desktop-control overlay callers', () => {
-  it('finds `computer` passed to writeOmpFiles only from the desktop-control module', () => {
-    const sources = mainSources()
-    const callers = computerCallers(sources)
-    // The desktop-control owner (DM-1156, `desktopControl/desktopControl.ts`) is the one caller allowed to pass it.
-    expect(callers.filter((path) => !path.startsWith('desktopControl/'))).toEqual([])
-    expect(callers.length).toBeLessThanOrEqual(1)
+  it('finds `computer` passed to writeOmpFiles only from the desktop-control owner', () => {
+    // The desktop-control owner (DM-1156) is the one caller, through the GUI sessions' `ComputerLaunch`.
+    expect(computerCallers(mainSources())).toEqual(['desktopControl/desktopControl.ts'])
   })
 
   it('never passes computer from the terminal start or the ordinary GUI chat start', () => {

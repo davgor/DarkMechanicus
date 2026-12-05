@@ -18,7 +18,7 @@ const object = (value: unknown): ObjectValue => value && typeof value === 'objec
 const string = (value: unknown): string => typeof value === 'string' ? value : ''
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const inputSchema = z.record(z.string(), z.json())
-const quietFrames: Record<string, true> = { turn_start: true, agent_end: true, compaction_end: true, auto_retry_end: true, session_info_update: true, available_commands_update: true, command_output: true, config_update: true }
+const quietFrames: Record<string, true> = { turn_start: true, agent_end: true, compaction_end: true, auto_retry_end: true, session_info_update: true, available_commands_update: true, config_update: true }
 /** A tool result's image blocks; `liftToolImages` decides which become blobs and which a "not shown" note. */
 function imageBlocks(value: unknown): { mime: unknown; data: unknown }[] {
   return array(value).map(object).filter(block => block.type === 'image').map(block => ({ mime: block.mimeType, data: block.data }))
@@ -330,7 +330,7 @@ export class OmpReducer {
     const id = string(frame.id)
     const command = this.state.commands.get(id)
     this.state.commands.delete(id)
-    if (command?.awaited) { this.commandResult(id, command.type, frame); return }
+    if (command?.awaited) { this.commandResult(id, command, frame); return }
     if (frame.success === false) { this.commandError(frame, command?.type); return }
     if (frame.success !== true) { this.state.skipped++; return }
     if (!command || frame.command !== command.type) return
@@ -343,12 +343,20 @@ export class OmpReducer {
   }
   /**
    * Main's own request: its reply (or failure) goes only to the caller awaiting it, never into the transcript. A
-   * `get_state` reply also updates the session's model, thinking level and session ids as the start's does.
+   * `get_state` reply also updates the session's model, thinking level and session ids as the start's does. A
+   * `computer_status` reply (a `prompt` acknowledgement) carries the `command_output` line OMP printed for it.
    */
-  commandResult(id: string, type: string, frame: ObjectValue): void {
-    const ok = frame.success === true && frame.command === type
-    if (ok && type === 'get_state') this.stateResponse(object(frame.data))
-    this.internalEvents.push({ type: 'command_result', id, ok, data: ok ? frame.data : undefined })
+  commandResult(id: string, command: { type: string; output?: string }, frame: ObjectValue): void {
+    const ok = frame.success === true && frame.command === command.type
+    if (ok && command.type === 'get_state') this.stateResponse(object(frame.data))
+    const data = command.type === 'prompt' ? { output: command.output ?? null } : frame.data
+    this.internalEvents.push({ type: 'command_result', id, ok, data: ok ? data : undefined })
+  }
+  /** A slash command's printed answer, kept on main's own awaiting `computer_status` request; any other stays quiet. */
+  commandOutput(frame: ObjectValue): void {
+    for (const command of this.state.commands.values()) {
+      if (command.awaited && command.type === 'prompt' && command.output === undefined) { command.output = string(frame.text); return }
+    }
   }
   commandError(frame: ObjectValue, type?: string): void {
     this.error(string(frame.error) || string(object(frame.error).message) || 'OMP command failed')
@@ -374,6 +382,7 @@ export class OmpReducer {
   busy(frame: ObjectValue): void { this.emit({ type: 'status', status: 'busy', detail: string(frame.errorMessage) || string(frame.reason) }) }
   consume(frame: ObjectValue): void {
     const type = string(frame.type)
+    if (type === 'command_output') { this.commandOutput(frame); return }
     if (Object.hasOwn(quietFrames, type)) return
     const handler = Object.hasOwn(handlers, type) ? handlers[type as keyof typeof handlers] : undefined
     if (handler) this[handler](frame)
@@ -425,15 +434,14 @@ export class OmpReducer {
     this.recordAnswer(held, 'allow_once', maskAgentChatSecretsDeep(ompFormSummary(held, fields)))
     return answer.frame
   }
+  /** Each command's wire frame; the subagent tail and main's own requests other than `computer_status` go out as typed. */
   command(command: OmpCommand): ObjectValue | null {
     switch (command.type) {
       case 'send': return this.send(command)
       case 'interrupt': return { type: 'abort', id: command.id }
-      case 'get_subagent_messages': return { type: command.type, id: command.id, subagentId: command.subagentId, fromByte: command.fromByte }
-      case 'get_available_models': case 'get_state': case 'resume': return { type: command.type, id: command.id }
-      case 'set_model': return { type: command.type, id: command.id, provider: command.provider, modelId: command.modelId }
-      case 'set_thinking_level': return { type: command.type, id: command.id, level: command.level }
+      case 'computer_status': return { type: 'prompt', id: command.id, message: '/computer status' }
       case 'answer': return this.answer(command)
+      default: return { ...command }
     }
   }
   send(command: Extract<OmpCommand, { type: 'send' }>): ObjectValue {

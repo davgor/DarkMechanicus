@@ -74,7 +74,7 @@ export const OMP_WORKER_MODELS_ROLE = 'darkmechanicus-workers'
 /** The `register_host` input Start run writes for a Skitarii Magos (`agents/workerCatalog.ts`), beside its overlay. */
 const WORKER_CATALOG_FILE = 'host-catalog.json'
 
-interface OmpFiles {
+export interface OmpFiles {
   /** `--session-dir`: the chat's own session folder. */
   sessionDir: string
   /** `--config`: the overlay file. */

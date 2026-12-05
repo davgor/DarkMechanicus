@@ -400,6 +400,16 @@ describe('preload bridge agent chat images', () => {
   })
 })
 
+describe('preload bridge agent chat desktop control', () => {
+  it('maps setDesktopControl to agentChat:setDesktopControl, forwarding only the request', async () => {
+    const dm = bridge.exposed.get('dm') as { agentChat: AgentChatApi }
+    const request = { folder: '/repo', chatId: 'chat_1', on: true }
+    bridge.calls.length = 0
+    await expect(dm.agentChat.setDesktopControl(request)).rejects.toThrow(`Unregistered channel ${AGENT_CHAT_CHANNELS.setDesktopControl}`)
+    expect(bridge.calls).toEqual([['agentChat:setDesktopControl', request]])
+  })
+})
+
 describe('preload bridge notifications', () => {
   it('appends notifications last, raising on notifications:raise with only its request', async () => {
     const dm = bridge.exposed.get('dm') as unknown as { notifications: NotificationsApi } & Record<string, unknown>

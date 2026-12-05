@@ -18,7 +18,7 @@ import type { SitePromptEvent } from '../browser/browserHost'
 import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
-import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
+import { ompSessionId, writeOmpFiles, type OmpFiles } from '../terminals/ompSession'
 import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
@@ -69,6 +69,18 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   chatImages: Pick<ChatImages, 'put' | 'putToolImage' | 'read' | 'path'>
   /** Dark Mechanicus's version, as a Codex launch names its client in `initialize`. */
   appVersion: string
+  /** True while the chat holds desktop control (`desktopControl.ts`): a switch to the terminal is refused then. */
+  holdsDesktopControl?: (chatId: string) => boolean
+}
+
+/**
+ * A desktop-control launch, built only by `desktopControl.ts`: `writeOverlay` writes the chat's OMP files with the
+ * computer-use overlay (and makes `tempDir`), and the launch's `TEMP`/`TMP` name `tempDir`. Every other start writes
+ * the default overlay, so a later launch of the same chat comes back with computer use off.
+ */
+export interface ComputerLaunch {
+  writeOverlay(role: ChatRecord['role']): Promise<OmpFiles>
+  tempDir: string
 }
 
 /**
@@ -82,7 +94,11 @@ type ConfirmTerminalStop = (chat: ChatRecord) => Promise<boolean>
 /** What `start` answers: the chat's snapshot, or that its terminal owns it. */
 export type StartResult = AgentChatSnapshot | { code: 'busy_elsewhere' }
 export interface AgentChatSessions {
-  start(ref: ChatRef, options?: { firstMessage?: string }): Promise<StartResult>
+  /**
+   * `computer`: a desktop-control launch of a Skitarii chat (`ComputerLaunch`), refused `busy` while the chat's process
+   * runs or starts, so the computer overlay never stands in for a launch already under way.
+   */
+  start(ref: ChatRef, options?: { firstMessage?: string; computer?: ComputerLaunch }): Promise<StartResult>
   /**
    * A user turn, with the ids of images staged for this chat (`stageImage`). An id this chat does not hold refuses
    * `invalid_input` before anything is written or stored; the turn's item names the images, never their bytes.
@@ -110,7 +126,7 @@ export interface AgentChatSessions {
    * Asks the chat's live OMP process `type` over its RPC stdin and resolves with the reply's `data` (rejecting on a
    * failed reply, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, initialized OMP process.
    */
-  ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null
   /**
    * Lists the chat's live Codex models (`model/list`, every page) and resolves with Codex's raw `Model` objects
    * (rejecting on a refusal, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, ready Codex thread.
@@ -197,6 +213,8 @@ interface Entry {
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
   dmClient?: string
   release?: () => void
+  /** This launch writes the computer-use overlay (`ComputerLaunch`); unset for every other launch. */
+  computer?: ComputerLaunch
   cancelled: boolean
   cancel(): void
   cancellation: Promise<never>
@@ -559,7 +577,7 @@ class SessionManager {
   private codexLive(entry: Entry | undefined): entry is Entry {
     return entry?.process !== undefined && entry.protocol === 'codex' && entry.codex.ready && !entry.cancelled && !entry.ending
   }
-  ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null {
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.ompLive(entry) ? this.request(entry, { type, id: randomUUID() }) : null
   }
@@ -977,7 +995,9 @@ class SessionManager {
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
     // Codex needs no settings or extension files: its containment is on argv and its instructions go over the protocol.
     if (entry.protocol === 'codex') return paths
-    return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
+    // Only a desktop-control launch writes the computer-use overlay; every other start rewrites the default one.
+    const overlay = entry.computer ? entry.computer.writeOverlay(chat.role) : writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })
+    return { ...paths, omp: { ...await this.step(entry, overlay), extension: deps.ompExtension } }
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this
@@ -1027,7 +1047,9 @@ class SessionManager {
       : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
-      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
+      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }),
+      // Only a desktop-control launch has one: its TEMP and TMP name the computer folder its overlay writer made.
+      computer: entry.computer })
   }
   private spawn(entry: Entry, spec: AgentChatLaunchSpec): void {
     entry.todos.clear()
@@ -1152,16 +1174,26 @@ class SessionManager {
       try { listener(chatId) } catch { /* A listener's failure is its own. */ }
     }
   }
-  async start(ref: ChatRef, options: { firstMessage?: string } = {}): Promise<StartResult> {
+  /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
+  private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
+    if (computer === undefined) return
+    if (this.deps.agentFor(chat.agent)?.kind !== 'omp') throw new DomainError('unsupported_agent', 'Desktop control is for Skitarii (OMP) chats only.')
+    if (reserved !== undefined || (previous?.process !== undefined && !previous.ending && !previous.cancelled)) {
+      throw new DomainError('busy', 'The chat is already starting or running.')
+    }
+  }
+  async start(ref: ChatRef, options: { firstMessage?: string; computer?: ComputerLaunch } = {}): Promise<StartResult> {
     const chat = this.chatFor(ref)
     this.assertGuiCapable(chat)
     if (this.deps.terminalLive(chat)) return { code: 'busy_elsewhere' }
     this.assertOpen(chat)
     const reserved = this.startingEntries.get(chat.id)
-    if (reserved?.starting) return reserved.starting
     const previous = this.entries.get(chat.id)
+    this.assertComputerLaunch(chat, options.computer, reserved, previous)
+    if (reserved?.starting) return reserved.starting
     if (previous?.process && !previous.ending && !previous.cancelled) return this.snapshot(chat)
     const entry = newEntry(chat, previous)
+    entry.computer = options.computer
     this.startingEntries.set(chat.id, entry)
     // Reserve before yielding or publishing, but retain the old owner until its cleanup completes.
     entry.starting = this.beginStart(entry, previous, options.firstMessage).finally(() => {
@@ -1300,6 +1332,10 @@ class SessionManager {
   private assertSurfaceAllowed(chat: ChatRecord, surface: 'gui' | 'terminal'): void {
     // A cult member's surface is its supervisor's (`cultMemberHost.ts`): the person never moves it either way.
     if (chat.cultRunId !== undefined) throw new DomainError('cult_member_surface', 'A cult member runs where its cult supervisor started it.')
+    // The terminal would launch OMP outside desktop control's overlay and kill paths (design D §3.3).
+    if (surface === 'terminal' && this.deps.holdsDesktopControl?.(chat.id) === true) {
+      throw new DomainError('busy', 'The chat holds desktop control; stop desktop control before switching to the terminal.')
+    }
     this.assertOpen(chat)
     if (this.confirming.has(chat.id)) throw new DomainError('busy', 'A surface switch is already awaiting confirmation.')
     const agent = this.deps.agentFor(chat.agent)

@@ -83,6 +83,7 @@ function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
     ...(paths.omp?.dmClient === undefined ? {} : { dmClient: paths.omp.dmClient }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
+  // Windows-only redirect (POSIX reads TMPDIR): desktop control, the only launch with `computer`, runs on Windows only.
   return computer === undefined ? env : { ...env, TEMP: computer.tempDir, TMP: computer.tempDir }
 }
 

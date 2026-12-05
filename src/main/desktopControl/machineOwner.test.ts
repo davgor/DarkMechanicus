@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EscHookAlreadyOwnedError, type EscHook } from './escHook'
-import { ANOTHER_WINDOW, PROBE_SILENCE_LIMIT_MS, createMachineOwner, type MachineOwner, type OwnerRecord } from './machineOwner'
+import { ANOTHER_WINDOW, PROBE_FAILING_AFTER, PROBE_RESTART_MS, PROBE_SILENCE_LIMIT_MS, createMachineOwner, type MachineOwner, type OwnerRecord } from './machineOwner'
 import type { MutexProbe, MutexState } from './mutexProbe'
 
 interface FakeProbe extends MutexProbe {
@@ -130,6 +130,83 @@ describe('machineOwner startup and probe exit', () => {
     expect(owner.held()).toBe(true)
     probe.report('free')
     expect(owner.held()).toBe(true)
+  })
+})
+
+/** A new fake probe for each start, so a test drives the restarted one. */
+function restarting(log: (message: string) => void = () => {}) {
+  const probes: FakeProbe[] = []
+  const owner = createMachineOwner({ userData: 'C:\\profiles\\a', ownerDir, log, startProbe: () => { const probe = fakeProbe(); probes.push(probe); return probe } })
+  owners.push(owner)
+  return { owner, probes }
+}
+
+describe('machineOwner probe restart (fake timers)', () => {
+  it('restarts an exited probe after its delay and stays held until the new probe reports free', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const { owner, probes } = restarting()
+    probes[0]!.report('free')
+    expect(owner.held()).toBe(false)
+    probes[0]!.end()
+    expect(owner.held()).toBe(true)
+    vi.advanceTimersByTime(PROBE_RESTART_MS - 1)
+    expect(probes).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(probes).toHaveLength(2)
+    // Fail closed until the restarted probe's first line; the exited probe's lines are ignored.
+    expect(owner.held()).toBe(true)
+    probes[0]!.report('free')
+    expect(owner.held()).toBe(true)
+    probes[1]!.report('free')
+    expect(owner.held()).toBe(false)
+    expect(owner.probeFailing()).toBe(false)
+  })
+
+  it(`doubles the delay, reports a probe failing after ${PROBE_FAILING_AFTER} exits in a row (logged once), and clears it on its next line`, () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const logs: string[] = []
+    const { owner, probes } = restarting(message => { logs.push(message) })
+    const delays = [PROBE_RESTART_MS, PROBE_RESTART_MS * 2, PROBE_RESTART_MS * 4]
+    for (const [index, delay] of delays.entries()) {
+      probes[index]!.end()
+      expect(owner.held()).toBe(true)
+      expect(owner.probeFailing()).toBe(index + 1 >= PROBE_FAILING_AFTER)
+      vi.advanceTimersByTime(delay - 1)
+      expect(probes).toHaveLength(index + 1)
+      vi.advanceTimersByTime(1)
+      expect(probes).toHaveLength(index + 2)
+    }
+    expect(logs).toEqual([`The desktop-control mutex probe exited ${PROBE_FAILING_AFTER} times in a row; desktop control stays locked until it reports.`])
+    probes[3]!.report('held')
+    expect(owner.probeFailing()).toBe(false)
+    expect(owner.held()).toBe(true)
+    probes[3]!.report('free')
+    expect(owner.held()).toBe(false)
+    expect(logs.at(-1)).toBe('The desktop-control mutex probe reports again.')
+  })
+})
+
+describe('machineOwner probe that cannot start (fake timers)', () => {
+  it('logs a probe that cannot start and keeps retrying, held throughout; dispose stops the retries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const logs: string[] = []
+    let starts = 0
+    const first = fakeProbe()
+    const owner = createMachineOwner({ userData: 'C:\\profiles\\a', ownerDir, log: message => { logs.push(message) }, startProbe: () => {
+      starts += 1
+      if (starts === 1) return first
+      throw new Error('spawn failed')
+    } })
+    first.end()
+    vi.advanceTimersByTime(PROBE_RESTART_MS)
+    expect(starts).toBe(2)
+    expect(logs).toEqual(['The desktop-control mutex probe could not start: spawn failed'])
+    expect(owner.held()).toBe(true)
+    vi.advanceTimersByTime(PROBE_RESTART_MS * 2)
+    expect(starts).toBe(3)
+    await owner.dispose()
+    vi.advanceTimersByTime(60_000)
+    expect(starts).toBe(3)
   })
 })
 

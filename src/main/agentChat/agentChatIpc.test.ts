@@ -47,7 +47,8 @@ const REQUESTS: Record<string, Record<string, unknown>> = {
   [AGENT_CHAT_CHANNELS.attachEvidence]: { folder: REPO, chatId: 'chat_1', imageId: IMAGE.id, epicId: 'ep_1' },
   [AGENT_CHAT_CHANNELS.models]: { folder: REPO, chatId: 'chat_1' },
   [AGENT_CHAT_CHANNELS.setModel]: { folder: REPO, chatId: 'chat_1', provider: 'openai-codex', modelId: 'gpt-6-sol' },
-  [AGENT_CHAT_CHANNELS.stop]: { folder: REPO, chatId: 'chat_1' }
+  [AGENT_CHAT_CHANNELS.stop]: { folder: REPO, chatId: 'chat_1' },
+  [AGENT_CHAT_CHANNELS.setDesktopControl]: { folder: REPO, chatId: 'chat_1', on: true }
 }
 
 function rig() {
@@ -79,7 +80,11 @@ function rig() {
       addComment: async () => ({ id: 'cm_1' }) as CommentView
     })
   }
-  const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, evidence })
+  const desktopControl = {
+    set: vi.fn(async (sender: unknown, ref: unknown, on: boolean) => { calls.push(['setDesktopControl', ref, on, sender]); return { phase: 'starting' as const } }),
+    phaseOf: vi.fn(() => 'off' as const)
+  }
+  const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, evidence, desktopControl })
   registerAgentChatIpc(guarded, handlers, event => event.sender)
   const invoke = async (channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<unknown>
   return { calls, sessions, confirmTerminalStop, listeners, refused, invoke }
@@ -100,7 +105,7 @@ describe('agent chat IPC registration', () => {
     // `INVOKED` is sorted by channel name, so the manager is reached in that order.
     const ref = { folder: REPO, id: 'chat_1' }
     expect(state.calls.map(call => [call[0], call[1]])).toEqual([
-      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['send', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
+      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['send', ref], ['setDesktopControl', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
       ['stop', ref]
     ])
   })
@@ -150,8 +155,8 @@ describe('agent chat models IPC', () => {
 describe('agent chat setModel IPC', () => {
   it('passes the chat, the choice and a loader of the chat’s own catalog to the session manager', async () => {
     const state = rig()
-    expect(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { folder: REPO, chatId: 'chat_1', provider: 'openai-codex', modelId: 'gpt-6-sol', effort: 'medium' })).toEqual({ ok: true, data: SNAPSHOT })
-    expect(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { folder: null, chatId: 'chat_1', provider: 'anthropic', modelId: 'claude-opus-5-5' })).toEqual({ ok: true, data: SNAPSHOT })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { folder: REPO, chatId: 'chat_1', provider: 'openai-codex', modelId: 'gpt-6-sol', effort: 'medium' })).toEqual({ ok: true, data: { ...SNAPSHOT, desktopControl: 'off' } })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { folder: null, chatId: 'chat_1', provider: 'anthropic', modelId: 'claude-opus-5-5' })).toEqual({ ok: true, data: { ...SNAPSHOT, desktopControl: 'off' } })
     const [first, second] = state.calls
     expect(first.slice(0, 3)).toEqual(['setModel', { folder: REPO, id: 'chat_1' }, { provider: 'openai-codex', modelId: 'gpt-6-sol', effort: 'medium' }])
     expect(second.slice(0, 3)).toEqual(['setModel', { folder: null, id: 'chat_1' }, { provider: 'anthropic', modelId: 'claude-opus-5-5' }])
@@ -168,6 +173,36 @@ describe('agent chat setModel IPC', () => {
     expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { ...base, executable: 'omp.exe' }))).toBe('invalid_input')
     expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { ...base, folder: '/elsewhere' }))).toBe('unauthorized')
     expect(state.calls).toEqual([])
+  })
+})
+
+describe('agent chat setDesktopControl IPC', () => {
+  it('passes only the resolved chat, on/off and the requesting sender, and answers the owner state', async () => {
+    const state = rig()
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { folder: REPO, chatId: 'chat_1', on: true })).toEqual({ ok: true, data: { phase: 'starting' } })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { folder: null, chatId: 'chat_1', on: false })).toEqual({ ok: true, data: { phase: 'starting' } })
+    expect(state.calls).toEqual([
+      ['setDesktopControl', { folder: REPO, id: 'chat_1' }, true, TRUSTED.sender], ['setDesktopControl', { folder: null, id: 'chat_1' }, false, TRUSTED.sender]
+    ])
+  })
+
+  it('refuses argv, env, a path, config text, a confirmation or a non-boolean on before reaching desktop control', async () => {
+    const state = rig(), base = { folder: REPO, chatId: 'chat_1', on: true }
+    for (const extra of [{ args: ['--config', 'x'] }, { env: { TEMP: 'C:\\x' } }, { path: 'C:\\x\\config.yml' }, { tempDir: 'C:\\x' },
+      { config: 'computer:\n  enabled: true\n' }, { computer: { enabled: true } }, { confirmed: true }]) {
+      expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { ...base, ...extra }))).toBe('invalid_input')
+    }
+    for (const on of ['true', 1, null]) expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { ...base, on }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { folder: REPO, chatId: 'chat_1' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setDesktopControl, { ...base, folder: '/elsewhere' }))).toBe('unauthorized')
+    expect(state.calls).toEqual([])
+  })
+
+  it('adds the chat’s desktop-control phase to every snapshot it answers', async () => {
+    const state = rig()
+    for (const channel of [AGENT_CHAT_CHANNELS.start, AGENT_CHAT_CHANNELS.snapshot, AGENT_CHAT_CHANNELS.setSurface]) {
+      expect(await state.invoke(channel, REQUESTS[channel])).toEqual({ ok: true, data: { ...SNAPSHOT, desktopControl: 'off' } })
+    }
   })
 })
 
@@ -300,7 +335,8 @@ async function evidenceRig() {
   const handlers = createAgentChatHandlers({
     registry: { resolve: path => (path === folder ? folder : null) },
     sessions: {} as AgentChatSessions, confirmTerminalStop: async () => false, models: {} as OmpModels,
-    evidence: { chats: store, chatImages, workspace: path => { expect(path).toBe(folder); return desktop } }
+    evidence: { chats: store, chatImages, workspace: path => { expect(path).toBe(folder); return desktop } },
+    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const }
   })
   const listeners = new Map<string, Listener>()
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)

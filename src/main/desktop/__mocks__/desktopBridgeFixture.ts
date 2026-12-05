@@ -8,6 +8,7 @@ import { scratchDir } from '../../../test/gitScratch'
 import type { GithubClient } from '../../github/client'
 import type { GithubSession } from '../../github/session'
 import type * as ForgeServiceModule from '../forgeService'
+import type * as MachineOwnerModule from '../../desktopControl/machineOwner'
 import type { WorkspaceRequest, WorkspaceResponse } from '../workspaceClient'
 
 /** Keep the native boundaries hermetic. The bridge, authorization, disk and utility protocol remain real. */
@@ -127,6 +128,14 @@ vi.mock('../../logger', () => ({
 }))
 vi.mock('../../autoUpdate', () => ({ setBeforeInstall: desktop.setBeforeInstall }))
 vi.mock('../../terminals/ptyHost', () => ({ createNodePtyHost: desktop.startPty }))
+// On Windows the bridge starts the desktop-control mutex probe (a PowerShell child): here it is a silent probe, so the
+// machine owner reads held (fail closed), and no hook helper may start.
+vi.mock('../../desktopControl/machineOwner', async (original) => {
+  const actual = await original<typeof MachineOwnerModule>()
+  return { ...actual, createMachineOwner: (options: Parameters<typeof actual.createMachineOwner>[0]) => actual.createMachineOwner({ ...options,
+    startProbe: () => ({ pid: 0, onState: () => () => {}, onExit: () => () => {}, stop: async () => {} }),
+    startHook: async () => { throw new Error('Unexpected desktop-control hook helper') } }) }
+})
 vi.mock('../forgeService', async (original) => {
   const actual = await original<typeof ForgeServiceModule>()
   return { ...actual, startForge: (...args: Parameters<typeof actual.startForge>) => {
