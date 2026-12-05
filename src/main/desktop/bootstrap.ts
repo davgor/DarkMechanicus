@@ -136,6 +136,7 @@ import { createCultWake, type CultWake } from '../cults/cultWake'
 import { createCultShrines } from '../cults/cultShrine'
 import { createShrineLookup, registerShrineProtocol } from '../cults/shrineProtocol'
 import { cheapest, createOmpModelCatalog } from '../cults/ompModels'
+import { createAntigravityCultModelCatalog } from '../cults/antigravityModels'
 import { createFolderRegistry, type FolderRegistry } from './folderRegistry'
 import { gamedevPackRoot, readPackSource } from '../gamedev/gamedevPack'
 import { createDesktopHandlers, firstPickedDirectory } from './handlers'
@@ -1393,6 +1394,8 @@ interface CultServiceDeps {
   agents: AgentRegistry
   pool: WorkspacePool
   processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
+  /** The chat model catalogs (`chatModelCatalogs`): an Antigravity cult's models are its catalog. */
+  chatModels: ChatModels
   ipc: Pick<IpcMain, 'handle'>
 }
 
@@ -1408,6 +1411,19 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
   forwardCultEvents(services, () => BrowserWindow.getAllWindows())
 }
 
+/** Each host's cult model catalog, over the connected agent of its kind. */
+function cultModelCatalogs(deps: Pick<CultServiceDeps, 'agents' | 'chatModels'>): CultHandlerDeps['models'] {
+  return {
+    omp: createOmpModelCatalog({
+      ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
+    }),
+    antigravity: createAntigravityCultModelCatalog({
+      agent: () => deps.agents.list().find((agent) => agent.kind === 'antigravity') ?? null,
+      catalogModels: deps.chatModels.catalogModels
+    })
+  }
+}
+
 /**
  * The cult supervisor (`docs/design/cults.md`, section 3): runs left active by a crash are marked interrupted at once,
  * and the processes and upgrades they left ended. Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos
@@ -1420,9 +1436,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const { chats, store, agentChats, grants } = deps.processes
   const host = createCultMemberHost({ userData, sessions: agentChats })
   const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId) })
-  const models = createOmpModelCatalog({
-    ompPath: () => deps.agents.list().find((agent) => agent.kind === 'omp')?.executablePath ?? null, deps: agentRunDeps()
-  })
+  const models = cultModelCatalogs(deps)
   const council = createPlanForgeCouncil({
     cults, workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
@@ -1431,7 +1445,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
-    cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,
+    cheapestModel: async (agent) => cheapest((await models[agent].list()).options)?.id ?? null,
     bindTarget: (run) => council.bind(run), onError: (error) => logger.error('Cult member shutdown request failed:', error)
   })
   const ledger = createCultLedger({ userData })
@@ -1453,7 +1467,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const pipeline = cultPipeline(deps.appDb, cults, deps.processes.store, (folder) => desktopWorkspace(deps.gates, deps.pool, folder))
   deps.processes.setCultDispatcher(announcingDispatcher(createCultDispatcher({
     supervisor, cults, council, shrines, pipeline,
-    models: async () => (await models.list()).options,
+    models: async (agent) => (await models[agent].list()).options,
     sendOrder: (order) => desktopWorkspace(deps.gates, deps.pool, order.folder).call('sendCultOrder', order),
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
@@ -1709,7 +1723,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
-  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
+  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake }, chatModels })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
 }

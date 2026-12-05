@@ -27,7 +27,7 @@ import { DomainError, fail } from '../../core/errors'
 import type { ChatRecord, ChatRole } from '../../shared/agents/chat'
 import { isSafeModelId } from '../../shared/agents/models'
 import type { RosterSlot } from '../../shared/cults/archetypes'
-import type { CultMemberView, CultRunView, CultView, MemberRole, RunStartInput } from '../../shared/cults/cult'
+import type { CultAgent, CultMemberView, CultRunView, CultView, MemberRole, RunStartInput } from '../../shared/cults/cult'
 import { cultistName } from '../../shared/cults/names'
 import type { ChatRecords } from '../agents/chatRecords'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
@@ -39,7 +39,6 @@ import { type SupervisorClock, systemClock } from './runTimer'
 import type { SanctumRegistry } from './sanctumRegistry'
 
 /** The agent every cult member runs: Skitarii (OMP), whose chats have mailboxes. */
-const CULT_AGENT = 'omp'
 /** How long the control file's `shutdown` gets before the member is ended gracefully: the extension polls it every second. */
 export const EXIT_KEYS_AFTER_MS = 2_000
 /** How long a member's CLI gets to exit on its own before its tree is killed. */
@@ -61,7 +60,7 @@ interface CultLauncherDeps {
   /** Closes the desktop's workspace of a folder, before its database project is removed. */
   closeWorkspace: (folder: string) => Promise<void>
   /** The id of the cheapest signed-in OMP model (`cheapest` over the model catalog); null when there is none. */
-  cheapestModel: () => Promise<string | null>
+  cheapestModel: (agent: CultAgent) => Promise<string | null>
   userData: string
   /** The Dark Mechanicus home, where db-mode projects live (`dbProjectDir`). */
   dmHome: string
@@ -150,6 +149,7 @@ interface MemberLaunch {
   run: CultRunView
   role: MemberRole
   name: string
+  agent: CultAgent
   model: string | null
   firstPrompt: string
   rules: (name: string) => string
@@ -162,7 +162,7 @@ const GRANT_ROLE: Readonly<Record<MemberRole, ChatRole>> = { magos: 'orchestrato
 async function startMember(deps: CultLauncherDeps, launch: MemberLaunch): Promise<LaunchedMember> {
   const { run, role, name } = launch
   const chat = await deps.chats.createChat({
-    folder: run.workDir, agent: CULT_AGENT, model: launch.model, role: GRANT_ROLE[role], allowSave: false,
+    folder: run.workDir, agent: launch.agent, model: launch.model, role: GRANT_ROLE[role], allowSave: false,
     title: name, firstPrompt: launch.firstPrompt, cultRunId: run.id, cultRole: role
   })
   let member: CultMemberView
@@ -191,12 +191,12 @@ function memberWorkerType(deps: CultLauncherDeps, cult: CultView, run: CultRunVi
 async function startAcolyte(deps: CultLauncherDeps, run: CultRunView, request: AcolyteRequest): Promise<LaunchedMember> {
   const cult = requireCult(deps, run.cultId)
   const workerType = memberWorkerType(deps, cult, run, request)
-  const model = checkedModel(request.model ?? (await deps.cheapestModel()), 'an acolyte')
+  const model = checkedModel(request.model ?? (await deps.cheapestModel(cult.agent)), 'an acolyte')
   const taken = deps.cults.listMembers(run.id).map((member) => member.displayName)
   const name = request.name?.trim() || cultistName(taken, 'acolyte', `${run.id}:${taken.length}`)
   const context = await runContext(deps, cult, run)
   return startMember(deps, {
-    run, role: 'acolyte', name, model,
+    run, role: 'acolyte', name, agent: cult.agent, model,
     firstPrompt: acolyteMission(request.mission, workerType),
     rules: (displayName) => acolyteRules(context, { name: displayName, workerType }),
     membership: {
@@ -208,10 +208,10 @@ async function startAcolyte(deps: CultLauncherDeps, run: CultRunView, request: A
 
 async function startMagos(deps: CultLauncherDeps, run: CultRunView): Promise<LaunchedMember> {
   const cult = requireCult(deps, run.cultId)
-  const model = checkedModel(cult.magosModelId ?? (await deps.cheapestModel()), 'the Magos')
+  const model = checkedModel(cult.magosModelId ?? (await deps.cheapestModel(cult.agent)), 'the Magos')
   const context = await runContext(deps, cult, run)
   return startMember(deps, {
-    run, role: 'magos', name: cult.magosName, model, firstPrompt: cult.charter,
+    run, role: 'magos', name: cult.magosName, agent: cult.agent, model, firstPrompt: cult.charter,
     rules: (displayName) => magosRules({ ...context, magosName: displayName }),
     membership: {}
   })
