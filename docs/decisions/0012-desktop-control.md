@@ -60,8 +60,12 @@ it (DM-1155 to DM-1169).
   within 1 s ([`desktop-live-smoke.json`](../reports/desktop-live-smoke.json), DM-1169 run 2).
 - The overlay is visibility, not containment, and the lock protects only DM's own windows: the agent can still do
   anything the person could in any other app. Input the agent queued before the kill can still land.
-- Not proven, and stated as limits in the runbook: a physical Esc press (the person's checkpoint step), multiple
-  displays, elevated windows in front (UIPI hides keys from the hook), exclusive fullscreen and the secure desktop.
+- Physical Esc on this host is proven by S5 (`esc-probe.mjs`, the person's press: kill 7.0 ms, overlay closed
+  6.6 ms, tree ended 119.6 ms; one display, RDP; figures from the S5 checkpoint record as restated in the plan's exit
+  criterion x13). The person's single press on the S8 release is recorded at the S8 checkpoint.
+- Not proven, and stated as limits in the runbook: OMP's own Esc stop firing together with DM's (S5 ran DM's hook
+  without OMP), multiple displays, elevated windows in front (UIPI hides keys from the hook), exclusive fullscreen
+  and the secure desktop.
 - A fresh instance reads the desktop as held until its mutex probe first reports, so a brief lock note can show at
   startup. A Dark Mechanicus older than this release is not lock-aware and does not see another instance's control.
 - The verdict for every design-time UNPROVEN item is in the design's §10, and the as-built choices in its §11.
