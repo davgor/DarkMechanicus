@@ -3,6 +3,7 @@
  * Antigravity child and the reverse, each child a chat of its own whose reply `wait` returns, whose thread in the parent
  * follows it, and which ends with its parent on every path the parent's process ends by.
  */
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../../shared/desktop/api'
@@ -12,6 +13,7 @@ import { fakeAgentShim } from '../agentChat/__mocks__/fakeAgentShim'
 import type { AgentChatSessions } from '../agentChat/agentChatSessions'
 import { builtInAgent } from './__mocks__/chatFixtures'
 import { hasMailbox } from './chatMailboxOperations'
+import { createChatRecords } from './chatRecords'
 import { createChildChats, MAX_LIVE_CHILDREN, type ChildChats, type SummonInput } from './childChats'
 import type { GrantChat } from './chatGrants'
 import type { ChatModelOption } from '../../shared/agents/models'
@@ -372,6 +374,32 @@ describe('child chats: lifetime (c4)', () => {
     await r.sessions.endAgent('antigravity')
     await eventually(() => !r.sessions.isRunning(view.chatId) && childGrants(h, view.chatId).every(grant => r.revoked.includes(grant)))
     expect(threads(r, parent)).toEqual([expect.objectContaining({ id: childThreadId(view.chatId), state: 'failed' })])
+  })
+})
+
+const SWATCH = readFileSync(new URL('../agentChat/__fixtures__/images/swatch.png', import.meta.url))
+
+describe('child chats: deleting or archiving the parent (c4)', () => {
+  it('deletes its children\'s records, transcripts and images with a deleted parent, and keeps them with an archived one', async () => {
+    const h = hosts('omp'), { r, children } = h
+    const records = createChatRecords({ store: r.store, agentFor: id => h.agents.get(id) ?? null })
+    const doomed = await liveParent(h), archived = await liveParent(h)
+    const [gone, kept] = await Promise.all([doomed, archived].map(parent => summon(children, parent, { host: 'omp', prompt: 'Say hello' })))
+    for (const [parent, view] of [[doomed, gone], [archived, kept]] as const) await children.wait({ parent, child: view.chatId, timeoutSeconds: 10 })
+    const goneRef = { folder: r.repo, id: gone.chatId }, keptRef = { folder: r.repo, id: kept.chatId }
+    const [goneImage, keptImage] = [await r.sessions.stageImage(goneRef, SWATCH), await r.sessions.stageImage(keptRef, SWATCH)]
+
+    await r.sessions.deleteChat(doomed, () => records.deleteChat(doomed))
+    await r.sessions.stop(archived)
+    r.store.updateChat(archived, { archived: true })
+
+    expect([r.store.getChat(doomed), r.store.getChat(goneRef), r.store.readTranscript(goneRef), await r.chatImages.read({ folder: r.repo, chatId: gone.chatId }, goneImage.id)])
+      .toEqual([null, null, null, null])
+    expect(r.sessions.isRunning(gone.chatId)).toBe(false)
+    expect(r.revoked).toEqual(expect.arrayContaining(childGrants(h, gone.chatId)))
+    expect(r.store.getChat(keptRef)).toMatchObject({ parentChatId: archived.id })
+    expect(r.store.readTranscript(keptRef)!.items.length).toBeGreaterThan(0)
+    expect(await r.chatImages.read({ folder: r.repo, chatId: kept.chatId }, keptImage.id)).not.toBeNull()
   })
 })
 

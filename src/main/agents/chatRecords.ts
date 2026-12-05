@@ -104,10 +104,13 @@ function settledItems(items: readonly ChatItem[]): ChatItem[] {
   })
 }
 
-/** Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under way. */
+/**
+ * Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under
+ * way. A chat's summoned children (`parentChatId`) are deleted with it, before its own record goes.
+ */
 function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<void> {
   const finishing = new Map<string, Promise<void>>()
-  return (chat) => {
+  const deleteChat = (chat: ChatRecord): Promise<void> => {
     const key = JSON.stringify([chat.folder, chat.id])
     const under = finishing.get(key)
     if (under !== undefined) return under
@@ -121,11 +124,13 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
       }
       // Multi-project chats keep their private reach tokens here even when their cwd is a Forge World.
       if (chat.folder === null || hasForgeManifest(chat.folder)) await deps.removeScratch?.(chat.id)
+      for (const child of deps.store.listChats(chat.folder).filter(candidate => candidate.parentChatId === chat.id)) await deleteChat(child)
       deps.store.deleteChat(chat)
     })().finally(() => finishing.delete(key))
     finishing.set(key, deletion)
     return deletion
   }
+  return deleteChat
 }
 
 /** What the store creates for a request: the defaults filled in, and a pending title for a chat named from its first prompt. */

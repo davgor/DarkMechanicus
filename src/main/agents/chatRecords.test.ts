@@ -190,6 +190,20 @@ describe('chat records: deleting a chat', () => {
     expect(removed).toEqual([omp.id])
   })
 
+  it('deletes a chat\'s summoned children with it, and only its own', async () => {
+    const fs = memoryChatFs()
+    const { records, store } = rig(fs)
+    const parent = newChat(records), other = newChat(records)
+    const child = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: parent.id })
+    const stranger = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: other.id })
+    storeItems(fs, child, [call('c1')])
+
+    await records.deleteChat(parent)
+
+    expect([store.getChat(parent), store.getChat(child), store.readTranscript(child)]).toEqual([null, null, null])
+    expect(store.listChats(REPO).map((listed) => listed.id).sort()).toEqual([other.id, stranger.id].sort())
+  })
+
   it('refuses an unknown chat', async () => {
     const { records } = rig()
 

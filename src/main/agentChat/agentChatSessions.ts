@@ -1633,9 +1633,13 @@ class SessionManager {
     this.deleting.add(chat.id)
     try {
       await this.stop(chat)
-      // A tool image still being kept lands before the chat's images are removed with it.
-      await this.entries.get(chat.id)?.imageWork
-      await remove(); this.entries.delete(chat.id); this.callsignStates.delete(chat.id)
+      // Its summoned children go with it (`chatRecords.ts`): their processes end before their records do.
+      await this.stopWhere(candidate => candidate.parentChatId === chat.id)
+      const owned = [...this.entries.values()].filter(entry => entry.chat.id === chat.id || entry.chat.parentChatId === chat.id)
+      // A tool image still being kept lands before the chats' images are removed with them.
+      await Promise.all(owned.map(entry => entry.imageWork))
+      await remove()
+      for (const entry of owned) { this.entries.delete(entry.chat.id); this.callsignStates.delete(entry.chat.id) }
     }
     finally { this.deleting.delete(chat.id) }
   }
