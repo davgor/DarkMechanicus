@@ -17,7 +17,7 @@ type AnyRequest = AnyOperation & { requestId: string; token: string }
 /** The client logic is protocol-agnostic; the typed boundary is createControlClient's signature. */
 type Setup = ControlClientOptions & { protocol: ControlProtocol<AnyOperation, AnyRequest, AnyReply, string>; envVar: string }
 type AnyReply = ControlReplyShape<string>
-interface Prepared { requestId: string; address: string; wire: string; op: string }
+interface Prepared { requestId: string; address: string; wire: string; op: string; operation: AnyOperation }
 
 /**
  * The `desktop_unavailable` message when this process was given no pipe address at all, unlike a named pipe that
@@ -52,7 +52,7 @@ function prepare(setup: Setup, operation: AnyOperation): Prepared | { reply: Any
   const wire = JSON.stringify(parsed.data) + '\n'
   const limit = protocol.requestBytesOf?.(operation.op) ?? protocol.limits.requestBytes
   if (Buffer.byteLength(wire) > limit) return { reply: protocol.failure(requestId, 'invalid_request') }
-  return { requestId, address: authority.address, wire, op: operation.op }
+  return { requestId, address: authority.address, wire, op: operation.op, operation: parsedOperation.data }
 }
 
 function transport(setup: Setup, prepared: Prepared, signal?: AbortSignal): Promise<AnyReply> {
@@ -80,7 +80,7 @@ function transport(setup: Setup, prepared: Prepared, signal?: AbortSignal): Prom
       resolve(result)
     }
     const onAbort = (): void => finish(failure(requestId, 'cancelled'))
-    cancelTimer = after(() => finish(failure(requestId, 'timeout')), protocol.limits.clientMs)
+    cancelTimer = after(() => finish(failure(requestId, 'timeout')), (protocol.deadlinesOf?.(prepared.operation).clientMs ?? protocol.limits.clientMs))
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
       socket = (setup.connect ?? ((path) => createConnection(path)))(address)

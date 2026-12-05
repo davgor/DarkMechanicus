@@ -6,7 +6,7 @@ import {
   LONG_TEXT_OPERATIONS, type CultErrorDetails
 } from '../cults/cultControl'
 import {
-  CHILD_ERROR_CODES, CHILD_ERROR_MESSAGES, CHILD_OPERATION_SCHEMAS, CHILD_RESPONSE_BYTES, CHILD_RESULT_SCHEMAS, isChildOperation
+  CHILD_ERROR_CODES, CHILD_ERROR_MESSAGES, CHILD_OPERATION_SCHEMAS, CHILD_RESPONSE_BYTES, CHILD_WAIT_MARGIN_MS, CHILD_RESULT_SCHEMAS, isChildOperation
 } from './childChatControl'
 
 /** Generation-bound local desktop control; each operation has its own server-side authority. */
@@ -47,6 +47,13 @@ export type NamingRequest = z.infer<typeof namingRequestSchema>
 export function requestBound(op: string): number {
   if (op === 'name_chat') return NAMING_CONTROL.namingRequestBytes
   return LONG_TEXT_OPERATIONS.includes(op) ? NAMING_CONTROL.cultRequestBytes : NAMING_CONTROL.requestBytes
+}
+/** A wait holds the pipe for its own seconds plus a margin, not the shared deadline; the client outlasts the server. */
+export function operationDeadlines(operation: { op: string; args: unknown }): { serverMs: number; clientMs: number } {
+  const args = operation.args as { timeoutSeconds?: unknown }
+  if (operation.op !== 'wait_agent' || typeof args.timeoutSeconds !== 'number') return { serverMs: NAMING_CONTROL.serverMs, clientMs: NAMING_CONTROL.clientMs }
+  const serverMs = Math.max(NAMING_CONTROL.serverMs, args.timeoutSeconds * 1000 + CHILD_WAIT_MARGIN_MS)
+  return { serverMs, clientMs: serverMs + (NAMING_CONTROL.clientMs - NAMING_CONTROL.serverMs) }
 }
 /** The largest reply frame an operation may receive. */
 export function responseBound(op: string): number {

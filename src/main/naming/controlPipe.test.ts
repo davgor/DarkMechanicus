@@ -632,3 +632,41 @@ describe('child-chat refusals over real sockets', () => {
     expect(await waiting.reply).toMatchObject({ ok: true, data: { state: 'exited' } })
   })
 })
+describe('per-operation deadlines over real sockets', () => {
+  const held = async (operation: NamingOperation): Promise<{ timers: FakeClock; reply: Promise<NamingReply>; release: () => void }> => {
+    const timers = new FakeClock()
+    const release = gate<void>()
+    const entered = gate<void>()
+    const server = await endpoint(async () => { entered.open(); await release.promise; return { agents: [] } }, timers)
+    const { reply } = raw(server.address, [wire(operation)])
+    await entered.promise
+    return { timers, reply, release: () => release.open() }
+  }
+  it('holds a 30 s wait_agent past the shared 20 s deadline and cancels it after its own plus the margin', async () => {
+    const { timers, reply, release } = await held({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 30 } })
+    timers.advance(24_000)
+    await turn()
+    release()
+    expect(await reply).toMatchObject({ ok: true })
+    const late = await held({ op: 'wait_agent', args: { child: 'kid-one', timeoutSeconds: 30 } })
+    late.timers.advance(NAMING_CONTROL.serverMs * 2)
+    expect(await late.reply).toMatchObject({ ok: false, error: { code: 'timeout' } })
+  })
+  it('keeps the shared 20 s deadline for every other operation', async () => {
+    const { timers, reply } = await held({ op: 'list_agents', args: {} })
+    timers.advance(NAMING_CONTROL.serverMs)
+    expect(await reply).toMatchObject({ ok: false, error: { code: 'timeout' } })
+  })
+})
+describe('child-chat dispatcher guards', () => {
+  const ctx = { binding: { folder: '/repo', chatId: 'chat-one' }, verifyActive: async () => {} } as unknown as NamingOperationContext
+  const list = { op: 'list_agents', args: {} } as NamingOperation
+  const store = (chat: { id: string; parentChatId?: string } | null): { getChat: () => never } => ({ getChat: () => chat as never })
+  it('is unavailable before the service exists, refuses an unknown caller and any other operation, and hides a service crash', async () => {
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => null })(list, ctx)).rejects.toMatchObject({ code: 'operation_unavailable' })
+    const chats = { list: () => { throw new Error('secret transcript') } } as unknown as ChildChats
+    await expect(createChildChatDispatcher({ store: store(null), chats: () => chats })(list, ctx)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => chats })(NAME, ctx)).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(createChildChatDispatcher({ store: store({ id: 'chat-one' }), chats: () => chats })(list, ctx)).rejects.toMatchObject({ code: 'internal_error' })
+  })
+})

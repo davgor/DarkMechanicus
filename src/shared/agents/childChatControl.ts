@@ -3,8 +3,10 @@ import { chatIdSchema, thinkingLevelSchema } from './chat'
 
 /** The longest prompt or message a pipe request carries: well inside the shared 32 KiB request frame. */
 export const CHILD_TEXT_MAX_CHARS = 8000
-/** The longest wait one request holds: the pipe's own deadline is 20 s, so a caller waits again for longer. */
-export const CHILD_WAIT_MAX_SECONDS = 15
+/** The longest wait one request holds. */
+export const CHILD_WAIT_MAX_SECONDS = 150
+/** What the pipe adds to a wait's own seconds before it cancels the operation. */
+export const CHILD_WAIT_MARGIN_MS = 5_000
 /** A wait's reply is at most 20,000 characters of the child's last message; its frame outgrows the shared reply bound. */
 export const CHILD_RESPONSE_BYTES = 96 * 1024
 

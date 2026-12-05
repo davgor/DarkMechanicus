@@ -68,6 +68,15 @@ it('enforces the total 25s deadline across a connected but stalled real transpor
   expect(await pending).toMatchObject({ error: { code: 'timeout' } })
   expect([calls, cancelled]).toEqual([1, 1])
 })
+it('gives a wait_agent client deadline its own seconds plus the margin and the 5 s the shared client allows over the server', async () => {
+  let bound = 0
+  const address = await endpoint(() => {})
+  const client = createDesktopClient({ env: { DM_DESKTOP_PIPE: address, DM_SESSION_TOKEN: 'grant' }, after: (_callback, ms) => { bound = ms; return () => {} } })
+  void client.request({ op: 'wait_agent', args: { child: 'kid', timeoutSeconds: 150 } })
+  await vi.waitFor(() => expect(bound).toBe(160_000))
+  void client.request({ op: 'wait_agent', args: { child: 'kid', timeoutSeconds: 1 } })
+  await vi.waitFor(() => expect(bound).toBe(25_000))
+})
 it('aborts a connected operation and does not connect for an already aborted request', async () => {
   let calls = 0
   const address = await endpoint(() => { calls += 1 })
