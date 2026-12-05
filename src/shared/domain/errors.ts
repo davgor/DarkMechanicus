@@ -23,6 +23,9 @@ export const DOMAIN_ERROR_CODES = [
   'image_too_large',
   'operation_unavailable',
   'internal_error',
+  /** A summoned agent tried a child-chat operation, or named a child its chat did not summon (`childChatControl.ts`). */
+  'child_caller',
+  'not_your_child',
   'not_found',
   'invalid_input',
   'conflict',

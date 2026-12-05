@@ -13,6 +13,9 @@ import { isCultOperation } from '../../shared/cults/cultControl'
 import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
 import { announcingDispatcher, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
+import { createChildChatDispatcher } from '../agents/childChatControl'
+import { createChildChats, type ChildChats } from '../agents/childChats'
+import { isChildOperation } from '../../shared/agents/childChatControl'
 import { createDesktopToolingRecovery, type DesktopToolingRecovery } from '../agents/toolingRecoveryDesktop'
 import { createRecoveryIpcHandlers, createRecoveryPush, registerRecoveryIpc } from '../agents/recoveryIpc'
 import { existsSync, realpathSync } from 'node:fs'
@@ -419,6 +422,8 @@ interface ChatProcesses {
   mail: AgentMailDesktop
   suspendChatMail(chat: ChatRecord): Promise<void>
   grants: ChatGrants
+  /** Serves the child-chat operations of the control pipe once the GUI session manager exists. */
+  setChildChats(service: ChildChats): void
   /** Serves the cult operations of the control pipe once the cult supervisor has started (`startCults`). */
   setCultDispatcher(dispatch: NamingDispatcher): void
   /** The standing cult wake the mail monitor offers undelivered mail to, once the cult supervisor has started. */
@@ -534,9 +539,10 @@ function chatQuit({ grants, yoloRuntime, ready, pipe, owners, logins, browser }:
 }
 
 /** Routes each control pipe operation: naming, then cult operations once the supervisor serves them, then repair. */
-function pipeDispatcher(naming: NamingDispatcher, recovery: () => DesktopToolingRecovery, cults: () => NamingDispatcher | null): NamingDispatcher {
+function pipeDispatcher(naming: NamingDispatcher, children: NamingDispatcher, recovery: () => DesktopToolingRecovery, cults: () => NamingDispatcher | null): NamingDispatcher {
   return (operation, context) => {
     if (operation.op === 'name_chat') return naming(operation, context)
+    if (isChildOperation(operation.op)) return children(operation, context)
     if (!isCultOperation(operation.op)) return recovery().dispatch(operation, context)
     const dispatch = cults()
     if (dispatch === null) throw new NamingControlError('operation_unavailable')
@@ -641,14 +647,16 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     context: contextDelivery, deliveries, resume: resumeChat
   })
   let cults: NamingDispatcher | null = null
-  namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), () => recovery, () => cults), pipe => { namingPipe = pipe })
+  let childChats: ChildChats | null = null
+  const children = createChildChatDispatcher({ store, chats: () => childChats })
+  namingReady = listenControlPipe(grants, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults), pipe => { namingPipe = pipe })
   const quit = chatQuit({ grants, yoloRuntime, ready: namingReady, pipe: () => namingPipe, owners, logins, browser })
   const chats = endingAgentChats(records, terminals, owners.agentChats)
   let cultWake: CultWake | null = null
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
   return { chats, quit, store, terminals, agentChats: owners.agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
-    setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
+    setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch }, setCultWake: wake => { cultWake = wake },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
 }
 
@@ -667,6 +675,21 @@ function startToolingRecovery(ipc: Pick<IpcMain, 'handle'>, folders: Pick<Folder
   })
   registerRecoveryIpc(ipc, createRecoveryIpcHandlers({ registry: folders, repairs: recovery, onUnexpectedError: error => logger.error('Open repairs failed:', error) }))
   return recovery
+}
+
+/** The child-chat service the control pipe's `summon_agent` family serves, over the GUI session manager. */
+function startChildChats({ store, agentChats, agents, chatModels, setChildChats }: {
+  store: ChatStore
+  agentChats: AgentChatSessions
+  agents: Pick<AgentRegistry, 'get'>
+  chatModels: ChatModels
+  setChildChats: ChatProcesses['setChildChats']
+}): ChildChats {
+  const service = createChildChats({
+    store, sessions: agentChats, agents, models: chatModels, checkAuth: (kind, executablePath) => getAgentAuthStatus(kind, executablePath, agentRunDeps())
+  })
+  setChildChats(service)
+  return service
 }
 
 /** What owns a chat's live process (`wireAgentChats`): the terminals with their context delivery, and the GUI manager. */
@@ -1681,7 +1704,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
-  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
+  const { chats, quit, store, terminals, agentChats, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setChildChats, setCultDispatcher, setCultWake } = createChatProcesses({
     folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
@@ -1704,12 +1727,12 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
-  const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
+  const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels), childChats = startChildChats({ store, agentChats, agents, chatModels, setChildChats })
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
-  const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
+  const stores = async (): Promise<void> => { childChats.dispose(); notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
 }

@@ -5,6 +5,9 @@ import {
   CULT_ERROR_CODES, CULT_ERROR_MESSAGES, CULT_OPERATION_SCHEMAS, CULT_RESULT_SCHEMAS, cultErrorDetailsSchema, isCultOperation,
   LONG_TEXT_OPERATIONS, type CultErrorDetails
 } from '../cults/cultControl'
+import {
+  CHILD_ERROR_CODES, CHILD_ERROR_MESSAGES, CHILD_OPERATION_SCHEMAS, CHILD_RESPONSE_BYTES, CHILD_RESULT_SCHEMAS, isChildOperation
+} from './childChatControl'
 
 /** Generation-bound local desktop control; each operation has its own server-side authority. */
 export const NAMING_CONTROL = {
@@ -29,12 +32,13 @@ const recoveryOperationSchema = z.strictObject({ op: z.literal('recover_tooling'
 const recoveryContextSchema = z.strictObject({ op: z.literal('recovery_context'), args: z.strictObject({
   chatId: z.string().min(1).max(128), generation: z.string().min(1).max(128)
 }) })
-const OPERATIONS = [nameOperationSchema, recoveryOperationSchema, recoveryContextSchema, ...CULT_OPERATION_SCHEMAS] as const
+const OPERATIONS = [nameOperationSchema, recoveryOperationSchema, recoveryContextSchema, ...CHILD_OPERATION_SCHEMAS, ...CULT_OPERATION_SCHEMAS] as const
 export const namingOperationSchema = z.discriminatedUnion('op', OPERATIONS)
 export type NamingOperation = z.infer<typeof namingOperationSchema>
 const authority = { version: z.literal(1), requestId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/), token: z.string().min(1).max(1024).refine(serializedCredentialWithinBound) }
 export const namingRequestSchema = z.discriminatedUnion('op', [
   nameOperationSchema.extend(authority), recoveryOperationSchema.extend(authority), recoveryContextSchema.extend(authority),
+  ...CHILD_OPERATION_SCHEMAS.map((operation) => operation.extend(authority)),
   ...CULT_OPERATION_SCHEMAS.map((operation) => operation.extend(authority))
 ])
 export type NamingRequest = z.infer<typeof namingRequestSchema>
@@ -46,19 +50,20 @@ export function requestBound(op: string): number {
 }
 /** The largest reply frame an operation may receive. */
 export function responseBound(op: string): number {
+  if (isChildOperation(op)) return CHILD_RESPONSE_BYTES
   return isCultOperation(op) ? NAMING_CONTROL.cultResponseBytes : NAMING_CONTROL.responseBytes
 }
 
 export const namingErrorCodeSchema = z.enum([
   'desktop_unavailable', 'unauthorized', 'timeout', 'cancelled', 'invalid_request',
-  'busy', 'response_too_large', 'operation_unavailable', 'internal_error', 'not_found', 'invalid_input', ...CULT_ERROR_CODES
+  'busy', 'response_too_large', 'operation_unavailable', 'internal_error', 'not_found', 'invalid_input', ...CHILD_ERROR_CODES, ...CULT_ERROR_CODES
 ])
 export type NamingErrorCode = z.infer<typeof namingErrorCodeSchema>
 export const namingReplySchema = z.discriminatedUnion('ok', [
   z.strictObject({ version: z.literal(1), requestId: z.string().max(128), ok: z.literal(true), data: z.union([
     z.strictObject({ applied: z.boolean() }), toolingRecoveryResultSchema,
     z.strictObject({ messages: z.array(z.strictObject({ id: z.string(), text: z.string().max(6000) })).max(1) }),
-    ...CULT_RESULT_SCHEMAS
+    ...CHILD_RESULT_SCHEMAS, ...CULT_RESULT_SCHEMAS
   ]) }),
   z.strictObject({ version: z.literal(1), requestId: z.string().max(128), ok: z.literal(false), error: z.strictObject({
     code: namingErrorCodeSchema, message: z.string().max(256), details: cultErrorDetailsSchema.optional()
@@ -74,7 +79,7 @@ const MESSAGES: Record<NamingErrorCode, string> = {
   operation_unavailable: 'Chat naming is not available in this desktop.',
   internal_error: 'The chat naming operation failed.', not_found: 'The bound chat was not found.',
   invalid_input: 'The inferred chat title is invalid.',
-  ...CULT_ERROR_MESSAGES
+  ...CHILD_ERROR_MESSAGES, ...CULT_ERROR_MESSAGES
 }
 /** Only fixed messages cross the wire; exceptions can contain grants or transcripts. Details are a refused model's alternatives. */
 export function namingFailure(requestId: string, code: NamingErrorCode, details?: CultErrorDetails): Extract<NamingReply, { ok: false }> {
