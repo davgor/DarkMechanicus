@@ -661,10 +661,10 @@ const APP_WINDOW = `BrowserWindow.getAllWindows().find((candidate) => candidate.
  * profile otherwise), its version is the package's (an unpackaged entry file otherwise reports Electron's own), a
  * `quit` message asks for a normal quit, with the app's process disposal, on every platform, a `resize` message
  * sets the app window's content size, `minimize` and `restore` minimize the app window and restore it (the
- * `antics-hidden` step), and `top` raises it above the desktop fixture (a desktop step's click on the app). A harness
- * that goes away (crash, kill) closes the IPC channel: the app then quits the same
- * way, so it never outlives the run. The app window is the first window that is not a desktop-control overlay window
- * (`APP_WINDOW`): while control is on, an overlay window may be listed first.
+ * `antics-hidden` step), and a `move` message moves it (to x, y in DIPs: below the always-on-top desktop fixture, for a
+ * desktop step's click on the app). A harness that goes away (crash, kill) closes the IPC channel: the app then quits
+ * the same way, so it never outlives the run. The app window is the first window that is not a desktop-control
+ * overlay window (`APP_WINDOW`): while control is on, an overlay window may be listed first.
  *
  * Windows' native occlusion tracking is off. An unattended run's window is often covered by other windows. Chromium
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
@@ -687,7 +687,7 @@ export function wrapperSource({ repo, main, home, version, prelude = [] }) {
     `  }`,
     `  if (message === 'minimize') window?.minimize()`,
     `  if (message === 'restore') window?.restore()`,
-    `  if (message === 'top') window?.moveTop()`,
+    `  if (message?.type === 'move') window?.setPosition(message.x, message.y)`,
     `})`,
     // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
     ...prelude,
@@ -951,22 +951,23 @@ async function startPackagedMain(session, signal) {
   await session.main.call('Debugger.disable')
 }
 
-/** The packaged app's main-process command for each named message `tellApp` sends (a resize is an object). */
+/** The packaged app's main-process command for each named message `tellApp` sends (a resize or a move is an object). */
 const MAIN_COMMANDS = {
   quit: 'app.quit()',
   minimize: `${APP_WINDOW}?.minimize()`,
-  restore: `${APP_WINDOW}?.restore()`,
-  top: `${APP_WINDOW}?.moveTop()`
+  restore: `${APP_WINDOW}?.restore()`
 }
 
-/** Asks the app to resize, minimize, restore or raise its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
+/** Asks the app to resize, minimize, restore or move its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
 function tellApp(session, message) {
   if (session.exe === null) {
     return sendToChild(session.child, message)
   }
   const command = typeof message === 'string'
     ? MAIN_COMMANDS[message]
-    : `(() => { const window = ${APP_WINDOW}; if (window?.isMaximized()) window.unmaximize(); window?.setContentSize(${message.width}, ${message.height}) })()`
+    : message.type === 'move'
+      ? `${APP_WINDOW}?.setPosition(${message.x}, ${message.y})`
+      : `(() => { const window = ${APP_WINDOW}; if (window?.isMaximized()) window.unmaximize(); window?.setContentSize(${message.width}, ${message.height}) })()`
   return evaluateMain(session, `(${command}, true)`)
 }
 
@@ -6352,21 +6353,25 @@ export function appWindowRow(list, appPid) {
   return (list?.windows ?? []).find((row) => row.pid === appPid && row.title !== OVERLAY_TITLE) ?? null
 }
 
+/** How far below the always-on-top fixture (DIPs) a desktop step moves the app window before the watch clicks it. */
+const BELOW_FIXTURE_DIP = 16
+
 /**
- * The kill watch's click on the app's button `label` (`armButtonClick`'s target): the app window raised above the
- * fixture, and the button's client point in it. The helper clicks it at its time 0, as a person's click (SendInput),
- * only when the window under the point is the app's.
+ * The kill watch's click on the app's button `label` (`armButtonClick`'s target): the app window moved below the
+ * fixture (which stays on top of every other window), and the button's client point in it. The helper clicks it at
+ * its time 0, as a person's click (SendInput), only when the window under the point is the app's.
  */
 async function clickTarget(session, signal, target, label) {
   const appPid = session.child.pid
-  await tellApp(session, 'top')
-  const raised = await windowsWhere(session, signal, (list) => {
+  const { dip } = session.desktop.fixture.read().bounds
+  await tellApp(session, { type: 'move', x: dip.x, y: dip.y + dip.height + BELOW_FIXTURE_DIP })
+  const moved = await windowsWhere(session, signal, (list) => {
     const app = appWindowRow(list, appPid)
-    const fixture = (list?.windows ?? []).filter((row) => row.pid === session.desktop.fixture.pid)
-    return { ok: app !== null && fixture.every((row) => row.z > app.z), hwnd: app?.hwnd ?? null }
+    const fixtureBottom = Math.max(...(list?.windows ?? []).filter((row) => row.pid === session.desktop.fixture.pid).map((row) => row.y + row.height))
+    return { ok: app !== null && app.y >= fixtureBottom, hwnd: app?.hwnd ?? null }
   })
   const point = await until(session, signal, armButtonClick, target, label)
-  return { pid: appPid, hwnd: raised.hwnd, x: point.x, y: point.y }
+  return { pid: appPid, hwnd: moved.hwnd, x: point.x, y: point.y }
 }
 
 /**

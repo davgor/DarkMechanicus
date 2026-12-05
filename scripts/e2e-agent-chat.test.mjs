@@ -461,17 +461,17 @@ describe('wrapperSource', () => {
 })
 
 describe('wrapperSource while desktop control is on (DM-1168)', () => {
-  it('resizes, minimizes and raises the app window, never a desktop-control overlay window listed before it', () => {
+  it('resizes, minimizes and moves the app window, never a desktop-control overlay window listed before it', () => {
     const listeners = {}
-    const window = (title) => ({ title, calls: [], getTitle() { return this.title }, isMaximized: () => false, setContentSize(width, height) { this.calls.push(`size ${width}x${height}`) }, minimize() { this.calls.push('minimize') }, moveTop() { this.calls.push('top') } })
+    const window = (title) => ({ title, calls: [], getTitle() { return this.title }, isMaximized: () => false, setContentSize(width, height) { this.calls.push(`size ${width}x${height}`) }, minimize() { this.calls.push('minimize') }, setPosition(x, y) { this.calls.push(`at ${x},${y}`) } })
     const [overlay, appWindow] = [window('Dark Mechanicus desktop control'), window('Dark Mechanicus')]
     const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
     const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [overlay, appWindow] } } : {})
     new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
     listeners.message({ type: 'resize', width: 1440, height: 900 })
     listeners.message('minimize')
-    listeners.message('top')
-    expect(appWindow.calls).toEqual(['size 1440x900', 'minimize', 'top'])
+    listeners.message({ type: 'move', x: 473, y: 356 })
+    expect(appWindow.calls).toEqual(['size 1440x900', 'minimize', 'at 473,356'])
     expect(overlay.calls).toEqual([])
   })
 })
