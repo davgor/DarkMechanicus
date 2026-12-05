@@ -10,6 +10,8 @@ CI builds with `electron-builder --publish never` (artifacts only). The deploy w
 
 A local Windows test or coverage run can fail with `EPERM` during an atomic fixture rename. In DM-918 this occurred in the `forgeService.test.ts` force-retirement scenario while replacing `forge-world.json` from a UUID-named temporary file. The error alone does not establish antivirus interference, overlapping execution, or a harmless environment issue.
 
+The refusals recorded before DM-1065 (DM-918, Sprint 2 and the Sprint 3 gate DM-767) came from a kernel handle (System, PID 4). `createForge`'s hard-link-then-delete publish left that handle on `forge-world.json`. Sprint 4 isolated it with a handle lister and fixed it in `8f9e9611`. The [DM-1065 investigation](../reports/forge-rename-eperm.md) found that the current writers produce no refusal and that no handle of Dark Mechanicus's own process is open on the manifest during its rename. It also records why `replaceForgeFile` keeps its bounded backoff. To name the holder of a new refusal, capture it at the moment of failure as described in that report's [Capturing the next refusal](../reports/forge-rename-eperm.md#capturing-the-next-refusal) section. Add the capture to the evidence in step 1.
+
 Before deployment:
 
 1. Preserve the failed local command, full error/stack and source/destination paths, log location, tested commit SHA, and ticket/attempt identifier. Keep that local check **failed**; a CI pass never retroactively passes it.
