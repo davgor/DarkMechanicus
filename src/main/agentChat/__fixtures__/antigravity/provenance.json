@@ -226,6 +226,15 @@
       ],
       "mode": "default",
       "basis": "ACP v1 schema + docs/reports/autonomous-acp.md shapes; agy 1.5.25 account is disabled so no live model output exists"
+    },
+    "auth_required": {
+      "argv": [
+        "agy",
+        "acp",
+        "--disable-telemetry"
+      ],
+      "mode": "default",
+      "basis": "ACP v1 schema; -32000 Authentication required is unrecorded because it needs signing the person out (DM-1219)"
     }
   }
 }
