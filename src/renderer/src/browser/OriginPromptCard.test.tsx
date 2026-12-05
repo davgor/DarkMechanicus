@@ -214,3 +214,15 @@ it('keeps the card and shows the lock note when main refuses an Allow because th
   await settle()
   expect(within(card()).getByRole('alert').textContent).toBe(DESKTOP_LOCK_NOTE)
 })
+
+it('clears a refused answer\'s note once the other window frees control, and the card can then be answered (DM-1152)', async () => {
+  const { chat, browser } = await mount()
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: true }))
+  browser.failures.decideOrigin = { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' }
+  fireEvent.click(within(card()).getByRole('button', { name: 'Deny' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(within(card()).queryByRole('alert')).toBeNull()
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
+})

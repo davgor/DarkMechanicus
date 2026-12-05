@@ -779,6 +779,12 @@ decision record is [`0012-desktop-control.md`](../decisions/0012-desktop-control
   prelude marker in a string or an array system prompt. Live smoke run 1 failed on this defect; run 2 passed after the
   fix.
 - **E2e bounds start at the click's page arrival** (DM-1168); the `SendInput` delivery time is reported separately.
+- **A slow probe start no longer refuses startup calls** (DM-1152): the probe's first line has a 15 s start limit
+  (§4), so a human-only call made while Windows PowerShell is still compiling the probe waits for its first check
+  instead of being refused at the 1500 ms silence limit.
+- **A kept refusal note follows the live lock** (DM-1152): Delivery Standards and the site prompt keep a
+  `desktop_control_active` refusal as itself (`keptFailure`, `useFailureNote`), so its note takes the other-window
+  wording only while another instance holds control and clears when control ends.
 
 **Known limit found while building.** A fresh instance reads the desktop as held until its mutex probe first reports
 (fail closed, `machineOwner.ts`), so a brief lock note can show at startup.

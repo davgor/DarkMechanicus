@@ -99,7 +99,10 @@ export function useDesktopControlOwners(api: AgentChatApi | undefined = window.d
  * (its composer): the owner chat itself is never locked for it. Without `chatId`, any owner locks.
  */
 export function useDesktopLock(chatId?: string, api: AgentChatApi | undefined = window.dm?.agentChat): string | null {
-  const { owners, elsewhere } = useDesktopControl(api)
+  return lockNote(useDesktopControl(api), chatId)
+}
+
+function lockNote({ owners, elsewhere }: DesktopControlView, chatId?: string): string | null {
   if (elsewhere) return DESKTOP_LOCK_ELSEWHERE_NOTE
   if (owners.size === 0 || (chatId !== undefined && owners.has(chatId))) return null
   return DESKTOP_LOCK_NOTE
@@ -111,4 +114,26 @@ export function useDesktopLock(chatId?: string, api: AgentChatApi | undefined = 
  */
 export function desktopLockRefusalNote(api: AgentChatApi | undefined = window.dm?.agentChat): string {
   return api !== undefined && storeOf(api).current().elsewhere ? DESKTOP_LOCK_ELSEWHERE_NOTE : DESKTOP_LOCK_NOTE
+}
+
+/** A `desktop_control_active` refusal from main, kept as itself so that its note follows the live lock (`useFailureNote`). */
+export interface LockRefusal {
+  /** Desktop control as this window knew it when the refusal arrived. */
+  readonly known: DesktopControlView
+}
+
+/** Marks a `desktop_control_active` refusal from main as it arrives. */
+export function lockRefusal(api: AgentChatApi | undefined = window.dm?.agentChat): LockRefusal {
+  return { known: api === undefined ? IDLE : storeOf(api).current() }
+}
+
+/**
+ * What a kept failure shows: its message, or for a lock refusal the lock note read live, with the other-window wording
+ * only while another instance holds control, and nothing once the lock is off. A refusal that arrived before the push
+ * of its lock shows the lock note until this window next hears of desktop control.
+ */
+export function useFailureNote(failure: string | LockRefusal | null, api: AgentChatApi | undefined = window.dm?.agentChat): string | null {
+  const view = useDesktopControl(api)
+  if (failure === null || typeof failure === 'string') return failure
+  return lockNote(view) ?? (view === failure.known ? DESKTOP_LOCK_NOTE : null)
 }

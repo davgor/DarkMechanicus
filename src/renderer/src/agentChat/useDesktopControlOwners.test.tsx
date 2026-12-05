@@ -3,7 +3,7 @@ import { act, cleanup, render, type RenderResult } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { settle } from '../__mocks__/settle'
-import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE, noteDesktopControl, useDesktopControlOwners, useDesktopLock } from './useDesktopControlOwners'
+import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE, lockRefusal, noteDesktopControl, useDesktopControlOwners, useDesktopLock, useFailureNote, type LockRefusal } from './useDesktopControlOwners'
 
 afterEach(cleanup)
 
@@ -86,5 +86,55 @@ describe('useDesktopLock (dc-lock-ui)', () => {
     expect(lockOf(view)).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
     act(() => api.emit({ type: 'desktop_control_elsewhere', held: false }))
     expect(lockOf(view)).toBe('open')
+  })
+})
+
+function Failure({ api, failure }: { api: FakeAgentChat; failure: string | LockRefusal | null }): JSX.Element {
+  return <output>{useFailureNote(failure, api) ?? 'none'}</output>
+}
+
+describe('useFailureNote (DM-1152)', () => {
+  const noteOf = (view: RenderResult): string | null | undefined => view.container.querySelector('output')?.textContent
+  const elsewhere = (api: FakeAgentChat, held: boolean): void => act(() => api.emit({ type: 'desktop_control_elsewhere', held }))
+  const owner = (api: FakeAgentChat, phase: 'active' | 'off'): void => act(() => api.emit({ folder: '/repo', chatId: 'chat_a', type: 'desktop_control', phase }))
+
+  it('shows an ordinary failure as its message whatever the lock does, and nothing without one', () => {
+    const api = new FakeAgentChat()
+    const message = render(<Failure api={api} failure="Not now" />), none = render(<Failure api={api} failure={null} />)
+    elsewhere(api, true)
+    expect([noteOf(message), noteOf(none)]).toEqual(['Not now', 'none'])
+    elsewhere(api, false)
+    expect([noteOf(message), noteOf(none)]).toEqual(['Not now', 'none'])
+  })
+
+  it('shows a refusal while another window holds control with its wording, and clears it when that window frees it', () => {
+    const api = new FakeAgentChat()
+    // The window's lock store exists from its first reader, before any push.
+    render(<Lock api={api} />)
+    elsewhere(api, true)
+    const view = render(<Failure api={api} failure={lockRefusal(api)} />)
+    expect(noteOf(view)).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+    elsewhere(api, false)
+    expect(noteOf(view)).toBe('none')
+  })
+
+  it('shows a refusal while this window owns control as the lock note, and clears it on the off push', () => {
+    const api = new FakeAgentChat()
+    render(<Lock api={api} />)
+    owner(api, 'active')
+    const view = render(<Failure api={api} failure={lockRefusal(api)} />)
+    expect(noteOf(view)).toBe(DESKTOP_LOCK_NOTE)
+    owner(api, 'off')
+    expect(noteOf(view)).toBe('none')
+  })
+
+  it('shows a refusal that arrived before its push as the lock note, then follows the pushes', () => {
+    const api = new FakeAgentChat()
+    const view = render(<Failure api={api} failure={lockRefusal(api)} />)
+    expect(noteOf(view)).toBe(DESKTOP_LOCK_NOTE)
+    elsewhere(api, true)
+    expect(noteOf(view)).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+    elsewhere(api, false)
+    expect(noteOf(view)).toBe('none')
   })
 })
