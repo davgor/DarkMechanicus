@@ -6358,14 +6358,23 @@ export function appWindowRow(list, appPid) {
 const BELOW_FIXTURE_DIP = 16
 
 /**
+ * The first DIP coordinate at or after `dip` that lands on a whole physical pixel at `scale`: at a half pixel Windows
+ * rounds the window's edges, and its content size then misses the captures' exact sizes by one pixel.
+ */
+export function wholePixelDip(dip, scale) {
+  for (let candidate = Math.ceil(dip); ; candidate++) if (Number.isInteger(Math.round(candidate * scale * 1000) / 1000)) return candidate
+}
+
+/**
  * The kill watch's click on the app's button `label` (`armButtonClick`'s target): the app window moved below the
  * fixture (which stays on top of every other window), and the button's client point in it. The helper clicks it at
  * its time 0, as a person's click (SendInput), only when the window under the point is the app's.
  */
 async function clickTarget(session, signal, target, label) {
   const appPid = session.child.pid
-  const { dip } = session.desktop.fixture.read().bounds
-  await tellApp(session, { type: 'move', x: dip.x, y: dip.y + dip.height + BELOW_FIXTURE_DIP })
+  const { dip, scaleFactor } = session.desktop.fixture.read().bounds
+  const y = wholePixelDip(dip.y + dip.height + BELOW_FIXTURE_DIP, scaleFactor)
+  await tellApp(session, { type: 'move', x: wholePixelDip(dip.x, scaleFactor), y })
   const moved = await windowsWhere(session, signal, (list) => {
     const app = appWindowRow(list, appPid)
     const fixtureBottom = Math.max(...(list?.windows ?? []).filter((row) => row.pid === session.desktop.fixture.pid).map((row) => row.y + row.height))
