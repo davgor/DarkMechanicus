@@ -420,7 +420,7 @@ describe('the chat composer card', () => {
   it('rounds the composer card to 16 px or more and centres it in the 760 px reading column', () => {
     const rules = rulesOf(SHEETS['./agentChat/chatComposer.css'] ?? '')
     expect(parseFloat(rules.get('.chat-composer.glass')?.['border-radius'] ?? '0')).toBeGreaterThanOrEqual(16)
-    expect(rules.get('.chat-composer')?.['max-width']).toBe('760px')
+    expect(rules.get('.chat-composer')?.['max-width']).toBe('min(760px, calc(100% - 32px))')
     expect(rules.get('.chat-composer')?.margin).toMatch(/^\S+ auto\b/)
     expect(rules.get('.chat-composer-send')?.['border-radius']).toBe('50%')
     expect(rules.get('.chat-composer-stop')?.['border-radius']).toBe('8px')
