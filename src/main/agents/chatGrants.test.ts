@@ -17,6 +17,7 @@ import { createFakeGit, TEST_STORAGE } from '../../test/workspaceHarness'
 import { buildCliConfig } from '../desktop/cliConfig'
 import { createTestWorkspacePool as createWorkspacePool, type TestWorkspacePool as WorkspacePool } from '../desktop/__mocks__/projectWorkspaceFixture'
 import { createChatGrants, type ChatGrants } from './chatGrants'
+import { mailboxChat } from './chatMailboxOperations'
 
 /** The test clock's start plus the twelve hours a chat grant lasts. */
 const EXPIRES_AT = '2026-04-01T21:00:00.000Z'
@@ -157,6 +158,43 @@ describe('chat grants: revoked through the workspace they were issued in', () =>
     expect(grantsIn(repo)).toEqual([expect.objectContaining({ id: issued.grantId, revoked_at: expect.any(String) })])
     expect(openSessionsIn(repo)).toBe(0)
     expect(state.logged).toEqual([])
+  })
+})
+
+describe('chat grants: a summoned child chat', () => {
+  it('issues a summoned child chat’s grant as a worker without Save and binds it to no mailbox, though it runs in OMP', async () => {
+    const state = await rig()
+    const child = mailboxChat({ id: 'chat_child', folder: repo, agent: 'omp', model: null, role: 'worker', allowSave: false, title: 'Scout',
+      createdAt: '2026-04-01T09:00:00.000Z', updatedAt: '2026-04-01T09:00:00.000Z', sessionId: null, parentChatId: 'chat_parent' })
+    const issued = await state.grants.issueChatCli(repo, { role: 'worker', allowSave: false, label: 'Skitarii · Scout' }, { ...child, kind: 'omp' })
+
+    expect(issued.endpointId).toBeNull()
+    await state.grants.revokeChatGrant(issued.grantId)
+    await state.pool.closeAll()
+    const db = new DatabaseSync(join(repo, '.darkmechanicus', 'local', 'state.sqlite'))
+    try {
+      expect(db.prepare('SELECT id, role, allow_save FROM grants').all()).toEqual([{ id: issued.grantId, role: 'worker', allow_save: 0 }])
+      expect(db.prepare('SELECT COUNT(*) AS bound FROM agent_mail_bindings').get()).toEqual({ bound: 0 })
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('chat grants: mailboxes by agent kind', () => {
+  it('binds an Antigravity chat’s grant to a mailbox and leaves a Claude chat without one', async () => {
+    const state = await rig()
+    const grant = { role: 'worker' as const, allowSave: false, label: 'Chat' }
+    const agy = await state.grants.issueChatCli(repo, grant, { id: 'chat_agy', agent: 'antigravity', title: 'Agy', kind: 'antigravity' })
+    const claude = await state.grants.issueChatCli(repo, grant, { id: 'chat_claude', agent: 'claude', title: 'Claude', kind: 'claude' })
+    const codex = await state.grants.issueChatCli(repo, grant, { id: 'chat_codex', agent: 'codex', title: 'Codex', kind: 'codex' })
+    expect(agy.endpointId).toMatch(/^me_/)
+    expect(claude.endpointId).toBeNull()
+    expect(codex.endpointId).toBeNull()
+    await state.grants.revokeChatGrant(agy.grantId)
+    await state.grants.revokeChatGrant(claude.grantId)
+    await state.grants.revokeChatGrant(codex.grantId)
+    await state.pool.close(repo)
   })
 })
 

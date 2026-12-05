@@ -47,7 +47,9 @@ const REQUESTS: Record<string, Record<string, unknown>> = {
   [AGENT_CHAT_CHANNELS.attachEvidence]: { folder: REPO, chatId: 'chat_1', imageId: IMAGE.id, epicId: 'ep_1' },
   [AGENT_CHAT_CHANNELS.models]: { folder: REPO, chatId: 'chat_1' },
   [AGENT_CHAT_CHANNELS.setModel]: { folder: REPO, chatId: 'chat_1', provider: 'openai-codex', modelId: 'gpt-6-sol' },
-  [AGENT_CHAT_CHANNELS.stop]: { folder: REPO, chatId: 'chat_1' }
+  [AGENT_CHAT_CHANNELS.setMode]: { folder: REPO, chatId: 'chat_1', mode: 'plan' },
+  [AGENT_CHAT_CHANNELS.stop]: { folder: REPO, chatId: 'chat_1' },
+  [AGENT_CHAT_CHANNELS.transfer]: { folder: REPO, chatId: 'chat_1', agent: 'antigravity' }
 }
 
 function rig() {
@@ -57,7 +59,8 @@ function rig() {
     start: record('start', SNAPSHOT), send: record('send', undefined), interrupt: record('interrupt', undefined),
     answer: record('answer', undefined), setSurface: record('setSurface', SNAPSHOT), snapshot: vi.fn((...args: unknown[]) => { calls.push(['snapshot', ...args]); return SNAPSHOT }),
     attention: vi.fn((...args: unknown[]) => { calls.push(['attention', ...args]); return [] }),
-    stageImage: record('stageImage', IMAGE), setModel: record('setModel', SNAPSHOT), stop: record('stop', undefined)
+    stageImage: record('stageImage', IMAGE), setModel: record('setModel', SNAPSHOT), setMode: record('setMode', SNAPSHOT), stop: record('stop', undefined),
+    transfer: record('transfer', SNAPSHOT)
   } as unknown as AgentChatSessions
   const confirmTerminalStop = vi.fn(async () => false)
   const listeners = new Map<string, Listener>()
@@ -79,10 +82,11 @@ function rig() {
       addComment: async () => ({ id: 'cm_1' }) as CommentView
     })
   }
-  const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, evidence })
+  const checkModel = vi.fn(async () => undefined)
+  const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, checkModel, evidence })
   registerAgentChatIpc(guarded, handlers, event => event.sender)
   const invoke = async (channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<unknown>
-  return { calls, sessions, confirmTerminalStop, listeners, refused, invoke }
+  return { calls, sessions, confirmTerminalStop, checkModel, listeners, refused, invoke }
 }
 
 const codeOf = (result: CommandResult<unknown>) => (result.ok ? 'ok' : result.error.code)
@@ -100,8 +104,8 @@ describe('agent chat IPC registration', () => {
     // `INVOKED` is sorted by channel name, so the manager is reached in that order.
     const ref = { folder: REPO, id: 'chat_1' }
     expect(state.calls.map(call => [call[0], call[1]])).toEqual([
-      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['send', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
-      ['stop', ref]
+      ['answer', ref], ['getChat', ref], ['attention', REPO], ['interrupt', ref], ['chatModels', ref], ['send', ref], ['setMode', ref], ['setModel', ref], ['setSurface', ref], ['snapshot', ref], ['stageImage', ref], ['start', ref],
+      ['stop', ref], ['transfer', ref]
     ])
   })
 
@@ -168,6 +172,68 @@ describe('agent chat setModel IPC', () => {
     expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { ...base, executable: 'omp.exe' }))).toBe('invalid_input')
     expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setModel, { ...base, folder: '/elsewhere' }))).toBe('unauthorized')
     expect(state.calls).toEqual([])
+  })
+})
+
+describe('agent chat setMode IPC', () => {
+  it('passes the chat and the mode to the session manager, behind the sender guard', async () => {
+    const state = rig()
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setMode, { folder: REPO, chatId: 'chat_1', mode: 'unattended' })).toEqual({ ok: true, data: SNAPSHOT })
+    expect(state.calls).toEqual([['setMode', { folder: REPO, id: 'chat_1' }, 'unattended']])
+    const untrusted = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, REQUESTS[AGENT_CHAT_CHANNELS.setMode], untrusted))).toBe('unauthorized')
+    expect(state.refused).toEqual([AGENT_CHAT_CHANNELS.setMode])
+    expect(state.calls).toHaveLength(1)
+  })
+
+  it('refuses an unknown mode, a missing mode, an extra field or an untracked folder before reaching the session manager', async () => {
+    const state = rig(), base = { folder: REPO, chatId: 'chat_1', mode: 'plan' }
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, { ...base, mode: 'yolo' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, { folder: REPO, chatId: 'chat_1' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, { ...base, flags: ['--dangerously-skip-permissions'] }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, { ...base, folder: '/elsewhere' }))).toBe('unauthorized')
+    expect(state.calls).toEqual([])
+  })
+
+  it('answers a non-Antigravity chat with the session manager\'s own refusal', async () => {
+    const state = rig()
+    vi.mocked(state.sessions.setMode).mockRejectedValueOnce(new DomainError('unsupported_agent', 'Only an Antigravity chat has a permission mode to switch.'))
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.setMode, REQUESTS[AGENT_CHAT_CHANNELS.setMode]))).toBe('unsupported_agent')
+  })
+})
+
+describe('agent chat transfer IPC', () => {
+  it('passes the chat, the target and main\'s own model check to the session manager, behind the sender guard', async () => {
+    const state = rig()
+    const request = { folder: REPO, chatId: 'chat_1', agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.transfer, request)).toEqual({ ok: true, data: SNAPSHOT })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { folder: null, chatId: 'chat_1', agent: 'omp' })).toEqual({ ok: true, data: SNAPSHOT })
+    expect(state.calls).toEqual([
+      ['transfer', { folder: REPO, id: 'chat_1' }, { agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }, state.checkModel],
+      ['transfer', { folder: null, id: 'chat_1' }, { agent: 'omp' }, state.checkModel]
+    ])
+    const untrusted = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, request, untrusted))).toBe('unauthorized')
+    expect(state.refused).toEqual([AGENT_CHAT_CHANNELS.transfer])
+    expect(state.calls).toHaveLength(2)
+  })
+
+  it('refuses a missing or malformed agent, a bad thinking level, an extra field or an untracked folder before reaching the session manager', async () => {
+    const state = rig(), base = { folder: REPO, chatId: 'chat_1', agent: 'antigravity' }
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { folder: REPO, chatId: 'chat_1' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { ...base, agent: '../omp' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { ...base, thinking: 'turbo' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { ...base, model: '' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { ...base, executable: 'agy.exe' }))).toBe('invalid_input')
+    expect(codeOf(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { ...base, folder: '/elsewhere' }))).toBe('unauthorized')
+    expect(state.calls).toEqual([])
+  })
+
+  it('answers a refused move with the session manager\'s own reason', async () => {
+    const state = rig()
+    vi.mocked(state.sessions.transfer).mockRejectedValueOnce(new DomainError('busy', 'Wait for the current turn to end before moving the chat.'))
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.transfer, { folder: REPO, chatId: 'chat_1', agent: 'antigravity' }))
+      .toEqual({ ok: false, error: { code: 'busy', message: 'Wait for the current turn to end before moving the chat.' } })
   })
 })
 
@@ -299,7 +365,7 @@ async function evidenceRig() {
   const folder = h.root
   const handlers = createAgentChatHandlers({
     registry: { resolve: path => (path === folder ? folder : null) },
-    sessions: {} as AgentChatSessions, confirmTerminalStop: async () => false, models: {} as OmpModels,
+    sessions: {} as AgentChatSessions, confirmTerminalStop: async () => false, models: {} as OmpModels, checkModel: async () => undefined,
     evidence: { chats: store, chatImages, workspace: path => { expect(path).toBe(folder); return desktop } }
   })
   const listeners = new Map<string, Listener>()

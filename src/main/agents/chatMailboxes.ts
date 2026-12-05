@@ -38,8 +38,6 @@ import type { ChatRecord } from '../../shared/agents/chat'
 import type { ChatStore, ChatStoreFs } from './chatStore'
 import { hasForgeManifest } from '../desktop/forgeContext'
 
-const MAILBOX_AGENT = 'omp'
-
 /** The (folder, chat id) pairs this installation provisioned, from an append-only JSON-lines file. */
 interface MailboxLedger {
   /** The chat ids this installation provisioned in `folder`; empty for none. */
@@ -241,7 +239,7 @@ class ChatMailboxRegistry implements ChatMailboxes {
       for (const member of new Set([...(this.members(folder) ?? []), ...this.ledger.folders(folder)])) await this.suspendAt(member, chats)
       return
     }
-    const owned = [...this.ledger.allOwned(folder)].map(id => ({ id, agent: MAILBOX_AGENT, title: 'Chat' }))
+    const owned = [...this.ledger.allOwned(folder)].map(id => ({ id, agent: 'omp', title: 'Chat' }))
     await this.suspendAt(folder, [...chats, ...owned])
   }
 

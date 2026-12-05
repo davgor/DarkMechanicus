@@ -16,7 +16,7 @@
  */
 import { fail } from '../../core/errors'
 import { NamingControlError, type NamingOperation } from '../../shared/agents/chatNaming'
-import type { CultMemberView, CultRunView, PetitionInput, SlotCoverage } from '../../shared/cults/cult'
+import type { CultAgent, CultMemberView, CultRunView, PetitionInput, SlotCoverage } from '../../shared/cults/cult'
 import {
   ACOLYTE_OPERATIONS, type CultAcolytesResult, type CultListJobsResult, type CultOperation, type CultPetitionArgs, type CultRecordFactCheckArgs,
   type CultRecordJobArgs, type CultRecordResumeArgs, type CultRecordSynthesisArgs, type CultRecordVerdictArgs, type CultStatusResult, type CultSummonArgs,
@@ -49,8 +49,8 @@ export interface CultCommandDeps {
   supervisor: Pick<CultSupervisor, 'memberOf' | 'summonAcolyte' | 'dismissAcolyte' | 'petition' | 'concludeRun' | 'concludeMember'>
   cults: Pick<CultStore, 'getCult' | 'listMembers' | 'listPetitions' | 'listReports' | 'slotCoverage' | 'setChronicle' | 'submitReport' | 'recordOrder'
     | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> & WorkerTypeDeps['cults']
-  /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
-  models: () => Promise<readonly CultModelOption[]>
+  /** The cult host's signed-in models, cheapest first (`OmpModelCatalog.list`, `AntigravityCultModelCatalog.list`). */
+  models: (agent: CultAgent) => Promise<readonly CultModelOption[]>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
   /** The run's pipeline (`CultPipeline.exclusive`): an order is sent and recorded inside it, so a pipeline sync never
    * reads its messages before its `order_all` event. Without a pipeline, the order is sent and recorded directly. */
@@ -146,8 +146,8 @@ async function status(deps: CultCommandDeps, { run, member }: Caller): Promise<C
 }
 
 /** The model a summon runs on: the cheapest signed-in one by default; a higher tier needs a reason. */
-async function summonModel(deps: CultCommandDeps, args: CultSummonArgs): Promise<CultModelOption> {
-  const options = await deps.models()
+async function summonModel(deps: CultCommandDeps, agent: CultAgent, args: CultSummonArgs): Promise<CultModelOption> {
+  const options = await deps.models(agent)
   const base = cheapest(options)
   const chosen = args.model === undefined ? base : options.find((option) => option.id === args.model)
   if (chosen == null) {
@@ -160,7 +160,7 @@ async function summonModel(deps: CultCommandDeps, args: CultSummonArgs): Promise
 
 async function summon(deps: CultCommandDeps, { run }: Caller, args: CultSummonArgs): Promise<CultSummonResult> {
   requireSummonableType(deps, run, args.workerTypeId)
-  const model = await summonModel(deps, args)
+  const model = await summonModel(deps, (deps.cults.getCult(run.cultId) ?? fail('not_found', `No cult ${run.cultId}.`)).agent, args)
   const member = await deps.supervisor.summonAcolyte(run.id, {
     ...(args.name === undefined ? {} : { name: args.name }),
     mission: args.mission, model: model.id, tier: model.tier, tierReason: args.tierReason ?? null,

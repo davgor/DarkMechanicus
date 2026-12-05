@@ -97,7 +97,7 @@ const cults: CultsApi = {
   create: (input) => ipcRenderer.invoke('cults:create', input),
   update: (cultId, input) => ipcRenderer.invoke('cults:update', cultId, input),
   delete: (cultId) => ipcRenderer.invoke('cults:delete', cultId),
-  models: (refresh) => ipcRenderer.invoke('cults:models', refresh),
+  models: (agent, refresh) => ipcRenderer.invoke('cults:models', agent, refresh),
   archetypes: () => ipcRenderer.invoke('cults:archetypes'),
   start: (cultId, overrides) => ipcRenderer.invoke('cults:start', cultId, overrides),
   pause: (runId) => ipcRenderer.invoke('cults:pause', runId),
@@ -154,6 +154,8 @@ const agentChat: AgentChatApi = {
   },
   models: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.models, request),
   setModel: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.setModel, request),
+  setMode: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.setMode, request),
+  transfer: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.transfer, request),
   attention: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.attention, request),
   stageImage: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.stageImage, request),
   attachEvidence: (request) => ipcRenderer.invoke(AGENT_CHAT_CHANNELS.attachEvidence, request)

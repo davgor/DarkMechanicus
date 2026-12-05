@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { cultView } from '../__mocks__/fakeCults'
+import { agentView } from '../__mocks__/fixtures'
 import { JOB_HUNT_CHARTER_TEMPLATE } from '../../../shared/cults/archetypes'
-import { checkDraft, chooseArchetype, draftOf, insertTemplate, moveSlot, newDraft, offersTemplate, type FoundCultDraft } from './foundCultForm'
+import { checkDraft, chooseArchetype, chooseHost, cultHosts, draftOf, insertTemplate, moveSlot, newDraft, offersTemplate, type FoundCultDraft } from './foundCultForm'
 
 const ready = (patch: Partial<FoundCultDraft> = {}): FoundCultDraft => ({ ...newDraft('Magos Cawl', null), name: 'Shrine Builders', charter: 'Build it.', ...patch })
 
@@ -82,5 +83,30 @@ describe('Job hunt drafts', () => {
     expect(refused.input).toBeNull()
     expect(refused.errors.documents).toBe('Add your resume (PDF, DOCX, TXT or Markdown).')
     expect(checkDraft({ ...draft, documents: [resume] }).input).toMatchObject({ archetype: 'job_hunt', scope: 'sanctum', documents: [resume.id] })
+  })
+})
+
+describe('the cult host', () => {
+  const signedIn = { state: 'signed_in' as const, reason: '' }
+  const omp = agentView({ id: 'omp', kind: 'omp' })
+  const antigravity = agentView({ id: 'antigravity', kind: 'antigravity' })
+
+  it('is Skitarii in a fresh draft, goes into the definition, and is the cult\'s own when editing', () => {
+    expect(newDraft('Magos Cawl', null).agent).toBe('omp')
+    expect(checkDraft(ready({ agent: 'antigravity' })).input).toMatchObject({ agent: 'antigravity' })
+    expect(draftOf(cultView({ agent: 'antigravity' })).agent).toBe('antigravity')
+  })
+
+  it('offers only connected, signed-in Skitarii and Antigravity, Skitarii first', () => {
+    expect(cultHosts([antigravity, omp], { omp: signedIn, antigravity: signedIn })).toEqual(['omp', 'antigravity'])
+    expect(cultHosts([omp, antigravity], { omp: signedIn, antigravity: { state: 'signed_out', reason: '' } })).toEqual(['omp'])
+    expect(cultHosts([omp], { omp: signedIn, antigravity: signedIn })).toEqual(['omp'])
+    expect(cultHosts([agentView({ id: 'codex', kind: 'codex' })], { codex: signedIn })).toEqual([])
+  })
+
+  it('drops the model chosen for the other host, and changes nothing for the same one', () => {
+    const draft = ready({ magosModelId: 'anthropic/claude-haiku' })
+    expect(chooseHost(draft, 'antigravity')).toEqual({ agent: 'antigravity', magosModelId: null })
+    expect(chooseHost(draft, 'omp')).toEqual({})
   })
 })

@@ -32,6 +32,9 @@ import {
 } from './runState'
 
 const CULT_SCOPES = ['folder', 'sanctum'] as const
+/** The hosts a cult's members run on: Skitarii (`omp`, the default) or Antigravity; fixed when the cult is founded. */
+export const CULT_AGENTS = ['omp', 'antigravity'] as const
+export type CultAgent = (typeof CULT_AGENTS)[number]
 export type CultScope = (typeof CULT_SCOPES)[number]
 
 const MEMBER_ROLES = ['magos', 'acolyte'] as const
@@ -141,6 +144,7 @@ export const cultInputSchema = z
     targetEpicId: z.string().min(1).nullable().default(null),
     magosName: text(80),
     magosModelId: z.string().min(1).nullable(),
+    agent: z.enum(CULT_AGENTS).default('omp'),
     defaultTimeLimitMs: timeLimitSchema,
     defaultCap: capSchema.default(DEFAULT_CAP),
     acolyteGraceMs: timingSchema.default(DEFAULT_ACOLYTE_GRACE_MS),
@@ -262,6 +266,8 @@ export interface CultView {
   targetEpicId: string | null
   magosName: string
   magosModelId: string | null
+  /** The host every member of the cult runs on. */
+  agent: CultAgent
   defaultTimeLimitMs: number | null
   defaultCap: number
   acolyteGraceMs: number

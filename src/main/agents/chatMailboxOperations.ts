@@ -15,11 +15,11 @@ import type { ChatRecord } from '../../shared/agents/chat'
  * `epicId`). A tombstone or suspension made for a chat id alone carries none of the optional fields.
  */
 export type MailboxChat = Pick<ChatRecord, 'id' | 'agent' | 'title'> &
-  Partial<Pick<ChatRecord, 'role' | 'epicId' | 'runId' | 'transferEpicId' | 'conversation'>>
+  Partial<Pick<ChatRecord, 'role' | 'epicId' | 'runId' | 'transferEpicId' | 'conversation' | 'parentChatId'>>
 
 /** The chat record's fields a mailbox is provisioned from, as main hands them to the folder's workspace. */
 export function mailboxChat(chat: ChatRecord): MailboxChat {
-  const { id, agent, title, role, epicId, runId, transferEpicId, conversation } = chat
+  const { id, agent, title, role, epicId, runId, transferEpicId, conversation, parentChatId } = chat
   return {
     id,
     agent,
@@ -28,16 +28,20 @@ export function mailboxChat(chat: ChatRecord): MailboxChat {
     ...(epicId === undefined ? {} : { epicId }),
     ...(runId === undefined ? {} : { runId }),
     ...(transferEpicId === undefined ? {} : { transferEpicId }),
-    ...(conversation === undefined ? {} : { conversation })
+    ...(conversation === undefined ? {} : { conversation }),
+    ...(parentChatId === undefined ? {} : { parentChatId })
   }
 }
 
-/** The only agent whose chats have mailboxes: the bundled Skitarii extension runs in OMP. */
-const MAILBOX_AGENT = 'omp'
+/** The agents whose chats have mailboxes: OMP (the bundled Skitarii extension) and Antigravity (its chat bridge). */
+const MAILBOX_AGENTS: readonly string[] = ['omp', 'antigravity']
 
-/** Whether the chat has a mailbox: an OMP chat by its stored agent id, and by the connected agent's `kind` when given. */
-export function hasMailbox(chat: Pick<ChatRecord, 'agent'>, kind?: string): boolean {
-  return chat.agent === MAILBOX_AGENT && (kind === undefined || kind === MAILBOX_AGENT)
+/**
+ * Whether the chat has a mailbox: an OMP or Antigravity chat by its stored agent id, and by the connected agent's `kind`
+ * when given. A summoned child chat (`parentChatId`) never has one: it answers only its parent.
+ */
+export function hasMailbox(chat: Pick<ChatRecord, 'agent'> & Partial<Pick<ChatRecord, 'parentChatId'>>, kind?: string): boolean {
+  return MAILBOX_AGENTS.includes(chat.agent) && chat.parentChatId === undefined && (kind === undefined || kind === chat.agent)
 }
 
 /** The endpoint's display name: the chat's title, trimmed to the store's limit; an empty title reads as "Chat". */

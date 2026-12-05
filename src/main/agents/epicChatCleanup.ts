@@ -65,6 +65,11 @@ export function createEpicPromptMarkers(db: Pick<Db, 'get' | 'run'>, now: () => 
   }
 }
 
+/** Never listed: archived chats, tooling repairs, cult members and summoned child chats (shown in their parent's agent tree). */
+function unlisted(chat: ChatRecord): boolean {
+  return chat.archived === true || chat.repairIncidentId !== undefined || chat.cultRunId !== undefined || chat.parentChatId !== undefined
+}
+
 /**
  * The chats of `chats` associated with the epic (see the module comment). `runEpic` answers the epic a run belongs
  * to (null when there is no such run); it is asked once per run id, and only for chats no epic field already decides.
@@ -86,8 +91,7 @@ export async function epicChats(
     return found
   }
   const matches = await Promise.all(chats.map(async chat => {
-    // Never listed: archived chats, tooling repairs and cult members.
-    if (chat.archived === true || chat.repairIncidentId !== undefined || chat.cultRunId !== undefined) return false
+    if (unlisted(chat)) return false
     const conversationEpic = chat.conversation !== undefined && 'epicId' in chat.conversation ? chat.conversation.epicId : undefined
     if (chat.epicId === epicId || chat.transferEpicId === epicId || conversationEpic === epicId) return true
     return chat.runId !== undefined && await epicOfRun(chat.runId) === epicId

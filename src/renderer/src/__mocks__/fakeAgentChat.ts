@@ -94,6 +94,18 @@ export class FakeAgentChat implements AgentChatApi {
     })
   }
 
+  setMode(request: Parameters<AgentChatApi['setMode']>[0]) {
+    return this.call('setMode', request, () => {
+      if (this.snapshotResult.ok) this.snapshotResult = { ok: true, data: { ...this.snapshotResult.data, mode: request.mode } }
+      return this.snapshotResult
+    })
+  }
+
+  /** Main answers the moved chat's snapshot; the fake answers the current one. */
+  transfer(request: Parameters<AgentChatApi['transfer']>[0]) {
+    return this.call('transfer', request, () => this.snapshotResult)
+  }
+
   attention(request: Parameters<AgentChatApi['attention']>[0]) {
     const result = this.attentionResult
     return this.call('attention', request, () => result)

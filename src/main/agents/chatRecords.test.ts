@@ -1,4 +1,6 @@
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DomainError } from '../../core/errors'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
@@ -8,6 +10,8 @@ import { createActivityBindings } from './activityBindings'
 import { createChatRecords, type LocalChatRecords } from './chatRecords'
 import type { ChatStore } from './chatStore'
 import { hasMailbox, type ChatMailboxes } from './chatMailboxes'
+import { removeOmpFolder } from '../terminals/ompSession'
+import { removeAntigravityFolder } from '../terminals/terminalFiles'
 
 const BINDINGS_FILE = resolve('/state/agents/activity-bindings.jsonl')
 
@@ -190,10 +194,51 @@ describe('chat records: deleting a chat', () => {
     expect(removed).toEqual([omp.id])
   })
 
+  it('deletes a chat\'s summoned children with it, and only its own', async () => {
+    const fs = memoryChatFs()
+    const { records, store } = rig(fs)
+    const parent = newChat(records), other = newChat(records)
+    const child = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: parent.id })
+    const stranger = store.createChat({ folder: REPO, agent: 'omp', model: null, role: 'worker', allowSave: false, surface: 'gui', parentChatId: other.id })
+    storeItems(fs, child, [call('c1')])
+
+    await records.deleteChat(parent)
+
+    expect([store.getChat(parent), store.getChat(child), store.readTranscript(child)]).toEqual([null, null, null])
+    expect(store.listChats(REPO).map((listed) => listed.id).sort()).toEqual([other.id, stranger.id].sort())
+  })
+
   it('refuses an unknown chat', async () => {
     const { records } = rig()
 
     await expect(records.deleteChat({ folder: REPO, id: 'chat_nope' })).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
+
+describe('chat records: deleting a chat that ran on more than one host', () => {
+  it('removes the own folder of every host a chat ran on: its agent\'s and each host its hostSessions keeps', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'dm chat records '))
+    try {
+      const store = memoryChatStore(memoryChatFs())
+      const records = createChatRecords({ store, agentFor: connectedAgents([builtInAgent('omp'), builtInAgent('antigravity'), builtInAgent('codex')]),
+        removeOmpFolder: id => removeOmpFolder(userData, id), removeAntigravityFolder: id => removeAntigravityFolder(userData, id) })
+      const folders = (id: string) => [join(userData, 'agents', 'omp', id), join(userData, 'agents', 'antigravity', id)]
+      const chats = [
+        records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'antigravity', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'codex', role: 'worker' })
+      ]
+      // The first chat moved from Antigravity to Skitarii and keeps its Antigravity session; the others never moved.
+      const moved = store.updateChat(chats[0], { hostSessions: { antigravity: { sessionId: 'session-0001' } } })
+      for (const chat of chats) for (const folder of folders(chat.id)) mkdirSync(join(folder, 'dm-client'), { recursive: true })
+
+      for (const chat of [moved, ...chats.slice(1)]) await records.deleteChat(chat)
+
+      expect(chats.map(chat => folders(chat.id).map(existsSync))).toEqual([[false, false], [false, false], [false, true], [true, true]])
+    } finally {
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 })
 

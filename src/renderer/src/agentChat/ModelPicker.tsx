@@ -47,7 +47,7 @@ type Group = { provider: string; label: string; models: ChatModelOption[] }
 const isLevel = (value: string): value is ThinkingLevel => thinkingLevelSchema.safeParse(value).success
 const keyOf = (option: ChatModelOption): string => `${option.provider}/${option.id}`
 /** How the chat's snapshot names the model: Skitarii as `provider/id`, Codex by its bare id. */
-const storedAs = (option: ChatModelOption, catalog: ChatModelCatalog): string => (catalog === 'codex' ? option.id : keyOf(option))
+const storedAs = (option: ChatModelOption, catalog: ChatModelCatalog): string => (catalog === 'omp' ? keyOf(option) : option.id)
 const effortsOf = (option: ChatModelOption): ThinkingLevel[] => option.efforts.filter(isLevel)
 const messageOf = (cause: unknown, fallback: string): string => cause instanceof Error ? cause.message : fallback
 

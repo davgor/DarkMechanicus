@@ -9,6 +9,7 @@ import { newUlid } from '../../core/ids'
 import type { CultArchetype, RosterSlot, RunWorkerType, WorkerType } from '../../shared/cults/archetypes'
 import type {
   CultDocumentView,
+  CultAgent,
   CultEventKind,
   CultEventView,
   CultOrderData,
@@ -54,6 +55,7 @@ interface CultRow {
   target_epic_id: string | null
   magos_name: string
   magos_model_id: string | null
+  agent: CultAgent
   default_time_limit_ms: number | null
   default_cap: number
   acolyte_grace_ms: number
@@ -104,6 +106,7 @@ export function findCult(db: Db, cultId: string): CultView | null {
     targetEpicId: row.target_epic_id,
     magosName: row.magos_name,
     magosModelId: row.magos_model_id,
+    agent: row.agent,
     defaultTimeLimitMs: row.default_time_limit_ms,
     defaultCap: row.default_cap,
     acolyteGraceMs: row.acolyte_grace_ms,
