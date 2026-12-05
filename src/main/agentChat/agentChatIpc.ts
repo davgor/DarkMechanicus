@@ -30,6 +30,7 @@ import {
   agentChatStageImageSchema,
   agentChatStartSchema,
   agentChatStopSchema,
+  agentChatTransferSchema,
   type AgentChatEvent,
   type AgentChatSnapshot,
   type AttentionItem
@@ -42,7 +43,7 @@ import { answer, chatFolder } from '../agents/chatHandlers'
 import { sendToWindows, type ChatWindow } from '../agents/chatIpc'
 import type { ChatRef, ChatStore } from '../agents/chatStore'
 import type { FolderRegistry } from '../desktop/folderRegistry'
-import type { AgentChatSessions } from './agentChatSessions'
+import type { AgentChatSessions, CheckModelChoice } from './agentChatSessions'
 import type { ChatImages } from './chatImages'
 import type { ChatModels } from './codexModels'
 
@@ -72,11 +73,13 @@ interface AttachedEvidence {
 
 interface AgentChatHandlerDeps<S> {
   registry: Pick<FolderRegistry, 'resolve'>
-  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel' | 'setMode'>
+  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel' | 'setMode' | 'transfer'>
   /** The native confirmation, modal to the window that sent the request (`nativeTerminalStopConfirmation`). */
   confirmTerminalStop: (sender: S, chat: ChatRecord) => Promise<boolean>
   /** Skitarii and Codex model catalogs (`ompModels.ts`, `codexModels.ts`). */
   models: ChatModels
+  /** A move's target model check (`checkModelChoice` over the agents and `models`). */
+  checkModel: CheckModelChoice
   evidence: EvidenceDeps
   onUnexpectedError?: (error: unknown) => void
 }
@@ -101,6 +104,8 @@ interface AgentChatHandlers<S> {
   setModel(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
   /** Antigravity chats only: the sessions refuse any other agent. */
   setMode(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
+  /** Moves a GUI chat between Skitarii and Antigravity; main checks the target and its model. */
+  transfer(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
 }
 
 /** Validates a request naming one chat and resolves its tracked folder (null for a project-less chat). */
@@ -184,6 +189,18 @@ function switchModel<S>({ registry, sessions, models }: AgentChatHandlerDeps<S>,
   return sessions.setModel(ref, { provider, modelId, ...(effort === undefined ? {} : { effort }) }, () => models.chatModels(ref))
 }
 
+/** The `transfer` request: the chat, the target agent and, when named, the target's model and thinking level. */
+function moveChat<S>({ registry, sessions, checkModel }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+  const { ref, request: { agent, model, thinking } } = chatRequest(registry, agentChatTransferSchema, input)
+  return sessions.transfer(ref, { agent, ...(model === undefined ? {} : { model }), ...(thinking === undefined ? {} : { thinking }) }, checkModel)
+}
+
+/** The `setMode` request: Antigravity chats only, which the sessions check. */
+function switchMode<S>({ registry, sessions }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+  const { ref, request } = chatRequest(registry, agentChatSetModeSchema, input)
+  return sessions.setMode(ref, request.mode)
+}
+
 /** The `models` request: a chat's catalog, or before a chat starts, an agent's. */
 function modelCatalog<S>({ registry, models }: AgentChatHandlerDeps<S>, input: unknown): Promise<ChatModelOption[]> {
   const request = parseInput(agentChatModelsSchema, input, 'agent chat models request')
@@ -236,10 +253,8 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     attachEvidence: input => answer(deps, () => attachEvidence(input)),
     models: input => answer(deps, () => modelCatalog(deps, input)),
     setModel: input => answer(deps, () => switchModel(deps, input)),
-    setMode: input => answer(deps, () => {
-      const { ref, request } = chatRequest(registry, agentChatSetModeSchema, input)
-      return sessions.setMode(ref, request.mode)
-    })
+    setMode: input => answer(deps, () => switchMode(deps, input)),
+    transfer: input => answer(deps, () => moveChat(deps, input))
   }
 }
 
@@ -257,6 +272,7 @@ export function registerAgentChatIpc<S>(ipcMain: Pick<IpcMain, 'handle'>, handle
   ipcMain.handle(AGENT_CHAT_CHANNELS.models, (_event, request: unknown) => handlers.models(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setModel, (_event, request: unknown) => handlers.setModel(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setMode, (_event, request: unknown) => handlers.setMode(request))
+  ipcMain.handle(AGENT_CHAT_CHANNELS.transfer, (_event, request: unknown) => handlers.transfer(request))
 }
 
 /** Sends each validated agent chat event to every open window on `agentChat:event`; anything else is dropped. */

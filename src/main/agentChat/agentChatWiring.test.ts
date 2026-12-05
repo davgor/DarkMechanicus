@@ -77,7 +77,7 @@ function app(
     registry: { resolve: path => path === gui.repo ? path : null },
     sessions: wiring.agentChats,
     confirmTerminalStop: nativeTerminalStopConfirmation<unknown, unknown>({ windowFor: sender => sender === SENDER ? WINDOW : null, showMessageBox, agentKind: chat => gui.deps.agentFor(chat.agent)?.kind }),
-    models: { chatModels: async () => [], catalogModels: async () => [] },
+    models: { chatModels: async () => [], catalogModels: async () => [] }, checkModel: async () => undefined,
     evidence: { chats: gui.store, chatImages: gui.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } }
   })
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)

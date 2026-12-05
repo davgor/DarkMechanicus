@@ -152,6 +152,11 @@ export const chatRecordSchema = z.object({
   cultRunId: z.string().min(1).optional(),
   /** The chat's role in its cult run; set together with `cultRunId`. */
   cultRole: z.enum(['magos', 'acolyte']).optional(),
+  /**
+   * The chat that summoned this one as a cross-host subagent (`childChats.ts`); absent for every other chat. A child runs
+   * as a worker without Save or a mailbox, is left out of the folder chat lists and ends with its parent.
+   */
+  parentChatId: chatIdSchema.optional(),
   /** Durable interruption marker; null only after server-verified runtime availability. */
   /** Dedicated tooling repair scope; prevents recursive repair orchestration. */
   repairIncidentId: z.string().min(1).optional(),

@@ -87,6 +87,8 @@ import { createKeepAwake } from '../terminals/keepAwake'
 import { createNodePtyHost, type PtyHost } from '../terminals/ptyHost'
 import { createTerminalHandlers, registerTerminalIpc } from '../terminals/terminalHandlers'
 import { removeOmpFolder } from '../terminals/ompSession'
+import { removeAntigravityFolder } from '../terminals/terminalFiles'
+import { checkModelChoice } from '../agents/modelChoice'
 import { skitariiExtensionPath } from '../terminals/ompSkitariiExtension'
 import { createTerminalSessions, type TerminalSessions, type TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
@@ -808,7 +810,7 @@ function startAgentChats(
     agentKind: chat => agents.get(chat.agent)?.kind
   })
   const handlers = createAgentChatHandlers({
-    registry, sessions, confirmTerminalStop, models,
+    registry, sessions, confirmTerminalStop, models, checkModel: (agentId, choice) => checkModelChoice({ agents, models }, agentId, choice),
     evidence: { chats: store, chatImages, workspace: folder => desktopWorkspace(registry, workspaces, folder) },
     onUnexpectedError: (error) => {
       logger.error('Agent chat request failed:', error)
@@ -876,6 +878,7 @@ function createMailboxRecords(
     activity: deps.activity,
     agentFor: (id) => deps.agents.get(id),
     removeOmpFolder: (id) => removeOmpFolder(userData, id),
+    removeAntigravityFolder: (id) => removeAntigravityFolder(userData, id),
     removeScratch: (id) => removeScratchFolder(userData, id),
     mailboxes,
     onError: (error) => {

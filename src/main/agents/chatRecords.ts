@@ -11,8 +11,9 @@
  * chat has no mailbox: none is provisioned, renamed or deleted for it.
  *
  * Deleting a chat first deletes its mailbox durably (closed, its received mail purged, its sent mail showing a deleted
- * sender), then forgets its item-based activity bindings (`activityBindings.ts`, kept for old chats), removes OMP's own
- * folder of it (and a project-less chat's scratch folder), and only then the chat itself. When storage cannot record
+ * sender), then forgets its item-based activity bindings (`activityBindings.ts`, kept for old chats), removes the own
+ * folder of every host the chat ran on (OMP's, Antigravity's: its agent and each host its `hostSessions` names; and a
+ * project-less chat's scratch folder), and only then the chat itself. When storage cannot record
  * the mailbox deletion the chat stays and the error is thrown, so the person sees it and can delete again. A chat whose
  * mailbox is already deleting (a deletion a crash or a failure cut short) is never provisioned again: listing leaves it
  * out and finishes its deletion, and `recoverFolder` does the same for every such chat of a folder at startup.
@@ -36,6 +37,8 @@ interface ChatRecordsDeps {
   activity?: Pick<ActivityBindings, 'forgetChat'>
   /** Removes an OMP chat's own folder when the chat is deleted (`ompSession.ts`); without it nothing is removed. */
   removeOmpFolder?: (chatId: string) => Promise<void>
+  /** Removes an Antigravity chat's own folder when the chat is deleted (`terminalFiles.ts`); without it nothing is removed. */
+  removeAntigravityFolder?: (chatId: string) => Promise<void>
   /** The chats' mailboxes; without it no chat has one. A project-less chat never has one. */
   mailboxes?: ChatMailboxes
   /** Told of a deletion listing found unfinished and could not finish; it is tried again at the next list. */
@@ -104,6 +107,13 @@ function settledItems(items: readonly ChatItem[]): ChatItem[] {
   })
 }
 
+/** The own folder of every host the chat ran on: its current agent and each host its `hostSessions` keeps a session of. */
+async function removeHostFolders(deps: ChatRecordsDeps, chat: ChatRecord): Promise<void> {
+  const hosts = new Set<string>([chat.agent, ...Object.keys(chat.hostSessions ?? {})])
+  if (hosts.has('omp')) await deps.removeOmpFolder?.(chat.id)
+  if (hosts.has('antigravity')) await deps.removeAntigravityFolder?.(chat.id)
+}
+
 /** Deletes chats (see the module comment); a second delete, or a list, of a chat being deleted joins the deletion under way. */
 function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<void> {
   const finishing = new Map<string, Promise<void>>()
@@ -116,9 +126,7 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
       await deps.mailboxes?.delete(chat)
       await deps.beforeDelete?.(chat)
       deps.activity?.forgetChat(chat)
-      if (chat.agent === 'omp') {
-        await deps.removeOmpFolder?.(chat.id)
-      }
+      await removeHostFolders(deps, chat)
       // Multi-project chats keep their private reach tokens here even when their cwd is a Forge World.
       if (chat.folder === null || hasForgeManifest(chat.folder)) await deps.removeScratch?.(chat.id)
       deps.store.deleteChat(chat)

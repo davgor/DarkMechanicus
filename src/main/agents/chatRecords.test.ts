@@ -1,4 +1,6 @@
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DomainError } from '../../core/errors'
 import type { ChatItem, ChatRecord } from '../../shared/agents/chat'
@@ -8,6 +10,8 @@ import { createActivityBindings } from './activityBindings'
 import { createChatRecords, type LocalChatRecords } from './chatRecords'
 import type { ChatStore } from './chatStore'
 import { hasMailbox, type ChatMailboxes } from './chatMailboxes'
+import { removeOmpFolder } from '../terminals/ompSession'
+import { removeAntigravityFolder } from '../terminals/terminalFiles'
 
 const BINDINGS_FILE = resolve('/state/agents/activity-bindings.jsonl')
 
@@ -194,6 +198,34 @@ describe('chat records: deleting a chat', () => {
     const { records } = rig()
 
     await expect(records.deleteChat({ folder: REPO, id: 'chat_nope' })).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
+
+describe('chat records: deleting a chat that ran on more than one host', () => {
+  it('removes the own folder of every host a chat ran on: its agent\'s and each host its hostSessions keeps', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'dm chat records '))
+    try {
+      const store = memoryChatStore(memoryChatFs())
+      const records = createChatRecords({ store, agentFor: connectedAgents([builtInAgent('omp'), builtInAgent('antigravity'), builtInAgent('codex')]),
+        removeOmpFolder: id => removeOmpFolder(userData, id), removeAntigravityFolder: id => removeAntigravityFolder(userData, id) })
+      const folders = (id: string) => [join(userData, 'agents', 'omp', id), join(userData, 'agents', 'antigravity', id)]
+      const chats = [
+        records.createChat({ folder: REPO, agent: 'omp', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'antigravity', role: 'worker' }),
+        records.createChat({ folder: REPO, agent: 'codex', role: 'worker' })
+      ]
+      // The first chat moved to Antigravity and keeps its Skitarii session; the second never moved.
+      const moved = store.updateChat(chats[0], { agent: 'antigravity', hostSessions: { omp: { sessionId: '0b6f3c2e-9a41-4f7d-8c55-2d1e7a9b3f10' } } })
+      for (const chat of chats) for (const folder of folders(chat.id)) mkdirSync(join(folder, 'dm-client'), { recursive: true })
+
+      await records.deleteChat(moved)
+      await records.deleteChat(chats[1])
+      await records.deleteChat(chats[2])
+
+      expect(chats.map(chat => folders(chat.id).map(existsSync))).toEqual([[false, false], [true, false], [true, true]])
+    } finally {
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 })
 
