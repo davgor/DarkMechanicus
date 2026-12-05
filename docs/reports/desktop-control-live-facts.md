@@ -1,19 +1,26 @@
 # Desktop control: live facts with the real omp (DM-1154, `dc-live-facts`)
 
 Probe: `scripts/spike/desktop/omp-live-facts.mjs` (extends `omp-computer-probe.mjs`, `omp-computer-off.mjs` and
-`omp-transcript.mjs`). Record: `docs/reports/desktop-control-live-facts/omp-live-facts.json` (redacted: home and temp
-paths replaced, system prompt reduced to its length and marker flag, no image payloads). The record is the final run
-below; earlier runs are listed under **Clock and cost**.
+`omp-transcript.mjs`). Records (redacted: home and temp paths replaced, system prompt reduced to its length and
+marker flag, no image payloads):
+
+- `docs/reports/desktop-control-live-facts/omp-live-facts.temp.json`: fact 1, the 07:55Z `--fact temp` run on a
+  drawn desktop. Fact 1's verdict comes from this record.
+- `docs/reports/desktop-control-live-facts/omp-live-facts.json`: the 07:24Z `--fact all` run, the record for facts 2
+  and 3. Its fact 1 part was UNPROVEN because the RDP desktop was not drawn, and the 07:55Z run replaces it.
+
+Earlier runs are listed under **Clock and cost**.
 
 ```text
 node scripts/spike/desktop/omp-live-facts.mjs --fact all --out docs/reports/desktop-control-live-facts
+node scripts/spike/desktop/omp-live-facts.mjs --fact temp --out docs/reports/desktop-control-live-facts
 ```
 
 ## Verdicts
 
 | Fact | Verdict | One-line evidence |
 | --- | --- | --- |
-| 1. Screenshot location under the launch's `TEMP`/`TMP` | **UNPROVEN** for `computer.screenshot({ silent: true })` (the display capture failed on this host) | The display capture threw `CaptureFailed … The handle is invalid. (0x80070006)`, so it wrote no file. The same session's silent **window** capture wrote `omp-computer-*.png` into the probe `TEMP` and nothing new into the real `%TEMP%`. |
+| 1. Screenshot location under the launch's `TEMP`/`TMP` | **PROVEN** | With `TEMP`/`TMP` pointed at the probe folder, a silent display capture (`computer.screenshot({ silent: true })`, 1280×800) and a silent window capture were both saved as `omp-computer-*.png` in the probe `TEMP`. Nothing new appeared in the real `%TEMP%`. |
 | 2. Resume with the default overlay reports control off | **PROVEN** | Same session id after `--resume`; `/computer status` → `Computer use: disabled · prelude: inactive …`; `get_state` marker `false` |
 | 3. Forced-stop time of the real OMP tree under the GUI job | **PROVEN** (measured) | Product route (`taskkill /pid <supervisor> /t /f`): tree ended in 100–114 ms (98.9 ms with the eval worker alive), against O:167's 135 ms. Supervisor TerminateProcess alone: 3.7–5.5 ms. |
 
@@ -36,40 +43,37 @@ node scripts/spike/desktop/omp-live-facts.mjs --fact all --out docs/reports/desk
   was sent to any window. The agent's single eval cell took two silent screenshots and nothing else.
 - Host desktop lock (`C:\Users\<user>\dmwork\desktop.lock`) held for every live run and released after it.
 
-## Fact 1: screenshot location: UNPROVEN
+## Fact 1: screenshot location: PROVEN
 
-The agent ran one eval cell (`SHOT_PROMPT` in the probe). Its output, from `facts.temp.agentReported`:
+Run `--fact temp` at 07:55:07–07:55:21Z (record `omp-live-facts.temp.json`), after the person restored the RDP
+desktop. Just before it, `scripts/spike/desktop/screen.ps1` returned `result: ok`, session 2, 2560×1600,
+`nonBlack: 3074` (the PNG was deleted). The agent ran one eval cell (`SHOT_PROMPT` in the probe). Its output, from
+`facts.temp.agentReported`:
 
 ```text
-tmpdir = TEMP = TMP = <HOME>\AppData\Local\Temp\dmlive-dk48xL\temp
-display: { error: "CaptureFailed: capture of display '65537' failed: The handle is invalid. (0x80070006)" }
-window:  { path: "<HOME>\AppData\Local\Temp\dmlive-dk48xL\temp\omp-computer-15e8932560fcb02c.png", width: 815, height: 503 }
+tmpdir = TEMP = TMP = <HOME>\AppData\Local\Temp\dmlive-XAfgX6\temp
+display: { path: "<HOME>\AppData\Local\Temp\dmlive-XAfgX6\temp\omp-computer-15e89a248c456758.png", width: 1280, height: 800 }
+window:  { path: "<HOME>\AppData\Local\Temp\dmlive-XAfgX6\temp\omp-computer-15e89a249ec56759.png", width: 815, height: 503 }
 ```
 
 File listings (`facts.temp.listings`):
 
 | Folder | Before | After the turn |
 | --- | --- | --- |
-| probe `TEMP` (recursive) | none | `omp-computer-15e8932560fcb02c.png` (34 704 bytes, 07:24:42.755Z) |
-| real `%TEMP%` (top level, `omp-computer-*.png`) | none | none (no new file) |
+| probe `TEMP` (recursive) | none | `omp-computer-15e89a248c456758.png` (display, 601 606 bytes, 07:55:16.914Z); `omp-computer-15e89a249ec56759.png` (window, 34 677 bytes, 07:55:16.988Z) |
+| real `%TEMP%` (top level, `omp-computer-*.png`) | none | none (`newInRealTemp: []`) |
 
 - The eval worker inherits the launch's `TEMP`: `os.tmpdir()`, `process.env.TEMP` and `TMP` all show the probe
-  folder. The tree after the turn was `powershell.exe` (supervisor), `conhost.exe`, `omp.exe`, `conhost.exe`,
-  `omp.exe` (the eval worker), all inside the job.
-- A silent **window** screenshot was saved as `omp-computer-*.png` in the probe `TEMP`, and nothing reached the real
-  `%TEMP%`. Per capture: `routes.window = PROVEN`.
-- The **display** capture that the fact names failed before saving anything (`routes.display = UNPROVEN`). A failed
-  capture is no evidence of where a successful one is saved, so fact 1 stays **UNPROVEN**.
-- Cause, host-side: this RDP session's desktop is not drawn. `scripts/spike/desktop/screen.ps1` fails the same way
-  (`CopyFromScreen: The handle is invalid`; `query session`: `rdp-tcp#0` session 2 Active). That is precondition
-  n5 of the S6 proposal. It was checked at 07:17Z and again at 07:24Z. The orchestrator was told and has asked the
-  person to restore the RDP window. Re-run `--fact temp` (about 40 s, about $0.01) once the desktop is drawn.
-- [INFERENCE] OMP's docs say every computer screenshot "is also saved" (`omp://computer-use.md`, screenshot
-  section), and the window capture's save used the launch's `TEMP`. That makes design §5.7's per-chat `TEMP`/`TMP`
-  folder likely to hold the display captures as well, but this run did not observe it. Until it does, §5.7's
-  fallback stays in reserve: collect the `%TEMP%\omp-computer-*.png` files created during the owner's session and
-  move them into the chat folder. The build sprint can safely do both: point `TEMP`/`TMP` at the chat folder and
-  also sweep the real `%TEMP%` for the session's files.
+  folder.
+- The silent **display** capture the fact names was saved as `omp-computer-*.png` in the probe `TEMP`
+  (`routes.display = PROVEN`), and so was the silent **window** capture (`routes.window = PROVEN`). Nothing reached
+  the real `%TEMP%`.
+- So design §5.7 holds as written: pointing a launch's `TEMP`/`TMP` at the per-chat folder puts OMP's saved
+  screenshots there. The fallback (sweeping `%TEMP%\omp-computer-*.png` created during the owner's session into the
+  chat folder) is not needed.
+- History: the 07:16Z–07:24Z runs could not settle this. On the undrawn RDP desktop the display capture threw
+  `CaptureFailed … The handle is invalid. (0x80070006)` and wrote no file; only the window capture was saved, also
+  under the probe `TEMP`.
 
 ## Fact 2: resume with the default overlay: PROVEN
 
@@ -125,16 +129,17 @@ loaded host, with four tickets running at once.
 | 07:16:41–07:17:18 | `--fact all`, first version: display capture failed; the marker check misread omp's array system prompt (fixed) | 36.8 s | $0.0356 |
 | 07:18:35–07:19:04 | `--fact all` with the window capture beside the display capture; the window verdict misread a redacted path (fixed) | 29.3 s | $0.0083 |
 | 07:20:21–07:20:52 | `--fact all`, session 1 ending by the timed forced stop | 31.0 s | $0.0088 |
-| **07:24:35–07:25:09** | **`--fact all`, final script: the committed record** | **33.7 s** | **$0.0088** |
-| **Total** | | **2 min 20 s of probe time, window 07:16:20–07:25:09** | **$0.0615** |
+| **07:24:35–07:25:09** | **`--fact all`, final script: the record for facts 2 and 3 (`omp-live-facts.json`)** | **33.7 s** | **$0.0088** |
+| **07:55:07–07:55:21** | **`--fact temp` on the restored desktop, run once: the fact 1 record (`omp-live-facts.temp.json`)** | **14.0 s** | **$0.0080** (0.0079818) |
+| **Total** | | **2 min 34 s of probe time, runs between 07:16:20 and 07:55:21** | **$0.0695** |
 
-Both bounds held: 30 minutes and $1 per probe (`clock.withinBound: true`, `cost.withinBound: true`), and also
-across all runs together. The model spend is OMP's own session accounting (`cost`, Haiku 4.5, 33 115 tokens in the
-final run, mostly cache reads).
+Both bounds held: 30 minutes and $1 per probe (`clock.withinBound: true`, `cost.withinBound: true` in both
+committed records), and also across all runs together ($0.0695 of $1). The model spend is OMP's own session
+accounting (`cost`, Haiku 4.5; 33 115 tokens in the 07:24Z run and 32 902 in the 07:55Z run, mostly cache reads).
 
 ## Global config unchanged
 
-`~/.omp/agent/config.yml` SHA-256, before and after every run (`globalConfig` in the record; also checked by hand
+`~/.omp/agent/config.yml` SHA-256, before and after every run (`globalConfig` in both records; also checked by hand
 before the first run):
 
 ```text
@@ -143,27 +148,33 @@ before the first run):
 
 ## Cleanup (c2)
 
-- **Screenshots.** The final run's only `omp-computer-*.png`, `omp-computer-15e8932560fcb02c.png` in the probe
-  `TEMP`, was deleted (`cleanup.removedProbeScreenshots`). Afterwards `cleanup.shotsLeft` is `{ probeTemp: 0,
-  realTempNew: 0 }`, and the probe root itself was removed. The earlier runs ended the same way. Run 1 wrote no file,
-  and runs 2 and 3 each deleted their one probe-`TEMP` window capture. No capture was kept or committed.
-- **Processes.** The probe records every process it started or saw in its trees: 52 in the final run, namely 11 job
-  supervisors, 22 `conhost.exe`, 12 `omp.exe` (11 roots and 1 eval worker), the taskkill runs and the fixture's 4
-  Electron processes. A
-  spawned child is checked by its own handle. Any other process is checked by pid and start time together, so a
-  reused pid is never mistaken for a probe process. `processes.probeStillAlive: []` and `processes.newOmpAfter: []`.
+- **Screenshots, 07:55Z run.** Its two `omp-computer-*.png` files in the probe `TEMP`
+  (`omp-computer-15e89a248c456758.png`, display; `omp-computer-15e89a249ec56759.png`, window) were deleted
+  (`cleanup.removedProbeScreenshots`). Afterwards `cleanup.shotsLeft` is `{ probeTemp: 0, realTempNew: 0 }`, and the
+  probe root was removed (`probeRootRemoved: true`). A by-hand count of `%TEMP%\omp-computer-*.png` was 0 before and
+  0 after the run.
+- **Screenshots, earlier runs.** The 07:24Z run deleted its only capture, `omp-computer-15e8932560fcb02c.png`, with
+  the same `shotsLeft` result. Run 1 wrote no file, and runs 2 and 3 each deleted their one probe-`TEMP` window
+  capture. No capture was kept or committed.
+- **Processes.** The probe records every process it started or saw in its trees. A spawned child is checked by its
+  own handle. Any other process is checked by pid and start time together, so a reused pid is never mistaken for a
+  probe process. 07:24Z run: 52 processes (11 job supervisors, 22 `conhost.exe`, 12 `omp.exe` (11 roots and 1 eval
+  worker), the taskkill runs and the fixture's 4 Electron processes). 07:55Z run: 10 (1 job supervisor, 2
+  `conhost.exe`, 2 `omp.exe` (root and eval worker), 1 taskkill, the fixture's 4 Electron processes). Both runs:
+  `processes.probeStillAlive: []` and `processes.newOmpAfter: []`.
 - **Process list before and after** (`omp|electron|powershell|bun|taskkill`):
 
-  | Before | After |
-  | --- | --- |
-  | powershell 5696 (DM app's Magos supervisor), omp 12024, omp 11016; powershell 8432 (the probe's own CIM query) | powershell 5696, omp 12024, omp 11016; powershell 6592 (the probe's own CIM query) |
+  | Run | Before | After |
+  | --- | --- | --- |
+  | 07:24Z | powershell 5696 (DM app's Magos supervisor), omp 12024, omp 11016; powershell 8432 (the probe's own CIM query) | powershell 5696, omp 12024, omp 11016; powershell 6592 (the probe's own CIM query) |
+  | 07:55Z | powershell 5696, omp 12024, omp 11016; powershell 3324 (the probe's own CIM query) | powershell 5696, omp 12024, omp 11016; powershell 11212 (the probe's own CIM query) |
 
   The only difference is the probe's own short-lived `Get-CimInstance` PowerShell. The fixture's Electron processes
-  appear in neither list.
+  appear in no list.
 
 ## Limits
 
-- Fact 1 needs a drawn desktop (see its section). Every other result here is independent of it.
+- Fact 1 needs a drawn desktop: the display capture fails on an undrawn RDP session (see its section).
 - The fact 3 repetitions ran on omp before any eval, so the tree was supervisor, conhost, omp and conhost. The tree
   with the eval worker (5 processes) was timed once, by the product route, at the end of session 1.
 - `--max-cost` is OMP's own cap, and the probe also reads OMP's own cost. The 30-minute bound is a harness timer that
