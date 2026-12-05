@@ -206,11 +206,13 @@ describe('moving a chat to a host that lost its kept session', () => {
 /** A move `target` refuses with `reason`, and the chat's record, process and transcript stay as they were. */
 async function expectRefused(r: HostRig, chat: ChatRecord, target: AgentChatTransfer, reason: { code: string; message: RegExp }) {
   const before = record(r, chat), pid = r.sessions.pidOf(chat.id), launches = r.launches.length
-  await expect(r.move(chat, target)).rejects.toMatchObject({ code: reason.code, message: expect.stringMatching(reason.message) })
+  const refusal: { code: string } = await r.move(chat, target).then(() => Promise.reject(new Error('the move was not refused')), (error: { code: string }) => error)
+  expect(refusal).toMatchObject({ code: reason.code, message: expect.stringMatching(reason.message) })
   expect(record(r, chat)).toEqual(before)
   expect(r.sessions.pidOf(chat.id)).toBe(pid)
   expect(r.launches.length).toBe(launches)
   expect(kinds(r, chat)).not.toContain('host_change')
+  return refusal
 }
 
 describe('moving a chat: refusals for what the chat is doing or is', () => {
@@ -262,7 +264,7 @@ describe('moving a chat: refusals for the target and a run', () => {
     r.deps.checkAuth = async (kind, path) => kind === 'antigravity' ? { state: 'signed_out', reason: 'Sign in to agy.' } : auth(kind, path)
     await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'no_agent', message: /not signed in/ })
     r.deps.agentFor = id => (id === 'antigravity' ? null : r.agents[id] ?? null)
-    await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'no_agent', message: /not connected/ })
+    expect(await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'no_agent', message: /not connected/ })).toMatchObject({ code: 'no_agent' })
   })
 
   it('lets a finished run\'s Magos move', async () => {
@@ -301,7 +303,7 @@ describe('moving a chat: refusals for the source, the target\'s name and its ter
       if (kind === 'antigravity') r.state.terminalLive = true
       return auth(kind, path)
     }
-    await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'busy_elsewhere', message: /terminal/ })
+    expect(await expectRefused(r, chat, { agent: 'antigravity' }, { code: 'busy_elsewhere', message: /terminal/ })).toMatchObject({ code: 'busy_elsewhere' })
   })
 })
 
