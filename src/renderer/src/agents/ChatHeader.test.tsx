@@ -59,6 +59,13 @@ describe('ChatHeader GUI switch', () => {
   })
 })
 
+describe('ChatHeader GUI switch for Antigravity', () => {
+  it('offers GUI on an Antigravity terminal chat', () => {
+    render(<ChatHeader chat={chatRecord({ id: 'ag', title: 'agy', agent: 'antigravity' })} agentName="Antigravity" fact="Running" surfaceTarget={{ folder: '/home/u/code/alpha', agentKind: 'antigravity' }} />)
+    expect(screen.queryByRole('button', { name: 'GUI' })).not.toBeNull()
+  })
+})
+
 describe('ChatHeader role chip', () => {
   const chip = (): HTMLElement => screen.getByRole('list', { name: 'Chat details' }).querySelector<HTMLElement>('.chat-chip')!
 

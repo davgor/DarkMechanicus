@@ -106,7 +106,7 @@ function expectedArgs(kind: Kind, state: 'new' | 'resumed', at: { folder: string
     },
     codex: { new: ['-C', at.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku'], resumed: ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku', STORED_ID] },
     cursor: { new: ['-m', 'haiku'], resumed: ['--resume', STORED_ID, '-m', 'haiku'] },
-    antigravity: { new: [], resumed: [] },
+    antigravity: { new: ['--mode', 'auto'], resumed: ['--mode', 'auto', '--conversation', STORED_ID] },
     custom: {
       new: ['--cwd', at.folder, '--prompt-file', at.instructions, '--verbose'],
       resumed: ['--cwd', at.folder, '--prompt-file', at.instructions, '--verbose']
@@ -888,5 +888,42 @@ describe('terminalLaunchSpec: literal first-popup prompts', () => {
         else expect(spec.args).not.toContain(firstPrompt)
       }
     }
+  })
+})
+
+describe('terminalLaunchSpec: an Antigravity chat in its terminal (DM-1225)', () => {
+  const CONVERSATION = '4f0c2d1e-7a3b-4c55-8e19-0a1b2c3d4e5f'
+  const agy = (chat: Partial<TerminalLaunchInput['chat']>): TerminalLaunchInput => {
+    const base = inputFor('antigravity', 'darwin', 'resumed')
+    return { ...base, chat: { ...base.chat, sessionId: CONVERSATION, sessionStarted: true, kickoffSent: true, ...chat } }
+  }
+
+  it('resumes a started conversation with --conversation and the default Auto mode', () => {
+    const spec = terminalLaunchSpec(agy({}))
+    expect(argsOf(spec)).toEqual(['--mode', 'auto', '--conversation', CONVERSATION])
+    expect(spec).toMatchObject({ sessionId: CONVERSATION, resumed: true, dropped: [] })
+  })
+
+  it('starts fresh, with the first prompt pasted and no --conversation, when nothing is started', () => {
+    const spec = terminalLaunchSpec(agy({ sessionId: null, sessionStarted: false, kickoffSent: false }))
+    expect(argsOf(spec)).toEqual(['--mode', 'auto'])
+    expect(spec).toMatchObject({ sessionId: null, resumed: false })
+    expect(spec.pasteFirst).toContain(KICKOFF)
+  })
+
+  it.each([
+    ['auto', ['--mode', 'auto']],
+    ['accept-edits', ['--mode', 'accept-edits']],
+    ['plan', ['--mode', 'plan']],
+    ['default', []],
+    ['unattended', ['--dangerously-skip-permissions']]
+  ] as const)('starts in the stored %s mode', (permissionMode, flags) => {
+    expect(argsOf(terminalLaunchSpec(agy({ permissionMode })))).toEqual([...flags, '--conversation', CONVERSATION])
+  })
+
+  it('never puts a stored id that is not a UUID on the command line', () => {
+    const spec = terminalLaunchSpec(agy({ sessionId: '; rm -rf' }))
+    expect(argsOf(spec)).toEqual(['--mode', 'auto'])
+    expect(spec.dropped).toEqual([{ field: 'sessionId', value: '; rm -rf' }])
   })
 })
