@@ -61,6 +61,17 @@ it('reads the scheme’s port when the origin names none, and an unnamed agent a
   expect(within(card()).getByText('Scheme: https · Host: api.github.com · Port: 443')).toBeTruthy()
 })
 
+it('reads port 80 for a plain http origin, and leaves out the scheme line for an origin the URL parser rejects', async () => {
+  const { emit } = await mount('browser-agent')
+  const site = (origin: string): BrowserState => ({ ...pushed('browser-origin'), pendingOrigin: { id: origin, origin, requestedBy: 'agent' } })
+  emit(site('http://example.com'))
+  expect(within(card()).getByText('Scheme: http · Host: example.com · Port: 80')).toBeTruthy()
+  // Main's origin pattern admits an unclosed IPv6 host that `new URL` refuses: the card still asks, naming the origin.
+  emit(site('http://[::1'))
+  expect(heading()).toBe('Acolyte:DM-442 wants to open http://[::1')
+  expect(within(card()).queryByText(/^Scheme:/)).toBeNull()
+})
+
 it.each([['Allow once', 'once'], ['Always allow', 'always'], ['Deny', 'deny']] as const)(
   '%s sends decideOrigin with %s and clears the card', async (label, decision) => {
     const { browser } = await mount()
@@ -145,6 +156,15 @@ it('keeps the card with its error when Allow once or Deny fails otherwise, and l
   fireEvent.click(within(card()).getByRole('button', { name: 'Deny' }))
   await settle()
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('keeps the card with a retry message when the answer cannot reach main at all', async () => {
+  const { browser } = await mount()
+  browser.decideOrigin = () => Promise.reject(new Error('IPC closed'))
+  fireEvent.click(within(card()).getByRole('button', { name: 'Deny' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe('The answer could not be sent. Please try again.')
+  for (const button of within(card()).getAllByRole('button')) expect(button).toHaveProperty('disabled', false)
 })
 
 it('docks below an agent approval card when both wait', async () => {

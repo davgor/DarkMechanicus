@@ -17,6 +17,7 @@ import {
   STATES,
   VISIBLE_SHARE,
   STATE_DEADLINE_MS,
+  TRANSCRIPT_MIN_PX,
   anticsBuildConfig,
   anticsFailures,
   electronEnv,
@@ -197,7 +198,9 @@ function passingDeliveryStates() {
  * the frosted glass of the folder chat and the epic Agent tab, and the solid panes under reduced transparency.
  */
 function passingRailStates() {
-  const epicGlass = (state) => ready(state, { cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: GLASS })
+  const epicGlass = (state) => ready(state, {
+    cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: GLASS, dockedCard: DOCKED_APPROVAL
+  })
   return {
     'agent-tree': ready('agent-tree', { treeRows: TREE, finishedExpandedAtStart: false }),
     'rail-collapsed': ready('rail-collapsed', { railWidth: 40 }),
@@ -208,6 +211,7 @@ function passingRailStates() {
     'agent-glass-1024': ready('agent-glass-1024', CHAT_GLASS),
     'agent-glass-1440': ready('agent-glass-1440', CHAT_GLASS),
     'agent-glass-solid': ready('agent-glass-solid', SOLID_GLASS),
+    'epic-agent-glass': epicGlass('epic-agent-glass'),
     'epic-agent-glass-1024': epicGlass('epic-agent-glass-1024'),
     'epic-agent-glass-1440': epicGlass('epic-agent-glass-1440')
   }
@@ -248,13 +252,23 @@ const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBord
 
 /**
  * The question-multi state's docked card: one question (no step counter), two options checked and both in view, Submit
- * enabled and in view, the options a checklist with Other last, and the transcript at its 96 px minimum or more.
+ * enabled and in view, the options a checklist with Other last, and the transcript at its 128 px minimum or more.
  */
 const QUESTION = {
   legend: 'Which checks should the worker run before it submits?', progress: null, checkboxes: 4,
   checked: ['Lint', 'Unit tests'], checkedInView: ['Lint', 'Unit tests'], count: '2 selected', submitEnabled: true,
-  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 110, transcriptMin: 96
+  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 128, transcriptMin: 128
 }
+/**
+ * A docked card's layout (DM-1064) as a 1280x800 capture reports it: its kind, height and answer buttons, all in view,
+ * and the transcript at its `TRANSCRIPT_MIN_PX` minimum or more.
+ */
+const docked = (kind, answers, patch = {}) => ({
+  kind, cardHeight: 195, answers, submitInView: true, transcriptHeight: TRANSCRIPT_MIN_PX, transcriptMin: TRANSCRIPT_MIN_PX,
+  viewport: { width: 1280, height: 800 }, ...patch
+})
+const DOCKED_MULTI = docked('multi', ['Submit'])
+const DOCKED_APPROVAL = docked('approval', ['Allow once', 'Deny'], { cardHeight: 172, transcriptHeight: 155 })
 /** The question-checklist-long state's card: nine unchecked checklist lines and Other scrolling under the question, Submit in view. */
 const LONG_QUESTION = {
   ...QUESTION, legend: 'Which checks should run before the sprint lands?', checkboxes: 9, checked: [], checkedInView: [],
@@ -263,7 +277,7 @@ const LONG_QUESTION = {
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 96 px minimum or more. At
+ * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 128 px minimum or more. At
  * 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first question and its
  * defaults in view.
  */
@@ -272,7 +286,7 @@ const FORM = {
   cards: 1, glassStrong: true, heading: 'Answer 3 questions', legends: FORM_LEGENDS,
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
-  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
+  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 140, transcriptMin: 128,
   checklists: [checklist(4)], radioLists: [checklist(4)],
   lastTextAfterScroll: { scrolled: false, top: 300, bottom: 4, inside: true, enabled: true, takesFocus: true }
 }
@@ -469,7 +483,7 @@ const AGENT_TABS = {
 /** Passing records for the docked question states: the one multi-select question, the form and the long checklist at both widths. */
 function passingQuestionStates() {
   return {
-    'question-multi': ready('question-multi', { questionCard: QUESTION, checkedCount: 2 }),
+    'question-multi': ready('question-multi', { questionCard: QUESTION, dockedCard: DOCKED_MULTI, checkedCount: 2 }),
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
     'question-form-1440': ready('question-form-1440', { formCard: FORM }),
     'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
@@ -766,13 +780,13 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 151 states once each, in capture order', () => {
+  it('lists the 152 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
       'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
-      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
-      'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
+      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass',
+      'epic-agent-glass-1024', 'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
       'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
       'question-single-1024', 'question-single-1440', 'question-html-form-1024', 'question-html-form-1440', 'question-form-decline-1024',
@@ -799,7 +813,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([151, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([152, true])
   })
 })
 
@@ -852,9 +866,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2280 s overall bound: 151 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2295 s overall bound: 152 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_280_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_295_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1755,7 +1769,7 @@ const withGlass = (record, patch) => ({ ...record, glass: { ...record.glass, ...
 /** A glass state's problems with its passing record's glass (and other fields) patched. */
 const chatGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, { ...withGlass(CHAT_GLASS, patch), ...extra }))
 const epicGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, {
-  cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, ...extra
+  cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, dockedCard: DOCKED_APPROVAL, ...extra
 }))
 const solidGlass = (patch = {}) => validateObservations('agent-glass-solid', ready('agent-glass-solid', withGlass(SOLID_GLASS, patch)))
 
@@ -1776,7 +1790,7 @@ describe('capture-agent-chat: folder chat glass states', () => {
 
   it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
     for (const state of ['agent-glass-1024', 'agent-glass-1440']) expect(chatGlass(state)).toEqual([])
-    for (const state of ['epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
+    for (const state of ['epic-agent-glass', 'epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
     expect(solidGlass()).toEqual([])
   })
 
@@ -1805,7 +1819,18 @@ describe('capture-agent-chat: epic and reduced-transparency glass states', () =>
     expect(tabs({ tabs: [{ ...magos, selected: false }, { ...planner, selected: true }] })).toHaveLength(1)
     expect(epicGlass('epic-agent-glass-1440', { card: PANEL })).toEqual([expect.stringMatching(/^epic-agent-glass-1440: expected the docked approval card is frosted glass/)])
     expect(epicGlass('epic-agent-glass-1440', { transcript: PANEL })).toHaveLength(1)
-    expect(validateObservations('epic-agent-glass-1440', ready('epic-agent-glass-1440'))).toHaveLength(7)
+    expect(validateObservations('epic-agent-glass-1440', ready('epic-agent-glass-1440'))).toHaveLength(9)
+  })
+
+  it('fails the epic glass when the transcript beside its approval card drops under 128 px or an answer button leaves the view', () => {
+    const card = (patch) => epicGlass('epic-agent-glass', {}, { dockedCard: { ...DOCKED_APPROVAL, ...patch } })
+    expect(TRANSCRIPT_MIN_PX).toBe(128)
+    expect(card({ transcriptHeight: 128 })).toEqual([])
+    expect(card({ transcriptHeight: 127 })).toEqual([expect.stringMatching(/^epic-agent-glass: expected the transcript keeps at least its 128 px minimum beside the docked card; got \{/)])
+    // The pane must declare the shared minimum: a page still declaring the old 96 px fails even with 140 px shown.
+    expect(card({ transcriptMin: 96, transcriptHeight: 140 })).toHaveLength(1)
+    expect(card({ submitInView: false })).toEqual([expect.stringMatching(/^epic-agent-glass: expected Submit in view/)])
+    expect(epicGlass('epic-agent-glass-1024', {}, { dockedCard: null })).toHaveLength(2)
   })
 
   it('requires agent-glass-solid to match reduced transparency with every pane opaque and unblurred', () => {
@@ -1903,8 +1928,8 @@ describe('capture-agent-chat: new-chat-picker observations', () => {
 })
 
 describe('capture-agent-chat: question-multi observations', () => {
-  const question = (patch, checkedCount = 2) => validateObservations('question-multi',
-    ready('question-multi', { questionCard: { ...QUESTION, ...patch }, checkedCount }))
+  const question = (patch, checkedCount = 2, card = {}) => validateObservations('question-multi',
+    ready('question-multi', { questionCard: { ...QUESTION, ...patch }, dockedCard: { ...DOCKED_MULTI, ...card }, checkedCount }))
 
   it('passes one question with Lint and Unit tests checked, 2 selected and Submit enabled', () => {
     expect(question({})).toEqual([])
@@ -1920,9 +1945,19 @@ describe('capture-agent-chat: question-multi observations', () => {
 
   it('fails a checked option scrolled out of view, Submit out of view and a transcript squeezed below its minimum', () => {
     expect(question({ checkedInView: ['Lint'] })).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
-    expect(question({ submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
-    expect(question({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its declared minimum/)])
-    expect(question({ transcriptMin: null })).toHaveLength(1)
+    expect(question({}, 2, { submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
+    expect(question({}, 2, { transcriptHeight: 96 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { transcriptMin: null })).toHaveLength(1)
+  })
+
+  it('in a window under 800 px tall takes Lint in view with the list scrolling to Unit tests, and still the transcript minimum and Submit', () => {
+    const short = { viewport: { width: 1024, height: 768 } }
+    expect(question({ checkedInView: ['Lint'] }, 2, short)).toEqual([])
+    expect(question({}, 2, short)).toEqual([])
+    expect(question({ checkedInView: [] }, 2, short)).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
+    expect(question({ checkedInView: ['Lint'], choicesScroll: false }, 2, short)).toHaveLength(1)
+    expect(question({}, 2, { ...short, transcriptHeight: 120 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { ...short, submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
   })
 
   it('reads the checked count and fails any other', () => {
