@@ -53,6 +53,8 @@ export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-
  * DM-1100's `codex-model-picker`.
  */
 export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
+/** DM-1235's summoned-agent states, each captured at 1024x768 and 1440x900: the tree with the node, its host label and its docked prompt, and the child's own chat open. */
+export const SUMMONED_AGENT_CAPTURES = Object.freeze(['summoned-agent-tree', 'summoned-agent-open'])
 /**
  * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
  * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
@@ -73,6 +75,7 @@ export const STATES = Object.freeze([
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  ...SUMMONED_AGENT_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -1018,6 +1021,20 @@ const STATE_CHECKS = {
       (o) => o.cardHeading === `The agent wants to run: ${CODEX_COMMAND}`
         && JSON.stringify(o.codex?.approvalButtons) === '["Allow","Allow for this chat","Deny"]',
       (o) => JSON.stringify([o.cardHeading, o.codex?.approvalButtons])]
+  ],
+  'summoned-agent-tree': [
+    ['Acolyte:DM-9 is a node labelled Antigravity', (o) => rowNamed(o, 'Acolyte:DM-9') && JSON.stringify(o.summoned?.hostLabels) === '["Antigravity"]',
+      (o) => JSON.stringify([o.treeRows?.map((row) => row.name), o.summoned?.hostLabels])],
+    ['the child’s approval is docked under its callsign, in the parent’s view', (o) => JSON.stringify(o.summoned?.cardHeadings) === '["Acolyte:DM-9 wants to run: npm run lint"]'
+      && o.summoned.openChat === false, (o) => JSON.stringify(o.summoned)],
+    ['the node and the tree header show it needs you', (o) => matches(o.needsYouHeader, /^1 needs you/) && o.badgedRows === 1,
+      (o) => JSON.stringify([o.needsYouHeader, o.badgedRows])]
+  ],
+  'summoned-agent-open': [
+    ['Acolyte:DM-9 is selected and its own chat is open with a composer to the child, not a relay', (o) => rowNamed(o, 'Acolyte:DM-9')?.selected === true
+      && o.summoned?.openChat === true && o.summoned.relayView === false && matches(o.summoned.childComposer, /Acolyte:DM-9/),
+    (o) => JSON.stringify([rowNamed(o, 'Acolyte:DM-9'), o.summoned])],
+    ['the child’s own approval is the one card shown', (o) => o.summoned?.cardHeadings?.length === 1, (o) => JSON.stringify(o.summoned?.cardHeadings)]
   ],
   'codex-question': [
     ...CODEX_CHAT_CHECKS,

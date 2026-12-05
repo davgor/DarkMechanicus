@@ -137,6 +137,7 @@ function NodeDetails({ node, now, progress }: { node: AgentTreeNode; now: number
     {node.chip === 'Techmarine'
       ? <span className="at-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
       : node.chip !== null && <span className="at-chip">{node.chip}</span>}
+    {node.child?.host && <span className="at-host">{node.child.host}</span>}
     <TicketKey node={node} />
     <span className="at-status" data-status={node.status} aria-label={status.text}>{status.glyph}</span>
     {elapsed !== null && <span className="at-elapsed">{formatElapsed(elapsed)}</span>}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { AgentChatSnapshot, AgentTodoPhase, AgentTodoTask, AttentionItem } from '../../../shared/agents/agentChat'
+import type { AgentChatSnapshot, PendingPrompt, AgentTodoPhase, AgentTodoTask, AttentionItem } from '../../../shared/agents/agentChat'
 import type { ChatItem, ChatRecord } from '../../../shared/agents/chat'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import type { CommandResult } from '../../../shared/desktop/api'
@@ -988,5 +988,101 @@ describe('EpicAgentPanel: which repairs get a Techmarine tab', () => {
     expect(within(tabs).queryByRole('tab', { name: /^Techmarine/ })).toBeNull()
     act(() => push([repair]))
     expect(await within(tabs).findByRole('tab', { name: /^Techmarine · DM-77/ })).toBeTruthy()
+  })
+})
+
+const CHILD = 'chat_child_dm9'
+const dm9 = { role: 'Acolyte', ticketKey: 'DM-9', ordinal: null, purpose: null, ticketVerified: true } as const
+const summoned: ChatItem[] = [
+  { id: 'u1', at: AT, kind: 'user_message', text: 'Run the sprint' },
+  { id: `child:${CHILD}`, at: AT, kind: 'thread', parentItemId: null, label: 'Acolyte:DM-9 lint', state: 'running', callsign: dm9,
+    childChatId: CHILD, childHost: 'antigravity' }
+]
+const childSnapshot: AgentChatSnapshot = {
+  items: [{ id: 'c1', at: AT, kind: 'assistant_text', text: 'Linting the renderer' }],
+  status: 'idle', pending: null, queued: 0, surface: 'gui', todos: []
+}
+
+/** The Magos's transcript holds the summoned agent's thread; its child chat reads its own. */
+function summonedBackend(items: ChatItem[] = summoned): FakeBackend {
+  const backend = backendWith(items)
+  const api = backend.agentChat
+  const parent = api.snapshotResult
+  const read = api.snapshot.bind(api)
+  api.snapshot = (request) => {
+    api.snapshotResult = request.chatId === CHILD ? { ok: true, data: childSnapshot } : parent
+    return read(request)
+  }
+  return backend
+}
+
+/** The child waits on a command approval, which the parent lists under the child's thread. */
+function waitingBackend(): FakeBackend {
+  const backend = summonedBackend()
+  const read = backend.agentChat.snapshot.bind(backend.agentChat)
+  const approval: PendingPrompt = { id: 'approval-9', kind: 'approval', title: 'Run npm test?', detail: '', threadId: null, callsign: null, attributed: false,
+    arbitration: { state: 'off', reason: null }, tool: { name: 'Bash', input: { command: 'npm test' } },
+    options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }] }
+  backend.agentChat.snapshot = async (request) => {
+    const result = await read(request)
+    return request.chatId === CHILD && result.ok ? { ok: true, data: { ...result.data, status: 'busy', pending: approval } } : result
+  }
+  backend.agentChat.attentionResult = { ok: true, data: [{ chatId: 'chat_orch', promptId: 'approval-9', kind: 'approval', threadId: `child:${CHILD}`,
+    callsign: dm9, arbitration: 'off', title: 'Run npm test?', shown: true }] }
+  return backend
+}
+
+async function summonedNode(backend: FakeBackend): Promise<{ stage: HTMLElement; node: HTMLElement }> {
+  openAgent(backend, [orchestrator])
+  const stage = await agentStage()
+  const rail = within(stage).getByRole('complementary', { name: 'Epic agents' })
+  return { stage, node: await within(rail).findByRole('treeitem', { name: 'Acolyte:DM-9' }) }
+}
+
+describe('EpicAgentPanel: a summoned agent is a chat of its own (DM-1235)', () => {
+  it('labels the node with its host', async () => {
+    const { node } = await summonedNode(summonedBackend())
+    expect(node.querySelector('.at-host')?.textContent).toBe('Antigravity')
+  })
+
+  it('opens the child chat with its own transcript and a composer that sends to the child, with no relay composer', async () => {
+    const backend = summonedBackend()
+    const { stage, node } = await summonedNode(backend)
+    fireEvent.click(within(node).getByText('Acolyte:DM-9'))
+    await waitFor(() => expect(node.getAttribute('aria-selected')).toBe('true'))
+    const chat = await within(stage).findByRole('region', { name: 'Acolyte:DM-9 chat' })
+    expect(within(chat).getByText('Linting the renderer')).toBeTruthy()
+    expect(within(stage).queryByRole('region', { name: 'Acolyte:DM-9 thread' })).toBeNull()
+    expect(within(chat).queryByText(/which passes it to this worker/)).toBeNull()
+    const composer = within(chat).getByRole('textbox', { name: 'Message Acolyte:DM-9' })
+    expect(composer.getAttribute('placeholder')).toBe('Reply to Acolyte:DM-9…')
+    fireEvent.change(composer, { target: { value: 'Also check the tests' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    await waitFor(() => expect(backend.agentChat.callsOf('send')).toHaveLength(1))
+    expect(backend.agentChat.callsOf('send')).toEqual([[{ folder: FOLDER, chatId: CHILD, text: 'Also check the tests' }]])
+  })
+})
+
+describe('EpicAgentPanel: a summoned agent without a recorded host (DM-1235)', () => {
+  it('opens its chat chipped with the callsign alone', async () => {
+    const backend = summonedBackend(summoned.map((item) => item.kind === 'thread' ? { ...item, childHost: undefined } : item))
+    const { stage, node } = await summonedNode(backend)
+    expect(node.querySelector('.at-host')).toBeNull()
+    fireEvent.click(within(node).getByText('Acolyte:DM-9'))
+    const chat = await within(stage).findByRole('region', { name: 'Acolyte:DM-9 chat' })
+    expect(within(chat).getByLabelText('Agent: Acolyte:DM-9')).toBeTruthy()
+  })
+})
+
+describe('EpicAgentPanel: a summoned agent’s prompt (DM-1235)', () => {
+  it('docks the child’s approval in the parent view under its callsign, dots its node, and answers on the child', async () => {
+    const backend = waitingBackend()
+    const { stage, node } = await summonedNode(backend)
+    expect(await within(node).findByRole('button', { name: 'Acolyte:DM-9 needs you' })).toBeTruthy()
+    const card = await within(stage).findByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })
+    expect(within(stage).getByRole('region', { name: 'Magos chat' })).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow' }))
+    await waitFor(() => expect(backend.agentChat.callsOf('answer')).toHaveLength(1))
+    expect(backend.agentChat.callsOf('answer')).toEqual([[{ folder: FOLDER, chatId: CHILD, promptId: 'approval-9', optionId: 'allow_once' }]])
   })
 })

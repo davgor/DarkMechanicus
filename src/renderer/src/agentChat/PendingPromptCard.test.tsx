@@ -6,6 +6,7 @@ import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from './AgentChat'
+import { PendingPromptCard } from './PendingPromptCard'
 
 const ref = { folder: null, chatId: 'prompt-chat' }
 const approval: PendingPrompt = {
@@ -46,6 +47,15 @@ it('names the callsign and tool, ignores raw thread labels, and sends exact opti
   await settle()
   expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'approval', optionId: 'allow_once' }]])
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('names a summoned agent in the heading of its approval and of its question, over any callsign the prompt carries', async () => {
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: { items: [], status: 'idle', pending: null, queued: 0, surface: 'gui', todos: [] } }
+  const { rerender } = render(<PendingPromptCard prompt={approval} answer={() => Promise.resolve({ ok: true, data: null })} from="Acolyte:DM-9" />)
+  expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })).toBeTruthy()
+  rerender(<PendingPromptCard prompt={question} answer={() => Promise.resolve({ ok: true, data: null })} from="Acolyte:DM-9" />)
+  expect(screen.getByRole('alertdialog', { name: 'Acolyte:DM-9: Which approach?' })).toBeTruthy()
 })
 
 it('offers allow for this chat only when supplied and uses the Magos heading', async () => {

@@ -26,6 +26,20 @@ function total(counts: ReadonlyMap<string, NeedsYouCount>): number {
   return [...counts.values()].reduce((sum, count) => sum + count.own, 0)
 }
 
+describe('needsYouRows: a summoned agent', () => {
+  it('badges the child’s thread row and bubbles to its parent chat’s tab from the prompt the parent lists under child:<id>', () => {
+    const childRows: NeedsYouRow[] = [
+      { id: 'chat_orch', chatId: 'chat_orch', threadId: null, parentId: null },
+      { id: 'child:chat_9', chatId: 'chat_orch', threadId: 'child:chat_9', parentId: 'chat_orch' }
+    ]
+    const counts = needsYouRows(childRows, attention(prompt('chat_orch', 'child:chat_9', 'off')))
+    expect(Object.fromEntries(counts)).toEqual({
+      chat_orch: { own: 0, descendants: 1, deciding: 0 },
+      'child:chat_9': { own: 1, descendants: 0, deciding: 0 }
+    })
+  })
+})
+
 describe('needsYouRows', () => {
   it('counts own prompts per row and bubbles them through every ancestor across three levels', () => {
     const counts = needsYouRows(rows, attention(

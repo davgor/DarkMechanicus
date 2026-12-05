@@ -28,6 +28,7 @@ const WAIT_MAX_SECONDS = 150
 const REPLY_MAX_CHARS = 20_000
 /** The hosts a child may run on: the two whose GUI chats carry Dark Mechanicus's own tools. */
 const CHILD_HOST_KINDS: Partial<Record<AgentView['kind'], true>> = { omp: true, antigravity: true }
+type ChildHostKind = 'omp' | 'antigravity'
 
 /** `idle`: its last turn finished and its process waits; `exited` and `failed`: its process ended. */
 export type ChildState = 'running' | 'idle' | 'exited' | 'failed'
@@ -82,6 +83,7 @@ interface Child {
   parent: ChatRef
   label: string
   host: AgentId
+  hostKind: ChildHostKind
   /** When its thread item was first written: every rewrite keeps it, so the thread stays where it was. */
   at: string
   state: ChildState
@@ -167,7 +169,7 @@ class ChildChatManager implements ChildChats {
       role: 'worker', allowSave: false, surface: 'gui', title: label, parentChatId: parent.id,
       ...(parent.epicId === undefined ? {} : { epicId: parent.epicId }), ...(parent.runId === undefined ? {} : { runId: parent.runId })
     })
-    const child: Child = { ref: { folder: chat.folder, id: chat.id }, parent: { folder: parent.folder, id: parent.id }, label, host: agent.id,
+    const child: Child = { ref: { folder: chat.folder, id: chat.id }, parent: { folder: parent.folder, id: parent.id }, label, host: agent.id, hostKind: agent.kind as ChildHostKind,
       at: this.now(), state: 'running', thread: 'running', turn: 'sent', waiters: new Set() }
     this.children.set(chat.id, child)
     this.deps.sessions.childThread(child.parent, this.threadItem(child), input.prompt)
@@ -175,7 +177,7 @@ class ChildChatManager implements ChildChats {
   }
 
   private threadItem(child: Child): Extract<ChatItem, { kind: 'thread' }> {
-    return { id: childThreadId(child.ref.id), at: child.at, kind: 'thread', parentItemId: null, label: child.label, state: child.thread, childChatId: child.ref.id }
+    return { id: childThreadId(child.ref.id), at: child.at, kind: 'thread', parentItemId: null, label: child.label, state: child.thread, childChatId: child.ref.id, childHost: child.hostKind }
   }
 
   /** The parent's child named `id`, as its record says; any other chat is not found. */
