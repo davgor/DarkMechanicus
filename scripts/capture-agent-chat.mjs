@@ -59,6 +59,14 @@ export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-app
 export const DESKTOP_CONTROL_CAPTURES = Object.freeze([
   'desktop-header-off', 'desktop-header-starting', 'desktop-header-on', 'desktop-header-ended', 'desktop-tree-lock'
 ])
+/**
+ * DM-1163's lock states, each captured at 1024x768 and 1440x900: desktop control pushed on over the checkpoint gate, a
+ * Ready for review Kanban card and a site card, each human-only control disabled beside the lock note; and the site card
+ * again while another Dark Mechanicus window holds control.
+ */
+export const DESKTOP_LOCK_CAPTURES = Object.freeze([
+  'desktop-locked-checkpoint', 'desktop-locked-kanban', 'desktop-locked-origin', 'desktop-locked-elsewhere'
+])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -74,7 +82,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES]
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, ...DESKTOP_LOCK_CAPTURES]
     .flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -202,11 +210,12 @@ const CHAT_STATES = new Set([
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
-  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES
+  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, 'desktop-locked-kanban'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
-const PLAN_STATES = new Set(['graph', 'header-long', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint'])
+const PLAN_STATES = new Set(['graph', 'header-long', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+  'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440'])
 const AGENT_STATES = new Set([...EPIC_STATES].filter((state) => !PLAN_STATES.has(state)))
 /** The seeded Sprint 1 delivery check's failure, as the delivery states report their first failed check. */
 const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
@@ -668,6 +677,31 @@ const DESKTOP_CONTROL_CHECKS = {
     }, (o) => JSON.stringify([o.desktop?.locks, o.treeRows?.length])]
   ]
 }
+const DESKTOP_LOCK_NOTE = 'Locked while desktop control is on: press Esc or Stop first'
+const DESKTOP_LOCK_ELSEWHERE_NOTE = 'Locked while desktop control is on in another Dark Mechanicus window'
+const showsLock = (o) => JSON.stringify(o.desktopLock)
+/**
+ * A lock state's checks: the one `note` shown, the `locked` buttons enabled before the push and disabled after it, and
+ * the `kept` ones (Deny, the draft editor) enabled after it.
+ */
+function lockChecks(note, locked, kept = []) {
+  const named = (list, name) => (list ?? []).find((button) => button.name === name)
+  return [
+    [`every lock note reading "${note}"`, (o) => Array.isArray(o.desktopLock?.notes) && o.desktopLock.notes.length > 0
+      && o.desktopLock.notes.every((shown) => shown === note), showsLock],
+    [`${locked.join(', ')} enabled before the push and disabled beside the note after it`, (o) => locked.every((name) =>
+      named(o.desktopLock?.before, name)?.disabled === false && named(o.desktopLock.after, name)?.disabled === true), showsLock],
+    ...kept.length === 0 ? [] : [[`${kept.join(', ')} still enabled`, (o) => kept.every((name) => named(o.desktopLock?.after, name)?.disabled === false), showsLock]]
+  ]
+}
+const SITE_LOCKED = ['Allow once', 'Always allow']
+/** DM-1163: each human-only control locked with its note while desktop control is on (D §5.6). */
+const DESKTOP_LOCK_CHECKS = {
+  'desktop-locked-checkpoint': lockChecks(DESKTOP_LOCK_NOTE, ['Approve & advance to Sprint 3'], ['Edit draft to change the gate']),
+  'desktop-locked-kanban': lockChecks(DESKTOP_LOCK_NOTE, ['Approve', 'Kick back']),
+  'desktop-locked-origin': lockChecks(DESKTOP_LOCK_NOTE, SITE_LOCKED, ['Deny']),
+  'desktop-locked-elsewhere': lockChecks(DESKTOP_LOCK_ELSEWHERE_NOTE, SITE_LOCKED, ['Deny'])
+}
 
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
@@ -987,6 +1021,7 @@ const STATE_CHECKS = {
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
   ...DESKTOP_CONTROL_CHECKS,
+  ...DESKTOP_LOCK_CHECKS,
   'codex-transcript': [
     ...CODEX_CHAT_CHECKS,
     ['the completed shell card of the test run', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Done')]),

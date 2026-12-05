@@ -9,6 +9,7 @@ import {
   CODEX_CHAT_CAPTURES,
   CODEX_MODEL_CAPTURES,
   DESKTOP_CONTROL_CAPTURES,
+  DESKTOP_LOCK_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
@@ -741,7 +742,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 151 states once each, in capture order', () => {
+  it('lists the 159 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread', 'agent-tree',
       'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos', 'agent-todos-collapsed',
@@ -764,7 +765,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024', 'codex-approval-1440', 'codex-question-1024', 'codex-question-1440',
       'desktop-header-off-1024', 'desktop-header-off-1440', 'desktop-header-starting-1024', 'desktop-header-starting-1440',
       'desktop-header-on-1024', 'desktop-header-on-1440', 'desktop-header-ended-1024', 'desktop-header-ended-1440', 'desktop-tree-lock-1024',
-      'desktop-tree-lock-1440', 'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model', 'settings-notifications',
+      'desktop-tree-lock-1440', 'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440', 'desktop-locked-kanban-1024',
+      'desktop-locked-kanban-1440', 'desktop-locked-origin-1024', 'desktop-locked-origin-1440', 'desktop-locked-elsewhere-1024',
+      'desktop-locked-elsewhere-1440', 'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model', 'settings-notifications',
       'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint', 'browser-empty-1024', 'browser-empty-1440',
       'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440',
       'browser-private-1024', 'browser-private-1440', 'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024',
@@ -772,7 +775,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-origin-terminal-1024', 'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([151, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([159, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -823,15 +826,71 @@ function desktopRecord(state, desktop = {}, patch = {}) {
   return ready(state, { ...STANDALONE, ...base, desktop: { ...base.desktop, ...desktop }, ...patch })
 }
 function desktopControlRecords() {
-  return Object.fromEntries(Object.keys(DESKTOP_PATCHES).flatMap((state) => ['1024', '1440']
-    .map((size) => [`${state}-${size}`, desktopRecord(`${state}-${size}`)])))
+  return {
+    ...Object.fromEntries(Object.keys(DESKTOP_PATCHES).flatMap((state) => ['1024', '1440']
+      .map((size) => [`${state}-${size}`, desktopRecord(`${state}-${size}`)]))),
+    ...Object.fromEntries(DESKTOP_LOCK_CAPTURES.flatMap((state) => ['1024', '1440']
+      .map((size) => [`${state}-${size}`, lockRecord(`${state}-${size}`)])))
+  }
 }
+
+/** DM-1163's lock states as the page reads them: the notes, and the buttons beside them before and after the push. */
+const LOCK_NOTE = 'Locked while desktop control is on: press Esc or Stop first'
+const ELSEWHERE_NOTE = 'Locked while desktop control is on in another Dark Mechanicus window'
+const buttons = (names, disabled) => names.map((name) => ({ name, disabled: disabled.includes(name) }))
+const SITE = ['Allow once', 'Always allow', 'Deny']
+const GATE = ['Approve & advance to Sprint 3', 'Edit draft to change the gate']
+const LOCK_PATCHES = {
+  'desktop-locked-checkpoint': {
+    ...PLAN, deliveryLine: HELD, previousDelivery: true, firstFailedCheck: STALE_INSTALL,
+    desktopLock: { notes: [LOCK_NOTE], before: buttons(GATE, []), after: buttons(GATE, ['Approve & advance to Sprint 3']) }
+  },
+  'desktop-locked-kanban': {
+    ...STANDALONE, desktopLock: { notes: [LOCK_NOTE], before: buttons(['Approve', 'Kick back'], []), after: buttons(['Approve', 'Kick back'], ['Approve', 'Kick back']) }
+  },
+  'desktop-locked-origin': { desktopLock: { notes: [LOCK_NOTE], before: buttons(SITE, []), after: buttons(SITE, ['Allow once', 'Always allow']) } },
+  'desktop-locked-elsewhere': { desktopLock: { notes: [ELSEWHERE_NOTE], before: buttons(SITE, []), after: buttons(SITE, ['Allow once', 'Always allow']) } }
+}
+function lockRecord(state, lock = {}) {
+  const base = LOCK_PATCHES[state.replace(/-(1024|1440)$/, '')]
+  return ready(state, { ...base, desktopLock: { ...base.desktopLock, ...lock } })
+}
+
+describe('capture-agent-chat: desktop lock states (DM-1163)', () => {
+  it('captures the four lock states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
+    expect(DESKTOP_LOCK_CAPTURES).toEqual(Object.keys(LOCK_PATCHES))
+    expect(Object.isFrozen(DESKTOP_LOCK_CAPTURES)).toBe(true)
+    for (const state of DESKTOP_LOCK_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+      for (const size of ['1024', '1440']) expect(validateObservations(`${state}-${size}`, lockRecord(`${state}-${size}`))).toEqual([])
+    }
+  })
+
+  it('fails a missing or wrong note, and an owner note where another window holds control', () => {
+    expect(validateObservations('desktop-locked-kanban-1024', lockRecord('desktop-locked-kanban-1024', { notes: [] })))
+      .toEqual([expect.stringMatching(/^desktop-locked-kanban-1024: expected every lock note reading "Locked while desktop control is on: press Esc or Stop first"/)])
+    expect(validateObservations('desktop-locked-elsewhere-1440', lockRecord('desktop-locked-elsewhere-1440', { notes: [LOCK_NOTE] }))).toHaveLength(1)
+  })
+
+  it('fails a human-only control left enabled, one already disabled before the push, and a locked Deny', () => {
+    expect(validateObservations('desktop-locked-origin-1024', lockRecord('desktop-locked-origin-1024', { after: buttons(SITE, ['Allow once']) })))
+      .toEqual([expect.stringMatching(/^desktop-locked-origin-1024: expected Allow once, Always allow enabled before the push and disabled/)])
+    expect(validateObservations('desktop-locked-kanban-1440', lockRecord('desktop-locked-kanban-1440', { before: buttons(['Approve', 'Kick back'], ['Kick back']) })))
+      .toHaveLength(1)
+    expect(validateObservations('desktop-locked-origin-1440', lockRecord('desktop-locked-origin-1440', { after: buttons(SITE, SITE) })))
+      .toEqual([expect.stringMatching(/^desktop-locked-origin-1440: expected Deny still enabled/)])
+    expect(validateObservations('desktop-locked-checkpoint-1024', lockRecord('desktop-locked-checkpoint-1024', { after: buttons(GATE, GATE) })))
+      .toHaveLength(1)
+  })
+})
 
 describe('capture-agent-chat: desktop control states (DM-1165)', () => {
   it('captures the five states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
     expect(DESKTOP_CONTROL_CAPTURES).toEqual(Object.keys(DESKTOP_PATCHES))
     expect(Object.isFrozen(DESKTOP_CONTROL_CAPTURES)).toBe(true)
-    expect(STATES.filter((state) => state.startsWith('desktop-'))).toEqual(DESKTOP_CONTROL_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    expect(STATES.filter((state) => state.startsWith('desktop-')))
+      .toEqual([...DESKTOP_CONTROL_CAPTURES, ...DESKTOP_LOCK_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]))
     for (const state of DESKTOP_CONTROL_CAPTURES) {
       expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
       expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
@@ -882,9 +941,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2280 s overall bound: 151 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2400 s overall bound: 159 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_280_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_400_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

@@ -32,7 +32,7 @@ import { EpicWorkspace } from '../../src/renderer/src/epic/EpicWorkspace'
 import { ViewMemoryContext, createViewMemory } from '../../src/renderer/src/epic/viewMemory'
 import { FakeBackend, deliveryScenario, scenario } from '../../src/renderer/src/epic/__mocks__/fakeBackend'
 import { fakeOrchestration } from '../../src/renderer/src/epic/__mocks__/fakeOrchestration'
-import { bundle, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
+import { bundle, checkpointView, condition, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
 import { NotificationSettings } from '../../src/renderer/src/settings/NotificationSettings'
 import { AppearanceSettings } from '../../src/renderer/src/settings/AppearanceSettings'
 import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
@@ -40,6 +40,8 @@ import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 import { createSeek, seekFrames } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
+import { KanbanBoard } from '../../src/renderer/src/kanban/KanbanBoard'
+import { FakeBoard, cardSummary, cardView } from '../../src/renderer/src/kanban/__mocks__/fixtures'
 // After the components, as main.tsx imports it after App: the theme sheet's `.glass` then loads after the component
 // sheets, so the capture sees the cascade the app ships (DM-1188: a checked role card's ring hidden under `.glass`).
 import '../../src/renderer/src/styles.css'
@@ -55,7 +57,7 @@ declare global {
   interface Window { __errors: string[] }
 }
 
-type Mount = 'epic' | 'chat' | 'models' | 'codexModels' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
+type Mount = 'epic' | 'chat' | 'models' | 'codexModels' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine' | 'kanban'
 interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
@@ -2033,6 +2035,91 @@ const deliveryStates: Record<string, StateDef> = {
   }
 }
 
+/** DM-1163: the controls' buttons before the push, captured once the screen shows them unlocked. */
+let unlockedButtons: { name: string | null; disabled: boolean }[] | null = null
+
+/**
+ * Reaches `base`, notes its controls unlocked, then pushes desktop control on as main does: a chat of this window active
+ * (`owner`), or another Dark Mechanicus window holding it (`elsewhere`); resolves once the lock note shows.
+ */
+function desktopLocked(base: StateDef, ready: () => Element | null, by: 'owner' | 'elsewhere' = 'owner'): StateDef {
+  return {
+    ...base,
+    reach: async (context) => {
+      await base.reach(context)
+      const controls = await until(ready, 'the human-only controls')
+      unlockedButtons = [...(controls.parentElement ?? controls).querySelectorAll<HTMLButtonElement>('button')]
+        .map((button) => ({ name: text(button), disabled: button.disabled }))
+      const api = window.dm.agentChat as FakeAgentChat
+      if (by === 'owner') api.emit({ folder: FOLDER.path, chatId: 'chat_desktop_owner', type: 'desktop_control', phase: 'active' })
+      else api.emit({ type: 'desktop_control_elsewhere', held: true })
+      const note = await until(() => $('.desktop-lock-note'), 'the desktop lock note')
+      note.scrollIntoView({ block: 'nearest' })
+    }
+  }
+}
+
+const REVIEW_CARD = cardView({
+  id: 'kc_review', key: 'DM-7', title: 'Sign in with SSO', lane: 'ready_for_review', openAttempt: { number: 1, state: 'submitted' },
+  body: 'Let a person sign in with the company SSO.',
+  acceptanceCriteria: [{ id: 'c1', text: 'Logs in with SSO' }, { id: 'c2', text: 'Shows an error when SSO is down' }]
+})
+
+/** The folder's Kanban board over a fake board, its Ready for review card's panel open. */
+function kanbanPage(): JSX.Element {
+  const dm = new FakeDm()
+  const board = new FakeBoard(dm)
+  const { id, key, title, lane, priority, updatedAt, playPending, openAttempt, kickBackCount, summary } = REVIEW_CARD
+  board.open.push(cardSummary({ id, key, title, lane, priority, updatedAt, playPending, openAttempt, kickBackCount, summary }))
+  dm.handlers.getKanbanCard = () => REVIEW_CARD
+  dm.handlers.listKanbanMessages = () => []
+  window.dm = dm
+  return <div className="preview-epic-agent">
+    <KanbanBoard folder={FOLDER} refreshToken={0} host={fakeOrchestration({ chats: [], agents: [], statuses: {} })} selectedCardId={REVIEW_CARD.id}
+      onCloseCard={() => undefined} />
+  </div>
+}
+
+/**
+ * DM-1163: every human-only control locked with its note while desktop control is on: the checkpoint gate's Approve and
+ * retries, a Ready for review card's Approve and Kick back, and a site card's Allow (Deny stays), the last also for an
+ * owner in another window.
+ */
+const desktopLockStates: Record<string, StateDef> = {
+  // Every gate met, so Approve is enabled until the push locks it.
+  'desktop-locked-checkpoint': desktopLocked({
+    mount: 'epic',
+    seed: (context) => {
+      context.backend = new FakeBackend(scenario({
+        saved: savedPlan(), run: runView({ state: 'awaiting_checkpoint' }),
+        checkpoint: checkpointView({ gatesMet: true, conditions: [condition('report_submitted', true), condition('approval', false)] })
+      }))
+    },
+    reach: async () => {
+      await clickWhenPresent(() => buttonNamed('Sprint report', $('[aria-label="Run"]') ?? document), 'the run bar’s Sprint report button')
+      await until(() => $('.cp-gate-actions button'), 'the checkpoint gate’s actions')
+    }
+  }, () => $('.cp-gate-actions button')),
+  'desktop-locked-kanban': desktopLocked({
+    mount: 'kanban',
+    reach: async () => { await until(() => buttonNamed('Approve'), 'the Ready for review card’s Approve') }
+  }, () => buttonNamed('Approve')),
+  'desktop-locked-origin': desktopLocked(browserStates['browser-origin'], () => $('.origin-prompt .agent-prompt-options button')),
+  'desktop-locked-elsewhere': desktopLocked(browserStates['browser-origin'], () => $('.origin-prompt .agent-prompt-options button'), 'elsewhere')
+}
+
+/** The lock notes on screen and the buttons beside each (its parent's), before and after the push (DM-1163). */
+function desktopLockObservations(): Record<string, unknown> | null {
+  if (unlockedButtons === null) return null
+  const notes = [...document.querySelectorAll<HTMLElement>('.desktop-lock-note')]
+  return {
+    notes: notes.map(text),
+    before: unlockedButtons,
+    after: notes.flatMap((note) => [...(note.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .map((button) => ({ name: text(button), disabled: button.disabled })))
+  }
+}
+
 const STATES: Record<string, StateDef> = {
   graph: { mount: 'epic', reach: reachGraph },
   'header-long': {
@@ -2408,7 +2495,8 @@ const STATES: Record<string, StateDef> = {
     }
   },
   ...deliveryStates,
-  ...browserStates
+  ...browserStates,
+  ...desktopLockStates
 }
 
 // ---------------------------------------------------------------------------------------------- observations
@@ -3283,7 +3371,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
-    modelPicker: modelPickerObservations(), codex: codexObservations(), desktop: desktopObservations(),
+    modelPicker: modelPickerObservations(), codex: codexObservations(), desktop: desktopObservations(), desktopLock: desktopLockObservations(),
     modelChoice: modelChoiceObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
@@ -3377,6 +3465,7 @@ function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatI
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }
+  if (mount === 'kanban') return kanbanPage()
   if (mount === 'newChat' || mount === 'newChatModel') return newChatDialog(mount, context)
   if (mount === 'settings' || mount === 'appearance') return settingsPage(mount, context)
   const clock: Clock = context.clock
@@ -3443,7 +3532,8 @@ const SIZED_STATES: Record<string, true> = {
   'antics-techmarine-lead': true, 'antics-techmarine-repairing': true, 'antics-techmarine-fixed': true, 'epic-agent-dialog': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
   'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,
-  'desktop-header-off': true, 'desktop-header-starting': true, 'desktop-header-on': true, 'desktop-header-ended': true, 'desktop-tree-lock': true
+  'desktop-header-off': true, 'desktop-header-starting': true, 'desktop-header-on': true, 'desktop-header-ended': true, 'desktop-tree-lock': true,
+  'desktop-locked-checkpoint': true, 'desktop-locked-kanban': true, 'desktop-locked-origin': true, 'desktop-locked-elsewhere': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
