@@ -40,8 +40,11 @@ it('validates a Plan Forge target in its own tracked workspace and persists the 
   expect(cult).toMatchObject({ folderPath: home.path, archetype: 'plan_forge', targetEpicId: local.id })
   const charter = 'Review only the local plan.'
   await cultCall(f, 'update', cult.id, { ...plan, targetEpicId: local.id, charter })
-  expect(await cultCall<CultModelsView>(f, 'models', true)).toEqual({
+  expect(await cultCall<CultModelsView>(f, 'models', 'omp', true)).toEqual({
     options: [], reason: 'OMP is not connected, so no model can be offered.'
+  })
+  expect(await cultCall<CultModelsView>(f, 'models', 'antigravity', true)).toEqual({
+    options: [], reason: 'Antigravity is not connected, so no model can be offered.'
   })
   await f.finish()
 

@@ -30,6 +30,7 @@ import { createCultSupervisor, type CultSupervisor } from './cultSupervisor'
 import { createCultStore } from './cultStore'
 import { parseOmpModels } from './ompModels'
 
+const ANTIGRAVITY_MODELS = [{ id: 'gemini-4-flash', provider: 'antigravity', label: 'Gemini 4 Flash', tier: 'low' as const }]
 const MODELS = parseOmpModels(readFileSync(new URL('./__fixtures__/omp-models.json', import.meta.url), 'utf8'), ['anthropic'])!
 const BASE = Date.parse('2026-11-26T09:00:00.000Z')
 const CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
@@ -115,7 +116,10 @@ beforeEach(async () => {
   })
   const services = {
     cults: h.cults, supervisor, launcher: h.launcher, pipeline, documents: h.documents,
-    models: { list: async () => ({ options: MODELS, reason: null }), refresh: async () => ({ options: MODELS.slice(0, 1), reason: null }) },
+    models: {
+      omp: { list: async () => ({ options: MODELS, reason: null }), refresh: async () => ({ options: MODELS.slice(0, 1), reason: null }) },
+      antigravity: { list: async () => ({ options: ANTIGRAVITY_MODELS, reason: null }), refresh: async () => ({ options: [], reason: 'refreshed' }) }
+    },
     // The Folders registry alone: never a sanctum.
     folders: { resolve: (path: string) => (h.rig.tracked.has(path) ? path : null) },
     epicIn: (folder: string, epicId: string) => h.pool.get(folder).getEpic({ epicId }),
@@ -236,7 +240,8 @@ describe('cults IPC: channels and validation (c1)', () => {
     ['a cap that is not a whole number', 'raiseCap', ['cr_1', 6.5]],
     ['a decision that is not a boolean', 'decidePetition', ['cp_1', 'yes']],
     ['a chat id with a separator', 'dismissAcolyte', ['cr_1', 'a/b']],
-    ['a refresh that is not a boolean', 'models', ['yes']],
+    ['a refresh that is not a boolean', 'models', ['omp', 'yes']],
+    ['a host that is not a cult host', 'models', ['claude']],
     ['a pipeline page with no limit', 'pipeline', ['cr_1', {}]],
     ['a pipeline page over 200 entries', 'pipeline', ['cr_1', { limit: 201 }]],
     ['a pipeline page with an unknown key', 'pipeline', ['cr_1', { limit: 50, endpointId: 'me_1' }]],
@@ -275,8 +280,9 @@ describe('cults IPC: folders, models, catalog and documents (c1)', () => {
   })
 
   it('answers the model list, refreshed on request, the archetype catalog, and the run pipeline; an unknown run is not_found', async () => {
-    expect(await data(invoke('models'))).toEqual({ options: MODELS, reason: null })
-    expect(await data(invoke('models', true))).toEqual({ options: MODELS.slice(0, 1), reason: null })
+    expect(await data(invoke('models', 'omp'))).toEqual({ options: MODELS, reason: null })
+    expect(await data(invoke('models', 'omp', true))).toEqual({ options: MODELS.slice(0, 1), reason: null })
+    expect(await data(invoke('models', 'antigravity'))).toEqual({ options: ANTIGRAVITY_MODELS, reason: null })
     const catalog = await data(invoke<{ archetypes: { id: string; preset: unknown[] }[]; standardWorkerTypes: { id: string; origin: string }[] }>('archetypes'))
     expect(catalog.archetypes.map((archetype) => archetype.id)).toEqual([...CULT_ARCHETYPES])
     expect(catalog.archetypes.find((archetype) => archetype.id === 'plan_forge')?.preset).toHaveLength(6)

@@ -5,7 +5,7 @@
  */
 import { ARCHETYPE_INFO } from '../../../shared/cults/archetypes'
 import type { CultDefinitionInput, CultJobBoardEntry, CultJobExportInput, CultJobExportView, CultMemberDetail, CultModelsView, CultPipelineEntry, CultPipelinePage, CultPushEvent, CultRunDetail, CultsApi, StagedDocumentView } from '../../../shared/cults/cultApi'
-import type { CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
+import type { CultAgent, CultMemberView, CultPetitionView, CultRunView, CultView } from '../../../shared/cults/cult'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { idleCults } from './idleCults'
 
@@ -22,6 +22,7 @@ export function cultView(patch: Partial<CultView> = {}): CultView {
     targetEpicId: null,
     magosName: 'Magos Vettius',
     magosModelId: 'anthropic/claude-haiku',
+    agent: 'omp',
     defaultTimeLimitMs: 30 * 60_000,
     defaultCap: 6,
     acolyteGraceMs: 3 * 60_000,
@@ -106,6 +107,17 @@ export class FakeCults implements CultsApi {
     ],
     reason: null
   }
+  /** Antigravity's models, tiered by the pinned family table. */
+  antigravityModelsView: CultModelsView = {
+    options: [
+      { id: 'gemini-4-flash', provider: 'antigravity', label: 'Gemini 4 Flash', tier: 'low' },
+      { id: 'gemini-4-neon', provider: 'antigravity', label: 'Gemini 4 Neon', tier: 'normal' },
+      { id: 'gemini-pro-orchestrator', provider: 'antigravity', label: 'Orchestrator (Carbon)', tier: 'high' }
+    ],
+    reason: null
+  }
+  /** The host of each models request, in order. */
+  modelAgents: CultAgent[] = []
   created: CultDefinitionInput[] = []
   updated: [string, CultDefinitionInput][] = []
   deleted: string[] = []
@@ -138,9 +150,10 @@ export class FakeCults implements CultsApi {
     this.cults = this.cults.filter((cult) => cult.id !== cultId)
     return ok(null)
   }
-  models = (refresh?: boolean) => {
+  models = (agent: CultAgent, refresh?: boolean) => {
     this.modelRequests.push(refresh === true)
-    return ok(this.modelsView)
+    this.modelAgents.push(agent)
+    return ok(agent === 'antigravity' ? this.antigravityModelsView : this.modelsView)
   }
   archetypes = this.idle.archetypes
   /** Every run control the page sent, as `[method, ...arguments]`, oldest first. */

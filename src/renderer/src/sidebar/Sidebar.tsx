@@ -173,6 +173,8 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       <SidebarAgents {...props} />
       <CultsSection
         folders={props.folders}
+        agents={props.agents}
+        statuses={props.agentStatuses}
         selectedCultId={agentPane?.kind === 'cult' ? agentPane.cultId : null}
         onSelectCult={props.onSelectCult}
         onOpenMember={props.onOpenCultMember}

@@ -82,7 +82,7 @@ afterEach(() => {
 describe('cult store on a database migrated from v4', () => {
   it('migrates, keeps earlier rows and persists a cult and run across reopen', () => {
     const h = fromV4()
-    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(12)
+    expect(h.db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(13)
     const cult = h.store.createCult(GENERAL)
     expect(cult.id).toMatch(/^ct_/)
     const run = h.store.startRun(cult.id, { workDir: '/tmp/work' })
@@ -106,6 +106,19 @@ describe('cult store on a database migrated from v4', () => {
     const h = fromV4()
     expect(codeOf(() => h.store.createCult({ ...GENERAL, scope: 'folder', folderPath: null }))).toBe('invalid_input')
     expect(codeOf(() => h.store.createCult({ ...GENERAL, folderPath: '/x' }))).toBe('invalid_input')
+  })
+})
+
+describe('the cult host', () => {
+  it('stores the agent a cult is founded with, defaulting to omp, and an edit keeps it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-cults-test-'))
+    tempDirs.push(dir)
+    const { store } = storeOn(dir)
+    const omp = store.createCult(GENERAL)
+    const agy = store.createCult({ ...GENERAL, name: 'Agy', agent: 'antigravity' })
+    expect([omp.agent, agy.agent]).toEqual(['omp', 'antigravity'])
+    expect(store.updateCult(agy.id, { ...GENERAL, name: 'Agy 2' }).agent).toBe('antigravity')
+    expect(store.getCult(agy.id)?.agent).toBe('antigravity')
   })
 })
 

@@ -7,7 +7,7 @@
  */
 import type { CommandResult } from '../desktop/api'
 import type { ARCHETYPE_INFO, CultArchetype, RunWorkerType, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO, WorkerType } from './archetypes'
-import type { CultDocumentMime, CultEventKind, CultMemberView, CultPetitionView, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
+import type { CultDocumentMime, CultEventKind, CultMemberView, CultPetitionView, CultAgent, CultRunView, CultView, MemberRole, SlotCoverage } from './cult'
 import type { CultJobDetail } from './jobs'
 
 /** Main pushes every `CultPushEvent` to the window on this channel. */
@@ -32,6 +32,8 @@ export type CultDefinitionInput = CultScopeInput & {
   targetEpicId?: string | null
   magosName: string
   magosModelId: string | null
+  /** The host the cult's members run on; Skitarii when omitted. Fixed once founded: an edit keeps the cult's own. */
+  agent?: CultAgent
   defaultTimeLimitMs: number | null
   /** Plan Forge: at least six. */
   defaultCap?: number
@@ -222,7 +224,7 @@ export interface CultsApi {
   update(cultId: string, input: CultDefinitionInput): Promise<CommandResult<CultView>>
   /** Ends an active run gracefully first (Stop, then waits for it to end), then deletes the cult. */
   delete(cultId: string): Promise<CommandResult<null>>
-  models(refresh?: boolean): Promise<CommandResult<CultModelsView>>
+  models(agent: CultAgent, refresh?: boolean): Promise<CommandResult<CultModelsView>>
   archetypes(): Promise<CommandResult<CultCatalogView>>
   start(cultId: string, overrides: CultRunOverrides): Promise<CommandResult<CultRunDetail>>
   pause(runId: string): Promise<CommandResult<CultRunDetail>>
