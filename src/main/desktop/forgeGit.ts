@@ -69,6 +69,21 @@ export interface WorldCheckout {
  */
 export const FORGE_GIT_MAINTENANCE = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false'] as const
 
+/** A stage of a Forge World sync: committing local work, merging origin's main, validating the result, publishing it. */
+export type ForgeSyncPhase = 'commit' | 'merge' | 'validate' | 'push'
+
+interface ForgeSyncOptions {
+  /** Refuses publication by throwing; asked before each push and again as Git starts it. */
+  beforePush?: () => void
+  /**
+   * A Forge World check made just before: its root, origin and `main` are reused, and the trees it inspected are not
+   * inspected again. Without one the sync checks them itself.
+   */
+  checked?: WorldCheckout
+  /** Told each stage as it starts. */
+  onPhase?: (phase: ForgeSyncPhase) => void
+}
+
 export class ForgeGit {
   /** `onRenameRetry` is told of each busy directions rename that is asked again (the main process logs it). */
   constructor(private readonly session: CredentialSession, private readonly runner: GitRunner = createGitRunner(), private readonly onRenameRetry?: RenameRetryNote) {}
@@ -156,9 +171,10 @@ export class ForgeGit {
 
   /**
    * Fetches main from origin and merges it, after inspecting its tree and the history this checkout would publish.
-   * Returns HEAD's commit before the merge and the range of unpublished history. Leaves the index and HEAD's tree inspected.
+   * Returns HEAD's commit before the merge, origin's main (none while origin has no main) and the range of unpublished
+   * history. Leaves the index and HEAD's tree inspected.
    */
-  private async mergeOrigin(root: string, url: string, inspected: Set<string>): Promise<{ local: string; range: string }> {
+  private async mergeOrigin(root: string, url: string, inspected: Set<string>): Promise<{ local: string; upstream?: string; range: string }> {
     const hasUpstream = (await this.run(root, ['ls-remote', '--heads', url, MAIN_REF], url)).stdout.trim() !== ''
     if (hasUpstream) await this.run(root, ['fetch', '--no-tags', url, MAIN_REF], url)
     const [local = '', upstream] = (await this.run(root, ['rev-parse', 'HEAD', ...(hasUpstream ? ['FETCH_HEAD'] : [])])).stdout.trim().split(/\s+/)
@@ -173,31 +189,60 @@ export class ForgeGit {
       await this.run(root, ['merge', '--no-edit', '-m', 'Merge remote main into Forge World main', upstream])
       await this.inspectCheckout(root, inspected)
     }
-    return { local, range }
+    return { local, upstream, range }
   }
 
   /**
-   * Commits, merges main from origin and publishes. `checked` is a Forge World check made just before (its root, origin
-   * and `main` are reused, and the trees it inspected are not inspected again); without one the sync checks them
-   * itself. `validate` gets the checkout as the merge left it, its index and HEAD's tree inspected, for the check it
-   * runs to reuse.
+   * Whether `local` is origin's `upstream` followed only by commits that are not merges: what this checkout committed
+   * itself on top of what origin already holds, with no other history that would need validating first.
    */
-  async sync(root: string, validate: (checkout: WorldCheckout) => Promise<void>, beforePush?: () => void, checked?: WorldCheckout) {
+  private async onlyOwnCommits(root: string, upstream: string, local: string): Promise<boolean> {
+    if (local === upstream) return false
+    const ancestor = await this.run(root, ['merge-base', '--is-ancestor', upstream, local], undefined, { acceptExitCodes: [0, 1] })
+    return ancestor.code === 0 && (await this.run(root, ['rev-list', '--merges', '--max-count=1', upstream + '..' + local])).stdout.trim() === ''
+  }
+
+  private async push(root: string, url: string, revision: string, beforePush?: () => void): Promise<void> {
+    beforePush?.()
+    await this.run(root, ['push', url, revision + ':' + MAIN_REF], url, { beforeStart: beforePush })
+  }
+
+  /**
+   * Commits, merges main from origin and publishes. `validate` gets the checkout as the merge left it, its index and
+   * HEAD's tree inspected, for the check it runs to reuse.
+   *
+   * Commits that only add this checkout's own work on top of origin's main are published before `validate`, whose
+   * member reconciles can wait a long time behind busy workspaces. A merge of other history, including a resolved
+   * merge left by an earlier sync, is published only after `validate` accepts it.
+   */
+  async sync(root: string, validate: (checkout: WorldCheckout) => Promise<void>, { beforePush, checked, onPhase = () => undefined }: ForgeSyncOptions = {}) {
+    onPhase('commit')
     if (checked !== undefined) parseForge(readFileSync(join(root, FORGE_FILE), 'utf8'))
     const { url, inspected } = checked ?? await this.checkSyncTarget(root)
     await this.inspectHead(root, inspected)
     ensureForgeDirections(root, this.onRenameRetry)
     await this.commitRepository(root)
-    const { local, range } = await this.mergeOrigin(root, url, inspected)
+    onPhase('merge')
+    const { local, upstream, range } = await this.mergeOrigin(root, url, inspected)
+    let published: string | undefined
+    if (upstream !== undefined && await this.onlyOwnCommits(root, upstream, local)) {
+      // The merge left HEAD at `local`, its tree inspected, and inspected the outgoing history.
+      onPhase('push')
+      await this.push(root, url, local, beforePush)
+      published = local
+    }
+    onPhase('validate')
     await validate({ url, inspected })
     // Reconciliation/health upgrades can create portable records after merging.
     // Include those writes in this same sync rather than leaving them behind.
+    onPhase('commit')
     await this.commitRepository(root)
     // Pin the checked object: another local commit may arrive while the network runner queues the push.
     const revision = (await this.run(root, ['rev-parse', 'HEAD'])).stdout.trim()
+    if (revision === published) return
     await this.inspectCommit(root, revision, inspected)
     if (revision !== local) await this.inspectOutgoing(root, range + revision)
-    beforePush?.()
-    await this.run(root, ['push', url, revision + ':' + MAIN_REF], url, { beforeStart: beforePush })
+    onPhase('push')
+    await this.push(root, url, revision, beforePush)
   }
 }
