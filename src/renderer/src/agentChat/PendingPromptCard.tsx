@@ -114,7 +114,7 @@ interface CardProps {
   submit: (choice: Choice) => Promise<void>
 }
 
-/** An approval or a question without a form: a button per option, or DM-1034's multi-select card. */
+/** An approval or a question without a form: a button per approval option, a radio list, or DM-1034's multi-select card. */
 function ChoiceCard({ prompt, title, busy, notice, submit }: CardProps): JSX.Element {
   const freeText = prompt.kind === 'question' ? prompt.options.find((option) => option.id === 'text') : undefined
   const choices = prompt.options.filter((option) => option !== freeText)
@@ -129,7 +129,9 @@ function ChoiceCard({ prompt, title, busy, notice, submit }: CardProps): JSX.Ele
       {notice && <p className="agent-prompt-error" role="alert">{notice}</p>}
       {multi
         ? <MultiChoice prompt={prompt} title={title} choices={choices} freeText={freeText} busy={busy} submit={submit} />
-        : <SingleChoice prompt={prompt} choices={choices} freeText={freeText} busy={busy} submit={submit} />}
+        : prompt.kind === 'question'
+          ? <SingleChoice prompt={prompt} title={title} choices={choices} freeText={freeText} busy={busy} submit={submit} />
+          : <ApprovalChoice choices={choices} busy={busy} submit={submit} />}
     </section>
   )
 }
@@ -142,24 +144,48 @@ interface ChoiceProps {
   submit: (choice: Choice) => Promise<void>
 }
 
-/** One click answers: a button per option, and the free-text form when offered. */
-function SingleChoice({ prompt, choices, freeText, busy, submit }: ChoiceProps): JSX.Element {
-  const [text, setText] = useState('')
+/** One click answers an approval: a button per option. */
+function ApprovalChoice({ choices, busy, submit }: Pick<ChoiceProps, 'choices' | 'busy' | 'submit'>): JSX.Element {
   return (
-    <>
-      <div className="agent-prompt-options">
-        {choices.map((option) => (
-          <button className="btn" key={option.id} type="button" disabled={busy}
-            onClick={() => { void submit({ optionId: option.id }) }}>{clip(option.label, 120)}</button>
-        ))}
-      </div>
-      {freeText && <form className="agent-prompt-answer" onSubmit={(event) => { event.preventDefault(); void submit({ optionId: freeText.id, text }) }}>
-        <label htmlFor={`prompt-answer-${prompt.id}`}>{clip(freeText.label, 120)}</label>
-        <textarea className="input" id={`prompt-answer-${prompt.id}`} value={text} maxLength={20_000} rows={2}
-          disabled={busy} onChange={(event) => setText(event.target.value)} />
-        <button className="btn" type="submit" disabled={busy}>Submit answer</button>
-      </form>}
-    </>
+    <div className="agent-prompt-options">
+      {choices.map((option) => (
+        <button className="btn" key={option.id} type="button" disabled={busy}
+          onClick={() => { void submit({ optionId: option.id }) }}>{clip(option.label, 120)}</button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * A single question's options as a radio list and one Submit. Its free-text option, when offered, is the Other line
+ * last, sent with its text verbatim; typing in the box picks it. A question that takes only text shows the box alone.
+ */
+function SingleChoice({ prompt, title, choices, freeText, busy, submit }: ChoiceProps & { title: string }): JSX.Element {
+  const textOnly = choices.length === 0 && freeText !== undefined
+  const [picked, setPicked] = useState<string | null>(textOnly ? freeText.id : null)
+  const [text, setText] = useState('')
+  const name = `prompt-${prompt.id}`
+  const choice: Choice | null = picked === null ? null : picked === freeText?.id ? { optionId: picked, text } : { optionId: picked }
+  return (
+    <form className="agent-prompt-single" onSubmit={(event) => {
+      event.preventDefault()
+      if (choice) void submit(choice)
+    }}>
+      <fieldset disabled={busy} aria-label={title}>
+        {textOnly
+          ? <div className="agent-prompt-answer">
+            <label htmlFor={`${name}-other`}>{clip(freeText.label, 120)}</label>
+            <textarea className="input" id={`${name}-other`} value={text} maxLength={20_000} rows={2}
+              onChange={(event) => setText(event.target.value)} />
+          </div>
+          : <OptionList type="radio" name={name} options={choices} checked={(id) => picked === id} change={(id) => setPicked(id)}
+            other={freeText && <OtherRadio name={name} label={clip(freeText.label, 120)} checked={picked === freeText.id} text={text}
+              pick={() => setPicked(freeText.id)} write={(value) => { setText(value); setPicked(freeText.id) }} />} />}
+        <div className="agent-prompt-submit">
+          <button className="btn btn-primary btn-sm" type="submit" disabled={choice === null}>Submit</button>
+        </div>
+      </fieldset>
+    </form>
   )
 }
 
@@ -188,7 +214,7 @@ function MultiChoice({ prompt, title, choices, freeText, busy, submit }: ChoiceP
       <fieldset disabled={busy}>
         <legend>{title}</legend>
         <Detail text={prompt.detail} />
-        <Checklist options={choices} checked={(id) => checked.has(id)} toggle={toggle}
+        <OptionList type="checkbox" options={choices} checked={(id) => checked.has(id)} change={toggle}
           other={freeText && <div className="agent-prompt-other">
             <label htmlFor={`prompt-answer-${prompt.id}`}>{clip(freeText.label, 120)}</label>
             <textarea className="input" id={`prompt-answer-${prompt.id}`} value={text} maxLength={20_000} rows={2}
@@ -206,17 +232,19 @@ function MultiChoice({ prompt, title, choices, freeText, busy, submit }: ChoiceP
 }
 
 /**
- * A checkbox group as a checklist: one line per option, its native checkbox first, and the Other box (when offered) as
- * the last line. The list scrolls inside the card when it outgrows it.
+ * A checkbox or radio group as a list: one line per option, its native input first, and the Other line (when offered)
+ * last. Radios share `name`, so the arrow keys move within the group. The list scrolls inside the card when it
+ * outgrows it.
  */
-function Checklist({ options, checked, toggle, other }: {
-  options: Option[]; checked: (id: string) => boolean; toggle: (id: string, on: boolean) => void; other?: JSX.Element | false
+function OptionList({ type, name, options, checked, change, other }: {
+  type: 'checkbox' | 'radio'; name?: string; options: Option[]; checked: (id: string) => boolean
+  change: (id: string, on: boolean) => void; other?: JSX.Element | false
 }): JSX.Element {
   return (
     <ul className="agent-prompt-choices agent-prompt-checklist" role="list">
       {options.map((option) => (
         <li key={option.id}>
-          <OptionRow type="checkbox" option={option} checked={checked(option.id)} onChange={(on) => toggle(option.id, on)} />
+          <OptionRow type={type} name={name} option={option} checked={checked(option.id)} onChange={(on) => change(option.id, on)} />
         </li>
       ))}
       {other && <li>{other}</li>}
@@ -224,7 +252,22 @@ function Checklist({ options, checked, toggle, other }: {
   )
 }
 
-/** One option as a compact row: its checkbox or radio, label and one-line description; the whole row toggles it. */
+/** A radio list's Other line: its radio, then its answer box indented to the labels; typing in the box picks Other. */
+function OtherRadio({ name, label, checked, text, pick, write }: {
+  name: string; label: string; checked: boolean; text: string; pick: () => void; write: (text: string) => void
+}): JSX.Element {
+  return (
+    <>
+      <OptionRow type="radio" name={name} option={{ id: 'other', label }} checked={checked} onChange={pick} />
+      <div className="agent-prompt-other">
+        <textarea className="input" id={`${name}-other`} aria-label={`${label} answer`} value={text} maxLength={20_000} rows={1}
+          onChange={(event) => write(event.target.value)} />
+      </div>
+    </>
+  )
+}
+
+/** One option as a line: its checkbox or radio, the full label and a one-line description; the whole line toggles it. */
 function OptionRow({ type, name, option, checked, onChange }: {
   type: 'checkbox' | 'radio'; name?: string; option: Option; checked: boolean; onChange: (checked: boolean) => void
 }): JSX.Element {
@@ -232,7 +275,7 @@ function OptionRow({ type, name, option, checked, onChange }: {
     <label className="agent-prompt-check">
       <input type={type} name={name} checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span className="agent-prompt-check-text">
-        <span className="agent-prompt-check-label">{clip(option.label, 120)}</span>
+        <span className="agent-prompt-check-label">{clip(option.label, 300)}</span>
         {option.description && <span className="agent-prompt-check-description">{clip(option.description, 300)}</span>}
       </span>
     </label>
@@ -333,9 +376,9 @@ function toggled(draft: FieldDraft, optionId: string, on: boolean): Partial<Fiel
 }
 
 /**
- * One question: a text box for a text field, else its options as a checklist (multi, with its Other box last) or radios
- * (single, with an Other radio where it takes free text), and the Other box; typing a single choice's Other answer
- * picks Other.
+ * One question: a text box for a text field, else its options as a list of checkboxes (multi, with its Other box last)
+ * or radios (single, with an Other radio and its box last where it takes free text); typing a single choice's Other
+ * answer picks Other.
  */
 function FormFieldset({ name, field, draft, busy, update }: {
   name: string; field: FormField; draft: FieldDraft; busy: boolean; update: (change: (draft: FieldDraft) => Partial<FieldDraft>) => void
@@ -347,26 +390,17 @@ function FormFieldset({ name, field, draft, busy, update }: {
         ? <textarea className="input" aria-label={clip(field.title, 300)} value={draft.text} maxLength={20_000} rows={1}
           onChange={(event) => update(() => ({ text: event.target.value }))} />
         : field.multi
-          ? <Checklist options={field.options} checked={(id) => draft.chosen.has(id)} toggle={(id, on) => update((current) => toggled(current, id, on))}
+          ? <OptionList type="checkbox" options={field.options} checked={(id) => draft.chosen.has(id)} change={(id, on) => update((current) => toggled(current, id, on))}
             other={field.text === 'other' && <div className="agent-prompt-other">
               <label htmlFor={`${name}-other`}>Other</label>
               <textarea className="input" id={`${name}-other`} value={draft.text} maxLength={20_000} rows={1}
                 onChange={(event) => update(() => ({ text: event.target.value }))} />
             </div>} />
-          : <div className="agent-prompt-choices">
-            {field.options.map((option) => (
-              <OptionRow key={option.id} type="radio" name={name} option={option} checked={!draft.other && draft.chosen.has(option.id)}
-                onChange={() => update(() => ({ chosen: new Set([option.id]), other: false }))} />
-            ))}
-            {field.text === 'other' &&
-              <OptionRow type="radio" name={name} option={{ id: 'other', label: 'Other' }} checked={draft.other}
-                onChange={() => update(() => ({ chosen: new Set(), other: true }))} />}
-            {field.text === 'other' && <div className="agent-prompt-other">
-              <label htmlFor={`${name}-other`}>Other answer</label>
-              <textarea className="input" id={`${name}-other`} value={draft.text} maxLength={20_000} rows={1}
-                onChange={(event) => update(() => ({ text: event.target.value, chosen: new Set(), other: true }))} />
-            </div>}
-          </div>}
+          : <OptionList type="radio" name={name} options={field.options} checked={(id) => !draft.other && draft.chosen.has(id)}
+            change={(id) => update(() => ({ chosen: new Set([id]), other: false }))}
+            other={field.text === 'other' && <OtherRadio name={name} label="Other" checked={draft.other} text={draft.text}
+              pick={() => update(() => ({ chosen: new Set(), other: true }))}
+              write={(text) => update(() => ({ text, chosen: new Set(), other: true }))} />} />}
     </fieldset>
   )
 }

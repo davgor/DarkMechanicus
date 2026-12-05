@@ -158,6 +158,11 @@ describe('arbitrationExclusion precedence', () => {
     expect(exclusion('win32', bash('npm test'), { agentKind })).toBe('unsupported_kind')
   })
 
+  it.each(['win32', 'linux'] as const)('never arbitrates a Codex approval in a Magos chat that Claude would get arbitrated (%s)', (platform) => {
+    expect(exclusion(platform, bash('npm test'))).toBeNull()
+    expect(exclusion(platform, bash('npm test'), { agentKind: 'codex' })).toBe('unsupported_kind')
+  })
+
   it('never arbitrates an OMP select approval without a tool, so no arbiter is started for it', () => {
     let reads = 0
     const fs = { realpath: (path: string): string => { reads += 1; return path }, lstat: (): object => { reads += 1; return {} } }

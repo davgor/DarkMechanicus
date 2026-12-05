@@ -62,6 +62,9 @@ const SQLITE_TRACE = `
           tested = true;
           contentionProbe(this);
         }
+        // The fixture's database is thrown away, as the desktop side's is (TEST_STORAGE): no WAL sync per commit.
+        // Locks, busy waits and fencing, which these tests prove, do not depend on it.
+        if (sql === 'PRAGMA synchronous = FULL') sql = 'PRAGMA synchronous = OFF';
         let result;
         try { result = sqliteExec.call(this, sql); }
         catch (error) {
@@ -371,12 +374,14 @@ it('preserves a live heartbeat, one idempotent report and claim fencing across o
     expect(firstReport).toMatchObject({ code: 0, envelope: { ok: true, data: { id: reporting.attemptId, state: 'submitted' } } })
     expect(replayed).toEqual(firstReport)
     expect(listed).toMatchObject({ code: 0, envelope: { ok: true, data: [{ body: 'Uncommitted comment', ...comments }] } })
-    await expect(cli.call(two.token, 'heartbeat_attempt', reporting).outcome).resolves.toMatchObject({
-      code: 1, envelope: { ok: false, error: { code: 'stale_claim' } }
-    })
-    await expect(cli.call(one.token, 'heartbeat_attempt', { ...running, claimToken: reporting.claimToken }).outcome).resolves.toMatchObject({
-      code: 1, envelope: { ok: false, error: { code: 'stale_claim' } }
-    })
+    // Two refusals that read one another's nothing: started together, they cost one CLI start instead of two.
+    await expect(Promise.all([
+      cli.call(two.token, 'heartbeat_attempt', reporting).outcome,
+      cli.call(one.token, 'heartbeat_attempt', { ...running, claimToken: reporting.claimToken }).outcome
+    ])).resolves.toEqual([
+      expect.objectContaining({ code: 1, envelope: expect.objectContaining({ ok: false, error: expect.objectContaining({ code: 'stale_claim' }) }) }),
+      expect.objectContaining({ code: 1, envelope: expect.objectContaining({ ok: false, error: expect.objectContaining({ code: 'stale_claim' }) }) })
+    ])
     const event = `SELECT e.kind, e.payload_json, s.grant_id FROM events e JOIN sessions s ON s.id = e.session_id
       WHERE json_extract(e.payload_json, '$.attemptId') = ? AND e.kind = ?`
     expect(db.all(event, running.attemptId, 'attempt.progress')).toEqual([{

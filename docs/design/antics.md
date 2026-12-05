@@ -44,19 +44,51 @@ harness and the captures read.
 stands under the rail; anywhere else it spans the whole surface. The backdrop still covers the whole stage, rail
 included (CSS `cover`, bottom-aligned on the laid-out stage height).
 
-**The floor line and the floor band (DM-1084).** With a composer or a card docked above it (`FLOOR_EDGES`:
-`.chat-composer`, `.agent-prompt`, `.todo-card`, `.turn-activity`, outside a rail), the scene's floor line lands
-`FLOOR_GAP` (8 px) above the band's bottom edge. The band (`AnticsBand`, `.antics-band`) is an empty, `aria-hidden`
-flex item with no pointer events between the transcript pane and the composer or docked cards, so the floor and its
-dooders show in clear space instead of only under the blurred glass. A mounted stage sizes it through `--antics-band`
-on its surface: the tallest dooder at the scene's unit (`DOODER_RISE × sceneUnit`) plus `FLOOR_GAP` and `HEAD_GAP`
-(8 px). The band **collapses to 0** when opening it would leave the transcript pane under `MIN_TRANSCRIPT` (240 px).
-Without a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px and the chat lays out as before. With
-Antics on the transcript is shorter by the band.
+**The floor line and the floor band (DM-1084, re-anchored by DM-1176).** With a composer or a card docked above it
+(`FLOOR_EDGES`: `.chat-composer`, `.agent-prompt`, `.todo-card`, outside a rail), the scene's floor line rests on the
+highest of their tops: `FLOOR_GAP` (4 px) above it. The turn's activity line ("Working …", "No activity for …") is not
+a floor edge: it stays where it is, between the band and the composer, drawn over the scene on a plate of the surface's
+own glass (`agentChat.css`: `--glass-bg` under `blur(var(--glass-blur))`, on an Antics surface only), so its text keeps
+the Antics pane tint and blur `sceneContrast.test.ts` proves holds `--ink` and `--muted` at 4.5:1 under the
+blurred-display rule. The band (`AnticsBand`, `.antics-band`) is an empty, `aria-hidden` flex item with no pointer
+events between the transcript pane and the activity line or the composer and docked cards; its bottom edge stays put as
+it opens, because the pane above it gives the room. A mounted stage sizes it through `--antics-band` on its surface,
+by the first of these tiers (`floorRises`, recorded as `data-antics-band-tier`) that leaves the transcript pane at least
+`MIN_TRANSCRIPT` (240 px):
+
+1. **`props`**: the pane ends `HEAD_GAP` (8 px) above the top of the tallest **floor prop** or floor dooder. The floor
+   props are every `floor`-layer prop except ladders (the door, the cogitators, the crates, the hopper, the cog pile
+   and any joke prop on that layer). Ladders and platforms are climbable surfaces that run up behind the pane by
+   design, so neither counts.
+2. **`dooders`**: the DM-1084 band, the pane `HEAD_GAP` above the tallest dooder (`DOODER_RISE × unit`); the
+   standing props' tops may run behind the pane.
+3. **`closed`**: the band is 0, the floor still rests on the composer and the pane runs down over the scene.
+
+**Shrinking the scene on short stages (DM-1106).** Where the scene's own unit is too tall for the `props` tier, the
+band shrinks the scene rather than fall back (`shrunkStage` in `AnticsStage.tsx`): it caps the unit (`maxUnit` on
+`layoutScene`) at the scene's own unit times the rise the room allows over the rise at that unit, re-measured up to
+three times (a smaller unit may place a prop the larger one dropped), rounded down to 0.0001. The room is the shut pane
+(the pane plus the band) less `MIN_TRANSCRIPT`; a band of 0 never squeezes the pane, so it always fits. The same rule
+runs with a card docked. Only the props, the dooders and the station gap shrink: the backdrop, its floor line and the
+floor spread stay those of the scene's own unit, so every station it keeps still fits. The unit never goes below
+`MIN_SCENE_UNIT` (0.3 px: a dooder about 29 px tall, the door 72 px) and never above 1.2. A stage that would need less
+keeps its own unit and opens `dooders`, else stays `closed`. The stage records the outcome as `data-antics-shrink`
+(`none`, `fit` or `bound`) and the laid-out unit as `data-antics-unit`. A new unit is an ordinary relayout: the
+dooders are carried over and the step count goes on. The contrast proof covers the smallest unit too (below).
+
+With the current scene every floor-anchor capture cell opens `props`: the folder chat at its own unit at 1024x768 and
+1440x900, with or without a card docked; the epic Agent tab at its own unit at 1440x900 and shrunk at 1024x768 (unit
+about 0.36, dooders about 35 px); and the epic tab with a card docked, shrunk at 1440x900 (unit about 0.46). The one
+exception is the epic tab with a card docked at 1024x768: its pane is already about 159 px with the band shut, under
+`MIN_TRANSCRIPT`, so the band stays `closed` (`bound`) and about 69 px of the props stand behind the pane (see
+[Known gaps](#known-gaps)). Without a stage (Gradient, pending) `--antics-band` is unset, the band is 0 px, the
+activity line has no plate and the chat lays out as before. With Antics on the transcript is shorter by the band.
 
 **Measuring.** The stage measures once on mount, then on the trailing edge of each burst of changes
-(`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column and the floor edges, and a
-`MutationObserver` that notices a card docking or leaving. An unchanged size keeps the layout.
+(`RELAYOUT_MS`, 150 ms): a `ResizeObserver` on the surface, the epic centre column, the floor edges and the activity
+line, and a `MutationObserver` that notices a card docking or leaving or the activity line showing or going. An
+unchanged size keeps the layout. A docked card lifts the floor line, a floor-only move (below), when the unit stays;
+on a stage the band shrinks, docking or leaving also changes the unit, so it is a carried relayout instead.
 
 **Relayout never restarts the scene.** `nextScene` compares the new layout with the running one:
 
@@ -84,13 +116,16 @@ display-size downscale left it valid.
 - **The unit.** `sceneUnit` = `min(min(stage height, MAX_STAGE_HEIGHT) / designHeight, span / minWidth, room above the
   floor line / headroom)`, with `designHeight` 900 and `minWidth` 1000. `MAX_STAGE_HEIGHT` is 1080, so **one unit is at
   most 1.2 px** (DM-1087): a taller window keeps the 1920×1080 scene instead of growing it, so no layer is drawn above
-  its committed size or with less relative blur than the contrast proof covers.
+  its committed size or with less relative blur than the contrast proof covers. A stage may cap it lower (`maxUnit`,
+  down to `MIN_SCENE_UNIT`, 0.3 px) for a short chat's floor band; the cap never raises it.
 - **Spread.** An x offset from the stage's own anchor is in the stage's spread, `max(unit, min(1, width / minWidth))`
-  px, so a short stage shrinks the props but keeps their spacing; an offset on a deck shrinks with the deck.
+  px, so a short stage shrinks the props but keeps their spacing; an offset on a deck shrinks with the deck. A capped
+  unit keeps the spread of the scene's own unit.
 - **Fitting.** Props are placed in file order and **dropped, never squeezed**, when they would leave the stage, overlap
   a placed prop they do not stand on or climb to, stand off their deck, or put a station nearer than `STATION_GAP`
-  (80 px) to another station or to an end of its surface. A platform no door can reach is dropped with everything on
-  it. `layoutScene` throws when no door fits; the stage then draws no scene.
+  (80 px, shrunk by the same factor as a capped unit) to another station or to an end of its surface. A platform no
+  door can reach is dropped with everything on it. `layoutScene` throws when no door fits; the stage then draws no
+  scene.
 
 ## The engine (`src/renderer/src/antics/engine/`)
 
@@ -276,8 +311,11 @@ the ground under it, blurred by `--glass-blur-antics` with the CSS Gaussian, and
 **maximum** over every pixel of every layer, never a percentile. The math is one function, `blurredDisplay` in
 `scripts/antics/contrast.mjs`: `node scripts/antics/check-atlas.mjs --contrast-set` runs it over the whole set and
 finds 0.86 the lightest two-decimal alpha that passes (the binding layer is the Lexmechanic's `herd` at `--muted`
-4.50:1); `check-atlas.test.mjs` holds the token to it; and `src/renderer/src/antics/sceneContrast.test.ts` imports
-`blurredDisplay` and proves every text-bearing glass tint an Antics surface paints. The derivation is in the
+4.50:1). It judges the set a second time at the smallest unit a short stage draws (`MIN_SCENE_UNIT`, the props and
+actor sheets a quarter as wide, so more blurred; worst `--muted` 5.27:1): every blurred pixel there is a weighted mean
+of pixels at the larger size, so it can only pass more easily, and the second pass shows it. `check-atlas.test.mjs`
+holds the token to it; and `src/renderer/src/antics/sceneContrast.test.ts` imports `blurredDisplay` and proves every
+text-bearing glass tint an Antics surface paints, at both units. The derivation is in the
 [art bible](../antics/art-bible.md#scene-style-and-luminance-limit).
 
 ## The art
@@ -319,3 +357,8 @@ C2PA manifests are on the `antics-art-originals-s6` release. See the [Antics doc
   its cast with `folderCastInput` (`useAnticsCast.ts`), which carries no `leadRepair`, so `leadOf` (`cast.ts`) defaults
   its Techmarine lead to `repairing` for the whole repair: it never salutes on that stage. The visiting Techmarine on
   the caller's stage, and the lead of the epic Techmarine tab, do turn `fixed`.
+- **The docked epic tab at 1024x768 keeps props behind its pane.** With a card docked above the composer, the epic
+  Agent tab's transcript pane is about 159 px with the floor band shut, already under `MIN_TRANSCRIPT` (240 px), so
+  the band stays `closed` (`data-antics-shrink` `bound`): fitting the props under the pane would take a unit near
+  0.15 (dooders about 14 px), well under `MIN_SCENE_UNIT`. About 69 px of the standing floor props stand behind the
+  pane, and only while a card is docked; undocked, the tab shrinks the scene and opens `props` (DM-1106).

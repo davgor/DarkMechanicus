@@ -506,3 +506,79 @@ Recorded 2026-11-28T22:31:13Z before asking the person to install v0.94.0 (fc243
 ```
 
 Nothing was restarted, installed, rerun or dispatched by this check.
+
+## S6 → S7 pre-restart record (Fix 73)
+
+pre-restart: chatId=chat_5c20535d-0320-4e28-8410-04e775097d19 sessionId=01a21b3e-b51c-77d1-b89d-0b423dd491b7 lastItemId=toolu_01Wt8SD85ZvVqCSzzadXdb7F
+
+Recorded 2026-12-02T09:27:13Z before asking the person to install v0.99.0 (release commit ab339011, which contains PR #122 merge c4a655c5) and press Restart now.
+
+## S6 → S7 (2026-12-02)
+
+- **Ticket:** DM-1092. Run `rn_01m8dkxc4sq5042d6k76q2r5x3` (plan revision 26 `rv_01m8vv8vwf27assnzvkhk7g105`), attempt `at_01m8vvek4dgen7g7bb4qnd484a`, claimed 2026-12-02T17:04:49.294Z (event 5730 `attempt.claimed`).
+- **Host:** Windows 10.0.26200 x64, Central Standard Time (UTC-6). The checks ran from worktree `C:\Users\davgo\dmwork\dm2-1092` on branch `work2/dm-1092`, based on `sprint/agent-gui-s7` @ `6756f91d` (= `origin/epic-agent-gui-chat`, the merge of main v0.99.0 `ab339011` into the epic).
+- **S6 increment (I):** `70e8d13a592bd3001670bd7a9fdd89398681cd83` on `epic-agent-gui-chat`, named by event 5676 `attempt.increment_named` (16:28:13.058Z, `passed: true`) and again by event 5713 `attempt.submitted` (16:56:50.221Z).
+- **Merge commit (M):** `c4a655c5ea0b3251c90c82e616e5538dc39b7183`. It is PR #122, squash-merged at 2026-12-02T08:56:02Z onto `3ff5900e` (`chore: release v0.98.0`).
+- **Release containing M:** `v0.99.0` (release commit `ab339011`, single parent M). No other release follows it yet.
+- **One update restart in this window:** v0.98.0 → v0.99.0 at 16:11:10Z. The `pre-restart:` line (section above, 09:27:13Z) precedes it.
+
+### Checks
+
+| # | Check | Exact command | Output excerpt | Verdict |
+|---|---|---|---|---|
+| 1a | Fetch | `git fetch origin` | exit 0. `origin/main` = `ab339011c4940ddef0d2742980853c05c2253a53` (v0.99.0), `origin/epic-agent-gui-chat` = `origin/sprint/agent-gui-s7` = `6756f91d30a2a7b2e50cd5b34e43e8ff3166be24`. | pass |
+| 2a | PR into main that holds I | `gh pr view 122 --json number,state,mergeCommit,mergedAt,title,headRefName,headRefOid,baseRefName,url` | `"baseRefName":"main","headRefName":"epic-agent-gui-chat","headRefOid":"70e8d13a592bd3001670bd7a9fdd89398681cd83","mergeCommit":{"oid":"c4a655c5ea0b3251c90c82e616e5538dc39b7183"},"mergedAt":"2026-12-02T08:56:02Z","number":122,"state":"MERGED","title":"Sprint 6: Antics, the Techmarine repair role, restart-resumed repair chats and checklist questions (agent-gui epic)"`. The PR head is exactly I. | pass |
+| 2c | M is on main | `git merge-base --is-ancestor c4a655c5… origin/main`; `git branch -r --contains c4a655c5…` | exit 0; `origin/main` listed. | pass |
+| 3a | M carries I (ancestry) | `git merge-base --is-ancestor 70e8d13a… c4a655c5…` | exit 1: squash merge. M has the single parent `3ff5900e…` (v0.98.0). | squash, so 3b applies |
+| 3b | Squash rule (Fix 32) | `git diff --quiet 70e8d13a… c4a655c5…` | exit 0: the trees of I and M are identical, so every sprint path passes. (`git diff --name-only 3ff5900e c4a655c5 \| wc -l`: 281 paths, all carried by M.) | pass |
+| 4a | CI and Deploy for M | `gh run list --commit c4a655c5… --json databaseId,workflowName,conclusion,event`; `gh run view 46847013633 --json conclusion,status,headSha,event,workflowName,createdAt,updatedAt,jobs` | CI Checks 46845967584 (push) success; Dead Code Check 46845967631 success. Deploy https://github.com/davgor/DarkMechanicus/actions/runs/46847013633 (`workflow_run`, headSha `c4a655c5…`, 09:02:29Z to 09:10:22Z): `should_deploy`, `prepare`, `package-windows`, `package-mac`, `release` all success. | pass |
+| 4c | First release after M | `git log -1 --format='%H parents=%P %cI %s' ab339011` | `ab339011c4940ddef0d2742980853c05c2253a53 parents=c4a655c5… 2026-12-02T09:03:15Z chore: release v0.99.0 [skip ci]`. vX = **v0.99.0**. | pass |
+| 4d | Tag contains M; version matches | `git tag --contains c4a655c5…`; `git rev-parse v0.99.0^{commit}`; `git ls-remote origin refs/tags/v0.99.0`; `git show ab339011:package.json` | `v0.99.0`; the tag resolves to `ab339011…` locally and on origin; `"version": "0.99.0"`. No tag anomaly. | pass |
+| 4e | Release published | `gh release list -L 3` | `DarkMechanicus v0.99.0  Latest  v0.99.0  2026-12-02T09:10:19Z`, then the `antics-art-originals-s6` pre-release and v0.98.0. | pass |
+| 4f | Release assets | `gh release view v0.99.0 --json isDraft,isPrerelease,publishedAt,url,assets`; `gh release download v0.99.0 -p latest.yml -O -` | `isDraft:false, isPrerelease:false`. `DarkMechanicus-Setup-0.99.0.exe` (200382784) and `.blockmap`, `DarkMechanicus-0.99.0-Portable.exe`, x64/arm64 dmg, `latest-mac.yml`, `latest.yml` (`version: 0.99.0`, `path: DarkMechanicus-Setup-0.99.0.exe`, size 200382784, `releaseDate: '2026-12-02T09:08:46.176Z'`). URL https://github.com/davgor/DarkMechanicus/releases/tag/v0.99.0. | pass |
+| 5a | Server version (informational only, Fix 33) | `dm.sh call get_capabilities '{}'` (worker CLI, the installed `app.asar`) | `"server": {"name": "darkmechanicus-cli", "version": "0.99.0", "packaged": true}`. The orchestrator reports the Magos's own native `dm_call get_capabilities` after the restart returned the same (server 0.99.0, `packaged: true`); this check did not read that reply. | informational |
+| 5b | Registry DisplayVersion | `Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* \| Where-Object DisplayName -like 'DarkMechanicus*'` | `DisplayName : DarkMechanicus 0.99.0`, `DisplayVersion : 0.99.0`. 0.99.0 ≥ 0.99.0. | pass |
+| 5c | Installed exe ProductVersion | `(Get-Item '…\Programs\dark-mechanicus\DarkMechanicus.exe').VersionInfo` | `ProductVersion : 0.99.0.0`, `FileVersion : 0.99.0`. | pass |
+| 5d | Install / process provenance | `Get-CimInstance Win32_Process -Filter "Name='DarkMechanicus.exe'"` (main process: no `--type=`); `Get-Process DarkMechanicus` | One app main process: PID 18308 (parent 8608) runs `"C:\Users\davgo\AppData\Local\Programs\dark-mechanicus\DarkMechanicus.exe" --updated`, started 2026-12-02T10:11:18.91-06:00 = **2026-12-02T16:11:18.911Z**, after the v0.99.0 publication (09:10:19Z). (PID 1552, started 17:01:45Z, is a later non-app invocation of the same exe.) | pass |
+| 5f | Update restart was person-controlled | `%APPDATA%\dark-mechanicus\logs\main.log` | Local UTC-6. `08:03:35.541 Found version 0.99.0 (url: DarkMechanicus-Setup-0.99.0.exe)`, `10:11:10.080 Restart resume marker written for 1 orchestrator chat(s).`, `10:11:10.080 Install on explicit quitAndInstall`, `10:11:10.081 Executing: …\dark-mechanicus-updater\pending\DarkMechanicus-Setup-0.99.0.exe with args: --updated,/S,--force-run`, `10:11:46.849 Restart resume sent chat chat_5c20535d-0320-4e28-8410-04e775097d19 the restart message.` | pass |
+| 6 | Magos continuity across the restart | See [check 6](#check-6-magos-continuity-s6--s7) | Same chat, same sessionId, the `pre-restart:` item id present before the restart, the fixed restart message delivered, OMP resumed the same session, the Magos is live. | pass |
+| 7 | Claim order (Fix 64) | `list_events {runId, sinceSeq: 5653}` | Increment named in event 5676 (16:28:13.058Z) and 5713 (16:56:50.221Z), report revision 2 submitted 16:58:51.786Z (seq 5716), `checkpoint.approved` **2026-12-02T16:59:33.610Z** (seq 5717, `approvalId ap_01m8vv4yvaqvk19pbr55150mtv`, report `rp_01m8vv3mg1v3dct1ckfemws0fr`), `checkpoint.advanced` 16:59:33.641Z (seq 5718, `policy: human`), revision 26 adopted 17:02:22Z (seq 5727), then this ticket's `attempt.claimed` 17:04:49.294Z (seq 5730). Restart now 16:11:10Z, restart message 16:11:54.558Z. The claim came after all three conditions. | pass |
+| 8 | Pre-restart record line (Fix 73) | `grep -n 'pre-restart' docs/reports/agent-gui-chat-delivery.md`; `grep -n` of the `lastItemId` and of the restart message in the OMP session file | The S6 → S7 line exists: chatId `chat_5c20535d-0320-4e28-8410-04e775097d19`, sessionId `01a21b3e-b51c-77d1-b89d-0b423dd491b7`, `lastItemId=toolu_01Wt8SD85ZvVqCSzzadXdb7F`, recorded 09:27:13Z, naming v0.99.0, the release the person installed. | pass |
+
+### Check 6: Magos continuity (S6 → S7)
+
+Transcript content was not read or quoted; the session file was checked by `grep -n` for the two markers and by each line's `type`, `role` and `timestamp` fields only.
+
+**Pre-restart record.** `grep -n -o 'toolu_01Wt8SD85ZvVqCSzzadXdb7F'` on `%APPDATA%\dark-mechanicus\agents\omp\chat_5c20535d…\sessions\2026-11-27T04-23-44-156Z_01a21b3e-b51c-77d1-b89d-0b423dd491b7.jsonl` first matches at line 12,607 (an assistant message, `2026-12-02T09:27:02.546Z`). `grep -n -o '\[App restarted after an update from v0.98.0 to v0.99.0'` first matches at line 12,642, a user message at `2026-12-02T16:11:54.558Z`. The item id precedes the restart message.
+
+**Later items.** The file has 12,959 lines (98,577,377 bytes, modified 11:05 local). Line 12,644 (`2026-12-02T16:12:01.850Z`, 7 s after the restart message) is the first assistant item after it; 100 assistant items follow line 12,642, the last line is at `2026-12-02T17:05:43.906Z`. The two later restart-string matches (lines 12,949 and 12,951, 17:05:12Z) are an assistant item and its tool result that mention the string, not a second restart.
+
+**Chat record.** `%APPDATA%\dark-mechanicus\agents\chats\2533781e6011d5e1db813969\index.jsonl` has 32 lines. Line 30 is the restart's record for `chat_5c20535d…`: `updatedAt 2026-12-02T16:11:36.034Z`, `sessionId "01a21b3e-b51c-77d1-b89d-0b423dd491b7"`, `agent "omp"`, `role "orchestrator"`, `surface "gui"`, `sessionStarted true`, `grantIds ["gr_01m8vrcw7vemvnsej1x35n2e4k"]`; line 29 (2026-11-29T06:03:22.857Z) has the same sessionId. Lines 31 and 32 (sessionId `01a2211c-…`) belong to the separate "Repair Dark Mechanicus tooling" chat, whose first prompt names the Magos's chat as its caller.
+
+**Session process.** `Get-CimInstance Win32_Process -Filter "Name='omp.exe'"`: PID 18832, created 2026-12-02T16:11:37.183Z, parent PowerShell PID 19312 whose parent is the app PID 18308. Its command line is `omp.exe --mode rpc-ui … --config …\agents\omp\chat_5c20535d…\config.yml -e …\resources\skitarii\extension\index.ts --session-dir …\agents\omp\chat_5c20535d…\sessions --resume 01a21b3e-b51c-77d1-b89d-0b423dd491b7`, and `~/.omp/logs/omp.2026-12-02.18832.log` carries `sessionId 01a21b3e-b51c-77d1-b89d-0b423dd491b7`. The session file is still the only one in that `sessions` folder.
+
+**Result.**
+
+| Item | Finding |
+|---|---|
+| Same chatId as the pre-restart record | Yes: `chat_5c20535d-0320-4e28-8410-04e775097d19` |
+| Same sessionId before and after | Yes: `01a21b3e-b51c-77d1-b89d-0b423dd491b7`, in the `pre-restart:` line, index line 30, the session file name, OMP PID 18832's `--resume` argument and its log |
+| Surface and agent kind | `gui`, `omp` (Skitarii), role `orchestrator` |
+| Live | Yes: OMP PID 18832, a child of the app PID 18308, runs the session; its file gained items until 17:05:43Z |
+| Prior transcript survives | Yes: the `lastItemId` at line 12,607 and every earlier line are intact |
+| Fixed restart message delivered | Yes: line 12,642 (16:11:54.558Z), matching `Restart resume sent chat chat_5c20535d…` at 10:11:46.849 local in `main.log` |
+| The Magos continued its run | Yes, on its own: first assistant item 7 s after the message; the orchestrator reports its native `dm_call get_capabilities` returned server 0.99.0, `packaged: true` |
+
+### Verdict: **GO**
+
+- I is on `origin/main` through squash PR #122 (M = `c4a655c5`); the trees of I and M are identical.
+- CI and Dead Code Check succeeded on M; Deploy 46847013633 (gated on M) succeeded and published **v0.99.0** (R = `ab339011`, parent M), Latest, not a draft or prerelease, with `DarkMechanicus-Setup-0.99.0.exe` and `latest.yml`.
+- The registry `DisplayVersion` and the exe `ProductVersion` read 0.99.0 (= vX), and the worker CLI from the installed asar reports server 0.99.0, `packaged: true`. The running app is PID 18308, started 2026-12-02T16:11:18.911Z with `--updated`, after the v0.99.0 publication and the person's Restart now.
+- The Magos kept its chatId, sessionId, surface and transcript across v0.98.0 → v0.99.0, received the fixed restart message and is live.
+- No deviations. Not checked here: the installed window header (no screenshot taken) and the content of the Magos's own `get_capabilities` reply (taken from the orchestrator's report).
+
+```json
+{"gate":"S6->S7","increment":"70e8d13a592bd3001670bd7a9fdd89398681cd83","mainCommit":"c4a655c5ea0b3251c90c82e616e5538dc39b7183","mainCommitDeploy":"success","deployRun":46847013633,"releaseCommit":"ab339011c4940ddef0d2742980853c05c2253a53","release":"v0.99.0","releasePublishedAt":"2026-12-02T09:10:19Z","installedVersion":"0.99.0","processStart":"2026-12-02T16:11:18.911Z","restartMessageAt":"2026-12-02T16:11:54.558Z","magosChatId":"chat_5c20535d-0320-4e28-8410-04e775097d19","magosSessionId":"01a21b3e-b51c-77d1-b89d-0b423dd491b7","preRestartLastItemId":"toolu_01Wt8SD85ZvVqCSzzadXdb7F","magosSurface":"gui","magosAgentKind":"omp","serverVersion":"0.99.0","packaged":true,"verdict":"GO","deviations":[]}
+```
+
+Nothing was restarted, installed, rerun or dispatched by this check.

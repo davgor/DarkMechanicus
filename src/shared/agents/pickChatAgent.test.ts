@@ -23,15 +23,32 @@ describe('pickChatAgent', () => {
     expect(pickChatAgent([agent('claude')], { claude: signedIn, omp: signedIn })).toEqual({ agentId: 'claude', surface: 'gui' })
   })
 
-  it('uses the first signed-in GUI agent before any terminal-only agent', () => {
+  it('uses the first signed-in agent of the preferred GUI kind', () => {
     const second = { ...agent('claude'), id: 'other-claude' }
     expect(pickChatAgent([agent('codex'), agent('claude'), second], { codex: signedIn, claude: signedIn, 'other-claude': signedIn }))
       .toEqual({ agentId: 'claude', surface: 'gui' })
   })
 
-  it('falls back to the first signed-in terminal agent, including codex-only', () => {
-    expect(pickChatAgent([agent('codex')], { codex: signedIn })).toEqual({ agentId: 'codex', surface: 'terminal' })
+  it.each([
+    { listed: ['omp', 'claude', 'codex'], expected: 'omp' },
+    { listed: ['codex', 'claude', 'omp'], expected: 'omp' },
+    { listed: ['claude', 'codex'], expected: 'claude' },
+    { listed: ['codex', 'claude'], expected: 'claude' },
+    { listed: ['codex'], expected: 'codex' }
+  ] as const)('keeps omp > claude > codex whatever the list order ($listed)', ({ listed, expected }) => {
+    const auth = Object.fromEntries(listed.map(kind => [kind, signedIn]))
+    expect(pickChatAgent(listed.map(kind => agent(kind)), auth)).toEqual({ agentId: expected, surface: 'gui' })
+  })
+
+  it('prefers signed-in Codex on the GUI surface over any terminal-only agent', () => {
     expect(pickChatAgent([agent('cursor'), agent('codex')], { cursor: signedIn, codex: signedIn }))
+      .toEqual({ agentId: 'codex', surface: 'gui' })
+  })
+
+  it('falls back to the first signed-in terminal agent', () => {
+    expect(pickChatAgent([agent('cursor'), agent('autonomous')], { cursor: signedIn, autonomous: signedIn }))
+      .toEqual({ agentId: 'cursor', surface: 'terminal' })
+    expect(pickChatAgent([agent('codex'), agent('cursor')], { codex: signedOut, cursor: signedIn }))
       .toEqual({ agentId: 'cursor', surface: 'terminal' })
   })
 

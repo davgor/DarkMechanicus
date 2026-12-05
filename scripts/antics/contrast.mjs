@@ -236,24 +236,42 @@ function lightestAlpha(colours, theme, scrim) {
  * Returns the ground and, per layer and over the whole set: the brightest blurred colour, the worst text contrast at
  * `a`, whether `--ink` and `--muted` both keep 4.5:1, and the lightest pane alpha (0.01 steps) that passes.
  */
-export function blurredDisplay(layers, theme, { fills = [], a = theme.pane.a, scrim = 0 } = {}) {
-  const judge = (name, add) => {
-    const colours = new ColourSet()
-    add(colours)
-    const list = colours.list()
-    const worst = worstOver(list, theme, a, scrim)
-    return { name, brightest: colours.brightest, worst, passes: worst.contrast >= MIN_CONTRAST,
-      lightestAlpha: lightestAlpha(list, theme, scrim) }
+/**
+ * The colours one decoded image shows blurred by `sigma` over `ground`, kept per image: a theme's text colours, pane
+ * alpha and scrim never change them, so judging the same art under another theme reuses its blur.
+ */
+const blurredColours = new WeakMap()
+function layerColours(img, sigma, ground, name) {
+  const key = `${sigma}|${ground ? `${ground.r},${ground.g},${ground.b}` : 'opaque'}|${name}`
+  let byKey = blurredColours.get(img)
+  if (!byKey) blurredColours.set(img, byKey = new Map())
+  let colours = byKey.get(key)
+  if (!colours) {
+    const set = new ColourSet()
+    set.add(blurredPlanes(img, sigma, ground), name)
+    colours = { list: set.list(), brightest: set.brightest }
+    byKey.set(key, colours)
   }
-  const backdrops = layers.filter((l) => l.backdrop).map((layer) =>
-    judge(layer.name, (set) => set.add(blurredPlanes(layer.img, layer.sigma, null), layer.name)))
+  return colours
+}
+
+export function blurredDisplay(layers, theme, { fills = [], a = theme.pane.a, scrim = 0 } = {}) {
+  const judge = (name, { list, brightest }) => {
+    const worst = worstOver(list, theme, a, scrim)
+    return { name, brightest, worst, passes: worst.contrast >= MIN_CONTRAST, lightestAlpha: lightestAlpha(list, theme, scrim) }
+  }
+  const flat = (fill) => {
+    const set = new ColourSet()
+    set.add([[fill.colour.r], [fill.colour.g], [fill.colour.b]], fill.name)
+    return { list: set.list(), brightest: set.brightest }
+  }
+  const backdrops = layers.filter((l) => l.backdrop).map((layer) => judge(layer.name, layerColours(layer.img, layer.sigma, null, layer.name)))
   const top = backdrops.map((b) => b.brightest).sort((x, y) => y.luminance - x.luminance)[0]
   const ground = top ? { r: top.r, g: top.g, b: top.b } : theme.bg
   const results = [
     ...backdrops,
-    ...layers.filter((l) => !l.backdrop).map((layer) =>
-      judge(layer.name, (set) => set.add(blurredPlanes(layer.img, layer.sigma, ground), layer.name))),
-    ...fills.map((fill) => judge(fill.name, (set) => set.add([[fill.colour.r], [fill.colour.g], [fill.colour.b]], fill.name)))
+    ...layers.filter((l) => !l.backdrop).map((layer) => judge(layer.name, layerColours(layer.img, layer.sigma, ground, layer.name))),
+    ...fills.map((fill) => judge(fill.name, flat(fill)))
   ]
   const worst = results.map((r) => ({ ...r.worst, layer: r.name })).sort((x, y) => x.contrast - y.contrast)[0]
   const alphas = results.map((r) => r.lightestAlpha)

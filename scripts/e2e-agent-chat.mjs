@@ -14,11 +14,27 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps browser-origin,browser-stop,browser-take,quit
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps antics-cast,antics-poke,antics-hidden,antics-toggle,antics-cpu,antics-techmarine
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --agent codex --steps codex-new-chat,codex-stream,codex-approval,codex-question,codex-stop,codex-steer,codex-model,codex-toggle,codex-quit
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
  * coord or model step is named). Both shims are always written, but the omp agent is only connected with `--agent omp`:
  * the app prefers a signed-in OMP for a planner, and the Claude steps after `new-chat` drive Claude-protocol scenarios.
  * So `--agent omp` runs only `ready`, `new-chat`, `quit`, the coord and model steps and `polish-multiquestion`.
+ *
+ * `--agent codex` (implied by a codex step) connects the codex fake (`fake-codex`, the fake CLI's Codex persona) alone,
+ * by path, as the folder's default, and runs only `ready` and the codex steps (all of them, in order, without
+ * `--steps`), each under its own deadline; the fake logs every frame it receives to `<out>/fake-controls.jsonl`.
+ * `codex-new-chat` opens a New chat (a GUI chat over one contained fake app-server) that the later ones drive:
+ * `codex-stream` streams a reply, `codex-approval` answers `[approval]` with Allow (`accept` in the log) and a second
+ * one with Deny (`decline`), `codex-question` answers `[questions]`' two-question form with one Submit (one answers
+ * frame), `codex-stop` stops `[interrupt]` (`turn/interrupt` naming the running turn, then the Stopped notice),
+ * `codex-steer` sends a message during `[steer]` (`turn/steer` naming it, never a new turn) and `codex-model` switches
+ * the chip to a model of the fake's catalog, which the next `turn/start` carries with its effort. `codex-toggle`
+ * (DM-1101) switches that chat (or a new one) to Terminal (the app-server exits first, then the terminal runs `codex
+ * resume <containment> --no-daemon [-m <model>] <threadId>` and shows `fake-tui ready <threadId>`) and back through the
+ * native confirmation (the terminal exits, then a new app-server gets `thread/resume` on the same thread and answers a
+ * turn), and `codex-quit` quits the app: every codex process ends within its quit bound. Each captures 1024x768 and
+ * 1440x900.
  *
  * The `polish-*` steps (the polished GUI chat: role picker, composer, Copy, multi-question forms, `Worked for`, untrack)
  * run only when named: `polish-picker` starts the chat the others drive, and `polish-untrack` seeds a second fixture
@@ -78,7 +94,7 @@
  * Techmarine tab's, is fixed and salutes once the repair is available, and leaves after the Magos's resume. Steps
  * after `antics-cast` (but `antics-techmarine`) drive its chat.
  *
- * Without `--steps` every step but the polish, image, coord, model, browser, repair and antics ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
+ * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics and codex ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
  * invocation log; a failed step leaves `<out>/e2e-<step>-failed.png` and its detail carries the run's latest
  * wall-clock marks (quit asked, app exited, a restart launch, the no-resume window). The verdict is written even when
@@ -110,6 +126,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { startFixtureServers } from './browser-fixture-server.mjs'
+import { LIVE_DISABLED_PLUGIN_IDS, allowedCommand, assertContainedLaunch, capabilitiesCall, containmentSummary, dmPrefixOf, gitBashOf, isCodexProcess, liveTapSource, liveTurns, maskLine, processTree, sentFrames, tapEntries, tapLaunches } from './live-codex.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -126,9 +143,22 @@ const FOLDER_NAME = 'e2e-repo'
 const FAKE_VERSION = '2.1.329'
 /** What the fake's OMP persona prints for `--version` (`omp/18.16.0`), as the app stores it. */
 const FAKE_OMP_VERSION = '18.16.0'
-/** The agent kinds `--agent` takes; with `omp` only these steps run (see the header). */
-const AGENT_KINDS = ['claude', 'omp']
+/** What the fake's Codex persona prints for `--version` (`codex-cli 0.171.0-alpha.13.2`), as the app stores it. */
+const FAKE_CODEX_VERSION = '0.171.0-alpha.13.2'
+/** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` only `ready` and the codex steps (see the header). */
+const AGENT_KINDS = ['claude', 'omp', 'codex']
 const OMP_STEPS = ['ready', 'new-chat', 'quit']
+/** Every turn of the fake codex replays the `turn_text` golden, whose reply is this. */
+const CODEX_REPLY = 'pong'
+/**
+ * The containment `-c` overrides every Codex launch carries (`src/main/agentChat/codexContainment.ts`,
+ * CODEX_CONTAINMENT_ARGS, which the harness test pins this copy to); scripts cannot import TypeScript.
+ */
+export const CODEX_CONTAINMENT_ARGS = Object.freeze([
+  '-c', 'plugins.computer-use@openai-bundled.enabled=false', '-c', 'plugins.unified-computer-use@openai-bundled.enabled=false',
+  '-c', 'plugins.browser@openai-bundled.enabled=false', '-c', 'plugins.chrome@openai-bundled.enabled=false',
+  '-c', 'mcp_servers.node_repl.enabled=false', '-c', 'computer_use.default_app_access="deny"', '-c', 'notify=[]'
+])
 const EPIC_TITLE = 'E2E epic'
 /** The window every chat step is captured at, and the wide one the epic's Agent stage with its open rail is. */
 const WINDOW = { width: 1024, height: 768 }
@@ -139,7 +169,7 @@ const STRIPPED_ENV = /^(?:ELECTRON_.*|NODE_OPTIONS|DM_SESSION_TOKEN|DM_DESKTOP_P
  * The protocol (GUI) and TUI invocations, which run until the app stops them. Version, auth and arbiter runs exit by
  * themselves and the app observes that directly; Windows recycles their pids, so they are not checked.
  */
-const LONG_LIVED_MODES = new Set(['claude', 'omp', 'tui'])
+const LONG_LIVED_MODES = new Set(['claude', 'omp', 'codex', 'tui'])
 const TERMINAL_STOP_TITLE = 'Stop the terminal and switch to the GUI?'
 /** The isolated roots under the system temp folder, and the file in each naming the harness pid that owns it. */
 const ROOT_PREFIX = 'dm-e2e-agent-chat-'
@@ -199,11 +229,10 @@ export function isolatedEnv(base, root, platform = process.platform) {
 
 /**
  * The same shim text as `src/main/agentChat/__mocks__/fakeAgentShim.ts`; scripts cannot import TypeScript. The
- * `fake-omp` shim sets FAKE_AGENT_PERSONA so the fake answers `--version` as OMP.
+ * `fake-omp` and `fake-codex` shims set FAKE_AGENT_PERSONA so the fake answers `--version` as OMP or Codex.
  */
-function shimFiles(fixture, platform, kind) {
-  const name = `fake-${kind}`
-  const persona = kind === 'omp' ? `process.env.FAKE_AGENT_PERSONA = 'omp'\n` : ''
+function shimFiles(fixture, platform, kind, name = `fake-${kind}`) {
+  const persona = kind === 'claude' ? '' : `process.env.FAKE_AGENT_PERSONA = '${kind}'\n`
   if (platform === 'win32') {
     return [
       { name: `${name}.cmd`, text: `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\${name}.js" %*\r\n` },
@@ -211,14 +240,17 @@ function shimFiles(fixture, platform, kind) {
       { name: `${name}.js`, text: `${persona}import(require('node:url').pathToFileURL(${JSON.stringify(fixture)}).href)\n` }
     ]
   }
-  const exported = kind === 'omp' ? 'export FAKE_AGENT_PERSONA=omp\n' : ''
+  const exported = kind === 'claude' ? '' : `export FAKE_AGENT_PERSONA=${kind}\n`
   return [{ name, text: `#!/bin/sh\n${exported}exec node '${fixture.replaceAll("'", "'\\''")}' "$@"\n`, mode: 0o755 }]
 }
 
-/** Writes the fake agent's `kind` shim (`fake-claude` or `fake-omp`) into `directory` and returns the executable to register. */
+/**
+ * Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp` or `fake-codex`) into `directory` and returns the
+ * executable to register; `kind` may be `{kind, name}` to name the shim otherwise (a rehearsal's `codex`).
+ */
 export function writeShim(directory, fixture, platform = process.platform, kind = 'claude') {
   mkdirSync(directory, { recursive: true })
-  const files = shimFiles(fixture, platform, kind)
+  const files = typeof kind === 'string' ? shimFiles(fixture, platform, kind) : shimFiles(fixture, platform, kind.kind, kind.name)
   for (const file of files) {
     const path = join(directory, file.name)
     writeFileSync(path, file.text)
@@ -229,11 +261,22 @@ export function writeShim(directory, fixture, platform = process.platform, kind 
 
 /**
  * The connected agents a run seeds: always the claude fake, and the omp fake when the fixture chats use OMP or a step
- * starts a Skitarii chat beside the claude default (`omp`).
+ * starts a Skitarii chat beside the claude default (`omp`). `--agent codex` connects the codex fake alone, by path.
  */
 export function seededAgents(shims, agent, omp = agent === 'omp') {
+  if (agent === 'codex') return [{ kind: 'codex', executablePath: shims.codex, version: FAKE_CODEX_VERSION }]
   const claude = { kind: 'claude', executablePath: shims.claude, version: FAKE_VERSION }
   return omp ? [claude, { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }] : [claude]
+}
+
+/** The agents a run seeds: none for a live run, whose Codex is found through the Agents page, else `seededAgents`. */
+function runSeededAgents(session) {
+  return session.live === null ? seededAgents(session.shims, session.agent, session.omp) : []
+}
+
+/** The folder's seeded default agent: none for a live run until live-codex-find connects Codex and sets it. */
+function runDefaultAgent(session) {
+  return session.live === null ? session.agent : null
 }
 
 /** The fake agent's invocation log, one entry per launch, in launch order. */
@@ -420,14 +463,14 @@ export function withNodeFirst(env, nodePath = process.execPath, platform = proce
 }
 
 /**
- * A run's state. With a coord step the fakes deliver their inbox at startup (`FAKE_AGENT_DELIVER_MAIL`), as the
- * Skitarii extension delivers mail; other runs never make that `dm` call. With a browser step `browser` holds the
- * fixture servers and what the browser steps share; a Skitarii browser step connects the omp fake as well (`omp`).
+ * The app's environment for a run of `keys` in `root` (`isolatedEnv`, this Node first on PATH). With a coord step the
+ * fakes deliver their inbox at startup (`FAKE_AGENT_DELIVER_MAIL`), as the Skitarii extension delivers mail; other
+ * runs never make that `dm` call. A model or codex step has the fakes log what they receive to `FAKE_AGENT_CONTROL_LOG`.
+ * A live rehearsal (`rehearse`) keeps the isolated CODEX_HOME and puts the fake as `codex` first on PATH, where Find
+ * looks before the Codex Desktop app.
  */
-function createSession(out, exe, agent = 'claude', keys = []) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), ROOT_PREFIX)))
-  writeFileSync(join(root, OWNER_FILE), JSON.stringify({ pid: process.pid }))
-  const env = withNodeFirst(isolatedEnv(process.env, root))
+export function sessionEnv(base, root, keys, rehearse = false) {
+  const env = withNodeFirst(isolatedEnv(base, root))
   if (keys.some((key) => STEPS[key].coord)) env.FAKE_AGENT_DELIVER_MAIL = '1'
   if (keys.some((key) => STEPS[key].model)) {
     Object.assign(env, {
@@ -435,6 +478,23 @@ function createSession(out, exe, agent = 'claude', keys = []) {
       FAKE_AGENT_CONTROL_LOG: join(root, 'fake-controls.jsonl'), FAKE_AGENT_SLOW_MS: String(MODEL_SLOW_MS)
     })
   }
+  // The fake codex logs every frame it receives: the thread opens, each turn/start's model and effort, the answers to
+  // its approvals and questions, and the turn/interrupt and turn/steer requests with the turn then running.
+  if (keys.some((key) => STEPS[key].codex && !STEPS[key].live)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
+  // The live run's Codex signs in as the person's own (DM-1104): their CODEX_HOME reaches the app, and from it only the
+  // Codex child, which is the only agent connected. Nothing here reads it. A rehearsal runs the fake there instead.
+  if (keys.some((key) => STEPS[key].live)) Object.assign(env, rehearse ? rehearsalEnv(env, root) : { CODEX_HOME: liveCodexHome(base) })
+  return env
+}
+
+/**
+ * A run's state. With a browser step `browser` holds the fixture servers and what the browser steps share; a Skitarii
+ * browser step connects the omp fake as well (`omp`).
+ */
+function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false } = {}) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), ROOT_PREFIX)))
+  writeFileSync(join(root, OWNER_FILE), JSON.stringify({ pid: process.pid }))
+  const env = sessionEnv(process.env, root, keys, rehearse)
   const browser = keys.some((key) => STEPS[key].browser)
   return {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
@@ -443,7 +503,8 @@ function createSession(out, exe, agent = 'claude', keys = []) {
     source: keys.some((key) => STEPS[key].repair) ? join(root, SOURCE_FOLDER_NAME) : null, sourceCheckout: null, repair: null,
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
-    store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null
+    store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null,
+    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null
   }
 }
 
@@ -551,7 +612,7 @@ function seedStores(session) {
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', logLevel: 'warning'
   })
   const seed = {
-    userData: session.userData, agents: seededAgents(session.shims, session.agent, session.omp), defaultAgent: session.agent,
+    userData: session.userData, agents: runSeededAgents(session), defaultAgent: runDefaultAgent(session),
     folders: join(session.userData, 'folders.json'), home: session.env.HOME, dmHome: session.env.DARKMECHANICUS_HOME,
     folder: session.folder, second: session.second, epicTitle: EPIC_TITLE,
     source: session.source === null ? null : { path: session.source, name: SOURCE_PROJECT_NAME, association: join(session.userData, 'source-checkout.json') }
@@ -575,7 +636,7 @@ function seedStores(session) {
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
  * `epic-agent` step's grow to 1440x900 then never reached the page within its deadline, while shrinking still did.
  */
-export function wrapperSource({ repo, main, home, version }) {
+export function wrapperSource({ repo, main, home, version, prelude = [] }) {
   return [
     `const { app, BrowserWindow } = require('electron')`,
     `app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')`,
@@ -593,6 +654,8 @@ export function wrapperSource({ repo, main, home, version }) {
     `  if (message === 'minimize') BrowserWindow.getAllWindows()[0]?.minimize()`,
     `  if (message === 'restore') BrowserWindow.getAllWindows()[0]?.restore()`,
     `})`,
+    // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
+    ...prelude,
     `require(${JSON.stringify(main)})`,
     ''
   ].join('\n')
@@ -638,6 +701,16 @@ function stopDialogHelper(session) {
   session.dialogs = null
 }
 
+/** The built sources' Electron entry (`wrapperSource`), with a live run's tap; a live run never runs a packaged exe. */
+function writeWrapper(session) {
+  if (session.live !== null && session.exe !== null) throw new Error('The live-codex steps run on the built sources (the tap is the wrapper\'s), not --exe.')
+  if (session.exe !== null) return
+  const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
+  session.version = version
+  const prelude = session.live === null ? [] : liveTapSource({ log: session.live.tapLog, ...session.live.mask, rehearse: session.live.rehearse })
+  writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version, prelude }))
+}
+
 async function setup(session) {
   if (session.exe === null && !existsSync(BUILT_MAIN)) throw new Error('out/main/index.js is missing: run `npm run build` first.')
   if (session.exe !== null && !existsSync(session.exe)) throw new Error(`The packaged app ${session.exe} does not exist.`)
@@ -646,11 +719,7 @@ async function setup(session) {
     mkdirSync(directory, { recursive: true })
   }
   seedFixtures(session)
-  if (session.exe === null) {
-    const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
-    session.version = version
-    writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version }))
-  }
+  writeWrapper(session)
   if (process.platform === 'win32') startDialogHelper(session)
   const browser = await setupBrowser(session)
   return {
@@ -664,6 +733,8 @@ async function setup(session) {
 function seedFixtures(session) {
   const shimDirectory = join(session.root, 'shim')
   session.shims = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, writeShim(shimDirectory, FAKE_AGENT_CLI, process.platform, kind)]))
+  // A live rehearsal's fake, as `codex` on PATH for Find (`rehearsalEnv`).
+  if (session.live?.rehearse) writeShim(join(session.root, REHEARSAL_BIN), FAKE_AGENT_CLI, process.platform, { kind: 'codex', name: 'codex' })
   for (const folder of fixtureFolders(session)) seedRepository(session, folder)
   if (session.source !== null) seedSourceCheckout(session)
   seedStores(session)
@@ -694,6 +765,7 @@ async function launch(session, signal) {
   const { child } = session
   child.stdout.on('data', (chunk) => { session.stdout += chunk })
   child.stderr.on('data', (chunk) => { session.stderr += chunk })
+  if (session.live !== null) listenForRpc(session)
   session.exited = new Promise((resolveExit) => child.once('exit', (code, signal) => resolveExit({ code, signal })))
   if (session.exe !== null) await startPackagedMain(session, signal)
 }
@@ -794,6 +866,9 @@ async function attach(session, signal) {
   // The renderer's console and browser log (a Content-Security-Policy refusal is a log entry), from the page's start.
   await cdp(session, 'Log.enable')
   await cdp(session, 'Runtime.enable')
+  // The steps judge a running Antics stage whatever the host's own Windows setting: a host with animations off would
+  // pause it (reduced motion). The harness emulates; it never changes the person's settings.
+  await cdp(session, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
 }
 
 /**
@@ -872,7 +947,7 @@ function readyProbe(seeded, selected) {
       if (defaultAgent !== ${JSON.stringify(selected)}) return { ready: false, reason: 'folder default agent is ' + defaultAgent }
       const agent = agents.find((entry) => entry.id === ${JSON.stringify(selected)})
       return {
-        ready: true, agent: { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia },
+        ready: true, agent: agent === undefined ? null : { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia },
         agents: agents.map((entry) => ({ id: entry.id, kind: entry.kind, executablePath: entry.executablePath })),
         folder: { name: folder.name, path: folder.path, storageMode: folder.storageMode }, defaultAgent, auth: auths
       }
@@ -1195,7 +1270,7 @@ async function appReady(session, signal) {
   await attach(session, signal)
   const probe = await waitFor(async () => {
     assertRunning(session)
-    session.lastProbe = await evaluate(session, readyProbe(seededAgents(session.shims, session.agent, session.omp), session.agent))
+    session.lastProbe = await evaluate(session, readyProbe(runSeededAgents(session), runDefaultAgent(session)))
     return session.lastProbe.ready && session.lastProbe
   }, signal)
   session.folderPath = probe.folder.path
@@ -1282,13 +1357,14 @@ async function tool(session, signal) {
   return { card, messages: shown.messages, screenshot: await capture(session, 'e2e-tool.png', WINDOW) }
 }
 
-function dockedPrompt(h, chatId) {
+/** The prompt card docked above the chat's composer, once it offers `allow` (a Claude card's `Allow once`, a Codex one's `Allow`). */
+function dockedPrompt(h, chatId, allow = 'Allow once') {
   const card = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"]')
   const composer = document.getElementById(`agent-message-${chatId}`)?.form
   if (!card || !composer) return { ok: false, card: !!card, composer: !!composer }
   const docked = h.rect(card).bottom <= h.rect(composer).top + 1
   return {
-    ok: docked && !!h.button(card, 'Allow once'), docked, heading: card.getAttribute('aria-label'),
+    ok: docked && !!h.button(card, allow), docked, heading: card.getAttribute('aria-label'),
     buttons: [...card.querySelectorAll('.agent-prompt-options button')].map((button) => button.textContent.trim()),
     arbitrated: !!card.querySelector('.agent-prompt-arbitration')
   }
@@ -1482,6 +1558,835 @@ async function toggle(session, signal) {
     cancel: { dialog: cancel, after: afterCancel, terminalPid: terminal.pid, terminalAlive: true, grantRevokedAt: grantAfterCancel.revokedAt, launches: launchesAfterCancel.length },
     confirm: { dialog: confirm, grant, order }, messages: shownAgain.messages,
     screenshots: [terminalCapture, cancelledCapture, await capture(session, 'e2e-toggle.png', WINDOW)]
+  }
+}
+
+/** The fake codex's GUI (`app-server`) and terminal (`resume`) launches, in launch order, from a `FAKE_AGENT_LOG`. */
+export function codexLaunches(logText) {
+  const codex = fakeAgentLog(logText).filter((entry) => entry.persona === 'codex').map(({ mode, pid, at, argv, grantHash }) => ({ mode, pid, at, argv, grantHash }))
+  return { gui: codex.filter((entry) => entry.mode === 'codex'), terminal: codex.filter((entry) => entry.mode === 'tui') }
+}
+
+/**
+ * A Codex terminal launched from a GUI chat resumes that chat's thread: `resume`, the containment overrides,
+ * `--no-daemon`, the chat's `-m` model when it has one, and the thread id last. Throws on any other argv.
+ */
+export function assertCodexResumeArgv(argv, threadId) {
+  const head = ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon']
+  const model = argv.length === head.length + 3 && argv[head.length] === '-m' ? argv.slice(head.length, head.length + 2) : []
+  const expected = [...head, ...model, threadId]
+  if (JSON.stringify(argv) !== JSON.stringify(expected)) {
+    throw new Error(`The Codex terminal did not resume thread ${threadId} contained: ${JSON.stringify(argv)}`)
+  }
+  return { model: model[1] ?? null }
+}
+
+/** Every entry of the fake codex's control log (`FAKE_AGENT_CONTROL_LOG`), in order: `{pid, at, activeTurnId, frame}`. */
+function codexControls(controlText) {
+  return controlText.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+}
+
+/** The frames the fake codex received (`FAKE_AGENT_CONTROL_LOG`) whose method is in `methods`, in order. */
+function controlFrames(controlText, methods) {
+  return codexControls(controlText).filter((entry) => methods.includes(entry.frame?.method))
+    .map((entry) => ({ pid: entry.pid, method: entry.frame.method, threadId: entry.frame.params?.threadId ?? null }))
+}
+
+/** The client's answers to the fake codex's own requests (approvals, questions), in order: `{pid, id, result}`. */
+export function codexAnswers(controlText) {
+  return codexControls(controlText).filter((entry) => entry.frame.method === undefined && entry.frame.result !== undefined)
+    .map((entry) => ({ pid: entry.pid, id: entry.frame.id, result: entry.frame.result }))
+}
+
+/** The last `turn/start` the fake codex received whose input is the text `text`, with its params whole; null when none. */
+export function codexTurnStart(controlText, text) {
+  const entry = codexControls(controlText).findLast((logged) => logged.frame.method === 'turn/start'
+    && logged.frame.params?.input?.some((part) => part.type === 'text' && part.text === text))
+  return entry === undefined ? null : { pid: entry.pid, id: entry.frame.id, params: entry.frame.params }
+}
+
+/**
+ * The client's `turn/interrupt` or `turn/steer` requests (`method`), in order: the thread and turn each named (an
+ * interrupt's `turnId`, a steer's `expectedTurnId`), the turn the fake was running as it arrived, and a steer's input.
+ */
+export function codexTurnControls(controlText, method) {
+  return codexControls(controlText).filter((entry) => entry.frame.method === method).map(({ pid, activeTurnId, frame }) => ({
+    pid, threadId: frame.params?.threadId ?? null, named: frame.params?.turnId ?? frame.params?.expectedTurnId ?? null,
+    active: activeTurnId ?? null, input: frame.params?.input ?? null
+  }))
+}
+
+/** The fake codex's model catalog as a Codex chat lists it: the `models` golden's `model/list` result, hidden models left out. */
+export function codexCatalog(goldenText) {
+  const listing = goldenText.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+    .find((frame) => Array.isArray(frame.result?.data))
+  return listing.result.data.filter((model) => model.hidden !== true).map((model) => ({ id: model.model, name: model.displayName }))
+}
+
+/** The `thread/start` and `thread/resume` requests the fake codex received, in order. */
+export function codexThreadOpens(controlText) {
+  return controlFrames(controlText, ['thread/start', 'thread/resume'])
+}
+
+/** The `turn/start` requests the fake codex received, in order, with the thread each ran on. */
+export function codexTurnStarts(controlText) {
+  return controlFrames(controlText, ['turn/start'])
+}
+
+/**
+ * The toggle kept one thread: the first GUI process started it (`gui`), and a later one (`resumed`) resumed exactly
+ * `threadId`, with no second `thread/start`. Throws otherwise.
+ */
+export function assertCodexSameThread(opens, threadId) {
+  const seen = opens.map((open) => `${open.method} ${open.threadId ?? '-'}`)
+  const expected = ['thread/start -', `thread/resume ${threadId}`]
+  if (JSON.stringify(seen) !== JSON.stringify(expected) || opens[0].pid === opens[1].pid) {
+    throw new Error(`Expected ${expected.join(', ')} from two processes; the fake codex got ${JSON.stringify(opens)}.`)
+  }
+  return { gui: opens[0].pid, resumed: opens[1].pid }
+}
+
+function readControls(session) {
+  const log = session.env.FAKE_AGENT_CONTROL_LOG
+  return log && existsSync(log) ? readFileSync(log, 'utf8') : ''
+}
+
+/** Captures `<name>-1024.png` and `<name>-1440.png`, then leaves the window at the chat steps' size. */
+async function captureBothSizes(session, signal, name) {
+  const shots = [await capture(session, `${name}-1024.png`, WINDOW)]
+  await resizeWindow(session, signal, WIDE_WINDOW)
+  shots.push(await capture(session, `${name}-1440.png`, WIDE_WINDOW))
+  await resizeWindow(session, signal, WINDOW)
+  return shots
+}
+
+const CODEX_KICKOFF = 'hello codex'
+
+/**
+ * A New chat in the fixture folder with only the fake codex connected: a GUI codex chat (`session.chat`) whose first
+ * turn ended with the fake's reply, served by one live app-server.
+ */
+async function openCodexChat(session, signal) {
+  await until(session, signal, clickSelector, `button[aria-label="New chat in ${FOLDER_NAME}"]`)
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', CODEX_KICKOFF)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { firstPrompt: CODEX_KICKOFF })
+  if (chat.surface !== 'gui' || chat.agent !== 'codex') throw new Error(`The new chat is ${chat.agent} on ${chat.surface}, not codex on gui.`)
+  session.chat = { chatId: chat.id, sessionId: chat.sessionId, model: null }
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text: CODEX_KICKOFF })
+  const shown = await until(session, signal, guiShows, chat.id, CODEX_KICKOFF, CODEX_REPLY)
+  return { chat, messages: shown.messages }
+}
+
+/** The codex chat an earlier step opened (`codex-new-chat`), shown with its first reply. */
+async function shownCodexChat(session, signal) {
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: session.chat.chatId })
+  const shown = await until(session, signal, guiShows, chat.id, CODEX_KICKOFF, CODEX_REPLY)
+  return { chat, messages: shown.messages }
+}
+
+/**
+ * `codex-toggle` phase 1: the GUI codex chat, whose thread id is stored: the one `codex-new-chat` opened (and the later
+ * codex steps drove), else a New chat with only the fake codex connected.
+ */
+async function codexToggleChat(session, signal) {
+  const { chat, messages } = session.chat === null ? await openCodexChat(session, signal) : await shownCodexChat(session, signal)
+  const { gui, terminal } = codexLaunches(readLog(session))
+  if (gui.length !== 1 || terminal.length !== 0 || !isAlive(gui[0].pid)) throw new Error(`Expected one live codex app-server: ${JSON.stringify({ gui, terminal })}`)
+  return { chat, threadId: chat.sessionId, gui: gui[0], messages, screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-gui') }
+}
+
+/** When each of `pids` exited after the quit at `quitAt` (epoch ms); throws for one still running or past QUIT_BOUND_MS. */
+async function codexExits(session, pids, quitAt) {
+  const exits = []
+  for (const pid of pids) {
+    const exit = session.dialogs === null ? { exited: !isAlive(pid), exitMs: null } : await session.dialogs.request({ op: 'exitTime', pid })
+    const afterQuitMs = exit.exitMs === null ? null : exit.exitMs - quitAt
+    if (!exit.exited || afterQuitMs > QUIT_BOUND_MS) throw new Error(`Codex pid ${pid} did not end within ${QUIT_BOUND_MS} ms of the quit: ${JSON.stringify(exit)}`)
+    exits.push({ pid, afterQuitMs })
+  }
+  return exits
+}
+
+/** When the app-server `gui` exited (null off Windows); throws unless it exited before the terminal launched at `launchedAt`. */
+async function guiExitedBefore(session, gui, launchedAt) {
+  if (session.dialogs === null) {
+    if (isAlive(gui.pid)) throw new Error('The codex app-server is still running beside its terminal.')
+    return null
+  }
+  const exit = await session.dialogs.request({ op: 'exitTime', pid: gui.pid })
+  if (!exit.exited || exit.exitMs > launchedAt) throw new Error(`The codex app-server did not exit before the terminal launched: ${JSON.stringify(exit)}`)
+  return exit.exitMs
+}
+
+/**
+ * `codex-toggle` phase 2: Terminal ends the app-server, then the terminal runs `codex resume … --no-daemon <threadId>`,
+ * contained and on the chat's model, and its TUI (the fake's `fake-tui ready <threadId>`) shows in the pane.
+ */
+async function codexToggleTerminal(session, signal) {
+  const { sessionId: threadId, model } = session.chat
+  const [gui] = codexLaunches(readLog(session)).gui
+  await session.dialogs?.request({ op: 'watch', pid: gui.pid })
+  await until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
+  const terminal = await waitFor(() => codexLaunches(readLog(session)).terminal[0], signal)
+  const argv = assertCodexResumeArgv(terminal.argv, threadId)
+  if (argv.model !== model) throw new Error(`The Codex terminal runs model ${argv.model}, not the chat's ${model}.`)
+  const shown = await terminalShown(session, signal)
+  const guiExitedAt = await guiExitedBefore(session, gui, terminal.at)
+  return { threadId, terminal: { pid: terminal.pid, argv: terminal.argv, ...argv }, guiExitedAt, shown,
+    screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-terminal') }
+}
+
+/**
+ * What the logs show after the switch back: the terminal exited, one `thread/start` then a `thread/resume` of
+ * `threadId` in a new app-server launched after that exit, and that server's one turn on the same thread.
+ */
+function assertResumedAfterTerminal(session, threadId, terminalExit) {
+  if (!terminalExit.exited) throw new Error('The codex terminal is still running after the switch to the GUI.')
+  const controls = readControls(session)
+  const pids = assertCodexSameThread(codexThreadOpens(controls), threadId)
+  const turns = codexTurnStarts(controls).filter((start) => start.pid === pids.resumed)
+  if (turns.length !== 1 || turns[0].threadId !== threadId) throw new Error(`The resumed app-server's turns are ${JSON.stringify(turns)}, not one on ${threadId}.`)
+  const { gui } = codexLaunches(readLog(session))
+  if (gui.length !== 2 || gui[1].pid !== pids.resumed || gui[1].at < terminalExit.exitMs) {
+    throw new Error(`The GUI did not resume in a new app-server after the terminal exited: ${JSON.stringify({ gui, terminalExit })}`)
+  }
+  return { pid: pids.resumed, at: gui[1].at, turn: turns[0] }
+}
+
+/**
+ * `codex-toggle` phase 3: GUI, confirmed in the app's native dialog, stops the terminal and the GUI resumes the same
+ * thread with `thread/resume` (never a second `thread/start`) in a new app-server, where a new turn runs to its end.
+ */
+async function codexToggleBack(session, signal) {
+  if (session.dialogs === null) throw new Error('codex-toggle answers a native dialog through Windows UI Automation; it runs on Windows only.')
+  const { chatId, sessionId: threadId } = session.chat
+  const [terminal] = codexLaunches(readLog(session)).terminal
+  await session.dialogs.request({ op: 'watch', pid: terminal.pid })
+  const confirm = await answerTerminalStop(session, signal, 'Stop terminal and switch', 'e2e-codex-toggle-dialog.png')
+  await until(session, signal, guiResumed, session.folderPath, chatId)
+  // The fake gives each turn its own item ids (FAKE_AGENT_CONTINUE_TURNS), so the resumed turn's reply is a new bubble.
+  await until(session, signal, composeAndSend, chatId, 'again')
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: 'again' })
+  const shown = await until(session, signal, guiShows, chatId, 'again', CODEX_REPLY)
+  const terminalExit = await session.dialogs.request({ op: 'exitTime', pid: terminal.pid })
+  const resumed = assertResumedAfterTerminal(session, threadId, terminalExit)
+  const record = await page(session, chatRecord, session.folderPath, { id: chatId })
+  if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
+  return { threadId, dialog: confirm, terminalExitedAt: terminalExit.exitMs, resumed, messages: shown.messages,
+    screenshots: await captureBothSizes(session, signal, 'e2e-codex-toggle-back') }
+}
+
+/** The fake codex's recorded `model/list` (golden `models`), which every `model/list` it serves answers with. */
+const CODEX_MODELS_GOLDEN = join(REPO, 'src', 'main', 'agentChat', '__fixtures__', 'codex', 'models.out.jsonl')
+/** The model and effort `codex-model` switches to: not the catalog's default model, nor its default effort. */
+const CODEX_SWITCH = { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra', effort: 'High' }
+/** The notice a stopped turn leaves (`chatViewModel.ts`, STOPPED_TEXT). */
+const STOPPED_TEXT = 'You stopped this turn before the agent finished.'
+/** What `codex-steer` types while the `[steer]` turn runs; the fake's steered turn answers `STEERED`. */
+const CODEX_STEER_TEXT = 'Stop counting now and reply only with the word STEERED.'
+/** The longest the app's quit waits for its agent processes (`src/main/index.ts`, QUIT_DISPOSE_TIMEOUT_MS). */
+const QUIT_BOUND_MS = 5_000
+
+function codexChat(session) {
+  if (session.chat === null) throw new Error('The codex steps after codex-new-chat drive its chat: run codex-new-chat first.')
+  return session.chat
+}
+
+/** Throws unless the `turn/start` `params` ran on `threadId` contained: the bundled plugins disabled, approvals to the person. */
+function assertContainedTurn(params, threadId) {
+  if (params?.threadId !== threadId) throw new Error(`The turn ran on thread ${params?.threadId}, not ${threadId}.`)
+  if (params.approvalsReviewer !== 'user' || params.disabledPluginIds?.length !== 4) {
+    throw new Error(`The turn did not carry the containment: ${JSON.stringify({ approvalsReviewer: params.approvalsReviewer, disabledPluginIds: params.disabledPluginIds })}`)
+  }
+  return { threadId, approvalsReviewer: params.approvalsReviewer, disabledPluginIds: params.disabledPluginIds }
+}
+
+/** The `turn/start` the fake codex received for the user message `text`, contained and on `threadId`; throws when there is none. */
+function codexTurnFor(session, text, threadId) {
+  const start = codexTurnStart(readControls(session), text)
+  if (start === null) throw new Error(`The fake codex got no turn/start for ${JSON.stringify(text)}.`)
+  return { ...start, containment: assertContainedTurn(start.params, threadId) }
+}
+
+/**
+ * Codex 1: with only the fake codex connected (and signed in), a New chat opens a GUI chat on one contained app-server
+ * (`app-server` and the containment overrides), whose `thread/start` and first `turn/start` the fake logged.
+ */
+async function codexNewChat(session, signal) {
+  const kinds = await page(session, async () => (await window.dm.listAgents()).map((agent) => agent.kind))
+  if (JSON.stringify(kinds) !== '["codex"]') throw new Error(`The connected agents are ${JSON.stringify(kinds)}, not codex alone.`)
+  const { chat, messages } = await openCodexChat(session, signal)
+  const launch = newChatLaunch(readLog(session), 'codex')
+  if (!isAlive(launch.pid)) throw new Error(`The codex app-server (pid ${launch.pid}) is not running.`)
+  if (JSON.stringify(launch.argv) !== JSON.stringify(['app-server', ...CODEX_CONTAINMENT_ARGS])) throw new Error(`The app-server ran uncontained: ${JSON.stringify(launch.argv)}`)
+  const opens = codexThreadOpens(readControls(session))
+  if (opens.length !== 1 || opens[0].method !== 'thread/start' || opens[0].pid !== launch.pid) throw new Error(`Expected one thread/start: ${JSON.stringify(opens)}`)
+  const turn = codexTurnFor(session, CODEX_KICKOFF, chat.sessionId)
+  return { agents: kinds, chat, launch, opens, turn, messages, screenshots: await captureBothSizes(session, signal, 'e2e-codex-new-chat') }
+}
+
+/** The chat's pushes since `from`: its text deltas, and whether they came before the stored reply (`assistant_text`). */
+function streamedReply(h, chatId, from) {
+  const events = h.events.slice(from).filter((event) => event.chatId === chatId)
+  const firstDelta = events.findIndex((event) => event.type === 'delta' && event.kind === 'text')
+  const reply = events.findLastIndex((event) => event.type === 'item' && event.kind === 'assistant_text')
+  return { ok: firstDelta >= 0 && reply > firstDelta, textDeltas: events.filter((event) => event.type === 'delta').length, firstDelta, reply, total: events.length }
+}
+
+/** Codex 2: `hello` streams its reply as text deltas, then the stored bubble shows the fake's `pong` right after it. */
+async function codexStream(session, signal) {
+  const { chatId, sessionId } = codexChat(session)
+  const from = await page(session, (h) => h.events.length)
+  const shown = await sendInChat(session, signal, { chatId, text: 'hello', reply: CODEX_REPLY })
+  const streamed = await until(session, signal, streamedReply, chatId, from)
+  return { streamed, turn: codexTurnFor(session, 'hello', sessionId), messages: shown.messages, screenshots: await captureBothSizes(session, signal, 'e2e-codex-stream') }
+}
+
+/**
+ * One `[approval]` turn answered with `button` (Allow or Deny): the card docks above the composer, unarbitrated; the
+ * answer the fake got (the only one since the card showed), and the turn's shell card and reply once it ended.
+ */
+async function codexApprovalTurn(session, signal, { text, button, shot }) {
+  const { chatId, sessionId } = codexChat(session)
+  await until(session, signal, composeAndSend, chatId, text)
+  const prompt = await until(session, signal, dockedPrompt, chatId, 'Allow')
+  if (prompt.arbitrated) throw new Error('The New chat approval went to the Magos; a New chat is never arbitrated.')
+  const card = await capture(session, shot, WINDOW)
+  const before = codexAnswers(readControls(session)).length
+  await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', button)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  const answers = codexAnswers(readControls(session)).slice(before)
+  const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
+  return { prompt, answers, tools: turn.tools, reply: turn.reply, turnStart: codexTurnFor(session, text, sessionId), card }
+}
+
+/** Codex 3: `[approval]` docks Allow and Deny; Allow sends `accept` and the command runs, a second one's Deny sends `decline`. */
+async function codexApproval(session, signal) {
+  const allowed = await codexApprovalTurn(session, signal, { text: '[approval]', button: 'Allow', shot: 'e2e-codex-approval-card.png' })
+  if (JSON.stringify(allowed.answers.map((answer) => answer.result)) !== '[{"decision":"accept"}]') throw new Error(`Allow sent ${JSON.stringify(allowed.answers)}, not one accept.`)
+  if (!allowed.tools.some((tool) => tool.name === 'shell' && tool.status === 'completed') || allowed.reply !== 'set') throw new Error(`The allowed command did not run: ${JSON.stringify(allowed)}`)
+  const denied = await codexApprovalTurn(session, signal, { text: '[approval] deny', button: 'Deny', shot: 'e2e-codex-approval-deny-card.png' })
+  if (JSON.stringify(denied.answers.map((answer) => answer.result)) !== '[{"decision":"decline"}]') throw new Error(`Deny sent ${JSON.stringify(denied.answers)}, not one decline.`)
+  if (!denied.tools.some((tool) => tool.name === 'shell' && tool.status === 'denied') || denied.reply !== 'declined') throw new Error(`The denied command was not declined: ${JSON.stringify(denied)}`)
+  if (denied.answers[0].id === allowed.answers[0].id) throw new Error(`Both answers name request ${denied.answers[0].id}.`)
+  return { allowed, denied, screenshots: [allowed.card, denied.card, ...await captureBothSizes(session, signal, 'e2e-codex-approval')] }
+}
+
+const CODEX_QUESTIONS = ['Which colour do you prefer?', 'Which size do you want?']
+
+/**
+ * Codex 4: `[questions]` (one request asking two questions) docks one form with both; Blue and Large enable its one
+ * Submit, which sends one answers frame naming each question's id, and the transcript's summary carries both.
+ */
+async function codexQuestion(session, signal) {
+  const { chatId, sessionId } = codexChat(session)
+  await until(session, signal, composeAndSend, chatId, '[questions]')
+  const shown = await formWhere(session, signal, (state) => JSON.stringify(state.fields.map((field) => field.legend)) === JSON.stringify(CODEX_QUESTIONS)
+    && state.submits === 1 && !state.submitEnabled)
+  await until(session, signal, formOption, FORM_CARD, { legend: CODEX_QUESTIONS[0], option: 'Blue', via: 'input' })
+  await until(session, signal, formOption, FORM_CARD, { legend: CODEX_QUESTIONS[1], option: 'Large', via: 'input' })
+  const form = await formWhere(session, signal, (state) => checkedOf(state) === '[["Blue"],["Large"]]' && state.submitEnabled)
+  const formShots = await captureBothSizes(session, signal, 'e2e-codex-question-form')
+  const before = codexAnswers(readControls(session)).length
+  await until(session, signal, clickButton, FORM_CARD, 'Submit')
+  const turn = await until(session, signal, answeredTurn, session.folderPath, chatId, '[questions]')
+  const answers = codexAnswers(readControls(session)).slice(before)
+  const expected = { answers: { colour: { answers: ['Blue'] }, size: { answers: ['Large'] } } }
+  if (answers.length !== 1 || JSON.stringify(answers[0].result) !== JSON.stringify(expected)) throw new Error(`The fake got ${JSON.stringify(answers)}, not ${JSON.stringify(expected)}.`)
+  if (JSON.stringify(turn.summaries) !== '["Blue\\nLarge"]') throw new Error(`The answered form reads ${JSON.stringify(turn.summaries)}.`)
+  return {
+    shown: shown.fields.map((field) => field.legend), form: form.fields, answers, summaries: turn.summaries, replies: turn.replies,
+    turnStart: codexTurnFor(session, '[questions]', sessionId), screenshots: [...formShots, ...await captureBothSizes(session, signal, 'e2e-codex-question')]
+  }
+}
+
+/** Whether the chat streamed a text delta since `from`: pushed after the turn's start, so the app knows its turn id. */
+function deltaSince(h, chatId, from) {
+  return { ok: h.events.slice(from).some((event) => event.chatId === chatId && event.type === 'delta' && event.kind === 'text') }
+}
+
+/**
+ * Sends `text` and waits until the fake codex runs its turn (its `turn/start` logged; the fake replays it up to its
+ * hold at once). The app's Stop then interrupts that turn: at once, or once it learns the turn's id.
+ */
+async function codexTurnRunning(session, signal, chatId, text) {
+  await until(session, signal, composeAndSend, chatId, text)
+  await waitFor(() => codexTurnStart(readControls(session), text), signal)
+}
+
+/** Throws unless exactly one `method` request since `before` named the turn the fake was running, on `threadId`. */
+function assertNamedActiveTurn(session, method, before, threadId) {
+  const sent = codexTurnControls(readControls(session), method).slice(before)
+  if (sent.length !== 1 || sent[0].active === null || sent[0].named !== sent[0].active || sent[0].threadId !== threadId) {
+    throw new Error(`Expected one ${method} naming the running turn on ${threadId}: ${JSON.stringify(sent)}`)
+  }
+  return sent[0]
+}
+
+/** Codex 5: Stop during `[interrupt]` sends `turn/interrupt` with the running turn's id; the turn ends stopped and says so. */
+async function codexStop(session, signal) {
+  const { chatId, sessionId } = codexChat(session)
+  const before = codexTurnControls(readControls(session), 'turn/interrupt').length
+  await codexTurnRunning(session, signal, chatId, '[interrupt]')
+  const stop = await until(session, signal, clickStop, chatId)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: '[interrupt]' })
+  const interrupt = assertNamedActiveTurn(session, 'turn/interrupt', before, sessionId)
+  const turn = await until(session, signal, turnItems, session.folderPath, chatId, '[interrupt]')
+  if (!turn.kinds.includes('turn_stopped')) throw new Error(`The interrupted turn was not stored stopped: ${JSON.stringify(turn.kinds)}`)
+  const notice = await until(session, signal, noticeShown, chatId, STOPPED_TEXT)
+  return { stop, interrupt, turn, notices: notice.notices, screenshots: await captureBothSizes(session, signal, 'e2e-codex-stop') }
+}
+
+/**
+ * Codex 6: a message typed (Enter) while `[steer]` runs goes to that turn as `turn/steer` with its id and the text,
+ * never a new `turn/start`; the steered turn ends with the fake's `STEERED`.
+ */
+async function codexSteer(session, signal) {
+  const { chatId, sessionId } = codexChat(session)
+  const before = codexTurnControls(readControls(session), 'turn/steer').length
+  // A message sent before the app knows the turn's id waits for the turn's end: the steer is sent once a delta streamed.
+  const from = await page(session, (h) => h.events.length)
+  await until(session, signal, composeAndSend, chatId, '[steer]')
+  await until(session, signal, deltaSince, chatId, from)
+  await until(session, signal, focusComposer, chatId)
+  await cdp(session, 'Input.insertText', { text: CODEX_STEER_TEXT })
+  await until(session, signal, composerValue, chatId, CODEX_STEER_TEXT)
+  await pressEnter(session)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: CODEX_STEER_TEXT })
+  const steer = assertNamedActiveTurn(session, 'turn/steer', before, sessionId)
+  if (JSON.stringify(steer.input) !== JSON.stringify([{ type: 'text', text: CODEX_STEER_TEXT }])) throw new Error(`The steer carried ${JSON.stringify(steer.input)}.`)
+  if (codexTurnStart(readControls(session), CODEX_STEER_TEXT) !== null) throw new Error('The steer started a new turn.')
+  const turn = await until(session, signal, turnItems, session.folderPath, chatId, CODEX_STEER_TEXT)
+  if (turn.reply !== 'STEERED') throw new Error(`The steered turn replied ${JSON.stringify(turn.reply)}, not STEERED.`)
+  return { steer, turn, screenshots: await captureBothSizes(session, signal, 'e2e-codex-steer') }
+}
+
+/** The open menu's Codex group: each model's name, in order. */
+function codexMenu(h, chatId) {
+  const items = h.chatSection(chatId)?.querySelectorAll('.model-picker [role="menu"] [role="group"][aria-label="Codex"] [role="menuitemradio"]') ?? []
+  const names = [...items].map((item) => item.querySelector('.model-picker-name')?.textContent ?? null)
+  return { ok: names.length > 0, names }
+}
+
+/** Clicks the open menu's Codex model named `name`. */
+function pickCodexModel(h, chatId, name) {
+  const items = h.chatSection(chatId)?.querySelectorAll('.model-picker [role="menu"] [role="group"][aria-label="Codex"] [role="menuitemradio"]') ?? []
+  const item = [...items].find((entry) => entry.querySelector('.model-picker-name')?.textContent === name)
+  item?.click()
+  return { ok: !!item }
+}
+
+/**
+ * Codex 7: the chip's menu lists the fake's catalog (its `model/list`, in order); GPT-6.2-Astra at High switches the
+ * chat, and the next `turn/start` carries that model and effort.
+ */
+async function codexModel(session, signal) {
+  const { chatId, sessionId } = codexChat(session)
+  const expected = codexCatalog(readFileSync(CODEX_MODELS_GOLDEN, 'utf8'))
+  const { options } = await until(session, signal, chatCatalog, session.folderPath, chatId)
+  const listed = options.map(({ id, name }) => ({ id, name }))
+  if (JSON.stringify(listed) !== JSON.stringify(expected)) throw new Error(`The chat lists ${JSON.stringify(listed)}, not the fake's ${JSON.stringify(expected)}.`)
+  await until(session, signal, openModelMenu, chatId)
+  const menu = await waitFor(async () => {
+    session.lastProbe = await page(session, codexMenu, chatId)
+    return JSON.stringify(session.lastProbe.names) === JSON.stringify(expected.map((model) => model.name)) && session.lastProbe
+  }, signal)
+  await until(session, signal, pickCodexModel, chatId, CODEX_SWITCH.name)
+  const control = await until(session, signal, effortControl, chatId)
+  const menuShot = await capture(session, 'e2e-codex-model-menu.png', WINDOW)
+  await until(session, signal, pickEffort, chatId, CODEX_SWITCH.effort)
+  const label = `${CODEX_SWITCH.name} · ${CODEX_SWITCH.effort}`
+  const chip = await chipWhere(session, signal, chatId, (state) => !state.spinning && state.label === label)
+  session.chat.model = CODEX_SWITCH.id
+  await sendInChat(session, signal, { chatId, text: 'after model', reply: CODEX_REPLY })
+  const turn = codexTurnFor(session, 'after model', sessionId)
+  const before = codexTurnStart(readControls(session), 'hello')
+  if (turn.params.model !== CODEX_SWITCH.id || turn.params.effort !== CODEX_SWITCH.effort.toLowerCase()) {
+    throw new Error(`The next turn/start carries model ${turn.params.model} at ${turn.params.effort}, not ${CODEX_SWITCH.id} at ${CODEX_SWITCH.effort.toLowerCase()}.`)
+  }
+  return {
+    catalog: listed, menu: menu.names, effortControl: control, chip: chip.label, turn: { model: turn.params.model, effort: turn.params.effort, threadId: turn.params.threadId },
+    earlierTurn: { model: before?.params.model ?? null, effort: before?.params.effort ?? null },
+    screenshots: [menuShot, ...await captureBothSizes(session, signal, 'e2e-codex-model')]
+  }
+}
+
+/**
+ * Codex 9: quit the app; every codex process it launched (app-servers and the terminal) is gone, each within the
+ * app's quit bound of the quit request. The fakes are tracked (`fakeAgentPids`), so the check cannot pass with none.
+ */
+async function codexQuit(session, signal) {
+  const { gui, terminal } = codexLaunches(readLog(session))
+  const tracked = fakeAgentPids(readLog(session))
+  const launched = [...gui, ...terminal].map((launch) => launch.pid)
+  if (gui.length === 0 || launched.some((pid) => !tracked.includes(pid))) throw new Error(`The codex processes are not all tracked: ${JSON.stringify({ launched, tracked })}`)
+  const live = launched.filter((pid) => isAlive(pid))
+  if (live.length === 0) throw new Error('No codex app-server is running before the quit.')
+  for (const pid of live) await session.dialogs?.request({ op: 'watch', pid })
+  const screenshots = await captureBothSizes(session, signal, 'e2e-codex-quit')
+  const quitAt = Date.now()
+  const exited = await quit(session, signal)
+  const fakes = await fakeProcessesExited(session, signal)
+  return { ...exited, ...fakes, live, exits: await codexExits(session, live, quitAt), boundMs: QUIT_BOUND_MS, screenshots }
+}
+
+/**
+ * The live Codex smoke (`--live`, DM-1104): the person's real Codex through the built app, at most LIVE_TURN_LIMIT
+ * model turns and LIVE_RUN_LIMIT_MS overall, one run and no retries. The prompts are fixed; every command approval is
+ * answered by `allowedCommand` (read-only listing and the chat's `dm` calls Allow, anything else Deny).
+ */
+const LIVE_TURN_LIMIT = 2
+const LIVE_RUN_LIMIT_MS = 30 * 60_000
+export const LIVE_FIRST_PROMPT = [
+  'Dark Mechanicus live smoke test (DM-1104). Apart from any chat naming your instructions require, run exactly one',
+  'read-only shell command: `git ls-files` in the current folder. Request escalated permissions for it',
+  '(sandbox_permissions "require_escalated", justification "DM-1104 live smoke: approval check") so that I must approve',
+  'it. Do not run any other command and do not change any file. Then reply with one short sentence naming the files it listed.'
+].join(' ')
+export const LIVE_CAPABILITIES_PROMPT = [
+  'Now run the Dark Mechanicus `dm` command line from your instructions once, ending `call get_capabilities \'{}\'`,',
+  'requesting escalated permissions (justification "DM-1104 live smoke: grant check") so that I approve it. Run nothing',
+  'else. Reply with one short sentence: whether its JSON output says ok true, and the role it reports. Never print a token.'
+].join(' ')
+
+/** Where the person's own Codex keeps its sign-in: `CODEX_HOME`, else `.codex` in their home. Never read here; only passed on. */
+export function liveCodexHome(base, home = homedir()) {
+  const key = Object.keys(base).find((name) => name.toUpperCase() === 'CODEX_HOME')
+  if (key !== undefined && base[key]) return base[key]
+  const profile = Object.entries(base).find(([name]) => name.toUpperCase() === 'USERPROFILE')?.[1]
+  return join(profile || home, '.codex')
+}
+
+/** The folder of a live rehearsal's `codex` shim, first on the app's PATH. */
+const REHEARSAL_BIN = 'rehearsal-bin'
+
+/**
+ * A live rehearsal's environment (`--live-rehearse`): the fake, as `codex` in `rehearsal-bin` first on PATH, where
+ * Find looks before the Codex Desktop app, with its rehearsal turns on; the isolated CODEX_HOME stays.
+ */
+export function rehearsalEnv(env, root, platform = process.platform) {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
+  const bin = (platform === 'win32' ? win32 : posix).join(root, REHEARSAL_BIN)
+  return { [key]: [bin, env[key]].filter(Boolean).join(platform === 'win32' ? ';' : ':'), FAKE_CODEX_REHEARSE: '1' }
+}
+
+/**
+ * A live run's state: the tap's masked frame log in the isolated root, what it masks, and the waiting RPC calls.
+ * `rehearse` marks a `--live-rehearse` run on the fake: the same steps, its own Find path and terminal check.
+ */
+function liveSession(root, rehearse = false, home = process.env.USERPROFILE || homedir()) {
+  return { tapLog: join(root, 'live-codex-frames.jsonl'), mask: { home, user: basename(home) }, seq: 0, waiting: new Map(), startedAt: null, endedAt: null, rehearse }
+}
+
+function liveState(session) {
+  if (session.live === null) throw new Error('The live-codex steps run only with --live.')
+  return session.live
+}
+
+function readTap(session) {
+  const { tapLog } = liveState(session)
+  return existsSync(tapLog) ? tapEntries(readFileSync(tapLog, 'utf8')) : []
+}
+
+/** Asks the chat's live app-server (the tap's newest) for `method` over the wrapper's IPC: `{pid, result}`. */
+function codexRpc(session, method, params, timeoutMs = 60_000) {
+  const live = liveState(session)
+  live.seq += 1
+  const seq = live.seq
+  return new Promise((resolveRpc, rejectRpc) => {
+    live.waiting.set(seq, { resolve: resolveRpc, reject: rejectRpc })
+    sendToChild(session.child, { type: 'codex-rpc', seq, method, params, timeoutMs }).catch((error) => {
+      live.waiting.delete(seq)
+      rejectRpc(error)
+    })
+  })
+}
+
+/** Routes the wrapper's `codex-rpc-result` messages to their waiting `codexRpc` calls. */
+function listenForRpc(session) {
+  session.child.on('message', (message) => {
+    if (message?.type !== 'codex-rpc-result') return
+    const waiting = session.live.waiting.get(message.seq)
+    if (waiting === undefined) return
+    session.live.waiting.delete(message.seq)
+    if (message.error !== null) waiting.reject(new Error(`codex rpc: ${JSON.stringify(message.error)}`))
+    else waiting.resolve({ pid: message.pid, result: message.result })
+  })
+}
+
+/** Every process on this machine (`Win32_Process`): ProcessId, ParentProcessId, Name, CommandLine. Windows only. */
+function processTable(session) {
+  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: session.env, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
+  if (result.status !== 0) throw new Error(`The process table could not be read: ${result.stderr || result.error}`)
+  return JSON.parse(result.stdout)
+}
+
+/**
+ * The app's process tree (and a terminal's `codex resume` of the chat's thread). Whether a row is Codex, names the
+ * chat's thread and runs `resume` is judged on its whole command line; the line kept is masked (and cut) after that.
+ */
+function liveTree(session) {
+  const { mask: { home, user }, rehearse } = liveState(session)
+  const threadId = session.chat?.sessionId ?? null
+  return processTree(processTable(session), session.child.pid, threadId, rehearse).map((row) => ({
+    ...row, codex: isCodexProcess(row, rehearse), resumesThread: threadId !== null && /\bresume\b/.test(row.commandLine ?? '') && (row.commandLine ?? '').includes(threadId),
+    commandLine: row.commandLine === null ? null : maskLine(row.commandLine, home, user, 400)
+  }))
+}
+
+/** Where Find must connect Codex: the Codex Desktop app's bundled CLI, or in a rehearsal the fake's `codex` shim. */
+function assertFoundCodex(session, path) {
+  const expected = session.live.rehearse ? join(session.root, REHEARSAL_BIN, process.platform === 'win32' ? 'codex.cmd' : 'codex') : null
+  if (expected === null ? !/\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\resources\\codex\.exe$/i.test(path) : path.toLowerCase() !== expected.toLowerCase()) {
+    throw new Error(`Find connected ${path}, not ${expected ?? 'the Codex Desktop app\'s bundled CLI'}.`)
+  }
+}
+
+/** The chat's turn state in the page: ended or not, and the pending approval with whether it is docked. */
+async function liveTurnState(h, folder, chatId, text) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const { pending } = result.data
+  const card = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"]')
+  const composer = document.getElementById(`agent-message-${chatId}`)?.form
+  const docked = !!card && !!composer && h.rect(card).bottom <= h.rect(composer).top + 1
+  const allow = !!card && !!h.button(card, 'Allow')
+  return {
+    ok: true, ended: h.turnEnded(result.data, text).ok, status: result.data.status,
+    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, tool: pending.tool },
+    docked, allow, arbitrated: !!card?.querySelector('.agent-prompt-arbitration')
+  }
+}
+
+/**
+ * Waits for the turn that `text` started to end, answering each command approval it docks: Allow for a read-only
+ * listing or the chat's own `dm` calls (`allowedCommand`), Deny for anything else. The first docked card is captured
+ * at both sizes as `<shot>-card`. Returns every approval with its masked command and answer.
+ */
+async function answerLiveTurn(session, signal, { chatId, text, shot }) {
+  const { home, user } = liveState(session).mask
+  const run = { approvals: [], answered: new Set(), cardShots: [], shot }
+  await waitFor(async () => {
+    assertRunning(session)
+    const state = await page(session, liveTurnState, session.folderPath, chatId, text)
+    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400) } }
+    if (dockedApproval(state, run.answered)) await answerApproval(session, signal, { state, run, chatId })
+    return state.ended && state
+  }, signal)
+  return { approvals: run.approvals, cardShots: run.cardShots }
+}
+
+/** A command approval docked above the composer with its Allow, not yet answered. */
+function dockedApproval(state, answered) {
+  return state.pending?.kind === 'approval' && state.docked && state.allow && !answered.has(state.pending.id)
+}
+
+/**
+ * What the live allowlist checks a command against: the chat's own `dm` invocation from its instructions
+ * (`userData/agents/instructions/<chatId>.md`), the app's `SystemRoot` for the system PowerShell, and the Git Bash of
+ * the Git install first on the app's PATH.
+ */
+function allowlistContext(session, chatId) {
+  const file = join(session.userData, 'agents', 'instructions', `${chatId}.md`)
+  const env = (name) => Object.entries(session.env).find(([key]) => key.toUpperCase() === name)?.[1] ?? null
+  return {
+    dmPrefix: existsSync(file) ? dmPrefixOf(readFileSync(file, 'utf8')) : null,
+    systemRoot: env('SYSTEMROOT'), gitBash: gitBashOf(env('PATH'), existsSync)
+  }
+}
+
+/** Captures the first card (`<run.shot>-card`), then answers it: Allow for an `allowedCommand`, Deny otherwise. */
+async function answerApproval(session, signal, { state, run, chatId }) {
+  const { home, user } = liveState(session).mask
+  if (state.arbitrated) throw new Error('A New chat approval went to the Magos; a New chat is never arbitrated.')
+  run.answered.add(state.pending.id)
+  if (run.cardShots.length === 0) run.cardShots = await captureBothSizes(session, signal, `${run.shot}-card`)
+  // Judged on the approval's own command (its tool input), never the detail text a reason line leads.
+  const command = state.pending.tool?.input?.command
+  const button = allowedCommand(typeof command === 'string' ? command : null, allowlistContext(session, chatId)) ? 'Allow' : 'Deny'
+  const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
+  if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
+  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })
+  mark(session, `approval ${button}`)
+}
+
+/** The tool calls of the turn `text` started, their masked inputs and results, and its reply. */
+async function liveTurnTools(session, signal, chatId, text) {
+  const { home, user } = liveState(session).mask
+  const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
+  // Judged on the whole input: the masked copy below cuts a long command line (DM-1104's live run cut its
+  // `call get_capabilities` off and failed the step on a command that had run).
+  const capabilities = capabilitiesCall(turn.tools)
+  const masked = (tool) => ({ name: tool.name, status: tool.status, input: maskLine(JSON.stringify(tool.input), home, user, 600), result: maskLine(String(tool.resultSummary ?? ''), home, user, 600) })
+  return {
+    tools: turn.tools.map(masked), capabilities: capabilities === null ? null : masked(capabilities),
+    reply: turn.reply === null ? null : maskLine(turn.reply, home, user, 600)
+  }
+}
+
+/** Throws once the app started more than LIVE_TURN_LIMIT model turns; returns the turns (`turn/start` frames) so far. */
+function assertTurnBudget(session) {
+  const turns = liveTurns(readTap(session))
+  if (turns.length > LIVE_TURN_LIMIT) throw new Error(`The live run started ${turns.length} model turns, past its ${LIVE_TURN_LIMIT}.`)
+  for (const turn of turns) {
+    if (turn.approvalsReviewer !== 'user' || JSON.stringify(turn.disabledPluginIds) !== JSON.stringify(LIVE_DISABLED_PLUGIN_IDS)) {
+      throw new Error(`A turn ran without its containment: ${JSON.stringify({ approvalsReviewer: turn.approvalsReviewer, disabledPluginIds: turn.disabledPluginIds })}`)
+    }
+  }
+  return turns.map(({ at, threadId, approvalsReviewer, disabledPluginIds }) => ({ at, threadId, approvalsReviewer, disabledPluginIds }))
+}
+
+function codexCard(_h) {
+  const card = document.querySelector('article.agent-card[aria-label="Codex"]')
+  const text = card?.textContent ?? ''
+  return { ok: !!card && text.includes('Signed in'), signedIn: text.includes('Signed in'), text: text.replace(/\s+/g, ' ').trim().slice(0, 300) }
+}
+
+/**
+ * Live 1: Agents → Add an agent → Find Codex finds the Codex Desktop app's bundled CLI (the MSIX lookup, no file
+ * dialog), and it shows signed in through the person's real `CODEX_HOME`. It then becomes the folder's default.
+ */
+async function liveFind(session, signal) {
+  liveState(session).startedAt = Date.now()
+  const before = await page(session, async () => (await window.dm.listAgents()).map((agent) => agent.kind))
+  if (before.length !== 0) throw new Error(`Agents are connected before Find: ${JSON.stringify(before)}`)
+  await until(session, signal, clickSelector, 'button[aria-label="Add an agent"]')
+  await until(session, signal, clickSelector, 'button[aria-label="Find Codex"]')
+  const agent = await waitFor(async () => {
+    session.lastProbe = await page(session, async () => (await window.dm.listAgents()).find((entry) => entry.kind === 'codex') ?? null)
+    return session.lastProbe
+  }, signal)
+  assertFoundCodex(session, agent.executablePath)
+  const card = await until(session, signal, codexCard)
+  const auth = await page(session, async (_h, id) => (await window.dm.agentStatus(id)).state, agent.id)
+  if (auth !== 'signed_in') throw new Error(`Codex is ${auth}, not signed in.`)
+  const shots = await captureBothSizes(session, signal, 'live-codex-find')
+  const set = await page(session, async (_h, folder, id) => window.dm.setFolderDefaultAgent({ folder, agentId: id }), session.folderPath, agent.id)
+  return { agent: { id: agent.id, kind: agent.kind, version: agent.version, connectedVia: agent.connectedVia, executablePath: agent.executablePath }, auth, card: card.text, folderDefault: set, screenshots: shots }
+}
+
+/**
+ * Live 2 (model turn 1): a New chat on the real Codex opens as a GUI chat over one contained app-server; the fixed
+ * prompt's command approval docks and is allowed, the command runs and the reply streams.
+ */
+async function liveChat(session, signal) {
+  await until(session, signal, clickSelector, `button[aria-label="New chat in ${FOLDER_NAME}"]`)
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', LIVE_FIRST_PROMPT)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  mark(session, 'live turn 1 sent')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { firstPrompt: LIVE_FIRST_PROMPT })
+  if (chat.surface !== 'gui' || chat.agent !== 'codex') throw new Error(`The new chat is ${chat.agent} on ${chat.surface}, not codex on gui.`)
+  session.chat = { chatId: chat.id, sessionId: chat.sessionId, model: null }
+  const { approvals, cardShots } = await answerLiveTurn(session, signal, { chatId: chat.id, text: LIVE_FIRST_PROMPT, shot: 'live-codex-approval' })
+  const streamed = await until(session, signal, streamedReply, chat.id, 0)
+  const turn = await liveTurnTools(session, signal, chat.id, LIVE_FIRST_PROMPT)
+  const launches = tapLaunches(readTap(session))
+  if (launches.length !== 1) throw new Error(`Expected one app-server launch; the tap saw ${launches.length}.`)
+  const containedArgv = assertContainedLaunch(launches[0].command)
+  const turns = assertTurnBudget(session)
+  const allowed = approvals.filter((approval) => approval.answer === 'Allow')
+  if (allowed.length === 0) throw new Error(`No command approval docked and was allowed: ${JSON.stringify(approvals)}`)
+  if (!turn.tools.some((tool) => tool.status === 'completed')) throw new Error(`No allowed command ran: ${JSON.stringify(turn.tools)}`)
+  return {
+    chat: { id: chat.id, agent: chat.agent, surface: chat.surface, threadId: chat.sessionId }, launch: { pid: launches[0].pid, at: new Date(launches[0].at).toISOString(), command: launches[0].command, containedArgv },
+    approvals, streamed, ...turn, turns, screenshots: [...cardShots, ...await captureBothSizes(session, signal, 'live-codex-chat')]
+  }
+}
+
+/**
+ * Live 3 (no turn): the chat's own app-server, asked through the tap, reports the containment from the server side:
+ * `config/read` (layers), `plugin/list` (local marketplaces only) and `mcpServerStatus/list` for the chat's thread.
+ */
+async function liveContainment(session, signal) {
+  const { chatId, sessionId: threadId } = codexChat(session)
+  const [launch] = tapLaunches(readTap(session))
+  const tree = liveTree(session)
+  if (!tree.some((row) => row.pid === launch.pid)) throw new Error(`The tapped app-server (pid ${launch.pid}) is not in the app's process tree.`)
+  const config = await codexRpc(session, 'config/read', { includeLayers: true, cwd: session.folderPath })
+  const plugins = await codexRpc(session, 'plugin/list', { cwds: [session.folderPath], marketplaceKinds: ['local'] })
+  const mcp = await codexRpc(session, 'mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly' })
+  signal.throwIfAborted()
+  const pids = [...new Set([config.pid, plugins.pid, mcp.pid])]
+  if (pids.length !== 1 || pids[0] !== launch.pid) throw new Error(`The containment answers came from ${JSON.stringify(pids)}, not the chat's app-server ${launch.pid}.`)
+  const summary = containmentSummary({ config: config.result, plugins: plugins.result, mcp: mcp.result })
+  writeFileSync(join(session.out, 'live-codex-containment.json'), `${JSON.stringify({ pid: launch.pid, chatId, threadId, ...summary }, null, 2)}\n`)
+  if (!summary.ok) throw new Error(`Containment does not hold: ${JSON.stringify(summary.checks)}`)
+  return { pid: launch.pid, threadId, ...summary, codexProcesses: tree.filter((row) => row.codex), turns: assertTurnBudget(session) }
+}
+
+/**
+ * Live 4 (model turn 2): the chat runs `dm … call get_capabilities '{}'` once with its own grant (the probe found the
+ * grant reaches commands, report observation 14); the approval is allowed and the masked output recorded.
+ */
+async function liveCapabilities(session, signal) {
+  const { chatId } = codexChat(session)
+  await until(session, signal, composeAndSend, chatId, LIVE_CAPABILITIES_PROMPT)
+  mark(session, 'live turn 2 sent')
+  const { approvals, cardShots } = await answerLiveTurn(session, signal, { chatId, text: LIVE_CAPABILITIES_PROMPT, shot: 'live-codex-capabilities' })
+  const turn = await liveTurnTools(session, signal, chatId, LIVE_CAPABILITIES_PROMPT)
+  const turns = assertTurnBudget(session)
+  const call = turn.capabilities
+  if (call === null || call.status !== 'completed') throw new Error(`The chat ran no completed get_capabilities: ${JSON.stringify(turn.tools)}`)
+  return { approvals, call, ...turn, turns, screenshots: [...cardShots, ...await captureBothSizes(session, signal, 'live-codex-capabilities')] }
+}
+
+/**
+ * Live 5 (no turn): Terminal stops the app-server and runs `codex resume` of the chat's thread in the pane; GUI,
+ * confirmed in the native dialog, stops it and the chat is back in the GUI on the same thread.
+ */
+async function liveToggle(session, signal) {
+  if (session.dialogs === null) throw new Error('live-codex-toggle answers a native dialog through Windows UI Automation; it runs on Windows only.')
+  const { chatId, sessionId: threadId } = codexChat(session)
+  const { home, user } = liveState(session).mask
+  const [gui] = tapLaunches(readTap(session))
+  await until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
+  const terminal = await waitFor(async () => {
+    const shown = await page(session, terminalScreen, session.folderPath, chatId)
+    session.lastProbe = { ...shown, screen: undefined }
+    return shown.ok && shown.xterm && (liveState(session).rehearse ? shown.screen.includes(`fake-tui ready ${threadId}`) : /codex/i.test(shown.screen)) && shown
+  }, signal)
+  const resume = liveTree(session).filter((row) => row.codex && row.resumesThread)
+  if (resume.length === 0) throw new Error(`No codex resume of ${threadId} runs: ${JSON.stringify(liveTree(session).filter((row) => row.codex))}`)
+  if (isAlive(gui.pid)) throw new Error(`The app-server (pid ${gui.pid}) still runs beside the terminal.`)
+  const screen = maskLine(terminal.screen, home, user, 2_000)
+  const terminalShots = await captureBothSizes(session, signal, 'live-codex-terminal')
+  const confirm = await answerTerminalStop(session, signal, 'Stop terminal and switch', 'live-codex-toggle-dialog.png')
+  await until(session, signal, guiResumed, session.folderPath, chatId)
+  const record = await page(session, chatRecord, session.folderPath, { id: chatId })
+  if (record.chat?.sessionId !== threadId) throw new Error(`The chat's thread changed to ${record.chat?.sessionId}.`)
+  const resumeGone = await waitFor(() => resume.every((row) => !isAlive(row.pid)), signal)
+  const opens = sentFrames(readTap(session), 'thread/resume').map(({ pid, at, params }) => ({ pid, at: new Date(at).toISOString(), threadId: params?.threadId ?? null }))
+  return {
+    threadId, terminal: { state: terminal.state, pane: terminal.pane, screen, resume: resume.map(({ pid, name, commandLine }) => ({ pid, name, commandLine })) },
+    appServerExitedBeforeTerminal: true, dialog: { buttons: confirm.buttons, png: confirm.png }, back: { surface: record.chat.surface, threadId: record.chat.sessionId, terminalExited: resumeGone },
+    resumedAppServers: opens, turns: assertTurnBudget(session),
+    screenshots: [...terminalShots, ...await captureBothSizes(session, signal, 'live-codex-back')]
+  }
+}
+
+/** Live 6: quit; every process of the app's tree (each Codex among them) has ended within the app's quit bound. */
+async function liveQuit(session, signal) {
+  const tree = liveTree(session).filter((row) => row.pid !== session.child.pid)
+  const screenshots = await captureBothSizes(session, signal, 'live-codex-quit')
+  const quitAt = Date.now()
+  const exited = await quit(session, signal)
+  const left = await waitFor(async () => {
+    const alive = tree.filter((row) => isAlive(row.pid))
+    session.lastProbe = { alive }
+    return alive.length === 0 || Date.now() - quitAt > QUIT_BOUND_MS ? { alive } : null
+  }, signal)
+  if (left.alive.length > 0) throw new Error(`Processes of the app's tree outlived the quit: ${JSON.stringify(left.alive)}`)
+  const live = liveState(session)
+  live.endedAt = Date.now()
+  const turns = liveTurns(readTap(session))
+  const runMs = live.endedAt - live.startedAt
+  if (turns.length > LIVE_TURN_LIMIT || runMs > LIVE_RUN_LIMIT_MS) throw new Error(`The live run took ${turns.length} turns in ${runMs} ms, past its limits.`)
+  return {
+    ...exited, treeAtQuit: tree.map(({ pid, name }) => ({ pid, name })), codexAtQuit: tree.filter((row) => row.codex).map(({ pid }) => pid), allEnded: true,
+    run: { startedAt: new Date(live.startedAt).toISOString(), endedAt: new Date(live.endedAt).toISOString(), runMs, turns: turns.map(({ at, threadId }) => ({ at, threadId })), turnLimit: LIVE_TURN_LIMIT },
+    screenshots
   }
 }
 
@@ -2435,7 +3340,7 @@ const FORM_CARD = 'section.agent-chat section.agent-prompt.agent-prompt-form-car
  * and how many Submit buttons it has and whether the one is enabled; ok once the card shows. The layout is the
  * fieldset's control kind, whether its rows sit in `ul.agent-prompt-checklist` (and whether it holds one at all), how
  * many rows, whether they stack one per line, the widest row border, the backgrounds of rows the pointer is not over,
- * and whether every checkbox shows (at least 16 px, not hidden or unstyled away).
+ * and whether every checkbox or radio shows (at least 16 px, not hidden or unstyled away).
  */
 function formState(_h, selector) {
   const card = document.querySelector(selector)
@@ -2451,9 +3356,9 @@ function formState(_h, selector) {
       const rect = box.getBoundingClientRect()
       return rect.width >= 16 && rect.height >= 16 && style.appearance !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0
     }
-    const boxes = inputs.filter((input) => input?.type === 'checkbox')
+    const boxes = inputs.filter((input) => input?.type === 'checkbox' || input?.type === 'radio')
     return {
-      kind: boxes.length > 0 ? 'checkbox' : inputs.some((input) => input?.type === 'radio') ? 'radio' : 'text',
+      kind: inputs.some((input) => input?.type === 'checkbox') ? 'checkbox' : inputs.some((input) => input?.type === 'radio') ? 'radio' : 'text',
       checklist: list !== null && rows.every((row) => list.contains(row)), hasChecklist: list !== null, rows: rows.length,
       stacked: rects.every((rect, index) => index === 0 || (Math.abs(rect.left - rects[0].left) <= 1 && rect.top >= rects[index - 1].bottom - 1)),
       rowBorder: Math.max(0, ...rows.map((row) => parseFloat(getComputedStyle(row).borderTopWidth) || 0)),
@@ -2474,35 +3379,34 @@ function formState(_h, selector) {
   }
 }
 
-/** Why one checkbox group's layout is not a checklist, empty when it is. */
-function checkboxGroupProblems(legend, layout) {
+/** Why one option group's layout is not a list, empty when it is. */
+function optionGroupProblems(legend, layout) {
   return [
     !layout.checklist && `${legend}: its rows are not in ul.agent-prompt-checklist`,
     !layout.stacked && `${legend}: its rows are not stacked one per line`,
     layout.rowBorder !== 0 && `${legend}: a ${layout.rowBorder} px row border`,
     JSON.stringify(layout.rowBackgrounds) !== '["rgba(0, 0, 0, 0)"]' && `${legend}: row backgrounds ${JSON.stringify(layout.rowBackgrounds)}`,
-    !layout.boxesVisible && `${legend}: a checkbox is not visible`
+    !layout.boxesVisible && `${legend}: a ${layout.kind} is not visible`
   ].filter(Boolean)
 }
 
 /**
- * Why a docked form's option layout is not the checklist one, empty when it is: every checkbox group's rows sit in
- * `ul.agent-prompt-checklist`, stacked one per line, with no row border, a transparent row background and every
- * checkbox visible; no radio group is a checklist; and the form has at least one checkbox group.
+ * Why a docked form's option layout is not the list one, empty when it is: every checkbox and radio group's rows sit
+ * in `ul.agent-prompt-checklist`, stacked one per line, with no row border, a transparent row background and every
+ * input visible; and the form has at least one checkbox group.
  */
 export function checklistProblems(fields) {
   const problems = fields.some((field) => field.layout?.kind === 'checkbox') ? [] : ['no checkbox group']
   for (const { legend, layout } of fields) {
-    if (layout?.kind === 'radio' && layout.hasChecklist) problems.push(`${legend}: a radio group drawn as a checklist`)
-    if (layout?.kind === 'checkbox') problems.push(...checkboxGroupProblems(legend, layout))
+    if (layout?.kind === 'checkbox' || layout?.kind === 'radio') problems.push(...optionGroupProblems(legend, layout))
   }
   return problems
 }
 
-/** Throws unless every checkbox group of the form `state` reads as a checklist; returns the layouts checked. */
+/** Throws unless every option group of the form `state` reads as a list; returns the layouts checked. */
 function assertChecklists(state, when) {
   const problems = checklistProblems(state.fields)
-  if (problems.length > 0) throw new Error(`The form ${when} is not drawn as checklists: ${problems.join('; ')}`)
+  if (problems.length > 0) throw new Error(`The form ${when} is not drawn as lists: ${problems.join('; ')}`)
   return state.fields.map(({ legend, layout }) => ({ legend, ...layout }))
 }
 
@@ -4901,6 +5805,32 @@ const STEPS = {
   toggle: { name: 'toggle', run: toggle },
   'epic-agent': { name: 'epic-agent', run: epicAgent },
   quit: { name: 'quit', run: quitApp },
+  // Run only when named, with `--agent codex` (implied): the codex fake is the only connected agent (DM-1101, DM-1102).
+  // After codex-new-chat each drives its chat; codex-quit ends the run.
+  'codex-new-chat': { name: 'codex-new-chat', run: codexNewChat, codex: true, deadlineMs: 20_000 },
+  'codex-stream': { name: 'codex-stream', run: codexStream, codex: true, deadlineMs: 15_000 },
+  'codex-approval': { name: 'codex-approval', run: codexApproval, codex: true, deadlineMs: 20_000 },
+  'codex-question': { name: 'codex-question', run: codexQuestion, codex: true, deadlineMs: 15_000 },
+  'codex-stop': { name: 'codex-stop', run: codexStop, codex: true, deadlineMs: 15_000 },
+  'codex-steer': { name: 'codex-steer', run: codexSteer, codex: true, deadlineMs: 15_000 },
+  'codex-model': { name: 'codex-model', run: codexModel, codex: true, deadlineMs: 20_000 },
+  'codex-toggle': {
+    codex: true,
+    phases: [
+      { name: 'codex-toggle gui', run: codexToggleChat, deadlineMs: 20_000 },
+      { name: 'codex-toggle terminal', run: codexToggleTerminal, deadlineMs: 20_000 },
+      { name: 'codex-toggle back', run: codexToggleBack, deadlineMs: 20_000 }
+    ]
+  },
+  'codex-quit': { name: 'codex-quit', run: codexQuit, codex: true, deadlineMs: 20_000 },
+  // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
+  // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
+  'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
+  'live-codex-chat': { name: 'live-codex-chat', run: liveChat, codex: true, live: true, deadlineMs: 8 * 60_000 },
+  'live-codex-containment': { name: 'live-codex-containment', run: liveContainment, codex: true, live: true, deadlineMs: 3 * 60_000 },
+  'live-codex-capabilities': { name: 'live-codex-capabilities', run: liveCapabilities, codex: true, live: true, deadlineMs: 8 * 60_000 },
+  'live-codex-toggle': { name: 'live-codex-toggle', run: liveToggle, codex: true, live: true, deadlineMs: 3 * 60_000 },
+  'live-codex-quit': { name: 'live-codex-quit', run: liveQuit, codex: true, live: true, deadlineMs: 60_000 },
   'restart-resume': {
     phases: [
       { name: 'restart-resume seed', run: restartSeed },
@@ -5043,6 +5973,8 @@ function preserveLogs(session) {
   if (existsSync(log)) copyFileSync(log, join(session.out, 'fake-agent.jsonl'))
   const controls = session.env.FAKE_AGENT_CONTROL_LOG
   if (controls && existsSync(controls)) copyFileSync(controls, join(session.out, 'fake-controls.jsonl'))
+  // The live run's frames, masked as the tap wrote them.
+  if (session.live !== null && existsSync(session.live.tapLog)) copyFileSync(session.live.tapLog, join(session.out, 'live-codex-frames.jsonl'))
 }
 
 function removeIsolatedState(session) {
@@ -5051,11 +5983,22 @@ function removeIsolatedState(session) {
   return { removed: session.root }
 }
 
+/** Refuses a codex step without `--agent codex`, and any step but `ready` and the codex ones with it. */
+function refuseCodexKind(keys, agent) {
+  const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)]
+  const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key) && !STEPS[key].live) : []
+  if (notCodex.length > 0) throw new Error(`--agent codex runs only ${codexSteps.join(', ')}; ${notCodex.join(', ')} drive another fake.`)
+  const codex = agent === 'codex' ? [] : keys.filter((key) => STEPS[key].codex)
+  if (codex.length > 0) throw new Error(`${codex.join(', ')} drive the codex fake: use --agent codex.`)
+}
+
 /**
  * Refuses the steps the selected fake cannot drive: Claude-only ones with the omp fake, Skitarii ones with the claude
- * fake. Browser steps run on the claude default (browser-skitarii starts its own Skitarii chat), so never with `--agent omp`.
+ * fake, and codex ones with any other (`refuseCodexKind`). Browser steps run on the claude default (browser-skitarii
+ * starts its own Skitarii chat), so never with `--agent omp`.
  */
 function refuseOtherKind(keys, agent) {
+  refuseCodexKind(keys, agent)
   const browser = agent === 'omp' ? keys.filter((key) => STEPS[key].browser) : []
   if (browser.length > 0) throw new Error(`${browser.join(', ')} run on the claude default: leave out --agent omp.`)
   const ompSteps = [...OMP_STEPS, ...Object.keys(STEPS).filter((key) => STEPS[key].skitarii && !STEPS[key].browser)]
@@ -5066,44 +6009,66 @@ function refuseOtherKind(keys, agent) {
 }
 
 /**
- * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair and antics ones
- * (only OMP_STEPS for `--agent omp`); unknown ones are refused, as are those the selected fake cannot drive. A list
- * that neither starts the app nor names `ready` gets `ready` first.
+ * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics and codex
+ * ones (only OMP_STEPS for `--agent omp`, every codex step for `--agent codex`); unknown ones are refused, as are those
+ * the selected fake cannot drive. A list that neither starts the app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics
-  const keys = requested?.split(',') ?? (agent === 'omp' ? OMP_STEPS : Object.keys(STEPS).filter((key) => !named(key)))
+  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex
+  const fakeCodex = Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)
+  const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? fakeCodex : Object.keys(STEPS).filter((key) => !named(key))
+  const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
   refuseOtherKind(keys, agent)
   return APP_STARTING_STEPS.includes(keys[0]) || keys.includes('ready') ? keys : ['ready', ...keys]
 }
 
-/** `--agent`, else `omp` when a coord, model or other Skitarii step is named (they run Skitarii chats), else `claude`. */
+/** `--agent`, else `codex` when a codex step is named, `omp` when a coord, model or other Skitarii step is (they run Skitarii chats), else `claude`. */
 function agentOf(argv, requested) {
-  const skitarii = requested?.split(',').some((key) => STEPS[key]?.skitarii && !STEPS[key].browser) ?? false
-  const agent = argv.includes('--agent') ? argv[argv.indexOf('--agent') + 1] : skitarii ? 'omp' : 'claude'
-  if (!AGENT_KINDS.includes(agent)) throw new Error(`--agent takes ${AGENT_KINDS.join(' or ')}, not ${agent ?? 'nothing'}.`)
+  const named = (test) => requested?.split(',').some((key) => STEPS[key] !== undefined && test(STEPS[key])) ?? false
+  const implied = named((step) => step.codex) ? 'codex' : named((step) => step.skitarii && !step.browser) ? 'omp' : 'claude'
+  const agent = argv.includes('--agent') ? argv[argv.indexOf('--agent') + 1] : implied
+  if (!AGENT_KINDS.includes(agent)) throw new Error(`--agent takes ${AGENT_KINDS.join(', ')}, not ${agent ?? 'nothing'}.`)
   return agent
 }
 
+/**
+ * `--live` runs the live Codex steps on the person's real Codex, and only them: the live steps need it, and it takes
+ * no fake step (both refused otherwise). Without `--steps` it runs every live step, in order.
+ */
+export function liveKeys(keys, live) {
+  const liveSteps = keys.filter((key) => STEPS[key].live)
+  if (!live && liveSteps.length > 0) throw new Error(`${liveSteps.join(', ')} run the person's real Codex: add --live.`)
+  const other = keys.filter((key) => key !== 'ready' && !STEPS[key].live)
+  if (live && other.length > 0) throw new Error(`--live runs only the live-codex steps; ${other.join(', ')} drive a fake.`)
+  return keys
+}
+
+/**
+ * `--live-rehearse` runs every live step (with `--live`'s rules) on the fake codex instead of the person's Codex: the
+ * same code paths, with the fake found as `codex` on PATH, the isolated CODEX_HOME, and commands that really run.
+ */
 export function parseArgs(argv) {
   const value = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
   const out = value('--out')
   if (!out) {
-    throw new Error(`Usage: node scripts/e2e-agent-chat.mjs --out <dir> [--exe <packaged app exe>] [--agent ${AGENT_KINDS.join('|')}] [--steps ${Object.keys(STEPS).join(',')}]`)
+    throw new Error(`Usage: node scripts/e2e-agent-chat.mjs --out <dir> [--exe <packaged app exe>] [--agent ${AGENT_KINDS.join('|')}] [--live|--live-rehearse] [--steps ${Object.keys(STEPS).join(',')}]`)
   }
   if (argv.includes('--exe') && !value('--exe')) throw new Error('--exe needs the path of a packaged app executable.')
-  const requested = value('--steps')
+  const rehearse = argv.includes('--live-rehearse')
+  if (rehearse && argv.includes('--live')) throw new Error('--live and --live-rehearse are one or the other: the person\'s Codex, or its rehearsal on the fake.')
+  const live = rehearse || argv.includes('--live')
+  const requested = value('--steps') ?? (live ? Object.keys(STEPS).filter((key) => STEPS[key].live).join(',') : undefined)
   const agent = agentOf(argv, requested)
   const exe = value('--exe')
-  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys: stepKeys(requested, agent) }
+  return { out: resolve(out), exe: exe === undefined ? null : resolve(exe), agent, keys: liveKeys(stepKeys(requested, agent), live), rehearse }
 }
 
 async function main(argv) {
-  const { out, exe, agent, keys } = parseArgs(argv)
+  const { out, exe, agent, keys, rehearse } = parseArgs(argv)
   mkdirSync(out, { recursive: true })
-  const session = createSession(out, exe, agent, keys)
+  const session = createSession(out, exe, agent, { keys, rehearse })
   const steps = []
   try {
     await runSteps(session, keys, steps)

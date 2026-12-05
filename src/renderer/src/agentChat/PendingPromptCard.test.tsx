@@ -80,18 +80,29 @@ it('clips escalation reason and summary as inert text, with no line when off', a
 
 it.each(['  preserve\n whitespace  ', ''])('sends explicit free text verbatim: %j', async (text) => {
   const { api } = await mount(question)
-  fireEvent.change(screen.getByRole('textbox', { name: 'Other' }), { target: { value: text } })
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Other' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Other answer' }), { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
   await settle()
   expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'question', optionId: 'text', text }]])
 })
 
 it('does not infer free text from labels and preserves opaque choice ids', async () => {
   const { api } = await mount({ ...question, options: [{ id: 'option_7', label: 'Other' }] })
-  expect(screen.queryByRole('textbox', { name: 'Other' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+  expect(within(screen.getByRole('alertdialog')).queryByRole('textbox')).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Other' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
   await settle()
   expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'question', optionId: 'option_7' }]])
+})
+
+it('shows a question that takes only text as its box alone and sends the text', async () => {
+  const { api } = await mount({ ...question, options: [{ id: 'text', label: 'Your answer' }] })
+  expect(screen.queryByRole('radio')).toBeNull()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'Medium' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'question', optionId: 'text', text: 'Medium' }]])
 })
 
 it('keeps composer focus on prompt arrival and Enter sends only a message', async () => {
@@ -109,14 +120,14 @@ it('keeps composer focus on prompt arrival and Enter sends only a message', asyn
 
 it('fences repeated clicks synchronously and disables every answer control in flight', async () => {
   const { api } = await mount(question)
+  fireEvent.click(screen.getByRole('radio', { name: 'Small' }))
   const hold = api.hold('answer')
-  const button = screen.getByRole('button', { name: 'Submit answer' })
+  const button = screen.getByRole('button', { name: 'Submit' })
   fireEvent.click(button)
   fireEvent.click(button)
   expect(api.callsOf('answer')).toHaveLength(1)
   const card = screen.getByRole('alertdialog')
-  for (const control of within(card).getAllByRole('button')) expect(control).toHaveProperty('disabled', true)
-  expect(within(card).getByRole('textbox')).toHaveProperty('disabled', true)
+  for (const control of card.querySelectorAll('button, input, textarea')) expect(control.matches(':disabled')).toBe(true)
   await act(async () => { hold.resolve(); await settle() })
 })
 
@@ -134,13 +145,13 @@ it.each(['stale_prompt', 'operation_unavailable', 'success'] as const)('isolates
   const hold = api.hold('answer')
   fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
   emit(question)
-  expect(screen.getByRole('button', { name: 'Small' })).toHaveProperty('disabled', false)
+  expect(screen.getByRole('radio', { name: 'Small' })).toHaveProperty('disabled', false)
   if (result !== 'success') api.failures.answer = { code: result, message: 'Old answer failed' }
   await act(async () => { hold.resolve(); await settle() })
   expect(screen.getByRole('alertdialog', { name: 'Which approach?' })).toBeTruthy()
   expect(screen.queryByText('Old answer failed')).toBeNull()
   expect(screen.queryByText('This prompt is no longer available.')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Small' })).toHaveProperty('disabled', false)
+  expect(screen.getByRole('radio', { name: 'Small' })).toHaveProperty('disabled', false)
 })
 
 it('keeps a failed answer available with bounded plain-text notice', async () => {
@@ -244,13 +255,44 @@ it('keeps the selection and shows the error inline when the answer fails', async
   ])
 })
 
-it('keeps one-click answers for a single question and shows its progress', async () => {
+/** A radio list's lines: per `li` its radio's state and label, then the Other box's name and text when it holds one. */
+function radioLines(list: Element): string[] {
+  return [...list.children].map((line) => {
+    const radio = line.querySelector<HTMLInputElement>(':scope > label.agent-prompt-check > input[type="radio"]')
+    const box = line.querySelector<HTMLTextAreaElement>(':scope > .agent-prompt-other > textarea')
+    const row = `${radio?.checked ? '(o)' : '( )'} ${line.querySelector('.agent-prompt-check-label')?.textContent}`
+    return box ? `${row} / ${box.getAttribute('aria-label')}: ${box.value}` : row
+  })
+}
+
+it('shows a single question as a radio list with one Submit, its progress above, and sends the picked option', async () => {
   const { api } = await mount({ ...question, progress: { index: 2, total: 3 } })
   expect(screen.getByText('Question 2 of 3').closest('.agent-prompt-submit')).toBeNull()
   expect(screen.queryByRole('checkbox')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Small' }))
+  const list = screen.getByRole('alertdialog').querySelector('ul.agent-prompt-checklist') as HTMLUListElement
+  expect(list.getAttribute('role')).toBe('list')
+  expect(radioLines(list)).toEqual(['( ) Small', '( ) Other / Other answer: '])
+  expect(within(screen.getByRole('alertdialog')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Submit'])
+  expect(submitButton().disabled).toBe(true)
+  fireEvent.click(screen.getByText('Small'))
+  expect(radioLines(list)).toEqual(['(o) Small', '( ) Other / Other answer: '])
+  fireEvent.click(submitButton())
   await settle()
   expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'question', optionId: 'option_0' }]])
+})
+
+it('picks a single question\'s Other when its box is typed in, and back to an option when one is clicked', async () => {
+  const { api } = await mount({ ...question, options: [{ id: 'option_0', label: 'Small' }, { id: 'option_1', label: 'Large' }, { id: 'text', label: 'Other' }] })
+  const list = screen.getByRole('alertdialog').querySelector('ul.agent-prompt-checklist') as HTMLUListElement
+  fireEvent.click(screen.getByRole('radio', { name: 'Large' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Other answer' }), { target: { value: 'Medium' } })
+  expect(radioLines(list)).toEqual(['( ) Small', '( ) Large', '(o) Other / Other answer: Medium'])
+  fireEvent.click(screen.getByRole('radio', { name: 'Small' }))
+  expect(radioLines(list)).toEqual(['(o) Small', '( ) Large', '( ) Other / Other answer: Medium'])
+  fireEvent.click(screen.getByRole('radio', { name: 'Other' }))
+  fireEvent.click(submitButton())
+  await settle()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'question', optionId: 'text', text: 'Medium' }]])
 })
 
 it('shows the next question of an ask as a new step with nothing checked', async () => {
@@ -501,18 +543,50 @@ it('heads a one-question form with its legend alone', async () => {
   expect(within(card).getByRole('group', { name: 'Which region?' })).toBeTruthy()
 })
 
-it('renders a form\'s checkbox group as a checklist with its defaults ticked and Other last, and leaves radio groups as they are', async () => {
+it('renders a form\'s checkbox and radio groups as lists sharing one structure, with their defaults and Other last', async () => {
   const withOther = { ...form, form: { fields: [{ ...form.form!.fields[0], text: 'other' as const }, ...form.form!.fields.slice(1)] } }
   await mount(withOther)
   const lists = document.querySelectorAll('ul.agent-prompt-checklist')
-  expect(lists).toHaveLength(1)
-  expect(lists[0].closest('fieldset')).toBe(group('Which letters?'))
-  expect(lists[0].getAttribute('role')).toBe('list')
-  expect(checklistLines(lists[0])).toEqual(['[x] Alpha', '[ ] Bravo', '[x] Charlie', '[ ] Delta', 'Other: '])
-  for (const row of lists[0].querySelectorAll('label.agent-prompt-check')) {
-    expect(row.firstElementChild?.matches('input[type="checkbox"]')).toBe(true)
+  expect([...lists].map((list) => list.closest('fieldset'))).toEqual([group('Which letters?'), group('Which region?')])
+  for (const list of lists) {
+    expect(list.getAttribute('role')).toBe('list')
+    expect([...list.children].every((line) => line.tagName === 'LI')).toBe(true)
   }
-  expect(group('Which region?').querySelector('.agent-prompt-checklist, ul, li')).toBeNull()
-  expect(within(group('Which region?')).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual(['EU', 'US', 'APAC', 'Other'])
+  expect(checklistLines(lists[0])).toEqual(['[x] Alpha', '[ ] Bravo', '[x] Charlie', '[ ] Delta', 'Other: '])
+  expect(radioLines(lists[1])).toEqual(['(o) EU', '( ) US', '( ) APAC', '( ) Other / Other answer: '])
+  for (const [list, type] of [[lists[0], 'checkbox'], [lists[1], 'radio']] as const) {
+    for (const row of list.querySelectorAll('label.agent-prompt-check')) expect(row.firstElementChild?.matches(`input[type="${type}"]`)).toBe(true)
+  }
+  // Native radios sharing one name: the browser's arrow keys move within the group.
+  expect(new Set(within(group('Which region?')).getAllByRole('radio').map((radio) => (radio as HTMLInputElement).name)).size).toBe(1)
   expect(within(screen.getByRole('alertdialog')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Submit'])
+})
+
+it('wraps option labels of up to 300 characters in full, descriptions under them, in every single-choice and multi-select group', async () => {
+  const long = (word: string, length: number) => `${word} `.repeat(length).slice(0, length)
+  const labels = [long('Alpha', 160), long('Bravo', 300), long('Charlie', 155), long('Delta', 151)]
+  const fields = [
+    { id: 'first', title: 'First?', multi: false, text: 'none' as const, options: [
+      { id: 'A', label: labels[0], description: 'First letter', preselected: true }, { id: 'B', label: labels[1] }
+    ] },
+    { id: 'second', title: 'Second?', multi: false, text: 'other' as const, options: [{ id: 'C', label: labels[2] }, { id: 'D', label: labels[3] }] },
+    { id: 'letters', title: 'Letters?', multi: true, text: 'none' as const, options: [{ id: 'E', label: labels[1] }, { id: 'F', label: 'Foxtrot' }] }
+  ]
+  const { api } = await mount({ ...form, form: { fields } })
+  const lists = document.querySelectorAll('ul.agent-prompt-checklist')
+  expect(lists).toHaveLength(3)
+  expect(radioLines(lists[0])).toEqual([`(o) ${labels[0]}`, `( ) ${labels[1]}`])
+  expect(radioLines(lists[1])).toEqual([`( ) ${labels[2]}`, `( ) ${labels[3]}`, '( ) Other / Other answer: '])
+  expect(checklistLines(lists[2])).toEqual([`[ ] ${labels[1]}`, '[ ] Foxtrot'])
+  expect(document.body.textContent).not.toContain('…')
+  expect(lists[0].querySelector('.agent-prompt-check-label + .agent-prompt-check-description')?.textContent).toBe('First letter')
+  expect(screen.getByText('2 of 3 answered')).toBeTruthy()
+  fireEvent.change(within(group('Second?')).getByRole('textbox', { name: 'Other answer' }), { target: { value: 'Echo' } })
+  expect(radioLines(lists[1]).at(-1)).toBe('(o) Other / Other answer: Echo')
+  expect(screen.getByText('3 of 3 answered')).toBeTruthy()
+  fireEvent.click(submitButton())
+  await settle()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'form-1', fields: [
+    { fieldId: 'first', optionIds: ['A'] }, { fieldId: 'second', optionIds: [], text: 'Echo' }, { fieldId: 'letters', optionIds: [] }
+  ] }]])
 })

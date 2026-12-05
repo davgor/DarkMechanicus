@@ -27,6 +27,7 @@ import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { disposeBeforeQuit } from '../quitDisposal'
 import { gate, settle, startTerminal, terminalRig, type TerminalRig } from '../terminals/__mocks__/terminalSessionsRig'
 import { agentChatRig } from './__mocks__/agentChatRig'
+import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
 import { createAgentChatHandlers, registerAgentChatIpc } from './agentChatIpc'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type ArbiterWiring } from './agentChatWiring'
 
@@ -39,16 +40,17 @@ const TRUSTED = { sender: SENDER, senderFrame: { url: `${APP_URL}/`, parent: nul
 /** One app: the terminals and the GUI over one store, wired as bootstrap wires them, with the guarded handlers. */
 function app(
   dialog: (window: unknown, options: MessageBoxOptions) => Promise<{ response: number }> = async () => ({ response: 0 }),
-  arbiterOverrides: Partial<ArbiterWiring> = {}, attentionOverrides: Partial<AgentChatAttention> = {}
+  arbiterOverrides: Partial<ArbiterWiring> = {}, attentionOverrides: Partial<AgentChatAttention> = {},
+  { kind = 'claude', fixture }: { kind?: 'claude' | 'codex'; fixture?: string } = {}
 ) {
   // The rig builds the GUI manager; it reaches the terminals and the Magos gate only through what `wireAgentChats` hands its factory.
   let owned: AgentChatOwnerDeps | undefined
-  const gui = agentChatRig('claude', {
+  const gui = agentChatRig(kind, {
     terminalLive: ref => owned!.terminalLive(ref), terminalOwner: ref => owned!.terminalOwner(ref),
     stopTerminal: (ref, generation) => owned!.stopTerminal(ref, generation), onChatChanged: ref => owned!.onChatChanged(ref),
     arbitrate: input => owned!.arbitrate(input), ticketKeyOfAttempt: (folder, attemptId) => owned!.ticketKeyOfAttempt(folder, attemptId),
     onAttention: event => owned!.onAttention(event)
-  })
+  }, fixture)
   const arbiter: ArbiterWiring = {
     settings: () => DEFAULT_NOTIFICATION_SETTINGS, arbiterReads: () => { throw new Error('No workspace in this test.') },
     bindings: gui.deps.bindings, allowedRoots: async () => [], platform: process.platform, env: gui.env, arbiterRoot: join(gui.root, 'arbiter'),
@@ -74,19 +76,19 @@ function app(
   const handlers = createAgentChatHandlers({
     registry: { resolve: path => path === gui.repo ? path : null },
     sessions: wiring.agentChats,
-    confirmTerminalStop: nativeTerminalStopConfirmation<unknown, unknown>({ windowFor: sender => sender === SENDER ? WINDOW : null, showMessageBox }),
+    confirmTerminalStop: nativeTerminalStopConfirmation<unknown, unknown>({ windowFor: sender => sender === SENDER ? WINDOW : null, showMessageBox, agentKind: chat => gui.deps.agentFor(chat.agent)?.kind }),
     models: { chatModels: async () => [], catalogModels: async () => [] },
     evidence: { chats: gui.store, chatImages: gui.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } }
   })
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)
   const invoke = async <T>(channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<T>
-  const terminalChat = (): ChatRecord => gui.store.createChat({ folder: gui.repo, agent: 'claude', model: null, role: 'worker', allowSave: false, surface: 'terminal' })
+  const terminalChat = (): ChatRecord => gui.store.createChat({ folder: gui.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal' })
   return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned! }
 }
 
 let current: ReturnType<typeof app> | undefined
-function open(dialog?: Parameters<typeof app>[0], arbiter?: Parameters<typeof app>[1], attention?: Parameters<typeof app>[2]): ReturnType<typeof app> {
-  current = app(dialog, arbiter, attention)
+function open(dialog?: Parameters<typeof app>[0], arbiter?: Parameters<typeof app>[1], attention?: Parameters<typeof app>[2], gui?: Parameters<typeof app>[3]): ReturnType<typeof app> {
+  current = app(dialog, arbiter, attention, gui)
   return current
 }
 afterEach(async () => {
@@ -695,5 +697,77 @@ describe('agent chat preload bridge', () => {
     expect(invoked).toEqual([...state.listeners.keys()].sort())
     expect([...invoked, ...listened].sort()).toEqual(Object.values(AGENT_CHAT_CHANNELS).sort())
     expect(listened).toEqual([AGENT_CHAT_CHANNELS.event])
+  })
+})
+
+describe('agent chat wiring: a legacy terminal Codex chat switching to the GUI', () => {
+  /** A Codex chat its terminal started: no thread id, which the Codex terminal never learns. */
+  const legacyChat = (state: ReturnType<typeof app>): ChatRecord =>
+    state.gui.store.updateChat(state.terminalChat(), { sessionStarted: true })
+
+  it('asks first with no terminal running, saying a new Codex thread starts and the terminal history does not carry over', async () => {
+    const answers = [0, 1]
+    const state = open(async () => ({ response: answers.shift()! }), {}, {}, { kind: 'codex' }), chat = legacyChat(state)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setSurface, surfaceRequest(state, chat))).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    const [window, options] = state.showMessageBox.mock.calls[0]
+    expect(window).toBe(WINDOW)
+    expect(options).toMatchObject({ buttons: ['Cancel', 'Start new thread and switch'], defaultId: 0, cancelId: 0 })
+    expect(`${options.message} ${options.detail}`).toMatch(/new Codex thread[\s\S]*terminal history does not carry over/)
+    expect(state.gui.store.getChat(chat)!.surface).toBe('terminal')
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setSurface, surfaceRequest(state, chat))).toMatchObject({ ok: true, data: { surface: 'gui' } })
+    await state.wiring.agentChats.start(chat)
+    const frames = state.gui.writes.map(line => JSON.parse(line) as { method?: string })
+    expect([frames.some(frame => frame.method === 'thread/start'), frames.some(frame => frame.method === 'thread/resume')]).toEqual([true, false])
+  })
+})
+
+describe('agent chat wiring: a Codex GUI chat ends with its whole process tree', () => {
+  /** A Codex app-server that ignores stdin EOF and runs a child, as the probe saw: only the tree kill ends both. */
+  function codexApp() {
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm codex wiring tree ')))
+    const { fixture, log } = lingeringCodex(directory)
+    const state = open(undefined, {}, {}, { kind: 'codex', fixture })
+    const chat = state.gui.newChat()
+    return { state, chat, log, directory, tree: () => codexTreePids(log).map(alive) }
+  }
+
+  it('on quit', async () => {
+    const { state, chat, directory, tree } = codexApp()
+    try {
+      await state.wiring.agentChats.start(chat)
+      expect(tree()).toEqual([true, true])
+      await state.wiring.dispose()
+      expect([tree(), state.wiring.agentChats.isLive(chat), state.gui.revoked]).toEqual([[false, false], false, ['grant-1']])
+    } finally { removeScratch(directory) }
+  })
+
+  it('on untrack', async () => {
+    const { state, chat, directory, tree } = codexApp()
+    try {
+      await state.wiring.agentChats.start(chat)
+      const seen: unknown[] = []
+      await releasingChatOwners(state.terminals.sessions, state.wiring.agentChats).releaseFolder(state.gui.repo, async () => { seen.push(tree()) })
+      expect([seen, state.wiring.agentChats.isLive(chat)]).toEqual([[[false, false]], false])
+    } finally { removeScratch(directory) }
+  })
+
+  it('on agent removal', async () => {
+    const { state, chat, directory, tree } = codexApp()
+    try {
+      await state.wiring.agentChats.start(chat)
+      await releasingChatOwners(state.terminals.sessions, state.wiring.agentChats).endAgent('codex')
+      expect([tree(), state.gui.revoked, state.wiring.agentChats.isLive(chat)]).toEqual([[false, false], ['grant-1'], false])
+    } finally { removeScratch(directory) }
+  })
+
+  it('on chat deletion', async () => {
+    const { state, chat, directory, tree } = codexApp()
+    try {
+      await state.wiring.agentChats.start(chat)
+      const seen: unknown[] = []
+      const records = { deleteChat: async (ref: ChatRef) => { seen.push(tree()); state.gui.store.deleteChat(ref) } }
+      await endingAgentChats(records, state.terminals.sessions, state.wiring.agentChats).deleteChat(chat)
+      expect([seen, state.gui.store.getChat(chat)]).toEqual([[[false, false]], null])
+    } finally { removeScratch(directory) }
   })
 })

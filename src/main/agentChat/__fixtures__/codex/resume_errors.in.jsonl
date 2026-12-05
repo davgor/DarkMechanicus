@@ -1,0 +1,5 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/resume","params":{"threadId":"01a237c7-a863-7f73-9160-82ca45e22707","cwd":"C:/fixture","excludeTurns":true}}
+{"id":3,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-000000000000","cwd":"C:/fixture"}}
+{"id":4,"method":"thread/resume","params":{"threadId":"not-a-thread-id","cwd":"C:/fixture"}}

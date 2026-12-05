@@ -105,10 +105,10 @@ for (const folder of ['/a', null]) {
       expect(screen.getByText('idle', { selector: '.agent-chat-status' })).toBeTruthy()
     })
 
-    it('does not offer GUI for unsupported agent kinds', async () => {
+    it('offers GUI for a Codex chat on its terminal', async () => {
       await open(folder, 'terminal', 'codex')
       expect(screen.getByTestId('terminal-host')).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'GUI' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'GUI' })).toBeTruthy()
     })
   })
 }

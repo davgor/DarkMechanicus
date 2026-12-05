@@ -44,10 +44,12 @@ export interface ArbitrationInput {
 type NeverArbitrate = (input: ArbitrationInput) => boolean
 
 /**
- * OMP stays out until it is observed that `omp -p --no-tools` loads no MCP tools and reads a nonempty stdin, and an
- * MCP-disabling configuration exists (docs/reports/agent-chat-protocols.md § Arbiter). A supplied overlay path changes nothing.
+ * Only Claude is arbitrable, listed explicitly so a new GUI kind never becomes arbitrable by default. OMP stays out
+ * until it is observed that `omp -p --no-tools` loads no MCP tools and reads a nonempty stdin, and an MCP-disabling
+ * configuration exists (docs/reports/agent-chat-protocols.md § Arbiter); a supplied overlay path changes nothing.
+ * Codex prompts are never arbitrated.
  */
-const ARBITRABLE_KINDS: ReadonlySet<string> = new Set(GUI_PROTOCOL_KINDS.filter(kind => kind !== 'omp'))
+const ARBITRABLE_KINDS: ReadonlySet<string> = new Set(['claude'] satisfies ReadonlyArray<typeof GUI_PROTOCOL_KINDS[number]>)
 const MAX_DEPTH = 8
 /** The longest path component Linux (255 bytes) and Windows (255 UTF-16 units) accept; UTF-8 bytes bound both. */
 const MAX_NAME_BYTES = 255

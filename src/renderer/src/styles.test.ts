@@ -446,23 +446,25 @@ describe('the docked multi-select card beside the transcript', () => {
     expect(prompt.get('.agent-prompt-check-description')).toMatchObject({ 'white-space': 'nowrap', 'text-overflow': 'ellipsis' })
   })
 
-  it('draws a multi-select question as a checklist: bare stacked lines, no border, pill or fill, checked or not', () => {
+  it('draws every question\'s options, checkboxes and radios alike, as a list: bare stacked lines, no border, pill or fill', () => {
     expect(prompt.get('.agent-prompt-checklist')).toMatchObject({ margin: '0', padding: '0', 'list-style': 'none' })
+    // A form's radio groups are lists too: one column, no longer the grid of option cards.
     expect(prompt.get('.agent-prompt-field .agent-prompt-checklist')?.['grid-template-columns']).toBe('minmax(0, 1fr)')
-    for (const row of ['.agent-prompt-checklist .agent-prompt-check', '.agent-prompt-checklist .agent-prompt-check:has(input:checked)']) {
-      expect(prompt.get(row), row).toMatchObject({ border: '0', background: 'transparent' })
-    }
-    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check-text')?.['flex-direction']).toBe('column')
-    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:hover')?.background).toBe('var(--accent-soft)')
+    expect(prompt.get('.agent-prompt-field .agent-prompt-choices')).toBeUndefined()
+    expect([...prompt.keys()].filter((selector) => selector.includes('.agent-prompt-check') && selector.includes('input:checked'))).toEqual([])
+    const row = prompt.get('.agent-prompt-check') ?? {}
+    for (const property of ['border', 'border-color', 'background', 'outline']) expect(row[property], property).toBeUndefined()
+    expect(prompt.get('.agent-prompt-check-text')?.['flex-direction']).toBe('column')
+    expect(prompt.get('.agent-prompt-check:hover')?.background).toBe('var(--accent-soft)')
   })
 
-  it('shows a native checkbox of at least 16 px in the theme accent, with a keyboard focus ring on the box', () => {
-    const box = { ...prompt.get('.agent-prompt-check input'), ...prompt.get('.agent-prompt-checklist .agent-prompt-check input') }
+  it('shows a native checkbox or radio of at least 16 px in the theme accent, with a keyboard focus ring on the input', () => {
+    const box = prompt.get('.agent-prompt-check input') ?? {}
     expect(box.appearance).not.toBe('none')
     expect(parseFloat(box.width)).toBeGreaterThanOrEqual(16)
     expect(parseFloat(box.height)).toBeGreaterThanOrEqual(16)
     expect(box['accent-color']).toBe('var(--accent)')
-    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check input:focus-visible')).toMatchObject({ outline: '2px solid var(--accent)' })
-    expect(prompt.get('.agent-prompt-checklist .agent-prompt-check:has(input:focus-visible)')?.outline).toBe('none')
+    expect(prompt.get('.agent-prompt-check input:focus-visible')).toMatchObject({ outline: '2px solid var(--accent)' })
+    expect([...prompt.keys()].filter((selector) => selector.includes('.agent-prompt-check:has(input:focus-visible)'))).toEqual([])
   })
 })

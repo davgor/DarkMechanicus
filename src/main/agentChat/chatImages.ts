@@ -10,7 +10,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DomainError } from '../../core/errors'
 import { encodeBase32 } from '../../core/ids'
@@ -45,6 +45,8 @@ export interface ChatImages {
   putToolImage(ref: ChatImagesRef, bytes: Uint8Array): Promise<ToolImageRef>
   /** The image with that id in that chat's own directory; null for any other id or chat. */
   read(ref: ChatImagesRef, imageId: string): Promise<StoredChatImage | null>
+  /** Where the image with that id in that chat's own directory is kept (a Codex turn names its images by path); null for any other id or chat. */
+  path(ref: ChatImagesRef, imageId: string): string | null
   /** Removes every image of the chat. */
   deleteChat(ref: ChatImagesRef): void
 }
@@ -93,18 +95,22 @@ export function createChatImages(options: {
     await writePrivateFile(join(chatDir(options.root, ref, platform), `${id}.${EXTENSION[measured.mime]}`), buffer, 0o600)
     return { id, mime: measured.mime, width: measured.width, height: measured.height, bytes: buffer.byteLength }
   }
+  const located = (ref: ChatImagesRef, imageId: string): { path: string; mime: ChatImageMime }[] => {
+    if (!chatImageIdSchema.safeParse(imageId).success || !chatIdSchema.safeParse(ref.chatId).success) return []
+    const dir = chatDir(options.root, ref, platform)
+    return MIMES.map(mime => ({ path: join(dir, `${imageId}.${EXTENSION[mime]}`), mime }))
+  }
   return {
     put: async (ref, bytes) => store(ref, asBuffer(bytes), inspectImageBytes(bytes)),
     putToolImage: async (ref, bytes) => store(ref, asBuffer(bytes), inspectToolImageBytes(bytes)),
     read: async (ref, imageId) => {
-      if (!chatImageIdSchema.safeParse(imageId).success || !chatIdSchema.safeParse(ref.chatId).success) return null
-      const dir = chatDir(options.root, ref, platform)
-      for (const mime of MIMES) {
-        const bytes = await readIfPresent(join(dir, `${imageId}.${EXTENSION[mime]}`))
+      for (const { path, mime } of located(ref, imageId)) {
+        const bytes = await readIfPresent(path)
         if (bytes !== null) return { bytes, mime }
       }
       return null
     },
+    path: (ref, imageId) => located(ref, imageId).find(({ path }) => existsSync(path))?.path ?? null,
     deleteChat: (ref) => {
       rmSync(chatDir(options.root, ref, platform), { recursive: true, force: true })
     }

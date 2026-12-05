@@ -35,6 +35,22 @@ export const ANTICS_CAPTURES = Object.freeze([
   'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
   'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
 ])
+/**
+ * DM-1176's floor anchor states, each captured at 1024x768 and 1440x900: the floor on the composer with the transcript
+ * pane clear of the scene, in a folder chat and on the epic Agent tab, and again with a pending prompt docked over the
+ * composer while the scene runs.
+ */
+export const FLOOR_ANCHOR_CAPTURES = Object.freeze([
+  'antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked', 'antics-floor-anchor-docked-epic'
+])
+/** DM-1100's Codex model chip states, each captured at 1024x768 and 1440x900: the flat `model/list` menu open on GPT-6.2-Astra · Low, and reopened after choosing GPT-6.1 Terra at High. */
+export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-model-chosen'])
+/**
+ * DM-1103's Codex GUI chat states, each captured at 1024x768 and 1440x900: a streamed reply after a `shell` tool card,
+ * a docked command approval and a docked form of three questions. Its model chip open over the `model/list` catalog is
+ * DM-1100's `codex-model-picker`.
+ */
+export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -44,11 +60,13 @@ export const STATES = Object.freeze([
   'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
-  'question-checklist-long-1440', 'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
+  'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+  'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer',
   'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440',
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic',
+  ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -109,11 +127,14 @@ export function viewportOf(state, viewport = DEFAULT_VIEWPORT) {
 
 /**
  * The CSS media features a state is captured under, for CDP `Emulation.setEmulatedMedia`: a `-solid` state emulates
- * reduced transparency, an `antics-still` state reduced motion (never the person's own Windows setting), every other none.
+ * reduced transparency, an `antics-still` state reduced motion and every other Antics state no motion preference, so a
+ * running scene runs whatever the host's own Windows setting (one with animations off made every running state fail);
+ * every other state none. The harness emulates; it never changes the person's settings.
  */
 export function mediaOf(state) {
   if (state.endsWith('-solid')) return [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
-  return baseState(state) === 'antics-still' ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : []
+  if (baseState(state) === 'antics-still') return [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  return state.startsWith('antics-') || state.startsWith('epic-agent-dialog') ? [{ name: 'prefers-reduced-motion', value: 'no-preference' }] : []
 }
 
 /** Inherited variables that would change how Electron starts: `ELECTRON_RUN_AS_NODE=1` alone runs it as plain Node. */
@@ -171,7 +192,8 @@ const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'chat-watch-only', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance'
+  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
+  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -214,31 +236,62 @@ const GLASS_STAGE_CHECKS = [
 /** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
 export const VISIBLE_SHARE = 0.5
 /**
- * The cast's dooders not seen in the open floor band: under `VISIBLE_SHARE` visible, or with their feet outside it (behind
- * the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
+ * The cast's dooders not seen in the open floor space: under `VISIBLE_SHARE` visible, or with their feet outside it
+ * (behind the transcript glass, where a translucent pane reads as uncovered): each one's role, visible share and `inBand`.
  */
 const hiddenActors = (cast) => cast.filter((actor) => !(actor.visible >= VISIBLE_SHARE && actor.inBand === true))
   .map(({ role, visible, inBand }) => ({ role, visible, inBand }))
 /** Whether the floor band is open (a closed one, under the 240 px transcript rule, leaves the dooders behind the glass). */
 const bandOpen = (antics) => (antics?.band?.height ?? 0) > 0
-/** Dooders whose feet are below the band's bottom edge, behind the composer or a docked card. */
-const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.band.bottom + 1))
+/** The most the floor line may lie above what it rests on (the composer's top or a docked card's), in px (DM-1176). */
+export const FLOOR_ANCHOR_PX = 8
+/** Dooders whose feet are below the top of the composer or the card docked above it, behind them. */
+const sunkActors = (antics) => (antics?.cast ?? []).filter((actor) => !(actor.feet <= antics.floorEdge + 1))
   .map(({ role, feet }) => ({ role, feet }))
 /**
- * The floor band's checks: the floor line inside an open band (or on the composer's edge under a closed one), no dooder
- * behind the composer, and, with the band open, every dooder's feet in it and at least `VISIBLE_SHARE` of it visible. A
- * closed band skips that last check: the capture records it (`band.height` 0, each dooder `inBand: false`).
+ * The floor's checks (DM-1176): the floor line rests on the composer or the card docked above it (at most
+ * `FLOOR_ANCHOR_PX` above its top), no dooder behind them, and, with the band open, every dooder's feet in the open
+ * floor space under the transcript pane and at least `VISIBLE_SHARE` of it visible. A closed band skips that last check:
+ * the capture records it (`band.height` 0, each dooder `inBand: false`).
  */
 const BAND_CHECKS = [
-  ['the floor line lies inside the floor band (on its bottom edge when the band is closed)', (o) => o.antics?.band != null
-    && typeof o.antics.floorLine === 'number' && o.antics.floorLine <= o.antics.band.bottom
-    && (!bandOpen(o.antics) || o.antics.floorLine > o.antics.band.top), (o) => JSON.stringify([o.antics?.band, o.antics?.floorLine])],
-  ['every dooder stands in the floor band or above it, none behind the composer', (o) => o.antics?.band != null
+  [`the floor line rests on the composer or the card docked above it, at most ${FLOOR_ANCHOR_PX} px above its top`, (o) =>
+    typeof o.antics?.floorLine === 'number' && typeof o.antics.floorEdge === 'number'
+    && o.antics.floorLine <= o.antics.floorEdge && o.antics.floorEdge - o.antics.floorLine <= FLOOR_ANCHOR_PX,
+  (o) => JSON.stringify([o.antics?.floorLine, o.antics?.floorEdge])],
+  ['every dooder stands on the floor or above it, none behind the composer or a docked card', (o) => typeof o.antics?.floorEdge === 'number'
     && Array.isArray(o.antics.cast) && sunkActors(o.antics).length === 0, (o) => JSON.stringify(sunkActors(o.antics ?? {}))],
-  [`with the band open, the lead and every sub-agent stand in it, each at least ${VISIBLE_SHARE * 100}% visible`,
+  [`with the band open, the lead and every sub-agent stand under the transcript pane, each at least ${VISIBLE_SHARE * 100}% visible`,
     (o) => Array.isArray(o.antics?.cast) && o.antics.cast.length === o.antics.actors
       && (!bandOpen(o.antics) || hiddenActors(o.antics.cast).length === 0),
-    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])]
+    (o) => JSON.stringify([o.antics?.band, hiddenActors(o.antics?.cast ?? [])])],
+  ['the transcript pane ends above what its band opened for: every standing floor prop and floor dooder (tier props) or every floor dooder (tier dooders), 0 px overlap',
+    (o) => !bandOpen(o.antics) || (o.antics?.tier === 'props' ? o.antics.overlap === 0 : o.antics?.tier === 'dooders' && o.antics.dooderOverlap === 0),
+    (o) => JSON.stringify([o.antics?.band, o.antics?.tier, o.antics?.paneBottom, o.antics?.overlap, o.antics?.dooderOverlap])]
+]
+/**
+ * The floor anchor states' checks (DM-1176), over `BAND_CHECKS`: with nothing docked the band is open (tier props, or
+ * the DM-1084 dooder band where the pane would drop under 240 px), and the tier and overlap against the standing floor
+ * props are recorded for each cell (`overlap` is 0 only under tier props).
+ */
+const FLOOR_ANCHOR_CHECKS = [
+  ['the floor band is open with nothing docked, over the standing props or the dooders', (o) => bandOpen(o.antics)
+    && ['props', 'dooders'].includes(o.antics.tier), (o) => JSON.stringify([o.antics?.band, o.antics?.tier])],
+  ['the tier and the overlap against the standing floor props are recorded', (o) => typeof o.antics?.overlap === 'number'
+    && o.antics.floorProps > 0 && (o.antics.tier !== 'props' || o.antics.overlap === 0),
+  (o) => JSON.stringify([o.antics?.tier, o.antics?.paneBottom, o.antics?.overlap, o.antics?.floorProps, o.antics?.floorDooders])]
+]
+/**
+ * The docked floor anchor states' checks (DM-1176): a pending prompt card docks above the composer while the stage
+ * runs, and the floor moves onto the card's top without restarting the scene: the same dooder elements, the step
+ * counter carried on, the floor line higher than before.
+ */
+const FLOOR_DOCKED_CHECKS = [
+  ['a pending prompt card is docked above the composer', (o) => matches(o.cardHeading, /\S/) && o.anchorDock?.docked === true,
+    (o) => JSON.stringify([o.cardHeading, o.anchorDock])],
+  ['the floor moved up onto the docked card without restarting the scene: the same dooders, the step carried on', (o) =>
+    o.anchorDock?.sameActors === true && o.anchorDock.stepAfter > o.anchorDock.stepBefore
+    && o.anchorDock.floorAfter < o.anchorDock.floorBefore, (o) => JSON.stringify(o.anchorDock)]
 ]
 /** The Techmarine in the capture, or undefined. */
 const techmarineOf = (o) => (o.antics?.cast ?? []).find((actor) => actor.role === 'techmarine')
@@ -431,21 +484,34 @@ const IMAGE_RESULT_CHECKS = [
 ]
 /** The question-form state's questions as the card heads them: the checkbox group and the text field are optional. */
 const FORM_LEGENDS = ['Which databases? (optional)', 'Which region?', 'Anything else? (optional)']
-/** At 1440 the form shows every question and checked default without scrolling. */
-const formAllInView = (card) => JSON.stringify(card?.legendsInView) === JSON.stringify(FORM_LEGENDS) && card.fieldsScroll === false
+/**
+ * At 1440 the form shows its checkbox and radio questions and every checked default without scrolling to them; the
+ * radios stack one per line (DM-1178), so the last question may sit below the fold of the scrolling fields.
+ */
+const formAllInView = (card) => JSON.stringify(card?.legendsInView?.slice(0, 2)) === JSON.stringify(FORM_LEGENDS.slice(0, 2))
   && JSON.stringify(card.checkedInView) === '["SQLite","Postgres","US"]'
 /** At 1024 the fields scroll inside the card, the first question and its two defaults in view. */
 const formScrollsInCard = (card) => card?.legendsInView?.[0] === FORM_LEGENDS[0] && card.fieldsScroll === true
   && JSON.stringify(card.checkedInView?.slice(0, 2)) === '["SQLite","Postgres"]'
+/** The last question's text box after the fields scroll to their end: scrolled there when they scroll, then in view and usable. */
+const lastTextReachable = (card) => {
+  const box = card?.lastTextAfterScroll
+  return box != null && (card.fieldsScroll !== true || box.scrolled === true) && box.inside === true && box.enabled === true && box.takesFocus === true
+}
 
 /**
- * A checkbox group drawn as a checklist: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
- * border, a transparent row background and every checkbox visible.
+ * A checkbox or radio group drawn as a list: its rows in `ul.agent-prompt-checklist`, stacked one per line, with no row
+ * border, a transparent row background and every input visible.
  */
 const isChecklist = (group) => group?.layout === 'checklist' && group.rows > 0 && group.stacked === true && group.rowBorder === 0
   && JSON.stringify(group.rowBackgrounds) === '["rgba(0, 0, 0, 0)"]' && group.boxesVisible === true
-/** Exactly `count` checkbox groups, every one a checklist. */
+/** Exactly `count` groups, every one a list. */
 const checklists = (groups, count) => Array.isArray(groups) && groups.length === count && groups.every(isChecklist)
+/** The question-radio-list state's radio groups: three options (labels of 150+ characters), then two and Other. */
+const RADIO_LIST_ROWS = [3, 3]
+/** Every label shown in full: none cut, and each one longer than 150 characters wrapping to more than one line. */
+const labelsWrapInFull = (groups) => Array.isArray(groups) && groups.length === RADIO_LIST_ROWS.length && groups.every((group) =>
+  group.labels.length > 0 && group.labels.every((label) => label.clipped === false && (label.length <= 150 || label.lines > 1)))
 
 /**
  * The agent-tree state's shipped tree in document order, as [name, level, parent]: the Magos root, its live workers
@@ -521,6 +587,41 @@ function startModelChecks(label, dialog, model, effort) {
     (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.efforts])]
   ]
 }
+
+/** A Codex chat's `model/list` (the `models` golden) as the flat menu shows it, in its own order. */
+const CODEX_MODELS = ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna']
+
+/**
+ * A Codex chat's chip on `model` at `effort` with its menu open: one flat Codex group in `model/list` order, no More
+ * models, GPT-6.2-Sol marked default, `model` checked, Effort Low to Max (never Ultra) and no `codex/` prefix anywhere.
+ */
+function codexModelChecks(model, effort) {
+  return [
+    [`the chip reads ${model} · ${effort} just left of Send`, (o) => o.modelPicker?.chip === `${model} · ${effort}` && o.modelPicker?.beforeSend === true,
+      (o) => JSON.stringify([o.modelPicker?.chip, o.modelPicker?.beforeSend])],
+    MODEL_PICKER_CHECKS[1],
+    MODEL_PICKER_CHECKS[3],
+    ['one flat Codex group in model/list order and no More models', (o) => JSON.stringify(o.modelPicker?.groups)
+      === JSON.stringify([{ label: 'Codex', models: CODEX_MODELS }]) && o.modelPicker?.more === null, (o) => JSON.stringify([o.modelPicker?.groups, o.modelPicker?.more])],
+    ['GPT-6.2-Sol alone is marked default', (o) => JSON.stringify(o.modelPicker?.defaults) === '["GPT-6.2-Sol"]', (o) => JSON.stringify(o.modelPicker?.defaults)],
+    [`${model} is checked, with Effort ${effort} of Low to Max`, (o) => JSON.stringify(o.modelPicker?.checked) === JSON.stringify([model])
+      && JSON.stringify(o.modelPicker?.efforts) === JSON.stringify(EFFORTS.map((level) => ({ label: level, checked: level === effort }))),
+    (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.efforts])],
+    ['no codex/ prefix is shown', (o) => o.modelPicker?.codexPrefix === false, (o) => JSON.stringify(o.modelPicker?.codexPrefix)]
+  ]
+}
+
+/** DM-1103's Codex chat: the `shell` command its states show, the reply streamed in after it, and its three questions. */
+const CODEX_COMMAND = 'npm test -- src/renderer/src/agentChat'
+const CODEX_STREAM = 'All 148 chat tests passed, so nothing failed. The slowest file was AgentChat.test.tsx'
+const CODEX_QUESTIONS = ['Which colour do you prefer?', 'Which branch should the fix land on?', 'Which tests should run first?']
+/** The `shell` card of `CODEX_COMMAND` as the page reads it, its status pill reading `status`. */
+const codexShell = (status) => ({ name: 'Tool call: shell', summary: CODEX_COMMAND, status })
+/** Every Codex chat state: the composer's chip names Codex, and the closed model chip reads the goldens' GPT-6.2-Astra · Medium. */
+const CODEX_CHAT_CHECKS = [
+  ['the composer chip reads Magos · Codex and the model chip GPT-6.2-Astra · Medium',
+    (o) => o.codex?.agent === 'Magos · Codex' && o.codex.model === 'GPT-6.2-Astra · Medium', (o) => JSON.stringify([o.codex?.agent, o.codex?.model])]
+]
 
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
@@ -684,6 +785,12 @@ const STATE_CHECKS = {
     ...techmarineChecks('repairing', 'repair')],
   'antics-techmarine-fixed': [...anticsStageChecks('epic', VISIT_CAST, 'working fixed working waiting working'),
     ...techmarineChecks('fixed', 'salute')],
+  // DM-1176: the floor on the composer (or a docked card) and the transcript pane clear of the scene, on both surfaces.
+  'antics-floor-anchor': [...anticsStageChecks('folder', FOLDER_CAST, 'working working working working'), ...FLOOR_ANCHOR_CHECKS],
+  'antics-floor-anchor-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...FLOOR_ANCHOR_CHECKS],
+  'antics-floor-anchor-docked': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...FLOOR_DOCKED_CHECKS],
+  // The epic fixture's pending prompt leaves the Magos's node status as it was, so it keeps working (no needs-you wave).
+  'antics-floor-anchor-docked-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...FLOOR_DOCKED_CHECKS],
   'epic-agent-dialog': DIALOG_CHECKS,
   'agent-glass': GLASS_STAGE_CHECKS,
   'epic-agent-glass': [
@@ -774,15 +881,17 @@ const STATE_CHECKS = {
       (o) => JSON.stringify(o.formCard?.checked)],
     ['one enabled Submit, reading 3 of 3 answered', (o) => o.formCard?.submits === 1 && o.formCard.submitEnabled === true
       && o.formCard.count === '3 of 3 answered', (o) => JSON.stringify(o.formCard)],
-    ['at 1440 every question and checked default in view without scrolling; at 1024 the fields scroll inside the card with the first question and its defaults in view',
+    ['at 1440 the checkbox and radio questions and every checked default in view; at 1024 the fields scroll inside the card with the first question and its defaults in view',
       (o) => o.state?.endsWith('-1440') ? formAllInView(o.formCard) : formScrollsInCard(o.formCard),
       (o) => JSON.stringify([o.formCard?.legendsInView, o.formCard?.fieldsScroll, o.formCard?.checkedInView])],
     ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)],
+    ['the last (text) question reachable and answerable: once the fields are scrolled to their end its box sits inside them and the window, enabled and taking focus',
+      (o) => lastTextReachable(o.formCard), (o) => JSON.stringify([o.formCard?.fieldsScroll, o.formCard?.lastTextAfterScroll])],
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.formCard?.transcriptMin > 0
       && o.formCard?.transcriptHeight >= o.formCard?.transcriptMin, (o) => JSON.stringify(o.formCard)],
-    ['the checkbox group as a checklist (stacked one per line, no row border or background, every checkbox visible) and the radio group not one',
-      (o) => checklists(o.formCard?.checklists, 1) && o.formCard.radioChecklists === 0,
-      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioChecklists])]
+    ['the checkbox and radio groups as lists: stacked one per line, no row border or background, every input visible',
+      (o) => checklists(o.formCard?.checklists, 1) && checklists(o.formCard?.radioLists, 1),
+      (o) => JSON.stringify([o.formCard?.checklists, o.formCard?.radioLists])]
   ],
   'question-checklist-long': [
     ['a docked multi-select question of nine checklist lines with Other last, nothing checked, 0 selected and Submit disabled',
@@ -795,6 +904,32 @@ const STATE_CHECKS = {
     ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
       && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)]
   ],
+  'question-radio-list': [
+    ['one docked form of two single-choice questions and a checkbox group, every question answered',
+      (o) => o.formCard?.cards === 1 && JSON.stringify(o.formCard.kinds) === '["radio","radio","checkbox"]' && o.formCard.count === '3 of 3 answered'
+        && o.formCard.submits === 1 && o.formCard.submitEnabled === true, (o) => JSON.stringify(o.formCard)],
+    ['the first default and Other chosen, Vitest and Typecheck checked',
+      (o) => JSON.stringify(o.formCard?.checked?.[0]?.map((label) => label?.slice(0, 7))) === '["Land it"]' && JSON.stringify(o.formCard?.checked?.slice(1)) === '[["Other"],["Vitest","Typecheck"]]',
+      (o) => JSON.stringify(o.formCard?.checked)],
+    ['both radio groups as lists like the checklist: stacked one per line, no row border or background, every radio visible',
+      (o) => checklists(o.formCard?.radioLists, 2) && JSON.stringify(o.formCard.radioLists.map((group) => group.rows)) === JSON.stringify(RADIO_LIST_ROWS)
+        && checklists(o.formCard?.checklists, 1), (o) => JSON.stringify([o.formCard?.radioLists, o.formCard?.checklists])],
+    ['every option label in full: none cut with an ellipsis, the long ones wrapped', (o) => labelsWrapInFull(o.formCard?.radioLabels),
+      (o) => JSON.stringify(o.formCard?.radioLabels)],
+    ['the Other box last, under every option and indented to the labels', (o) => o.formCard?.radioLabels?.[1]?.otherLast === true
+      && Math.abs(o.formCard.radioLabels[1].otherIndent) <= 1, (o) => JSON.stringify(o.formCard?.radioLabels?.[1])],
+    ['Submit in view', (o) => o.formCard?.submitInView === true, (o) => JSON.stringify(o.formCard)]
+  ],
+  'question-single': [
+    ['a docked single question with its heading, step counter and one Submit, no answer buttons', (o) => o.singleCard?.heading === 'Which branch should the worker start from?'
+      && o.singleCard.progress === 'Question 1 of 2' && JSON.stringify(o.singleCard.buttons) === '["Submit"]', (o) => JSON.stringify(o.singleCard)],
+    ['its options as a radio list like the checklist: stacked one per line, no row border or background, every radio visible',
+      (o) => isChecklist(o.singleCard?.list) && o.singleCard.list.rows === 3, (o) => JSON.stringify(o.singleCard?.list)],
+    ['every label in full, the long one wrapped, and the Other box last, indented to the labels', (o) => labelsWrapInFull([o.singleCard, o.singleCard])
+      && o.singleCard.otherLast === true && Math.abs(o.singleCard.otherIndent) <= 1, (o) => JSON.stringify(o.singleCard)],
+    ['the first option chosen and Submit enabled', (o) => o.singleCard?.checked?.length === 1 && o.singleCard.checked[0]?.startsWith('The sprint integration branch')
+      && o.singleCard.submitEnabled === true, (o) => JSON.stringify(o.singleCard?.checked)]
+  ],
   'model-picker': [
     ...MODEL_PICKER_CHECKS,
     ['Claude and Codex groups list the latest of each line', (o) => JSON.stringify(o.modelPicker?.groups) === JSON.stringify(LATEST_MODELS),
@@ -802,6 +937,33 @@ const STATE_CHECKS = {
     ['Opus 5.5 is checked and a collapsed More models expander follows the groups', (o) => JSON.stringify(o.modelPicker?.checked) === '["Opus 5.5"]'
       && o.modelPicker?.more?.name === 'More models' && o.modelPicker?.more?.expanded === 'false',
     (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.more])]
+  ],
+  'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
+  'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
+  'codex-transcript': [
+    ...CODEX_CHAT_CHECKS,
+    ['the completed shell card of the test run', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Done')]),
+      (o) => JSON.stringify(o.codex?.tools)],
+    ['the final answer streaming in after it, with Stop in place of Send', (o) => o.codex?.stream === CODEX_STREAM && o.codex.stop === true
+      && o.codex.approvalButtons === null, (o) => JSON.stringify([o.codex?.stream, o.codex?.stop, o.codex?.approvalButtons])]
+  ],
+  'codex-approval': [
+    ...CODEX_CHAT_CHECKS,
+    ['the running shell card', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Running')]), (o) => JSON.stringify(o.codex?.tools)],
+    [`the docked card asks to run ${CODEX_COMMAND} with Allow, Allow for this chat and Deny`,
+      (o) => o.cardHeading === `The agent wants to run: ${CODEX_COMMAND}`
+        && JSON.stringify(o.codex?.approvalButtons) === '["Allow","Allow for this chat","Deny"]',
+      (o) => JSON.stringify([o.cardHeading, o.codex?.approvalButtons])]
+  ],
+  'codex-question': [
+    ...CODEX_CHAT_CHECKS,
+    ['one docked form of the three Codex questions, each a radio list answered, under one enabled Submit', (o) => o.formCard?.cards === 1
+      && o.formCard.heading === 'Answer 3 questions' && JSON.stringify(o.formCard.legends) === JSON.stringify(CODEX_QUESTIONS)
+      && JSON.stringify(o.formCard.kinds) === '["radio","radio","radio"]'
+      && JSON.stringify(o.formCard.checked) === '[["Red (Recommended)"],["The sprint branch"],["The chat tests"]]'
+      && o.formCard.count === '3 of 3 answered' && o.formCard.submits === 1 && o.formCard.submitEnabled === true,
+    (o) => JSON.stringify(o.formCard && [o.formCard.cards, o.formCard.heading, o.formCard.legends, o.formCard.kinds, o.formCard.checked,
+      o.formCard.count, o.formCard.submits, o.formCard.submitEnabled])]
   ],
   'model-picker-epic': [
     ...MODEL_PICKER_CHECKS,

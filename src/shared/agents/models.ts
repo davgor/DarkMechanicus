@@ -10,6 +10,7 @@
  * (`terminalLaunchSpec.ts`); Start run checks a typed one too, to say so before the run starts.
  */
 import type { AgentView } from '../desktop/api'
+import type { ThinkingLevel } from './chat'
 
 /** A model a built-in agent takes, as the model choice shows it. */
 export interface ModelOption {
@@ -80,6 +81,24 @@ export interface ChatModelOption {
   reasoning: boolean
   /** US dollars per million input tokens (`cost.input`); null when the catalog does not price it. */
   inputCost: number | null
+  /** Codex only: the model `model/list` flags as its default (`isDefault`). */
+  isDefault?: boolean
+  /** Codex only: the effort the model starts on (`defaultReasoningEffort`), when it is one of `efforts`. */
+  defaultEffort?: string
+}
+
+/**
+ * The provider a Codex catalog's options carry. Codex's `model/list` names no provider: this one keys the chip only,
+ * and the chat stores and sends the bare Codex model id (`codexModels.ts`).
+ */
+export const CODEX_PROVIDER = 'codex'
+
+/** Which app-side model catalog a chat of the agent has: Skitarii's (`ompModels.ts`) or Codex's `model/list` (`codexModels.ts`). */
+export type ChatModelCatalog = 'omp' | 'codex'
+
+/** The catalog behind a chat's model and effort chip; null for every chat without one, which gets no chip. */
+export function chatModelCatalog(kind: AgentView['kind'] | undefined): ChatModelCatalog | null {
+  return kind === 'omp' || kind === 'codex' ? kind : null
 }
 
 /** The models of one provider, under its display label. */
@@ -108,9 +127,9 @@ const REVISION = /^\d+(?:\.\d+)*$/
 /** A dated snapshot (`claude-haiku-4-5-20251001`): never featured, the undated id of its line stands for it. */
 const DATED_SNAPSHOT = /-\d{8}$/
 
-const PROVIDER_LABELS: Readonly<Record<string, string>> = { anthropic: 'Claude', 'openai-codex': 'Codex' }
+const PROVIDER_LABELS: Readonly<Record<string, string>> = { anthropic: 'Claude', 'openai-codex': 'Codex', [CODEX_PROVIDER]: 'Codex' }
 
-/** The provider as a picker shows it: Claude and Codex for OMP's two subscriptions, any other by its own name. */
+/** The provider as a picker shows it: Claude and Codex for OMP's two subscriptions and Codex's own list, any other by its own name. */
 export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider
 }
@@ -212,6 +231,45 @@ export function chatModelOption(value: unknown): ChatModelOption | null {
 export function chatModelOptions(catalog: unknown): ChatModelOption[] {
   const models = object(catalog).models
   return Array.isArray(models) ? models.map(chatModelOption).filter((option): option is ChatModelOption => option !== null) : []
+}
+
+/**
+ * The reasoning efforts every Codex model offers (`docs/reports/codex-app-server.md`, 11, golden `models`: low, medium,
+ * high, xhigh, max, ultra) that a chat's thinking level can name; `ultra` has no thinking level. Any other level
+ * (`off`, `minimal`) leaves Codex its default (`agentChatLaunch.ts`), and the model chip offers no other.
+ */
+export const CODEX_EFFORTS: Partial<Record<ThinkingLevel, true>> = { low: true, medium: true, high: true, xhigh: true, max: true }
+
+/** The advertised efforts a chat's thinking level can carry, in Codex's order; the rest are reported through `log`. */
+function codexEfforts(model: string, supported: unknown, log: (line: string) => void): ThinkingLevel[] {
+  const advertised = (Array.isArray(supported) ? supported : []).map((entry) => text(object(entry).reasoningEffort, MAX_NAME_CHARS)).filter(Boolean)
+  const offered = [...new Set(advertised.filter((effort): effort is ThinkingLevel => CODEX_EFFORTS[effort as ThinkingLevel] === true))]
+  const dropped = [...new Set(advertised.filter((effort) => !offered.includes(effort as ThinkingLevel)))]
+  if (dropped.length > 0) log(`Codex model ${model}: efforts not offered in the chat (no thinking level carries them): ${dropped.join(', ')}`)
+  return offered
+}
+
+/** One Codex `model/list` entry as a `ChatModelOption`; null for a hidden model or one whose id may not go on a command line. */
+function codexModelOption(value: unknown, log: (line: string) => void): ChatModelOption | null {
+  const raw = object(value)
+  const id = typeof raw.model === 'string' ? raw.model : ''
+  if (raw.hidden === true || !isSafeModelId(id)) return null
+  const efforts = codexEfforts(id, raw.supportedReasoningEfforts, log)
+  const defaultEffort = text(raw.defaultReasoningEffort, MAX_NAME_CHARS)
+  return {
+    provider: CODEX_PROVIDER, id, name: text(raw.displayName, MAX_NAME_CHARS) || id, line: id.toLowerCase(), revision: null, efforts,
+    images: Array.isArray(raw.inputModalities) && raw.inputModalities.includes('image'), contextWindow: null, reasoning: efforts.length > 0,
+    inputCost: null, isDefault: raw.isDefault === true, ...(efforts.includes(defaultEffort as ThinkingLevel) ? { defaultEffort } : {})
+  }
+}
+
+/**
+ * Every model of a Codex `model/list` result (`data` across its pages) as `ChatModelOption`s, in Codex's order. Codex
+ * names no provider: each carries `CODEX_PROVIDER` and its `id` is the bare Codex `model` id. Hidden models and unsafe
+ * ids are left out; each advertised effort no thinking level carries (`ultra`, or a new one) goes to `log`.
+ */
+export function codexModelOptions(models: readonly unknown[], log: (line: string) => void): ChatModelOption[] {
+  return models.map((model) => codexModelOption(model, log)).filter((option): option is ChatModelOption => option !== null)
 }
 
 /** Anthropic first, then every other provider alphabetically. */

@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type Db, openDatabase } from '../../core/db/database'
+import { type Db, openDatabase, type OpenDatabaseOptions } from '../../core/db/database'
 import { type Migration, migrate, readSchemaVersion } from '../../core/db/migrations'
 import { fail } from '../../core/errors'
 
@@ -487,9 +487,10 @@ export const APP_MIGRATIONS: Migration[] = [
  * newer build throws `incompatible_schema`; callers let that propagate. A file that may hold cults (v5 on) migrates
  * with foreign keys off, so V10's `cults` rebuild cannot cascade; they are on again before anything else uses it. An
  * older file keeps them on: V4's `agents` rebuild relies on the cascade, and its `cults` table is still empty at V10.
+ * Only a test passes `synchronous: 'off'`.
  */
-export function openAppDatabase(userDataDir: string): Db {
-  const db = openDatabase(join(userDataDir, 'app.sqlite'))
+export function openAppDatabase(userDataDir: string, options: Pick<OpenDatabaseOptions, 'synchronous'> = {}): Db {
+  const db = openDatabase(join(userDataDir, 'app.sqlite'), options)
   try {
     const mayHoldCults = readSchemaVersion(db) >= 5
     if (mayHoldCults) db.exec('PRAGMA foreign_keys = OFF')

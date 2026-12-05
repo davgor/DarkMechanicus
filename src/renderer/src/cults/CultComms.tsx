@@ -121,5 +121,5 @@ function MemberChat({ folder, member, watchOnly, agentName, scheduler }: MemberC
   if (chat.status === 'loading') return <p className="cult-empty-note" role="status">Opening chat…</p>
   if (chat.status === 'error') return <p className="cult-refusal" role="alert">{chat.message}</p>
   return <AgentChat folder={chat.value.folder} chatId={chat.value.id} agentLabel={member.displayName} agentChip={`${ROLE_LABEL[member.role]} · ${agentName}`}
-    scheduler={scheduler} chat={chat.value} terminal={false} {...(watchOnly ? { watchOnly: true } : { skitarii: true, rail: 'toggle' as const })} />
+    scheduler={scheduler} chat={chat.value} terminal={false} {...(watchOnly ? { watchOnly: true } : { modelCatalog: 'omp' as const, rail: 'toggle' as const })} />
 }

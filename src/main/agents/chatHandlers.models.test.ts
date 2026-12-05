@@ -91,7 +91,7 @@ describe('chat handlers: a new chat\'s model and thinking level', () => {
       `${SONNET} does not take the minimal thinking level.`,
       'anthropic/claude-nope-9 is not in this agent\'s model catalog.',
       'Choose a model for the thinking level.',
-      'Only a Skitarii chat takes a thinking level.'
+      'Only a Skitarii or Codex chat takes a thinking level.'
     ])
     expect(calls).toEqual([])
   })

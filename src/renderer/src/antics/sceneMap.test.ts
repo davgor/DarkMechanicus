@@ -5,7 +5,7 @@ import { decodePng } from '../../../../scripts/mascotFrames.mjs'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { buildGraph, findRoute } from './engine/graph'
 import type { AnticsScene } from './engine/types'
-import { layoutScene, layoutShift, loadSceneMap, MAX_STAGE_HEIGHT, SCENE_IMAGES, STATION_GAP, stageHeightFor, type SceneLayout, type SceneMap } from './sceneMap'
+import { layoutScene, layoutShift, loadSceneMap, MAX_STAGE_HEIGHT, MIN_SCENE_UNIT, SCENE_IMAGES, STATION_GAP, stageHeightFor, type SceneLayout, type SceneMap } from './sceneMap'
 
 const SCENE_DIR = join(__dirname, '..', 'assets', 'antics', 'scene')
 const MAP = loadSceneMap(sceneJson)
@@ -233,6 +233,41 @@ describe('layoutScene on short stages', () => {
     // Floor stations anchored to the stage keep their place across its width though the props shrink.
     expect(x(short, 'cogitator-c')).toBeCloseTo(x(tall, 'cogitator-c'), 0)
     expect(x(short, 'cogitator-a')).toBeCloseTo(x(tall, 'cogitator-a'), 0)
+  })
+})
+
+describe('layoutScene with a capped unit (a short chat floor band, DM-1106)', () => {
+  it(`shrinks a short epic stage's scene to a capped unit, down to MIN_SCENE_UNIT (${MIN_SCENE_UNIT}), losing no essential prop`, () => {
+    // The epic Agent tab at 1024x768: a 744 px centre column, the floor line on the composer (613) or on a card docked
+    // above it (533, 481).
+    for (const floorY of [613, 533, 481]) {
+      const viewport = { width: 1024, height: stageHeightFor(MAP, 1024, floorY) }
+      const own = layoutScene(MAP, viewport, { x: 0, width: 744 })
+      const door = (layout: SceneLayout): number => layout.floorY - layout.props.find((prop) => prop.id === 'door')!.box.y
+      for (const cap of [MIN_SCENE_UNIT, 0.37, 0.45, 0.6]) {
+        const small = layoutScene(MAP, { ...viewport, maxUnit: cap }, { x: 0, width: 744 })
+        expect(small.unit, `${cap} at ${floorY}`).toBe(Math.min(cap, own.unit))
+        // Only the props and dooders shrink: the floor line stays on the backdrop's, the door scales with the unit.
+        expect(small.floorY).toBe(own.floorY)
+        expect(door(small)).toBeCloseTo(door(own) * small.unit / own.unit, 6)
+        expect(small.dropped.filter((id) => ESSENTIAL.includes(id)), `${cap} at ${floorY}`).toEqual([])
+        expect(small.scene.doors.length).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('keeps the catwalk station cogitator-b on a short epic stage down to MIN_SCENE_UNIT: the station gap shrinks with the unit', () => {
+    const viewport = { width: 1024, height: stageHeightFor(MAP, 1024, 613) }
+    for (const cap of [MIN_SCENE_UNIT, 0.358, 0.42]) {
+      const small = layoutScene(MAP, { ...viewport, maxUnit: cap }, { x: 0, width: 744 })
+      expect(small.dropped, `at ${cap}`).not.toContain('cogitator-b')
+      expect(small.scene.stations.some((station) => station.id.startsWith('cogitator-b')), `at ${cap}`).toBe(true)
+    }
+  })
+
+  it('never raises the unit past its own bounds for a cap above them: the 1.2 px cap holds', () => {
+    expect(layoutScene(MAP, { width: 1920, height: 1080, maxUnit: 5 }).unit).toBeCloseTo(1.2, 9)
+    expect(layoutScene(MAP, { width: 1024, height: 447, maxUnit: 5 }).unit).toBe(layoutScene(MAP, { width: 1024, height: 447 }).unit)
   })
 })
 

@@ -52,7 +52,7 @@ import { findTransferChat, startTransferChat, transferPrompt, type TransferReads
 import { startPlannerChat, type PlannerAgents } from './plannerStart'
 import { startChatOnSurface } from './chatSurfaceStart'
 import type { AgentChatSessions } from '../agentChat/agentChatSessions'
-import type { OmpModels } from '../agentChat/ompModels'
+import type { ChatModels } from '../agentChat/codexModels'
 import { checkModelChoice } from './modelChoice'
 import type { TerminalSessions, TerminalStart } from '../terminals/terminalSessions'
 
@@ -186,8 +186,8 @@ interface ChatHandlerDeps {
   onUnexpectedError?: (error: unknown) => void
   /** Writes a Skitarii Magos's worker-model catalog for Start run (`workerCatalog.ts`); without it none is written. */
   workerCatalog?: WorkerCatalog
-  /** The Skitarii catalogs a new chat's model and thinking level are checked against (`checkModelChoice`); without them a Skitarii chat starts only on its default. */
-  models?: Pick<OmpModels, 'catalogModels'>
+  /** The Skitarii and Codex catalogs a new chat's model and thinking level are checked against (`checkModelChoice`); without them neither takes a thinking level. */
+  models?: Pick<ChatModels, 'catalogModels'>
 }
 
 /** Arguments are `unknown` because they come straight from IPC. */
