@@ -662,7 +662,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
   return { chats, quit, store, terminals, agentChats: owners.agentChats, human: humanWait, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
     setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch },
-    setCultWake: wake => { cultWake = wake; mailTransport.gateCults(chat => wake.mailLead(chat.id)) },
+    setCultWake: wake => { cultWake = wake; mailTransport.gateCults(wake) },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(terminals, owners.agentChats, mailboxes, store) }
 }
 
@@ -1470,7 +1470,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   const documents = foundingDocuments(userData)
   const cults = createCultStore({ db: deps.appDb, documents })
   const { chats, store, agentChats, grants } = deps.processes
-  const host = createCultMemberHost({ userData, sessions: agentChats, onError: (error) => logger.error('Cult member shutdown failed:', error) })
+  const host = createCultMemberHost({ userData, sessions: agentChats, onError: logger.error.bind(logger, 'Cult member shutdown failed:') })
   const control = createCultControl({ userData, epochOf: (chatId) => host.generationOf(chatId), host })
   const models = cultModelCatalogs(deps)
   const council = createPlanForgeCouncil({

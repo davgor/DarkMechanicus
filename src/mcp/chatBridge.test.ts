@@ -238,6 +238,13 @@ describe('the chat bridge of a cult member (DM-1243)', () => {
     }
   })
 
+  it('grants no mail or cult tool from a descriptor it cannot read as one', async () => {
+    const { descriptor } = scratch(undefined, true, 'magos')
+    writeFileSync(descriptor, '{ not json')
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(BRIDGE_BASE)
+  })
+
   it('refuses a cult tool call with an unknown argument before running anything', async () => {
     const spawn = vi.fn<DmClientDeps['spawn']>()
     const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: scratch(undefined, false, 'acolyte').descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)

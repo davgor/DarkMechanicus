@@ -134,13 +134,15 @@ interface MailTransportDeps {
 }
 
 /** A cult member's mail turn (`CultWake.mailLead`): the text it opens with ('' for none), or null to hold the mail. */
-type CultMailLead = (chat: ChatRecord) => string | null
+interface CultMailGate {
+  mailLead(chatId: string): string | null
+}
 
 export interface MailTransport {
   owns(chat: ChatRecord): boolean
   deliver(chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null>
   /** Lets cult members' mail in by their cult wake, once the cult supervisor has started; until then it is held. */
-  gateCults(lead: CultMailLead): void
+  gateCults(gate: CultMailGate): void
 }
 
 const CULT_MAIL_HELD = 'The cult member takes this mail with its next cult wake or turn.'
@@ -152,14 +154,14 @@ const CULT_MAIL_HELD = 'The cult member takes this mail with its next cult wake 
  */
 export function createMailTransport(deps: MailTransportDeps): MailTransport {
   const deliverers = (): MailDeliverers => ({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) })
-  let cultLead: CultMailLead = () => null
+  let cultGate: CultMailGate | null = null
   return {
     owns: chat => deps.agentKind(chat) === 'antigravity',
     deliver: async (chat, messages) => {
       if (chat.cultRunId === undefined) return deliverMailOnSurface(deliverers(), chat, messages)
-      const lead = cultLead(chat)
+      const lead = cultGate === null ? null : cultGate.mailLead(chat.id)
       return lead === null ? CULT_MAIL_HELD : deliverMailOnSurface(deliverers(), chat, messages, lead)
     },
-    gateCults: (lead) => { cultLead = lead }
+    gateCults: (gate) => { cultGate = gate }
   }
 }

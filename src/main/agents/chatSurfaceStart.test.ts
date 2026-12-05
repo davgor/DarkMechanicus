@@ -172,7 +172,7 @@ describe('createMailTransport', () => {
     const member = { ...chat('gui'), cultRunId: 'cr_1', cultRole: 'acolyte' as const }
     expect(await mailTransport.deliver(member, [message])).toContain('next cult wake')
     expect(agentChats.start).not.toHaveBeenCalled()
-    mailTransport.gateCults((recipient) => (recipient.id === member.id ? 'WAKE' : null))
+    mailTransport.gateCults({ mailLead: (chatId) => (chatId === member.id ? 'WAKE' : null) })
     expect(await mailTransport.deliver(member, [message])).toBeNull()
     expect(agentChats.send.mock.calls.map(([, input]) => input.text.split('\n\n')[0])).toEqual(['WAKE'])
   })

@@ -231,7 +231,7 @@ function mailTo(wake: CultWake) {
     agentChats: () => ({ start: async () => ({ status: 'idle' }) as AgentChatSnapshot, send: async (_chat, input) => { turns.push(input.text) } }),
     delivery: { claimPeerInput: (_chat, bodies) => [...bodies] }
   })
-  transport.gateCults((chat) => wake.mailLead(chat.id))
+  transport.gateCults(wake)
   return { transport, turns }
 }
 
