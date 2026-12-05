@@ -218,6 +218,12 @@ function switchDesktopControl<S>({ registry, desktopControl }: AgentChatHandlerD
   return desktopControl.set(sender, ref, request.on)
 }
 
+/** The `desktopElsewhere` read: no payload, only whether another instance holds control now. */
+function elsewhereNow<S>({ desktopControl }: AgentChatHandlerDeps<S>, input: unknown): boolean {
+  parseInput(agentChatDesktopElsewhereSchema, input, 'desktop control request')
+  return desktopControl.elsewhere()
+}
+
 export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): AgentChatHandlers<S> {
   const { registry, sessions, desktopControl } = deps
   const attachEvidence = evidenceAttacher(registry, deps.evidence)
@@ -265,10 +271,7 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     models: input => answer(deps, () => modelCatalog(deps, input)),
     setModel: input => answer(deps, () => switchModel(deps, input)),
     setDesktopControl: (sender, input) => answer(deps, () => switchDesktopControl(deps, sender, input)),
-    desktopElsewhere: input => answer(deps, () => {
-      parseInput(agentChatDesktopElsewhereSchema, input, 'desktop control request')
-      return desktopControl.elsewhere()
-    })
+    desktopElsewhere: input => answer(deps, () => elsewhereNow(deps, input))
   }
 }
 

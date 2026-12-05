@@ -12,17 +12,18 @@
  * ends control with `status-unconfirmed`.
  *
  * Every end is the one kill of D §6.3 (`endDesktopControl`): the overlay closes and the forced tree kill starts in the
- * same step, the hook keeps listening for 1 s, and only after the process has exited are the owner record, the hook
- * helper (and with it the mutex, so every instance's lock) and the owner released.
+ * same step, the hook keeps listening for 1 s, and only after the process has exited are the chat's screenshot folder
+ * deleted (`desktopScreens.ts`) and the owner record, the hook helper (and with it the mutex, so every instance's lock)
+ * and the owner released.
  */
 import type { MessageBoxOptions } from 'electron'
-import { dirname, join } from 'node:path'
 import { DomainError } from '../../core/errors'
 import type { AgentChatEvent, DesktopControlPhase, DesktopControlState } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { ChatRef, ChatStore } from '../agents/chatStore'
 import type { AgentChatSessions, AgentChatSessionsDeps, ChatEndReason, ComputerLaunch } from '../agentChat/agentChatSessions'
-import { ompFilePaths, writeOmpFiles } from '../terminals/ompSession'
+import { writeOmpFiles } from '../terminals/ompSession'
+import { computerFolder, removeComputerFolder, watchComputerFolder, type ScreenWatch } from './desktopScreens'
 import type { EscHook, EscKill } from './escHook'
 import { ANOTHER_WINDOW, type MachineOwner } from './machineOwner'
 
@@ -64,9 +65,11 @@ interface Owner extends DesktopControlOwnerRecord {
   reason?: DesktopControlEndReason
   /** When the owner process's exit was seen (`nowMs`). */
   exitedAt?: number
+  /** The watch of the chat's `computer` folder while its computer-capable process runs. */
+  screens?: ScreenWatch
 }
 
-type Sessions = Pick<AgentChatSessions, 'start' | 'endChat' | 'ompRequest' | 'onExit' | 'isRunning' | 'pidOf'>
+type Sessions = Pick<AgentChatSessions, 'start' | 'endChat' | 'ompRequest' | 'onExit' | 'isRunning' | 'pidOf' | 'addComputerScreen'>
 
 interface DesktopControlDeps<S> {
   platform: NodeJS.Platform
@@ -289,7 +292,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       this.deps.overlay.open(() => { void this.end(owner, 'overlay-lost') })
       await sessions.endChat(owner.chatId, { force: true })
       if (owner.ending) return this.ended(owner)
-      const tempDir = join(dirname(ompFilePaths(userData, owner.chatId).config), 'computer')
+      const tempDir = computerFolder(userData, owner.chatId)
       const launch: ComputerLaunch = {
         tempDir, writeOverlay: role => writeOmpFiles(userData, owner.chatId, { fresh: false, role, computer: { tempDir } })
       }
@@ -301,6 +304,8 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       }
       owner.launched = true
       owner.pid = sessions.pidOf(owner.chatId)
+      // Each screenshot OMP writes into its TEMP becomes a tool image of the chat's `eval` item.
+      owner.screens = watchComputerFolder(tempDir, bytes => { sessions.addComputerScreen(owner.chatId, bytes) }, this.deps.log)
       if (!await this.confirmed(ref)) {
         await this.end(owner, 'status-unconfirmed')
         return this.ended(owner)
@@ -336,9 +341,10 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
    * The one kill (D §6.3), in its fixed order: the overlay windows close synchronously and, in the same step, the forced
    * tree kill of the owner's process starts (`AgentProcess.stop({ force: true })`, never `interrupt` and never after the
    * graceful 5 s shutdown). The hook keeps listening for `HOOK_WATCH_MS` and logs any injected key that arrives after
-   * the tree ended. Only once the process has exited (and that watch is over) are the owner record deleted, the hook
-   * helper stopped (releasing the mutex: every instance lifts its lock), the owner cleared and the end pushed with its
-   * reason and the kill decision → overlay closed and → tree exited times.
+   * the tree ended. Once the process has exited, the chat's `computer` folder and every screenshot in it are deleted.
+   * Only then (and once that watch is over) are the owner record deleted, the hook helper stopped (releasing the mutex:
+   * every instance lifts its lock), the owner cleared and the end pushed with its reason and the kill decision →
+   * overlay closed and → tree exited times.
    */
   private end(owner: Owner, reason: DesktopControlEndReason): Promise<void> {
     if (owner.ending) return owner.ending
@@ -363,6 +369,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       // The owner's exit, or the stop's settling when no process was running (or its exit was missed).
       const exitedAt = owner.exitedAt ?? this.nowMs()
       owner.exitedAt = exitedAt
+      this.deleteScreens(owner)
       const treeExitedMs = Math.max(0, exitedAt - decidedAt)
       const remaining = HOOK_WATCH_MS - (this.nowMs() - decidedAt)
       if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining))
@@ -383,6 +390,12 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     if (this.current !== owner) return
     this.current = null
     this.releasing = this.machine?.held() === true
+  }
+
+  /** Once no process writes into the chat's `computer` folder: no screenshot of the person's screen outlives control. */
+  private deleteScreens(owner: Owner): void {
+    owner.screens?.close()
+    removeComputerFolder(this.deps.userData, owner.chatId, line => this.deps.log?.(`${line} (the next start removes them)`))
   }
 
   private publish(owner: Owner): void {

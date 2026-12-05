@@ -90,7 +90,9 @@ describe('GrantsCard listing', () => {
     await settle()
     expect(within(card()).queryByRole('button', { name: 'Revoke' })).toBeNull()
   })
+})
 
+describe('GrantsCard YOLO while desktop control is on', () => {
   it('locks Enable YOLO with the note while desktop control is on, and lifts it when control ends (dc-lock-ui)', async () => {
     dm.responses.listGrants = [grant()]
     dm.yoloState = { live: true, expiresAt: null, audit: [] }
