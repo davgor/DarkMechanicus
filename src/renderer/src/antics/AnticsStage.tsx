@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import sceneJson from '../assets/antics/scene/scene.json'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
@@ -39,9 +40,6 @@ interface Props {
   /** What each dooder may say in a bubble (`bubbleLines` of the chat's items); none: only the joke bank. */
   lines?: BubbleLines
 }
-
-/** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
-export const RELAYOUT_MS = 150
 
 /**
  * What the floor stands on: the composer and the cards docked above it (the pending prompt, a site prompt, the to-dos).
@@ -177,44 +175,47 @@ const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height 
   && a.tier === b.tier && a.x === b.x && a.span === b.span && a.unit === b.unit && a.shrink === b.shrink
 
 /**
- * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
- * surface, the composer or a docked card (a dragged window edge, a growing message), or a card docking or leaving.
- * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
+ * The stage's size: measured at once on mount, then in the same frame as each change: a resize of the surface, the
+ * composer or a docked card (a dragged window edge or composer handle, a growing message), or a card docking or leaving.
+ * The floor band, the props, the backdrop and the dooders so move with the composer as it is dragged, never a frame
+ * behind it; a relayout carries the scene over (`nextScene`), so measuring on every change never restarts it. An
+ * unchanged size keeps the layout.
  */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
   const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, tier: 'closed', x: 0, span: 0, unit: null, shrink: 'none' })
   useEffect(() => {
     const surface = stage.current!.parentElement!
-    const measure = (): void => {
+    const update = (): void => {
       const next = measureStage(surface)
       setSize((old) => sameSize(old, next) ? old : next)
     }
-    measure()
+    // The mount's measure runs inside React's passive effects, where `flushSync` cannot flush: a plain update.
+    update()
     // An environment without the observer keeps the first measure.
     if (typeof ResizeObserver === 'undefined') return undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const later = (): void => {
-      clearTimeout(timer)
-      timer = setTimeout(measure, RELAYOUT_MS)
-    }
-    const resizes = new ResizeObserver(later)
+    // An observer's callback runs outside React (after layout and before paint for a resize, in a microtask for a
+    // mutation). A plain update there would render in a later task, after the browser painted the moved composer over
+    // the old floor; `flushSync` commits it, and with it (a sync commit) the passive effects that size the band and
+    // draw the dooders, before that paint. The band resizes only the transcript pane, which is never observed, so the
+    // commit queues no further resize.
+    const measure = (): void => { flushSync(update) }
+    const resizes = new ResizeObserver(measure)
     let edges = centre(surface, BAND_EDGES)
     // The epic centre column narrows when its rail opens without the surface resizing.
     const column = surface.querySelector<HTMLElement>(':scope > .eap-centre')
     for (const element of [surface, ...(column === null ? [] : [column]), ...edges]) resizes.observe(element)
     // A card docking or leaving (or the turn's activity line showing or going) moves an edge without resizing anything
-    // observed; other changes (a streaming transcript) leave the edges as they were and schedule nothing.
+    // observed; other changes (a streaming transcript) leave the edges as they were and measure nothing.
     const docking = new MutationObserver(() => {
       const next = centre(surface, BAND_EDGES)
       if (next.length === edges.length && next.every((element, index) => element === edges[index])) return
       for (const element of edges) if (!next.includes(element)) resizes.unobserve(element)
       for (const element of next) resizes.observe(element)
       edges = next
-      later()
+      measure()
     })
     docking.observe(surface, { childList: true, subtree: true })
     return () => {
-      clearTimeout(timer)
       resizes.disconnect()
       docking.disconnect()
     }
@@ -272,12 +273,14 @@ function carriedPoint(from: SceneLayout, to: SceneLayout, surfaceId: string | nu
 /**
  * A new engine for `layout` that carries `previous`'s dooders over instead of starting from the doors: each keeps its
  * role, state, lead and facing, at its place mapped onto the new layout (`carriedPoint`); a leaver keeps heading out.
- * The step count carries on, so the scene never reads as restarted. Deterministic for the seed.
+ * The step count and the time banked toward the next step carry on, so the scene never reads as restarted, and a
+ * relayout on every frame (a dragged composer) still steps it. Deterministic for the seed.
  */
 function carriedScene(previous: Scene, layout: SceneLayout, seed: number): Scene {
   const antics = createAntics(layout.scene, seed)
   const old = previous.antics
   antics.world.step = old.world.step
+  antics.world.accumulator = old.world.accumulator
   for (const spec of dooderSpecs(old)) {
     const actor = old.world.actors.find((item) => item.id === spec.id)
     if (actor === undefined) addDooder(antics, spec)
@@ -411,12 +414,15 @@ interface BubbleRef { current: HTMLElement | null }
 /**
  * The engine for this layout and seed, run by one animation loop while `active`, else drawn once (still under reduced
  * motion). A new layout moves the scene (`nextScene`): it never starts it again from the doors; a cast change only
- * adds, retasks and sends off dooders.
+ * adds, retasks and sends off dooders. The loop's clock (`clock`, the last frame's time) outlives a relayout, so a
+ * composer dragged over many frames, each one a relayout, never holds the dooders still; it starts afresh only once the
+ * loop has stopped (paused, still, or not laid out).
  */
 function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean; bubble: BubbleRef }): Scene | null {
   // The cast is compared by value: a parent's new array with the same dooders changes nothing.
   const castKey = JSON.stringify(cast)
   const last = useRef<{ scene: Scene; seed: number } | null>(null)
+  const clock = useRef<number | null>(null)
   const scene = useMemo<Scene | null>(() => {
     if (layout === null) return null
     const previous = last.current?.seed === seed ? last.current.scene : null
@@ -427,10 +433,14 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
   const { active, reduced, bubble } = motion
   useEffect(() => {
     const element = stage.current!
-    if (scene === null) return undefined
+    if (scene === null) {
+      clock.current = null
+      return undefined
+    }
     const { antics } = scene
     syncCast(scene, JSON.parse(castKey) as DooderSpec[])
     if (reduced) {
+      clock.current = null
       // One still frame per cast, a little after it changed, so the dooders stand about the scene, not in the doors.
       if (scene.still !== castKey) for (let index = 0; index < STILL_STEPS; index++) stepAntics(antics)
       scene.still = castKey
@@ -438,12 +448,14 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
       return undefined
     }
     draw(element, scene, false, bubble)
-    if (!active) return undefined
+    if (!active) {
+      clock.current = null
+      return undefined
+    }
     let handle = 0
-    let previous: number | null = null
     const frame = (time: number): void => {
-      const steps = advance(antics.world, previous === null ? 0 : time - previous, [], () => stepAntics(antics))
-      previous = time
+      const steps = advance(antics.world, clock.current === null ? 0 : time - clock.current, [], () => stepAntics(antics))
+      clock.current = time
       if (steps > 0) draw(element, scene, false, bubble)
       handle = requestAnimationFrame(frame)
     }
