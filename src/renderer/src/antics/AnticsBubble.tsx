@@ -21,8 +21,9 @@ export function useBubble(cast: readonly DooderSpec[], lines: BubbleLines, seed:
   // A new seed is another chat's stage: its clock starts afresh.
   const clock = state.seed === seed ? state.clock : startClock(Date.now())
   if (state.seed !== seed) setState({ seed, clock })
-  const pick = useRef(() => pickBubble(cast, lines, random))
-  pick.current = () => pickBubble(cast, lines, random)
+  const next = () => pickBubble(cast, lines, random)
+  const pick = useRef(next)
+  pick.current = next
   useEffect(() => {
     if (!running) return undefined
     const due = wakeAt(clock)

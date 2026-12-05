@@ -1023,26 +1023,29 @@ function menuOverBubble(): { overlap: boolean; items: number; covered: string[] 
 }
 
 /**
- * How far over a dooder's head a two-line bubble reaches: `placeBubble`'s 6 px gap and the bubble's ~49 px box. The
- * Magos's first line is seeded per chat, so the seeking bubble states always show the same two-line bubble.
+ * How far the top of the bubble shown on `stage`'s surface reaches above the floor band's top, up under the transcript
+ * pane whose bottom it is (px; 0 or less: the bubble stays in the band); null with no bubble shown or no band.
  */
-const BUBBLE_REACH = 56
-/** How far up into the transcript pane that reach must go for the behind-pane seek to hold its frame (px). */
-const UNDER_PANE = 16
-
-/** How far a bubble said over the Magos's head now would reach above the floor band's top (the transcript pane's bottom). */
-function reachOverBand(stage: HTMLElement): number | null {
-  const band = floorBand(stage)?.getBoundingClientRect()
-  const lead = actorsOf(stage, 'magos')[0]?.getBoundingClientRect()
-  return band === undefined || lead === undefined ? null : band.top - (lead.top + lead.height * 0.2 - BUBBLE_REACH)
+function bubbleReach(stage: HTMLElement): number | null {
+  const bubble = $('.antics-bubbles > .antics-bubble', stage.parentElement!)
+  const band = floorBand(stage)
+  if (bubble === null || bubble.style.visibility === 'hidden' || band === undefined) return null
+  return band.getBoundingClientRect().top - bubble.getBoundingClientRect().top
 }
 
 /**
- * Whether a bubble the Magos said now would reach `UNDER_PANE` px up into the transcript pane: its head (a fifth down its
- * drawn box, where `placeBubble` anchors a bubble) less `BUBBLE_REACH`, over the floor band's top. It stands higher
- * than the floor line, on the catwalk or a ladder.
+ * With a seeking state's frames parked, waits for the stage's first bubble (its speaker and line are seeded per chat),
+ * then runs the scene on (`seekScene`; the stage places the bubble over its speaker after each frame) until the bubble's
+ * reach over the floor band (`bubbleReach`) is one `held` takes. The seek runs synchronously inside the bubble's 4 s,
+ * so the held frame still shows it.
  */
-const headUnderPane = (stage: HTMLElement): boolean => (reachOverBand(stage) ?? -Infinity) >= UNDER_PANE
+async function seekBubble(surface: string, label: string, held: (reach: number) => boolean): Promise<void> {
+  await until(() => $(`${surface} > .antics-bubbles > .antics-bubble`), 'the stage’s first speech bubble')
+  seekScene(surface, label, (stage) => {
+    const reach = bubbleReach(stage)
+    return reach !== null && held(reach)
+  })
+}
 
 /** Whether the shown bubble is placed over a dooder in the floor band with nothing but transparent containers over it. */
 function bubbleInOpenBand(): boolean {
@@ -1547,8 +1550,8 @@ const agentStates: Record<string, StateDef> = {
       await until(bubbleInOpenBand, 'a speech bubble placed over a dooder in the open floor band')
     }
   },
-  // DM-1211: the epic Agent tab's Magos saying a line in the open floor band, held on a frame where it stands on the
-  // floor, its bubble behind the tab strip, the selected chat's panes and the rail like the stage itself.
+  // DM-1211: the epic Agent tab's Magos saying a line, held on a frame where its bubble stays in the open floor band,
+  // behind the tab strip, the selected chat's panes and the rail like the stage itself.
   'antics-bubble-epic': {
     mount: 'epic',
     seek: true,
@@ -1561,13 +1564,12 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await settledCast('section.eap', 'magos')
-      seekScene('section.eap', 'the Magos low enough that its bubble stays in the open floor band',
-        (stage) => (reachOverBand(stage) ?? Infinity) <= 0)
+      await seekBubble('section.eap', 'the Magos’s bubble in the open floor band', (reach) => reach <= 0)
       await until(bubbleInOpenBand, 'a speech bubble placed over the Magos in the open floor band')
     }
   },
   // DM-1211: the Magos alone in a folder chat, held on a frame where it stands high enough (on the catwalk or a ladder)
-  // that its bubble reaches up under the transcript pane, whose glass and text paint over the bubble's top.
+  // that its bubble reaches 16 px or more up under the transcript pane, whose glass and text paint over the bubble's top.
   'antics-bubble-behind-pane': {
     mount: 'chat',
     seek: true,
@@ -1575,7 +1577,7 @@ const agentStates: Record<string, StateDef> = {
     reach: async () => {
       await chatLoaded()
       await settledCast('section.agent-chat', 'magos')
-      seekScene('section.agent-chat', 'the Magos high enough that its bubble reaches under the transcript pane', headUnderPane)
+      await seekBubble('section.agent-chat', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= 16)
       await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
     }
   },
@@ -1592,7 +1594,7 @@ const agentStates: Record<string, StateDef> = {
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await chatLoaded()
       await settledCast('section.eap', 'magos')
-      seekScene('section.eap', 'the Magos high enough that its bubble reaches under the transcript pane', headUnderPane)
+      await seekBubble('section.eap', 'the Magos’s bubble reaching under the transcript pane', (reach) => reach >= 16)
       await until(() => (bubbleBehindPane()?.overlap ?? 0) >= 8, 'a speech bubble placed partly under the transcript pane')
     }
   },
