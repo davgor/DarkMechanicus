@@ -27,13 +27,15 @@ const ELECTRON_ENTRY = join(REPO, 'scripts', 'capture-agent-chat.electron.cjs')
 
 /**
  * The Antics states, each captured at 1024x768 and 1440x900: the Magos's folder cast, the epic Agent tab, a planner's
- * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (alone and under the open
- * model menu), a poke, reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a
- * visitor and saluting once its fix is available.
+ * Lexmechanic, a sub-agent waving for an approval, one stumbling on failure, a speech bubble (in a folder chat and on the
+ * epic Agent tab, in the open floor band and reaching under the transcript pane, and under the open model menu), a poke,
+ * reduced motion, the Gradient backdrop, and the Techmarine leading its tab, repairing as a visitor and saluting once its
+ * fix is available.
  */
 export const ANTICS_CAPTURES = Object.freeze([
-  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-menu',
-  'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
+  'antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble', 'antics-bubble-epic',
+  'antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic', 'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off',
+  'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'
 ])
 /**
  * DM-1176's floor anchor states, each captured at 1024x768 and 1440x900: the floor on the composer with the transcript
@@ -192,8 +194,8 @@ const CHAT_STATES = new Set([
   'chat-rail', 'chat-rail-collapsed', 'chat-rail-legacy', 'chat-watch-only', 'agent-composer', 'chat-images', 'agent-transcript', 'agent-worked-for',
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-  'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
-  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
+  'antics-bubble-behind-pane', 'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor',
+  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -311,32 +313,52 @@ const REPAIR_CHECKS = [
 /** The least WCAG contrast of a bubble's text on its fill: AA for body text. */
 export const BUBBLE_CONTRAST = 4.5
 /**
- * The speech bubble state's checks (DM-1085): a bubble shown over a dooder standing in the floor band, in a layer above
- * the glass (the stage's next sibling at z-index 1) that is decoration only (aria-hidden, no pointer events), its line
- * plain text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker.
+ * The speech bubble states' checks (DM-1085, DM-1211): a bubble shown over a dooder standing in the floor band, in a
+ * layer that is part of the scene (the stage's next sibling at z-index 0, behind every glass pane: a hit test at each
+ * pane's centre lands on the pane, not the layer) and decoration only (aria-hidden, no pointer events), its line plain
+ * text of at most 60 code points, kept inside the window and the scene column with its tail over its speaker, and clear
+ * in the open band (only transparent containers over its centre).
  */
-const BUBBLE_CHECKS = [
-  ['the bubble layer follows the stage above the glass: z-index 1, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
-    && o.bubble.layer.zIndex === '1' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
+const BUBBLE_LAYER_CHECKS = [
+  ['the bubble layer follows the stage at its level: z-index 0, aria-hidden, no pointer events', (o) => o.bubble?.layer?.afterStage === true
+    && o.bubble.layer.zIndex === '0' && o.bubble.layer.ariaHidden === 'true' && o.bubble.layer.pointerEvents === 'none',
   (o) => JSON.stringify(o.bubble?.layer)],
+  ['every glass pane paints over the bubble layer: each pane’s centre hits the pane, not the layer', (o) => o.bubble?.panes?.count > 0
+    && Array.isArray(o.bubble.panes.covered) && o.bubble.panes.covered.length === 0, (o) => JSON.stringify(o.bubble?.panes)]
+]
+/** A shown bubble's line and placement: plain text over a dooder standing in the floor band (its catwalk included). */
+const BUBBLE_LINE_CHECKS = [
   ['the bubble holds one line of plain text, at most 60 code points', (o) => typeof o.bubble?.text === 'string' && o.bubble.text.length > 0
     && [...o.bubble.text].length <= 60 && o.bubble.elements === 0, (o) => JSON.stringify([o.bubble?.text, o.bubble?.elements])],
   ['the bubble is placed over a dooder standing in the floor band, inside the window and the scene column', (o) => o.bubble?.placed === true
-    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])],
-  [`the bubble text is legible above the glass: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and the bubble is the topmost element at its centre`,
-    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.topmost === true,
+    && o.bubble.speaker?.inBand === true, (o) => JSON.stringify([o.bubble?.box, o.bubble?.speaker, o.bubble?.placement])]
+]
+const BUBBLE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
+  [`the bubble text is legible in the open band: an opaque fill, at least ${BUBBLE_CONTRAST}:1 text contrast, and nothing but transparent containers over its centre`,
+    (o) => o.bubble?.legibility?.fillAlpha === 1 && o.bubble.legibility.contrast >= BUBBLE_CONTRAST && o.bubble.legibility.clear === true,
     (o) => JSON.stringify(o.bubble?.legibility)]
 ]
 /**
- * The open-menu-over-bubble state's checks (DM-1085): the composer's model menu is open over a shown bubble, and a hit
- * test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the glass pane owning
- * an open popup is lifted above the bubble layer).
+ * The open-menu-over-bubble state's checks (DM-1085, DM-1211): the composer's model menu is open over a shown bubble,
+ * and a hit test at the centre of each of the menu's visible items lands on the menu, never on the bubble (the bubble
+ * layer sits behind the composer's glass pane and everything in it).
  */
 const MENU_OVER_BUBBLE_CHECKS = [
   ['the open model menu overlaps a shown speech bubble', (o) => o.menuOverBubble?.overlap === true && o.menuOverBubble.items > 0,
     (o) => JSON.stringify(o.menuOverBubble)],
   ['every visible menu item’s centre hits the menu, not the bubble', (o) => Array.isArray(o.menuOverBubble?.covered)
     && o.menuOverBubble.covered.length === 0, (o) => JSON.stringify(o.menuOverBubble?.covered)]
+]
+/**
+ * The bubble-behind-pane states' checks (DM-1211): the Magos's line, placed over its head in its layer behind the glass,
+ * reaches at least 8 px up under a glass pane (the transcript pane), and a hit test at the centre of that overlap lands
+ * on the pane, never the bubble: the pane's glass and text paint over the bubble as over the dooder under it.
+ */
+const BUBBLE_BEHIND_PANE_CHECKS = [...BUBBLE_LAYER_CHECKS, ...BUBBLE_LINE_CHECKS,
+  ['a shown speech bubble reaches at least 8 px under a glass pane', (o) => o.bubbleBehindPane?.overlap >= 8,
+    (o) => JSON.stringify(o.bubbleBehindPane)],
+  ['the glass pane paints over the bubble: a hit test in their overlap lands on the pane', (o) => o.bubbleBehindPane?.hit === 'pane',
+    (o) => JSON.stringify(o.bubbleBehindPane)]
 ]
 /**
  * The poke state's checks (DM-1086): the stage's own listener took a press on empty backdrop space it found by a scan
@@ -773,7 +795,10 @@ const STATE_CHECKS = {
   'antics-wave': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), playing('inquisitor', 'wave')],
   'antics-stumble': [...anticsStageChecks('folder', FOLDER_CAST, 'working failed working working'), playing('acolyte', 'stumble')],
   'antics-bubble': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...BUBBLE_CHECKS],
-  'antics-bubble-menu': MENU_OVER_BUBBLE_CHECKS,
+  'antics-bubble-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_CHECKS],
+  'antics-bubble-behind-pane': [...anticsStageChecks('folder', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
+  'antics-bubble-behind-pane-epic': [...anticsStageChecks('epic', 'magos', 'working'), ...BUBBLE_BEHIND_PANE_CHECKS],
+  'antics-bubble-menu': [...BUBBLE_LAYER_CHECKS, ...MENU_OVER_BUBBLE_CHECKS],
   'antics-poke': [...anticsStageChecks('folder', FOLDER_CAST, 'working working waiting working'), ...POKE_CHECKS],
   'antics-off': ANTICS_OFF_CHECKS,
   'antics-still': ANTICS_STILL_CHECKS,

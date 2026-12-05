@@ -70,7 +70,7 @@ describe('the Antics glass: tint and blur while Antics is on', () => {
       expect({ r: tint.r, g: tint.g, b: tint.b }, name).toEqual({ r: theme.bg.r, g: theme.bg.g, b: theme.bg.b })
       expect(tint.a, name).toBeGreaterThanOrEqual(theme.pane.a)
     }
-    // The panes keep their backdrop-filter: each stays a stacking context the bubble layer and the popup lift rely on.
+    // The panes keep their backdrop-filter: the scene behind them (art, dooders, speech bubbles) is blurred under the tint.
     expect(rule(STYLES, '.glass-strong')['backdrop-filter']).toBe('blur(var(--glass-blur)) saturate(1.2)')
   })
 

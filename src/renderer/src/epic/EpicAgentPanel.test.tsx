@@ -899,6 +899,13 @@ describe('EpicAgentPanel: the Antics stage follows the selected tab', () => {
     const antics = stage.firstElementChild as HTMLElement
     expect(antics.className).toBe('antics-stage')
     expect(antics.getAttribute('aria-hidden')).toBe('true')
+    // The bubble layer is the stage's next sibling, before the tab strip's centre column and the rail, so their glass
+    // panes paint over a bubble as over a dooder (DM-1211).
+    const bubbles = antics.nextElementSibling as HTMLElement
+    expect(bubbles.className).toBe('antics-bubbles')
+    for (const pane of [stage.querySelector('.eap-centre')!, stage.querySelector('.rr')!]) {
+      expect(bubbles.compareDocumentPosition(pane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
     // The Magos's running Acolyte (th_1) walks in, and the repair it escalated brings a Techmarine at work on it.
     await waitFor(() => expect(antics.dataset).toMatchObject({ anticsLead: 'magos', anticsRoles: 'magos techmarine acolyte' }))
     expect(antics.dataset.anticsStates!.split(' ').slice(0, 2)).toEqual(['working', 'repairing'])

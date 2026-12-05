@@ -530,11 +530,16 @@ const LEXMECHANIC = { ...ANTICS, drawn: 3, actors: 3, lead: 'lexmechanic', roles
   states: 'working working working', cast: castOf('lexmechanic servitor servitor') }
 /** The failed Acolyte stumbling. */
 const STUMBLE = { ...FOLDER_CAST, states: 'working failed working working', cast: acting(FOLDER_CAST.cast, { acolyte: 'stumble' }) }
-/** The antics-bubble state's bubble: the Acolyte's own line over its head in the open band, in the layer above the glass. */
+/**
+ * The antics-bubble state's bubble: the Acolyte's own line over its head in the open band, in the layer behind the glass
+ * (the stage's next sibling at z-index 0, every shown pane's centre hitting the pane), clear of anything over it.
+ */
 const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', placed: true,
-  layer: { zIndex: '1', pointerEvents: 'none', ariaHidden: 'true', afterStage: true },
+  layer: { zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', afterStage: true }, panes: { count: 4, covered: [] },
   box: { left: 300, right: 440, top: 250, bottom: 280 }, speaker: { role: 'acolyte', inBand: true, left: 330, right: 410, top: 286 },
-  legibility: { fillAlpha: 1, contrast: 12.4, topmost: true } }
+  legibility: { fillAlpha: 1, contrast: 12.4, clear: true, over: [] } }
+/** The behind-pane states' bubble: its top 20 px under the transcript pane, whose glass a hit test there lands on. */
+const BEHIND_PANE = { pane: 'agent-chat-scroll glass-strong', overlap: 20, hit: 'pane' }
 /** The antics-poke state's run: the Acolyte flung from the transcript gutter 20 px away, the composer and Send left alone. */
 const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
   { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
@@ -564,7 +569,13 @@ function passingAnticsStates() {
     ...sized('antics-wave', { ...chat, antics: CAST }),
     ...sized('antics-stumble', { ...chat, antics: STUMBLE }),
     ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
-    ...sized('antics-bubble-menu', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
+    ...sized('antics-bubble-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS,
+      bubble: { ...BUBBLE, speaker: { ...BUBBLE.speaker, role: 'magos' } } }),
+    ...sized('antics-bubble-behind-pane', { ...chat, antics: { ...EPIC_MAGOS, surface: 'folder' }, bubble: BUBBLE,
+      bubbleBehindPane: BEHIND_PANE }),
+    ...sized('antics-bubble-behind-pane-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS, bubble: BUBBLE,
+      bubbleBehindPane: BEHIND_PANE }),
+    ...sized('antics-bubble-menu', { ...chat, bubble: BUBBLE, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
     ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
     ...sized('antics-still', { ...chat, glass: { ...GLASS, card: null, transcript: ANTICS_PANE },
       antics: { ...CAST, paused: 'true', frames: 0, frameMs: null }, backdrop: STILL }),
@@ -739,7 +750,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 141 states once each, in capture order', () => {
+  it('lists the 147 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -754,7 +765,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440', 'antics-epic-1024', 'antics-epic-1440',
       'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440', 'antics-stumble-1024', 'antics-stumble-1440',
-      'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
+      'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-epic-1024', 'antics-bubble-epic-1440', 'antics-bubble-behind-pane-1024',
+      'antics-bubble-behind-pane-1440', 'antics-bubble-behind-pane-epic-1024', 'antics-bubble-behind-pane-epic-1440', 'antics-bubble-menu-1024',
+      'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
       'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
       'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
       'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
@@ -770,13 +783,15 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([141, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([147, true])
   })
+})
 
+describe('capture-agent-chat: Antics capture sizes', () => {
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
     expect(ANTICS_CAPTURES).toEqual(['antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-      'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing',
-      'antics-techmarine-fixed'])
+      'antics-bubble-epic', 'antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic', 'antics-bubble-menu', 'antics-poke', 'antics-still',
+      'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'])
     expect(FLOOR_ANCHOR_CAPTURES).toEqual(['antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked',
       'antics-floor-anchor-docked-epic'])
     expect(STATES.filter((state) => state.startsWith('antics-')))
@@ -821,9 +836,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2130 s overall bound: 141 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2220 s overall bound: 147 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_130_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_220_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1279,22 +1294,59 @@ describe('capture-agent-chat: antics-bubble', () => {
   const with_ = (state, bubble) => validateObservations(state, { ...records[state],
     observations: { ...records[state].observations, bubble: bubble === null ? null : { ...BUBBLE, ...bubble } } })
 
-  it('passes a bubble over a dooder in the band at 1024x768 and 1440x900', () => {
+  it('passes a bubble over a dooder in the band at 1024x768 and 1440x900, in a folder chat and on the epic Agent tab', () => {
     expect(viewportOf('antics-bubble-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('antics-bubble-1440')).toEqual({ width: 1440, height: 900 })
-    expect(with_('antics-bubble-1024', {})).toEqual([])
-    expect(with_('antics-bubble-1440', {})).toEqual([])
+    expect(viewportOf('antics-bubble-epic-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-bubble-epic-1440')).toEqual({ width: 1440, height: 900 })
+    for (const state of ['antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-epic-1024', 'antics-bubble-epic-1440']) {
+      expect(with_(state, {})).toEqual([])
+    }
   })
 
-  it('fails no bubble, a layer under the glass or taking pointer events, markup or a long line, and a misplaced bubble', () => {
-    expect(with_('antics-bubble-1024', null)).toHaveLength(4)
-    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, zIndex: 'auto' } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage above the glass/)])
+  it('fails no bubble, a layer above the glass or taking pointer events, markup or a long line, and a misplaced bubble', () => {
+    expect(with_('antics-bubble-1024', null)).toHaveLength(5)
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, zIndex: '1' } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage at its level/)])
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, afterStage: false } })).toHaveLength(1)
     expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, pointerEvents: 'auto' } })).toHaveLength(1)
     expect(with_('antics-bubble-1440', { elements: 1 })).toEqual([expect.stringMatching(/expected the bubble holds one line of plain text/)])
     expect(with_('antics-bubble-1440', { text: 'x'.repeat(61) })).toHaveLength(1)
     expect(with_('antics-bubble-1440', { text: 'x'.repeat(59) + '🛠' })).toEqual([])
     expect(with_('antics-bubble-1024', { placed: false })).toEqual([expect.stringMatching(/expected the bubble is placed over a dooder standing in the floor band/)])
     expect(with_('antics-bubble-1024', { speaker: { ...BUBBLE.speaker, inBand: false } })).toHaveLength(1)
+  })
+
+  it('fails a glass pane the bubble layer paints over, none checked, and a pane or card painted over the bubble’s centre', () => {
+    expect(with_('antics-bubble-1024', { panes: { count: 4, covered: ['chat-composer glass'] } }))
+      .toEqual([expect.stringMatching(/expected every glass pane paints over the bubble layer.*got \{"count":4,"covered":\["chat-composer glass"\]\}/)])
+    expect(with_('antics-bubble-epic-1440', { panes: { count: 0, covered: [] } })).toHaveLength(1)
+    expect(with_('antics-bubble-1440', { legibility: { ...BUBBLE.legibility, clear: false, over: ['chat-transcript glass'] } }))
+      .toEqual([expect.stringMatching(/expected the bubble text is legible in the open band/)])
+  })
+})
+
+describe('capture-agent-chat: a bubble behind the panes and under an open menu (DM-1211)', () => {
+  const records = passingAnticsStates()
+
+  it('passes a bubble reaching under the transcript pane, the pane painting over it, in a folder chat and on the epic Agent tab', () => {
+    for (const state of ['antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic']) {
+      expect(viewportOf(`${state}-1024`)).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`)).toEqual({ width: 1440, height: 900 })
+      expect(validateObservations(`${state}-1024`, records[`${state}-1024`])).toEqual([])
+      expect(validateObservations(`${state}-1440`, records[`${state}-1440`])).toEqual([])
+    }
+  })
+
+  it('fails a bubble painted over the pane, one not under a pane, and a layer above the glass', () => {
+    const record = records['antics-bubble-behind-pane-1024']
+    const with_ = (observations) => validateObservations('antics-bubble-behind-pane-1024', { ...record,
+      observations: { ...record.observations, ...observations } })
+    expect(with_({ bubbleBehindPane: { ...BEHIND_PANE, hit: 'bubble' } }))
+      .toEqual([expect.stringMatching(/expected the glass pane paints over the bubble: a hit test in their overlap lands on the pane; got .*"hit":"bubble"/)])
+    expect(with_({ bubbleBehindPane: { ...BEHIND_PANE, overlap: 7 } })).toEqual([expect.stringMatching(/expected a shown speech bubble reaches at least 8 px under a glass pane/)])
+    expect(with_({ bubbleBehindPane: null })).toHaveLength(2)
+    expect(with_({ bubble: { ...BUBBLE, layer: { ...BUBBLE.layer, zIndex: '1' }, panes: { count: 4, covered: ['chat-transcript glass'] } } }))
+      .toHaveLength(2)
   })
 
   it('fails the open model menu over a bubble unless every visible item’s centre hits the menu', () => {
@@ -1306,6 +1358,9 @@ describe('capture-agent-chat: antics-bubble', () => {
       .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
     expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
     expect(with_(null)).toHaveLength(2)
+    // The bubble under the menu sits in its layer behind the glass, as in every bubble state.
+    expect(validateObservations('antics-bubble-menu-1024', { ...record, observations: { ...record.observations,
+      bubble: { ...BUBBLE, layer: { ...BUBBLE.layer, zIndex: '1' } } } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage at its level/)])
   })
 })
 

@@ -477,8 +477,8 @@ code {
    behind the glass, so every text-bearing tint on the surface becomes the Antics pane tint and the blur drops to
    --glass-blur-antics: the transcript pane (which sets --glass-bg-strong to --glass-bg-pane), the header, rail, tabs,
    composer and docked cards (--glass-bg); menus keep the darker --glass-bg-strong. sceneContrast.test.ts proves --ink and
-   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so each stays a stacking
-   context (the bubble layer and the open-popup lift in anticsStage.css rely on it). */
+   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so the scene behind a pane
+   (the stage's art, its dooders and their speech bubbles in anticsStage.css) is blurred and tinted under it. */
 :where(.agent-chat, .eap)[data-backdrop='gradient'] {
   background: var(--agent-backdrop);
 }
