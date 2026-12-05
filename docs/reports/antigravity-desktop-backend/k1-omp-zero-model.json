@@ -1,0 +1,126 @@
+{
+  "omp": "omp/19.4.4",
+  "exitCode": 0,
+  "readyFrame": {
+    "type": "ready",
+    "protocolVersion": 1,
+    "supportedProtocolVersions": [
+      1,
+      2
+    ],
+    "maxFrameBytes": 1048576,
+    "maxReassembledFrameBytes": 67108864,
+    "supportsBashExcludeFromContext": true
+  },
+  "slashCommands": [
+    "security",
+    "model",
+    "switch",
+    "fast",
+    "ultrafast",
+    "slow",
+    "skillful",
+    "extended-context",
+    "computer",
+    "ratchet",
+    "prewalk",
+    "modelpreset",
+    "sampling",
+    "effort",
+    "advisor",
+    "export",
+    "trace",
+    "dump",
+    "share",
+    "browser",
+    "todo",
+    "session",
+    "jobs",
+    "usage",
+    "stats",
+    "changelog",
+    "tools",
+    "context",
+    "mcp",
+    "commit",
+    "ssh",
+    "fresh",
+    "compact",
+    "shake",
+    "handoff",
+    "pin",
+    "unpin",
+    "retry",
+    "memory",
+    "rename",
+    "move",
+    "wt",
+    "add-dir",
+    "remove-dir",
+    "dirs",
+    "marketplace",
+    "plugins",
+    "reload-plugins",
+    "force",
+    "forget-approvals",
+    "autoresearch",
+    "green",
+    "review",
+    "annotate",
+    "init"
+  ],
+  "computerStatus": [
+    "Usage: /computer [on|off]\nCheck status with /session info.",
+    "Session: 01a24610-5758-706a-b7f5-ea2f6a8a3347\nTitle: undefined\nCWD: <probe-root>\nFast tier: off\nSlow mode: off\nComputer use: enabled\nComputer prelude: active\nComputer settings: display=all, maxWidth=3840, maxHeight=2400, takeover=fallback"
+  ],
+  "promptResponses": [
+    {
+      "agentInvoked": false
+    },
+    {
+      "agentInvoked": false
+    }
+  ],
+  "userBash": "eval: eval [arg ...]\n    Execute arguments as a shell command.\nbash: line 1: computer: command not found\nbash: line 1: ast_edit: command not found\nbash: line 1: lsp: command not found\n",
+  "systemPromptHasComputerSection": true,
+  "topLevelTools": [
+    "read",
+    "bash",
+    "edit",
+    "ask",
+    "eval",
+    "glob",
+    "grep",
+    "task",
+    "wait",
+    "todo",
+    "web_search",
+    "write",
+    "learn",
+    "manage_skill"
+  ],
+  "sessionStats": {
+    "sessionFile": "<probe-root>\\sessions\\2026-12-05T11-56-45-784Z_01a24610-5758-706a-b7f5-ea2f6a8a3347.jsonl",
+    "sessionId": "01a24610-5758-706a-b7f5-ea2f6a8a3347",
+    "userMessages": 0,
+    "assistantMessages": 0,
+    "toolCalls": 0,
+    "toolResults": 0,
+    "totalMessages": 1,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+    },
+    "cost": 0,
+    "premiumRequests": 0,
+    "contextUsage": {
+      "tokens": 27027,
+      "contextWindow": 1000000,
+      "percent": 2.7027
+    }
+  }
+}
