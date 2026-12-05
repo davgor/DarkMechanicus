@@ -258,9 +258,10 @@ function PromptSlot({ folder, chatId, pending, answer, browser }: {
   answer: ((request: AgentChatAnswer) => Promise<CommandResult<null>>) | undefined
   browser: BrowserApi | undefined
 }): JSX.Element {
+  const card = <PendingPromptCard prompt={pending} answer={answer} />
   return (
     <>
-      <PendingPromptCard prompt={pending} answer={answer} />
+      {pending?.kind === 'question' ? <div className="agent-question-layer">{card}</div> : card}
       {browser && <OriginPromptCard folder={folder} chatId={chatId} api={browser} />}
     </>
   )

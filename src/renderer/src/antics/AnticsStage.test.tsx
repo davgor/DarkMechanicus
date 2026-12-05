@@ -554,6 +554,18 @@ describe('the Antics floor band shrinking the scene', () => {
 describe('the Antics floor band with a card docked', () => {
   withSurfaceTimers()
 
+  it('keeps the composer-anchored floor, band and scene unit when a question opens and closes', async () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    const geometry = () => [stage.dataset.anticsFloor, stage.dataset.anticsBand, stage.dataset.anticsUnit]
+    const before = geometry()
+    const layer = Object.assign(document.createElement('div'), { className: 'agent-question-layer' })
+    layer.append(Object.assign(document.createElement('section'), { className: 'agent-prompt' }))
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(layer) })
+    expect(geometry()).toEqual(before)
+    await act(async () => { layer.remove() })
+    expect(geometry()).toEqual(before)
+  })
+
   it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {
     const { surface, stage } = mountOnSurface({ top: 600 })
     expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
