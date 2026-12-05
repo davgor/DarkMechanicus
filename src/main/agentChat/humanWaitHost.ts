@@ -56,8 +56,11 @@ interface Slot {
 export interface HumanWaitHost {
   /** Records the chat's request; it arms when the chat's turn next ends idle. */
   register(chat: ChatRef, request: Request): void
-  /** A turn of the chat ended idle: arms a candidate, or sends a wake that fell due during the turn. */
-  turnEnded(chatId: string): void
+  /**
+   * A turn of the chat ended idle: a normal end (`completed`) arms a candidate; a stopped or failed turn drops it, as in
+   * the extension. Either sends a wake that fell due during the turn.
+   */
+  turnEnded(chatId: string, completed: boolean): void
   /** The person sent the chat a message: its wait is over. */
   personMessage(chatId: string): void
   /** The chat's process stopped or its chat was removed. */
@@ -89,10 +92,13 @@ class ChatHumanWaits implements HumanWaitHost {
     this.#slots.set(chat.id, { chat, request })
   }
 
-  turnEnded(chatId: string): void {
+  turnEnded(chatId: string, completed: boolean): void {
     const slot = this.#slots.get(chatId)
     if (slot === undefined) return
-    if (slot.wait === undefined) this.#arm(slot)
+    if (slot.wait === undefined) {
+      if (completed) this.#arm(slot)
+      else this.#slots.delete(chatId)
+    }
     else if (slot.wait.expired) this.#wake(slot, slot.wait)
   }
 

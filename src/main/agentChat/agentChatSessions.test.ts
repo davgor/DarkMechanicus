@@ -3064,6 +3064,23 @@ describe('antigravity native GUI start refusals', () => {
   })
 })
 
+describe('antigravity native GUI turn ends', () => {
+  it('tells an idle listener whether the turn ended normally: a Stop is not a completed turn, a finished one is', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    const ends: boolean[] = []
+    r.sessions.onIdle((_chatId, completed) => { ends.push(completed) })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    await r.sessions.interrupt(chat)
+    await eventually(() => ends.length === 1)
+    await r.sessions.send(chat, { text: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    await r.sessions.answer(chat, { promptId: r.sessions.snapshot(chat).pending!.id, optionId: 'allow_once' })
+    await eventually(() => ends.length === 2)
+    expect(ends).toEqual([false, true])
+  })
+})
+
 describe('antigravity native GUI approvals and Stop', () => {
   it('replays a held approval to a later attach, writes exactly one answer frame and records it once', async () => {
     const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })

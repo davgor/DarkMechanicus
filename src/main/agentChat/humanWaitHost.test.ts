@@ -44,7 +44,7 @@ function rig(options: { sendFails?: true } = {}) {
     clock, send, revoke, onError, busy: () => state.busy,
     newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
   })
-  const endTurn = (): void => { state.busy = false; host.turnEnded(CHAT.id) }
+  const endTurn = (completed = true): void => { state.busy = false; host.turnEnded(CHAT.id, completed) }
   const startTurn = (): void => { state.busy = true }
   /** A request made in a turn that then ends: the wait is armed. */
   const arm = (request = REQUEST): void => { host.register(CHAT, request); endTurn() }
@@ -115,6 +115,16 @@ describe('a human wait’s requests and clearing', () => {
     r.clock.advance(TEN_MINUTES * 2)
     expect(r.send).not.toHaveBeenCalled()
     r.host.stopped(CHAT.id)
+  })
+
+  it('does not arm a request whose turn was stopped or failed, and a later normal turn end arms nothing', () => {
+    const r = rig()
+    r.host.register(CHAT, REQUEST)
+    r.endTurn(false)
+    r.startTurn()
+    r.endTurn()
+    r.clock.advance(TEN_MINUTES * 2)
+    expect(r.send).not.toHaveBeenCalled()
   })
 
   it('ignores the turn end of a chat that made no request', () => {
@@ -236,11 +246,11 @@ describe('the human_wait control operation', () => {
 describe('the host over the GUI session manager', () => {
   function sessions() {
     const state = { status: 'busy' as 'busy' | 'idle' }
-    const listeners = { idle: new Set<(chatId: string) => void>(), exit: new Set<(chatId: string) => void>() }
+    const listeners = { idle: new Set<(chatId: string, completed: boolean) => void>(), exit: new Set<(chatId: string) => void>() }
     const send = vi.fn(async (_ref: ChatRef, _input: { text: string }) => undefined)
     const fake = {
       send, snapshot: () => ({ status: state.status }) as ReturnType<AgentChatSessions['snapshot']>,
-      onIdle: (listener: (chatId: string) => void) => { listeners.idle.add(listener); return () => listeners.idle.delete(listener) },
+      onIdle: (listener: (chatId: string, completed: boolean) => void) => { listeners.idle.add(listener); return () => listeners.idle.delete(listener) },
       onExit: (listener: (chatId: string) => void) => { listeners.exit.add(listener); return () => listeners.exit.delete(listener) }
     }
     return { fake, send, listeners, state }
@@ -254,7 +264,7 @@ describe('the host over the GUI session manager', () => {
       const host = wireHumanWait(fake, { home: () => home, onError: vi.fn() })
       host.register(CHAT, REQUEST)
       state.status = 'idle'
-      for (const listener of listeners.idle) listener(CHAT.id)
+      for (const listener of listeners.idle) listener(CHAT.id, true)
       vi.advanceTimersByTime(TEN_MINUTES)
       expect(send).toHaveBeenCalledOnce()
       const id = (send.mock.calls[0]![1].text.match(/waitId ([\da-f-]{36})/))![1]!
@@ -273,10 +283,10 @@ describe('the host over the GUI session manager', () => {
 
 describe('the host’s exit and person-message seams', () => {
   const sessions = () => {
-    const listeners = { idle: new Set<(chatId: string) => void>(), exit: new Set<(chatId: string) => void>() }
+    const listeners = { idle: new Set<(chatId: string, completed: boolean) => void>(), exit: new Set<(chatId: string) => void>() }
     const send = vi.fn(async (_ref: ChatRef, _input: { text: string }) => undefined)
     return { send, listeners, fake: { send, snapshot: () => ({ status: 'busy' }) as ReturnType<AgentChatSessions['snapshot']>,
-      onIdle: (listener: (chatId: string) => void) => { listeners.idle.add(listener); return () => listeners.idle.delete(listener) },
+      onIdle: (listener: (chatId: string, completed: boolean) => void) => { listeners.idle.add(listener); return () => listeners.idle.delete(listener) },
       onExit: (listener: (chatId: string) => void) => { listeners.exit.add(listener); return () => listeners.exit.delete(listener) } } }
   }
 
@@ -286,7 +296,7 @@ describe('the host’s exit and person-message seams', () => {
       const { fake, send, listeners } = sessions()
       const host = wireHumanWait(fake, { home: () => tmpdir(), onError: vi.fn() })
       host.register(CHAT, REQUEST)
-      for (const listener of listeners.idle) listener(CHAT.id)
+      for (const listener of listeners.idle) listener(CHAT.id, true)
       for (const listener of listeners.exit) listener(CHAT.id)
       vi.advanceTimersByTime(TEN_MINUTES * 2)
       expect(send).not.toHaveBeenCalled()
