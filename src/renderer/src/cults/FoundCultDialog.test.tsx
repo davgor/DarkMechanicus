@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within, type BoundFunctions, type queries } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ARCHETYPE_INFO, CULT_ARCHETYPES, JOB_HUNT_CHARTER_TEMPLATE } from '../../../shared/cults/archetypes'
+import type { CultAgent } from '../../../shared/cults/cult'
 import type { CultDefinitionInput } from '../../../shared/cults/cultApi'
 import { FakeCults, cultView } from '../__mocks__/fakeCults'
 import { FakeDm } from '../__mocks__/fakeDm'
@@ -30,9 +31,9 @@ afterEach(cleanup)
 
 type Scope = BoundFunctions<typeof queries>
 
-async function open(cult?: Parameters<typeof FoundCultDialog>[0]['cult'], locked = false): Promise<Scope> {
+async function open(cult?: Parameters<typeof FoundCultDialog>[0]['cult'], locked = false, hosts?: CultAgent[]): Promise<Scope> {
   render(
-    <FoundCultDialog folders={[alpha, beta]} cult={cult} pickers={cults} locked={locked}
+    <FoundCultDialog folders={[alpha, beta]} cult={cult} hosts={hosts} pickers={cults} locked={locked}
       onSubmit={(input) => { submitted.push(input); return Promise.resolve(null) }}
       onClose={() => { closed += 1 }} />
   )
@@ -83,7 +84,7 @@ describe('FoundCultDialog defaults', () => {
     await save(dialog)
     expect(submitted).toEqual([{
       scope: 'folder', folderPath: alpha.path, name: 'Shrine Builders', charter: 'Build the Gerry Shrine.', archetype: 'general',
-      targetEpicId: null, magosName: 'Magos Cawl', magosModelId: 'anthropic/claude-haiku', defaultTimeLimitMs: 30 * 60_000,
+      targetEpicId: null, magosName: 'Magos Cawl', magosModelId: 'anthropic/claude-haiku', agent: 'omp', defaultTimeLimitMs: 30 * 60_000,
       defaultCap: 6, acolyteGraceMs: 3 * 60_000, magosWindowMs: 2 * 60_000, documents: [], portfolioFolders: []
     }])
     expect(closed).toBe(1)
@@ -219,6 +220,14 @@ describe('FoundCultDialog Magos model', () => {
     expect(cults.modelRequests).toEqual([false, true])
   })
 
+  it('saves the model a person picks instead of the cheapest', async () => {
+    const dialog = await open()
+    fireEvent.change(dialog.getByLabelText('Magos model'), { target: { value: 'anthropic/claude-sonnet' } })
+    await fillRequired(dialog)
+    await save(dialog)
+    expect(submitted[0]).toMatchObject({ magosModelId: 'anthropic/claude-sonnet' })
+  })
+
   it('says OMP is signed out and offers no model', async () => {
     cults.modelsView = { options: [], reason: 'OMP is signed out. Sign in to OMP to choose a model.' }
     const dialog = await open()
@@ -228,6 +237,46 @@ describe('FoundCultDialog Magos model', () => {
     await fillRequired(dialog)
     await save(dialog)
     expect(submitted[0].magosModelId).toBeNull()
+  })
+})
+
+describe('FoundCultDialog host', () => {
+  it('hides the host choice with one host, and with none listed', async () => {
+    expect((await open(undefined, false, ['omp'])).queryByLabelText('Host')).toBeNull()
+    cleanup()
+    expect((await open(undefined, false, ['antigravity'])).queryByLabelText('Host')).toBeNull()
+    expect(cults.modelAgents.at(-1)).toBe('antigravity')
+    cleanup()
+    expect((await open(undefined, false, [])).queryByLabelText('Host')).toBeNull()
+    expect(cults.modelAgents.at(-1)).toBe('omp')
+  })
+
+  it('offers Skitarii and Antigravity with both, lists the chosen host\'s models, and saves the cult with that agent', async () => {
+    const dialog = await open(undefined, false, ['omp', 'antigravity'])
+    const host = dialog.getByLabelText('Host') as HTMLSelectElement
+    expect(Array.from(host.options).map((option) => [option.value, option.textContent])).toEqual([['omp', 'Skitarii'], ['antigravity', 'Antigravity']])
+    expect(host.value).toBe('omp')
+    expect(dialog.getByText("Skitarii's models, cheapest first.")).toBeTruthy()
+
+    fireEvent.change(host, { target: { value: 'antigravity' } })
+    await settle()
+    const select = dialog.getByLabelText('Magos model') as HTMLSelectElement
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(['Gemini 4 Flash · low', 'Gemini 4 Neon · normal', 'Orchestrator (Carbon) · high'])
+    expect(select.value).toBe('gemini-4-flash')
+    expect(dialog.getByText("Antigravity's models, cheapest first.")).toBeTruthy()
+    expect(cults.modelAgents.at(-1)).toBe('antigravity')
+
+    await fillRequired(dialog)
+    await save(dialog)
+    expect(submitted[0]).toMatchObject({ agent: 'antigravity', magosModelId: 'gemini-4-flash' })
+  })
+
+  it('shows no host choice when editing, and keeps the cult\'s own host and models', async () => {
+    const dialog = await open(cultView({ agent: 'antigravity', magosModelId: 'gemini-4-neon' }), false, ['omp', 'antigravity'])
+    expect(dialog.queryByLabelText('Host')).toBeNull()
+    expect((dialog.getByLabelText('Magos model') as HTMLSelectElement).value).toBe('gemini-4-neon')
+    await save(dialog)
+    expect(submitted[0]).toMatchObject({ agent: 'antigravity', magosModelId: 'gemini-4-neon' })
   })
 })
 

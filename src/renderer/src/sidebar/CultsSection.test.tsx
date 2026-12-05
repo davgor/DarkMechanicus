@@ -32,7 +32,7 @@ async function renderSection(selectedCultId: string | null = null): Promise<Call
   const calls: Calls = { selected: [], opened: [] }
   render(
     <ClockContext.Provider value={CLOCK}>
-      <CultsSection folders={[folderView()]} selectedCultId={selectedCultId}
+      <CultsSection folders={[folderView()]} agents={[]} statuses={{}} selectedCultId={selectedCultId}
         onSelectCult={(id) => calls.selected.push(id)} onOpenMember={(cultId, id) => calls.opened.push(`${cultId}:${id}`)} />
     </ClockContext.Provider>
   )

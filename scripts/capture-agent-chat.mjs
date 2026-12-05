@@ -54,6 +54,12 @@ export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-
  */
 export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
 /**
+ * DM-1224's Antigravity chat states, each captured at 1024x768 and 1440x900: the Magos on Gemini 4 Neon · High with the Auto
+ * mode chip and its Changes card (agy's write and edit), and the same chat busy in Ask mode with its mode menu open
+ * (the five modes, Unattended disabled with its reason).
+ */
+export const ANTIGRAVITY_CAPTURES = Object.freeze(['antigravity-chat', 'antigravity-mode-menu'])
+/**
  * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
  * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
  */
@@ -72,7 +78,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...ANTIGRAVITY_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -630,6 +636,14 @@ function startModelChecks(label, dialog, model, effort) {
   ]
 }
 
+/** The Antigravity chip pair of DM-1224: the mode chip just before the model chip, neither clipped nor overlapping the other. */
+const ANTIGRAVITY_CHIP_CHECKS = (mode) => [
+  [`the mode chip reads ${mode} and the model chip Gemini 4 Neon · High, the mode chip first`,
+    (o) => o.modeChip?.chip === mode && o.modeChip.beforeModel === true, (o) => JSON.stringify(o.modeChip)],
+  ['the chips do not overlap and neither label is clipped', (o) => o.modeChip?.overlap === false && o.modeChip.clipped === false, (o) => JSON.stringify(o.modeChip)]
+]
+const ANTIGRAVITY_MODES = ['Auto', 'Ask', 'Accept edits', 'Plan', 'Unattended']
+
 /** A Codex chat's `model/list` (the `models` golden) as the flat menu shows it, in its own order. */
 const CODEX_MODELS = ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna']
 
@@ -1001,6 +1015,20 @@ const STATE_CHECKS = {
     ['Opus 5.5 is checked and a collapsed More models expander follows the groups', (o) => JSON.stringify(o.modelPicker?.checked) === '["Opus 5.5"]'
       && o.modelPicker?.more?.name === 'More models' && o.modelPicker?.more?.expanded === 'false',
     (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.more])]
+  ],
+  'antigravity-chat': [
+    ...ANTIGRAVITY_CHIP_CHECKS('Auto'),
+    ['the menu is closed', (o) => o.modeChip?.menu === null, (o) => JSON.stringify(o.modeChip?.menu)],
+    ['the Changes card lists the agy write and edit as two files', (o) => o.changesHeader === 'Changes · 2 files', (o) => JSON.stringify(o.changesHeader)]
+  ],
+  'antigravity-mode-menu': [
+    ...ANTIGRAVITY_CHIP_CHECKS('Ask'),
+    ['the menu lists Auto, Ask, Accept edits, Plan and Unattended with Ask checked', (o) => JSON.stringify(o.modeChip?.menu?.labels) === JSON.stringify(ANTIGRAVITY_MODES)
+      && JSON.stringify(o.modeChip.menu.checked) === '["Ask"]', (o) => JSON.stringify(o.modeChip?.menu)],
+    ['only Unattended is disabled, with the restart reason shown', (o) => JSON.stringify(o.modeChip?.menu?.disabled)
+      === '[{"label":"Unattended","reason":"Restarts the chat: wait until it is idle"}]', (o) => JSON.stringify(o.modeChip?.menu?.disabled)],
+    ['the menu opens upward from the chip and stays inside the window and whatever clips it',
+      (o) => o.modeChip?.menu?.upward === true && o.modeChip.menu.inWindow === true && o.modeChip.menu.unclipped === true, (o) => JSON.stringify(o.modeChip?.menu)]
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),

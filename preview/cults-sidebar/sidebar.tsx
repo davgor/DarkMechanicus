@@ -76,6 +76,17 @@ async function openDialog(): Promise<void> {
   }
   if (state === 'signedout') document.querySelector('.cult-model-line')?.scrollIntoView({ block: 'center' })
   if (state.startsWith('dialog-planforge')) await choosePlanForge()
+  if (state === 'dialog-hosts') await chooseAntigravity()
+}
+
+/** Both hosts are signed in: picks Antigravity in the Host select, as a person would, and brings the model list into view. */
+async function chooseAntigravity(): Promise<void> {
+  const label = Array.from(document.querySelectorAll('label')).find((candidate) => candidate.textContent?.startsWith('Host'))
+  const select = document.getElementById(label?.htmlFor ?? '') as HTMLSelectElement
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, 'antigravity')
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  await tick(300)
+  select.scrollIntoView({ block: 'start' })
 }
 
 async function choosePlanForge(): Promise<void> {
@@ -102,11 +113,15 @@ window.dm = dm
 seed(dm, cults)
 
 const noop = (): void => undefined
+const bothHosts = state === 'dialog-hosts'
+const agents = bothHosts
+  ? [agentView({ id: 'omp', kind: 'omp' }), agentView({ id: 'antigravity', kind: 'antigravity', version: '1.5.25' })]
+  : [agentView({ kind: 'claude' }), agentView({ kind: 'codex', version: '0.9.1' })]
+const statuses = bothHosts ? { omp: { state: 'signed_in' as const, reason: '' }, antigravity: { state: 'signed_in' as const, reason: '' } } : {}
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div className="app-shell">
     <Sidebar version="0.87.0" folders={[alpha, beta]} lists={{ [alpha.path]: { status: 'ready', epics: [], error: null }, [beta.path]: { status: 'ready', epics: [], error: null } }}
-      selection={{ folderPath: alpha.path, epicId: null }} agents={[agentView({ kind: 'claude' }), agentView({ kind: 'codex', version: '0.9.1' })]}
-      agentStatuses={{}} expansion={new FakeExpansion({ collapsedFolders: [alpha.path, beta.path] })} footer={null}
+      selection={{ folderPath: alpha.path, epicId: null }} agents={agents} agentStatuses={statuses} expansion={new FakeExpansion({ collapsedFolders: [alpha.path, beta.path] })} footer={null}
       chats={{ lists: {}, onNew: noop, onOpen: noop, onRename: async () => true, onDelete: async () => true }}
       agentChats={{ list: { status: 'ready', chats: [] }, onOpen: noop, onRename: async () => true, onDelete: async () => true, onSummon: noop }}
       onTrack={noop} onClone={noop} onAddAgent={noop} onSelectAgent={noop} onSelectCult={noop} onOpenCultMember={noop} onAgentStatus={noop}

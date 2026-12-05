@@ -485,6 +485,11 @@ INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) SELECT folder, 
 DROP TABLE folder_agent_defaults_keep;
 `
 
+/** A cult's host (DM-1242): every cult that exists runs on Skitarii (`omp`); a new one may run on Antigravity. */
+const V13 = `
+ALTER TABLE cults ADD COLUMN agent TEXT NOT NULL DEFAULT 'omp' CHECK (agent IN ('omp','antigravity'));
+`
+
 /** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
 function rebuildCults(db: Db): void {
   const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
@@ -508,7 +513,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 9, sql: V9 },
   { version: 10, sql: V10_JOBS, data: rebuildCults },
   { version: 11, sql: V11 },
-  { version: 12, sql: V12 }
+  { version: 12, sql: V12 },
+  { version: 13, sql: V13 }
 ]
 
 /**

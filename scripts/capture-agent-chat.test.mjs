@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ANTICS_CAPTURES,
+  ANTIGRAVITY_CAPTURES,
   ANTICS_SCENE_STATES,
   ANTICS_STATES,
   BUILD_LIMIT_MS,
@@ -434,6 +435,23 @@ function epicModelPickerRecord(patch = {}) {
   return ready('model-picker-epic', { modelPicker: { ...MODEL_PICKER_EPIC, ...patch } })
 }
 
+/** DM-1224's Antigravity states at both sizes, as the page reads the Antigravity chat's chips, Changes card and mode menu. */
+const ANTIGRAVITY_MODES = ['Auto', 'Ask', 'Accept edits', 'Plan', 'Unattended']
+const RESTART_REASON = 'Restarts the chat: wait until it is idle'
+const antigravityMenu = (patch = {}) => ({
+  labels: ANTIGRAVITY_MODES, checked: ['Ask'], disabled: [{ label: 'Unattended', reason: RESTART_REASON }], upward: true, inWindow: true, unclipped: true, ...patch
+})
+function antigravityRecord(state, patch = {}) {
+  const menu = state.startsWith('antigravity-mode-menu')
+  return ready(state, {
+    changesHeader: menu ? null : 'Changes · 2 files',
+    modeChip: { chip: menu ? 'Ask' : 'Auto', beforeModel: true, overlap: false, clipped: false, menu: menu ? antigravityMenu() : null, ...patch }
+  })
+}
+function antigravityRecords() {
+  return Object.fromEntries(['1024', '1440'].flatMap((size) => ANTIGRAVITY_CAPTURES.map((state) => [`${state}-${size}`, antigravityRecord(`${state}-${size}`)])))
+}
+
 /** A start surface's Model field with `model` at `effort` chosen and the chip opened again over the host's catalog. */
 function startModel({ label = 'Model', dialog, model, effort, patch = {} }) {
   return {
@@ -676,6 +694,7 @@ function passing() {
     'epic-agent-tabs-1024': ready('epic-agent-tabs-1024', { agentTabs: AGENT_TABS }),
     'epic-agent-tabs-1440': ready('epic-agent-tabs-1440', { agentTabs: AGENT_TABS }),
     'model-picker-epic': epicModelPickerRecord(),
+    ...antigravityRecords(),
     'new-chat-model': newChatModelRecord(),
     'start-run-model': startRunModelRecord(),
     'start-run-agents': startRunAgentsRecord(),
@@ -780,7 +799,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 152 states once each, in capture order', () => {
+  it('lists the 156 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -804,7 +823,8 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
       'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
       'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
-      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
+      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'antigravity-chat-1024', 'antigravity-chat-1440',
+      'antigravity-mode-menu-1024', 'antigravity-mode-menu-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
       'lexmechanic-model', 'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
       'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
@@ -813,7 +833,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([152, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([156, true])
   })
 })
 
@@ -848,6 +868,32 @@ describe('capture-agent-chat: Codex capture sizes', () => {
   })
 })
 
+describe('capture-agent-chat: Antigravity states (DM-1224)', () => {
+  it('captures antigravity-chat and antigravity-mode-menu at 1024x768 and 1440x900 only', () => {
+    expect(ANTIGRAVITY_CAPTURES).toEqual(['antigravity-chat', 'antigravity-mode-menu'])
+    expect(STATES.filter((state) => state.startsWith('antigravity-'))).toEqual(ANTIGRAVITY_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of ANTIGRAVITY_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+    }
+  })
+
+  it('passes both states with the five mode labels and the Changes card', () => {
+    for (const [state, record] of Object.entries(antigravityRecords())) expect(validateObservations(state, record)).toEqual([])
+  })
+
+  it('fails an Auto-less menu, an enabled Unattended, overlapping or clipped chips, and a missing Changes card', () => {
+    const menu = (patch) => validateObservations('antigravity-mode-menu-1024', antigravityRecord('antigravity-mode-menu-1024', { menu: antigravityMenu(patch) }))
+    expect(menu({ labels: ANTIGRAVITY_MODES.slice(1) })).toEqual([expect.stringMatching(/^antigravity-mode-menu-1024: expected the menu lists Auto, Ask, Accept edits, Plan and Unattended/)])
+    expect(menu({ disabled: [] })).toEqual([expect.stringMatching(/^antigravity-mode-menu-1024: expected only Unattended is disabled/)])
+    expect(menu({ upward: false })).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', antigravityRecord('antigravity-chat-1440', { overlap: true }))).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', antigravityRecord('antigravity-chat-1440', { clipped: true }))).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', { ...antigravityRecord('antigravity-chat-1440'), observations: { ...antigravityRecord('antigravity-chat-1440').observations, changesHeader: null } }))
+      .toEqual([expect.stringMatching(/^antigravity-chat-1440: expected the Changes card lists/)])
+  })
+})
+
 describe('capture-agent-chat: Sprint 3 states and bounds', () => {
   it('captures the full Sprint 3 image and polish set, each state once', () => {
     expect(S3_STATES).toEqual([
@@ -866,9 +912,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2295 s overall bound: 152 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2355 s overall bound: 156 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_295_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_355_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
