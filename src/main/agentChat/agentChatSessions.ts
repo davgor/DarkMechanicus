@@ -753,6 +753,14 @@ class SessionManager {
     if (chat.folder !== null && this.releasing.has(chat.folder)) throw new Error("The chat's folder is being untracked.")
     if (this.switching.has(chat.id)) throw new DomainError('busy', 'The chat is switching surfaces.')
   }
+  /** Snapshot the launch's owner and authority separately: a world stays the cwd, never the grant target. */
+  private launchLocation(entry: Entry) {
+    const { chat } = entry
+    const folder = this.folder(chat)
+    if (chat.folder === null) return { folder, reach: reachTargets(folder, this.deps.reachFolders()) }
+    return { folder, reach: entry.worldMembers === undefined ? undefined
+      : reachTargets(ensureScratchFolder(this.deps.userData, chat.id), entry.worldMembers) }
+  }
   private assertFolder(entry: Entry): void {
     const folder = this.folder(entry.chat)
     if (!entry.worldMembers?.length) return
@@ -1189,16 +1197,13 @@ class SessionManager {
       answer: (prompt, verdict) => this.answerEntry(entry, { promptId: prompt.id, optionId: verdict.decision }, { decidedBy: 'magos', reason: verdict.reason }),
       changed: () => { this.pushAttention(entry); this.watchStall(entry) }
     })
-    if (chat.folder !== null && hasForgeManifest(chat.folder)) entry.worldMembers = forgeReachFolders(chat.folder, deps.reachFolders())
     const auth = await this.step(entry, deps.checkAuth(agent.kind, agent.executablePath))
     if (auth.state === 'signed_out') {
       this.emit(entry, { type: 'status', status: 'signed_out', detail: auth.reason })
       return this.snapshot(chat)
     }
     this.assertCurrent(entry)
-    const folder = this.folder(chat)
-    const members = chat.folder === null ? deps.reachFolders() : entry.worldMembers
-    const reach = members === undefined ? undefined : reachTargets(ensureScratchFolder(deps.userData, chat.id), members)
+    const { folder, reach } = this.launchLocation(entry)
     // A repair chat runs in the code checkout its guard answers; its grant, files and descriptor stay on its folder.
     const repairCheckout = await this.repairCheckout(entry)
     this.assertCurrent(entry)
@@ -1270,6 +1275,8 @@ class SessionManager {
       if (previous?.cleanup) await this.step(entry, this.awaitCleanup(previous))
       this.assertCurrent(entry)
       entry.chat = this.chatFor(entry.chat)
+      const world = entry.chat.folder
+      if (world !== null && hasForgeManifest(world)) entry.worldMembers = forgeReachFolders(world, this.deps.reachFolders())
       this.entries.set(entry.chat.id, entry)
       // Seed stored identities and bound attempts' ticket lookups before the process can report threads.
       this.callsigns(entry)
