@@ -36,12 +36,14 @@ async function checkCatalogModel(deps: ModelChoiceDeps, agentId: AgentId, keyOf:
 }
 
 /**
- * How each catalog agent's chat names a model: Skitarii `provider/id`, Codex the bare id. A Codex model is checked only
- * with a thinking level: without one it goes to the command line, as before.
+ * How each catalog agent's chat names a model: Skitarii `provider/id`, Codex and Antigravity the bare id (Antigravity's is
+ * the base value of its `model` option). A Codex model is checked only with a thinking level: without one it goes to the
+ * command line, as before; a Skitarii or Antigravity model is always checked, as no command line carries it.
  */
 const CATALOG_KEYS: Partial<Record<AgentView['kind'], (option: ChatModelOption) => string>> = {
   omp: (option) => `${option.provider}/${option.id}`,
-  codex: (option) => option.id
+  codex: (option) => option.id,
+  antigravity: (option) => option.id
 }
 
 /** Throws `invalid_input` (or `unsupported_agent`) when `agentId` cannot start on `choice`; resolves when it can. */
@@ -51,7 +53,7 @@ export async function checkModelChoice(deps: ModelChoiceDeps, agentId: AgentId, 
   const kind = deps.agents.get(agentId)?.kind ?? 'custom'
   const keyOf = CATALOG_KEYS[kind]
   refuseThinking(keyOf !== undefined, model, thinking)
-  if (keyOf !== undefined && model !== null && (kind === 'omp' || thinking !== null)) await checkCatalogModel(deps, agentId, keyOf, { model, thinking })
+  if (keyOf !== undefined && model !== null && (kind === 'omp' || kind === 'antigravity' || thinking !== null)) await checkCatalogModel(deps, agentId, keyOf, { model, thinking })
 }
 
 /** A thinking level needs an agent with a catalog (`unsupported_agent`) and a model (`invalid_input`). */

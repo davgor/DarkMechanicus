@@ -2,9 +2,15 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { AGENT_KINDS } from '../desktop/agentKinds'
-import { agentModels, antigravityModelId, antigravityModelOptions, chatModelOption, chatModelOptions, featuredModels, isSafeModelId, providerLabel, type ChatModelOption } from './models'
+import { agentModels, antigravityModelId, chatModelCatalog, antigravityModelOptions, chatModelOption, chatModelOptions, featuredModels, isSafeModelId, providerLabel, type ChatModelOption } from './models'
 
 describe('agentModels', () => {
+  it('leaves a new Antigravity chat on the model agy picks, as Codex does, while its chats get the model chip', () => {
+    expect(agentModels('antigravity')).toEqual({ kind: 'cli' })
+    expect(chatModelCatalog('antigravity')).toBe('antigravity')
+    expect([chatModelCatalog('omp'), chatModelCatalog('codex'), chatModelCatalog('claude'), chatModelCatalog(undefined)]).toEqual(['omp', 'codex', null, null])
+  })
+
   it('offers Claude Code the curated list: its own default first, then its aliases', () => {
     expect(agentModels('claude')).toEqual({
       kind: 'list',

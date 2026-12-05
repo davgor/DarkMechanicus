@@ -76,15 +76,20 @@ describe('codexModels: the kept list for an idle or not-yet-started chip', () =>
 })
 
 describe('routeChatModels', () => {
-  it('serves a Codex chat or agent from the Codex catalogs and every other from the Skitarii ones', async () => {
+  it('serves a Codex or Antigravity chat or agent from its own catalogs and every other from the Skitarii ones', async () => {
     const tagged = (tag: string): ChatModels => ({ chatModels: async () => [{ id: tag } as ChatModelOption], catalogModels: async () => [{ id: tag } as ChatModelOption] })
-    const kinds: Record<string, AgentView['kind']> = { codex: 'codex', omp: 'omp', claude: 'claude' }
+    const kinds: Record<string, AgentView['kind']> = { codex: 'codex', omp: 'omp', claude: 'claude', antigravity: 'antigravity' }
     let chatAgent = 'codex'
-    const route = routeChatModels(tagged('codex'), tagged('omp'), { agentFor: id => ({ kind: kinds[id] }) as AgentView, chatAgent: () => chatAgent })
+    const route = routeChatModels({ codex: tagged('codex'), omp: tagged('omp'), antigravity: tagged('antigravity') }, { agentFor: id => ({ kind: kinds[id] }) as AgentView, chatAgent: () => chatAgent })
     expect(ids(await route.chatModels(CHAT))).toEqual(['codex'])
     expect(ids(await route.catalogModels('codex'))).toEqual(['codex'])
     chatAgent = 'omp'
     expect(ids(await route.chatModels(CHAT))).toEqual(['omp'])
     expect(ids(await route.catalogModels('claude'))).toEqual(['omp'])
+    chatAgent = null as never
+    expect(ids(await route.chatModels(CHAT))).toEqual(['omp'])
+    chatAgent = 'antigravity'
+    expect(ids(await route.chatModels(CHAT))).toEqual(['antigravity'])
+    expect(ids(await route.catalogModels('antigravity'))).toEqual(['antigravity'])
   })
 })

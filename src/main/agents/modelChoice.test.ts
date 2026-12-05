@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { chatModelOptions, codexModelOptions, type ChatModelOption } from '../../shared/agents/models'
+import { antigravityModelOptions, chatModelOptions, codexModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
 import { checkModelChoice } from './modelChoice'
 
@@ -27,6 +27,26 @@ describe('checkModelChoice: Skitarii (unchanged)', () => {
     await expect(checkModelChoice(d, 'omp', { model: 'openai-codex/gpt-6-sol', thinking: 'medium' })).resolves.toBeUndefined()
     await expect(checkModelChoice(d, 'omp', { model: 'openai-codex/gpt-6-sol', thinking: 'minimal' })).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(checkModelChoice(d, 'omp', { model: null, thinking: 'high' })).rejects.toMatchObject({ code: 'invalid_input' })
+  })
+})
+
+describe('checkModelChoice: Antigravity base models and efforts', () => {
+  const antigravityCatalog = antigravityModelOptions(JSON.parse(readFileSync(join(fixtures, 'antigravity', 'init.out.jsonl'), 'utf8').split(/\r?\n/)[1]).result)
+
+  it('takes a base model of the session catalog, with or without one of its efforts', async () => {
+    const d = deps({ antigravity: antigravityCatalog })
+    await expect(checkModelChoice(d, 'antigravity', { model: 'gemini-4-neon', thinking: 'high' })).resolves.toBeUndefined()
+    await expect(checkModelChoice(d, 'antigravity', { model: 'gemini-4-neon' })).resolves.toBeUndefined()
+    await expect(checkModelChoice(d, 'antigravity', { model: null })).resolves.toBeUndefined()
+    expect(d.models.catalogModels).toHaveBeenCalledWith('antigravity')
+  })
+
+  it('refuses a wire id, an unknown model, an effort the model lacks and an effort without a model', async () => {
+    const d = deps({ antigravity: antigravityCatalog })
+    await expect(checkModelChoice(d, 'antigravity', { model: 'gemini-4-neon-high' })).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(checkModelChoice(d, 'antigravity', { model: 'gemini-9' })).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(checkModelChoice(d, 'antigravity', { model: 'gemini-4-carbon', thinking: 'xhigh' })).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(checkModelChoice(d, 'antigravity', { model: null, thinking: 'high' })).rejects.toMatchObject({ code: 'invalid_input' })
   })
 })
 

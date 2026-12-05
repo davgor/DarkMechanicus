@@ -59,11 +59,17 @@ export function createCodexModels(deps: CodexModelsDeps): ChatModels {
   }
 }
 
-/** `agentChat:models` and `setModel` catalogs: a Codex chat's from `codex`, any other agent's from `omp` (which refuses it). */
-export function routeChatModels(codex: ChatModels, omp: ChatModels, deps: Pick<CodexModelsDeps, 'agentFor' | 'chatAgent'>): ChatModels {
-  const isCodex = (agentId: AgentId | null): boolean => agentId !== null && deps.agentFor(agentId)?.kind === 'codex'
+/**
+ * `agentChat:models` and `setModel` catalogs: a Codex chat's from `codex`, an Antigravity chat's from `antigravity`, any
+ * other agent's from `omp` (which refuses it).
+ */
+export function routeChatModels(catalogs: { codex: ChatModels; antigravity: ChatModels; omp: ChatModels }, deps: Pick<CodexModelsDeps, 'agentFor' | 'chatAgent'>): ChatModels {
+  const catalogOf = (agentId: AgentId | null): ChatModels => {
+    const kind = agentId === null ? undefined : deps.agentFor(agentId)?.kind
+    return kind === 'codex' ? catalogs.codex : kind === 'antigravity' ? catalogs.antigravity : catalogs.omp
+  }
   return {
-    chatModels: (ref, options) => (isCodex(deps.chatAgent(ref)) ? codex : omp).chatModels(ref, options),
-    catalogModels: (agentId, options) => (isCodex(agentId) ? codex : omp).catalogModels(agentId, options)
+    chatModels: (ref, options) => catalogOf(deps.chatAgent(ref)).chatModels(ref, options),
+    catalogModels: (agentId, options) => catalogOf(agentId).catalogModels(agentId, options)
   }
 }

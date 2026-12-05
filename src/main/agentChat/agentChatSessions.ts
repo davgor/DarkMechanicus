@@ -5,7 +5,7 @@ import { inspectImageBytes } from '../../core/attachments/intake'
 import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
 import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
-import { chatPermissionModeSchema } from '../../shared/agents/chat'
+import { chatPermissionModeSchema, type ChatPermissionMode } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
@@ -118,6 +118,15 @@ export interface AgentChatSessions {
    * (rejecting on a refusal, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, ready Codex thread.
    */
   codexModelList(ref: ChatRef): Promise<unknown[]> | null
+  /** The chat's live Antigravity session's own model catalog (its `session/new` answer); null when it has no live, ready session. */
+  antigravityModelList(ref: ChatRef): ChatModelOption[] | null
+  /**
+   * Switches an Antigravity chat's permission mode. Between default, accept-edits, auto and plan a live session gets
+   * `session/set_mode`; to or from unattended (agy's skip-permissions flag, on argv) the chat must be idle with nothing
+   * pending, and its process is stopped and started again on the same session. A stopped chat only stores the mode.
+   * `unsupported_agent` for any other agent; `busy` for a chat that cannot restart now.
+   */
+  setMode(ref: ChatRef, mode: ChatPermissionMode): Promise<AgentChatSnapshot>
   /**
    * Switches a Skitarii or Codex chat to `choice`, checked against `catalog` (the chat's current one, asked only once
    * the chat is known to be one of those): a live Skitarii session gets `set_model`, then `set_thinking_level` with an
@@ -338,6 +347,8 @@ class SessionManager {
   private readonly releasing = new Set<string>()
   /** Chats with a model switch in flight (`setModel`): a second one is refused until it settles. */
   private readonly modelSwitches = new Set<string>()
+  /** Chats with a mode switch in flight (`setMode`): a second one is refused until it settles. */
+  private readonly modeSwitches = new Set<string>()
   private closing = false
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
@@ -401,12 +412,14 @@ class SessionManager {
    * know), or what its record asks for while no session is live. An unattended chat is unattended whatever agy reports:
    * its argv flag approves. Nothing for every other kind.
    */
-  private modeOf(chat: ChatRecord, entry: Entry | undefined): Pick<AgentChatSnapshot, 'mode'> {
+  private modeOf(chat: ChatRecord, entry: Entry | undefined): Pick<AgentChatSnapshot, 'mode' | 'modes'> {
     if (this.deps.agentFor(chat.agent)?.kind !== 'antigravity') return {}
     const asked = chat.permissionMode ?? 'auto'
-    if (asked === 'unattended' || entry?.process === undefined || entry.protocol !== 'antigravity' || !entry.acp.ready) return { mode: asked }
+    if (entry?.process === undefined || entry.protocol !== 'antigravity' || !entry.acp.ready) return { mode: asked }
+    const modes = entry.acp.modes.flatMap(id => { const known = chatPermissionModeSchema.safeParse(id); return known.success ? [known.data] : [] })
+    if (asked === 'unattended') return { mode: asked, modes }
     const live = chatPermissionModeSchema.safeParse(entry.acp.mode)
-    return { mode: live.success ? live.data : null }
+    return { mode: live.success ? live.data : null, modes }
   }
   attention(folder: string | null): AttentionItem[] {
     const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder)
@@ -584,6 +597,14 @@ class SessionManager {
   private codexLive(entry: Entry | undefined): entry is Entry {
     return entry?.process !== undefined && entry.protocol === 'codex' && entry.codex.ready && !entry.cancelled && !entry.ending
   }
+  /** A live Antigravity session that has answered `session/new` or `session/resume` and is neither stopping nor ending. */
+  private acpLive(entry: Entry | undefined): entry is Entry {
+    return entry?.process !== undefined && entry.protocol === 'antigravity' && entry.acp.ready && !entry.cancelled && !entry.ending
+  }
+  antigravityModelList(ref: ChatRef): ChatModelOption[] | null {
+    const entry = this.entries.get(this.chatFor(ref).id)
+    return this.acpLive(entry) ? entry.acp.catalog : null
+  }
   ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.ompLive(entry) ? this.request(entry, { type, id: randomUUID() }) : null
@@ -628,12 +649,12 @@ class SessionManager {
   }
   async setModel(ref: ChatRef, choice: AgentChatModelChoice, catalog: () => Promise<readonly ChatModelOption[]>): Promise<AgentChatSnapshot> {
     const chat = this.chatFor(ref), kind = this.deps.agentFor(chat.agent)?.kind
-    if (kind !== 'omp' && kind !== 'codex') throw new DomainError('unsupported_agent', 'Only a Skitarii or Codex chat can switch its model.')
+    if (kind !== 'omp' && kind !== 'codex' && kind !== 'antigravity') throw new DomainError('unsupported_agent', 'Only a Skitarii, Codex or Antigravity chat can switch its model.')
     if (this.modelSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its model.')
     this.modelSwitches.add(chat.id)
     try {
-      // A Codex chat keeps and sends the bare model id: its launch passes the record's model to `-m` and `turn/start`.
-      const to = kind === 'codex' ? choice.modelId : `${choice.provider}/${choice.modelId}`, option = catalogChoice(await catalog(), choice, to)
+      // A Codex or Antigravity chat keeps the bare model id (Antigravity's is the base value: the wire id adds the effort).
+      const to = kind === 'omp' ? `${choice.provider}/${choice.modelId}` : choice.modelId, option = catalogChoice(await catalog(), choice, to)
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
       await this.applySwitch(ref, choice, option, to)
@@ -648,6 +669,7 @@ class SessionManager {
     if (entry?.process === undefined && !this.startingEntries.has(chat.id)) this.switchStored(chat, choice, option, to)
     else if (this.ompLive(entry)) await this.switchLive(entry, choice, to)
     else if (this.codexLive(entry)) this.switchCodex(entry, choice, option)
+    else if (this.acpLive(entry)) this.switchAcp(entry, choice, option)
     else throw new DomainError('busy', 'The chat is starting or stopping.')
   }
   /**
@@ -659,6 +681,20 @@ class SessionManager {
     const from = entry.chat.model, thinking = choice.effort ?? kept
     const encoded = encodeCodexCommand({ type: 'set_model', model: option.id, ...(thinking === null ? {} : { effort: thinking }) }, entry.codex, this.now())
     entry.codex = encoded.state
+    this.update(entry, { model: option.id, thinking })
+    if (from !== option.id) this.emit(entry, { type: 'item', item: this.modelChange(from, option.id) })
+  }
+  /**
+   * A live Antigravity session gets `session/set_model` with the wire id rebuilt from the base model and its effort
+   * (`acpProtocol.ts`); a model or effort its catalog lacks sends nothing. The record keeps both, which the next start
+   * applies once its session answers (`applyAcpModel`).
+   */
+  private switchAcp(entry: Entry, choice: AgentChatModelChoice, option: ChatModelOption): void {
+    const kept = entry.chat.thinking && option.efforts.includes(entry.chat.thinking) ? entry.chat.thinking : null
+    const from = entry.chat.model, thinking = choice.effort ?? kept
+    const encoded = encodeAcpCommand({ type: 'set_model', modelId: option.id, ...(thinking === null ? {} : { effort: thinking }) }, entry.acp, this.now())
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
     this.update(entry, { model: option.id, thinking })
     if (from !== option.id) this.emit(entry, { type: 'item', item: this.modelChange(from, option.id) })
   }
@@ -694,6 +730,63 @@ class SessionManager {
     const item = this.modelChange(chat.model, to)
     this.deps.store.appendItems(updated, [item])
     this.deps.push(mask({ type: 'item', folder: updated.folder, chatId: updated.id, item }))
+  }
+  async setMode(ref: ChatRef, mode: ChatPermissionMode): Promise<AgentChatSnapshot> {
+    const chat = this.chatFor(ref)
+    if (this.deps.agentFor(chat.agent)?.kind !== 'antigravity') throw new DomainError('unsupported_agent', 'Only an Antigravity chat has a permission mode to switch.')
+    if (this.modeSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its mode.')
+    this.modeSwitches.add(chat.id)
+    try {
+      this.assertOpen(chat)
+      if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
+      const inPlace = await this.applyMode(ref, mode)
+      // An in-place switch is answered by agy after this returns: the snapshot already says the mode asked for.
+      return inPlace ? { ...this.snapshot(ref), mode } : this.snapshot(ref)
+    } finally {
+      this.modeSwitches.delete(chat.id)
+    }
+  }
+  /**
+   * A stopped chat stores the mode its next launch asks for; a live one switches in place (true) or, around unattended,
+   * restarts (false).
+   */
+  private async applyMode(ref: ChatRef, mode: ChatPermissionMode): Promise<boolean> {
+    const chat = this.chatFor(ref), entry = this.entries.get(chat.id)
+    if (entry?.process === undefined && !this.startingEntries.has(chat.id)) { this.storeMode(chat, mode); return false }
+    if (!this.acpLive(entry)) throw new DomainError('busy', 'The chat is starting or stopping.')
+    const from = chat.permissionMode ?? 'auto'
+    if (from === mode) return false
+    if (from === 'unattended' || mode === 'unattended') { await this.relaunchForMode(entry, mode); return false }
+    this.switchAcpMode(entry, mode)
+    return true
+  }
+  private storeMode(chat: ChatRecord, mode: ChatPermissionMode): void {
+    const updated = this.deps.store.updateChat(chat, { permissionMode: mode })
+    const entry = this.entries.get(chat.id)
+    if (entry) entry.chat = updated
+    this.deps.onChatChanged?.(updated)
+  }
+  /** Between agy's own modes: `session/set_mode`, refused (nothing sent, nothing stored) when the session does not offer the mode. */
+  private switchAcpMode(entry: Entry, mode: ChatPermissionMode): void {
+    if (!entry.acp.modes.includes(mode)) throw new DomainError('invalid_input', `This Antigravity session does not offer the ${mode} mode.`)
+    const encoded = encodeAcpCommand({ type: 'set_mode', modeId: mode }, entry.acp, this.now())
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
+    this.update(entry, { permissionMode: mode })
+  }
+  /**
+   * Unattended is agy's skip-permissions flag on argv: the chat, idle and with nothing pending or queued, stores the mode,
+   * stops its process and starts it again, which resumes the same session (and applies the stored model).
+   */
+  private async relaunchForMode(entry: Entry, mode: ChatPermissionMode): Promise<void> {
+    const { acp } = entry
+    if (acp.turnActive || acp.queue.length > 0 || acp.pending.size > 0 || entry.status !== 'idle') {
+      throw new DomainError('busy', 'Switching to or from Unattended restarts Antigravity: wait for the chat to be idle, or stop it first.')
+    }
+    const ref = { folder: entry.chat.folder, id: entry.chat.id }
+    this.update(entry, { permissionMode: mode })
+    await this.stopEntry(entry)
+    await this.start(ref)
   }
   private modelChange(from: string | null, to: string): Extract<ChatItem, { kind: 'model_change' }> {
     return { kind: 'model_change', id: `model:${randomUUID()}`, at: this.now(), from, to }
@@ -921,7 +1014,7 @@ class SessionManager {
   private acpReady(entry: Entry, wasReady: boolean): void {
     const { sessionId } = entry.acp
     if (sessionId !== null && sessionId !== entry.chat.sessionId) this.update(entry, { sessionId, sessionStarted: true })
-    if (!wasReady) this.applyAcpMode(entry)
+    if (!wasReady) { this.applyAcpMode(entry); this.applyAcpModel(entry) }
     if (![...entry.acp.sent.values()].some(sent => sent.method === 'session/set_mode')) entry.admit()
   }
   /** A start agy refused (any error but sign-in) fails; `detail` undefined: no failure yet. */
@@ -936,6 +1029,18 @@ class SessionManager {
     const wanted = entry.acpMode
     if (wanted === null || entry.acp.mode === wanted || !entry.acp.modes.includes(wanted)) return
     const encoded = encodeAcpCommand({ type: 'set_mode', modeId: wanted }, entry.acp, this.now())
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
+  }
+  /**
+   * The chat's stored model and effort once the session answers: `session/set_model` with them, so a restarted process (or
+   * a resumed session, which agy may start on its own default) runs on the choice the chat made. A chat with no stored
+   * model, or one the session's catalog does not list, sends nothing.
+   */
+  private applyAcpModel(entry: Entry): void {
+    const { model, thinking } = entry.chat
+    if (model === null) return
+    const encoded = encodeAcpCommand({ type: 'set_model', modelId: model, ...(thinking === null ? {} : { effort: thinking }) }, entry.acp, this.now())
     this.write(entry, encoded.lines)
     entry.acp = encoded.state
   }
@@ -1630,6 +1735,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
     siteChanged: event => manager.siteChanged(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
+    antigravityModelList: ref => manager.antigravityModelList(ref), setMode: (ref, mode) => manager.setMode(ref, mode),
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),

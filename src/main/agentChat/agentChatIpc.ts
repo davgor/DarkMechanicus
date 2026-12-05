@@ -23,6 +23,7 @@ import {
   agentChatInterruptSchema,
   agentChatModelsSchema,
   agentChatSendSchema,
+  agentChatSetModeSchema,
   agentChatSetModelSchema,
   agentChatSetSurfaceSchema,
   agentChatSnapshotRequestSchema,
@@ -71,7 +72,7 @@ interface AttachedEvidence {
 
 interface AgentChatHandlerDeps<S> {
   registry: Pick<FolderRegistry, 'resolve'>
-  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel'>
+  sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'answer' | 'setSurface' | 'snapshot' | 'attention' | 'stageImage' | 'setModel' | 'setMode'>
   /** The native confirmation, modal to the window that sent the request (`nativeTerminalStopConfirmation`). */
   confirmTerminalStop: (sender: S, chat: ChatRecord) => Promise<boolean>
   /** Skitarii and Codex model catalogs (`ompModels.ts`, `codexModels.ts`). */
@@ -98,6 +99,8 @@ interface AgentChatHandlers<S> {
   models(input: unknown): Promise<CommandResult<ChatModelOption[]>>
   /** The catalog it is checked against is the chat's current one, asked only once main knows the chat is a Skitarii chat. */
   setModel(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
+  /** Antigravity chats only: the sessions refuse any other agent. */
+  setMode(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
 }
 
 /** Validates a request naming one chat and resolves its tracked folder (null for a project-less chat). */
@@ -232,7 +235,11 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     }),
     attachEvidence: input => answer(deps, () => attachEvidence(input)),
     models: input => answer(deps, () => modelCatalog(deps, input)),
-    setModel: input => answer(deps, () => switchModel(deps, input))
+    setModel: input => answer(deps, () => switchModel(deps, input)),
+    setMode: input => answer(deps, () => {
+      const { ref, request } = chatRequest(registry, agentChatSetModeSchema, input)
+      return sessions.setMode(ref, request.mode)
+    })
   }
 }
 
@@ -249,6 +256,7 @@ export function registerAgentChatIpc<S>(ipcMain: Pick<IpcMain, 'handle'>, handle
   ipcMain.handle(AGENT_CHAT_CHANNELS.attachEvidence, (_event, request: unknown) => handlers.attachEvidence(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.models, (_event, request: unknown) => handlers.models(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setModel, (_event, request: unknown) => handlers.setModel(request))
+  ipcMain.handle(AGENT_CHAT_CHANNELS.setMode, (_event, request: unknown) => handlers.setMode(request))
 }
 
 /** Sends each validated agent chat event to every open window on `agentChat:event`; anything else is dropped. */

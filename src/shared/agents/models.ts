@@ -96,12 +96,12 @@ export const CODEX_PROVIDER = 'codex'
 /** The provider an Antigravity catalog's options carry: it keys the chip only; the chat stores the bare model value. */
 export const ANTIGRAVITY_PROVIDER = 'antigravity'
 
-/** Which app-side model catalog a chat of the agent has: Skitarii's (`ompModels.ts`) or Codex's `model/list` (`codexModels.ts`). */
-export type ChatModelCatalog = 'omp' | 'codex'
+/** Which app-side model catalog a chat of the agent has: Skitarii's (`ompModels.ts`), Codex's `model/list` (`codexModels.ts`) or Antigravity's `session/new` (`antigravityModels.ts`). */
+export type ChatModelCatalog = 'omp' | 'codex' | 'antigravity'
 
 /** The catalog behind a chat's model and effort chip; null for every chat without one, which gets no chip. */
 export function chatModelCatalog(kind: AgentView['kind'] | undefined): ChatModelCatalog | null {
-  return kind === 'omp' || kind === 'codex' ? kind : null
+  return kind === 'omp' || kind === 'codex' || kind === 'antigravity' ? kind : null
 }
 
 /** The models of one provider, under its display label. */
