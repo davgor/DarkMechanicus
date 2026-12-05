@@ -322,6 +322,7 @@ const dm: DmApi = {
     return () => ipcRenderer.removeListener('agents:downloadProgress', handler)
   },
   agentStatus: (id) => ipcRenderer.invoke('agents:status', id),
+  agentMcp: (id, action) => ipcRenderer.invoke('agents:mcp', id, action),
   folderDefaultAgent: (folder) => ipcRenderer.invoke('agents:folderDefault', folder),
   ompTerminalTheme: () => ipcRenderer.invoke('agents:ompTerminalTheme'),
   setFolderDefaultAgent: (request) => ipcRenderer.invoke('agents:setFolderDefault', request),

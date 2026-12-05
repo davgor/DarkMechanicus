@@ -43,6 +43,8 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'agentFor' | 'folders' | 'checkAuth' | 'currentCodexPath' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
   'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
+  /** Whether agy's global bridge entry is registered and current: then an Antigravity launch passes no bridge of its own. */
+  nativeBridgeRegistered?: () => Promise<boolean>
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
   terminalLive(ref: ChatRef): boolean
   /** The live terminal owner's generation; null when no PTY runs. */
@@ -249,6 +251,8 @@ interface Entry {
   generation?: string
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
   dmClient?: string
+  /** An Antigravity launch whose agy already serves the bridge from its global entry. */
+  globalBridge?: boolean
   release?: () => void
   cancelled: boolean
   cancel(): void
@@ -1485,6 +1489,7 @@ class SessionManager {
       return path
     }))
     if (dmClient === null) return paths
+    if (entry.protocol === 'antigravity') entry.globalBridge = deps.nativeBridgeRegistered !== undefined && await this.step(entry, deps.nativeBridgeRegistered())
     // An Antigravity launch's descriptor is its chat bridge's (`agentChatLaunch.ts`); an OMP launch's, its mail client's.
     return paths.omp === undefined ? { ...paths, antigravity: { dmClient } } : { ...paths, omp: { ...paths.omp, dmClient } }
   }
@@ -1498,7 +1503,7 @@ class SessionManager {
     const sessionStarted = this.sessionStarted(chat, agent, found, repairCheckout ?? folder)
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
-      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
+      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }), ...(entry.globalBridge === true ? { globalBridge: true as const } : {}) })
   }
   /**
    * Whether the launch resumes: OMP when its session directory holds a session; Codex and Antigravity once a session id

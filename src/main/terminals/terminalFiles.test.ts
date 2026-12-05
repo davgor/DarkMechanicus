@@ -14,7 +14,7 @@ import { cliCommandLine, skitariiMailGuidance } from '../agents/cliInstructions'
 import { kanbanGuidance } from '../agents/kanbanKickoff'
 import { orchestratorGuidance, orchestratorKickoff } from '../agents/orchestratorKickoff'
 import {
-  dmClientDescriptorPath, launchHasMailbox, removeDmClientDescriptor, terminalFilePaths, terminalInstructions, writeDmClientDescriptor,
+  dmClientDescriptorPath, dmClientOf, launchHasMailbox, removeDmClientDescriptor, terminalFilePaths, terminalInstructions, writeDmClientDescriptor,
   writeLaunchDmClient, writeRecoveryClientDescriptor, writeTerminalFiles, writeWorldMailDescriptor, type LaunchDmClientOptions
 } from './terminalFiles'
 import { parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
@@ -453,6 +453,15 @@ describe('writeLaunchDmClient: who may summon', () => {
     const cli = { ...facts(root).cli, args: [cliFor(FOLDER).args[0]!] }
     expect(await summon({ reach, cli })).toBe(true)
     expect(await summon({ reach, cli, parentChatId: 'ch_parent' })).toBeUndefined()
+  })
+})
+
+describe('dmClientOf', () => {
+  it('reads the descriptor of an OMP launch or an Antigravity launch, and none from a launch without one', () => {
+    const base = { instructions: '/i.md', launcherDir: null }
+    expect(dmClientOf({ ...base, omp: { sessionDir: '/s', config: '/c', extension: '/e', dmClient: '/omp.json' } })).toBe('/omp.json')
+    expect(dmClientOf({ ...base, antigravity: { dmClient: '/agy.json' } })).toBe('/agy.json')
+    expect(dmClientOf(base)).toBeUndefined()
   })
 })
 

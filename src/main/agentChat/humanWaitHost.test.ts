@@ -315,3 +315,113 @@ describe('the host’s exit and person-message seams', () => {
     expect(wrapped.other).toBe(1)
   })
 })
+
+/** The host with a terminal: running or not, pasting into it, and the clock moved by hand. */
+function terminalWaitRig(running = true) {
+  const clock = fakeClock()
+  const state = { running }
+  const send = vi.fn(async (_chat: ChatRef, _text: string) => undefined)
+  const paste = vi.fn((_chat: ChatRef, _text: string) => state.running)
+  const revoke = vi.fn()
+  let ids = 0
+  const host = createHumanWaitHost({
+    clock, send, revoke, onError: vi.fn(), busy: () => false,
+    terminal: { running: () => state.running, paste },
+    newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
+  })
+  const wakeId = (): string | undefined => paste.mock.calls[0]?.[1].match(/waitId ([\da-f-]{36})/)?.[1]
+  return { host, clock, state, send, paste, revoke, wakeId }
+}
+
+describe('a human wait on a chat in an agy terminal', () => {
+  it('is armed by the call itself: one wake is pasted at ten minutes, naming a fresh wait id, and never sent as a GUI turn', () => {
+    const r = terminalWaitRig()
+    r.host.register(CHAT, REQUEST)
+    r.clock.advance(TEN_MINUTES - 1)
+    expect(r.paste).not.toHaveBeenCalled()
+    r.clock.advance(1)
+    expect(r.paste).toHaveBeenCalledOnce()
+    const [chat, text] = r.paste.mock.calls[0]!
+    expect(chat).toEqual(CHAT)
+    expect(text).toContain(REQUEST.question)
+    expect(text).toContain(`waitId ${r.wakeId()}`)
+    r.clock.advance(TEN_MINUTES * 3)
+    r.host.turnEnded(CHAT.id, true)
+    expect(r.paste).toHaveBeenCalledOnce()
+    expect(r.send).not.toHaveBeenCalled()
+  })
+
+  it('pastes no wake when the person types in the terminal at minute five, though the clock passes minute ten', () => {
+    const r = terminalWaitRig()
+    r.host.register(CHAT, REQUEST)
+    r.clock.advance(5 * MINUTE)
+    r.host.personMessage(CHAT.id)
+    r.clock.advance(TEN_MINUTES)
+    expect(r.paste).not.toHaveBeenCalled()
+    expect(r.send).not.toHaveBeenCalled()
+  })
+
+})
+
+describe('a human wait on a chat in an agy terminal: its end', () => {
+  it('refuses a second request once armed, and arms a new one after the person typed', () => {
+    const r = terminalWaitRig()
+    r.host.register(CHAT, REQUEST)
+    expect(() => r.host.register(CHAT, REQUEST)).toThrow(NamingControlError)
+    r.host.personMessage(CHAT.id)
+    r.host.register(CHAT, { question: 'Another?', why: 'New.' })
+    r.clock.advance(TEN_MINUTES)
+    expect(r.paste.mock.calls[0]![1]).toContain('Another?')
+  })
+
+  it('pastes nothing and drops the wait when the terminal stopped before ten minutes, and its claim is not found', () => {
+    const r = terminalWaitRig()
+    r.host.register(CHAT, REQUEST)
+    r.state.running = false
+    r.clock.advance(TEN_MINUTES)
+    expect(r.paste).toHaveBeenCalledOnce()
+    expect(() => r.host.claim(CHAT.id, '00000000-0000-4000-8000-000000000001')).toThrow(NamingControlError)
+    r.state.running = true
+    r.host.register(CHAT, REQUEST)
+  })
+
+  it('lets the wake be claimed once for its own id, and typing afterwards revokes a contact already made', () => {
+    const r = terminalWaitRig()
+    r.host.register(CHAT, REQUEST)
+    r.clock.advance(TEN_MINUTES)
+    const id = r.wakeId()!
+    expect(r.host.claim(CHAT.id, id)).toEqual(REQUEST)
+    expect(() => r.host.claim(CHAT.id, id)).toThrow(NamingControlError)
+    r.host.personMessage(CHAT.id)
+    expect(r.revoke).toHaveBeenCalledExactlyOnceWith(id)
+  })
+
+  it('still needs a running turn for a chat that has no terminal either', () => {
+    const r = terminalWaitRig(false)
+    expect(() => r.host.register(CHAT, REQUEST)).toThrow(NamingControlError)
+  })
+
+})
+
+describe('a human wait on a chat in an agy terminal: wiring', () => {
+  it('wires the terminal sessions: running and paste are the terminal manager\'s own', () => {
+    vi.useFakeTimers()
+    try {
+      const listeners: ((chatId: string, completed: boolean) => void)[] = []
+      const fake = {
+        send: vi.fn(async (_ref: ChatRef, _input: { text: string }) => undefined),
+        snapshot: () => ({ status: 'idle' }) as ReturnType<AgentChatSessions['snapshot']>,
+        onIdle: (listener: (chatId: string, completed: boolean) => void) => { listeners.push(listener); return () => undefined },
+        onExit: () => () => undefined
+      }
+      const terminals = { isRunning: vi.fn((chatId: string) => chatId === CHAT.id), pasteIfRunning: vi.fn((_chat: ChatRef, _text: string) => true) }
+      const host = wireHumanWait(fake, { home: () => 'unused', terminals, onError: vi.fn() })
+      host.register(CHAT, REQUEST)
+      vi.advanceTimersByTime(TEN_MINUTES)
+      expect(terminals.pasteIfRunning).toHaveBeenCalledOnce()
+      expect(fake.send).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

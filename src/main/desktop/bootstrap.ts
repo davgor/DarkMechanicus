@@ -167,7 +167,8 @@ import { startBrowser, type BrowserWiring } from '../browser/browserWiring'
 import { ticketKeyOfAttempt } from '../magos/arbiterContext'
 import { resolveAppUrl } from './navigation'
 import { buildCliConfig, type CliLaunch } from './cliConfig'
-import { buildMcpConfig } from './mcpConfig'
+import { createAntigravityMcp, fileConsent, type AntigravityMcp } from './antigravityMcp'
+import { buildMcpConfig, chatBridgeCommand } from './mcpConfig'
 import { claudeCodeServer } from './mcpJson'
 import { refreshMcpServer, writeMcpServer } from './mcpJsonFile'
 import { installClaudeSkills, type SkillDefinition } from './skillInstall'
@@ -266,6 +267,27 @@ async function confirmYolo(detail: string): Promise<boolean> {
   if (!parent || parent.isDestroyed()) return false
   const decision = await dialog.showMessageBox(parent, { type: 'warning', title: 'Enable YOLO for this agent?', message: 'Allow this agent to act without further workflow review?', detail, buttons: ['Cancel', 'Enable YOLO'], defaultId: 0, cancelId: 0, noLink: true })
   return decision.response === 1
+}
+
+/** Antigravity's global bridge entry: agy's own commands on the connected agy, the native confirmation (Cancel by default), the remembered decline. One for the app. */
+let antigravityMcp: AntigravityMcp | undefined
+function antigravityMcpFor(agents: Pick<AgentRegistry, 'get'>): AntigravityMcp {
+  antigravityMcp ??= createAntigravityMcp({
+    agyPath: () => agents.get('antigravity')?.executablePath ?? null,
+    probe: { platform: process.platform, inspect: inspectExecutable },
+    run: runProcess,
+    bridge: () => chatBridgeCommand({ packaged: app.isPackaged, execPath: process.execPath, appPath: app.getAppPath() }),
+    configFile: join(app.getPath('home'), '.gemini', 'config', 'mcp_config.json'),
+    confirm: async (detail) => {
+      const parent = BrowserWindow.getFocusedWindow()
+      const options = { type: 'question' as const, title: 'Give Antigravity chats native tools?', message: 'Add the Dark Mechanicus server to Antigravity\'s MCP configuration?', detail, buttons: ['Cancel', 'Add the server'], defaultId: 0, cancelId: 0, noLink: true }
+      const decision = await (parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
+      return decision.response === 1
+    },
+    consent: fileConsent(join(app.getPath('userData'), 'antigravity-mcp.json')),
+    onError: (error) => { logger.warn('Antigravity MCP entry:', error) }
+  })
+  return antigravityMcp
 }
 
 function broadcastDownloadProgress(progress: AgentDownloadProgress): void {
@@ -455,6 +477,10 @@ interface TerminalDeps {
   assertForgeSetupLaunch: NonNullable<TerminalSessionsDeps['assertForgeSetupLaunch']>
   /** Refuses a terminal start while the GUI owns the chat (`wireAgentChats`). */
   agentChatLive: NonNullable<TerminalSessionsDeps['agentChatLive']>
+  /** Antigravity's global bridge entry: asked at a terminal start, read at a GUI launch. */
+  antigravityMcp: Pick<AntigravityMcp, 'ensureForTerminal' | 'registered'>
+  /** The person typed in a chat's terminal pane. */
+  onPersonInput: NonNullable<TerminalSessionsDeps['onPersonInput']>
 }
 
 /** The chat terminals and the sign-in terminals, over one PTY host loaded at the first start (an app where it cannot run still opens). */
@@ -480,6 +506,8 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
     assertForgeSetupLaunch: deps.assertForgeSetupLaunch,
     agentChatLive: deps.agentChatLive,
+    nativeTools: () => deps.antigravityMcp.ensureForTerminal(),
+    onPersonInput: deps.onPersonInput,
     userData: app.getPath('userData'),
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     onError: (error) => {
@@ -645,14 +673,14 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const { owners, terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport } = createChatOwners(store, {
     grants: { ...grants, runs: chatRunCommands(folders, workspaces), onChatChanged: (ref) => push({ type: 'chats_changed', folder: ref.folder, chatId: ref.id }) },
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
-    assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
+    assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch, antigravityMcp: antigravityMcpFor(agents), onPersonInput: chatId => humanWait.personMessage(chatId)
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages })
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
     context: contextDelivery, deliveries, resume: resumeChat
   })
-  const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
+  const humanWait = wireHumanWait(owners.agentChats, { home: darkMechanicusHome, terminals, onError: logger.warn.bind(logger, 'Human wait wake failed:') })
   let cults: NamingDispatcher | null = null, childChats: ChildChats | null = null
   const children = createChildChatDispatcher({ store, chats: () => childChats })
   namingReady = listenControlPipe(grants, withHumanWait(humanWait, pipeDispatcher(createNamingDispatcher({ store, push }), children, () => recovery, () => cults)), pipe => { namingPipe = pipe })
@@ -721,7 +749,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch, antigravityMcp: options.antigravityMcp }, owned, { ...gui.claims, chatImages: gui.chatImages }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention
@@ -762,7 +790,7 @@ type GuiClaimDeps = Pick<AgentChatSessionsDeps, 'verifyAttemptClaim'>
 /** The one GUI session manager over the same store, grants, agents and repair launch guard as the terminals, and the terminals' ownership. */
 function createGuiChats(
   store: ChatStore,
-  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
+  deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch' | 'antigravityMcp'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks and the one chat image store (`startDesktopBridge`). */
   gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages'>
@@ -775,6 +803,7 @@ function createGuiChats(
     store,
     agentFor: (id) => deps.agents.get(id),
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
+    nativeBridgeRegistered: () => deps.antigravityMcp.registered(),
     folders: deps.folders,
     reachFolders: deps.reachFolders,
     checkAuth: checkChatAuth,
@@ -884,10 +913,10 @@ function createContextTerminals(
     getChat: (ref) => store.getChat(ref),
     resume: resumeChat,
     paste: (chat, message) => pasteBoardOnSurface({
-      terminals, agentChats: agentChats(), reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
+      terminals, agentChats: agentChats(), holdsWhileStopped: chat => agentKind(chat) === 'antigravity', reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
     }, chat, message)
   }
-  const mailTransport: MailTransport = createMailTransport({ agentKind, agentChats, delivery: contextDelivery })
+  const mailTransport: MailTransport = createMailTransport({ agentKind, agentChats, terminals, delivery: contextDelivery })
   return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport }
 }
 
@@ -1654,6 +1683,7 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
     pickExecutable,
     locateCodex: () => locateCodex(codexLocatorDeps()),
     probeAgent: probeExecutable,
+    antigravityMcp: antigravityMcpFor(agents),
     installAgent: (kind) => installer.download(kind),
     checkAuth: (agent) => getCurrentAgentAuthStatus(agent, codexPathResolver(agents), agentRunDeps()),
     customAgents: createCustom(agents),

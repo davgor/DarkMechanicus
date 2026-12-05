@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildMcpConfig } from './mcpConfig'
+import { buildMcpConfig, chatBridgeCommand } from './mcpConfig'
 
 const PACKAGED_APP = join('/Applications', 'DarkMechanicus.app', 'Contents', 'Resources', 'app.asar')
 const PACKAGED_EXEC = join('/Applications', 'DarkMechanicus.app', 'Contents', 'MacOS', 'DarkMechanicus')
@@ -110,5 +110,12 @@ describe('buildMcpConfig and the Dark Mechanicus home directory', () => {
       dmHome: DM_HOME
     })
     expect(view.env).toEqual({ ELECTRON_RUN_AS_NODE: '1', DARKMECHANICUS_HOME: DM_HOME })
+  })
+})
+
+describe('chatBridgeCommand', () => {
+  it('runs the packaged app\'s executable on the bundled bridge script, and node on the built one in development', () => {
+    expect(chatBridgeCommand({ packaged: true, execPath: PACKAGED_EXEC, appPath: PACKAGED_APP })).toEqual({ command: PACKAGED_EXEC, args: [join(PACKAGED_APP, 'out', 'main', 'chatBridge.js')] })
+    expect(chatBridgeCommand({ packaged: false, execPath: '/usr/bin/electron', appPath: DEV_APP })).toEqual({ command: 'node', args: [join(DEV_APP, 'out', 'main', 'chatBridge.js')] })
   })
 })

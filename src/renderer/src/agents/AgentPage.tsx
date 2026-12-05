@@ -9,6 +9,7 @@ import { describeActivity, IDLE_ACTIVITY } from './agentActivity'
 import type { AgentOutcome } from './agentOutcomes'
 import { agentVersionLabel, connectedViaText, signInLabel } from './agentText'
 import { CustomAgentEdit } from './CustomAgentEdit'
+import { NativeTools } from './NativeTools'
 import { CheckAgain, SignInPrompt } from './SignInPrompt'
 import type { AgentsModel } from './useAgents'
 
@@ -75,6 +76,11 @@ function Details({ agent, agents }: AgentPageProps): JSX.Element {
           {connectedViaText(agent.connectedVia)} · {formatShortDate(agent.connectedAt)}
         </Row>
         <SignInRow agent={agent} agents={agents} />
+        {agent.kind === 'antigravity' ? (
+          <Row label="Native tools">
+            <NativeTools agent={agent.id} disabled={agents.activity(agent.id).busy} />
+          </Row>
+        ) : null}
       </dl>
     </section>
   )

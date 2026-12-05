@@ -40,13 +40,17 @@ function fakeTerminals() {
   return {
     attach: vi.fn(() => Promise.resolve<TerminalAttach>({ state: 'running', pid: 7 } as TerminalAttach)),
     detach: vi.fn(),
-    paste: vi.fn((_chat: ChatRecord, _text: string, _id?: string) => Promise.resolve<TerminalStart>({ state: 'running', pid: 7 }))
+    paste: vi.fn((_chat: ChatRecord, _text: string, _id?: string) => Promise.resolve<TerminalStart>({ state: 'running', pid: 7 })),
+    isRunning: vi.fn(() => false),
+    pasteIfRunning: vi.fn(() => false)
   }
 }
 
 const AGY_SESSION = 'agy-session-gui'
 
 function rig(kind: 'omp' | 'claude' | 'antigravity', surface: ChatRecord['surface'], gui = guiManager()) {
+  // An Antigravity terminal chat's delivery waits for its terminal to run (`bootstrap`'s `holdsWhileStopped`).
+  const holdsWhileStopped = (): boolean => kind === 'antigravity'
   const root = mkdtempSync(join(tmpdir(), 'dm1048-gui-mail-'))
   roots.push(root)
   const config = join(root, 'claude-config')
@@ -74,7 +78,7 @@ function rig(kind: 'omp' | 'claude' | 'antigravity', surface: ChatRecord['surfac
     getChat: () => chat,
     resume: recipient => resumeChatOnSurface({ terminals, agentChats: gui }, recipient),
     paste: (recipient, message) => pasteBoardOnSurface({
-      terminals, agentChats: gui, reserveBoardInput: (target, id, content) => delivery.reserveBoardInput(target, id, content)
+      terminals, agentChats: gui, holdsWhileStopped, reserveBoardInput: (target, id, content) => delivery.reserveBoardInput(target, id, content)
     }, recipient, message)
   }
   const proof = () => ledger.proof(FOLDER, chat.id, 'board', MESSAGE.id)
@@ -181,6 +185,48 @@ describe('a terminal recipient', () => {
       expect(state.gui.start).not.toHaveBeenCalled()
       expect(state.gui.send).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('an Antigravity terminal recipient', () => {
+  it('is pasted the body once while its terminal runs, claimed in the ledger first, and delivered only once the transcript row shows it', async () => {
+    const state = rig('antigravity', 'terminal')
+    state.terminals.isRunning.mockReturnValue(true)
+    await state.delivery.queueBoard(state.chat, MESSAGE)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.terminals.paste.mock.calls).toEqual([[state.chat, CONTENT, MESSAGE.id]])
+    expect(state.gui.start).not.toHaveBeenCalled()
+    expect(state.gui.send).not.toHaveBeenCalled()
+    state.hostReceives()
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.proof()).toMatchObject({ state: 'delivered', entryId: 'step-0' })
+    expect(state.ledger.pending()).toEqual([])
+    expect(state.terminals.paste).toHaveBeenCalledTimes(1)
+  })
+
+  it('pastes nothing once the receipt is already in the transcript', async () => {
+    const state = rig('antigravity', 'terminal')
+    state.terminals.isRunning.mockReturnValue(true)
+    await state.delivery.queueBoard(state.chat, MESSAGE)
+    state.hostReceives()
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.terminals.paste).not.toHaveBeenCalled()
+    expect(state.proof()).toMatchObject({ state: 'delivered' })
+  })
+
+  it('stays pending with its reason while the terminal is stopped, starts nothing, and is pasted when the terminal next runs', async () => {
+    const state = rig('antigravity', 'terminal')
+    await state.delivery.queueBoard(state.chat, MESSAGE)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.terminals.paste).not.toHaveBeenCalled()
+    expect(state.terminals.attach).not.toHaveBeenCalled()
+    expect(state.gui.start).not.toHaveBeenCalled()
+    expect(state.proof()).toMatchObject({ state: 'pending', problem: expect.stringContaining('terminal that is not running') })
+    expect(state.proof()?.inputUncertain).toBeUndefined()
+    state.terminals.isRunning.mockReturnValue(true)
+    await state.delivery.reconcileBoard(FOLDER, state.transport)
+    expect(state.terminals.paste).toHaveBeenCalledTimes(1)
   })
 })
 

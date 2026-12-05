@@ -24,7 +24,7 @@ interface McpRuntime {
   note: string
 }
 
-function runtimeFor(options: McpConfigOptions): McpRuntime {
+function runtimeFor(options: Pick<McpConfigOptions, 'packaged' | 'execPath' | 'appPath'>): McpRuntime {
   if (options.packaged) {
     return {
       command: options.execPath,
@@ -50,4 +50,9 @@ export function buildMcpConfig(options: McpConfigOptions): McpConfigView {
   const server = { command, args, ...(Object.keys(env).length > 0 ? { env } : {}) }
   const json = JSON.stringify({ mcpServers: { darkmechanicus: server } }, null, 2)
   return { command, args, env, json, note }
+}
+
+/** The chat bridge's entry (`src/mcp/chatBridge.ts`, built beside `mcp.js`) on the same runtime as the connection snippet's server. */
+export function chatBridgeCommand(options: Pick<McpConfigOptions, 'packaged' | 'execPath' | 'appPath'>): { command: string; args: string[] } {
+  return { command: runtimeFor(options).command, args: [join(options.appPath, 'out', 'main', 'chatBridge.js')] }
 }

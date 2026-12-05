@@ -144,6 +144,23 @@ function lineOf(spec: TerminalLaunchSpec): string {
   return spec.commandLine
 }
 
+describe('terminalLaunchSpec: an Antigravity launch\'s chat bridge descriptor (DM-1246)', () => {
+  const DESCRIPTOR = '/Users/me/Library/Application Support/Dark Mechanicus/agents/antigravity/ch_1/dm-client/gen-1.json'
+
+  it('names the descriptor in the terminal\'s environment beside the grant, and never inherits another', () => {
+    const base = inputFor('antigravity', 'darwin', 'new')
+    const spec = terminalLaunchSpec({ ...base, env: { ...base.env, DM_SKITARII_CLIENT_DESCRIPTOR: '/inherited.json' }, files: { ...base.files, antigravity: { dmClient: DESCRIPTOR } } })
+    expect(spec.env['DM_SKITARII_CLIENT_DESCRIPTOR']).toBe(DESCRIPTOR)
+    expect(spec.env['DM_SESSION_TOKEN']).toBe(base.cli.env['DM_SESSION_TOKEN'])
+  })
+
+  it('names none for a launch that has no descriptor, even when main\'s own environment holds one', () => {
+    const base = inputFor('antigravity', 'darwin', 'new')
+    const spec = terminalLaunchSpec({ ...base, env: { ...base.env, DM_SKITARII_CLIENT_DESCRIPTOR: '/inherited.json' } })
+    expect(spec.env).not.toHaveProperty('DM_SKITARII_CLIENT_DESCRIPTOR')
+  })
+})
+
 describe('terminalLaunchSpec: every kind, new and resumed, on macOS and Windows', () => {
   it.each(TABLE)('$kind, $state, $platform', ({ kind, state, platform }) => {
     const at = platform === 'win32' ? WIN : MAC

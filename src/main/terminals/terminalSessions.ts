@@ -104,7 +104,7 @@ import { writeClaudeSettings } from './claudeSettingsFile'
 import type { PtyExit, PtyHost, PtyProcess } from './ptyHost'
 import { terminalLaunchSpec, type TerminalLaunchSpec } from './terminalLaunchSpec'
 import { writeHostSessions } from '../agentChat/hostSessions'
-import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from './terminalFiles'
+import { dmClientOf, hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from './terminalFiles'
 import { createTerminalScreen, type TerminalScreen } from './terminalScreen'
 import { DomainError } from '../../core/errors'
 
@@ -211,7 +211,7 @@ export interface TerminalSessions {
   /** True while a PTY runs, a start is under way, or a revoke or kill has not settled. */
   /** Observed live PTY only; a queued start or stored chat is not a running agent. */
   /** Delivers advisory context only to an already live terminal. */
-  pasteIfRunning(chat: ChatRef, text: string): void
+  pasteIfRunning(chat: ChatRef, text: string): boolean
   activeChats(): ChatRecord[]
   isRunning(chatId: string): boolean
   /** Includes a reserved start and cleanup: neither surface may overlap the other's ownership. */
@@ -316,6 +316,13 @@ export interface TerminalSessionsDeps {
   onChatChanged?: (ref: ChatRef) => void
   /** Main wires the GUI owner's reservation/live-process check. */
   agentChatLive?: (ref: ChatRef) => boolean
+  /**
+   * Antigravity's native tools in its terminal (`antigravityMcp.ts`): true when the global bridge entry is registered, asking
+   * the person once when it is not. Absent, an Antigravity terminal keeps the `dm` CLI instructions.
+   */
+  nativeTools?: () => Promise<boolean>
+  /** The person typed in the chat's terminal pane (not a paste main made, and not the terminal's own replies). */
+  onPersonInput?: (chatId: string) => void
   /** Durably reserves uncertain board input BEFORE any physical write; false means already observed or reserved. */
   beforeContextPaste?: (chat: ChatRecord, messageId: string, content: string) => boolean
   /** Recovery startup checks exact source identity and the live initiating authority at every launch fence. */
@@ -415,7 +422,7 @@ interface Starting {
 }
 
 interface Manager {
-  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath'>
+  deps: Required<Omit<TerminalSessionsDeps, 'onError' | 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools' | 'onPersonInput'>> & Pick<TerminalSessionsDeps, 'onChatChanged' | 'bindChatGrant' | 'beforeContextPaste' | 'assertRecoveryLaunch' | 'assertForgeSetupLaunch' | 'forgeResolverFolders' | 'currentCodexPath' | 'nativeTools' | 'onPersonInput'>
   onError: (error: unknown) => void
   entries: Map<string, Live | Starting>
   /** Owners whose screen closed before their process-tree cleanup or grant revocation. */
@@ -547,7 +554,7 @@ function killsExhausted(manager: Manager, live: Live): void {
  * file with the memory guards (`claudeSettingsFile.ts`), passed as `files.claudeSettings`.
  */
 async function writeStartFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined): Promise<TerminalFiles> {
-  const files = await writeKindFiles(context, repairCheckout, gamedev)
+  const files = await writeKindFiles(context, repairCheckout, gamedev, await nativeToolsFor(context))
   const { manager, chat, agent } = context
   // An OMP or Antigravity terminal's session manifest (`hostSessions.ts`) names the chat's own session; it has no children.
   if (files.hostSessions !== undefined && (agent.kind === 'omp' || agent.kind === 'antigravity')) {
@@ -556,7 +563,24 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
   return files
 }
 
-async function writeKindFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined): Promise<TerminalFiles> {
+/**
+ * Whether the launch's agent reaches Dark Mechanicus through native tools: an Antigravity chat of a folder whose agy has the
+ * global bridge entry (the person is asked once, when it has none). A project-less chat has no descriptor, so none.
+ */
+async function nativeToolsFor({ manager, agent, reach }: StartContext): Promise<boolean> {
+  return agent.kind === 'antigravity' && reach === undefined && manager.deps.nativeTools !== undefined && await manager.deps.nativeTools()
+}
+
+/**
+ * What the instructions say of the tools: the mail guidance (a project-less chat has no mailbox, and an Antigravity terminal
+ * has the mail tools only through its native bridge) and the native-tool paragraph itself.
+ */
+function nativeToolFacts(kind: AgentView['kind'], launch: { chatFolder: string | null; reach: StartContext['reach']; native: boolean }): { skitariiMail: boolean; mcpBridge?: true } {
+  const mail = launchHasMailbox(kind, launch.chatFolder, launch.reach) && (kind !== 'antigravity' || launch.native)
+  return { skitariiMail: mail, ...(launch.native ? { mcpBridge: true as const } : {}) }
+}
+
+async function writeKindFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined, native: boolean): Promise<TerminalFiles> {
   const { manager, chat, agent, folder, reach, newSession: fresh } = context
   const { userData, platform } = manager.deps
   const cli = manager.deps.cliFor(reach === undefined ? folder : null)
@@ -571,8 +595,7 @@ async function writeKindFiles(context: StartContext, repairCheckout: string | un
     allowSave: chat.allowSave,
     orchestratesRun: chat.runId !== undefined,
     nameFirstPrompt: chat.titleStatus === 'pending',
-    // A project-less chat has no mailbox, so no mail guidance.
-    skitariiMail: launchHasMailbox(agent.kind, chat.folder, reach),
+    ...nativeToolFacts(agent.kind, { chatFolder: chat.folder, reach, native }),
     ...(chat.transferEpicId === undefined ? {} : { transferEpicId: chat.transferEpicId }),
     ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }),
     conversation: chat.conversation,
@@ -1265,7 +1288,7 @@ function dropDmClient(manager: Manager, path: string): Promise<void> {
  */
 async function withDmClient(context: StartContext, files: TerminalFiles, issued: IssuedGrants, generation: string): Promise<TerminalFiles> {
   const { manager, chat, agent, folder } = context
-  if (files.omp === undefined) return files
+  if (files.omp === undefined && agent.kind !== 'antigravity') return files
   const { userData, platform } = manager.deps
   const dmClient = await writeLaunchDmClient({
     userData, platform, kind: agent.kind, chatId: chat.id, chatFolder: chat.folder, folder, generation, cli: issued.cli,
@@ -1273,7 +1296,9 @@ async function withDmClient(context: StartContext, files: TerminalFiles, issued:
     ...(chat.cultRole === undefined ? {} : { cultRole: chat.cultRole }),
     ...(chat.parentChatId === undefined ? {} : { parentChatId: chat.parentChatId })
   })
-  return dmClient === null ? files : { ...files, omp: { ...files.omp, dmClient } }
+  if (dmClient === null) return files
+  // An Antigravity launch's descriptor is its chat bridge's; an OMP launch's, its mail client's.
+  return files.omp === undefined ? { ...files, antigravity: { dmClient } } : { ...files, omp: { ...files.omp, dmClient } }
 }
 
 /** Spawns the launch with its mail client descriptor, if it gets one; the descriptor goes again when the start fails. */
@@ -1282,11 +1307,12 @@ async function spawnWithGrant(context: StartContext, files: TerminalFiles, issue
 }): Promise<Live> {
   const generation = randomUUID()
   const drop = (launched: TerminalFiles): void => {
-    if (launched.omp?.dmClient !== undefined) void dropDmClient(context.manager, launched.omp.dmClient)
+    const path = dmClientOf(launched)
+    if (path !== undefined) void dropDmClient(context.manager, path)
   }
   const launched = await step(withDmClient(context, files, issued, generation), drop)
   try {
-    return await spawnLaunch(context, launched, issued, { step, generation, dmClient: launched.omp?.dmClient ?? null, gamedev })
+    return await spawnLaunch(context, launched, issued, { step, generation, dmClient: dmClientOf(launched) ?? null, gamedev })
   } catch (error) {
     drop(launched)
     throw error
@@ -1695,7 +1721,16 @@ function writeRunning(manager: Manager, chatId: string, data: string): void {
   const live = runningTerminal(manager, chatId)
   if (live !== null && live.handoff !== true) {
     writeInput(manager, live, data)
+    if (isPersonInput(data)) manager.deps.onPersonInput?.(chatId)
   }
+}
+
+/** A terminal answers the CLI's queries (cursor position, attributes, focus, mode reports) through the same channel as the person's keys. */
+const TERMINAL_REPLY = new RegExp(`^(?:${String.fromCharCode(27)}\\[[?>0-9;$]*[RcyInt]|${String.fromCharCode(27)}\\][^\\x07]*(?:\\x07|${String.fromCharCode(27)}\\\\)|${String.fromCharCode(27)}\\[[IO])+$`)
+
+/** Whether `data` is the person's input: anything but the terminal's own replies. */
+function isPersonInput(data: string): boolean {
+  return data !== '' && !TERMINAL_REPLY.test(data)
 }
 
 function owner(manager: Manager, ref: ChatRef): string | null {
@@ -1704,11 +1739,14 @@ function owner(manager: Manager, ref: ChatRef): string | null {
   return live !== null && live.stopMessage === null ? live.generation : null
 }
 
-function pasteIfRunning(manager: Manager, ref: ChatRef, text: string): void {
-  if (manager.closing) return
+/** Pastes only into a terminal that already runs; false when none does, so a caller can leave its delivery pending. */
+function pasteIfRunning(manager: Manager, ref: ChatRef, text: string): boolean {
+  if (manager.closing) return false
   const chat = manager.deps.store.getChat(ref)
   const entry = chat === null ? undefined : manager.entries.get(chat.id)
-  if (entry?.kind === 'live' && !entry.exited && entry.stopMessage === null) queuePaste(manager, entry, text)
+  if (entry?.kind !== 'live' || entry.exited || entry.stopMessage !== null) return false
+  queuePaste(manager, entry, text)
+  return true
 }
 
 function isLive(manager: Manager, ref: ChatRef): boolean {

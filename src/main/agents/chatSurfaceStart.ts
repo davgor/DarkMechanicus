@@ -73,11 +73,15 @@ export async function resumeChatOnSurface(deps: ChatResumers, chat: ChatRecord):
 }
 
 interface BoardPasters {
-  terminals: Pick<TerminalSessions, 'paste'>
+  terminals: Pick<TerminalSessions, 'paste' | 'isRunning'>
+  /** Whether a terminal chat's delivery waits for its terminal to run, rather than starting it (an Antigravity chat). */
+  holdsWhileStopped(chat: ChatRecord): boolean
   agentChats: Pick<AgentChatSessions, 'start' | 'send'>
   /** The ledger's claim on the body (`AgentContextDelivery.reserveBoardInput`): false once it was delivered or an input attempt is unverified. */
   reserveBoardInput(chat: ChatRecord, messageId: string, content: string): boolean
 }
+
+const TERMINAL_STOPPED = 'This chat runs in a terminal that is not running; the message is pasted once it runs.'
 
 const ALREADY_SENT = 'The person message was already sent to this chat; it is not sent again until the agent’s transcript shows it.'
 
@@ -90,6 +94,7 @@ const ALREADY_SENT = 'The person message was already sent to this chat; it is no
 export async function pasteBoardOnSurface(deps: BoardPasters, chat: ChatRecord, message: BoardContextBody): Promise<string | null> {
   const content = boardContextText(message)
   if (chat.surface !== 'gui') {
+    if (deps.holdsWhileStopped(chat) && !deps.terminals.isRunning(chat.id)) return TERMINAL_STOPPED
     const pasted = await deps.terminals.paste(chat, content, message.id)
     return pasted.state === 'running' ? null : pasted.message
   }
@@ -102,6 +107,7 @@ export async function pasteBoardOnSurface(deps: BoardPasters, chat: ChatRecord, 
 
 interface MailDeliverers {
   agentChats: Pick<AgentChatSessions, 'start' | 'send'>
+  terminals: Pick<TerminalSessions, 'isRunning' | 'pasteIfRunning'>
   /** The ledger's claim on the bodies (`AgentContextDelivery.claimPeerInput`): those with no earlier input attempt. */
   claimPeerInput(chat: ChatRecord, messages: readonly PeerContextBody[]): PeerContextBody[]
 }
@@ -111,11 +117,12 @@ const MAIL_ALREADY_SENT = 'The mail was already sent to this chat; it is not sen
 /**
  * Unread peer mail as one input turn for a chat whose host has no mail watcher of its own (Antigravity): the GUI process
  * is started when stopped and the turn queues behind a running one, never interrupting it. A terminal chat is never
- * written to here: its mail stays pending, naming the surface. The ledger claim precedes the send, so a body is sent at most
- * once; only the host transcript proves delivery. Null once the turn was handed over, else why not.
+ * written to here unless its agy terminal runs: the one input is pasted there, and a stopped terminal's mail stays pending until
+ * it runs. The ledger claim precedes the send or paste, so a body is sent at most once; only the host transcript proves
+ * delivery. Null once the input was handed over, else why not.
  */
 export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null> {
-  if (chat.surface !== 'gui') return `This chat is on the ${chat.surface ?? 'terminal'} surface; its mail is delivered once it runs in the GUI.`
+  if (chat.surface !== 'gui') return pasteMail(deps, chat, messages)
   const started = guiLaunch(await deps.agentChats.start(chat))
   if (started.state !== 'running') return started.message
   const claimed = deps.claimPeerInput(chat, messages)
@@ -124,10 +131,22 @@ export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecor
   return null
 }
 
+const MAIL_TERMINAL_STOPPED = 'This chat runs in a terminal that is not running; its mail is pasted once it runs.'
+
+/** Unread peer mail pasted once into the chat's running terminal; checked and claimed in one step, so a stopped terminal is never claimed. */
+function pasteMail(deps: MailDeliverers, chat: ChatRecord, messages: readonly PeerContextBody[]): string | null {
+  if (!deps.terminals.isRunning(chat.id)) return MAIL_TERMINAL_STOPPED
+  const claimed = deps.claimPeerInput(chat, messages)
+  if (claimed.length === 0) return MAIL_ALREADY_SENT
+  deps.terminals.pasteIfRunning(chat, peerContextPacket(claimed, claimed[0]!.project))
+  return null
+}
+
 interface MailTransportDeps {
   /** The agent kind of a chat's agent (`custom` when it is unknown). */
   agentKind(chat: ChatRecord): AgentView['kind']
   agentChats(): MailDeliverers['agentChats']
+  terminals: MailDeliverers['terminals']
   delivery: Pick<AgentContextDelivery, 'claimPeerInput'>
 }
 
@@ -138,6 +157,6 @@ export function createMailTransport(deps: MailTransportDeps): {
 } {
   return {
     owns: chat => deps.agentKind(chat) === 'antigravity',
-    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) }, chat, messages)
+    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: deps.agentChats(), terminals: deps.terminals, claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) }, chat, messages)
   }
 }
