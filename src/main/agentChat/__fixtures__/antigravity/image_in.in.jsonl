@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"dark_mechanicus_probe","title":"Dark Mechanicus probe","version":"0.0.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:/scratch/repo","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":"session-0001","modelId":"gemini-4-hydrogen-low"}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"session-0001","prompt":[{"type":"text","text":"What colour is this image? One word."},{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP8z8Dwn4GBgQEAFQsC/ZxNV2kAAAAASUVORK5CYII="}]}}
