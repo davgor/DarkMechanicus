@@ -2990,20 +2990,34 @@ describe('antigravity native GUI start and resume', () => {
   })
 })
 
+/** The fake agy's `session/new` answer (the init golden's), rewritten by `edit`. */
+function sessionAnswer(edit: (answer: { result: { modes: { currentModeId: string; availableModes: Array<{ id: string }> }; configOptions: Array<{ id: string }> } }) => unknown): string {
+  return editedFixtures(directory => {
+    const file = join(directory, 'antigravity', 'init.out.jsonl')
+    const lines = readFileSync(file, 'utf8').split('\n')
+    const answer = JSON.parse(lines[1])
+    lines[1] = JSON.stringify(edit(answer) ?? answer)
+    writeFileSync(file, lines.join('\n'))
+  })
+}
+
 describe('antigravity native GUI modes', () => {
   it('keeps the session mode when it offers none of the chat\'s, and the snapshot says which mode is in effect', async () => {
-    const fixture = editedFixtures(directory => {
-      const file = join(directory, 'antigravity', 'init.out.jsonl')
-      const lines = readFileSync(file, 'utf8').split('\n')
-      const answer = JSON.parse(lines[1]) as { result: { modes: { availableModes: Array<{ id: string }> } } }
-      answer.result.modes.availableModes = answer.result.modes.availableModes.filter(mode => mode.id !== 'auto')
-      lines[1] = JSON.stringify(answer)
-      writeFileSync(file, lines.join('\n'))
-    })
+    const fixture = sessionAnswer(answer => { answer.result.modes.availableModes = answer.result.modes.availableModes.filter(mode => mode.id !== 'auto') })
     const r = rig('antigravity', {}, fixture), chat = acpChat(r)
     expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: 'default' })
     expect(sentAcp(r, 'session/set_mode')).toEqual([])
     expect(r.store.getChat(chat)!.permissionMode).toBeUndefined()
+  })
+
+  it('reports a live session mode Dark Mechanicus does not know as null', async () => {
+    const fixture = sessionAnswer(answer => {
+      answer.result.modes = { currentModeId: 'review', availableModes: [{ id: 'review' }] }
+      answer.result.configOptions = answer.result.configOptions.filter(option => option.id !== 'mode')
+    })
+    const r = rig('antigravity', {}, fixture), chat = acpChat(r)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: null })
+    expect(sentAcp(r, 'session/set_mode')).toEqual([])
   })
 
   it('sends nothing for a mode the session is already in, and reports an unattended chat as unattended', async () => {
@@ -3012,6 +3026,26 @@ describe('antigravity native GUI modes', () => {
       expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: permissionMode })
       expect(sentAcp(r, 'session/set_mode')).toEqual([])
     }
+  })
+})
+
+describe('antigravity native GUI start refusals', () => {
+  it('fails a start agy refuses with any other error, revoking its grant and keeping no session', async () => {
+    const fixture = sessionAnswer(() => ({ jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'Internal error: workspace unavailable' } }))
+    const r = rig('antigravity', {}, fixture), chat = acpChat(r)
+    expect(await r.sessions.start(chat, { firstMessage: 'hello' })).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'Internal error: workspace unavailable' }))
+    expect([alive(r.children[0]!.pid!), r.revoked, r.sessions.isLive(chat), r.store.getChat(chat)!.sessionId]).toEqual([false, ['grant-1'], false, null])
+    expect(sentAcp(r, 'session/prompt')).toEqual([])
+  })
+
+  it('fails a launch that carries no ACP session parameters and revokes its grant', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), start = r.deps.startProcess!
+    // The manager hands the process starter its launch spec object, then reads the ACP session parameters from it.
+    r.deps.startProcess = spec => { Reflect.deleteProperty(spec, 'acpSession'); return start(spec) }
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'The Antigravity launch has no session parameters.' }))
+    expect([r.revoked, r.sessions.isLive(chat)]).toEqual([['grant-1'], false])
   })
 })
 

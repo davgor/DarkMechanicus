@@ -195,7 +195,7 @@ interface Entry {
   /** The ACP mode id an Antigravity launch asks for once its session answers (`applyAcpMode`); null for every other kind. */
   acpMode: string | null
   /** agy's own sign-in refusal (-32000) of this process, with its message: the process ends `signed_out` (`acpSignedOut`). */
-  signedOut?: string
+  signedOut?: { detail: string | undefined }
   /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
@@ -817,7 +817,7 @@ class SessionManager {
    */
   private exitStatus(entry: Entry, exit: AgentProcessExit): { status: AgentChatSnapshot['status']; detail?: string } {
     if (entry.interruptFailure) return { status: 'failed', detail: entry.interruptFailure }
-    if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut }
+    if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut.detail }
     const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
     return { status: exit.code === 0 || entry.cancelled ? 'exited' : 'failed', detail }
   }
@@ -944,7 +944,7 @@ class SessionManager {
    * (`pauseIfSignedOut`). A start is admitted, so `runStart` ends the process and answers its snapshot.
    */
   private acpSignedOut(entry: Entry, detail: string | undefined, started: boolean): void {
-    entry.signedOut = detail ?? 'Antigravity needs you to sign in.'
+    entry.signedOut = { detail }
     if (!started) { entry.admit(); return }
     void this.stopEntry(entry).catch(() => undefined) // stopEntry publishes a failed shutdown.
   }
