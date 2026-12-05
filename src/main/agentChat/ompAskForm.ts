@@ -344,8 +344,9 @@ export function parseAskForm(html: string): AskField[] | null {
 
 /** Elements whose text is a field's own (question, labels, values), never the form's prose. */
 const NOT_PROSE = new Set([...LABEL_SKIPPED, 'label', 'legend', 'option'])
-/** Tags that end a block of the form's prose. */
-const PROSE_BREAKS = new Set([...BREAKS, ...CONTROLS, 'br', 'fieldset'])
+/** Tags that end a block of the form's prose: a table row is one line, its cells apart. */
+const PROSE_BREAKS = new Set([...BREAKS, ...CONTROLS, 'br', 'fieldset', 'table', 'caption', 'tr'])
+const CELLS = new Set(['td', 'th'])
 /** The form's prose: its first heading and its text blocks, one per line. */
 export interface AskFormProse { heading: string; text: string }
 /**
@@ -366,6 +367,7 @@ export function askFormProse(html: string): AskFormProse {
     const token = tokens[index]
     if (token.kind === 'text') pending += token.text
     else if (token.kind === 'open' && NOT_PROSE.has(token.name)) { flush(); index = closing(tokens, index) }
+    else if (CELLS.has(token.name)) pending += ' '
     else if (PROSE_BREAKS.has(token.name)) {
       flush()
       if (token.kind === 'open') { lead = token.name === 'li' ? '• ' : ''; inHeading = HEADINGS.has(token.name) }

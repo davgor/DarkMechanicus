@@ -335,6 +335,8 @@ describe('OMP amended edge contracts', () => {
 
 /** The real planning form an agent asked on OMP 19.4.4 (chat_57a97f7c, line 129): six fieldsets below context text. */
 const planningForm = readFileSync(join(root, 'ask_form_planning.html'), 'utf8')
+/** The prompts the translator holds for the planning form and a table form; the epic-agent preview docks the same ones. */
+const promptFixtures = JSON.parse(readFileSync(join(root, 'ask_form_prompts.json'), 'utf8')) as { planning: unknown; declined: { html: string; prompt: unknown } }
 /** One field as OMP 19.4.4's `xt` validates it: enabled and disabled option values, Other, and a number input. */
 type XtField = { name: string; kind: 'single' | 'multi' | 'text'; values?: string[]; disabled?: string[]; other?: boolean; numeric?: boolean }
 type XtForm = { fields: XtField[]; hidden?: string[]; cards?: string[] }
@@ -378,6 +380,7 @@ describe('OMP 19.4 ask: one form request carrying the HTML, one data reply', () 
     expect(h.state.pending).toHaveLength(1)
     const prompt = h.state.pending[0].prompt
     if (prompt.kind !== 'question' || !prompt.form) throw new Error('Not a form prompt.')
+    expect(prompt).toEqual(promptFixtures.planning)
     expect(prompt).toMatchObject({ id: 'ui_form', title: 'Answer 6 questions', options: [] })
     expect(prompt.form.fields.map(field => [field.id, field.title.split(':')[0], field.multi, field.text, field.options.filter(option => option.preselected).map(option => option.id)])).toEqual([
       ['handoff', '1. Session transfer', false, 'other', ['option_0']],
@@ -470,6 +473,12 @@ describe('OMP 19.4 ask form: text fields, titles and cancel', () => {
 })
 
 describe('OMP 19.4 ask form: a form main cannot show', () => {
+  it('shows a table form as Decline over its text, one line per table row', () => {
+    const h = initialized()
+    h.feed(formRequest('ui_table', promptFixtures.declined.html))
+    expect(h.state.pending[0].prompt).toEqual(promptFixtures.declined.prompt)
+  })
+
   it('offers only Decline for a form it cannot show, sends cancelled, and never reads free text as JSON', () => {
     const h = initialized()
     h.feed(formRequest('ui_table', '<form><p>Pick   a\n row</p><table><tr><td><input type="radio" name="row" value="1"> One</td></tr></table></form>'))
