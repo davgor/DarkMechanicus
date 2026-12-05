@@ -23,7 +23,7 @@ export const MAGOS_CULT_TOOLS = [
   'cult_conclude_run', 'cult_create_worker_type', 'cult_list_worker_types', 'cult_retire_worker_type', 'cult_record_synthesis',
   'cult_shrine', 'cult_withdraw_job', 'cult_list_jobs'
 ] as const
-const ACOLYTE_CULT_TOOLS = [
+export const ACOLYTE_CULT_TOOLS = [
   'cult_status', 'cult_conclude_service', 'cult_shrine', 'cult_record_job', 'cult_record_verdict', 'cult_record_resume', 'cult_record_fact_check',
   'cult_list_jobs'
 ] as const

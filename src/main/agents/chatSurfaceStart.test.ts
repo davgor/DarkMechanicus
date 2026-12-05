@@ -166,4 +166,14 @@ describe('createMailTransport', () => {
     expect(claimPeerInput).toHaveBeenCalledWith(chat('gui'), [message])
     expect(agentChats.send.mock.calls[0]![1].text).toContain('"id": "mm_1"')
   })
+
+  it('holds a cult member\'s mail until the cult wake gates it, then opens the one turn with the wake\'s text (DM-1243)', async () => {
+    const { transport: mailTransport, agentChats } = transport('antigravity')
+    const member = { ...chat('gui'), cultRunId: 'cr_1', cultRole: 'acolyte' as const }
+    expect(await mailTransport.deliver(member, [message])).toContain('next cult wake')
+    expect(agentChats.start).not.toHaveBeenCalled()
+    mailTransport.gateCults({ mailLead: (chatId) => (chatId === member.id ? 'WAKE' : null) })
+    expect(await mailTransport.deliver(member, [message])).toBeNull()
+    expect(agentChats.send.mock.calls.map(([, input]) => input.text.split('\n\n')[0])).toEqual(['WAKE'])
+  })
 })

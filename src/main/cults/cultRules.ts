@@ -5,7 +5,7 @@
  * it is only ever the Magos's first prompt.
  */
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import {
   ARCHETYPE_INFO,
   WORKER_TYPE_INFO,
@@ -13,26 +13,26 @@ import {
   type RosterSlot,
   type RunWorkerType
 } from '../../shared/cults/archetypes'
-import type { CultDocumentMime } from '../../shared/cults/cult'
+import type { CultAgent, CultDocumentMime } from '../../shared/cults/cult'
 import { formatDuration } from '../../shared/cults/duration'
-import { ompFilePaths } from '../terminals/ompSession'
 import { writePrivateFile } from '../terminals/privateFile'
+import { cultMemberFolder } from './cultMemberFolder'
 
 /**
- * Where a member chat's rules are kept: inside the chat's own OMP folder, so deleting the chat removes them
- * (`removeOmpFolder`). The terminal appends them to the instructions file at every start (`terminalFiles.ts`).
+ * Where a member chat's rules are kept: inside the chat's own agent folder (`cultMemberFolder`), so deleting the chat
+ * removes them. The launch appends them to the member's instructions at every start (`terminalFiles.ts`).
  */
-function cultRulesPath(userData: string, chatId: string): string {
-  return join(dirname(ompFilePaths(userData, chatId).config), 'cult-rules.md')
+function cultRulesPath(userData: string, chatId: string, agent: CultAgent): string {
+  return join(cultMemberFolder(userData, chatId, agent), 'cult-rules.md')
 }
 
-export function writeCultRules(userData: string, chatId: string, rules: string): Promise<void> {
-  return writePrivateFile(cultRulesPath(userData, chatId), rules, 0o600)
+export function writeCultRules(userData: string, chatId: string, rules: string, agent: CultAgent = 'omp'): Promise<void> {
+  return writePrivateFile(cultRulesPath(userData, chatId, agent), rules, 0o600)
 }
 
 /** A member chat's rules; rejects when they were never written, so a member never starts without them. */
-export function readCultRules(userData: string, chatId: string): Promise<string> {
-  return readFile(cultRulesPath(userData, chatId), 'utf8')
+export function readCultRules(userData: string, chatId: string, agent: CultAgent = 'omp'): Promise<string> {
+  return readFile(cultRulesPath(userData, chatId, agent), 'utf8')
 }
 
 /** The native Skitarii cult tools (the tools ticket's `cult_*` contract), named here so the rules and the tools agree. */
@@ -81,6 +81,13 @@ export interface CultRunContext {
   target: PlanTarget | null
   /** The founding documents and portfolio folders frozen when the run started. */
   founding: FoundingFiles
+  /** The host the cult's members run on; Skitarii (OMP) when absent. */
+  agent?: CultAgent
+}
+
+/** The members' mailbox as the rules name it: Skitarii's own, or the Dark Mechanicus mailbox an Antigravity chat reaches through its mail tools. */
+function mailbox(run: Pick<CultRunContext, 'agent'>): string {
+  return run.agent === 'antigravity' ? 'the Dark Mechanicus mailbox' : 'the Skitarii mailbox'
 }
 
 /** A founding document as a run froze it; `path` is null when its stored file was missing at run start. */
@@ -153,13 +160,13 @@ function shrineLine(): string {
   return `Shrine: show what the run makes with \`${T.shrine}\` and the path of one png, jpg, jpeg, svg or html file in this folder (at most 10 MiB); editing that file updates the Shrine.`
 }
 
-function magosAuthority(): string[] {
+function magosAuthority(run: CultRunContext): string[] {
   return [
     `Saving and other folders: petition before saving a plan or touching another folder (\`${T.petition}\` kind`,
     '"allow_save" or "folder_access", with a reason). Never save a plan without an approved allow_save petition, and',
     'never work in a folder other than this one without an approved folder_access petition.',
     'Folder work: split it by file. Give each acolyte its own files, so no two acolytes edit the same file.',
-    `Coordination: talk to your acolytes over the Skitarii mailbox. Use \`${T.orderAll}\` for an order every acolyte`,
+    `Coordination: talk to your acolytes over ${mailbox(run)}. Use \`${T.orderAll}\` for an order every acolyte`,
     'must follow: it sends one message to each live acolyte at once. Use `dm_message_send` for an order to one',
     `acolyte. \`${T.listAcolytes}\` and \`${T.status}\` show who serves and how much time is left.`,
     shrineLine()
@@ -255,7 +262,7 @@ export function magosRules(run: CultRunContext): string {
     'your first message is the charter the run serves.',
     '',
     ...magosLimits(run),
-    ...magosAuthority(),
+    ...magosAuthority(run),
     ...foundingSection(run.founding),
     '',
     ...rosterSection(run),
@@ -340,7 +347,7 @@ export function acolyteRules(run: CultRunContext, member: { name: string; worker
     ...(run.target === null ? [] : planForgeAcolyte(run.target)),
     ...(run.archetype === 'job_hunt' ? jobHuntAcolyte(member.workerType) : []),
     '',
-    'Report to your Magos over the Skitarii mailbox, and edit only the files your Magos assigned to you.',
+    `Report to your Magos over ${mailbox(run)}, and edit only the files your Magos assigned to you.`,
     shrineLine(),
     'You do not summon acolytes, petition or save plans.',
     `Conclude when ordered: when your Magos orders you to conclude, finish within ${formatDuration(run.acolyteGraceMs)},`,

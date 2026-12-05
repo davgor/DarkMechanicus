@@ -8,6 +8,10 @@
  * (`DM_SESSION_TOKEN`). Both arrive by inheritance from agy's own environment, never from the entry, whose `env` agy
  * stores in plaintext (`docs/reports/antigravity-integration.md`, P1). Every permission check stays server-side.
  *
+ * A cult member's launch (its descriptor carries `cultRole`) also gets the cult tools of its role, the extension's own
+ * (`resources/skitarii/extension/cultTools.ts`): each runs the `dm` cult command of its name, which relays its cult
+ * operation over the desktop control pipe (`src/core/commands/cults.ts`), where main resolves the caller from the grant.
+ *
  * Without a descriptor or a grant it lists no tools, and says why on a tool call. stdout carries JSON-RPC only; the one
  * diagnostic line goes to stderr and never holds the grant.
  */
@@ -17,8 +21,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { DM_CALL_TOOL_NAME } from '../../resources/skitarii/extension/contextDelivery'
+import { cultTools, type CultRole } from '../../resources/skitarii/extension/cultTools'
 import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, parseDmClientDescriptor, type DmClient, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
-import { MAIL_TOOL_NAMES, mailTools, type MailToolDefinition, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
+import { MAIL_TOOL_NAMES, mailTools, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
 import { callControl } from '../../resources/skitarii/extension/recoveryClient'
@@ -59,8 +64,8 @@ export const JSON_SCHEMA_TYPES: TypeBuilder = {
   Union: (schemas) => ({ anyOf: schemas })
 }
 
-/** An extension tool as the bridge serves it: its name, description and parameters, run with the request's signal. */
-function fromExtension(tool: MailToolDefinition): BridgeTool {
+/** An extension tool (a mail or cult tool) as the bridge serves it: its name, description and parameters, run with the request's signal. */
+function fromExtension(tool: { name: string; description: string; parameters: unknown; execute: (toolCallId: string, params: unknown, signal?: AbortSignal) => Promise<ToolResult> }): BridgeTool {
   return {
     name: tool.name,
     description: tool.description,
@@ -69,23 +74,37 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
   }
 }
 
-/** The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control pipe, and the human-wait tools, all with the extension's names, limits and results. */
-export function bridgeTools(client: DmClient, deps: DmClientDeps, mailbox = false, summon = false): BridgeTool[] {
+/** What the launch's descriptor grants the bridge beyond `dm_call`: the mail tools, the summon tools, and a cult member's role tools. */
+interface BridgeLaunch {
+  mailbox?: boolean
+  summon?: boolean
+  cultRole?: CultRole
+}
+
+/**
+ * The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control
+ * pipe, the human-wait tools, for a summoner the summon tools, and for a cult member the cult tools of its role, all with
+ * the extension's names, limits and results.
+ */
+export function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
+  const mail = (name: string): boolean => launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(name)
   return [
-    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
+    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || mail(tool.name)).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
-    ...(summon ? summonTools(deps, JSON_SCHEMA_TYPES).map((tool) => fromExtension(tool as unknown as MailToolDefinition)) : [])
+    ...(launch.summon === true ? summonTools(deps, JSON_SCHEMA_TYPES).map(fromExtension) : []),
+    ...cultTools(client, JSON_SCHEMA_TYPES, launch.cultRole).map(fromExtension)
   ]
 }
 
-/** What the launch's descriptor grants the chat; an unreadable or invalid one grants nothing. */
-async function descriptorRights(deps: DmClientDeps): Promise<{ mailbox: boolean; summon: boolean }> {
+/** What the launch's descriptor grants the chat (a cult member never summons); an unreadable or invalid one grants nothing. */
+async function readLaunch(deps: DmClientDeps): Promise<BridgeLaunch> {
   const path = envValue(deps.env, deps.platform, DM_CLIENT_DESCRIPTOR_ENV) ?? ''
   const descriptor = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
-  if (!descriptor.ok) return { mailbox: false, summon: false }
-  return { mailbox: descriptor.value.mailbox === true, summon: descriptor.value.summon === true && descriptor.value.cultRole === undefined }
+  if (!descriptor.ok) return {}
+  const { mailbox, summon, cultRole } = descriptor.value
+  return { mailbox: mailbox === true, summon: summon === true && cultRole === undefined, cultRole }
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */
@@ -125,11 +144,7 @@ export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const client = unavailable === null ? createDmClient(options.deps) : null
   let registry: Promise<Map<string, BridgeTool>> | undefined
   const tools = (): Promise<Map<string, BridgeTool>> => {
-    registry ??= (async () => {
-      if (client === null) return new Map<string, BridgeTool>()
-      const rights = await descriptorRights(options.deps)
-      return new Map(bridgeTools(client, options.deps, rights.mailbox, rights.summon).map((tool) => [tool.name, tool]))
-    })()
+    registry ??= (async () => new Map((client === null ? [] : bridgeTools(client, options.deps, await readLaunch(options.deps))).map((tool) => [tool.name, tool])))()
     return registry
   }
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })

@@ -136,7 +136,7 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
   const grants = (late.grants = grantsOver(gates, pool))
   const host = new FakeMemberHost({ userData: rig.userData, store: rig.store, grants, clock: rig.clock, revoked: rig.revoked, renewed: rig.renewed })
   const records = endingTerminals(
-    createChatRecords({ store: rig.store, agentFor: connectedAgents([builtInAgent('omp')]), removeOmpFolder: (id) => removeOmpFolder(rig.userData, id) }),
+    createChatRecords({ store: rig.store, agentFor: connectedAgents([builtInAgent('omp'), builtInAgent('antigravity')]), removeOmpFolder: (id) => removeOmpFolder(rig.userData, id) }),
     rig.sessions
   )
   // Thrown away with the scratch folder, like the workspaces' TEST_STORAGE: no WAL sync per commit.
@@ -145,7 +145,7 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
   const picks: CultHarness['picks'] = { next: { canceled: true, filePaths: [] } }
   const documents = createCultDocuments({ userData: rig.userData, dialog: async () => picks.next })
   const cults = createCultStore({ db: appDb, documents, ...(options.now === undefined ? {} : { now: options.now }) })
-  const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => host.generationOf(chatId) })
+  const control = createCultControl({ userData: rig.userData, epochOf: (chatId) => host.generationOf(chatId), host })
   const workspaceFor = (folder: string) => {
     if (gates.resolve(folder) !== folder) throw new DomainError('unauthorized', 'That folder is not tracked by Dark Mechanicus.')
     return pool.get(folder)
@@ -211,6 +211,9 @@ export function hearingHost(h: CultHarness, hearing: () => boolean): CultMemberH
     generationOf: (chatId) => host.generationOf(chatId),
     pidOf: (chatId) => host.pidOf(chatId),
     attachGrant: (chatId, grantId) => host.attachGrant(chatId, grantId),
-    detachGrant: (chatId, grantId) => host.detachGrant(chatId, grantId)
+    detachGrant: (chatId, grantId) => host.detachGrant(chatId, grantId),
+    applyControl: (chatId, request) => host.applyControl(chatId, request),
+    agentOf: (chatId) => host.agentOf(chatId),
+    isBusy: () => host.isBusy()
   }
 }

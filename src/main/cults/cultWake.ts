@@ -9,13 +9,19 @@
  *
  * The moment a run leaves `running` (pause, stop, expiry, kill) and at quit, every armed wake of its members is
  * disarmed (`wake: null`), so one not yet taken never fires. Mail itself is never purged or hidden here.
+ *
+ * An Antigravity member has no extension to take its wake: it is armed here in memory, for the member's running launch
+ * only, and main's mail delivery takes it (`mailLead`), sending the fixed reminder with the waiting mail as one turn
+ * (`createMailTransport`, `chatSurfaceStart.ts`); while the member's turn runs, its mail goes in behind that turn.
  */
 import { rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { CULT_WAKE_FILE } from '../../../resources/skitarii/extension/cultWake'
+import { join } from 'node:path'
+import { CULT_WAKE_FILE, CULT_WAKE_REMINDER } from '../../../resources/skitarii/extension/cultWake'
+import type { CultAgent } from '../../shared/cults/cult'
 import type { ChatStore } from '../agents/chatStore'
-import { ompFilePaths } from '../terminals/ompSession'
 import { writePrivateFile } from '../terminals/privateFile'
+import { cultMemberFolder } from './cultMemberFolder'
+import type { CultMemberHost } from './cultMemberHost'
 import type { CultSupervisor } from './cultSupervisor'
 
 interface CultWakeDeps {
@@ -24,6 +30,8 @@ interface CultWakeDeps {
   chats: Pick<ChatStore, 'listChats'>
   /** The generation of the chat's running launch; null while none runs (nothing to wake). */
   epochOf: (chatId: string) => string | null
+  /** Each member's host: an Antigravity member's wake is kept in memory for main's mail delivery to take. */
+  host?: Pick<CultMemberHost, 'agentOf' | 'isBusy'>
   onError?: (error: unknown) => void
 }
 
@@ -40,17 +48,24 @@ export interface CultWake {
   offer(folder: string, recipient: { id: string; endpointId?: string }, messages: readonly WakeMessage[]): Promise<void>
   /** Disarms every armed wake (quit) and stops listening. */
   dispose(): Promise<void>
+  /**
+   * An Antigravity member's mail turn: the reminder when it takes its armed wake of the running launch (once), '' while
+   * its turn runs, otherwise null (its mail is held, as a Skitarii member's waits for its next turn).
+   */
+  mailLead(chatId: string): string | null
 }
 
-/** The chat's wake file: `userData/agents/omp/<chatId>/cult-wake.json`. Throws for a malformed chat id. */
-export function cultWakePath(userData: string, chatId: string): string {
-  return join(dirname(ompFilePaths(userData, chatId).config), CULT_WAKE_FILE)
+/** The chat's wake file in its own agent folder (`cultMemberFolder`); OMP's by default. Throws for a malformed chat id. */
+export function cultWakePath(userData: string, chatId: string, agent: CultAgent = 'omp'): string {
+  return join(cultMemberFolder(userData, chatId, agent), CULT_WAKE_FILE)
 }
 
 interface ChatWake {
   seq: number
   /** Whether the last queued write arms the wake. */
   wanted: boolean
+  /** An Antigravity member's armed wake: the launch it was armed for; null when none is armed. */
+  armedFor: string | null
   chain: Promise<void>
 }
 
@@ -59,7 +74,7 @@ export function createCultWake(deps: CultWakeDeps): CultWake {
   const offered = new Set<string>()
   const onError = deps.onError ?? (() => {})
   const write = (chatId: string, arm: boolean): Promise<void> => {
-    const state = wakes.get(chatId) ?? { seq: 0, wanted: false, chain: Promise.resolve() }
+    const state = wakes.get(chatId) ?? { seq: 0, wanted: false, armedFor: null, chain: Promise.resolve() }
     wakes.set(chatId, state)
     // What the last queued write leaves: a disarm also covers an arm queued but not yet written.
     state.wanted = arm
@@ -81,6 +96,15 @@ export function createCultWake(deps: CultWakeDeps): CultWake {
     dispose: async () => {
       off()
       await disarm(wakes.keys())
+    },
+    mailLead: (chatId) => {
+      const state = wakes.get(chatId)
+      if (state?.armedFor != null && state.armedFor === deps.epochOf(chatId)) {
+        state.armedFor = null
+        state.wanted = false
+        return CULT_WAKE_REMINDER
+      }
+      return deps.host?.isBusy(chatId) === true ? '' : null
     }
   }
 }
@@ -98,8 +122,12 @@ function cultWakeAllowed(deps: CultWakeDeps, folder: string, sender: string, rec
 }
 
 async function publish(deps: CultWakeDeps, chatId: string, state: ChatWake, arm: boolean): Promise<void> {
-  const path = cultWakePath(deps.userData, chatId)
   const epoch = deps.epochOf(chatId)
+  if (deps.host?.agentOf(chatId) === 'antigravity') {
+    state.armedFor = arm ? epoch : null
+    return
+  }
+  const path = cultWakePath(deps.userData, chatId)
   if (epoch === null) {
     await rm(path, { force: true })
     return
