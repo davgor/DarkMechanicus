@@ -40,6 +40,9 @@ describe('pickChatAgent', () => {
     expect(pickChatAgent(listed.map(kind => agent(kind)), auth)).toEqual({ agentId: expected, surface: 'gui' })
   })
 
+})
+
+describe('pickChatAgent with Antigravity', () => {
   it('picks Codex with the GUI surface when Codex and Antigravity are both signed in, whatever the list order', () => {
     for (const listed of [['codex', 'antigravity'], ['antigravity', 'codex']] as const) {
       expect(pickChatAgent(listed.map(kind => agent(kind)), { codex: signedIn, antigravity: signedIn })).toEqual({ agentId: 'codex', surface: 'gui' })
@@ -52,6 +55,9 @@ describe('pickChatAgent', () => {
     expect(pickChatAgent([agent('antigravity')], { antigravity: signedOut })).toBeNull()
   })
 
+})
+
+describe('pickChatAgent fallbacks', () => {
   it('prefers signed-in Codex on the GUI surface over any terminal-only agent', () => {
     expect(pickChatAgent([agent('cursor'), agent('codex')], { cursor: signedIn, codex: signedIn }))
       .toEqual({ agentId: 'codex', surface: 'gui' })

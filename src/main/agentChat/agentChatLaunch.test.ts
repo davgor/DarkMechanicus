@@ -358,6 +358,9 @@ describe('the Antigravity GUI launch', () => {
     expect(agentChatLaunch(input).args).toEqual(['acp'])
   })
 
+})
+
+describe('the Antigravity GUI launch with the fake CLI', () => {
   it('starts the rig\'s fake CLI with the real launch argv and replays the turn_text golden byte for byte', async () => {
     const rig = agentChatRig('antigravity')
     try {
@@ -381,6 +384,9 @@ describe('the Antigravity GUI launch', () => {
     }
   })
 
+})
+
+describe('the Antigravity GUI launch environment', () => {
   it('adds no API key and keeps the grant out of argv and the session spec', () => {
     const input = antigravityInput()
     input.env = { ...input.env, GEMINI_API_KEY: 'g-main' }

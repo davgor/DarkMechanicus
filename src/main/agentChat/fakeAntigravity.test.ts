@@ -61,6 +61,9 @@ describe('fake Antigravity replay', () => {
     expect(written.some(row => JSON.parse(row).id === 5)).toBe(false)
   })
 
+})
+
+describe('fake Antigravity requests', () => {
   it('answers the prompt with the id the client sent', async () => {
     const input = new PassThrough()
     const written: string[] = []

@@ -89,36 +89,52 @@ class FakeAcp {
     }
   }
 
+  /** A client reply to the agent's own request resumes the paused turn. */
+  receiveReply(message) {
+    if (message.id === undefined || message.id !== this.waitingOn) return
+    this.waitingOn = null
+    this.drain()
+  }
+
   receive(message) {
     if (message === null || typeof message !== 'object') return
     if (message.method === undefined) {
-      if (message.id !== undefined && message.id === this.waitingOn) {
-        this.waitingOn = null
-        this.drain()
-      }
-      return
+      this.receiveReply(message)
+    } else if (message.id !== undefined) {
+      this.receiveRequest(message)
     }
-    if (message.id === undefined) return
-    const { id, method, params } = message
-    if (method === 'initialize' || method === 'session/new') {
-      this.reply(id, answerFor('init', method))
-    } else if (method === 'session/resume') {
-      const unknown = params?.sessionId !== KNOWN_SESSION
-      this.reply(id, answerFor(unknown ? 'resume_unknown' : 'resume', method))
-    } else if (method === 'session/set_model' || method === 'session/close') {
-      this.reply(id, { result: {} })
-    } else if (method === 'session/set_mode') {
-      this.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params?.modeId } } })
-      this.reply(id, { result: {} })
-    } else if (method === 'session/prompt') {
-      const turn = turnOf(scenarioIn(promptText(params)))
-      this.promptId = turn.promptId
-      this.currentId = id
-      this.queue = turn.lines
-      this.drain()
-    } else {
+  }
+
+  receiveRequest({ id, method, params }) {
+    const handler = REQUESTS[method]
+    if (handler === undefined) {
       this.reply(id, { error: { code: -32601, message: 'Method not found' } })
+    } else {
+      handler(this, id, params)
     }
+  }
+}
+
+/** One handler per method the fake answers. */
+const REQUESTS = {
+  initialize: (acp, id) => acp.reply(id, answerFor('init', 'initialize')),
+  'session/new': (acp, id) => acp.reply(id, answerFor('init', 'session/new')),
+  'session/resume': (acp, id, params) => {
+    const unknown = params?.sessionId !== KNOWN_SESSION
+    acp.reply(id, answerFor(unknown ? 'resume_unknown' : 'resume', 'session/resume'))
+  },
+  'session/set_model': (acp, id) => acp.reply(id, { result: {} }),
+  'session/close': (acp, id) => acp.reply(id, { result: {} }),
+  'session/set_mode': (acp, id, params) => {
+    acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params?.modeId } } })
+    acp.reply(id, { result: {} })
+  },
+  'session/prompt': (acp, id, params) => {
+    const turn = turnOf(scenarioIn(promptText(params)))
+    acp.promptId = turn.promptId
+    acp.currentId = id
+    acp.queue = turn.lines
+    acp.drain()
   }
 }
 
