@@ -1,18 +1,21 @@
 'use strict'
 /**
- * DM-1041 throwaway desktop-control fixture, Electron side. `scripts/spike/desktop/fixture.mjs` spawns it with the
- * repo's Electron in a temporary profile. It shows one small always-on-top window with a "Probe button" and a
- * "Probe input" text box, and records what reaches it: button clicks, the input's text and every keydown (Escape
- * included). Each change is written to `--state` as JSON and printed as one `{"fixture":...}` line on stdout, together
- * with the window's bounds in DIPs and in physical screen pixels, so a probe can check that its coordinates fall inside
- * the window. Imported by no product code. It sends no input of its own.
+ * The desktop-control fixture window (promoted from the DM-1041 spike), Electron side: run it with the repo's Electron
+ * in a temporary profile (`--profile=<dir>`), as `scripts/spike/desktop/fixture.mjs` does. Desktop-control tests drive
+ * only this window: the fake OMP computer-use persona (`src/main/agentChat/__fixtures__/fakeAgentCli.mjs`, `[computer]`)
+ * clicks it, types into it and presses Escape after a foreground check that names its `--title`. It shows one small
+ * always-on-top window with a "Probe button" and a "Probe input" text box, and records what reaches it: button
+ * clicks, the input's text and every keydown (Escape included, with `isTrusted`). Each change is written to `--state`
+ * as JSON and printed as one `{"fixture":...}` line on stdout, together with the window's bounds in DIPs and in
+ * physical screen pixels, so a test can check that its coordinates fall inside the window. Imported by no product
+ * code. It sends no input of its own.
  */
 const { app, BrowserWindow, ipcMain, screen } = require('electron')
 const { writeFileSync } = require('node:fs')
 
 const arg = (name) => process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3)
 const STATE = arg('state')
-const TITLE = arg('title') ?? 'DM-1041 fixture'
+const TITLE = arg('title') ?? 'DM desktop fixture'
 const MODE = arg('mode') ?? 'normal'
 const state = { title: TITLE, ready: false, clicks: 0, text: '', keys: [], bounds: null, hwnd: null, pid: process.pid }
 

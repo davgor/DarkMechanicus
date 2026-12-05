@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { KANBAN_OPEN_ATTEMPT_STATES } from '../../../shared/domain/kanban'
 import type { KanbanCardView } from '../../../shared/domain/kanban'
 import { errorMessage, runCommand } from '../api/dm'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
 
@@ -32,6 +34,7 @@ interface ConfirmProps {
 function ConfirmDelete({ folderPath, card, onDeleted, onClose }: ConfirmProps): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const lock = useDesktopLock()
   const remove = async (): Promise<void> => {
     setBusy(true)
     setProblem(null)
@@ -51,12 +54,13 @@ function ConfirmDelete({ folderPath, card, onDeleted, onClose }: ConfirmProps): 
       actions={
         <>
           <Button onClick={onClose}>Keep</Button>
-          <Button variant="danger" busy={busy} disabled={busy} onClick={() => void remove()}>
+          <Button variant="danger" busy={busy} disabled={busy || lock !== null} onClick={() => void remove()}>
             Delete card
           </Button>
         </>
       }
     >
+      <DesktopLockNote note={lock} />
       {problem === null ? null : (
         <p className="form-error" role="alert">
           {problem}
@@ -66,13 +70,17 @@ function ConfirmDelete({ folderPath, card, onDeleted, onClose }: ConfirmProps): 
   )
 }
 
-/** "Delete…" on the open card: disabled with the reason while an attempt is in flight, otherwise confirmed in a dialog. */
+/**
+ * "Delete…" on the open card: disabled with the reason while an attempt is in flight or desktop control is on,
+ * otherwise confirmed in a dialog.
+ */
 export function DeleteCardControl({ folderPath, card, onDeleted }: DeleteCardControlProps): JSX.Element {
   const [confirming, setConfirming] = useState(false)
   const blocked = deleteBlockedReason(card)
+  const lock = useDesktopLock()
   return (
     <>
-      <Button variant="ghost" disabled={blocked !== null} title={blocked ?? undefined} onClick={() => setConfirming(true)}>
+      <Button variant="ghost" disabled={blocked !== null || lock !== null} title={blocked ?? lock ?? undefined} onClick={() => setConfirming(true)}>
         Delete…
       </Button>
       {blocked === null ? null : (
@@ -80,6 +88,7 @@ export function DeleteCardControl({ folderPath, card, onDeleted }: DeleteCardCon
           {blocked}
         </p>
       )}
+      <DesktopLockNote note={lock} />
       {confirming ? <ConfirmDelete folderPath={folderPath} card={card} onDeleted={onDeleted} onClose={() => setConfirming(false)} /> : null}
     </>
   )

@@ -33,7 +33,7 @@ describe('the bubble is inert text', () => {
     expect(view.container.querySelector('.antics-bubble')!.textContent).toBe(text)
   })
 
-  it('sits in an aria-hidden layer that takes no pointer events, above the glass', () => {
+  it('sits in an aria-hidden layer that takes no pointer events, at the stage’s level under the glass', () => {
     const view = render(<AnticsBubbles bubble={{ speaker: 'lead', text: 'Hi.', at: 1 }} />)
     const layer = view.container.querySelector<HTMLElement>('.antics-bubbles')!
     expect(layer.getAttribute('aria-hidden')).toBe('true')
@@ -42,7 +42,7 @@ describe('the bubble is inert text', () => {
     const css = readFileSync(join(RENDERER, 'antics', 'anticsStage.css'), 'utf8')
     const rule = /\.antics-bubbles \{([^}]*)\}/.exec(css)![1]!
     expect(rule).toMatch(/pointer-events: none;/)
-    expect(rule).toMatch(/z-index: 1;/)
+    expect(rule).toMatch(/z-index: 0;/)
     expect(rule).toMatch(/position: absolute;/)
     expect(/\.antics-bubble \{([^}]*)\}/.exec(css)![1]).toMatch(/background: var\(--antics-bubble\);/)
   })
@@ -54,29 +54,29 @@ describe('the bubble is inert text', () => {
   })
 })
 
-describe('placing the bubble over its speaker', () => {
-  /** A stage with its scene column at `left` and one drawn actor, and the bubble layer beside it. */
-  function surface(actor: { left: number; top: number; width: number; height: number; display?: string }, column = { left: 100, width: 600 }) {
-    const host = document.createElement('section')
-    host.innerHTML = '<div class="antics-stage"><div class="antics-scene"><div class="antics-actors"></div></div></div>'
-      + '<div class="antics-bubbles"><div class="antics-bubble" data-speaker="lead" data-placement="above">Hi.</div></div>'
-    document.body.append(host)
-    const stage = host.querySelector<HTMLElement>('.antics-stage')!
-    Object.assign(host.querySelector<HTMLElement>('.antics-scene')!.style, { left: `${column.left}px`, width: `${column.width}px` })
-    const element = document.createElement('div')
-    element.className = 'antics-actor'
-    element.dataset.id = 'lead'
-    // The stage moves an actor by transform and reports its box's left and top as data attributes.
-    Object.assign(element.dataset, { left: String(actor.left), top: String(actor.top) })
-    Object.assign(element.style, { width: `${actor.width}px`, height: `${actor.height}px`, display: actor.display ?? '' })
-    stage.querySelector('.antics-actors')!.append(element)
-    const bubble = host.querySelector<HTMLElement>('.antics-bubble')!
-    Object.defineProperty(bubble, 'offsetWidth', { value: 100 })
-    Object.defineProperty(bubble, 'offsetHeight', { value: 30 })
-    Object.defineProperty(host.querySelector('.antics-bubbles')!, 'clientHeight', { value: 600 })
-    return { stage, bubble }
-  }
+/** A stage with its scene column at `left` and one drawn actor, and the bubble layer beside it. */
+function surface(actor: { left: number; top: number; width: number; height: number; display?: string }, column = { left: 100, width: 600 }) {
+  const host = document.createElement('section')
+  host.innerHTML = '<div class="antics-stage"><div class="antics-scene"><div class="antics-actors"></div></div></div>'
+    + '<div class="antics-bubbles"><div class="antics-bubble" data-speaker="lead" data-placement="above">Hi.</div></div>'
+  document.body.append(host)
+  const stage = host.querySelector<HTMLElement>('.antics-stage')!
+  Object.assign(host.querySelector<HTMLElement>('.antics-scene')!.style, { left: `${column.left}px`, width: `${column.width}px` })
+  const element = document.createElement('div')
+  element.className = 'antics-actor'
+  element.dataset.id = 'lead'
+  // The stage moves an actor by transform and reports its box's left and top as data attributes.
+  Object.assign(element.dataset, { left: String(actor.left), top: String(actor.top) })
+  Object.assign(element.style, { width: `${actor.width}px`, height: `${actor.height}px`, display: actor.display ?? '' })
+  stage.querySelector('.antics-actors')!.append(element)
+  const bubble = host.querySelector<HTMLElement>('.antics-bubble')!
+  Object.defineProperty(bubble, 'offsetWidth', { value: 100 })
+  Object.defineProperty(bubble, 'offsetHeight', { value: 30 })
+  Object.defineProperty(host.querySelector('.antics-bubbles')!, 'clientHeight', { value: 600 })
+  return { stage, bubble }
+}
 
+describe('placing the bubble over its speaker', () => {
   it('anchors over the dooder’s head, in the surface’s box (the scene column’s offset added)', () => {
     const { stage, bubble } = surface({ left: 200, top: 400, width: 80, height: 100 })
     placeBubble(stage, bubble)
@@ -99,6 +99,27 @@ describe('placing the bubble over its speaker', () => {
     const { stage, bubble } = surface({ left: 0, top: 0, width: 10, height: 10, display: 'none' })
     placeBubble(stage, bubble)
     expect(bubble.style.visibility).toBe('hidden')
+  })
+})
+
+describe('placing a bubble whose speaker is missing or not yet boxed', () => {
+  it('hides a bubble that names no speaker', () => {
+    const { stage, bubble } = surface({ left: 200, top: 400, width: 80, height: 100 })
+    delete bubble.dataset.speaker
+    placeBubble(stage, bubble)
+    expect(bubble.style.visibility).toBe('hidden')
+  })
+
+  it('anchors a speaker the stage has not boxed yet (no data-left/top) at the column’s top-left, never at NaN', () => {
+    const { stage, bubble } = surface({ left: 200, top: 400, width: 80, height: 100 })
+    const actor = stage.querySelector<HTMLElement>('.antics-actor')!
+    delete actor.dataset.left
+    delete actor.dataset.top
+    placeBubble(stage, bubble)
+    // Head x: 100 + 0 + 40 = 140, the 100 px bubble kept 8 px inside the column; head y 20, so it flips below.
+    expect(bubble.style.left).toBe('108px')
+    expect(bubble.dataset.placement).toBe('below')
+    expect(bubble.style.visibility).toBe('')
   })
 })
 
@@ -134,5 +155,15 @@ describe('the bubble hook', () => {
     view.rerender({ running: true })
     act(() => { vi.advanceTimersByTime(0) })
     expect(view.result.current).not.toBeNull()
+  })
+
+  it('starts the clock afresh for a new seed (another chat’s stage)', () => {
+    const view = renderHook(({ seed }) => useBubble(CAST, NO_LINES, seed, true), { initialProps: { seed: 7 } })
+    act(() => { vi.advanceTimersByTime(BUBBLE_FIRST_MS - 1000) })
+    view.rerender({ seed: 8 })
+    act(() => { vi.advanceTimersByTime(BUBBLE_FIRST_MS - 1) })
+    expect(view.result.current).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(view.result.current?.speaker).toBe('lead')
   })
 })

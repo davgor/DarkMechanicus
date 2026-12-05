@@ -2,20 +2,23 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { DmApi } from '../../../shared/desktop/api'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ChatComposer } from './ChatComposer'
-
-const LINE_PX = 20
+import { COMPOSER_SIZE_KEY, DEFAULT_HEIGHT, KEY_STEP, MIN_HEIGHT, MIN_WIDTH } from './ComposerResize'
+import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
 function mount(patch: Partial<ComponentProps<typeof ChatComposer>> = {}) {
   const send = vi.fn(async (_text: string) => true)
   const stop = vi.fn()
   const props: ComponentProps<typeof ChatComposer> = {
-    id: 'composer', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
+    id: 'composer', chatId: 'chat_a', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
     maxLength: 20_000, disabled: false, acting: false, busy: false, error: null, send, stop, ...patch
   }
   const view = render(<div className="agent-chat"><ChatComposer {...props} /></div>)
@@ -23,40 +26,26 @@ function mount(patch: Partial<ComponentProps<typeof ChatComposer>> = {}) {
   return { ...view, props, send, stop, input, rerender: (next: Partial<typeof props>) => view.rerender(<div className="agent-chat"><ChatComposer {...props} {...next} /></div>) }
 }
 
-/** jsdom lays nothing out: the text area is as tall as its lines, and the chat pane as tall as `paneHeight`. */
-function stubLayout(paneHeight: number): void {
-  vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLTextAreaElement) {
-    return this.value.split('\n').length * LINE_PX
-  })
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains('agent-chat') ? paneHeight : 0
-  })
-}
-
-it('starts at one line, grows to two with Shift+Enter, sends the two lines once on Enter and clears after success', async () => {
-  stubLayout(1_000)
+it('keeps its height while lines are typed and after a send, sending the two lines once on Enter', async () => {
   const { input, send } = mount()
-  expect(input.getAttribute('rows')).toBe('1')
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   fireEvent.change(input, { target: { value: 'First line' } })
-  expect(input.style.height).toBe(`${LINE_PX}px`)
   expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true)
+  fireEvent.change(input, { target: { value: Array.from({ length: 10 }, (_, line) => `line ${line}`).join('\n') } })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   fireEvent.change(input, { target: { value: 'First line\nSecond line' } })
-  expect(input.style.height).toBe(`${2 * LINE_PX}px`)
-  expect(send).not.toHaveBeenCalled()
   await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
   expect(send.mock.calls).toEqual([['First line\nSecond line']])
   expect(input.value).toBe('')
-  expect(input.style.height).toBe(`${LINE_PX}px`)
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
 })
 
 it('never sends from an IME composition, a blank draft or a failed send, and keeps the draft on failure', async () => {
   const { input, send } = mount()
   fireEvent.change(input, { target: { value: 'にほんご' } })
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
-  expect(send).not.toHaveBeenCalled()
   fireEvent.change(input, { target: { value: '   ' } })
   fireEvent.keyDown(input, { key: 'Enter' })
-  expect(send).not.toHaveBeenCalled()
   send.mockResolvedValueOnce(false)
   fireEvent.change(input, { target: { value: 'Keep me' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })) })
@@ -124,38 +113,127 @@ it('uses the placeholder it is given and says the keys as the text area descript
   expect(described?.textContent).toBe('Your message goes through Magos. Enter to send · Shift+Enter for a new line')
 })
 
-it('grows with the line count up to 40% of the chat pane, then scrolls inside the cap', () => {
-  stubLayout(500)
-  const { input } = mount()
-  fireEvent.change(input, { target: { value: 'a\nb\nc' } })
-  expect(input.style.height).toBe(`${3 * LINE_PX}px`)
-  expect(input.style.overflowY).toBe('hidden')
-  fireEvent.change(input, { target: { value: Array.from({ length: 30 }, (_, line) => `line ${line}`).join('\n') } })
-  expect(input.style.height).toBe('200px')
-  expect(input.style.overflowY).toBe('auto')
-})
-
-it('recomputes the cap when the chat pane resizes', () => {
-  let resized: ResizeObserverCallback = () => undefined
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) { resized = callback }
-    observe(): void {}
-    disconnect(): void {}
-  })
-  let pane = 500
-  vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLTextAreaElement) {
-    return this.value.split('\n').length * LINE_PX
-  })
+/** jsdom lays nothing out: the chat pane is `pane` tall and the card's column `column` wide; the card measures `cardWidth` wide. */
+function stubLayout({ pane = 1_000, column = 800, cardWidth = 760 } = {}): void {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('agent-chat') ? pane : 0
   })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('agent-chat') ? column : 0
+  })
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const width = this.classList.contains('chat-composer') ? cardWidth : 0
+    return { width, height: 0, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 0, toJSON: () => ({}) } as DOMRect
+  })
+}
+
+const heightHandle = (): HTMLElement => screen.getByRole('separator', { name: 'Resize message height' })
+const widthHandle = (): HTMLElement => screen.getByRole('separator', { name: 'Resize message width' })
+const card = (input: HTMLElement): HTMLElement => input.closest<HTMLElement>('.chat-composer') as HTMLElement
+
+function drag(handle: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }): void {
+  fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
+  fireEvent.pointerUp(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
+}
+
+it('drags the bottom edge down to grow the height and up to the one-line floor, capped at 60% of the chat pane', () => {
+  stubLayout({ pane: 500 })
   const { input } = mount()
-  fireEvent.change(input, { target: { value: Array.from({ length: 30 }, () => 'x').join('\n') } })
-  expect(input.style.height).toBe('200px')
-  pane = 1_000
-  act(() => resized([], {} as ResizeObserver))
-  expect(input.style.height).toBe('400px')
-  vi.unstubAllGlobals()
+  drag(heightHandle(), { x: 0, y: 100 }, { x: 0, y: 180 })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + 80}px`)
+  drag(heightHandle(), { x: 0, y: 180 }, { x: 0, y: -500 })
+  expect(input.style.height).toBe(`${MIN_HEIGHT}px`)
+  drag(heightHandle(), { x: 0, y: 0 }, { x: 0, y: 2_000 })
+  expect(input.style.height).toBe('300px')
+  expect(heightHandle().getAttribute('aria-valuenow')).toBe('300')
+})
+
+it('drags the right edge left to narrow the centred card by twice the travel, clamped to the minimum and the column', () => {
+  stubLayout({ column: 800, cardWidth: 760 })
+  const { input } = mount()
+  expect(card(input).style.width).toBe('')
+  drag(widthHandle(), { x: 500, y: 0 }, { x: 440, y: 0 })
+  expect(card(input).style.width).toBe('640px')
+  drag(widthHandle(), { x: 440, y: 0 }, { x: -1_000, y: 0 })
+  expect(card(input).style.width).toBe(`${MIN_WIDTH}px`)
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(input).style.width).toBe('760px')
+})
+
+it('caps the width at a narrow column less its gutters, and a tiny column still allows the minimum width', () => {
+  stubLayout({ column: 500, cardWidth: 468 })
+  const view = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(view.input).style.width).toBe('468px')
+  view.unmount()
+  vi.restoreAllMocks()
+  stubLayout({ column: 200, cardWidth: 168 })
+  const narrow = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(narrow.input).style.width).toBe(`${MIN_WIDTH}px`)
+})
+
+it('ignores a pointer that is not the dragging one and a drag that never pressed', () => {
+  stubLayout()
+  const { input } = mount()
+  fireEvent.pointerMove(heightHandle(), { pointerId: 1, clientY: 400 })
+  fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 2, clientY: 0 })
+  fireEvent.pointerMove(heightHandle(), { pointerId: 1, clientY: 400 })
+  fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
+  fireEvent.pointerMove(heightHandle(), { pointerId: 2, clientY: 400 })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
+})
+
+it('lands a drag at the release point when the last move was coalesced into it, and a cancelled drag keeps its last move', () => {
+  stubLayout()
+  const { input } = mount()
+  fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
+  fireEvent.pointerUp(heightHandle(), { pointerId: 1, clientY: 40 })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + 40}px`)
+  fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
+  fireEvent.pointerMove(heightHandle(), { pointerId: 1, clientY: 10 })
+  fireEvent.pointerCancel(heightHandle(), { pointerId: 1, clientY: 300 })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + 50}px`)
+})
+
+it('keeps the size across a send and a remount', async () => {
+  stubLayout()
+  const first = mount()
+  drag(heightHandle(), { x: 0, y: 0 }, { x: 0, y: 300 - DEFAULT_HEIGHT })
+  drag(widthHandle(), { x: 0, y: 0 }, { x: -200, y: 0 })
+  fireEvent.change(first.input, { target: { value: 'Hello' } })
+  await act(async () => { fireEvent.keyDown(first.input, { key: 'Enter' }) })
+  expect(first.input.style.height).toBe('300px')
+  expect(card(first.input).style.width).toBe('360px')
+  expect(JSON.parse(localStorage.getItem(COMPOSER_SIZE_KEY) ?? 'null')).toEqual({ height: 300, width: 360 })
+  first.unmount()
+  const second = mount()
+  expect(second.input.style.height).toBe('300px')
+  expect(card(second.input).style.width).toBe('360px')
+})
+
+it('falls back to the default size when the stored size is malformed', () => {
+  localStorage.setItem(COMPOSER_SIZE_KEY, JSON.stringify({ height: 2, width: 'wide' }))
+  const { input } = mount()
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
+  expect(card(input).style.width).toBe('')
+})
+
+it('steps each edge with the arrow keys and restores its default on double-click', () => {
+  stubLayout()
+  const { input } = mount()
+  fireEvent.keyDown(heightHandle(), { key: 'ArrowDown' })
+  fireEvent.keyDown(heightHandle(), { key: 'ArrowDown' })
+  fireEvent.keyDown(heightHandle(), { key: 'ArrowUp' })
+  fireEvent.keyDown(heightHandle(), { key: 'ArrowLeft' })
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + KEY_STEP}px`)
+  fireEvent.keyDown(widthHandle(), { key: 'ArrowLeft' })
+  expect(card(input).style.width).toBe(`${760 - KEY_STEP}px`)
+  fireEvent.doubleClick(heightHandle())
+  fireEvent.doubleClick(widthHandle())
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
+  expect(card(input).style.width).toBe('')
 })
 
 it('honours maxLength on the text area and refuses to send an over-long draft', () => {
@@ -201,4 +279,29 @@ it('puts image chips above the text, takes paste and drop on the card, and sends
   await act(async () => { fireEvent.keyDown(view.input, { key: 'Enter' }) })
   expect(view.send.mock.calls).toEqual([['']])
   expect(view.input.value).toBe('')
+})
+
+it('locks every chat but the owner with the note while desktop control is on, keeping Stop, and unlocks with control (dc-lock-ui)', () => {
+  const agentChat = new FakeAgentChat()
+  window.dm = { agentChat } as Pick<DmApi, 'agentChat'> as DmApi
+  try {
+    const view = mount({ busy: true })
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => agentChat.emit({ type: 'desktop_control', folder: null, chatId, phase }))
+    pushed('chat_b', 'active')
+    expect(view.input.disabled).toBe(true)
+    expect(screen.getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(view.stop).toHaveBeenCalledOnce()
+    // The owner chat's own composer stays open.
+    view.rerender({ chatId: 'chat_b', busy: false })
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+    view.rerender({ chatId: 'chat_a' })
+    expect(view.input.disabled).toBe(true)
+    pushed('chat_b', 'off')
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+  } finally {
+    window.dm = undefined as unknown as DmApi
+  }
 })

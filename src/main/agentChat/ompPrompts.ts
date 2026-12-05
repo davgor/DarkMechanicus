@@ -35,6 +35,11 @@ function offerText(held: OmpHeldPrompt): void {
   if (held.prompt.options.some(option => option.id === 'text')) return
   held.prompt.options.push({ id: 'text', label: held.prompt.options.length ? 'Other' : 'Answer' })
 }
+/** A form without a field main can show (its HTML unparseable, or no sections): only Decline, which cancels it. */
+function offerDecline(held: OmpHeldPrompt): void {
+  held.options = { decline: 'decline' }
+  held.prompt.options = [{ id: 'decline', label: 'Decline' }]
+}
 
 /** An ask or form of one field, or a secret one (answered as one JSON value): its first field as one question. */
 function fieldPrompt(held: OmpHeldPrompt): void {
@@ -111,7 +116,8 @@ export function ompHoldPrompt(frame: ObjectValue, attributed: boolean): OmpHeldP
   // The choice builder only emits allow_once/allow_chat/deny for an approval.
   const held: OmpHeldPrompt = { wireId, method, secret: frame.secret === true, prompt: prompt as PendingPrompt, options, fields: questionFields(method, frame) }
   shapeFields(held)
-  offerText(held)
+  if (method === 'form' && !held.fields.length) offerDecline(held)
+  else offerText(held)
   return held
 }
 function questionFields(method: string, frame: ObjectValue): Field[] {
@@ -174,12 +180,10 @@ function multiAnswer(held: OmpHeldPrompt, optionIds: readonly string[], text: st
   const chosen = Object.keys(held.options).filter(id => optionIds.includes(id)).map(id => held.options[id])
   return fieldAnswer(held, chosen, optionIds.includes('text') ? text : undefined)
 }
+/** An answer without fields: an ask's custom input, a form's Decline (its only option), or a plain value. */
 function freeAnswer(held: OmpHeldPrompt, value: string): Answer {
   if (held.method === 'ask') return { frame: { type: 'extension_ui_response', id: held.wireId, answers: [{ id: held.wireId, selectedOptions: [], customInput: value }] } }
-  if (held.method === 'form') {
-    try { return { frame: { type: 'extension_ui_response', id: held.wireId, data: dataSchema.parse(JSON.parse(value)) } } }
-    catch { return null }
-  }
+  if (held.method === 'form') return { frame: { type: 'extension_ui_response', id: held.wireId, cancelled: true } }
   return { frame: { type: 'extension_ui_response', id: held.wireId, value } }
 }
 function answerValue(held: OmpHeldPrompt, optionId: string, text?: string): { selected?: string; value: string } | null {

@@ -94,6 +94,18 @@ export class FakeAgentChat implements AgentChatApi {
     })
   }
 
+  /** Answers the requested phase at once: main's relaunch and confirmation are not modelled here. */
+  setDesktopControl(request: Parameters<AgentChatApi['setDesktopControl']>[0]) {
+    return this.call('setDesktopControl', request, () => ({ ok: true as const, data: { phase: request.on ? 'active' as const : 'off' as const } }))
+  }
+
+  /** Whether another instance holds control, as a window opening now reads it; not logged in `calls` (every lock reader asks once). */
+  elsewhereResult: CommandResult<boolean> = { ok: true, data: false }
+
+  desktopElsewhere(): Promise<CommandResult<boolean>> {
+    return Promise.resolve(this.elsewhereResult)
+  }
+
   attention(request: Parameters<AgentChatApi['attention']>[0]) {
     const result = this.attentionResult
     return this.call('attention', request, () => result)

@@ -24,8 +24,8 @@ afterEach(() => {
   for (const world of worlds.splice(0)) world.cleanup()
 })
 
-function world(): TargetedWorld {
-  const created = createTargetedWorld()
+function world(options?: { member?: string }): TargetedWorld {
+  const created = createTargetedWorld(options)
   worlds.push(created)
   return created
 }
@@ -215,6 +215,26 @@ describe('a targeted reconcile reads only what changed', () => {
     expect(result.rejected.map((rejection) => rejection.path)).toEqual(['.darkmechanicus/profiles/broken.json'])
     expect(epicFiles(target, b)).toEqual([])
     expect(bodyReads(target).filter((path) => !path.startsWith(`epics/${a}/`))).toEqual(['profiles/broken.json'])
+  })
+})
+
+describe('a Forge World member folder (git work tree one level up, no .git of its own)', () => {
+  it('reads only the epic a commit touched, like a repository of its own', () => {
+    const w = world({ member: 'DarkMechanicus' })
+    const source = new Source(w)
+    const [a, b] = [source.saveEpic(), source.saveEpic()]
+    source.observation()
+    w.commit()
+    const target = w.target()
+    expect(target.reconcile().rejected).toEqual([])
+    // The folder's own `.git` is what names the branch the reconcile records; the member has none.
+    expect(getMeta(target.db, META_KEYS.checkoutBranch)).toBe('')
+    source.saveEpic(a)
+    w.commit()
+    target.fs.reads.length = 0
+    expect(target.reconcile().imported).toEqual([a])
+    expect(epicFiles(target, b)).toEqual([])
+    expect(bodyReads(target).filter((path) => !path.startsWith(`epics/${a}/`))).toEqual([])
   })
 })
 

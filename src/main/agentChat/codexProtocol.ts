@@ -5,13 +5,13 @@
  * `lines` are stdin lines main writes at once (the replies and requests the protocol owes). Main never auto-approves:
  * every approval waits for an answer, and only requests a GUI chat cannot show are refused.
  */
-import { pendingPromptSchema, type AgentChatAnswer, type AgentChatEvent, type AgentTodoPhase, type PendingPrompt } from '../../shared/agents/agentChat'
+import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { AgentChatLaunchSpec } from './agentChatLaunch'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
-export type CodexProtocolEvent = Payload<AgentChatEvent>
+export type CodexProtocolEvent = Payload<ChatEvent>
 type JsonObject = Record<string, unknown>
 type RequestId = string | number
 type Tool = Extract<ChatItem, { kind: 'tool_call' }>

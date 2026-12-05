@@ -69,7 +69,7 @@ function rig(): { handlers: ChatHandlers; registry: FolderRegistry; store: ChatS
   const kanban: KanbanCards = { play: () => Promise.resolve(card), kickBack: () => Promise.resolve(card), branch: () => Promise.resolve('main') }
   const agentChats = { start: () => Promise.reject(new Error('No GUI chat starts in these tests.')), send: () => Promise.reject(new Error('No GUI chat is sent to in these tests.')), isLive: () => false }
   const plannerAgents = { list: () => [builtInAgent('claude')], checkAuth: async () => ({ state: 'signed_in' as const, reason: 'Signed in.' }) }
-  return { handlers: createChatHandlers({ registry, agents: { get: connectedAgents() }, chats, terminals, agentChats, plannerAgents, runs, transfers, kanban }), registry, store }
+  return { handlers: createChatHandlers({ registry, agents: { get: connectedAgents() }, chats, terminals, agentChats, plannerAgents, runs, transfers, kanban, voiceLock: { locked: () => false, owner: () => null } }), registry, store }
 }
 
 /** Every file under the chats root, by relative path, with its bytes. */

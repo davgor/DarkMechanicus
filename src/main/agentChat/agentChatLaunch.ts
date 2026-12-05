@@ -25,6 +25,12 @@ export interface AgentChatLaunchInput {
   reach?: TerminalLaunchInput['reach']
   repairCheckout?: string
   shimFs?: TerminalLaunchInput['shimFs']
+  /**
+   * Only a desktop-control launch: the chat's `computer` folder, which `writeOmpFiles` made with the computer-use
+   * overlay. The launch's `TEMP` and `TMP` name it, so OMP saves its screenshots there and nowhere in the person's
+   * `%TEMP%` (`docs/reports/desktop-control-live-facts.md`, fact 1).
+   */
+  computer?: { tempDir: string }
 }
 
 export interface AgentChatLaunchSpec {
@@ -62,15 +68,23 @@ interface CodexThreadSpec {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The names a desktop-control launch sets, matched without letter case as Windows reads them. */
+const TEMP_NAME = /^(?:TEMP|TMP)$/i
+
 function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
-  const { paths, platform } = input
-  return terminalEnv({
-    base: input.env, platform, kind: input.agent.kind, cli: input.grant,
+  const { paths, platform, computer } = input
+  const base = computer === undefined
+    ? input.env
+    : Object.fromEntries(Object.entries(input.env).filter(([key]) => !TEMP_NAME.test(key)))
+  const env = terminalEnv({
+    base, platform, kind: input.agent.kind, cli: input.grant,
     launcherDir: platform === 'win32' ? null : paths.launcherDir,
     headless: true,
     ...(paths.omp?.dmClient === undefined ? {} : { dmClient: paths.omp.dmClient }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
+  // Windows-only redirect (POSIX reads TMPDIR): desktop control, the only launch with `computer`, runs on Windows only.
+  return computer === undefined ? env : { ...env, TEMP: computer.tempDir, TMP: computer.tempDir }
 }
 
 /** Claude gets a session id up front; OMP and Codex resume a stored one (Codex's thread id: a stored id means `thread/resume`). */

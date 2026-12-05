@@ -2,10 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
+import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
+import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
+import { AgentMailContext, createAgentMailStore } from '../agents/useAgentMail'
 import { AgentChat } from './AgentChat'
 import { agentChatScenarios } from './__mocks__/agentChatScenario'
 
@@ -363,6 +367,109 @@ it('repins viewport-only resizes without moving a person who scrolled up', async
   expect(observers.size).toBe(0)
 })
 
+/** The transcript pane laid out as a browser would: its scroll position clamped to its content and viewport. */
+function paneGeometry(pane: HTMLElement, box: { content: number; view: number }): void {
+  let top = 0
+  Object.defineProperties(pane, {
+    scrollHeight: { configurable: true, get: () => box.content },
+    clientHeight: { configurable: true, get: () => box.view },
+    scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, box.content - box.view)) } }
+  })
+}
+
+const MAIL_FOLDER = 'C:\\project'
+
+interface MailedChat {
+  mail: FakeChatMail
+  /** The chat's view, by chat id (another tab shows another chat). */
+  chat(chatId: string): JSX.Element
+  /** Delivers a resize to every observer the shown view holds. */
+  resized(): void
+  /** The mail cards the Lexmechanic's mailbox serves. */
+  cards: ChatMailEntry[]
+}
+
+/** The Lexmechanic's chat in an epic page with the shell's mail store, its resize observers driven by hand. */
+function mailedChat(): MailedChat {
+  const observers = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe() { observers.add(this.notify) }
+    disconnect() { observers.delete(this.notify) }
+  })
+  const mail = new FakeChatMail()
+  const dm = new FakeDm()
+  dm.chats.mail = mail
+  vi.stubGlobal('dm', dm)
+  const store = createAgentMailStore(mail)
+  store.track([MAIL_FOLDER])
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: agentChatScenarios.tool.snapshot }
+  const chat = (chatId: string): JSX.Element => (
+    <AgentMailContext.Provider value={store}>
+      <AgentChat folder={MAIL_FOLDER} chatId={chatId} agentLabel="Lexmechanic" api={api} scheduler={new ManualScheduler()} />
+    </AgentMailContext.Provider>
+  )
+  const resized = (): void => act(() => { for (const notify of observers) notify() })
+  return { mail, chat, resized, cards: [] }
+}
+
+/** Where the pane stood after each step of `pinnedThrough`, and the newest Sent mail card's text. */
+interface PinnedSteps {
+  scrolled: number
+  grown: number
+  shrunk: number
+  mailed: number
+  newestCard: string | null
+}
+
+/**
+ * The shown chat's pane at its bottom: its own scroll's event arrives after the viewport shrank, and then a mail card
+ * arrives. Returns the pane's scroll position after each step.
+ */
+async function pinnedThrough({ mail, resized, cards }: MailedChat, body: string): Promise<PinnedSteps> {
+  const pane = screen.getByLabelText('Chat messages')
+  const box = { content: 1000, view: 400 }
+  paneGeometry(pane, box)
+  resized()
+  const scrolled = pane.scrollTop
+  fireEvent.scroll(pane)
+  // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
+  // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
+  box.content = 1100
+  resized()
+  const grown = pane.scrollTop
+  box.view = 340
+  fireEvent.scroll(pane)
+  resized()
+  const shrunk = pane.scrollTop
+  // A mail card arrives: a transcript change, which moves only a pinned view.
+  box.content = 1190
+  cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: { label: 'Lexmechanic', kind: 'callsign' }, to: { label: 'Magos', kind: 'callsign' }, body }))
+  mail.setConversation(MAIL_FOLDER, 'lex-chat', [...cards])
+  act(() => { mail.put({ folder: MAIL_FOLDER, chatId: 'lex-chat' }, true) })
+  await settle()
+  const newestCard = within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.querySelector('.chat-mail-body')?.textContent ?? null
+  return { scrolled, grown, shrunk, mailed: pane.scrollTop, newestCard }
+}
+
+describe('DM-1063: a pinned transcript stays at its newest item', () => {
+  it('keeps the bottom through a scroll event its own layout caused, for a new mail card and after switching tabs back', async () => {
+    const page = mailedChat()
+    const view = render(page.chat('lex-chat'))
+    await settle()
+    const atBottom = { scrolled: 600, grown: 700, shrunk: 760, mailed: 850 }
+    expect(await pinnedThrough(page, 'Fake coordination mail for the orchestrator.'))
+      .toEqual({ ...atBottom, newestCard: 'Fake coordination mail for the orchestrator.' })
+    // Another tab, then back: the chat's view mounts again.
+    view.rerender(page.chat('magos-chat'))
+    await settle()
+    view.rerender(page.chat('lex-chat'))
+    await settle()
+    expect(await pinnedThrough(page, 'A second mail for the orchestrator.')).toEqual({ ...atBottom, newestCard: 'A second mail for the orchestrator.' })
+  })
+})
+
 it('clears local draft and error state when selecting another chat', async () => {
   const view = await mount()
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Private draft for first chat' } })
@@ -409,6 +516,23 @@ describe('Agents rail', () => {
     expect(level('Acolyte:DM-1')).toBe('3')
     fireEvent.click(toggle)
     expect(screen.queryByRole('complementary', { name: 'Chat agents' })).toBe(null)
+  })
+})
+
+describe('Agents rail desktop-control lock (DM-1165 c2)', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('locks only the chat\'s root row while its desktop control is active, and drops the lock on off', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: { ...agentChatScenarios.tree.snapshot, desktopControl: 'active' } }
+    render(<AgentChat folder={null} chatId="fixture-chat" agentLabel="Claude Code" api={api} rail="toggle" />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /^Agents/ }))
+    const rail = screen.getByRole('complementary', { name: 'Chat agents' })
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual(['Claude Code'])
+    act(() => api.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
   })
 })
 
@@ -541,4 +665,124 @@ it('shows a generic error when a chat command throws something other than an Err
   fireEvent.click(screen.getByRole('button', { name: 'Send' }))
   await settle()
   expect(screen.getByText('The chat command failed.')).toBeTruthy()
+})
+
+/** A chat on Windows (the toggle's platform), with its desktop control in the snapshot and pushes of main's phases. */
+async function open(options: { modelCatalog?: 'omp' | 'codex'; phase?: 'off' | 'active'; watchOnly?: boolean } = {}) {
+  const api = new FakeAgentChat()
+  const scheduler = new ManualScheduler()
+  api.snapshotResult = { ok: true, data: { ...agentChatScenarios.empty.snapshot, desktopControl: options.phase ?? 'off' } }
+  render(<AgentChat {...ref} agentLabel="Skitarii" api={api} scheduler={scheduler}
+    {...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog })} {...(options.watchOnly ? { watchOnly: true } : {})} />)
+  await settle()
+  const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string; overlayClosedMs?: number; treeExitedMs?: number }): void => {
+    act(() => {
+      api.emit({ ...ref, type: 'desktop_control', ...event })
+      scheduler.fireTimeouts(33)
+    })
+  }
+  return { api, push }
+}
+const onWindows = (): void => { Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true }) }
+const offWindows = (): void => { Reflect.deleteProperty(window.navigator, 'platform') }
+const header = (): HTMLElement => document.querySelector('header.agent-chat-header') as HTMLElement
+
+describe('desktop control toggle in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('offers "Desktop control: Off" and no badge for an OMP GUI chat that holds none', async () => {
+    await open({ modelCatalog: 'omp' })
+    const toggle = within(header()).getByRole('button', { name: 'Desktop control: Off' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+  })
+
+  it('offers no toggle for a Claude or Codex chat, off Windows, or to a watch-only chat', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'codex' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'omp', watchOnly: true })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true })
+    await open({ modelCatalog: 'omp' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+  })
+
+  it('turns control on with setDesktopControl {on:true}', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: true }]])
+  })
+})
+
+describe('desktop control badge, Stop and pushed phases in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('shows the light red badge and Stop while active, and Stop calls setDesktopControl {on:false}', async () => {
+    const { api } = await open({ modelCatalog: 'omp', phase: 'active' })
+    const badge = within(header()).getByText('Desktop control on')
+    expect(badge.getAttribute('role')).toBe('status')
+    expect(badge.className).toBe('agent-chat-desktop-badge')
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    fireEvent.click(within(header()).getByRole('button', { name: 'Stop desktop control' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: false }]])
+  })
+
+  it('follows the pushed phases: Starting, then the badge and Stop, then the Ended line with its reason', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'starting' })
+    expect(within(header()).getByText('Starting desktop control').getAttribute('role')).toBe('status')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    push({ phase: 'active' })
+    expect(within(header()).getByText('Desktop control on')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Stop desktop control' })).toBeTruthy()
+    push({ phase: 'ending', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ending desktop control')).toBeTruthy()
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    push({ phase: 'off', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ended: the Escape hook exited')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Desktop control: Off' })).toBeTruthy()
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    push({ phase: 'starting' })
+    expect(within(header()).queryByText(/^Ended:/)).toBe(null)
+  })
+
+  it('shows a refusal beside the toggle, and nothing for the person\'s own Cancel', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    api.failures.setDesktopControl = { code: 'cancelled', message: 'Desktop control was left off.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).queryByRole('alert')).toBe(null)
+    api.failures.setDesktopControl = { code: 'conflict', message: 'Desktop control is already on for chat other; stop it first.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).getByRole('alert').textContent).toBe('Desktop control is already on for chat other; stop it first.')
+  })
+})
+
+describe('desktop control end timings in the header (DM-1165 c1)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('names the kill timings main measured: "Ended: <reason> (overlay <n> ms, tree <m> ms)", and no parenthetical without them', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'active' })
+    push({ phase: 'off', reason: 'physical-esc', overlayClosedMs: 12, treeExitedMs: 104.6 })
+    expect(within(header()).getByText('Ended: Escape pressed (overlay 12 ms, tree 105 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'omp-exited', treeExitedMs: 0 })
+    expect(within(header()).getByText('Ended: the agent process exited (tree 0 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'launch-failed' })
+    expect(within(header()).getByText('Ended: the agent could not start with control')).toBeTruthy()
+  })
 })

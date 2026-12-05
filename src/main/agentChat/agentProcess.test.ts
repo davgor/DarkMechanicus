@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { compileAgentJobAssembly } from '../../../scripts/agentJobAssembly.mjs'
 import { removeScratch } from '../../test/removeScratch'
 import * as processTree from '../agents/processTree'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
@@ -16,6 +17,7 @@ beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), 'dm-agent-process 猫-')
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(runners.splice(0).map((runner) => runner.stop()))
   removeScratch(scratch)
 })
@@ -76,29 +78,30 @@ function stub(stdin: Writable = new PassThrough()) {
   child.stdout = new PassThrough()
   child.stderr = new PassThrough()
   child.stdin = stdin
-  const launch = vi.fn((_file: string, _args: string[], _options: SpawnOptions) => child)
-  const runner = run([], launch)
+  // A recording spawn: each launch's file, argv and options, in order.
+  const launches: [file: string, args: string[], options: SpawnOptions][] = []
+  const runner = run([], (file, args, options) => { launches.push([file, args, options]); return child })
   const finish = (code = 0): void => {
     Object.defineProperty(child, 'exitCode', { value: code, configurable: true })
     child.stdout?.emit('end')
     child.emit('exit', code, null)
     child.emit('close', code, null)
   }
-  return { child, launch, runner, finish }
+  return { child, launches, runner, finish }
 }
 
 it('spawns shell-free with piped stdio, hidden Windows windows and a POSIX process group', () => {
-  const { launch, finish } = stub()
-  expect(launch).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({
-    cwd: scratch, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32'
-  }))
+  const { launches, finish } = stub()
+  expect(launches).toHaveLength(1)
+  const [[file, args, options]] = launches
+  expect(options).toMatchObject({ cwd: scratch, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32' })
   if (process.platform === 'win32') {
-    expect(launch.mock.calls[0][0]).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/)
-    expect(launch.mock.calls[0][1].slice(0, 6)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand'])
+    expect(file).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/)
+    expect(args.slice(0, 6)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand'])
   } else {
-    expect(launch.mock.calls[0].slice(0, 2)).toEqual([process.execPath, []])
+    expect([file, args]).toEqual([process.execPath, []])
   }
-  expect(launch.mock.calls[0][2]).not.toHaveProperty('shell')
+  expect(options).not.toHaveProperty('shell')
   finish()
 })
 
@@ -127,16 +130,12 @@ it.runIf(process.platform === 'win32')('kills the retained job when the supervis
 })
 
 it.runIf(process.platform === 'win32')('terminates an owned suspended child if setup fails before resume', async () => {
-  const runner = run([FAKE_CLI, '--mode', 'rpc-ui'], (file, argv, options) => {
-    const encoded = argv.indexOf('-EncodedCommand') + 1
-    const script = Buffer.from(argv[encoded], 'base64').toString('utf16le')
-    const resume = 'Check(ResumeThread(child.Thread) != UInt32.MaxValue);'
-    expect(script).toContain(resume)
-    const failure = 'Console.Error.WriteLine("suspended-child:" + child.ProcessId); if (child.ProcessId != 0) throw new Exception("injected pre-resume failure");'
-    const args = [...argv]
-    args[encoded] = Buffer.from(script.replace(resume, failure), 'utf16le').toString('base64')
-    return spawn(file, args, options)
-  })
+  const source = readFileSync('src/main/agentChat/ownedAgentJob.cs', 'utf8')
+  const resume = 'Check(ResumeThread(child.Thread) != UInt32.MaxValue);'
+  expect(source).toContain(resume)
+  const failure = 'Console.Error.WriteLine("suspended-child:" + child.ProcessId); if (child.ProcessId != 0) throw new Exception("injected pre-resume failure");'
+  vi.stubGlobal('__DM_AGENT_JOB_ASSEMBLY__', compileAgentJobAssembly(source.replace(resume, failure)).toString('base64'))
+  const runner = run([FAKE_CLI, '--mode', 'rpc-ui'])
   const result = await exited(runner)
   expect(result.code).toBe(1)
   expect(result.stderr).toContain('injected pre-resume failure')
@@ -165,8 +164,10 @@ it.runIf(process.platform === 'win32')('queues metadata before immediate public 
   const stopped = runner.stop()
   expect(input.writableEnded).toBe(true)
   expect(writes).toHaveLength(2)
-  expect(writes[0].subarray(0, 4).toString()).toBe('DMJ1')
-  expect(writes[0].length).toBe(12 + writes[0].readUInt32LE(4) + writes[0].readUInt32LE(8))
+  const frame = writes[0].subarray(8 + writes[0].readUInt32LE(4))
+  expect(writes[0].subarray(0, 4).toString()).toBe('DMA1')
+  expect(frame.subarray(0, 4).toString()).toBe('DMJ1')
+  expect(frame.length).toBe(12 + frame.readUInt32LE(4) + frame.readUInt32LE(8))
   expect(writes[1].toString()).toBe('{"type":"prompt","message":"immediate"}\n')
   finish()
   await stopped
@@ -447,4 +448,18 @@ it('never initiates a force kill for an already ended process', async () => {
   const naturalCleanupCalls = kill.mock.calls.length
   await runner.stop({ force: true })
   expect(kill).toHaveBeenCalledTimes(naturalCleanupCalls)
+})
+
+it('a force stop terminates the owned job supervisor at once (Windows), then runs the tree kill as cleanup', async () => {
+  const { runner, child, finish } = stub()
+  const order: string[] = []
+  vi.spyOn(child, 'kill').mockImplementation(() => { order.push('terminate-supervisor'); return true })
+  vi.spyOn(processTree, 'killProcessTree').mockImplementation(async () => { order.push('tree-kill'); return true })
+  const stopped = runner.stop({ force: true })
+  // Closing the supervisor's only job handle ends the job's whole tree (KILL_ON_JOB_CLOSE): 3.7-5.5 ms on the host
+  // against 100-114 ms for taskkill (desktop-control-live-facts.md, fact 3). Off Windows there is no owned job.
+  expect(order).toEqual(process.platform === 'win32' ? ['terminate-supervisor', 'tree-kill'] : ['tree-kill'])
+  finish()
+  await stopped
+  expect(order).toHaveLength(process.platform === 'win32' ? 2 : 1)
 })

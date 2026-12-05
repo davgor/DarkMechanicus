@@ -87,10 +87,10 @@ describe('the marker a reconcile writes', () => {
 describe('reconcileScope', () => {
   it('reads everything when asked to, when git fails, and after a record was deleted here', () => {
     const db = createTestDb()
-    expect(reconcileScope({ db, git: createStubGit() }, true).changes).toEqual({ kind: 'full', reason: 'requested' })
-    expect(reconcileScope({ db, git: createStubGit() }, false).changes).toEqual({ kind: 'full', reason: 'git_failed' })
+    expect(reconcileScope({ db, git: createStubGit() }, true, null).changes).toEqual({ kind: 'full', reason: 'requested' })
+    expect(reconcileScope({ db, git: createStubGit() }, false, null).changes).toEqual({ kind: 'full', reason: 'git_failed' })
     setMeta(db, META_KEYS.lastReconcileAt, '2026-02-01T00:00:00.000Z')
     db.run("INSERT INTO events (at, kind, payload_json) VALUES ('2026-02-01T00:00:01.000Z', 'epic.deleted', '{}')")
-    expect(reconcileScope({ db, git: createStubGit() }, false).changes).toEqual({ kind: 'full', reason: 'record_deleted' })
+    expect(reconcileScope({ db, git: createStubGit() }, false, null).changes).toEqual({ kind: 'full', reason: 'record_deleted' })
   })
 })

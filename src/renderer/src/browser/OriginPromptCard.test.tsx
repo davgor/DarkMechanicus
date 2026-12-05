@@ -3,12 +3,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it } from 'vitest'
 import type { PendingPrompt } from '../../../shared/agents/agentChat'
 import type { BrowserState } from '../../../shared/browser/browserApi'
+import type { DmApi } from '../../../shared/desktop/api'
 import { deferred } from '../__mocks__/deferred'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { FakeBrowser } from '../__mocks__/fakeBrowser'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { browserScenarios, type BrowserScenarioName } from './__mocks__/browserScenario'
 
 const ref = { folder: null, chatId: 'origin-chat' }
@@ -27,6 +29,8 @@ async function mount(scenario: BrowserScenarioName = 'browser-origin', pending: 
   const browser = new FakeBrowser()
   browser.current = pushed(scenario)
   chat.snapshotResult = { ok: true, data: { items: [], status: 'idle', pending, queued: 0, surface: 'gui', todos: [] } }
+  // The window's chat bridge: the lock mirrors desktop control from its pushes, as the app's one window does.
+  window.dm = { agentChat: chat } as Pick<DmApi, 'agentChat'> as DmApi
   render(<AgentChat {...ref} agentLabel="Magos" api={chat} scheduler={new ManualScheduler()} browser={browser} />)
   await settle()
   const emit = (state: BrowserState): void => act(() => browser.emit(state))
@@ -59,6 +63,17 @@ it('reads the scheme’s port when the origin names none, and an unnamed agent a
   emit({ ...pushed('browser-origin'), ownerLabel: null })
   expect(heading()).toBe('An agent wants to open https://api.github.com')
   expect(within(card()).getByText('Scheme: https · Host: api.github.com · Port: 443')).toBeTruthy()
+})
+
+it('reads port 80 for a plain http origin, and leaves out the scheme line for an origin the URL parser rejects', async () => {
+  const { emit } = await mount('browser-agent')
+  const site = (origin: string): BrowserState => ({ ...pushed('browser-origin'), pendingOrigin: { id: origin, origin, requestedBy: 'agent' } })
+  emit(site('http://example.com'))
+  expect(within(card()).getByText('Scheme: http · Host: example.com · Port: 80')).toBeTruthy()
+  // Main's origin pattern admits an unclosed IPv6 host that `new URL` refuses: the card still asks, naming the origin.
+  emit(site('http://[::1'))
+  expect(heading()).toBe('Acolyte:DM-442 wants to open http://[::1')
+  expect(within(card()).queryByText(/^Scheme:/)).toBeNull()
 })
 
 it.each([['Allow once', 'once'], ['Always allow', 'always'], ['Deny', 'deny']] as const)(
@@ -147,6 +162,15 @@ it('keeps the card with its error when Allow once or Deny fails otherwise, and l
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
+it('keeps the card with a retry message when the answer cannot reach main at all', async () => {
+  const { browser } = await mount()
+  browser.decideOrigin = () => Promise.reject(new Error('IPC closed'))
+  fireEvent.click(within(card()).getByRole('button', { name: 'Deny' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe('The answer could not be sent. Please try again.')
+  for (const button of within(card()).getAllByRole('button')) expect(button).toHaveProperty('disabled', false)
+})
+
 it('docks below an agent approval card when both wait', async () => {
   await mount('browser-origin', approval)
   const cards = screen.getAllByRole('alertdialog')
@@ -159,4 +183,34 @@ it('shows no site card for a chat mounted without a browser', async () => {
   render(<AgentChat {...ref} agentLabel="Magos" api={chat} scheduler={new ManualScheduler()} />)
   await settle()
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+const answers = (): Record<string, boolean> =>
+  Object.fromEntries(within(card()).getAllByRole('button').map((button) => [button.textContent, (button as HTMLButtonElement).disabled]))
+
+it('locks Allow once and Always allow with the note while desktop control is on; Deny stays enabled (dc-lock-ui)', async () => {
+  const { chat } = await mount()
+  act(() => chat.emit({ type: 'desktop_control', folder: null, chatId: 'owner-chat', phase: 'active' }))
+  expect(answers()).toEqual({ 'Allow once': true, 'Always allow': true, Deny: false })
+  expect(within(card()).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+  act(() => chat.emit({ type: 'desktop_control', folder: null, chatId: 'owner-chat', phase: 'off', reason: 'stop' }))
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
+  expect(within(card()).queryByRole('note')).toBeNull()
+})
+
+it('names another Dark Mechanicus window while that instance holds control, and unlocks when it is free (dc-lock-ui)', async () => {
+  const { chat } = await mount()
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: true }))
+  expect(answers()).toEqual({ 'Allow once': true, 'Always allow': true, Deny: false })
+  expect(within(card()).getByRole('note').textContent).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
+})
+
+it('keeps the card and shows the lock note when main refuses an Allow because the lock push arrived late (dc-lock-ui)', async () => {
+  const { browser } = await mount()
+  browser.failures.decideOrigin = { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' }
+  fireEvent.click(within(card()).getByRole('button', { name: 'Always allow' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe(DESKTOP_LOCK_NOTE)
 })

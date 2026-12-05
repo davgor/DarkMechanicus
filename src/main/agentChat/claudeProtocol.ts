@@ -1,4 +1,4 @@
-import { pendingPromptSchema, type AgentChatAnswer, type AgentChatEvent, type AgentTodoPhase, type PendingPrompt } from '../../shared/agents/agentChat'
+import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { FormFieldAnswer } from './pendingPrompts'
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
@@ -7,7 +7,7 @@ import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResul
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
-export type ClaudeProtocolEvent = Payload<AgentChatEvent>
+export type ClaudeProtocolEvent = Payload<ChatEvent>
 type JsonObject = Record<string, unknown>
 type Tool = Extract<ChatItem, { kind: 'tool_call' }>
 type Thread = Extract<ChatItem, { kind: 'thread' }>

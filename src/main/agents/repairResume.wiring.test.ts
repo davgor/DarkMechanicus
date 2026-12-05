@@ -10,6 +10,8 @@ import type { ChatRecord } from '../../shared/agents/chat'
 import type { NamingOperationContext } from '../naming/controlPipe'
 import { agentChatRig } from '../agentChat/__mocks__/agentChatRig'
 import { createAgentChatSessions, type AgentChatSessions } from '../agentChat/agentChatSessions'
+import { SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
+import { ompFilePaths } from '../terminals/ompSession'
 import { resumeOpenRepairs } from './repairResume'
 import { createToolingRecovery, type ToolingRecoveryBroker } from './toolingRecovery'
 import { createRecoveryStore } from './toolingRecoveryStore'
@@ -115,5 +117,52 @@ for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GU
     expect(turns.slice(0, 2)).toEqual([KICKOFF, restart])
     expect(turns[2]).toContain('Caller data after the restart')
     expect(launchesOf(r.env, kind)).toHaveLength(2)
+  })
+})
+
+describe('an omp Techmarine GUI chat that held desktop control before the app restarted (DM-1156)', () => {
+  it('resumes its same session with no computer block in its config.yml, no owner and the toggle Off', async () => {
+    let broker: ToolingRecoveryBroker | undefined
+    const r = agentChatRig('omp', { assertRecoveryLaunch: async chat => broker!.assertLaunch(chat, undefined) })
+    rigs.push(r)
+    const { repair } = seedIncident(r, 'omp')
+    let sessions: AgentChatSessions = r.sessions
+
+    // The first app: the repair runs, and the person turned desktop control on for it.
+    broker = appBroker(r, () => sessions)
+    await r.sessions.start(repair, { firstMessage: KICKOFF })
+    await eventually(() => r.sessions.snapshot(repair).status === 'idle' && r.store.getChat(repair)!.sessionId !== null)
+    const session = r.store.getChat(repair)!.sessionId!
+    const first = desktopControlRig(r, r.sessions)
+    expect(await first.control.set(SENDER, repair, true)).toEqual({ phase: 'active' })
+    const overlay = ompFilePaths(r.userData, repair.id).config
+    expect(readFileSync(overlay, 'utf8')).toContain('computer:\n  enabled: true\n')
+    // The app quits: control ends with its process; nothing of it is stored.
+    await first.dispose()
+    await r.sessions.dispose()
+
+    // The next app: a new GUI manager, broker and desktop control over the same stores.
+    sessions = createAgentChatSessions(r.deps)
+    managers.push(sessions)
+    broker = appBroker(r, () => sessions)
+    const next = desktopControlRig(r, sessions)
+    const logs: string[] = []
+    try {
+      await resumeOpenRepairs({
+        recovery: { closeFinished: async () => { await broker!.closeFinished() }, openRepairs: () => broker!.openStarted(), restartRepair: (id, resume) => broker!.restart(id, resume) },
+        sessions, terminals: { isLive: () => false }, log: { info: line => { logs.push(line) }, warn: line => { logs.push(line) } }
+      })
+      await eventually(() => sessions.snapshot(repair).status === 'idle')
+      expect(logs).toEqual([`Repair resume sent incident ti_restart's Techmarine chat ${repair.id} the restart message.`])
+      const launches = launchesOf(r.env, 'omp')
+      expect(launches).toHaveLength(3)
+      expect(launches[2]!.argv.slice(-2)).toEqual(['--resume', session])
+      expect(readFileSync(overlay, 'utf8')).not.toContain('computer:')
+      expect(next.control.owner()).toBeNull()
+      expect(next.control.phaseOf(repair.id)).toBe('off')
+      expect(next.hooks).toEqual([])
+    } finally {
+      await next.dispose()
+    }
   })
 })

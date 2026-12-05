@@ -157,9 +157,9 @@ it.each(['post-reconcile inspection', 'queued push'] as const)(
     const sync = workspace.sync(first, async () => {
       writeFileSync(join(first, 'post-import.txt'), 'Keep this local commit')
       validated = true
-    }, () => {
+    }, { beforePush: () => {
       if (!tracked) throw new Error('The Forge World was untracked before publishing.')
-    })
+    } })
     try {
       expect(await Promise.race([gated.reached.then(() => true), sync.then(() => false)])).toBe(true)
       expect(gitIn(first, 'show', 'HEAD:post-import.txt')).toBe('Keep this local commit')
@@ -206,10 +206,13 @@ it('publishes only the inspected commit when HEAD changes before Git starts the 
   const { bare, first, client, runner } = repositoryPair()
   createForge(first, 'tester')
   await client.sync(first, async () => undefined)
-  writeFileSync(join(first, 'inspected.txt'), 'Ready for publication')
-  const gated = gatedRunner(runner, ({ args }) => args.includes('push'))
+  let validated = false
+  const gated = gatedRunner(runner, ({ args }) => validated && args.includes('push'))
   const syncer = new ForgeGit({ getAccount: () => null, getToken: () => null }, gated)
-  const syncing = syncer.sync(first, async () => undefined)
+  const syncing = syncer.sync(first, async () => {
+    writeFileSync(join(first, 'inspected.txt'), 'Ready for publication')
+    validated = true
+  })
   let inspected = ''
   try {
     expect(await Promise.race([gated.reached.then(() => true), syncing.then(() => false)])).toBe(true)
@@ -222,6 +225,67 @@ it('publishes only the inspected commit when HEAD changes before Git starts the 
   expect(gitIn(bare, 'rev-parse', 'main').trim()).toBe(inspected)
   expect(gitIn(first, 'show', 'HEAD:late.txt')).toBe('Concurrent local work')
   expect(gitIn(bare, 'ls-tree', 'main', 'late.txt')).toBe('')
+})
+
+function pending<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(settle => { resolve = settle })
+  return { promise, resolve }
+}
+
+/** The commit origin's main names, read from the bare repository as a peer's `git ls-remote` would see it. */
+function remoteMain(bare: string): string {
+  return gitIn(bare, 'ls-remote', bare, 'refs/heads/main').trim().split(/\s+/)[0] ?? ''
+}
+
+it('publishes its own committed change before a validation that has not finished, and once only', async () => {
+  const { bare, first, client, runner } = repositoryPair()
+  createForge(first, 'tester')
+  await client.sync(first, async () => undefined)
+  writeFileSync(join(first, 'card.json'), '{"title":"Made while members are busy"}')
+  const pushes: string[] = []
+  const phases: string[] = []
+  const syncer = new ForgeGit({ getAccount: () => null, getToken: () => null }, {
+    run: request => {
+      if (request.args.includes('push')) pushes.push(request.args.at(-1) ?? '')
+      return runner.run(request)
+    }
+  })
+  const validating = pending<void>(), reconciled = pending<void>()
+  let atValidation = ''
+  const syncing = syncer.sync(first, async () => {
+    atValidation = remoteMain(bare)
+    validating.resolve()
+    await reconciled.promise
+  }, { onPhase: phase => { phases.push(phase) } })
+  await validating.promise
+  const committed = gitIn(first, 'rev-parse', 'HEAD').trim()
+  expect(atValidation).toBe(committed)
+  expect(gitIn(bare, 'show', 'main:card.json')).toBe('{"title":"Made while members are busy"}')
+  reconciled.resolve()
+  await syncing
+  expect(pushes).toEqual([committed + ':refs/heads/main'])
+  expect(phases).toEqual(['commit', 'merge', 'push', 'validate', 'commit'])
+})
+
+it("publishes a merge of a peer's history only after validation accepts it", async () => {
+  const { root, bare, first, second, client, setup } = repositoryPair()
+  createForge(first, 'tester')
+  await client.sync(first, async () => undefined)
+  gitIn(root, 'clone', bare, second)
+  setup(second)
+  writeFileSync(join(second, 'peer.txt'), 'Peer work')
+  await client.sync(second, async () => undefined)
+  const peer = remoteMain(bare)
+  writeFileSync(join(first, 'local.txt'), 'Local work')
+  const phases: string[] = []
+  let atValidation = ''
+  await client.sync(first, async () => { atValidation = remoteMain(bare) }, { onPhase: phase => { phases.push(phase) } })
+  expect(atValidation).toBe(peer)
+  expect(phases).toEqual(['commit', 'merge', 'validate', 'commit', 'push'])
+  expect(remoteMain(bare)).toBe(gitIn(first, 'rev-parse', 'HEAD').trim())
+  expect(gitIn(bare, 'show', 'main:local.txt')).toBe('Local work')
+  expect(gitIn(bare, 'show', 'main:peer.txt')).toBe('Peer work')
 })
 
 it('rejects machine-private outgoing history before opening a merge for a resolver', async () => {

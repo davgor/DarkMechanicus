@@ -19,6 +19,7 @@ import { PendingPromptCard } from './PendingPromptCard'
 import { TodoCard } from './TodoCard'
 import { ChatComposer } from './ChatComposer'
 import { ModelPicker } from './ModelPicker'
+import { ChatDesktopControl } from './DesktopControlHeader'
 import type { ChatModelCatalog } from '../../../shared/agents/models'
 import { ChatImageAttachButton, ChatImageChips } from './ChatImageChips'
 import { ChatEvidenceProvider, useChatEvidence, type ChatEpic, type ChatImageSrc } from './ChatImages'
@@ -171,7 +172,7 @@ function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
   epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
 }: Props): JSX.Element {
-  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
+  const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setDesktopControl } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
   const images = useComposerImages(stageImage, shareImages)
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
@@ -191,6 +192,8 @@ function ChatView({
       <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={controls.terminal} watchOnly={controls.watchOnly === true}
+        desktop={<ChatDesktopControl api={api} chatId={chatId} catalog={modelCatalog} watchOnly={watchOnly === true}
+          phase={state.desktopControl} ended={state.desktopEnded} set={setDesktopControl} />}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">
         <div className="agent-chat-main">
@@ -289,7 +292,7 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
     return sent
   }
   return (
-    <ChatComposer id={`agent-message-${chatId}`} label={`Message ${agentLabel}`}
+    <ChatComposer id={`agent-message-${chatId}`} chatId={chatId} label={`Message ${agentLabel}`}
       placeholder={empty ? `Message ${agentLabel}…` : `Reply to ${agentLabel}…`} agent={agentChip ?? agentLabel} context={context ?? null}
       queued={state.queued} maxLength={20_000} disabled={disabled} acting={command.acting} busy={busy}
       error={command.error} send={sendWithImages} stop={stop} trailing={model}
@@ -302,9 +305,12 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
   )
 }
 
-/** The chat's header: the Terminal button when `terminal` is given, or a Watch only badge for a watch-only chat. */
-function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, agents }: {
-  state: ChatState; agentLabel: string; acting: boolean; terminal: (() => void) | null; watchOnly: boolean
+/**
+ * The chat's header: its desktop control (an OMP chat's), the Terminal button when `terminal` is given, or a Watch only
+ * badge for a watch-only chat.
+ */
+function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, desktop, agents }: {
+  state: ChatState; agentLabel: string; acting: boolean; terminal: (() => void) | null; watchOnly: boolean; desktop: JSX.Element | null
   agents: { open: boolean; toggle(): void; controls: string } | null
 }): JSX.Element {
   const disabled = state.status !== 'idle' || state.pending !== null || acting
@@ -314,6 +320,7 @@ function ChatHeader({ state, agentLabel, acting, terminal, watchOnly, agents }: 
     <header className="agent-chat-header glass">
       <h2>{agentLabel}</h2>
       <span className="agent-chat-status" role="status">{status}</span>
+      {desktop}
       {agents && <button className="btn btn-sm agent-chat-agents" type="button" aria-pressed={agents.open}
         aria-controls={agents.controls} onClick={agents.toggle}>
         Agents <span className="chat-chip" aria-label={`${threads} threads`}>{threads}</span>
@@ -332,9 +339,14 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  // The scroll position the view last saw or set: only a move up from it (the person scrolling away) unpins.
+  const lastTop = useRef(0)
   useLayoutEffect(() => {
     const scroll = () => {
-      if (pinned.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
+      const node = viewport.current
+      if (!pinned.current || !node) return
+      node.scrollTop = node.scrollHeight
+      lastTop.current = node.scrollTop
     }
     scroll()
     // Content growth and composer/window resizing can move the bottom without a model event.
@@ -347,8 +359,12 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
   return (
     // The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not.
     <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
+      // The event of the view's own scroll comes before the resize observers in a frame: content that grew or a
+      // viewport that shrank since can leave the bottom out of reach without the person scrolling at all.
       const node = event.currentTarget
-      pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 32
+      if (node.scrollHeight - node.scrollTop - node.clientHeight <= 32) pinned.current = true
+      else if (node.scrollTop < lastTop.current) pinned.current = false
+      lastTop.current = node.scrollTop
     }}>
       <div ref={content}>
         {state.items.length === 0 && transcript.length === 0 && state.streaming.size === 0 && <p className="agent-chat-empty">Send a message to {agentLabel} to begin.</p>}

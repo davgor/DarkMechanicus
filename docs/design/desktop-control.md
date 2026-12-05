@@ -411,16 +411,26 @@ allowlist or approval broker for the agent's own desktop actions, which stay unr
    - `confirmCustomAgent` (`:268-273`);
    - `confirmNotificationSettings` (`:276-290`);
    - the desktop-control enable confirmation itself (§3.1).
-4. **Text in the person's voice** (the person's GO-time choice; the recommendation is to refuse, with the reasons
-   below). While control is active, main refuses every write that delivers words to agents as the person's own,
-   unless it goes to the owner chat:
+4. **Text in the person's voice** (GO-time choice 3: refuse; built by `dc-voice-lock`). While control is active,
+   main refuses every write that delivers words to agents as the person's own with `desktop_control_active`, unless
+   it goes to the owner chat:
    - user turns: `agentChat:send` (`src/main/agentChat/agentChatIpc.ts:241`), question answers on `agentChat:answer`
      (`:244`), `chats:sendConversationMessage` (`chatIpc.ts:20`), and the first prompt of `chats:create`;
    - terminal keystrokes: the `input` frames on the terminal `MessagePort` (`src/main/terminals/terminalHandlers.ts:165-166`).
      These arrive over `terminals:port`, not through `guardIpc`, so the check sits in that handler. The same
      applies to sign-in terminal input (`:251`);
    - comments and card text: `dm:command` `addComment`, `createKanbanCard` and `updateKanbanCard`
-     (`capabilities.ts:165-168`), and the person's plan edits `updatePlanDraft` and `savePlan`.
+     (`capabilities.ts:165-168`), and the person's plan edits `updatePlanDraft` and `savePlan`;
+   - other board text agents later read as the person's: `setDeliveryStandards`, `setDefinitionOfDone`, `createEpic`,
+     `createCorrections`, `rejectAttempt` and `decideSavePermission`, plus `standardizeProjectWork`, which saves a plan
+     without `savePlan`. Cult charters (`cults:create`, `cults:update`) stay open: they reach agents only through
+     `cults:start`, which is refused while locked.
+
+   As built: `lockClassification.ts` names these writes. `voiceRefused` checks `agentChat:send`, `agentChat:answer`
+   and `chats:sendConversationMessage` in their handlers against this instance's owner chat; another instance's
+   owner is never this instance's, so everything is refused there. A board message is refused before it is stored.
+   The guard refuses a `chats:create` with a `firstPrompt`, `runCommand` refuses `VOICE_COMMANDS`, and the port
+   drops every terminal and sign-in `input` frame. The owner is a GUI chat, so none of these is its target.
 
    **Why refuse rather than tag.** An agent with control can type into any composer. The plan treats the person's
    chat words as authoritative direction. DM's existing separation of agent-authored text from the person's is only
@@ -600,6 +610,11 @@ nothing. Two narrowings are available, and both are **UNPROVEN**:
 
 - O:204's route: collect the OMP root's descendants, then `TerminateProcess` the known root at once, before the
   tree kill. The live-facts probe's fact 3 times it against `taskkill`, and the kill ticket uses whichever is faster.
+  **Settled by `dc-live-facts` fact 3 and built by `dc-kill`:** terminating the owned job's supervisor alone ended the
+  real OMP tree in 3.7–5.5 ms (`KILL_ON_JOB_CLOSE`), the root alone stopped OMP in under 1 ms but needed 46–51 ms
+  for the tree, and the `taskkill /t /f` route took 100–114 ms (`docs/reports/desktop-control-live-facts.md`). So a
+  force stop (`AgentProcess.stop({ force: true })`) now terminates the supervisor at once and keeps `killProcessTree`
+  as the follow-up cleanup.
 - On a physical ESC only, OMP's own physical-Esc stop should halt takeover input at the same keypress (O:202-203).
   Whether the OMP and DM stops fire together is **UNPROVEN** (O:216-218). The person's checkpoint step runs on the
   fake persona, so it does not settle this either. It stays a documented UNPROVEN item, and DM's kill does not
@@ -703,25 +718,61 @@ Everything is checked by an agent on the Windows host except one physical keypre
 - **Kill races.** Input the agent queued before the kill can land in the first ~150 ms (O:201-204).
 - **The lock protects every DM window on this desktop, and nothing else** (§4, §5.6). An agent can still type into
   another app or terminal the person left open.
-- **UNPROVEN, each with its build-sprint test** (see the proposal):
-  - the physical ESC press, its callback-to-overlay time, and the OMP and DM stops firing together (O:256-257);
-  - RDP visibility of the protected overlay (O:265), which matters only if the person chooses protection on at GO
-    (§5.1);
-  - resume with the default overlay reporting disabled (§3.4);
-  - OMP honouring `TEMP` for its screenshots (§5.7);
-  - inline rendering of desktop screenshots (B:56);
-  - the DM-crash → OMP-tree-ended chain for real OMP (§6.2): the live smoke's crash check;
-  - the tree-ended bound (≤ 150 ms) for the product's job-supervised kill route, and the faster root-first kill
-    (§6.2): timed by the live-facts probe, then gated by the live smoke with real omp;
-  - machine-wide ownership across two DM instances (§4);
-  - the overlay-lost check (§5.1);
-  - the Stop IPC hop (§6.2);
-  - ping-loss detection (§6.2);
-  - multi-monitor, add/remove and DPI (O:264);
-  - elevated windows and exclusive fullscreen (O:258-262): observable only with a UAC prompt or a particular app, so
-    they stay documented limits;
-  - whether held control (`computer.control.acquire` with `tools.approval: { computer.control: allow }`) is needed
-    (B:122-124, B:237-238). It is retired by decision: DM never sets `tools.approval`. Per-call takeover covered every
-    action in the probe (B:124), and a unit test pins that the overlay contains no `tools.approval`;
-  - the extra `Unidentified` keydown (B:89-90): it stays a known oddity and is asserted harmless (text unchanged) by
-    `desktop-drive`.
+- **The UNPROVEN items, with their verdicts after the build sprint (S8, DM-1170).** Each row names the ticket and the
+  evidence. "Retired" means a decision removed the need to prove it. The rest of this design keeps its original
+  wording as the record of what was known at design time; this table is the as-built verdict.
+
+| Item | Verdict | Ticket and evidence |
+| --- | --- | --- |
+| The physical ESC press on this host and its callback-to-overlay time (O:256-257) | **PROVEN** on this host by S5 | The S5 checkpoint's `esc-probe.mjs` run with the person's physical press: kill 7.0 ms, overlay closed 6.6 ms, tree ended 119.6 ms, one display, over RDP. The figures come from the S5 checkpoint record, restated in the plan's exit criterion x13; the repository keeps no copy of them. The decision on a press (`injected === false` on key-down) is unit-tested (DM-1159, `escDecision.test.ts`), and injected ESC passing through is proven by the e2e `desktop-injected-esc` step (DM-1168). The person's single press on the S8 release is the S8 checkpoint step (§9 item 7), recorded at that checkpoint. |
+| OMP's own Esc stop and DM's stop firing together (O:256-257) | **UNPROVEN** | S5 ran DM's hook without OMP ([`desktop-control-overlay.md`](../reports/desktop-control-overlay.md), line 218), and no agent can press a physical key. DM's kill does not depend on OMP's stop. |
+| RDP visibility of the protected overlay (O:265) | **Retired** by the GO-time choice: content protection is **off** (`OVERLAY_CONTENT_PROTECTION = false`, `src/main/desktopControl/overlayWindows.ts`, pinned by its test; DM-1158) | Only the unprotected border is shipped, and that is the one the S5 checkpoint step showed visible over RDP. |
+| Resume with the default overlay reporting disabled (§3.4) | **PROVEN** | DM-1154 fact 2: same session after `--resume`, `/computer status` → `Computer use: disabled`, prelude marker `false` ([`desktop-control-live-facts.md`](../reports/desktop-control-live-facts.md)). DM-1156 keeps control in main's memory only; the e2e `desktop-restart-off` step passes (DM-1168). |
+| OMP honouring `TEMP` for its screenshots (§5.7) | **PROVEN** | DM-1154 fact 1: with `TEMP`/`TMP` pointed at the probe folder, the silent display and window captures were saved there and nothing new reached the real `%TEMP%`. The fallback sweep of `%TEMP%` is not built. DM-1155 sets `TEMP`/`TMP` only for a desktop-control launch. |
+| Inline rendering of desktop screenshots (B:56) | **PROVEN for the folder route; the stream route is retired** | The rpc stream still carries no image, so DM never relies on it. DM-1166 watches the chat's `computer` folder and hands each settled `omp-computer-*.png` to the running `eval` item as a tool image (`src/main/desktopControl/desktopScreens.ts`, `desktopScreens.test.ts`), deletes the folder when control ends and sweeps every such folder at start. |
+| The DM-crash → OMP-tree-ended chain for real OMP (§6.2) | **PROVEN** | DM-1169 live smoke run 2 with real omp 18.20.2 ([`desktop-live-smoke.json`](../reports/desktop-live-smoke.json)): after `taskkill /F` of DM main, every OMP, helper and app process was gone well inside the 1 s bound (`alive: []`). With the fake persona, the e2e `desktop-crash` step (DM-1168) saw cleanup within about 40 ms of main's exit. |
+| The tree-ended bound (≤ 150 ms) for the product kill route, and the faster root-first kill (§6.2) | **PROVEN**; root-first **retired** in favour of supervisor-first | DM-1154 fact 3 timed the routes: `taskkill /t /f` of the supervisor 100–114 ms, supervisor `TerminateProcess` 3.7–5.5 ms, root alone under 1 ms for OMP but 46–51 ms for the tree. DM-1160 made the force stop terminate the job supervisor first and keep `killProcessTree` as the follow-up (§6.2's note). DM-1169 run 2 gated it with real omp: Stop ended the tree in 55 ms by main's clock and 9.2 ms by the watch's own clock. |
+| Machine-wide ownership across two DM instances (§4) | **PROVEN** | DM-1157: the session's named mutex `Local\DarkMechanicus.DesktopControl`, held by the ESC hook helper, read by every instance's mutex probe (`machineOwner.ts`, `mutexProbe.ts`, `machineOwner.real.test.ts` with real helpers). The e2e `desktop-single-owner` step passes: a second chat's enable is refused in the same instance and in a second isolated instance, whose checkpoint Approve is refused with `desktop_control_active` (DM-1168). |
+| The overlay-lost check (§5.1) | **PROVEN** | DM-1158's tests (`overlayWindows.test.ts`) and the e2e `desktop-overlay-lost` step (DM-1168): hiding an overlay from outside ended control with `overlay-lost`, decided about 165 ms after the hide (inside the 500 ms tick). |
+| The Stop IPC hop (§6.2) | **PROVEN** | The e2e `desktop-stop` step (DM-1168), timed from the click's arrival in the page (the `SendInput` time is reported separately): overlay gone 5.7 ms, tree ended 9.4 ms; the page-to-decision hop measured 1.8 ms on Stop and 1.8 ms on untrack (DM-1168 accepted attempt at_01m939r30rh2ar6m2d723qz3rp evidence run; the reviewer's independent run measured 2.2 ms and 3.4 ms). DM-1169 run 2 recorded a 1.6 ms hop with real omp. |
+| Ping-loss detection (§6.2) | **PROVEN by unit test**; not induced live | DM-1159: `escHook.test.ts` drives the watchdog with an injected clock and decides `ping-lost` after a 2501 ms ping gap and nothing at 2499 ms. The e2e `desktop-failclosed` step kills the hook helper and ends control with `hook-exited` (DM-1168). A silently removed hook on a real desktop was not induced. |
+| Multi-monitor, add/remove and DPI (O:264) | **UNPROVEN** | The host has one monitor. DM-1158 unit-tests one overlay per display and the rebuild on a display event (`overlayWindows.test.ts`); no real second display was attached. |
+| Elevated windows and exclusive fullscreen (O:258-262) | **UNPROVEN**, documented limits | Observable only with a UAC prompt or a particular app; stated in §7 and the runbook. |
+| Whether held control (`computer.control.acquire` with `tools.approval`) is needed (B:122-124, B:237-238) | **Retired** by decision | DM never sets `tools.approval`; per-call takeover drove the fixture in the e2e `desktop-drive` step (DM-1168) and in DM-1169's live smoke. `ompSession.test.ts` pins that the overlay contains no `tools.approval`. |
+| The extra `Unidentified` keydown (B:89-90) | **UNPROVEN** (cause) | It stays a known oddity and recurred live: DM-1169 run 2's fixture recorded `h`, `e`, `l`, `l`, `o`, `Unidentified` ([`desktop-live-smoke.json`](../reports/desktop-live-smoke.json)). No build-sprint test asserts on it; `desktop-drive` checks the fixture's clicks, text and Escape. |
+
+## 11. As built (S8)
+
+The design was built in Sprint 8 (DM-1155 to DM-1169) as written, with these GO-time choices and additions. The
+decision record is [`0012-desktop-control.md`](../decisions/0012-desktop-control.md).
+
+**GO-time choices.**
+
+- **Person-voice text to other chats is refused, not tagged** (DM-1162). While control is on, text in the person's
+  voice to another chat (`agentChat:send`, `agentChat:answer`, `chats:sendConversationMessage`, terminal and sign-in
+  input frames) is refused, and so are the board writes in the person's voice (`VOICE_COMMANDS` in
+  `src/main/desktopControl/lockClassification.ts`).
+- **Allow is locked in every chat, the owner's included** (DM-1161 refuses an approving answer in main; DM-1163 locks
+  it in the renderer).
+- **The border note is exactly the person's text**, "A Skitarii agent is controlling the desktop", with no Esc hint
+  (`OVERLAY_NOTE`, DM-1158).
+- **Content protection is off** (`OVERLAY_CONTENT_PROTECTION = false`, DM-1158).
+
+**Additions beyond the original design.**
+
+- **Extra locks while control is on** (DM-1161): Telegram pairing and enable, cult start, resume, raise cap, delete
+  and approve petition, transfer chat, the Claude Code connection (`dm:connectClaudeCode`) and saving a planner create
+  (`chats:create`) in 337ee981; Forge World convert and restore in 634e13ed.
+- **`VOICE_COMMANDS` extended** (DM-1162 r2) to `setDeliveryStandards`, `standardizeProjectWork`, `createEpic`,
+  `createCorrections`, `rejectAttempt`, `decideSavePermission` and `setDefinitionOfDone`.
+- **`desktop_control_elsewhere` push** (DM-1163): each instance pushes whether another instance holds the desktop, so
+  the lock note also shows in windows with no owner chat.
+- **The kill is supervisor-first** (DM-1160): `TerminateProcess` of the job supervisor, then `killProcessTree` as the
+  follow-up (§6.2).
+- **The confirmation reads OMP 18.20.2's array system prompt** (DM-1169): `desktopControl.confirmed()` accepts the
+  prelude marker in a string or an array system prompt. Live smoke run 1 failed on this defect; run 2 passed after the
+  fix.
+- **E2e bounds start at the click's page arrival** (DM-1168); the `SendInput` delivery time is reported separately.
+
+**Known limit found while building.** A fresh instance reads the desktop as held until its mutex probe first reports
+(fail closed, `machineOwner.ts`), so a brief lock note can show at startup.

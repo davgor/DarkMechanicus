@@ -1,16 +1,22 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import type { ImageTargetProps } from '../attachments/useImageAttach'
 import { Icon } from '../components/Icon'
+import { DesktopLockNote } from './DesktopLockNote'
+import { useDesktopLock } from './useDesktopControlOwners'
+import { ComposerResizeHandles, useComposerSize } from './ComposerResize'
 import './chatComposer.css'
 
 /** The keys, said once: the Send button's title and the text area's screen-reader note. */
 const SEND_KEYS = 'Enter to send · Shift+Enter for a new line'
-/** The composer grows with its text up to this share of the chat pane's height, then scrolls. */
-const MAX_PANE_SHARE = 0.4
 
 interface ChatComposerProps {
   /** The text area's id. */
   id: string
+  /**
+   * The chat its words go to as the person's (a relay's owning chat). While desktop control is on, the composer is
+   * locked with the note unless this chat holds it (GO-time choice 3); Stop stays available.
+   */
+  chatId: string
   /** The text area's accessible name, such as `Message Magos`. */
   label: string
   placeholder: string
@@ -48,34 +54,6 @@ interface ChatComposerProps {
   }
 }
 
-/** Sizes the text area to its content, capped at a share of the chat pane, on every text change and pane resize. */
-function useAutoGrow(text: string): RefObject<HTMLTextAreaElement> {
-  const area = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const node = area.current
-    if (node === null) return
-    const pane = node.closest<HTMLElement>('.agent-chat') ?? node.parentElement
-    const fit = (): void => {
-      node.style.height = 'auto'
-      const cap = (pane?.clientHeight ?? 0) * MAX_PANE_SHARE
-      const content = node.scrollHeight
-      if (content === 0) {
-        node.style.height = ''
-        return
-      }
-      const overflows = cap > 0 && content > cap
-      node.style.height = `${overflows ? cap : content}px`
-      node.style.overflowY = overflows ? 'auto' : 'hidden'
-    }
-    fit()
-    if (typeof ResizeObserver === 'undefined' || pane === null) return
-    const observer = new ResizeObserver(fit)
-    observer.observe(pane)
-    return () => observer.disconnect()
-  }, [text])
-  return area
-}
-
 /** What Send would send: the draft, or empty text when only images go; null while nothing may be sent. */
 function outgoing(text: string, { disabled, maxLength, attachments }: ChatComposerProps): string | null {
   if (disabled || text.length > maxLength || attachments?.staging === true) return null
@@ -83,19 +61,33 @@ function outgoing(text: string, { disabled, maxLength, attachments }: ChatCompos
   return (attachments?.count ?? 0) > 0 ? '' : null
 }
 
+/** The round Send, or the square Stop while the agent works; both wait for a command in flight. */
+function ComposerAction(props: { busy: boolean; acting: boolean; canSend: boolean; keysId: string; stop?(): void }): JSX.Element {
+  const { busy, acting, canSend, keysId, stop } = props
+  return busy
+    ? <button className="chat-composer-stop" type="button" aria-label="Stop" title="Stop (Escape)" disabled={acting}
+      onClick={() => stop?.()}><span className="chat-composer-stop-mark" aria-hidden="true" /></button>
+    : <button className="chat-composer-send" type="submit" aria-label="Send" title={SEND_KEYS} aria-describedby={keysId}
+      disabled={!canSend || acting}><Icon name="arrow-up" size={16} strokeWidth={2} /></button>
+}
+
 /**
- * Every GUI chat's composer: a rounded glass card holding any image chips over an auto-growing text area over a row of
+ * Every GUI chat's composer: a rounded glass card holding any image chips over a fixed-size text area over a row of
  * the leading slot, the agent, context and queue chips, the trailing slot and a round Send that turns into a square Stop
- * while busy. Pasting or dropping images anywhere on the card hands them to `attachments`.
+ * while busy. Pasting or dropping images anywhere on the card hands them to `attachments`. The text area keeps the
+ * person's size while text is typed and sent, and scrolls inside it; its bottom edge drags the height and the card's
+ * right edge the width (`ComposerResize`).
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
-  const { id, label, placeholder, agent, context, queued, maxLength, disabled, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
+  const { id, chatId, label, placeholder, agent, context, queued, maxLength, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
+  const lock = useDesktopLock(chatId)
+  const disabled = props.disabled || lock !== null
   const [text, setText] = useState('')
-  const area = useAutoGrow(text)
+  const resize = useComposerSize()
   const keysId = useId()
   // A second Enter can land before the parent re-renders with `acting`; one send at a time either way.
   const inFlight = useRef(false)
-  const message = outgoing(text, props)
+  const message = outgoing(text, { ...props, disabled })
   async function submit(): Promise<void> {
     if (message === null || acting || inFlight.current) return
     const draft = text
@@ -107,12 +99,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
   }
   return (
-    <form className="chat-composer glass" {...attachments?.intake} onSubmit={(event) => { event.preventDefault(); void submit() }}>
+    <form ref={resize.card} className="chat-composer glass" style={resize.size.width === null ? undefined : { width: resize.size.width }}
+      {...attachments?.intake} onSubmit={(event) => { event.preventDefault(); void submit() }}>
       {error !== null && <p className="chat-composer-error" role="alert">{error}</p>}
+      <DesktopLockNote note={lock} />
       {attachments?.chips}
       <label className="sr-only" htmlFor={id}>{label}</label>
       <span className="sr-only" id={keysId}>{note === undefined ? SEND_KEYS : `${note} ${SEND_KEYS}`}</span>
-      <textarea ref={area} className="chat-composer-input" id={id} value={text} maxLength={maxLength} rows={1} disabled={disabled}
+      <textarea ref={resize.area} className="chat-composer-input" id={id} value={text} maxLength={maxLength} rows={1} disabled={disabled}
+        style={{ height: resize.size.height }}
         placeholder={placeholder} aria-describedby={keysId} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
@@ -126,12 +121,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         {queued > 0 && <span className="chat-composer-chip" aria-label="Queued messages">{queued} queued</span>}
         <span className="chat-composer-spacer" />
         {trailing}
-        {busy
-          ? <button className="chat-composer-stop" type="button" aria-label="Stop" title="Stop (Escape)" disabled={acting}
-            onClick={() => stop?.()}><span className="chat-composer-stop-mark" aria-hidden="true" /></button>
-          : <button className="chat-composer-send" type="submit" aria-label="Send" title={SEND_KEYS} aria-describedby={keysId}
-            disabled={message === null || acting}><Icon name="arrow-up" size={16} strokeWidth={2} /></button>}
+        <ComposerAction busy={busy} acting={acting} canSend={message !== null} keysId={keysId} stop={stop} />
       </div>
+      <ComposerResizeHandles resize={resize} />
     </form>
   )
 }

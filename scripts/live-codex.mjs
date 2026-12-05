@@ -118,12 +118,17 @@ export class CodexTap {
     return undefined
   }
 
-  /** The supervisor's bootstrap: 'DMJ1', the file's and the command's byte lengths, then both. */
+  /**
+   * The supervisor's bootstrap: its assembly frame ('DMA1', the assembly's byte length, the assembly), then the launch
+   * frame ('DMJ1', the file's and the command's byte lengths, then both).
+   */
   bootstrap(child, chunk) {
-    if (!Buffer.isBuffer(chunk) || chunk.length < 12 || chunk.toString('latin1', 0, 4) !== 'DMJ1') return
-    const fileEnd = 12 + chunk.readUInt32LE(4)
-    const file = chunk.toString('utf8', 12, fileEnd)
-    const command = chunk.toString('utf8', fileEnd, fileEnd + chunk.readUInt32LE(8))
+    if (!Buffer.isBuffer(chunk) || chunk.length < 8 || chunk.toString('latin1', 0, 4) !== 'DMA1') return
+    const launch = chunk.subarray(8 + chunk.readUInt32LE(4))
+    if (launch.length < 12 || launch.toString('latin1', 0, 4) !== 'DMJ1') return
+    const fileEnd = 12 + launch.readUInt32LE(4)
+    const file = launch.toString('utf8', 12, fileEnd)
+    const command = launch.toString('utf8', fileEnd, fileEnd + launch.readUInt32LE(8))
     if (this.isCodex(file, command) && /(?:^|[\s"])app-server(?:["\s]|$)/.test(command)) this.attach(child, file, command)
   }
 

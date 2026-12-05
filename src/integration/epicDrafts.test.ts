@@ -45,6 +45,7 @@ function createDesktop(): Desktop {
   const handlers = createDesktopHandlers({
     registry,
     pool,
+    locked: () => false,
     releaseFolder: async (_folder, forget) => {
       forget()
     },

@@ -213,7 +213,7 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 
 ### Antics speech bubble (DM-1085)
 
-The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn above the panes' glass with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
+The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn in the scene behind the panes' glass (DM-1211) with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
 
 | Token | Today | Proposed | Role |
 |---|---|---|---|
@@ -238,6 +238,17 @@ The canvas behind a published HTML Shrine (`cults/shrine.css`): a member's page 
 | Token | Today | Proposed | Role |
 |---|---|---|---|
 | `--shrine-canvas` (new) | — | `#fff` | Canvas behind a sandboxed HTML Shrine |
+
+### Desktop control (DM-1165)
+
+The light red of desktop control: the Skitarii chat header's "Desktop control on" badge (`.agent-chat-desktop-badge`, `agentChat/agentChat.css`), dark ink on a pale fill inside a soft border, and the lock on the owning chat's root row in the chat tree (`.at-desktop-lock`, `agentTree/agentTree.css`), the same red lightened for the dark rail. The badge always carries its text, so the colour is never the only cue.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--desktop-badge-border` (new) | — | `#f2a6a6` | Desktop control badge border |
+| `--desktop-badge-bg` (new) | — | `#ffd6d6` | Desktop control badge fill |
+| `--desktop-badge-ink` (new) | — | `#6b0a14` | Desktop control badge text |
+| `--desktop-lock` (new) | — | `#ff9b9b` | Desktop control lock in the chat tree |
 
 ## 4. Collision rules
 

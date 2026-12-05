@@ -1,6 +1,7 @@
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+import { agentJobAssemblyDefine } from './scripts/agentJobAssembly.mjs'
 
 const DEV_SERVER_ORIGIN = 'http://localhost:5173'
 const DEV_SERVER_WS_ORIGIN = 'ws://localhost:5173'
@@ -40,6 +41,8 @@ export default defineConfig(({ command }) => {
   const isDev = command === 'serve'
   return {
     main: {
+      // The Windows agent job supervisor's assembly, compiled from source here and inlined (windowsAgentJob.ts).
+      define: agentJobAssemblyDefine(),
       build: {
         outDir: 'out/main',
         rollupOptions: {

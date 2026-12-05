@@ -93,6 +93,7 @@ export function ChatAgentsRail({ folder, folderKey, chatId, chat, agentLabel, st
   const tree = useMemo(() => buildAgentTree(treeInputs(chatId, chat, agentLabel, state)), [chatId, chat, agentLabel, state])
   const content = (
     <AgentTree tree={tree} selectedId={selected} now={now} label="Chat agent tree"
+      desktopControl={state.desktopControl === 'active' ? new Set([rootId(chatId)]) : undefined}
       onSelect={(id) => { if (id !== rootId(chatId)) select(id) }} />
   )
   return <RightRail label="Chat agents" rail={rail}

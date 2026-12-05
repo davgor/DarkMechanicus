@@ -8,6 +8,10 @@ import {
   BUILD_LIMIT_MS,
   CODEX_CHAT_CAPTURES,
   CODEX_MODEL_CAPTURES,
+  COMPOSER_DEFAULT_LINES,
+  COMPOSER_HANDLES,
+  DESKTOP_CONTROL_CAPTURES,
+  DESKTOP_LOCK_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
@@ -17,6 +21,7 @@ import {
   STATES,
   VISIBLE_SHARE,
   STATE_DEADLINE_MS,
+  TRANSCRIPT_MIN_PX,
   anticsBuildConfig,
   anticsFailures,
   electronEnv,
@@ -107,14 +112,15 @@ const STANDALONE = { viewButtons: [], agentFontWeight: null, header: null, agent
 /** The agent-composer state's idle and busy composers, as Chromium reports the shipped styles. */
 const COMPOSER = {
   radius: '18px', background: 'rgba(33, 27, 24, 0.7)', backdropFilter: 'blur(16px) saturate(1.2)', width: 480,
-  placeholder: 'Reply to Magos…', chips: ['Magos · Skitarii', 'dark-mechanicus', '2 queued'], send: null, stop: null
+  placeholder: 'Reply to Magos…', chips: ['Magos · Skitarii', 'dark-mechanicus', '2 queued'], send: null, stop: null,
+  lines: COMPOSER_DEFAULT_LINES, resizeHandles: COMPOSER_HANDLES
 }
 const COMPOSERS = [
-  { ...COMPOSER, lines: 2, send: { radius: '50%', width: 32, height: 32 } },
-  { ...COMPOSER, lines: 1, stop: { radius: '8px', width: 32, height: 32 } }
+  { ...COMPOSER, send: { radius: '50%', width: 32, height: 32 } },
+  { ...COMPOSER, stop: { radius: '8px', width: 32, height: 32 } }
 ]
-/** The idle and busy composers' heights in px as the Windows host measured them: the idle draft's two lines stand taller. */
-const COMPOSER_HEIGHTS = { idle: 112, busy: 91 }
+/** The idle and busy composers' heights in px as the Windows host measured them: the same fixed three-line card. */
+const COMPOSER_HEIGHTS = { idle: 133, busy: 133 }
 /** An agent-composer record at either width: a standalone chat page, so no epic header, View group or rail. */
 const composerRecord = (composers, state = 'agent-composer-1440', heights = COMPOSER_HEIGHTS) => ready(state, {
   viewButtons: [], agentFontWeight: null, header: null, agentChatRegion: false, railWidth: null, railRightOfStage: null, composers,
@@ -197,7 +203,9 @@ function passingDeliveryStates() {
  * the frosted glass of the folder chat and the epic Agent tab, and the solid panes under reduced transparency.
  */
 function passingRailStates() {
-  const epicGlass = (state) => ready(state, { cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: GLASS })
+  const epicGlass = (state) => ready(state, {
+    cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: GLASS, dockedCard: DOCKED_APPROVAL
+  })
   return {
     'agent-tree': ready('agent-tree', { treeRows: TREE, finishedExpandedAtStart: false }),
     'rail-collapsed': ready('rail-collapsed', { railWidth: 40 }),
@@ -208,6 +216,7 @@ function passingRailStates() {
     'agent-glass-1024': ready('agent-glass-1024', CHAT_GLASS),
     'agent-glass-1440': ready('agent-glass-1440', CHAT_GLASS),
     'agent-glass-solid': ready('agent-glass-solid', SOLID_GLASS),
+    'epic-agent-glass': epicGlass('epic-agent-glass'),
     'epic-agent-glass-1024': epicGlass('epic-agent-glass-1024'),
     'epic-agent-glass-1440': epicGlass('epic-agent-glass-1440')
   }
@@ -239,7 +248,8 @@ function passingChatStates() {
     'mail-card': mailRecord(),
     'model-picker': modelPickerRecord(),
     ...codexModelRecords(),
-    ...codexChatRecords()
+    ...codexChatRecords(),
+    ...desktopControlRecords()
   }
 }
 
@@ -248,13 +258,23 @@ const checklist = (rows) => ({ layout: 'checklist', rows, stacked: true, rowBord
 
 /**
  * The question-multi state's docked card: one question (no step counter), two options checked and both in view, Submit
- * enabled and in view, the options a checklist with Other last, and the transcript at its 96 px minimum or more.
+ * enabled and in view, the options a checklist with Other last, and the transcript at its 128 px minimum or more.
  */
 const QUESTION = {
   legend: 'Which checks should the worker run before it submits?', progress: null, checkboxes: 4,
   checked: ['Lint', 'Unit tests'], checkedInView: ['Lint', 'Unit tests'], count: '2 selected', submitEnabled: true,
-  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 110, transcriptMin: 96
+  checklists: [checklist(4)], choicesScroll: true, otherLast: true, submitInView: true, transcriptHeight: 128, transcriptMin: 128
 }
+/**
+ * A docked card's layout (DM-1064) as a 1280x800 capture reports it: its kind, height and answer buttons, all in view,
+ * and the transcript at its `TRANSCRIPT_MIN_PX` minimum or more.
+ */
+const docked = (kind, answers, patch = {}) => ({
+  kind, cardHeight: 195, answers, submitInView: true, transcriptHeight: TRANSCRIPT_MIN_PX, transcriptMin: TRANSCRIPT_MIN_PX,
+  viewport: { width: 1280, height: 800 }, ...patch
+})
+const DOCKED_MULTI = docked('multi', ['Submit'])
+const DOCKED_APPROVAL = docked('approval', ['Allow once', 'Deny'], { cardHeight: 172, transcriptHeight: 155 })
 /** The question-checklist-long state's card: nine unchecked checklist lines and Other scrolling under the question, Submit in view. */
 const LONG_QUESTION = {
   ...QUESTION, legend: 'Which checks should run before the sprint lands?', checkboxes: 9, checked: [], checkedInView: [],
@@ -263,7 +283,7 @@ const LONG_QUESTION = {
 
 /**
  * The question-form state's docked card: one glass-strong card holding every question, the defaults checked, one
- * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 96 px minimum or more. At
+ * enabled Submit in view, the checkbox and radio groups lists, and the transcript at its 128 px minimum or more. At
  * 1440 everything shows without scrolling; at 1024 the fields scroll inside the card, the first question and its
  * defaults in view.
  */
@@ -272,7 +292,7 @@ const FORM = {
   cards: 1, glassStrong: true, heading: 'Answer 3 questions', legends: FORM_LEGENDS,
   kinds: ['checkbox', 'radio', 'text'], checked: [['SQLite', 'Postgres'], ['US'], []], count: '3 of 3 answered', submits: 1,
   submitEnabled: true, legendsInView: FORM_LEGENDS, fieldsScroll: false,
-  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 120, transcriptMin: 96,
+  checkedInView: ['SQLite', 'Postgres', 'US'], submitInView: true, transcriptHeight: 140, transcriptMin: 128,
   checklists: [checklist(4)], radioLists: [checklist(4)],
   lastTextAfterScroll: { scrolled: false, top: 300, bottom: 4, inside: true, enabled: true, takesFocus: true }
 }
@@ -299,6 +319,18 @@ const SINGLE = {
   heading: 'Which branch should the worker start from?', progress: 'Question 1 of 2', buttons: ['Submit'], list: checklist(3),
   labels: [{ length: 239, lines: 2, clipped: false }, { length: 23, lines: 1, clipped: false }, { length: 5, lines: 1, clipped: false }],
   otherIndent: 0, otherLast: true, checked: ['The sprint integration branch at its current origin tip'], submitEnabled: true
+}
+/** The question-html-form state's card: OMP 19.4's recorded planning form, six numbered questions with the agent's defaults checked. */
+const HTML_FORM = {
+  ...FORM, heading: 'Answer 6 questions', count: '6 of 6 answered',
+  legends: ['1. Session transfer?', '2. Cross-host subagents?', '3. Also in this sprint (optional)', '4. Name?', '5. Live turns?', '6. Defaults (optional)'],
+  kinds: ['radio', 'radio', 'checkbox', 'radio', 'radio', 'checkbox'],
+  checked: [['App-built handoff'], ['App-owned worker'], ['Catalog', 'dm_call', 'Usage'], ['Antigravity'], ['Allowed'], ['1', '2', '3', '4', '5', '6']]
+}
+/** The question-form-decline state's card: a form main cannot show, its one option Decline chosen. */
+const DECLINE = {
+  ...SINGLE, heading: "The agent's form cannot be shown here", progress: null, list: checklist(1),
+  labels: [{ length: 7, lines: 1, clipped: false }], otherIndent: null, otherLast: null, checked: ['Decline']
 }
 
 /** The model-picker state: the chip on Opus 5.5 · High before Send, its menu open upward over the host's catalog. */
@@ -457,7 +489,7 @@ const AGENT_TABS = {
 /** Passing records for the docked question states: the one multi-select question, the form and the long checklist at both widths. */
 function passingQuestionStates() {
   return {
-    'question-multi': ready('question-multi', { questionCard: QUESTION, checkedCount: 2 }),
+    'question-multi': ready('question-multi', { questionCard: QUESTION, dockedCard: DOCKED_MULTI, checkedCount: 2 }),
     'question-form-1024': ready('question-form-1024', { formCard: FORM_1024 }),
     'question-form-1440': ready('question-form-1440', { formCard: FORM }),
     'question-checklist-long-1024': ready('question-checklist-long-1024', { questionCard: LONG_QUESTION, checkedCount: 0 }),
@@ -465,7 +497,11 @@ function passingQuestionStates() {
     'question-radio-list-1024': ready('question-radio-list-1024', { formCard: RADIO_LIST }),
     'question-radio-list-1440': ready('question-radio-list-1440', { formCard: RADIO_LIST }),
     'question-single-1024': ready('question-single-1024', { singleCard: SINGLE }),
-    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE })
+    'question-single-1440': ready('question-single-1440', { singleCard: SINGLE }),
+    'question-html-form-1024': ready('question-html-form-1024', { formCard: HTML_FORM }),
+    'question-html-form-1440': ready('question-html-form-1440', { formCard: HTML_FORM }),
+    'question-form-decline-1024': ready('question-form-decline-1024', { singleCard: DECLINE }),
+    'question-form-decline-1440': ready('question-form-decline-1440', { singleCard: DECLINE })
   }
 }
 
@@ -530,11 +566,16 @@ const LEXMECHANIC = { ...ANTICS, drawn: 3, actors: 3, lead: 'lexmechanic', roles
   states: 'working working working', cast: castOf('lexmechanic servitor servitor') }
 /** The failed Acolyte stumbling. */
 const STUMBLE = { ...FOLDER_CAST, states: 'working failed working working', cast: acting(FOLDER_CAST.cast, { acolyte: 'stumble' }) }
-/** The antics-bubble state's bubble: the Acolyte's own line over its head in the open band, in the layer above the glass. */
+/**
+ * The antics-bubble state's bubble: the Acolyte's own line over its head in the open band, in the layer behind the glass
+ * (the stage's next sibling at z-index 0, every shown pane's centre hitting the pane), clear of anything over it.
+ */
 const BUBBLE = { text: 'Retry banner wired.', elements: 0, placement: 'above', placed: true,
-  layer: { zIndex: '1', pointerEvents: 'none', ariaHidden: 'true', afterStage: true },
+  layer: { zIndex: '0', pointerEvents: 'none', ariaHidden: 'true', afterStage: true }, panes: { count: 4, covered: [] },
   box: { left: 300, right: 440, top: 250, bottom: 280 }, speaker: { role: 'acolyte', inBand: true, left: 330, right: 410, top: 286 },
-  legibility: { fillAlpha: 1, contrast: 12.4, topmost: true } }
+  legibility: { fillAlpha: 1, contrast: 12.4, clear: true, over: [] } }
+/** The behind-pane states' bubble: its top 20 px under the transcript pane, whose glass a hit test there lands on. */
+const BEHIND_PANE = { pane: 'agent-chat-scroll glass-strong', overlap: 20, hit: 'pane' }
 /** The antics-poke state's run: the Acolyte flung from the transcript gutter 20 px away, the composer and Send left alone. */
 const POKE = { id: 'fixture-acolyte', hit: 'chat-transcript', distance: 20, taken: true, feet: 520, ui: [
   { name: 'composer', distance: 30, taken: false }, { name: 'send', distance: 140, taken: false }],
@@ -564,7 +605,13 @@ function passingAnticsStates() {
     ...sized('antics-wave', { ...chat, antics: CAST }),
     ...sized('antics-stumble', { ...chat, antics: STUMBLE }),
     ...sized('antics-bubble', { ...chat, antics: CAST, bubble: BUBBLE }),
-    ...sized('antics-bubble-menu', { ...chat, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
+    ...sized('antics-bubble-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS,
+      bubble: { ...BUBBLE, speaker: { ...BUBBLE.speaker, role: 'magos' } } }),
+    ...sized('antics-bubble-behind-pane', { ...chat, antics: { ...EPIC_MAGOS, surface: 'folder' }, bubble: BUBBLE,
+      bubbleBehindPane: BEHIND_PANE }),
+    ...sized('antics-bubble-behind-pane-epic', { glass: GLASS, backdrop: ANTICS_ON, antics: EPIC_MAGOS, bubble: BUBBLE,
+      bubbleBehindPane: BEHIND_PANE }),
+    ...sized('antics-bubble-menu', { ...chat, bubble: BUBBLE, menuOverBubble: { overlap: true, items: 6, covered: [] } }),
     ...sized('antics-poke', { ...chat, antics: CAST, poke: POKE }),
     ...sized('antics-still', { ...chat, glass: { ...GLASS, card: null, transcript: ANTICS_PANE },
       antics: { ...CAST, paused: 'true', frames: 0, frameMs: null }, backdrop: STILL }),
@@ -738,45 +785,57 @@ describe('capture-agent-chat: arguments and environment', () => {
   })
 })
 
-describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 141 states once each, in capture order', () => {
-    expect(STATES).toEqual([
+/** Every state the capture takes, in capture order. */
+const CAPTURE_ORDER = [
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
       'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
-      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
-      'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
+      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid',
+      'epic-agent-glass', 'epic-agent-glass-1024', 'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
       'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
-      'question-single-1024', 'question-single-1440', 'agent-transcript',
-      'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
-      'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
-      'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
+      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024',
+      'question-radio-list-1440', 'question-single-1024', 'question-single-1440', 'question-html-form-1024', 'question-html-form-1440',
+      'question-form-decline-1024', 'question-form-decline-1440', 'agent-transcript', 'agent-worked-for', 'image-result',
+      'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024', 'epic-agent-tabs-1440', 'techmarine-chip-1024',
+      'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
       'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440', 'antics-epic-1024', 'antics-epic-1440',
-      'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440', 'antics-stumble-1024', 'antics-stumble-1440',
-      'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
-      'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
-      'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
-      'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
-      'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
-      'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
-      'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
-      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
+      'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440', 'antics-stumble-1024',
+      'antics-stumble-1440', 'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-epic-1024', 'antics-bubble-epic-1440',
+      'antics-bubble-behind-pane-1024', 'antics-bubble-behind-pane-1440', 'antics-bubble-behind-pane-epic-1024',
+      'antics-bubble-behind-pane-epic-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
+      'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024',
+      'antics-techmarine-lead-1440', 'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024',
+      'antics-techmarine-fixed-1440', 'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024',
+      'antics-floor-anchor-epic-1440', 'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440',
+      'antics-floor-anchor-docked-epic-1024', 'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic',
+      'codex-model-picker-1024', 'codex-model-picker-1440', 'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024',
+      'codex-transcript-1440', 'codex-approval-1024', 'codex-approval-1440', 'codex-question-1024', 'codex-question-1440',
+      'desktop-header-off-1024', 'desktop-header-off-1440', 'desktop-header-starting-1024', 'desktop-header-starting-1440',
+      'desktop-header-on-1024', 'desktop-header-on-1440', 'desktop-header-ended-1024', 'desktop-header-ended-1440',
+      'desktop-tree-lock-1024', 'desktop-tree-lock-1440', 'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440',
+      'desktop-locked-kanban-1024', 'desktop-locked-kanban-1440', 'desktop-locked-origin-1024', 'desktop-locked-origin-1440',
+      'desktop-locked-elsewhere-1024', 'desktop-locked-elsewhere-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
       'lexmechanic-model', 'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
-      'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
-      'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
-      'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
-      'browser-origin-person-1024', 'browser-origin-person-1440', 'browser-sites-1024', 'browser-sites-1440', 'browser-origin-terminal-1024',
-      'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
-      'browser-agent', 'browser-person', 'browser-origin'
-    ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([141, true])
-  })
+      'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
+      'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440', 'browser-origin-1024',
+      'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440', 'browser-origin-person-1024',
+      'browser-origin-person-1440', 'browser-sites-1024', 'browser-sites-1440', 'browser-origin-terminal-1024', 'browser-camera-1024',
+      'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440', 'browser-agent', 'browser-person',
+      'browser-origin'
+]
 
+describe('capture-agent-chat: state list and bounds', () => {
+  it('lists the 170 states once each, in capture order', () => {
+    expect(STATES).toEqual(CAPTURE_ORDER)
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([170, true])
+  })
+})
+
+describe('capture-agent-chat: Antics capture sizes', () => {
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
     expect(ANTICS_CAPTURES).toEqual(['antics-folder', 'antics-epic', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
-      'antics-bubble-menu', 'antics-poke', 'antics-still', 'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing',
-      'antics-techmarine-fixed'])
+      'antics-bubble-epic', 'antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic', 'antics-bubble-menu', 'antics-poke', 'antics-still',
+      'antics-off', 'antics-techmarine-lead', 'antics-techmarine-repairing', 'antics-techmarine-fixed'])
     expect(FLOOR_ANCHOR_CAPTURES).toEqual(['antics-floor-anchor', 'antics-floor-anchor-epic', 'antics-floor-anchor-docked',
       'antics-floor-anchor-docked-epic'])
     expect(STATES.filter((state) => state.startsWith('antics-')))
@@ -803,6 +862,121 @@ describe('capture-agent-chat: Codex capture sizes', () => {
   })
 })
 
+/** DM-1165's desktop control states as the page reads them: the toggle, the badge with its legibility, Stop, the note, the Ended line and the locks. */
+const DESKTOP_OFF = { text: 'Desktop control: Off', pressed: 'false' }
+const DESKTOP_BADGE = { text: 'Desktop control on', role: 'status', fillAlpha: 1, contrast: 9.44 }
+const DESKTOP_PATCHES = {
+  'desktop-header-off': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: null, locks: [] } },
+  'desktop-header-starting': { desktop: { toggle: null, badge: null, stop: false, note: 'Starting desktop control', ended: null, locks: [] } },
+  'desktop-header-on': { desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [] } },
+  'desktop-header-ended': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)', locks: [] } },
+  'desktop-tree-lock': {
+    treeRows: [row('Magos'), row('Acolyte:DM-2', false, 2)],
+    desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [{ row: 'Magos', name: 'Desktop control on' }] }
+  }
+}
+function desktopRecord(state, desktop = {}, patch = {}) {
+  const base = DESKTOP_PATCHES[state.replace(/-(1024|1440)$/, '')]
+  return ready(state, { ...STANDALONE, ...base, desktop: { ...base.desktop, ...desktop }, ...patch })
+}
+function desktopControlRecords() {
+  return {
+    ...Object.fromEntries(Object.keys(DESKTOP_PATCHES).flatMap((state) => ['1024', '1440']
+      .map((size) => [`${state}-${size}`, desktopRecord(`${state}-${size}`)]))),
+    ...Object.fromEntries(DESKTOP_LOCK_CAPTURES.flatMap((state) => ['1024', '1440']
+      .map((size) => [`${state}-${size}`, lockRecord(`${state}-${size}`)])))
+  }
+}
+
+/** DM-1163's lock states as the page reads them: the notes, and the buttons beside them before and after the push. */
+const LOCK_NOTE = 'Locked while desktop control is on: press Esc or Stop first'
+const ELSEWHERE_NOTE = 'Locked while desktop control is on in another Dark Mechanicus window'
+const buttons = (names, disabled) => names.map((name) => ({ name, disabled: disabled.includes(name) }))
+const SITE = ['Allow once', 'Always allow', 'Deny']
+const GATE = ['Approve & advance to Sprint 3', 'Edit draft to change the gate']
+const LOCK_PATCHES = {
+  'desktop-locked-checkpoint': {
+    ...PLAN, deliveryLine: HELD, previousDelivery: true, firstFailedCheck: STALE_INSTALL,
+    desktopLock: { notes: [LOCK_NOTE], before: buttons(GATE, []), after: buttons(GATE, ['Approve & advance to Sprint 3']) }
+  },
+  'desktop-locked-kanban': {
+    ...STANDALONE, desktopLock: { notes: [LOCK_NOTE], before: buttons(['Approve', 'Kick back'], []), after: buttons(['Approve', 'Kick back'], ['Approve', 'Kick back']) }
+  },
+  'desktop-locked-origin': { desktopLock: { notes: [LOCK_NOTE], before: buttons(SITE, []), after: buttons(SITE, ['Allow once', 'Always allow']) } },
+  'desktop-locked-elsewhere': { desktopLock: { notes: [ELSEWHERE_NOTE], before: buttons(SITE, []), after: buttons(SITE, ['Allow once', 'Always allow']) } }
+}
+function lockRecord(state, lock = {}) {
+  const base = LOCK_PATCHES[state.replace(/-(1024|1440)$/, '')]
+  return ready(state, { ...base, desktopLock: { ...base.desktopLock, ...lock } })
+}
+
+describe('capture-agent-chat: desktop lock states (DM-1163)', () => {
+  it('captures the four lock states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
+    expect(DESKTOP_LOCK_CAPTURES).toEqual(Object.keys(LOCK_PATCHES))
+    expect(Object.isFrozen(DESKTOP_LOCK_CAPTURES)).toBe(true)
+    for (const state of DESKTOP_LOCK_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+      for (const size of ['1024', '1440']) expect(validateObservations(`${state}-${size}`, lockRecord(`${state}-${size}`))).toEqual([])
+    }
+  })
+
+  it('fails a missing or wrong note, and an owner note where another window holds control', () => {
+    expect(validateObservations('desktop-locked-kanban-1024', lockRecord('desktop-locked-kanban-1024', { notes: [] })))
+      .toEqual([expect.stringMatching(/^desktop-locked-kanban-1024: expected every lock note reading "Locked while desktop control is on: press Esc or Stop first"/)])
+    expect(validateObservations('desktop-locked-elsewhere-1440', lockRecord('desktop-locked-elsewhere-1440', { notes: [LOCK_NOTE] }))).toHaveLength(1)
+  })
+
+  it('fails a human-only control left enabled, one already disabled before the push, and a locked Deny', () => {
+    expect(validateObservations('desktop-locked-origin-1024', lockRecord('desktop-locked-origin-1024', { after: buttons(SITE, ['Allow once']) })))
+      .toEqual([expect.stringMatching(/^desktop-locked-origin-1024: expected Allow once, Always allow enabled before the push and disabled/)])
+    expect(validateObservations('desktop-locked-kanban-1440', lockRecord('desktop-locked-kanban-1440', { before: buttons(['Approve', 'Kick back'], ['Kick back']) })))
+      .toHaveLength(1)
+    expect(validateObservations('desktop-locked-origin-1440', lockRecord('desktop-locked-origin-1440', { after: buttons(SITE, SITE) })))
+      .toEqual([expect.stringMatching(/^desktop-locked-origin-1440: expected Deny still enabled/)])
+    expect(validateObservations('desktop-locked-checkpoint-1024', lockRecord('desktop-locked-checkpoint-1024', { after: buttons(GATE, GATE) })))
+      .toHaveLength(1)
+  })
+})
+
+describe('capture-agent-chat: desktop control states (DM-1165)', () => {
+  it('captures the five states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
+    expect(DESKTOP_CONTROL_CAPTURES).toEqual(Object.keys(DESKTOP_PATCHES))
+    expect(Object.isFrozen(DESKTOP_CONTROL_CAPTURES)).toBe(true)
+    expect(STATES.filter((state) => state.startsWith('desktop-')))
+      .toEqual([...DESKTOP_CONTROL_CAPTURES, ...DESKTOP_LOCK_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of DESKTOP_CONTROL_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+      for (const size of ['1024', '1440']) expect(validateObservations(`${state}-${size}`, desktopRecord(`${state}-${size}`))).toEqual([])
+    }
+  })
+
+  it('fails a badge under 4.5:1 or on a see-through fill, and a badge without Stop', () => {
+    expect(validateObservations('desktop-header-on-1024', desktopRecord('desktop-header-on-1024', { badge: { ...DESKTOP_BADGE, contrast: 4.49 } })))
+      .toEqual([expect.stringMatching(/^desktop-header-on-1024: expected the light red "Desktop control on" badge \(role status\) with Stop, its text at least 4.5:1/)])
+    expect(validateObservations('desktop-header-on-1440', desktopRecord('desktop-header-on-1440', { badge: { ...DESKTOP_BADGE, fillAlpha: 0.7 } }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-on-1440', desktopRecord('desktop-header-on-1440', { stop: false }))).toHaveLength(1)
+  })
+
+  it('fails a badge or Stop while off, starting or ended, and an Off state missing its toggle', () => {
+    expect(validateObservations('desktop-header-off-1024', desktopRecord('desktop-header-off-1024', { badge: DESKTOP_BADGE, stop: true })))
+      .toEqual(['desktop-header-off-1024: expected no badge and no Stop; got ' + JSON.stringify({ ...DESKTOP_PATCHES['desktop-header-off'].desktop, badge: DESKTOP_BADGE, stop: true })])
+    expect(validateObservations('desktop-header-starting-1024', desktopRecord('desktop-header-starting-1024', { stop: true }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-ended-1440', desktopRecord('desktop-header-ended-1440', { toggle: null }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-ended-1440', desktopRecord('desktop-header-ended-1440', { ended: 'Ended: you stopped it' }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-off-1440', desktopRecord('desktop-header-off-1440', {}, { desktop: null })).length).toBeGreaterThan(0)
+  })
+
+  it('fails a lock on any row but the root, or a second lock', () => {
+    const lock = (row) => ({ row, name: 'Desktop control on' })
+    expect(validateObservations('desktop-tree-lock-1024', desktopRecord('desktop-tree-lock-1024', { locks: [lock('Acolyte:DM-2')] })))
+      .toEqual([`desktop-tree-lock-1024: expected one lock named "Desktop control on", on the tree's root row; got ${JSON.stringify([[lock('Acolyte:DM-2')], 2])}`])
+    expect(validateObservations('desktop-tree-lock-1440', desktopRecord('desktop-tree-lock-1440', { locks: [lock('Magos'), lock('Acolyte:DM-2')] }))).toHaveLength(1)
+    expect(validateObservations('desktop-tree-lock-1440', desktopRecord('desktop-tree-lock-1440', { locks: [] }))).toHaveLength(1)
+  })
+})
+
 describe('capture-agent-chat: Sprint 3 states and bounds', () => {
   it('captures the full Sprint 3 image and polish set, each state once', () => {
     expect(S3_STATES).toEqual([
@@ -821,9 +995,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2130 s overall bound: 141 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2565 s overall bound: 170 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_130_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_565_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -1279,22 +1453,59 @@ describe('capture-agent-chat: antics-bubble', () => {
   const with_ = (state, bubble) => validateObservations(state, { ...records[state],
     observations: { ...records[state].observations, bubble: bubble === null ? null : { ...BUBBLE, ...bubble } } })
 
-  it('passes a bubble over a dooder in the band at 1024x768 and 1440x900', () => {
+  it('passes a bubble over a dooder in the band at 1024x768 and 1440x900, in a folder chat and on the epic Agent tab', () => {
     expect(viewportOf('antics-bubble-1024')).toEqual({ width: 1024, height: 768 })
     expect(viewportOf('antics-bubble-1440')).toEqual({ width: 1440, height: 900 })
-    expect(with_('antics-bubble-1024', {})).toEqual([])
-    expect(with_('antics-bubble-1440', {})).toEqual([])
+    expect(viewportOf('antics-bubble-epic-1024')).toEqual({ width: 1024, height: 768 })
+    expect(viewportOf('antics-bubble-epic-1440')).toEqual({ width: 1440, height: 900 })
+    for (const state of ['antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-epic-1024', 'antics-bubble-epic-1440']) {
+      expect(with_(state, {})).toEqual([])
+    }
   })
 
-  it('fails no bubble, a layer under the glass or taking pointer events, markup or a long line, and a misplaced bubble', () => {
-    expect(with_('antics-bubble-1024', null)).toHaveLength(4)
-    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, zIndex: 'auto' } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage above the glass/)])
+  it('fails no bubble, a layer above the glass or taking pointer events, markup or a long line, and a misplaced bubble', () => {
+    expect(with_('antics-bubble-1024', null)).toHaveLength(5)
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, zIndex: '1' } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage at its level/)])
+    expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, afterStage: false } })).toHaveLength(1)
     expect(with_('antics-bubble-1024', { layer: { ...BUBBLE.layer, pointerEvents: 'auto' } })).toHaveLength(1)
     expect(with_('antics-bubble-1440', { elements: 1 })).toEqual([expect.stringMatching(/expected the bubble holds one line of plain text/)])
     expect(with_('antics-bubble-1440', { text: 'x'.repeat(61) })).toHaveLength(1)
     expect(with_('antics-bubble-1440', { text: 'x'.repeat(59) + '🛠' })).toEqual([])
     expect(with_('antics-bubble-1024', { placed: false })).toEqual([expect.stringMatching(/expected the bubble is placed over a dooder standing in the floor band/)])
     expect(with_('antics-bubble-1024', { speaker: { ...BUBBLE.speaker, inBand: false } })).toHaveLength(1)
+  })
+
+  it('fails a glass pane the bubble layer paints over, none checked, and a pane or card painted over the bubble’s centre', () => {
+    expect(with_('antics-bubble-1024', { panes: { count: 4, covered: ['chat-composer glass'] } }))
+      .toEqual([expect.stringMatching(/expected every glass pane paints over the bubble layer.*got \{"count":4,"covered":\["chat-composer glass"\]\}/)])
+    expect(with_('antics-bubble-epic-1440', { panes: { count: 0, covered: [] } })).toHaveLength(1)
+    expect(with_('antics-bubble-1440', { legibility: { ...BUBBLE.legibility, clear: false, over: ['chat-transcript glass'] } }))
+      .toEqual([expect.stringMatching(/expected the bubble text is legible in the open band/)])
+  })
+})
+
+describe('capture-agent-chat: a bubble behind the panes and under an open menu (DM-1211)', () => {
+  const records = passingAnticsStates()
+
+  it('passes a bubble reaching under the transcript pane, the pane painting over it, in a folder chat and on the epic Agent tab', () => {
+    for (const state of ['antics-bubble-behind-pane', 'antics-bubble-behind-pane-epic']) {
+      expect(viewportOf(`${state}-1024`)).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`)).toEqual({ width: 1440, height: 900 })
+      expect(validateObservations(`${state}-1024`, records[`${state}-1024`])).toEqual([])
+      expect(validateObservations(`${state}-1440`, records[`${state}-1440`])).toEqual([])
+    }
+  })
+
+  it('fails a bubble painted over the pane, one not under a pane, and a layer above the glass', () => {
+    const record = records['antics-bubble-behind-pane-1024']
+    const with_ = (observations) => validateObservations('antics-bubble-behind-pane-1024', { ...record,
+      observations: { ...record.observations, ...observations } })
+    expect(with_({ bubbleBehindPane: { ...BEHIND_PANE, hit: 'bubble' } }))
+      .toEqual([expect.stringMatching(/expected the glass pane paints over the bubble: a hit test in their overlap lands on the pane; got .*"hit":"bubble"/)])
+    expect(with_({ bubbleBehindPane: { ...BEHIND_PANE, overlap: 7 } })).toEqual([expect.stringMatching(/expected a shown speech bubble reaches at least 8 px under a glass pane/)])
+    expect(with_({ bubbleBehindPane: null })).toHaveLength(2)
+    expect(with_({ bubble: { ...BUBBLE, layer: { ...BUBBLE.layer, zIndex: '1' }, panes: { count: 4, covered: ['chat-transcript glass'] } } }))
+      .toHaveLength(2)
   })
 
   it('fails the open model menu over a bubble unless every visible item’s centre hits the menu', () => {
@@ -1306,6 +1517,9 @@ describe('capture-agent-chat: antics-bubble', () => {
       .toEqual([expect.stringMatching(/expected every visible menu item’s centre hits the menu, not the bubble; got \["High -> antics-bubble"\]/)])
     expect(with_({ overlap: false, items: 6, covered: [] })).toEqual([expect.stringMatching(/expected the open model menu overlaps a shown speech bubble/)])
     expect(with_(null)).toHaveLength(2)
+    // The bubble under the menu sits in its layer behind the glass, as in every bubble state.
+    expect(validateObservations('antics-bubble-menu-1024', { ...record, observations: { ...record.observations,
+      bubble: { ...BUBBLE, layer: { ...BUBBLE.layer, zIndex: '1' } } } })).toEqual([expect.stringMatching(/expected the bubble layer follows the stage at its level/)])
   })
 })
 
@@ -1516,20 +1730,25 @@ describe('capture-agent-chat: agent-composer at 1024 and 1440 px', () => {
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected a round 32 px Send and a square 32 px Stop; got /)])
   })
 
-  it('fails a card rounded under 16 px, a missing queue chip and a draft that did not grow', () => {
+  it('fails a card rounded under 16 px, a missing queue chip and a draft that grew or shrank the text area', () => {
     expect(validateObservations('agent-composer-1440', composer(() => ({ radius: '8px' }))))
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected each composer is a frosted glass card rounded 16 px or more/)])
     expect(validateObservations('agent-composer-1440', composer(() => ({ chips: ['Magos · Skitarii', 'dark-mechanicus'] }))))
       .toEqual([expect.stringMatching(/^agent-composer-1440: expected both composers chip the agent, the context and 2 queued/)])
-    expect(validateObservations('agent-composer-1440', composer(() => ({ lines: 1 }))))
-      .toEqual(['agent-composer-1440: expected the idle draft grew to two lines and the empty busy composer holds one; got [1,1]'])
+    expect(validateObservations('agent-composer-1440', composer((index) => ({ lines: index === 0 ? 2 : 1 }))))
+      .toEqual([expect.stringMatching(/^agent-composer-1440: expected both text areas keep the person’s fixed three-line height \(DM-1250\).*; got \[2,1\]$/)])
   })
 
-  it('reads the idle and busy heights and fails an idle composer no taller than the busy one or a missing one', () => {
-    expect(validateObservations('agent-composer-1024', composerRecord(COMPOSERS, 'agent-composer-1024', { idle: 88, busy: 88 })))
-      .toEqual(['agent-composer-1024: expected the idle composer stands taller than the busy one; got {"idle":88,"busy":88}'])
-    expect(validateObservations('agent-composer-1440', composerRecord(COMPOSERS, 'agent-composer-1440', { idle: 112, busy: null })))
-      .toEqual(['agent-composer-1440: expected the idle composer stands taller than the busy one; got {"idle":112,"busy":null}'])
+  it('fails a composer missing an edge handle', () => {
+    expect(validateObservations('agent-composer-1024', composer((index) => index === 1 ? { resizeHandles: [COMPOSER_HANDLES[0]] } : {}, 'agent-composer-1024')))
+      .toEqual([expect.stringMatching(/^agent-composer-1024: expected each composer has its two edge handles.*; got \[\["Resize message height","Resize message width"\],\["Resize message height"\]\]$/)])
+  })
+
+  it('reads the idle and busy heights and fails a draft that resized the card or a missing one', () => {
+    expect(validateObservations('agent-composer-1024', composerRecord(COMPOSERS, 'agent-composer-1024', { idle: 166, busy: 142 })))
+      .toEqual(['agent-composer-1024: expected the idle and busy composers stand the same height: a draft never resizes the card; got {"idle":166,"busy":142}'])
+    expect(validateObservations('agent-composer-1440', composerRecord(COMPOSERS, 'agent-composer-1440', { idle: 142, busy: null })))
+      .toEqual(['agent-composer-1440: expected the idle and busy composers stand the same height: a draft never resizes the card; got {"idle":142,"busy":null}'])
   })
 
   it('judges each width’s capture at its own window size', () => {
@@ -1684,7 +1903,7 @@ const withGlass = (record, patch) => ({ ...record, glass: { ...record.glass, ...
 /** A glass state's problems with its passing record's glass (and other fields) patched. */
 const chatGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, { ...withGlass(CHAT_GLASS, patch), ...extra }))
 const epicGlass = (state, patch = {}, extra = {}) => validateObservations(state, ready(state, {
-  cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, ...extra
+  cardHeading: 'Acolyte:DM-442 wants to run: npm test', agentTabs: AGENT_TABS, glass: { ...GLASS, ...patch }, dockedCard: DOCKED_APPROVAL, ...extra
 }))
 const solidGlass = (patch = {}) => validateObservations('agent-glass-solid', ready('agent-glass-solid', withGlass(SOLID_GLASS, patch)))
 
@@ -1705,7 +1924,7 @@ describe('capture-agent-chat: folder chat glass states', () => {
 
   it('passes a frosted header, rail and transcript pane over the Antics scene in the folder chat and the epic Agent tab', () => {
     for (const state of ['agent-glass-1024', 'agent-glass-1440']) expect(chatGlass(state)).toEqual([])
-    for (const state of ['epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
+    for (const state of ['epic-agent-glass', 'epic-agent-glass-1024', 'epic-agent-glass-1440']) expect(epicGlass(state)).toEqual([])
     expect(solidGlass()).toEqual([])
   })
 
@@ -1734,7 +1953,18 @@ describe('capture-agent-chat: epic and reduced-transparency glass states', () =>
     expect(tabs({ tabs: [{ ...magos, selected: false }, { ...planner, selected: true }] })).toHaveLength(1)
     expect(epicGlass('epic-agent-glass-1440', { card: PANEL })).toEqual([expect.stringMatching(/^epic-agent-glass-1440: expected the docked approval card is frosted glass/)])
     expect(epicGlass('epic-agent-glass-1440', { transcript: PANEL })).toHaveLength(1)
-    expect(validateObservations('epic-agent-glass-1440', ready('epic-agent-glass-1440'))).toHaveLength(7)
+    expect(validateObservations('epic-agent-glass-1440', ready('epic-agent-glass-1440'))).toHaveLength(9)
+  })
+
+  it('fails the epic glass when the transcript beside its approval card drops under 128 px or an answer button leaves the view', () => {
+    const card = (patch) => epicGlass('epic-agent-glass', {}, { dockedCard: { ...DOCKED_APPROVAL, ...patch } })
+    expect(TRANSCRIPT_MIN_PX).toBe(128)
+    expect(card({ transcriptHeight: 128 })).toEqual([])
+    expect(card({ transcriptHeight: 127 })).toEqual([expect.stringMatching(/^epic-agent-glass: expected the transcript keeps at least its 128 px minimum beside the docked card; got \{/)])
+    // The pane must declare the shared minimum: a page still declaring the old 96 px fails even with 140 px shown.
+    expect(card({ transcriptMin: 96, transcriptHeight: 140 })).toHaveLength(1)
+    expect(card({ submitInView: false })).toEqual([expect.stringMatching(/^epic-agent-glass: expected Submit in view/)])
+    expect(epicGlass('epic-agent-glass-1024', {}, { dockedCard: null })).toHaveLength(2)
   })
 
   it('requires agent-glass-solid to match reduced transparency with every pane opaque and unblurred', () => {
@@ -1832,8 +2062,8 @@ describe('capture-agent-chat: new-chat-picker observations', () => {
 })
 
 describe('capture-agent-chat: question-multi observations', () => {
-  const question = (patch, checkedCount = 2) => validateObservations('question-multi',
-    ready('question-multi', { questionCard: { ...QUESTION, ...patch }, checkedCount }))
+  const question = (patch, checkedCount = 2, card = {}) => validateObservations('question-multi',
+    ready('question-multi', { questionCard: { ...QUESTION, ...patch }, dockedCard: { ...DOCKED_MULTI, ...card }, checkedCount }))
 
   it('passes one question with Lint and Unit tests checked, 2 selected and Submit enabled', () => {
     expect(question({})).toEqual([])
@@ -1849,9 +2079,19 @@ describe('capture-agent-chat: question-multi observations', () => {
 
   it('fails a checked option scrolled out of view, Submit out of view and a transcript squeezed below its minimum', () => {
     expect(question({ checkedInView: ['Lint'] })).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
-    expect(question({ submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
-    expect(question({ transcriptHeight: 42 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its declared minimum/)])
-    expect(question({ transcriptMin: null })).toHaveLength(1)
+    expect(question({}, 2, { submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
+    expect(question({}, 2, { transcriptHeight: 96 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { transcriptMin: null })).toHaveLength(1)
+  })
+
+  it('in a window under 800 px tall takes Lint in view with the list scrolling to Unit tests, and still the transcript minimum and Submit', () => {
+    const short = { viewport: { width: 1024, height: 768 } }
+    expect(question({ checkedInView: ['Lint'] }, 2, short)).toEqual([])
+    expect(question({}, 2, short)).toEqual([])
+    expect(question({ checkedInView: [] }, 2, short)).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
+    expect(question({ checkedInView: ['Lint'], choicesScroll: false }, 2, short)).toHaveLength(1)
+    expect(question({}, 2, { ...short, transcriptHeight: 120 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])
+    expect(question({}, 2, { ...short, submitInView: false })).toEqual([expect.stringMatching(/^question-multi: expected Submit in view/)])
   })
 
   it('reads the checked count and fails any other', () => {

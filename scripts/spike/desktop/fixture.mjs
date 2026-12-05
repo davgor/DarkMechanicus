@@ -1,8 +1,8 @@
 /**
- * DM-1041 throwaway helpers shared by the desktop-control probes: launch the Electron fixture window
- * (`fixture.electron.cjs`) in a temporary profile, read back what reached it, check a point against its bounds, crop a
- * screenshot to it, and test whether the Windows desktop is drawn at all (an RDP session that is minimized or
- * disconnected draws nothing). Imported by no product code.
+ * DM-1041 throwaway helpers shared by the desktop-control probes: launch the Electron fixture window (promoted to
+ * `scripts/desktop-fixture.electron.cjs`) in a temporary profile, read back what reached it, check a point against its
+ * bounds, crop a screenshot to it, and test whether the Windows desktop is drawn at all (an RDP session that is
+ * minimized or disconnected draws nothing). Imported by no product code.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -59,9 +59,9 @@ export function inside(rect, x, y) {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
 }
 
-/** The fixture's argv. `mode` (DM-1042): normal, top, maximized or fullscreen; see fixture.electron.cjs. */
+/** The fixture's argv. `mode` (DM-1042): normal, top, maximized or fullscreen; see scripts/desktop-fixture.electron.cjs. */
 function fixtureArgs(statePath, title, root, { forceA11y = false, mode = 'normal' }) {
-  return [join(HERE, 'fixture.electron.cjs'), `--state=${statePath}`, `--title=${title}`, `--profile=${join(root, 'profile')}`, `--mode=${mode}`, ...(forceA11y ? ['--force-a11y'] : [])]
+  return [join(REPO, 'scripts', 'desktop-fixture.electron.cjs'), `--state=${statePath}`, `--title=${title}`, `--profile=${join(root, 'profile')}`, `--mode=${mode}`, ...(forceA11y ? ['--force-a11y'] : [])]
 }
 
 /** Launches the fixture and resolves once its window is shown, raised and has reported its bounds. */

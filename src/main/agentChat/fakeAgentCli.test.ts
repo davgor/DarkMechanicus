@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -992,6 +992,97 @@ it('OMP accepts chunked input and renumbers decoded chunk ids on later turns', a
   expect(bytes.length).toBe(chunks[0].byteLength)
   expect(JSON.parse(bytes.toString('utf8')).toolCallId).toBe('call_T2_chunk')
   expect(chunks.every((frame) => frame.chunkId === 'chunk_T2_cli')).toBe(true)
+})
+
+/** The recorded OMP computer-use run the persona answers from: OMP's stdout frames, and the recorded prompt's id. */
+const computerRecord = lines(readFileSync(resolve('docs/reports/desktop-control-backend/omp-computer-use.rpc.redacted.jsonl'), 'utf8'))
+  .map((line) => JSON.parse(line) as { dir: 'in' | 'out'; frame: { type: string; id?: string; message?: string; text?: string; assistantMessageEvent?: { type: string } } })
+const recordedFrames = computerRecord.filter((record) => record.dir === 'out').map((record) => record.frame)
+const recordedPromptId = computerRecord.find((record) => record.dir === 'in' && record.frame.type === 'prompt' && !record.frame.message!.startsWith('/'))!.frame.id!
+const recordedTurn = recordedFrames.slice(recordedFrames.findIndex((frame) => frame.type === 'response' && frame.id === recordedPromptId))
+const PRELUDE_MARKER = 'The `computer` eval prelude is enabled.'
+/** The per-chat overlay DM writes (`ompSession.ts`), and the same with the desktop-control lines added. */
+const DEFAULT_OVERLAY = 'task:\n  perCallModel: "on"\n'
+const COMPUTER_OVERLAY = `${DEFAULT_OVERLAY}computer:\n  enabled: true\n  display: all\n`
+
+/** Launches the fake OMP on `overlay` as its `--config`, with its TEMP (and TMP, TMPDIR) in a folder of its own. */
+function computerPersona(overlay: string): { harness: Harness; temp: string } {
+  const config = join(scratch, 'config.yml')
+  const temp = join(scratch, 'temp')
+  writeFileSync(config, overlay)
+  mkdirSync(temp)
+  return { harness: launch(['--mode', 'rpc-ui', '--config', config], { TEMP: temp, TMP: temp, TMPDIR: temp }), temp }
+}
+
+/**
+ * `get_state`, then `/computer status`, as main confirms desktop control: the status line, the `get_state` reply and the
+ * acknowledgement. OMP 18.20.2 reports the system prompt as an array of string parts.
+ */
+async function computerSignature(harness: Harness): Promise<{ status: string; state: { data: { systemPrompt?: string[] } }; acknowledged: object }> {
+  harness.send({ type: 'get_state', id: 'state' })
+  harness.send({ type: 'prompt', id: 'status', message: '/computer status' })
+  await harness.until(() => harness.stdout.includes('"id":"status"'))
+  const frames = lines(harness.stdout).map((line) => JSON.parse(line))
+  return {
+    status: frames.find((frame) => frame.type === 'command_output').text,
+    state: frames.find((frame) => frame.id === 'state'),
+    acknowledged: frames.find((frame) => frame.id === 'status'),
+  }
+}
+
+it('OMP computer persona with computer.enabled in its --config answers /computer status enabled and get_state carries the prelude marker', async () => {
+  const { harness } = computerPersona(COMPUTER_OVERLAY)
+  const { status, state, acknowledged } = await computerSignature(harness)
+  expect(status).toBe(recordedFrames.find((frame) => frame.type === 'command_output')!.text)
+  expect(status).toMatch(/^Computer use: enabled · prelude: active · configured: display=all, /)
+  expect(state.data.systemPrompt).toBeInstanceOf(Array)
+  expect(state.data.systemPrompt!.every((part) => typeof part === 'string')).toBe(true)
+  expect(state.data.systemPrompt!.filter((part) => part.includes(PRELUDE_MARKER))).toHaveLength(1)
+  expect(acknowledged).toEqual({ id: 'status', type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })
+  expect(lines(harness.stdout).some((line) => JSON.parse(line).type === 'agent_start')).toBe(false)
+  expect(await finish(harness)).toBe(0)
+})
+
+for (const [label, overlay] of [['the default overlay', DEFAULT_OVERLAY], ['computer.enabled: false', 'computer:\n  enabled: false\n']] as const) {
+  it(`OMP computer persona with ${label} answers /computer status disabled and get_state has no prelude marker`, async () => {
+    const { harness } = computerPersona(overlay)
+    const { status, state } = await computerSignature(harness)
+    expect(status).toMatch(/^Computer use: disabled · prelude: inactive · configured: display=active, /)
+    expect(JSON.stringify(state)).not.toContain(PRELUDE_MARKER)
+    expect(await finish(harness)).toBe(0)
+  })
+}
+
+it('OMP computer persona replays the recorded eval turn, leaves one omp-computer-1.png in its TEMP and sends no input without the fixture in front', async () => {
+  const { harness, temp } = computerPersona(COMPUTER_OVERLAY)
+  const title = `dm-fake-cli fixture ${randomUUID()}`
+  harness.send({ type: 'prompt', id: 'computer-turn', message: `[computer title="${title}"]` })
+  await harness.until(() => completed('omp', harness.stdout))
+  expect(await finish(harness)).toBe(0)
+  const frames = lines(harness.stdout).slice(1).map((line) => JSON.parse(line))
+  // The recorded frames in order, the reply's later text deltas aside (it streams in one), answering this prompt's id.
+  const streamed = (list: typeof recordedTurn): string[] => list.map((frame) => `${frame.type}:${frame.assistantMessageEvent?.type ?? ''}`)
+    .filter((type, index, all) => type !== 'message_update:text_delta' || all[index - 1] !== type)
+  expect(streamed(frames)).toEqual(streamed(recordedTurn))
+  const evalFrames = (list: typeof recordedTurn): object[] => list.filter((frame) => frame.type.startsWith('tool_execution_'))
+  expect(evalFrames(frames)).toEqual(evalFrames(recordedTurn))
+  expect(frames[0]).toEqual({ id: 'computer-turn', type: 'response', command: 'prompt', success: true })
+  expect(frames.find((frame) => frame.type === 'prompt_result')).toMatchObject({ id: 'computer-turn', status: 'completed' })
+  expect(JSON.stringify(frames)).not.toContain(recordedPromptId)
+  const reply = replyText('omp', harness.stdout.split('\n').slice(1).join('\n'))
+  expect(reply).toMatch(new RegExp(`^Computer turn on "${title}": foreground mismatch`))
+  expect(reply).toContain('Input sent: none.')
+  expect(readdirSync(temp)).toEqual(['omp-computer-1.png'])
+  expect(readFileSync(join(temp, 'omp-computer-1.png'))).toEqual(readFileSync(join(fixtures, 'images', 'swatch.png')))
+})
+
+it('OMP computer persona whose overlay leaves computer use off captures nothing and sends no input on [computer]', async () => {
+  const { harness, temp } = computerPersona(DEFAULT_OVERLAY)
+  harness.send({ type: 'prompt', id: 'computer-turn', message: '[computer]' })
+  await harness.until(() => completed('omp', harness.stdout))
+  expect(await finish(harness)).toBe(0)
+  expect(replyText('omp', harness.stdout.split('\n').slice(1).join('\n'))).toBe('Computer use is disabled in this session\'s config: nothing was captured and no input was sent to "DM desktop fixture".')
+  expect(readdirSync(temp)).toEqual([])
 })
 
 const OMP_SIGNED_IN = '{"reports":[{"provider":"fixture","accounts":1}],"accountsWithoutUsage":[],"disabledCredentials":[]}\n'

@@ -106,6 +106,11 @@
   --btn-danger-hover: #f07894;
   --tone-ok: #84d6be;
   --tone-edited: #e8b86a;
+  /* Desktop control on: the header badge's light red (border, fill, ink) and the chat tree's lock on dark ground. */
+  --desktop-badge-border: #f2a6a6;
+  --desktop-badge-bg: #ffd6d6;
+  --desktop-badge-ink: #6b0a14;
+  --desktop-lock: #ff9b9b;
 
   /* Plan graph */
   --edge: #8f7d73;
@@ -477,8 +482,8 @@ code {
    behind the glass, so every text-bearing tint on the surface becomes the Antics pane tint and the blur drops to
    --glass-blur-antics: the transcript pane (which sets --glass-bg-strong to --glass-bg-pane), the header, rail, tabs,
    composer and docked cards (--glass-bg); menus keep the darker --glass-bg-strong. sceneContrast.test.ts proves --ink and
-   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so each stays a stacking
-   context (the bubble layer and the open-popup lift in anticsStage.css rely on it). */
+   --muted at 4.5:1 on each over the blurred scene. The panes keep their backdrop-filter, so the scene behind a pane
+   (the stage's art, its dooders and their speech bubbles in anticsStage.css) is blurred and tinted under it. */
 :where(.agent-chat, .eap)[data-backdrop='gradient'] {
   background: var(--agent-backdrop);
 }

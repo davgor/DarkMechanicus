@@ -1,15 +1,17 @@
 /*
  * The GUI chats' composer: a rounded glass card centred in the reading column, its controls in a row inside it. The
- * glass utility owns the surface and edge; the card only rounds it further.
+ * glass utility owns the surface and edge; the card only rounds it further. The person sets its size with the edge
+ * handles (ComposerResize.tsx): an inline width on the card, an inline height on the text area.
  */
 .chat-composer {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
   box-sizing: border-box;
   width: calc(100% - 32px);
-  max-width: 760px;
+  max-width: min(760px, calc(100% - 32px));
   margin: 12px auto 16px;
   padding: 12px 12px 10px 16px;
 }
@@ -39,7 +41,9 @@
   font: inherit;
   line-height: 1.5;
   resize: none;
-  overflow-y: hidden;
+  /* A fixed height the text scrolls inside; a short chat pane still keeps room for the transcript. */
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 /*
@@ -57,6 +61,70 @@
 .chat-composer-input:disabled {
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+/* The edge handles: a thin hit strip on the card's bottom and right edges with a bar that shows on hover and focus. */
+.chat-composer-resize {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+
+.chat-composer-resize::after {
+  content: '';
+  position: absolute;
+  border-radius: 2px;
+  background: var(--ring);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.chat-composer:hover > .chat-composer-resize::after {
+  opacity: 0.45;
+}
+
+.chat-composer-resize:hover::after,
+.chat-composer-resize:focus-visible::after,
+.chat-composer-resize:active::after {
+  opacity: 1;
+}
+
+.chat-composer-resize:focus-visible {
+  outline: none;
+}
+
+.chat-composer-resize-height {
+  left: 18px;
+  right: 18px;
+  bottom: -5px;
+  height: 10px;
+  cursor: ns-resize;
+}
+
+.chat-composer-resize-height::after {
+  left: calc(50% - 24px);
+  top: 4px;
+  width: 48px;
+  height: 3px;
+}
+
+.chat-composer-resize-width {
+  top: 18px;
+  bottom: 18px;
+  right: -5px;
+  width: 10px;
+  cursor: ew-resize;
+}
+
+.chat-composer-resize-width::after {
+  top: calc(50% - 24px);
+  left: 4px;
+  width: 3px;
+  height: 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer-resize::after { transition: none; }
 }
 
 .chat-composer-row {
@@ -198,6 +266,8 @@
   width: 32px;
   height: 32px;
   padding: 0;
+  /* Stays at the row's end even when a narrow card wraps it onto a line of its own. */
+  margin-left: auto;
   border: 1px solid var(--primary);
   border-radius: 50%;
   background: var(--primary);

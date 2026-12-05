@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import type { BrowserApi, BrowserState } from '../../../shared/browser/browserApi'
 import type { CommandResult } from '../../../shared/desktop/api'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { desktopLockRefusalNote, useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { useBrowser } from './useBrowser'
 import '../agentChat/pendingPrompt.css'
 import './originPrompt.css'
@@ -52,6 +54,8 @@ type Outcome = { closed: true; notice: Notice | null } | { closed: false; error:
 function outcomeOf(prompt: PendingOrigin, decision: Decision, result: CommandResult<null>): Outcome {
   if (result.ok) return { closed: true, notice: null }
   if (result.error.code === 'stale_prompt') return { closed: true, notice: { promptId: prompt.id, text: STALE_TEXT, alert: false } }
+  // Main refused before deciding (desktop control is on): the prompt still waits.
+  if (result.error.code === 'desktop_control_active') return { closed: false, error: desktopLockRefusalNote() }
   if (decision !== 'always') return { closed: false, error: result.error.message }
   const text = `Couldn't save ${prompt.origin} to Always allow, so the page did not open: ${result.error.message}`
   return { closed: true, notice: { promptId: prompt.id, text, alert: true } }
@@ -107,6 +111,8 @@ function Card({ pending, ownerLabel, decide }: {
   const locked = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Allowing is the person's decision, locked while desktop control is on; Deny stays available (D §5.6).
+  const lock = useDesktopLock()
   async function choose(decision: Decision): Promise<void> {
     if (locked.current) return
     locked.current = true
@@ -121,13 +127,15 @@ function Card({ pending, ownerLabel, decide }: {
   return (
     <section className="agent-prompt origin-prompt glass" role="alertdialog" aria-label={pending.origin} aria-busy={busy}>
       <h3>{asker(pending, ownerLabel)} <span className="origin-prompt-origin">{pending.origin}</span></h3>
-      {detail !== null && <p className="agent-prompt-detail">{detail}</p>}
+      {detail !== null && <p className="agent-prompt-detail agent-prompt-body">{detail}</p>}
       {error !== null && <p className="agent-prompt-error" role="alert">{error}</p>}
       <div className="agent-prompt-options">
         {DECISIONS.map(({ decision, label }) => (
-          <button key={decision} className="btn" type="button" disabled={busy} onClick={() => { void choose(decision) }}>{label}</button>
+          <button key={decision} className="btn" type="button" disabled={busy || (decision !== 'deny' && lock !== null)}
+            onClick={() => { void choose(decision) }}>{label}</button>
         ))}
       </div>
+      <DesktopLockNote note={lock} />
     </section>
   )
 }

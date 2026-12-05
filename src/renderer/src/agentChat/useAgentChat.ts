@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
+import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot, ChatEvent } from '../../../shared/agents/agentChat'
 import type { ChatItem } from '../../../shared/agents/chat'
 import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import type { CommandResult } from '../../../shared/desktop/api'
@@ -38,7 +38,7 @@ class ChatSubscription {
   private state = agentChatState()
   private initialized = false
   private request = 0
-  private buffered: { event: AgentChatEvent; at: number }[] | null = null
+  private buffered: { event: ChatEvent; at: number }[] | null = null
   private cancelRender?: () => void
   private unsubscribe?: () => void
   private views = new Set<(state: AgentChatState) => void>()
@@ -125,7 +125,7 @@ class ChatSubscription {
   }
 
   private receive(event: AgentChatEvent): void {
-    if (!this.active || event.folder !== this.identity.folder || event.chatId !== this.identity.chatId) return
+    if (!this.active || !('chatId' in event) || event.folder !== this.identity.folder || event.chatId !== this.identity.chatId) return
     const at = this.config.clock.now()
     this.buffered?.push({ event, at })
     if (!this.initialized) return
@@ -293,8 +293,11 @@ export function useAgentChat(
   // A refused switch keeps the chat as it was; its snapshot carries the switched model and effort into every view.
   const setModel = useCallback((choice: AgentChatModelChoice) =>
     load(() => api.setModel({ ...identity, ...choice }), true), [api, identity, load])
+  // Main owns the state: its `desktop_control` pushes move the header, the answer only reports a refusal.
+  const setDesktopControl = useCallback((on: boolean) => api.setDesktopControl({ ...identity, on }), [api, identity])
 
   return {
-    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel
+    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel,
+    setDesktopControl
   }
 }

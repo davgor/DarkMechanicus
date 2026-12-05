@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
 import { EPIC_A, epicDetail, epicSummary, folderView, storageStatus } from './__mocks__/fixtures'
 import { settle } from './__mocks__/settle'
+import { DESKTOP_LOCK_NOTE } from './agentChat/useDesktopControlOwners'
 
 let h: AppHarness
 
@@ -151,6 +152,21 @@ describe('App updates', () => {
     expect(screen.queryByRole('button', { name: 'Restart now' })).toBeNull()
     act(() => h.autoUpdate.emit({ phase: 'downloaded', currentVersion: '0.4.0', availableVersion: '0.5.0' }))
     fireEvent.click(screen.getByRole('button', { name: 'Restart now' }))
+    expect(h.autoUpdate.installs).toBe(1)
+  })
+
+  it('locks Restart now with the note while desktop control is on, and lifts it when control ends (dc-lock-ui)', async () => {
+    await start()
+    act(() => h.autoUpdate.emit({ phase: 'downloaded', currentVersion: '0.4.0', availableVersion: '0.5.0' }))
+    const restart = screen.getByRole('button', { name: 'Restart now' }) as HTMLButtonElement
+    const banner = restart.closest<HTMLElement>('.update-banner')!
+    act(() => h.dm.agentChat.emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase: 'active' }))
+    expect(restart.disabled).toBe(true)
+    expect(within(banner).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    act(() => h.dm.agentChat.emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase: 'off' }))
+    expect(restart.disabled).toBe(false)
+    expect(within(banner).queryByRole('note')).toBeNull()
+    fireEvent.click(restart)
     expect(h.autoUpdate.installs).toBe(1)
   })
 

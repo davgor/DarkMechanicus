@@ -12,6 +12,7 @@ import type { ChatRecord } from '../../../shared/agents/chat'
 import { TERMINAL_ATTACH_CHANNEL, TERMINAL_SIGN_IN_CHANNEL, type TerminalAttachWire } from '../../../shared/agents/terminalApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { ChatStore } from '../../agents/chatStore'
+import { refusedWhileLocked } from '../../desktopControl/lockClassification'
 import { guardIpc } from '../../ipcGuard'
 import { builtInAgent, connectedAgents } from '../../agents/__mocks__/chatFixtures'
 import { createLoginTerminals, type LoginTerminals } from '../loginTerminals'
@@ -84,6 +85,8 @@ interface HandlersRigOptions {
   store?: (store: ChatStore) => Pick<ChatStore, 'getChat'>
   /** The session manager the handlers use, over the rig's own. */
   sessions?: (sessions: TerminalSessions) => TerminalSessions
+  /** Desktop control's lock, read by the guard and the port as main reads it; never locked by default. */
+  locked?: () => boolean
 }
 
 /** Sign-in terminals on the rig's fake PTY host, in its scratch home folder; a kill ends the fake PTY at once. */
@@ -130,13 +133,14 @@ export function handlersRig(options: HandlersRigOptions = {}): HandlersRig {
     // Connected: Claude Code, Autonomous and a custom CLI, as the session manager's rig has them.
     agents: { get: connectedAgents([builtInAgent('claude'), builtInAgent('autonomous'), CUSTOM_AGENT]) },
     logins: rigLogins(rig),
+    locked: () => options.locked?.() === true,
     channel: ports.channel,
     newPortId: () => `port-${(portIds += 1)}`,
     onUnexpectedError: (error) => {
       errors.push(error)
     }
   })
-  registerTerminalIpc(guardIpc(ipc, { appUrl: PAGE }), handlers)
+  registerTerminalIpc(guardIpc(ipc, { appUrl: PAGE, locked: (channel, args) => options.locked?.() === true && refusedWhileLocked(channel, args) }), handlers)
   const frame = new FakeFrame(PAGE)
   return {
     rig,

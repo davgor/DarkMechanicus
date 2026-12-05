@@ -110,7 +110,7 @@ function deletedSinceLastReconcile(db: Db): boolean {
   return db.get("SELECT 1 FROM events WHERE kind IN ('epic.deleted', 'kanban.deleted') AND at >= ? LIMIT 1", since) !== undefined
 }
 
-function scopedChanges(deps: { db: Db; git: GitAdapter }, status: GitStatusPaths): ScopeChanges {
+function scopedChanges(deps: { db: Db; git: GitAdapter }, status: GitStatusPaths, branch: string | null): ScopeChanges {
   if (deletedSinceLastReconcile(deps.db)) return { kind: 'full', reason: 'record_deleted' }
   const marker = readReconcileMarker(deps.db)
   const base = marker.baseCommit
@@ -122,6 +122,7 @@ function scopedChanges(deps: { db: Db; git: GitAdapter }, status: GitStatusPaths
   return trackedChanges({
     marker,
     status,
+    branch,
     recordedBranch: getMeta(deps.db, META_KEYS.checkoutBranch),
     isAncestor,
     diff,
@@ -129,12 +130,15 @@ function scopedChanges(deps: { db: Db; git: GitAdapter }, status: GitStatusPaths
   })
 }
 
-/** Asks git once for the working tree, then decides which records this reconcile reads. */
-export function reconcileScope(deps: { db: Db; git: GitAdapter }, full: boolean): ReconcileScope {
+/**
+ * Asks git once for the working tree, then decides which records this reconcile reads. `branch` is
+ * `GitAdapter.head()`'s branch (null for none), the one the reconcile records.
+ */
+export function reconcileScope(deps: { db: Db; git: GitAdapter }, full: boolean, branch: string | null): ReconcileScope {
   const status = deps.git.statusPaths()
   const head = status.ok ? status.head : null
   const statusPaths = status.ok ? status.paths.filter(worthRecording).map((change) => change.path) : null
-  const changes: ScopeChanges = full ? { kind: 'full', reason: 'requested' } : scopedChanges(deps, status)
+  const changes: ScopeChanges = full ? { kind: 'full', reason: 'requested' } : scopedChanges(deps, status, branch)
   return { changes, head, statusPaths }
 }
 

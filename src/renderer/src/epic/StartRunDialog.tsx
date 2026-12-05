@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { epicBranchName } from '../../../shared/domain/branchName'
 import type { AgentAuthStatus, AgentId, AgentView } from '../../../shared/desktop/api'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { AgentChoice, ModelChoice } from '../agents/NewChatFields'
 import type { AgentStatuses } from '../agents/useAgents'
 import { startModel, useAgentModelChoice } from '../agents/useAgentModelChoice'
@@ -185,7 +187,8 @@ function LeavePendingSection(): JSX.Element {
  * Leave pending: queue the run and wait for an external orchestrator. A signed-out agent has Sign in
  * in the list and can be chosen once it is signed in, without leaving the dialog; without a usable
  * agent the first choice links to where one is added, and Leave pending still works. Additional instructions typed
- * here go to the agent Run with agent starts, after its run lines; Leave pending queues the run without them.
+ * here go to the agent Run with agent starts, after its run lines; Leave pending queues the run without them. Run with
+ * agent spends the person's budget, so it is locked with the note while desktop control is on (D §5.6).
  */
 export function StartRunDialog(props: StartRunDialogProps): JSX.Element {
   const preferred = useFolderDefaultAgent(props.folderPath)
@@ -194,7 +197,8 @@ export function StartRunDialog(props: StartRunDialogProps): JSX.Element {
   const { branch, setBranch, problem, start } = useBranchStart(props)
   const [instructions, setInstructions] = useState('')
   const blocked = props.busy || problem !== null
-  const canRun = agent !== null && preferred.loaded && choice.valid && !blocked
+  const lock = useDesktopLock()
+  const canRun = agent !== null && preferred.loaded && choice.valid && !blocked && lock === null
   return (
     <Dialog
       title="Start run"
@@ -230,6 +234,7 @@ export function StartRunDialog(props: StartRunDialogProps): JSX.Element {
           instructions={instructions}
           onInstructionsChange={setInstructions}
         />
+        <DesktopLockNote note={lock} />
         <LeavePendingSection />
       </div>
     </Dialog>
