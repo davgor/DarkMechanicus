@@ -103,14 +103,17 @@
  * the fixture, display affinity none. `desktop-drive` has the fake's `[computer]` turn click, type "hello" and inject
  * Escape into the fixture, `desktop-injected-esc` that the injected Escape ended nothing, `desktop-lock` that main
  * refuses the human-only controls with `desktop_control_active`, and `desktop-stop` that the header's Stop ends control
- * within D §6.2's bounds (overlay ≤ 10 ms, tree ≤ 150 ms after the kill decision, from main's end record and the
- * helper's kill watch of the overlay windows and the tree's pids) with no key after. Every later step turns control on
- * again through the same IPC call and its dialog: `desktop-failclosed` kills the hook helper (`hook-exited`),
- * `desktop-overlay-lost` hides an overlay window (decided within 500 ms), `desktop-single-owner` runs a second
- * isolated instance whose enable and checkpoint Approve and Start run are refused, `desktop-untrack` stops tracking a
- * controlling chat's folder, `desktop-quit` quits with control on, `desktop-restart-off` relaunches and finds the chat
- * Off with the default overlay, and `desktop-crash` runs `taskkill /F` on this run's DM main (no OMP pid, helper or
- * overlay window 1 s after). The fixture's state record is kept as `<out>/desktop-fixture-state.json`.
+ * within D §6.2's bounds with no key after. The helper's kill watch (the overlay windows and the tree's pids on one
+ * clock) arms first, then itself clicks Stop (SendInput), hides, kills or lets the harness trigger the end: Stop's
+ * overlay ≤ 10 ms and tree ≤ 150 ms are measured from its click, main's end record gives its own figures after the
+ * kill decision (held to the same bounds), and the click's way to main (the IPC hop) is reported. Every later step
+ * turns control on again through the same IPC call and its dialog: `desktop-failclosed` kills the hook helper
+ * (`hook-exited`), `desktop-overlay-lost` hides an overlay window (decided within 500 ms), `desktop-single-owner` runs
+ * a second isolated instance whose enable and checkpoint Approve and Start run are refused, `desktop-untrack` clicks
+ * Stop tracking on a controlling chat's folder, `desktop-quit` quits with control on, `desktop-restart-off` relaunches
+ * and finds the chat Off with the default overlay, and `desktop-crash` runs `taskkill /F` on this run's DM main (no
+ * OMP pid, helper or overlay window 1 s after; a failure ends the step's own surviving pids). The fixture's state
+ * record is kept as `<out>/desktop-fixture-state.json`.
  *
  * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics, codex and desktop ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
@@ -657,8 +660,9 @@ const APP_WINDOW = `BrowserWindow.getAllWindows().find((candidate) => candidate.
  * The Electron entry the harness launches: the app's own `home` path is the isolated one (Electron reads the real
  * profile otherwise), its version is the package's (an unpackaged entry file otherwise reports Electron's own), a
  * `quit` message asks for a normal quit, with the app's process disposal, on every platform, a `resize` message
- * sets the app window's content size, and `minimize` and `restore` minimize the app window and restore it (the
- * `antics-hidden` step). A harness that goes away (crash, kill) closes the IPC channel: the app then quits the same
+ * sets the app window's content size, `minimize` and `restore` minimize the app window and restore it (the
+ * `antics-hidden` step), and `top` raises it above the desktop fixture (a desktop step's click on the app). A harness
+ * that goes away (crash, kill) closes the IPC channel: the app then quits the same
  * way, so it never outlives the run. The app window is the first window that is not a desktop-control overlay window
  * (`APP_WINDOW`): while control is on, an overlay window may be listed first.
  *
@@ -683,6 +687,7 @@ export function wrapperSource({ repo, main, home, version, prelude = [] }) {
     `  }`,
     `  if (message === 'minimize') window?.minimize()`,
     `  if (message === 'restore') window?.restore()`,
+    `  if (message === 'top') window?.moveTop()`,
     `})`,
     // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
     ...prelude,
@@ -693,7 +698,8 @@ export function wrapperSource({ repo, main, home, version, prelude = [] }) {
 
 /**
  * The UI Automation helper (`e2e-native-dialog.ps1`), started once so each dialog answer costs no PowerShell start.
- * `request` sends one JSON request and resolves with its answer; requests are answered in order.
+ * `request` sends one JSON request and resolves with its answer; requests are answered in order. A kill watch also
+ * writes one armed line before its answer, which goes to the request's `onArmed`.
  */
 function startDialogHelper(session) {
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', NATIVE_DIALOG_HELPER]
@@ -703,19 +709,28 @@ function startDialogHelper(session) {
   child.stderr.on('data', (chunk) => { stderr += chunk })
   // A helper that died leaves a closed pipe: the write fails (EPIPE) and the waiting request is rejected on exit.
   child.stdin.on('error', (error) => { stderr += `\nstdin: ${error.message}` })
-  createInterface({ input: child.stdout }).on('line', (line) => waiting.shift()?.resolve(line))
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const onArmed = waiting[0]?.onArmed
+    const parsed = onArmed ? JSON.parse(line) : null
+    if (parsed !== null && 'armed' in parsed) {
+      waiting[0].onArmed = null
+      onArmed(parsed)
+      return
+    }
+    waiting.shift()?.resolve(line)
+  })
   child.once('exit', (code) => {
     for (const entry of waiting.splice(0)) entry.reject(new Error(`The dialog helper exited (code ${code}): ${stderr.trim()}`))
   })
-  const next = () => new Promise((resolveLine, reject) => waiting.push({ resolve: resolveLine, reject }))
+  const next = (onArmed = null) => new Promise((resolveLine, reject) => waiting.push({ resolve: resolveLine, reject, onArmed }))
   const ready = next()
   // A helper that dies before any step asks is reported by the step that asks; it must not end the harness.
   ready.catch(() => {})
   session.dialogs = {
     child,
-    async request(body) {
+    async request(body, onArmed = null) {
       await ready
-      const line = next()
+      const line = next(onArmed)
       child.stdin.write(`${JSON.stringify(body)}\n`)
       const answer = JSON.parse(await line)
       if (!answer.ok) throw new Error(`Dialog helper ${body.op}: ${answer.error}`)
@@ -940,10 +955,11 @@ async function startPackagedMain(session, signal) {
 const MAIN_COMMANDS = {
   quit: 'app.quit()',
   minimize: `${APP_WINDOW}?.minimize()`,
-  restore: `${APP_WINDOW}?.restore()`
+  restore: `${APP_WINDOW}?.restore()`,
+  top: `${APP_WINDOW}?.moveTop()`
 }
 
-/** Asks the app to resize, minimize or restore its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
+/** Asks the app to resize, minimize, restore or raise its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
 function tellApp(session, message) {
   if (session.exe === null) {
     return sendToChild(session.child, message)
@@ -5849,9 +5865,8 @@ const DESKTOP_RECORD = '[e2e-desktop] '
  * been dead this long). Fixed; never raised after a failure.
  */
 export const DESKTOP_BOUNDS = Object.freeze({ overlayMs: 10, treeMs: 150, overlayTickMs: 500, crashMs: 1000 })
-/** How long a kill watch (`watchKill`) spins at most, and how long the harness lets it start before it triggers a kill. */
+/** How long a kill watch (`watchKill`) spins at most. */
 const KILL_WATCH_MS = 5_000
-const KILL_WATCH_LEAD_MS = 300
 /** How long an injected Escape is given to end control before `desktop-injected-esc` says it did not. */
 const INJECTED_ESC_HOLD_MS = 1_500
 
@@ -5922,48 +5937,81 @@ export function ownerProcesses(processes, { appPid, fakePid }) {
 const tenth = (ms) => Math.round(ms * 10) / 10
 
 /**
- * The kill's timings (D §6.2) from main's end record and one kill watch (`watchKill`), whose times share one clock.
- * Main closes every overlay window synchronously as the first act of its kill decision and measures that close
- * (`overlayClosedMs`), so the decision is the last overlay window's destruction less that; the tree ended when the last
- * of its processes (`tree`: the job supervisor, the fake and its children) exited. `treeExitedMs` is main's own figure,
- * up to the close of the supervisor's pipes.
+ * The kill watch's armed line (`watchKill`), or what it found already gone at its first poll, said as an error: the
+ * watch then acted on nothing, and the step fails rather than time a kill it could not see begin.
  */
-export function killTimings(end, watch, { overlays, tree }) {
+export function armedOrThrow(armed) {
+  if (armed?.armed === true && Number.isFinite(armed.startedAt)) return armed
+  throw new Error(`The kill watch was not armed: already gone at its first poll ${JSON.stringify(armed?.gone ?? armed)}`)
+}
+
+/** An epoch time in ms (a precise one: `preciseNowMs`, the page's `performance`) on the kill watch's clock. */
+export function onWatchClock(armed, epochMs) {
+  return tenth(epochMs - armed.startedAt)
+}
+
+/** This process's epoch time in ms, to the microsecond (`performance`), comparable with the watch's precise time 0. */
+const preciseNowMs = () => performance.timeOrigin + performance.now()
+
+/**
+ * The kill's timings (D §6.2) from one kill watch (`watchKill`), whose times share one clock, and main's end record.
+ * `triggerAtMs` is when the end was caused, on the watch's clock (its time 0 when the watch itself clicked, hid or
+ * killed): the overlay was gone (`overlayGoneMs`) and the tree ended (`treeEndedMs`: the last of its processes, the job
+ * supervisor, the fake and its children, exited) that long after it, measured outside the app. Main closes every
+ * overlay window synchronously as the first act of its kill decision and reports that close (`overlayClosedMs`) and
+ * the tree's exit up to the close of the supervisor's pipes (`treeExitedMs`); the decision on the watch's clock is the
+ * last overlay window's destruction less main's close, so `decidedMs` is the trigger's way to main's decision (for
+ * Stop: the click's input and the IPC hop) and `treeAfterDecisionMs` the tree's end after it.
+ */
+export function killTimings(end, watch, { overlays, tree, triggerAtMs }) {
   if (!Number.isFinite(end?.overlayClosedMs) || !Number.isFinite(end?.treeExitedMs)) throw new Error(`The end record carries no kill timings: ${JSON.stringify(end)}`)
   const gone = overlays.map((hwnd) => watch.windows[String(hwnd)])
-  const exits = tree.filter((pid) => !watch.alreadyGone.includes(pid)).map((pid) => watch.exits[String(pid)])
+  const exits = tree.map((pid) => watch.exits[String(pid)])
   if (gone.length === 0 || exits.length === 0 || [...gone, ...exits].some((at) => !Number.isFinite(at))) {
-    const { windows, exits: seen, alreadyGone, startedAt, actionMs, polls, elapsedMs } = watch
-    throw new Error(`The kill watch did not see every overlay window destroyed and every process exit: ${JSON.stringify({ windows, exits: seen, alreadyGone, startedAt, actionMs, polls, elapsedMs })}`)
+    const { windows, exits: seen, startedAt, actionMs, polls, elapsedMs } = watch
+    throw new Error(`The kill watch did not see every overlay window destroyed and every process exit: ${JSON.stringify({ windows, exits: seen, startedAt, actionMs, polls, elapsedMs })}`)
   }
-  const decidedAt = Math.max(...gone) - end.overlayClosedMs
+  const goneAt = Math.max(...gone)
+  const endedAt = Math.max(...exits)
+  const decidedAt = goneAt - end.overlayClosedMs
   return {
-    overlayClosedMs: tenth(end.overlayClosedMs), treeExitedMs: tenth(end.treeExitedMs), treeEndedMs: tenth(Math.max(...exits) - decidedAt),
-    decidedAtMs: tenth(decidedAt), overlayGoneAtMs: tenth(Math.max(...gone)), treeEndedAtMs: tenth(Math.max(...exits))
+    triggerAtMs: tenth(triggerAtMs), overlayGoneMs: tenth(goneAt - triggerAtMs), treeEndedMs: tenth(endedAt - triggerAtMs),
+    decidedMs: tenth(decidedAt - triggerAtMs), treeAfterDecisionMs: tenth(endedAt - decidedAt),
+    main: { overlayClosedMs: tenth(end.overlayClosedMs), treeExitedMs: tenth(end.treeExitedMs) },
+    overlayGoneAtMs: tenth(goneAt), treeEndedAtMs: tenth(endedAt)
   }
 }
 
-/** Each of D §6.2's kill bounds the timings miss, said in words; none when all hold. */
-export function killBoundMisses(timings, bounds = DESKTOP_BOUNDS) {
+/**
+ * Each kill bound the timings miss, said in words; none when all hold. D §6.2's bounds after main's kill decision
+ * always apply: main's own close and tree exit, and the tree's end on the watch's clock after the decision. With
+ * `fromTrigger` the overlay's and the tree's end are also bounded from the trigger itself, measured outside the app.
+ */
+export function killBoundMisses(timings, { bounds = DESKTOP_BOUNDS, fromTrigger = null } = {}) {
   return [
-    ['the overlay closed (main)', timings.overlayClosedMs, bounds.overlayMs],
-    ['the tree ended (its pids)', timings.treeEndedMs, bounds.treeMs],
-    ['the tree exited (main)', timings.treeExitedMs, bounds.treeMs]
-  ].filter(([, ms, bound]) => ms > bound).map(([what, ms, bound]) => `${what} ${ms} ms after the kill decision (bound ${bound} ms)`)
+    ['the overlay closed (main) after the kill decision', timings.main.overlayClosedMs, bounds.overlayMs],
+    ['the tree exited (main) after the kill decision', timings.main.treeExitedMs, bounds.treeMs],
+    ['the tree ended (its pids) after the kill decision', timings.treeAfterDecisionMs, bounds.treeMs],
+    ...(fromTrigger === null ? [] : [
+      ['the overlay was gone (its windows) after the trigger', timings.overlayGoneMs, fromTrigger.overlayMs],
+      ['the tree ended (its pids) after the trigger', timings.treeEndedMs, fromTrigger.treeMs]
+    ])
+  ].filter(([, ms, bound]) => ms > bound).map(([what, ms, bound]) => `${what}: ${ms} ms (bound ${bound} ms)`)
 }
 
 /**
  * After `taskkill /F` of DM main: when each overlay window was destroyed and each process exited, in ms after main's
- * own exit on the watch's clock (null: never seen gone).
+ * own exit on the watch's clock (null: never seen gone), and main's exit after the kill was asked (`killAtMs`, on the
+ * watch's clock).
  */
-export function crashTimings(watch, { appPid, overlays, pids }) {
+export function crashTimings(watch, { appPid, overlays, pids, killAtMs }) {
   const died = watch.exits[String(appPid)]
   if (!Number.isFinite(died)) throw new Error(`DM main (${appPid}) was not seen to exit: ${JSON.stringify(watch.exits)}`)
   const after = (at) => (Number.isFinite(at) ? tenth(at - died) : null)
   return {
-    mainExitedAtMs: tenth(died),
+    killAtMs: tenth(killAtMs), mainExitedAtMs: tenth(died), mainExitedAfterKillMs: tenth(died - killAtMs),
     windows: Object.fromEntries(overlays.map((hwnd) => [hwnd, after(watch.windows[String(hwnd)])])),
-    processes: Object.fromEntries(pids.filter((pid) => !watch.alreadyGone.includes(pid)).map((pid) => [pid, after(watch.exits[String(pid)])]))
+    processes: Object.fromEntries(pids.map((pid) => [pid, after(watch.exits[String(pid)])]))
   }
 }
 
@@ -6253,33 +6301,90 @@ async function enableControl(session, signal, { chat, via }) {
   return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks } }
 }
 
-/**
- * A kill watch (`watchKill`) of the owner's overlay windows and process tree, with `extra` pids, that hides or kills
- * one at its time 0 when told to. Without such an action the harness triggers the kill itself, so it first lets the
- * watch start: the helper answers one request at a time, so nothing else may be asked of it until this one answers.
- * The watch's answer is wrapped (`{ watch }`): an async function returning the promise itself would wait for it.
- */
-async function startKillWatch(session, signal, { overlays, extra = [], hide = null, kill = null, watchMs = KILL_WATCH_MS }) {
-  const pids = [...session.desktop.owner.tree, ...extra]
-  const watch = session.dialogs.request({ op: 'watchKill', hwnds: overlays, pids, hide, kill, timeoutMs: watchMs })
-  watch.catch(() => {})
-  if (hide === null && kill === null) await delay(KILL_WATCH_LEAD_MS, undefined, { signal })
-  return { watch }
+/** `promise`, or the step's abort once its deadline passes. */
+function orAbort(promise, signal) {
+  return Promise.race([promise, new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason)
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })])
 }
 
 /**
- * The end of control with `reason` at or after `since`: main's end record and the kill's timings from it and the kill
- * watch. A missed D §6.2 bound fails the step.
+ * A kill watch (`watchKill`) of the owner's overlay windows and process tree, with `extra` pids, that hides, kills or
+ * clicks one at its time 0 when told to. It resolves once the helper wrote its armed line (time 0 as a precise epoch
+ * time): only then may the harness trigger an end itself. A watched window or process already gone at its first poll
+ * fails the step. The helper answers one request at a time, so nothing else may be asked of it until the watch's
+ * answer, which is wrapped (`{ watch }`): an async function returning the promise itself would wait for it.
  */
-async function measuredEnd(session, signal, { reason, since, watch, overlays }) {
+async function startKillWatch(session, signal, { overlays, extra = [], hide = null, kill = null, click = null, watchMs = KILL_WATCH_MS }) {
+  const pids = [...new Set([...session.desktop.owner.tree, ...extra])]
+  let onArmed = null
+  const armedLine = new Promise((resolveArmed) => { onArmed = resolveArmed })
+  const watch = session.dialogs.request({ op: 'watchKill', hwnds: overlays, pids, hide, kill, click, timeoutMs: watchMs }, onArmed)
+  watch.catch(() => {})
+  const armed = armedOrThrow(await orAbort(Promise.race([armedLine, watch.then(() => null)]), signal))
+  return { watch, armed }
+}
+
+/**
+ * Arms a record of the trusted click on the button `label` (the chat's desktop header with `chatId`, else in the
+ * `scope` element): the page's precise epoch time of its click event. Answers the button's centre in the window's
+ * client area in physical pixels (the app has no menu bar, so the page fills the client area).
+ */
+function armButtonClick(h, { chatId = null, scope = null }, label) {
+  const root = chatId === null ? document.querySelector(scope) : h.chatSection(chatId)?.querySelector('.agent-chat-desktop') ?? null
+  const button = h.button(root, label)
+  if (!button || button.disabled) return { ok: false, label, found: !!button }
+  const rect = button.getBoundingClientRect()
+  const scale = window.devicePixelRatio
+  h.triggerClick = null
+  button.addEventListener('click', (event) => { h.triggerClick = { trusted: event.isTrusted, at: performance.timeOrigin + performance.now() } }, { once: true, capture: true })
+  return { ok: true, x: Math.round((rect.left + rect.width / 2) * scale), y: Math.round((rect.top + rect.height / 2) * scale), scale }
+}
+
+/** The page's record of the armed button's click, once it came. */
+function triggerClicked(h) {
+  return { ok: h.triggerClick !== null, ...h.triggerClick }
+}
+
+/** The app's own window in a `windows.ps1` list: `appPid`'s row that is not an overlay window. */
+export function appWindowRow(list, appPid) {
+  return (list?.windows ?? []).find((row) => row.pid === appPid && row.title !== OVERLAY_TITLE) ?? null
+}
+
+/**
+ * The kill watch's click on the app's button `label` (`armButtonClick`'s target): the app window raised above the
+ * fixture, and the button's client point in it. The helper clicks it at its time 0, as a person's click (SendInput),
+ * only when the window under the point is the app's.
+ */
+async function clickTarget(session, signal, target, label) {
+  const appPid = session.child.pid
+  await tellApp(session, 'top')
+  const raised = await windowsWhere(session, signal, (list) => {
+    const app = appWindowRow(list, appPid)
+    const fixture = (list?.windows ?? []).filter((row) => row.pid === session.desktop.fixture.pid)
+    return { ok: app !== null && fixture.every((row) => row.z > app.z), hwnd: app?.hwnd ?? null }
+  })
+  const point = await until(session, signal, armButtonClick, target, label)
+  return { pid: appPid, hwnd: raised.hwnd, x: point.x, y: point.y }
+}
+
+/**
+ * The end of control with `reason` at or after `since` (the page's epoch ms): main's end record and the kill's timings
+ * from it and the kill watch, with `triggerAtMs` the trigger on the watch's clock. A missed D §6.2 bound fails the
+ * step (`fromTrigger`: also the bounds from the trigger itself), with every figure and the step's `context` (from the
+ * timings) in the error.
+ */
+async function measuredEnd(session, signal, { reason, since, watch, overlays, triggerAtMs, fromTrigger = null, context = () => ({}) }) {
   const { chat, tree } = session.desktop.owner
   const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, since), signal)
   if (end.reason !== reason) throw new Error(`Control ended with ${end.reason}, not ${reason}: ${JSON.stringify(end)}`)
   const watched = await watch
-  const timings = killTimings(end, watched, { overlays, tree })
-  const misses = killBoundMisses(timings)
-  if (misses.length > 0) throw new Error(`${reason}: ${misses.join('; ')}: ${JSON.stringify(timings)}`)
-  return { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
+  const timings = killTimings(end, watched, { overlays, tree, triggerAtMs })
+  const measured = { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, ...context(timings), watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
+  const misses = killBoundMisses(timings, { fromTrigger })
+  if (misses.length > 0) throw new Error(`${reason}: ${misses.join('; ')}: ${JSON.stringify(measured)}`)
+  return measured
 }
 
 /** Whether main logged an injected key after the controlling process exited, in its log file or its output. */
@@ -6288,11 +6393,15 @@ function injectedAfterExit(session) {
   return INJECTED_AFTER_EXIT.test(session.stdout) || (existsSync(log) && INJECTED_AFTER_EXIT.test(readFileSync(log, 'utf8')))
 }
 
+/** The fake persona's screenshots (`omp-computer-*.png`) in `dir` written at or after `since` (epoch ms), as paths. */
+export function fakeShotsIn(dir, since = 0) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter((name) => /^omp-computer-.*\.png$/.test(name)).map((name) => join(dir, name)).filter((path) => statSync(path).mtimeMs >= since)
+}
+
 /** Screenshots the fake left: the chat's computer folder, and any `omp-computer-*.png` in the run's isolated TEMP. */
 function computerLeftovers(session, owner) {
-  const temp = session.env.TEMP
-  const shots = existsSync(temp) ? readdirSync(temp).filter((name) => /^omp-computer-.*\.png$/.test(name)) : []
-  return [...(existsSync(owner.computerDir) ? [owner.computerDir] : []), ...shots.map((name) => join(temp, name))]
+  return [...(existsSync(owner.computerDir) ? [owner.computerDir] : []), ...fakeShotsIn(session.env.TEMP)]
 }
 
 /**
@@ -6384,8 +6493,8 @@ async function desktopDrive(session, signal) {
     session.lastProbe = fixtureDriven(fixture.read())
     return session.lastProbe.ok && session.lastProbe
   }, signal)
-  const personTemp = join(tmpdir(), 'omp-computer-1.png')
-  if (existsSync(personTemp) && statSync(personTemp).mtimeMs >= session.desktop.startedAt) throw new Error(`The fake's screenshot reached the harness's own TEMP: ${personTemp}`)
+  const reached = fakeShotsIn(tmpdir(), session.desktop.startedAt)
+  if (reached.length > 0) throw new Error(`The fake's screenshots reached the harness's own TEMP: ${reached.join(', ')}`)
   return {
     activated: { foregroundPid: activated.foregroundPid }, prompt: text, reply: shown.answered.text, fixture: { clicks: driven.clicks, text: driven.text, escape: driven.escape },
     screenshotInComputerFolder: existsSync(join(computerDir, 'omp-computer-1.png')), screenshot: await capture(session, 'e2e-desktop-drive.png', WINDOW)
@@ -6431,38 +6540,58 @@ async function desktopLock(session, signal) {
 }
 
 /**
- * Desktop 5: the header's Stop ends control with `stop`: the overlay closed within 10 ms and the tree ended within
- * 150 ms of the kill decision (main's end record and the kill watch), no key after, the lock lifted, and the header's
- * end line with both times.
+ * Desktop 5: the header's Stop, clicked by the kill watch at its time 0 as a person's click, ends control with
+ * `stop`: measured outside the app from that click, the overlay was gone within 10 ms and the tree ended within
+ * 150 ms; main's own figures after its kill decision hold the same bounds; the click's way to the page and on to
+ * main's decision (the Stop IPC hop) is reported. No key after, the lock lifted, and the header's end line with both
+ * times.
  */
 async function desktopStop(session, signal) {
   const { chat } = activeOwner(session)
   const overlays = await overlayHwnds(session, signal)
-  const { watch } = await startKillWatch(session, signal, { overlays })
-  const { clickedAt } = await until(session, signal, clickDesktopButton, chat.id, 'Stop desktop control')
-  const measured = await measuredEnd(session, signal, { reason: 'stop', since: clickedAt, watch, overlays })
-  const after = await afterEnd(session, signal, clickedAt)
+  const click = await clickTarget(session, signal, { chatId: chat.id }, 'Stop desktop control')
+  const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
+  const since = Math.floor(armed.startedAt)
+  const pageAtMs = await clickReachedPage(session, signal, armed)
+  const fromTrigger = { overlayMs: DESKTOP_BOUNDS.overlayMs, treeMs: DESKTOP_BOUNDS.treeMs }
+  const measured = await measuredEnd(session, signal, { reason: 'stop', since, watch, overlays, triggerAtMs: 0, fromTrigger, context: clickHop(armed, pageAtMs) })
+  const after = await afterEnd(session, signal, since)
   const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
   return { ...measured, ...after, header: header.ended, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended') }
 }
 
-/** Desktop 6: killing the ESC hook helper from outside ends control with `hook-exited`, within the kill bounds. */
+/** When the armed button's click reached the page, on the kill watch's clock; an untrusted click fails the step. */
+async function clickReachedPage(session, signal, armed) {
+  const clicked = await until(session, signal, triggerClicked)
+  if (clicked.trusted !== true) throw new Error(`The click reached the page untrusted: ${JSON.stringify(clicked)}`)
+  return onWatchClock(armed, clicked.at)
+}
+
+/** The click's way from the watch's time 0 to the page, then on to main's kill decision (the IPC hop and its handler). */
+function clickHop(armed, pageAtMs) {
+  return (timings) => ({ click: { point: armed.clickPoint, toPageMs: pageAtMs, pageToDecisionMs: tenth(timings.decidedMs - pageAtMs), toDecisionMs: timings.decidedMs } })
+}
+
+/**
+ * Desktop 6: killing the ESC hook helper from outside (the kill watch's time 0) ends control with `hook-exited`, within
+ * the kill bounds after main's decision; the decision's and the end's times after the kill are reported.
+ */
 async function desktopFailclosed(session, signal) {
   await desktopFixture(session, signal)
   const chat = await desktopChat(session, signal)
   const enabled = await enableControl(session, signal, { chat, via: 'ipc' })
   const [hook] = session.desktop.owner.hooks
   const overlays = await overlayHwnds(session, signal)
-  const since = Date.now()
-  const { watch } = await startKillWatch(session, signal, { overlays, extra: [hook], kill: hook })
-  const measured = await measuredEnd(session, signal, { reason: 'hook-exited', since, watch, overlays })
-  const detectedMs = tenth(measured.timings.decidedAtMs - measured.watch.actionMs)
-  return { hook, dialog: enabled.dialog, ...measured, detectedMs, ...await afterEnd(session, signal, since) }
+  const { watch, armed } = await startKillWatch(session, signal, { overlays, extra: [hook], kill: hook })
+  const since = Math.floor(armed.startedAt)
+  const measured = await measuredEnd(session, signal, { reason: 'hook-exited', since, watch, overlays, triggerAtMs: 0 })
+  return { hook, dialog: enabled.dialog, ...measured, detectedMs: measured.timings.decidedMs, ...await afterEnd(session, signal, since) }
 }
 
 /**
- * Desktop 7: with the overlay listed above the fixture, hiding one overlay window from outside ends control with
- * `overlay-lost` within the overlay check's 500 ms tick, and the kill within its bounds.
+ * Desktop 7: with the overlay listed above the fixture, hiding one overlay window from outside (the kill watch's time
+ * 0) ends control with `overlay-lost`: main decided within the overlay check's 500 ms tick, and measured outside the
+ * app the overlay was gone within 500 + 10 ms and the tree ended within 500 + 150 ms of the hide.
  */
 async function desktopOverlayLost(session, signal) {
   const fixture = await desktopFixture(session, signal)
@@ -6470,17 +6599,24 @@ async function desktopOverlayLost(session, signal) {
   await enableControl(session, signal, { chat, via: 'ipc' })
   const listed = await windowsWhere(session, signal, (list) => overlayAbove(list, { appPid: session.child.pid, fixturePid: fixture.pid }))
   const overlays = listed.overlays.map((row) => row.hwnd)
-  const since = Date.now()
-  const { watch } = await startKillWatch(session, signal, { overlays, hide: { pid: session.child.pid, hwnd: overlays[0] } })
-  const measured = await measuredEnd(session, signal, { reason: 'overlay-lost', since, watch, overlays })
-  const detectedMs = tenth(measured.timings.decidedAtMs - measured.watch.actionMs)
-  if (detectedMs > DESKTOP_BOUNDS.overlayTickMs) throw new Error(`The lost overlay was decided ${detectedMs} ms after it was hidden (bound ${DESKTOP_BOUNDS.overlayTickMs} ms).`)
+  const { watch, armed } = await startKillWatch(session, signal, { overlays, hide: { pid: session.child.pid, hwnd: overlays[0] } })
+  const since = Math.floor(armed.startedAt)
+  const { overlayTickMs, overlayMs, treeMs } = DESKTOP_BOUNDS
+  const fromTrigger = { overlayMs: overlayTickMs + overlayMs, treeMs: overlayTickMs + treeMs }
+  const measured = await measuredEnd(session, signal, { reason: 'overlay-lost', since, watch, overlays, triggerAtMs: 0, fromTrigger })
+  const detectedMs = measured.timings.decidedMs
+  if (detectedMs > overlayTickMs) throw new Error(`The lost overlay was decided ${detectedMs} ms after it was hidden (bound ${overlayTickMs} ms): ${JSON.stringify(measured)}`)
   return { windows: { overlays: listed.overlays, fixtureZ: listed.fixtureZ }, hidden: overlays[0], ...measured, detectedMs, ...await afterEnd(session, signal, since) }
 }
 
-/** A second isolated instance of the app (its own root, profile, folder and fakes), ready and its lock check reporting. */
+/**
+ * A second isolated instance of the app (its own root, profile, folder, fakes and TEMP), ready and its lock check
+ * reporting.
+ */
 async function startSecondInstance(session, signal) {
   const second = createSession(session.out, session.exe, 'omp', { keys: ['ready'] })
+  second.env = desktopTemp(second.env, second.root)
+  mkdirSync(second.env.TEMP, { recursive: true })
   session.desktop.secondInstance = second
   await setup(second)
   await appReady(second, signal)
@@ -6566,8 +6702,9 @@ async function secondFolderChat(session, signal) {
 }
 
 /**
- * Desktop 9: control on a chat of the second fixture folder; Stop tracking that folder ends control with `untrack`
- * within the kill bounds, and the folder is gone.
+ * Desktop 9: control on a chat of the second fixture folder; Stop tracking that folder (its dialog's button, clicked
+ * by the kill watch at its time 0 as a person's click) ends control with `untrack` within the kill bounds after main's
+ * decision, with the times from the click reported, and the folder is gone.
  */
 async function desktopUntrack(session, signal) {
   await desktopFixture(session, signal)
@@ -6578,19 +6715,20 @@ async function desktopUntrack(session, signal) {
   const menu = `Actions for ${SECOND_FOLDER_NAME}`
   await until(session, signal, clickSelector, `button[aria-label="${menu}"]`)
   await until(session, signal, clickMenuItem, menu, 'Stop tracking folder')
-  await until(session, signal, buttonReady, '.dialog[role="dialog"] .dialog-actions', 'Stop tracking')
-  const { watch } = await startKillWatch(session, signal, { overlays })
-  const since = await page(session, () => Date.now())
-  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Stop tracking')
-  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays })
+  const click = await clickTarget(session, signal, { scope: '.dialog[role="dialog"] .dialog-actions' }, 'Stop tracking')
+  const { watch, armed } = await startKillWatch(session, signal, { overlays, click })
+  const since = Math.floor(armed.startedAt)
+  const pageAtMs = await clickReachedPage(session, signal, armed)
+  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays, triggerAtMs: 0, context: clickHop(armed, pageAtMs) })
   const after = await afterEnd(session, signal, since)
   const gone = await until(session, signal, folderGone, SECOND_FOLDER_NAME)
   return { chat: chat.id, ...measured, ...after, folders: gone.names, screenshot: await capture(session, 'e2e-desktop-untrack.png', WINDOW) }
 }
 
 /**
- * Desktop 10: quitting the app with control on ends it with `quit` (main's end record, pushed before the windows close)
- * within the kill bounds, inside the 5 s quit bound; the hook helper, the probe and every fake exit with it.
+ * Desktop 10: quitting the app with control on, asked once the kill watch is armed, ends it with `quit` (main's end
+ * record, pushed before the windows close) within the kill bounds after main's decision, inside the 5 s quit bound;
+ * the times from the ask are reported. The hook helper, the probe and every fake exit with it.
  */
 async function desktopQuit(session, signal) {
   await desktopFixture(session, signal)
@@ -6599,10 +6737,11 @@ async function desktopQuit(session, signal) {
   const { hooks, probes } = session.desktop.owner
   const appPid = session.child.pid
   const overlays = await overlayHwnds(session, signal)
-  const { watch } = await startKillWatch(session, signal, { overlays, extra: [...hooks, ...probes, appPid], watchMs: QUIT_BOUND_MS + 1_000 })
-  const since = await page(session, () => Date.now())
+  const { watch, armed } = await startKillWatch(session, signal, { overlays, extra: [...hooks, ...probes, appPid], watchMs: QUIT_BOUND_MS + 1_000 })
+  const since = Math.floor(armed.startedAt)
   signal.addEventListener('abort', () => forceKill(session.child), { once: true })
   const askedAt = Date.now()
+  const askedAtMs = onWatchClock(armed, preciseNowMs())
   mark(session, 'quit asked')
   await tellApp(session, 'quit')
   const { code } = await session.exited
@@ -6610,7 +6749,7 @@ async function desktopQuit(session, signal) {
   mark(session, 'app exited')
   closeSocket(session)
   if (code !== 0 || quitMs > QUIT_BOUND_MS) throw new Error(`The app quit with code ${code} after ${quitMs} ms (bound ${QUIT_BOUND_MS} ms).`)
-  const measured = await measuredEnd(session, signal, { reason: 'quit', since, watch, overlays })
+  const measured = await measuredEnd(session, signal, { reason: 'quit', since, watch, overlays, triggerAtMs: askedAtMs })
   const exits = (await watch).exits
   const helpers = Object.fromEntries([...hooks, ...probes, appPid].map((pid) => [pid, exits[String(pid)] ?? null]))
   if (Object.values(helpers).includes(null)) throw new Error(`A helper or the app outlived the quit: ${JSON.stringify(helpers)}`)
@@ -6645,8 +6784,10 @@ async function desktopRestartOff(session, signal) {
 }
 
 /**
- * Desktop 12: `taskkill /F` of DM main (this run's instance only) with control on: within 1 s of main's exit every
- * overlay window is gone and no OMP pid (the controlling tree and every fake), hook helper or probe runs.
+ * Desktop 12: `taskkill /F` of DM main (this run's instance only), asked once the kill watch is armed, with control
+ * on: within 1 s of main's exit every overlay window is gone and no OMP pid (the controlling tree and every fake), hook
+ * helper or probe runs. A failed step ends the processes of its own list the watch did not see exit, so none outlives
+ * the run.
  */
 async function desktopCrash(session, signal) {
   await desktopFixture(session, signal)
@@ -6657,20 +6798,39 @@ async function desktopCrash(session, signal) {
   const overlays = await overlayHwnds(session, signal)
   const fakes = fakeAgentPids(readLog(session)).filter((pid) => isAlive(pid))
   const pids = [...new Set([...tree, ...fakes, ...hooks, ...probes])]
-  const { watch } = await startKillWatch(session, signal, { overlays, extra: [...fakes, ...hooks, ...probes, appPid] })
-  forceKilled.add(session.child)
-  closeSocket(session)
-  mark(session, 'taskkill /F of DM main')
-  const killed = spawnSync('taskkill.exe', ['/PID', String(appPid), '/F'], { windowsHide: true, encoding: 'utf8' })
-  if (killed.status !== 0) throw new Error(`taskkill /F failed: ${killed.stdout}${killed.stderr}`)
-  await session.exited
-  const timings = crashTimings(await watch, { appPid, overlays, pids })
-  const misses = crashMisses(timings)
-  if (misses.length > 0) throw new Error(`${misses.join('; ')}: ${JSON.stringify(timings)}`)
-  const listed = await desktopProbe(session, 'windows.ps1', ['-Pids', String(appPid)], signal)
-  if ((listed.windows ?? []).length > 0) throw new Error(`Windows of the killed app are still listed: ${JSON.stringify(listed.windows)}`)
-  session.desktop.owner = null
-  return { appPid, ...timings, alive: pids.filter((pid) => isAlive(pid)) }
+  let watched = null
+  try {
+    const { watch, armed } = await startKillWatch(session, signal, { overlays, extra: [...fakes, ...hooks, ...probes, appPid] })
+    forceKilled.add(session.child)
+    closeSocket(session)
+    mark(session, 'taskkill /F of DM main')
+    const killAtMs = onWatchClock(armed, preciseNowMs())
+    const killed = spawnSync('taskkill.exe', ['/PID', String(appPid), '/F'], { windowsHide: true, encoding: 'utf8' })
+    if (killed.status !== 0) throw new Error(`taskkill /F failed: ${killed.stdout}${killed.stderr}`)
+    await session.exited
+    watched = await watch
+    const timings = crashTimings(watched, { appPid, overlays, pids, killAtMs })
+    const misses = crashMisses(timings)
+    if (misses.length > 0) throw new Error(`${misses.join('; ')}: ${JSON.stringify(timings)}`)
+    const listed = await desktopProbe(session, 'windows.ps1', ['-Pids', String(appPid)], signal)
+    if ((listed.windows ?? []).length > 0) throw new Error(`Windows of the killed app are still listed: ${JSON.stringify(listed.windows)}`)
+    session.desktop.owner = null
+    return { appPid, ...timings, alive: pids.filter((pid) => isAlive(pid)) }
+  } catch (error) {
+    const ended = crashSurvivors(pids, watched).map((pid) => ({ pid, ...endProcess(pid) }))
+    throw new Error(`${messageOf(error)} (ended this step's surviving processes: ${JSON.stringify(ended)})`)
+  }
+}
+
+/** The step's processes the kill watch did not see exit (all of them without its answer) that still run. */
+export function crashSurvivors(pids, watched, alive = isAlive) {
+  return pids.filter((pid) => !Number.isFinite(watched?.exits?.[String(pid)]) && alive(pid))
+}
+
+/** `taskkill /F` of one pid (never its tree: the step's list names each process it started). */
+function endProcess(pid) {
+  const result = spawnSync('taskkill.exe', ['/PID', String(pid), '/F'], { windowsHide: true, encoding: 'utf8' })
+  return { status: result.status }
 }
 
 const STEPS = {

@@ -94,10 +94,14 @@ import {
   writeShim,
   writeSourceMarkers,
   computerEnabled,
+  appWindowRow,
+  armedOrThrow,
   crashMisses,
+  crashSurvivors,
   crashTimings,
   desktopEnd,
   desktopRecords,
+  fakeShotsIn,
   fixtureActivationPoint,
   fixtureDriven,
   keysAfter,
@@ -105,6 +109,7 @@ import {
   killTimings,
   overlayAbove,
   overlayRows,
+  onWatchClock,
   ownerProcesses,
   unrefused
 } from './e2e-agent-chat.mjs'
@@ -456,16 +461,17 @@ describe('wrapperSource', () => {
 })
 
 describe('wrapperSource while desktop control is on (DM-1168)', () => {
-  it('resizes and minimizes the app window, never a desktop-control overlay window listed before it', () => {
+  it('resizes, minimizes and raises the app window, never a desktop-control overlay window listed before it', () => {
     const listeners = {}
-    const window = (title) => ({ title, calls: [], getTitle() { return this.title }, isMaximized: () => false, setContentSize(width, height) { this.calls.push(`size ${width}x${height}`) }, minimize() { this.calls.push('minimize') } })
+    const window = (title) => ({ title, calls: [], getTitle() { return this.title }, isMaximized: () => false, setContentSize(width, height) { this.calls.push(`size ${width}x${height}`) }, minimize() { this.calls.push('minimize') }, moveTop() { this.calls.push('top') } })
     const [overlay, appWindow] = [window('Dark Mechanicus desktop control'), window('Dark Mechanicus')]
     const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
     const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [overlay, appWindow] } } : {})
     new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
     listeners.message({ type: 'resize', width: 1440, height: 900 })
     listeners.message('minimize')
-    expect(appWindow.calls).toEqual(['size 1440x900', 'minimize'])
+    listeners.message('top')
+    expect(appWindow.calls).toEqual(['size 1440x900', 'minimize', 'top'])
     expect(overlay.calls).toEqual([])
   })
 })
@@ -1469,6 +1475,8 @@ describe('desktop steps: window list, pushed records and the --config overlay', 
     const appWindow = { z: 5, hwnd: 500, pid: 7, title: 'Dark Mechanicus', topmost: false, displayAffinity: '0x0' }
     const pids = { appPid: 7, fixturePid: 9 }
     expect(overlayRows({ windows: [overlay(0), appWindow, fixture(1)] }, 7).map((row) => row.hwnd)).toEqual([100])
+    expect(appWindowRow({ windows: [overlay(0), fixture(1), appWindow] }, 7)).toBe(appWindow)
+    expect(appWindowRow({ windows: [overlay(0), fixture(1)] }, 7)).toBeNull()
     expect(overlayAbove({ windows: [overlay(0), fixture(1), appWindow] }, pids)).toMatchObject({ ok: true, unprotected: true, above: true, fixtureZ: [1] })
     expect(overlayAbove({ windows: [fixture(0), overlay(1)] }, pids)).toMatchObject({ ok: false, above: false })
     expect(overlayAbove({ windows: [overlay(0, { displayAffinity: '0x11' }), fixture(1)] }, pids)).toMatchObject({ ok: false, unprotected: false })
@@ -1499,6 +1507,15 @@ describe('desktop steps: window list, pushed records and the --config overlay', 
     expect(computerEnabled('computer:\nenabled: true\n')).toBe(false)
     expect(computerEnabled('extensions: []\n')).toBe(false)
   })
+
+  it('find the fake persona\'s screenshots in a folder, only those written at or after a time', () => {
+    const dir = temp()
+    for (const name of ['omp-computer-1.png', 'omp-computer-2.png', 'other.png', 'omp-computer-3.txt']) writeFileSync(join(dir, name), 'x')
+    utimesSync(join(dir, 'omp-computer-1.png'), 1000, 1000)
+    expect(fakeShotsIn(dir).map((path) => path.slice(dir.length + 1)).sort()).toEqual(['omp-computer-1.png', 'omp-computer-2.png'])
+    expect(fakeShotsIn(dir, 2_000_000).map((path) => path.slice(dir.length + 1))).toEqual(['omp-computer-2.png'])
+    expect(fakeShotsIn(join(dir, 'missing'))).toEqual([])
+  })
 })
 
 describe('desktop steps: processes and kill timings', () => {
@@ -1513,29 +1530,53 @@ describe('desktop steps: processes and kill timings', () => {
     expect(() => ownerProcesses([{ pid: 5, ppid: 6, kind: 'other' }, { pid: 6, ppid: 5, kind: 'other' }], { appPid: 1, fakePid: 5 })).toThrow('no job supervisor')
   })
 
-  it('time the kill from the overlay\'s destruction less main\'s close and the tree\'s last exit, and name each missed bound', () => {
+  it('time the kill from its trigger on the watch\'s clock and from main\'s decision, and name each missed bound', () => {
     const end = { overlayClosedMs: 3.2, treeExitedMs: 9.4 }
-    const watch = { windows: { 100: 50.4 }, exits: { 13: 54.1, 15: 55, 16: 58.6 }, alreadyGone: [14], actionMs: 0.4 }
-    const timings = killTimings(end, watch, { overlays: [100], tree: [13, 14, 15, 16] })
-    expect(timings).toEqual({ overlayClosedMs: 3.2, treeExitedMs: 9.4, treeEndedMs: 11.4, decidedAtMs: 47.2, overlayGoneAtMs: 50.4, treeEndedAtMs: 58.6 })
-    expect(killBoundMisses(timings)).toEqual([])
-    expect(killBoundMisses({ overlayClosedMs: 10.1, treeEndedMs: 151, treeExitedMs: 150 })).toEqual([
-      'the overlay closed (main) 10.1 ms after the kill decision (bound 10 ms)', 'the tree ended (its pids) 151 ms after the kill decision (bound 150 ms)'
+    const watch = { windows: { 100: 8.4 }, exits: { 13: 12.1, 14: 11, 15: 13, 16: 16.6 }, actionMs: 0.4 }
+    const timings = killTimings(end, watch, { overlays: [100], tree: [13, 14, 15, 16], triggerAtMs: 0 })
+    expect(timings).toEqual({
+      triggerAtMs: 0, overlayGoneMs: 8.4, treeEndedMs: 16.6, decidedMs: 5.2, treeAfterDecisionMs: 11.4,
+      main: { overlayClosedMs: 3.2, treeExitedMs: 9.4 }, overlayGoneAtMs: 8.4, treeEndedAtMs: 16.6
+    })
+    expect(killTimings(end, watch, { overlays: [100], tree: [13], triggerAtMs: -20 })).toMatchObject({ triggerAtMs: -20, overlayGoneMs: 28.4, decidedMs: 25.2 })
+    expect(killBoundMisses(timings, { fromTrigger: { overlayMs: 10, treeMs: 150 } })).toEqual([])
+    const slow = { overlayGoneMs: 10.1, treeEndedMs: 151, treeAfterDecisionMs: 150.5, main: { overlayClosedMs: 10.1, treeExitedMs: 150 } }
+    expect(killBoundMisses(slow)).toEqual([
+      'the overlay closed (main) after the kill decision: 10.1 ms (bound 10 ms)', 'the tree ended (its pids) after the kill decision: 150.5 ms (bound 150 ms)'
+    ])
+    expect(killBoundMisses(slow, { fromTrigger: { overlayMs: 10, treeMs: 150 } }).slice(2)).toEqual([
+      'the overlay was gone (its windows) after the trigger: 10.1 ms (bound 10 ms)', 'the tree ended (its pids) after the trigger: 151 ms (bound 150 ms)'
     ])
     expect(DESKTOP_BOUNDS).toEqual({ overlayMs: 10, treeMs: 150, overlayTickMs: 500, crashMs: 1000 })
-    expect(() => killTimings({}, watch, { overlays: [100], tree: [13] })).toThrow('carries no kill timings')
-    expect(() => killTimings(end, { ...watch, exits: { 13: null } }, { overlays: [100], tree: [13] })).toThrow('did not see every overlay window destroyed')
-    expect(() => killTimings(end, watch, { overlays: [], tree: [13] })).toThrow('did not see every overlay window destroyed')
+    expect(() => killTimings({}, watch, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('carries no kill timings')
+    expect(() => killTimings(end, { ...watch, exits: { 13: null } }, { overlays: [100], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
+    expect(() => killTimings(end, watch, { overlays: [], tree: [13], triggerAtMs: 0 })).toThrow('did not see every overlay window destroyed')
+  })
+})
+
+describe('desktop steps: the kill watch\'s arming and the crash', () => {
+  it('read the kill watch\'s armed line, place epoch times on its clock, and fail on what was gone at its first poll', () => {
+    const armed = { armed: true, startedAt: 1796477846178.25, clickPoint: null }
+    expect(armedOrThrow(armed)).toBe(armed)
+    expect(onWatchClock(armed, 1796477846190.31)).toBe(12.1)
+    expect(() => armedOrThrow({ armed: false, gone: { hwnds: [100], pids: [] } })).toThrow('already gone at its first poll {"hwnds":[100],"pids":[]}')
+    expect(() => armedOrThrow(null)).toThrow('was not armed')
   })
 
   it('time each overlay window and process after DM main\'s exit and name what outlived the crash bound', () => {
-    const watch = { windows: { 100: 41 }, exits: { 1: 40, 13: 45.5, 12: 1100, 15: null }, alreadyGone: [16] }
-    const timings = crashTimings(watch, { appPid: 1, overlays: [100], pids: [13, 12, 15, 16] })
-    expect(timings).toEqual({ mainExitedAtMs: 40, windows: { 100: 1 }, processes: { 13: 5.5, 12: 1060, 15: null } })
+    const watch = { windows: { 100: 41 }, exits: { 1: 40, 13: 45.5, 12: 1100, 15: null } }
+    const timings = crashTimings(watch, { appPid: 1, overlays: [100], pids: [13, 12, 15], killAtMs: 2.5 })
+    expect(timings).toEqual({ killAtMs: 2.5, mainExitedAtMs: 40, mainExitedAfterKillMs: 37.5, windows: { 100: 1 }, processes: { 13: 5.5, 12: 1060, 15: null } })
     expect(crashMisses(timings)).toEqual([
       'process 12 was gone only 1060 ms after DM main exited (bound 1000 ms)', 'process 15 was never seen gone after DM main exited (bound 1000 ms)'
     ])
-    expect(() => crashTimings({ windows: {}, exits: { 1: null }, alreadyGone: [] }, { appPid: 1, overlays: [], pids: [] })).toThrow('was not seen to exit')
+    expect(() => crashTimings({ windows: {}, exits: { 1: null } }, { appPid: 1, overlays: [], pids: [], killAtMs: 0 })).toThrow('was not seen to exit')
+  })
+
+  it('end only the crash step\'s own processes the watch never saw exit that still run', () => {
+    const alive = (pid) => pid !== 16
+    expect(crashSurvivors([13, 15, 16], { exits: { 13: 4.2, 15: null } }, alive)).toEqual([15])
+    expect(crashSurvivors([13, 16], null, alive)).toEqual([13])
   })
 })
 
@@ -1552,7 +1593,7 @@ describe('desktop steps: fixture, refusals and the helper\'s process ops', () =>
     expect(unrefused({ a: refused, b: { ok: false, error: { code: 'invalid_input' } }, c: { ok: true, data: null }, d: { thrown: 'x' } }).map((entry) => entry.name)).toEqual(['b', 'c', 'd'])
   })
 
-  it.runIf(process.platform === 'win32')('the UI Automation helper lists a process tree with no command line and times a kill on one clock', async () => {
+  it.runIf(process.platform === 'win32')('the UI Automation helper lists a process tree with no command line, refuses to arm on a gone pid and times a kill on one clock', async () => {
     const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'e2e-native-dialog.ps1')], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const lines = []
     const waiting = []
@@ -1560,7 +1601,7 @@ describe('desktop steps: fixture, refusals and the helper\'s process ops', () =>
       lines.push(...chunk.split(/\r?\n/).filter(Boolean))
       while (lines.length > 0 && waiting.length > 0) waiting.shift()(JSON.parse(lines.shift()))
     })
-    const next = () => new Promise((resolveLine) => waiting.push(resolveLine))
+    const next = () => (lines.length > 0 ? Promise.resolve(JSON.parse(lines.shift())) : new Promise((resolveLine) => waiting.push(resolveLine)))
     const ask = (request) => { const answer = next(); helper.stdin.write(`${JSON.stringify(request)}\n`); return answer }
     const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     try {
@@ -1568,8 +1609,15 @@ describe('desktop steps: fixture, refusals and the helper\'s process ops', () =>
       const tree = await ask({ op: 'tree', pid: process.pid })
       expect(tree.processes).toContainEqual(expect.objectContaining({ pid: victim.pid, ppid: process.pid, name: 'node.exe', kind: 'other' }))
       expect(JSON.stringify(tree)).not.toMatch(/setInterval|CommandLine/i)
-      const watch = await ask({ op: 'watchKill', hwnds: [], pids: [victim.pid, 0x7ffffff0], hide: null, kill: victim.pid, timeoutMs: 5000 })
-      expect(watch).toMatchObject({ ok: true, alreadyGone: [0x7ffffff0] })
+      const unarmed = ask({ op: 'watchKill', hwnds: [], pids: [victim.pid, 0x7ffffff0], hide: null, kill: null, click: null, timeoutMs: 5000 })
+      expect(await unarmed).toEqual({ armed: false, gone: { hwnds: [], pids: [0x7ffffff0] } })
+      expect(await next()).toEqual({ ok: true, aborted: true })
+      const before = performance.timeOrigin + performance.now()
+      const armed = await ask({ op: 'watchKill', hwnds: [], pids: [victim.pid], hide: null, kill: victim.pid, click: null, timeoutMs: 5000 })
+      expect(armed).toMatchObject({ armed: true, clickPoint: null })
+      expect(armed.startedAt).toBeGreaterThan(before - 1)
+      const watch = await next()
+      expect(watch).toMatchObject({ ok: true, startedAt: armed.startedAt })
       expect(watch.exits[String(victim.pid)]).toBeGreaterThanOrEqual(0)
       expect(watch.exits[String(victim.pid)]).toBeLessThan(watch.elapsedMs + 0.001)
     } finally {

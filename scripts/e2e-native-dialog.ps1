@@ -13,11 +13,16 @@
 #                               would; answers the epoch ms right after the call
 #   {"op":"activate","pid":P,"x":X,"y":Y}  one SendInput left click at physical point X,Y, only when the window under
 #                               it is P's, so P's window becomes the foreground window; answers the foreground pid
-#   {"op":"watchKill","hwnds":[..],"pids":[..],"hide":{"pid":P,"hwnd":H}|null,"kill":P|null,"timeoutMs":M}
-#                               opens a handle on each pid, then at time 0 hides window H of P or terminates pid P
-#                               (either only when named), and spins until every listed window is destroyed and every
-#                               listed pid has exited, or M ms pass. Answers when each was first seen gone, in ms
-#                               after time 0 on one high-resolution clock (null: never), and the pids already gone
+#   {"op":"watchKill","hwnds":[..],"pids":[..],"hide":{"pid":P,"hwnd":H}|null,"kill":P|null,
+#    "click":{"pid":P,"hwnd":H,"x":X,"y":Y}|null,"timeoutMs":M}
+#                               opens a handle on each pid and polls each once: when every window and pid is there it
+#                               writes an armed line {"armed":true,"startedAt":epoch ms} (time 0, a precise system
+#                               time), then at time 0 hides window H of P, terminates pid P or sends one left click at
+#                               client point X,Y of P's top-level window H (each only when named), and spins until
+#                               every listed window is destroyed and every listed pid has exited, or M ms pass. When a
+#                               window or pid is already gone it writes {"armed":false,"gone":{...}} and acts on
+#                               nothing. Answers when each was first seen gone, in ms after time 0 on one
+#                               high-resolution clock (null: never)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -40,13 +45,21 @@ public static class E2eNative {
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+  [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long fileTime);
   [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public MouseInput mi; }
   [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
   public static uint OwnerOf(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+  // The system time in epoch ms to a tenth of a microsecond, so a time 0 maps onto other processes' epoch clocks.
+  public static double PreciseNowMs() { long fileTime; GetSystemTimePreciseAsFileTime(out fileTime); return (fileTime - 116444736000000000L) / 10000.0; }
   public static uint Click(int x, int y) {
     SetCursorPos(x, y);
+    return Press();
+  }
+  // A left button down and up where the cursor is.
+  public static uint Press() {
     Input[] inputs = new Input[2];
     inputs[0].type = 0; inputs[0].mi.dwFlags = 0x0002;
     inputs[1].type = 0; inputs[1].mi.dwFlags = 0x0004;
@@ -54,25 +67,43 @@ public static class E2eNative {
   }
 }
 // The kill watch's spin, compiled for sub-millisecond polling and run on its own MTA thread: this script's thread is a
-// UI Automation client in a single-threaded apartment, so it waits in Thread.Join (a pumping wait) instead of spinning
-// without pumping messages. Times are ms after time 0 on one Stopwatch; -1 means never.
+// UI Automation client in a single-threaded apartment, so it waits in WaitOne and Thread.Join (pumping waits) instead
+// of spinning without pumping messages. The spin first polls every window and process once: anything already gone
+// leaves the watch unarmed, and it acts on nothing. Armed, it reads time 0 (StartedAt, a precise system time) and
+// lets the caller write its armed line while it acts and spins. Times are ms after time 0 on one Stopwatch; -1 means
+// never.
 public sealed class E2eKillWatch {
   public double[] WindowsGone; public double[] Exits; public double ActionMs; public long Polls; public double ElapsedMs;
-  public static E2eKillWatch Run(long[] hwnds, System.Diagnostics.Process[] processes, long hideHwnd, int killIndex, int timeoutMs) {
+  public bool Armed; public double StartedAt; public long[] GoneWindows = new long[0]; public int[] GoneIndexes = new int[0];
+  System.Threading.Thread thread;
+  readonly System.Threading.ManualResetEvent polled = new System.Threading.ManualResetEvent(false);
+  // Starts the watch and returns once its first poll is done (and, when armed, its time 0 read).
+  public static E2eKillWatch Start(long[] hwnds, System.Diagnostics.Process[] processes, long hideHwnd, int killIndex, bool click, int timeoutMs) {
     var watch = new E2eKillWatch();
     watch.WindowsGone = new double[hwnds.Length]; watch.Exits = new double[processes.Length];
     for (int i = 0; i < hwnds.Length; i++) watch.WindowsGone[i] = -1;
     for (int i = 0; i < processes.Length; i++) watch.Exits[i] = -1;
-    var thread = new System.Threading.Thread(() => watch.Spin(hwnds, processes, hideHwnd, killIndex, timeoutMs));
-    thread.SetApartmentState(System.Threading.ApartmentState.MTA);
-    thread.Start();
-    thread.Join();
+    watch.thread = new System.Threading.Thread(() => watch.Spin(hwnds, processes, hideHwnd, killIndex, click, timeoutMs));
+    watch.thread.SetApartmentState(System.Threading.ApartmentState.MTA);
+    watch.thread.Start();
+    watch.polled.WaitOne();
     return watch;
   }
-  void Spin(long[] hwnds, System.Diagnostics.Process[] processes, long hideHwnd, int killIndex, int timeoutMs) {
+  public void Finish() { thread.Join(); }
+  void Spin(long[] hwnds, System.Diagnostics.Process[] processes, long hideHwnd, int killIndex, bool click, int timeoutMs) {
+    var goneWindows = new System.Collections.Generic.List<long>();
+    var goneIndexes = new System.Collections.Generic.List<int>();
+    foreach (long hwnd in hwnds) if (!E2eNative.IsWindow(new IntPtr(hwnd))) goneWindows.Add(hwnd);
+    for (int i = 0; i < processes.Length; i++) if (processes[i].HasExited) goneIndexes.Add(i);
+    GoneWindows = goneWindows.ToArray(); GoneIndexes = goneIndexes.ToArray();
+    if (GoneWindows.Length > 0 || GoneIndexes.Length > 0) { polled.Set(); return; }
+    Armed = true;
+    StartedAt = E2eNative.PreciseNowMs();
     var clock = System.Diagnostics.Stopwatch.StartNew();
+    polled.Set();
     if (hideHwnd != 0) E2eNative.ShowWindow(new IntPtr(hideHwnd), 0);
     if (killIndex >= 0) processes[killIndex].Kill();
+    if (click) E2eNative.Press();
     ActionMs = clock.Elapsed.TotalMilliseconds;
     int pending = hwnds.Length + processes.Length;
     while (pending > 0 && clock.Elapsed.TotalMilliseconds < timeoutMs) {
@@ -219,10 +250,15 @@ function Activate-Window($request) {
   return @{ ok = $true; sent = $sent; clickedAt = (Now-Ms); foregroundPid = [int][E2eNative]::OwnerOf([E2eNative]::GetForegroundWindow()) }
 }
 
+function Write-Line($value) {
+  [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress -Depth 4))
+  [Console]::Out.Flush()
+}
+
 function Watch-Kill($request) {
-  $processes = @(); $ids = @(); $alreadyGone = @()
+  $processes = @(); $ids = @(); $goneIds = @()
   foreach ($id in @($request.pids)) {
-    try { $process = [System.Diagnostics.Process]::GetProcessById([int]$id); [void]$process.Handle; $processes += $process; $ids += [int]$id } catch { $alreadyGone += [int]$id }
+    try { $process = [System.Diagnostics.Process]::GetProcessById([int]$id); [void]$process.Handle; $processes += $process; $ids += [int]$id } catch { $goneIds += [int]$id }
   }
   $hwnds = [long[]]@($request.hwnds | ForEach-Object { [long]$_ })
   $hide = [long]0
@@ -232,12 +268,33 @@ function Watch-Kill($request) {
   }
   $kill = if ($null -ne $request.kill) { [array]::IndexOf($ids, [int]$request.kill) } else { -1 }
   if ($null -ne $request.kill -and $kill -lt 0) { throw "Process $($request.kill) is not a running listed process." }
-  $startedAt = Now-Ms
-  $watch = [E2eKillWatch]::Run($hwnds, [System.Diagnostics.Process[]]$processes, $hide, $kill, [int]$request.timeoutMs)
+  $click = $null -ne $request.click
+  $point = $null
+  if ($click) {
+    $window = [IntPtr][long]$request.click.hwnd
+    if ([E2eNative]::OwnerOf($window) -ne [uint32]$request.click.pid) { throw "Window $($request.click.hwnd) is not a window of process $($request.click.pid)." }
+    $point = New-Object E2eNative+Point
+    $point.X = [int]$request.click.x; $point.Y = [int]$request.click.y
+    [void][E2eNative]::ClientToScreen($window, [ref]$point)
+    $under = [E2eNative]::GetAncestor([E2eNative]::WindowFromPoint($point), 2)
+    if ($under -ne $window) { throw "The window at $($point.X),$($point.Y) is not window $($request.click.hwnd) (another window covers it)." }
+    [void][E2eNative]::SetCursorPos($point.X, $point.Y)
+  }
+  if ($goneIds.Count -gt 0) {
+    Write-Line @{ armed = $false; gone = @{ hwnds = @(); pids = @($goneIds) } }
+    return @{ ok = $true; aborted = $true }
+  }
+  $watch = [E2eKillWatch]::Start($hwnds, [System.Diagnostics.Process[]]$processes, $hide, $kill, $click, [int]$request.timeoutMs)
+  if (-not $watch.Armed) {
+    Write-Line @{ armed = $false; gone = @{ hwnds = @($watch.GoneWindows); pids = @($watch.GoneIndexes | ForEach-Object { $ids[$_] }) } }
+    return @{ ok = $true; aborted = $true }
+  }
+  Write-Line @{ armed = $true; startedAt = $watch.StartedAt; clickPoint = $(if ($click) { @{ x = $point.X; y = $point.Y } } else { $null }) }
+  $watch.Finish()
   $seen = { param($ms) if ($ms -lt 0) { $null } else { $ms } }
   $windows = @{}; for ($i = 0; $i -lt $hwnds.Length; $i++) { $windows[[string]$hwnds[$i]] = & $seen $watch.WindowsGone[$i] }
   $exits = @{}; for ($i = 0; $i -lt $ids.Length; $i++) { $exits[[string]$ids[$i]] = & $seen $watch.Exits[$i] }
-  return @{ ok = $true; startedAt = $startedAt; actionMs = $watch.ActionMs; windows = $windows; exits = $exits; alreadyGone = @($alreadyGone)
+  return @{ ok = $true; startedAt = $watch.StartedAt; actionMs = $watch.ActionMs; windows = $windows; exits = $exits
     polls = $watch.Polls; elapsedMs = $watch.ElapsedMs }
 }
 
@@ -265,8 +322,7 @@ function Handle($request) {
   }
 }
 
-[Console]::Out.WriteLine((@{ ready = $true } | ConvertTo-Json -Compress))
-[Console]::Out.Flush()
+Write-Line @{ ready = $true }
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   if ($line.Trim() -eq '') { continue }
   try {
@@ -274,6 +330,5 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   } catch {
     $answer = @{ ok = $false; error = $_.Exception.Message }
   }
-  [Console]::Out.WriteLine(($answer | ConvertTo-Json -Compress -Depth 4))
-  [Console]::Out.Flush()
+  Write-Line $answer
 }
