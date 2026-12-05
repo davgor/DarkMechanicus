@@ -99,13 +99,17 @@ function createTarget(world: { root: string; layout: RepoLayout; git: GitAdapter
   }
 }
 
-/** A temporary repository with `main` checked out and the source's project record committed. */
-export function createTargetedWorld(): TargetedWorld {
+/**
+ * A temporary repository with `main` checked out and the source's project record committed. With `member`, the
+ * project sits in that subfolder of the git work tree and has no `.git` of its own, as a Forge World member does.
+ */
+export function createTargetedWorld(options: { member?: string } = {}): TargetedWorld {
   const scratch = scratchDir('dm-perf-dm-961-')
-  const root = join(scratch.path, 'repo')
-  mkdirSync(root)
-  gitIn(root, 'init', '-q', '-b', 'main')
-  gitIn(root, 'config', 'core.autocrlf', 'false')
+  const repo = join(scratch.path, 'repo')
+  const root = options.member === undefined ? repo : join(repo, options.member)
+  mkdirSync(root, { recursive: true })
+  gitIn(repo, 'init', '-q', '-b', 'main')
+  gitIn(repo, 'config', 'core.autocrlf', 'false')
   const layout = resolveLayout(root)
   const git = createGitAdapter(root)
   const source = createRepoEnv({ root: join(scratch.path, 'source-mem'), clock: createTestClock('2026-06-01T00:00:00.000Z') })
@@ -120,14 +124,14 @@ export function createTargetedWorld(): TargetedWorld {
   }
   mirror()
   const commit = (message = 'records'): string => {
-    gitIn(root, 'add', '-A')
-    gitIn(root, 'commit', '-q', '--allow-empty', '-m', message)
-    return gitIn(root, 'rev-parse', 'HEAD').trim()
+    gitIn(repo, 'add', '-A')
+    gitIn(repo, 'commit', '-q', '--allow-empty', '-m', message)
+    return gitIn(repo, 'rev-parse', 'HEAD').trim()
   }
   commit('project')
   return {
     root, layout, git, source, mirror, commit,
-    git_: (...args) => gitIn(root, ...args),
+    git_: (...args) => gitIn(repo, ...args),
     target: () => createTarget({ root, layout, git }, () => source.clock.nowIso()),
     cleanup: () => {
       scratch.cleanup()

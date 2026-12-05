@@ -2102,7 +2102,7 @@ function prepare(deps: ImporterDeps, full: boolean, only?: TrackedRecords): { co
   // File stamps and the persisted sync hash still validate each entry after an ordinary same-branch pull.
   deps.fileHashes.scope(deps.db, JSON.stringify([checkout, current, head?.detached ?? null]))
   // Asked before any file is read: a file changed after the status is reported by the next one.
-  const scope: ReconcileScope = only === undefined ? reconcileScope(deps, full) : { changes: { kind: 'targeted', ...only }, head: null, statusPaths: null }
+  const scope: ReconcileScope = only === undefined ? reconcileScope(deps, full, current) : { changes: { kind: 'targeted', ...only }, head: null, statusPaths: null }
   const records = scope.changes.kind === 'targeted' ? scope.changes : null
   const scan = scanRepository(deps, records)
   const plan = planImport(deps.db, scan, { projectId: project.projectId, machineId: deps.machineId })

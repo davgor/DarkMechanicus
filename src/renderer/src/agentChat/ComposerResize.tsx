@@ -5,7 +5,7 @@ import { usePersistentState } from '../app/usePersistentState'
  * The person's size for every GUI chat composer: the text area's height and the card's width (null: the reading
  * column's full width). It stays put while text is typed and sent; only the edge handles change it.
  */
-export interface ComposerSize {
+interface ComposerSize {
   height: number
   width: number | null
 }
@@ -17,7 +17,7 @@ export const DEFAULT_HEIGHT = 80
 export const MIN_HEIGHT = 32
 export const MIN_WIDTH = 280
 /** The text area grows to at most this share of the chat pane. */
-export const MAX_PANE_SHARE = 0.6
+const MAX_PANE_SHARE = 0.6
 /** The reading column's widest card (chatComposer.css). */
 const COLUMN_PX = 760
 /** The card's side margins together (chatComposer.css `calc(100% - 32px)`). */
@@ -51,7 +51,7 @@ function maxWidth(card: HTMLElement | null): number {
   return column > 0 ? Math.max(MIN_WIDTH, Math.min(COLUMN_PX, column - GUTTER_PX)) : Number.POSITIVE_INFINITY
 }
 
-export interface ComposerResize {
+interface ComposerResize {
   /** The composer card, whose width the right edge drags. */
   card: RefObject<HTMLFormElement>
   /** The text area, whose height the bottom edge drags. */
