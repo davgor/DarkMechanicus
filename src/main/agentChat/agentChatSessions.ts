@@ -1464,7 +1464,8 @@ class SessionManager {
     const dmClient = await this.step(entry, writeLaunchDmClient({
       userData: deps.userData, platform: deps.platform, kind: entry.protocol, chatId: chat.id, chatFolder: chat.folder, folder: input.cwd,
       generation: input.generation, cli: input.issued.cli, endpointId: input.issued.endpointId, reach: input.reach,
-      ...(chat.cultRole === undefined ? {} : { cultRole: chat.cultRole })
+      ...(chat.cultRole === undefined ? {} : { cultRole: chat.cultRole }),
+      ...(chat.parentChatId === undefined ? {} : { parentChatId: chat.parentChatId })
     }).then(async path => {
       if (path !== null && (entry.cancelled || this.closing)) { await removeDmClientDescriptor(path); throw new Error('The chat start was cancelled.') }
       if (path !== null) entry.dmClient = path

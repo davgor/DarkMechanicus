@@ -406,6 +406,17 @@ describe('writeLaunchDmClient: the one descriptor rule of terminal and GUI launc
     expect(readFileSync(path!, 'utf8')).not.toContain('grant-token')
   })
 
+  it('marks only a chat with no parent and no cult role as one that may summon', async () => {
+    const [shared] = pair()
+    const summon = async (overrides: Partial<LaunchDmClientOptions>): Promise<unknown> => {
+      const path = await writeLaunchDmClient(facts(shared, overrides))
+      return (JSON.parse(readFileSync(path!, 'utf8')) as { summon?: true }).summon
+    }
+    expect(await summon({})).toBe(true)
+    expect(await summon({ parentChatId: 'ch_parent' })).toBeUndefined()
+    expect(await summon({ cultRole: 'acolyte' })).toBeUndefined()
+  })
+
   it('writes the recovery-only descriptor with no mailbox but a desktop pipe, and none with neither', async () => {
     const [shared, direct] = pair()
     const path = await writeLaunchDmClient(facts(shared, { endpointId: null }))
