@@ -159,12 +159,14 @@ describe('DM-1240: Antigravity transcript (sample from the integration probe, do
     expect(detectHost(CLAUDE_MAIN.text)).toBe('claude_code')
     expect(detectHost('{"hello":1}\nnot json')).toBeNull()
   })
+})
 
-  const row = (step: number, sec: number, patch: Record<string, unknown>): Record<string, unknown> => ({ step_index: step, source: 'MODEL', status: 'DONE', created_at: new Date(T0 + sec * 1000).toISOString(), ...patch })
-  const call = (name: string, args: Record<string, string>) => ({ name, args })
-  const planner = (step: number, sec: number, calls: unknown[]): Record<string, unknown> => row(step, sec, { type: 'PLANNER_RESPONSE', model: 'm', input_tokens: 1, cache_read_tokens: 0, output_tokens: 1, tool_calls: calls })
-  const dm = (runId: string): unknown => call('run_command', { CommandLine: JSON.stringify(`dm call claim_ticket '{"runId":"${runId}"}'`) })
+const row = (step: number, sec: number, patch: Record<string, unknown>): Record<string, unknown> => ({ step_index: step, source: 'MODEL', status: 'DONE', created_at: new Date(T0 + sec * 1000).toISOString(), ...patch })
+const call = (name: string, args: Record<string, string>) => ({ name, args })
+const planner = (step: number, sec: number, calls: unknown[]): Record<string, unknown> => row(step, sec, { type: 'PLANNER_RESPONSE', model: 'm', input_tokens: 1, cache_read_tokens: 0, output_tokens: 1, tool_calls: calls })
+const dm = (runId: string): unknown => call('run_command', { CommandLine: JSON.stringify(`dm call claim_ticket '{"runId":"${runId}"}'`) })
 
+describe('DM-1240: Antigravity run links from tool calls', () => {
   it('links a run from a dm call answered by the next step, and not from a refused, errored, running or detached answer', () => {
     const link = (answer: Record<string, unknown> | null, gap = 0): number => {
       const lines = [planner(1, 0, [dm(RUN_A)]), ...(answer === null ? [] : [{ ...answer, step_index: 2 + gap }])]
@@ -183,7 +185,9 @@ describe('DM-1240: Antigravity transcript (sample from the integration probe, do
     const thread = readAntigravityTranscript(jsonl(lines)).threads[0]
     expect(thread?.runLinks).toEqual([{ at: T0 + 2000, runId: RUN_B }])
   })
+})
 
+describe('DM-1240: Antigravity claims and subagent threads', () => {
   it('binds a claim token from user input, once per attempt, and none when two attempts are named', () => {
     const user = (step: number, sec: number, content: string): Record<string, unknown> => row(step, sec, { type: 'USER_INPUT', source: 'USER_EXPLICIT', content })
     const one = readAntigravityTranscript(jsonl([user(0, 0, `<USER_REQUEST>claim ${ATTEMPT_A}.secretA</USER_REQUEST>`), user(1, 10, `again ${ATTEMPT_A}.secretA`)])).threads[0]
