@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ChatItem } from './chat'
 import { agentChanges, FILE_TOOLS } from './agentChanges'
 
@@ -97,3 +97,42 @@ function goldenCalls(protocol: string): ChatItem[] {
       { path: 'C:/Repo/a.ts', absolutePath: 'C:/Repo/a.ts', inFolder: false }
     ])
   })
+
+describe('agentChanges path edges', () => {
+  const AT = '2026-01-01T00:00:00.000Z'
+  const call = (id: string, name: string, input: Record<string, unknown>, threadId?: string): ChatItem =>
+    ({ id, at: AT, kind: 'tool_call', name, input, status: 'completed', resultSummary: null, ...(threadId === undefined ? {} : { threadId }) }) as ChatItem
+
+  it('ignores blank paths, keeps relative paths without a folder, and resolves escapes above the root', () => {
+    const items = [
+      call('a', 'Write', { file_path: '   ' }),
+      call('b', 'Edit', { file_path: 'lib/../../outside.ts' }),
+      call('c', 'Write', { file_path: 'src/new.ts' })
+    ]
+    expect(agentChanges(items, { kind: 'chat' }, null)).toEqual([
+      { path: 'src/new.ts', absolutePath: 'src/new.ts', inFolder: false, tool: 'Write', kind: 'written', count: 1 },
+      { path: '../outside.ts', absolutePath: '../outside.ts', inFolder: false, tool: 'Edit', kind: 'edited', count: 1 }
+    ])
+  })
+
+  it('merges drive-letter case variants and reports the folder root as dot', () => {
+    const items = [call('a', 'Edit', { file_path: 'C:/Repo/a.ts' }), call('b', 'Edit', { file_path: 'c:/repo/a.ts' }), call('c', 'Write', { file_path: 'C:/Repo' })]
+    const changes = agentChanges(items, { kind: 'chat' }, 'C:/Repo')
+    expect(changes.find((change) => change.path === 'a.ts')?.count).toBe(2)
+    expect(changes.find((change) => change.path === '.')?.inFolder).toBe(true)
+  })
+
+  it('collects a thread through every child thread spawned under it', () => {
+    const threadItem = (id: string, threadId?: string): ChatItem =>
+      ({ id, at: AT, kind: 'thread', parentItemId: null, label: id, state: 'running', ...(threadId === undefined ? {} : { threadId }) }) as ChatItem
+    const items = [
+      threadItem('t1'),
+      threadItem('t2', 't1'),
+      threadItem('t3', 't1'),
+      call('a', 'Edit', { file_path: '/repo/one.ts' }, 't2'),
+      call('b', 'Edit', { file_path: '/repo/two.ts' }, 't3'),
+      call('c', 'Edit', { file_path: '/repo/other.ts' }, 't9')
+    ]
+    expect(agentChanges(items, { kind: 'thread', threadId: 't1' }, null).map((change) => change.path)).toEqual(['/repo/two.ts', '/repo/one.ts'])
+  })
+})

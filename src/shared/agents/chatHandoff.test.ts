@@ -94,3 +94,16 @@ describe('buildHandoff edges', () => {
     expect(text).not.toContain('- skip')
   })
 })
+
+describe('buildHandoff targets and to-do shapes', () => {
+  it('names a tool by its name when its target is blank, and reads to-dos without status or content', () => {
+    const items: ChatItem[] = [
+      { id: 'a', at: AT, kind: 'tool_call', name: 'Bash', input: { command: '   ' }, status: 'completed', resultSummary: null },
+      { id: 'b', at: AT, kind: 'tool_call', name: 'TodoWrite', input: { todos: [{ content: 'no status' }, { content: 5 }, 'bare'] }, status: 'completed', resultSummary: null }
+    ]
+    const text = buildHandoff(items)!
+    expect(text).toContain('Tool Bash\n')
+    expect(text).toContain('Open to-dos:\n- no status')
+    expect(text).not.toContain('bare')
+  })
+})
