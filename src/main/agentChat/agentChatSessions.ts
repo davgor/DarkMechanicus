@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { DomainError } from '../../core/errors'
 import { inspectImageBytes } from '../../core/attachments/intake'
-import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
+import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
 import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
@@ -18,7 +18,7 @@ import type { SitePromptEvent } from '../browser/browserHost'
 import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
-import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
+import { ompSessionId, writeOmpFiles, type OmpFiles } from '../terminals/ompSession'
 import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
@@ -28,9 +28,10 @@ import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCode
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
+import { desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
-import type { ToolResultBlob, TurnImage } from './toolResultImages'
+import type { TurnImage } from './toolResultImages'
 
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'agentFor' | 'folders' | 'checkAuth' | 'currentCodexPath' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
@@ -42,7 +43,7 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   terminalOwner(ref: ChatRef): string | null
   /** Stops only that owner generation and waits for process close, tree cleanup and grant revocation. */
   stopTerminal(ref: ChatRef, generation: string): Promise<void>
-  push(event: AgentChatEvent): void
+  push(event: ChatEvent): void
   timers?: { repeat(callback: () => void, ms: number): () => void }
   now?: () => string
   startProcess?: typeof startAgentProcess
@@ -69,6 +70,26 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   chatImages: Pick<ChatImages, 'put' | 'putToolImage' | 'read' | 'path'>
   /** Dark Mechanicus's version, as a Codex launch names its client in `initialize`. */
   appVersion: string
+  /** True while the chat holds desktop control (`desktopControl.ts`): a switch to the terminal is refused then. */
+  holdsDesktopControl?: (chatId: string) => boolean
+  /**
+   * Desktop control's one kill (`desktopControl.ts`) when `selects` picks the controlling chat; resolves once control
+   * is off. Each stop, delete, untrack, agent removal and quit calls it before anything else stops the chat's process.
+   */
+  endDesktopControl?: (reason: ChatEndReason, selects: (chat: ChatRecord) => boolean) => Promise<void>
+}
+
+/** Why a chat path ended desktop control: a chat stop or delete, an untrack, an agent's removal, or quit (D §6.3). */
+export type ChatEndReason = 'chat-stop' | 'chat-delete' | 'untrack' | 'agent-removed' | 'quit'
+
+/**
+ * A desktop-control launch, built only by `desktopControl.ts`: `writeOverlay` writes the chat's OMP files with the
+ * computer-use overlay (and makes `tempDir`), and the launch's `TEMP`/`TMP` name `tempDir`. Every other start writes
+ * the default overlay, so a later launch of the same chat comes back with computer use off.
+ */
+export interface ComputerLaunch {
+  writeOverlay(role: ChatRecord['role']): Promise<OmpFiles>
+  tempDir: string
 }
 
 /**
@@ -81,8 +102,14 @@ export function startsNewCodexThread(chat: Pick<ChatRecord, 'sessionStarted' | '
 type ConfirmTerminalStop = (chat: ChatRecord) => Promise<boolean>
 /** What `start` answers: the chat's snapshot, or that its terminal owns it. */
 export type StartResult = AgentChatSnapshot | { code: 'busy_elsewhere' }
+/** A chat's desktop control end that needs the person (its reason), or `null` once its control starts again. */
+interface DesktopControlEnd { folder: string | null; chatId: string; reason: string | null }
 export interface AgentChatSessions {
-  start(ref: ChatRef, options?: { firstMessage?: string }): Promise<StartResult>
+  /**
+   * `computer`: a desktop-control launch of a Skitarii chat (`ComputerLaunch`), refused `busy` while the chat's process
+   * runs or starts, so the computer overlay never stands in for a launch already under way.
+   */
+  start(ref: ChatRef, options?: { firstMessage?: string; computer?: ComputerLaunch }): Promise<StartResult>
   /**
    * A user turn, with the ids of images staged for this chat (`stageImage`). An id this chat does not hold refuses
    * `invalid_input` before anything is written or stored; the turn's item names the images, never their bytes.
@@ -95,11 +122,17 @@ export interface AgentChatSessions {
   snapshot(ref: ChatRef): AgentChatSnapshot
   /**
    * Every queued prompt of the folder's live GUI chats (null: project-less chats), head first per chat, then each of
-   * the folder's chats' pending browser origin prompt (`siteChanged`); never tool input.
+   * the folder's chats' pending browser origin prompt (`siteChanged`) and desktop-control end (`desktopControlEnded`);
+   * never tool input.
    */
   attention(folder: string | null): AttentionItem[]
   /** A chat's pending browser origin prompt changed (`BrowserHost`): its attention list is pushed again. */
   siteChanged(event: SitePromptEvent): void
+  /**
+   * A chat's desktop control ended without the person (`reason`), or started again (`null`, clearing that end): its
+   * attention list is pushed again with or without the `desktop_control` item.
+   */
+  desktopControlEnded(event: DesktopControlEnd): void
   /**
    * A live terminal switches to the GUI only after `confirmTerminalStop` (Main-only, per call) resolves true for the
    * same owner generation; omitted, it refuses `busy`. Nothing renderer-supplied can stand in for it.
@@ -110,7 +143,7 @@ export interface AgentChatSessions {
    * Asks the chat's live OMP process `type` over its RPC stdin and resolves with the reply's `data` (rejecting on a
    * failed reply, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, initialized OMP process.
    */
-  ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null
   /**
    * Lists the chat's live Codex models (`model/list`, every page) and resolves with Codex's raw `Model` objects
    * (rejecting on a refusal, exit, stop or `OMP_REQUEST_TIMEOUT_MS`). Null when the chat has no live, ready Codex thread.
@@ -158,6 +191,13 @@ export interface AgentChatSessions {
   /** True while the chat's GUI process runs (from spawn until its exit). */
   isRunning(chatId: string): boolean
   /**
+   * Keeps a desktop-control screenshot (`desktopScreens.ts`) as a tool image of the running process's `eval` item: the
+   * one still running, else the latest (the call can end before its file is read). Stored and capped like every tool
+   * image, so the item names it by id only; bytes the intake refuses are dropped and the item notes it. False, and
+   * nothing kept, when no process runs or it has no `eval` item.
+   */
+  addComputerScreen(chatId: string, bytes: Uint8Array): boolean
+  /**
    * Adds a grant issued while the chat runs (a cult petition's) to its running process, so it is renewed with the
    * others and revoked when the process ends. False, and nothing held, when none runs on or it is being stopped.
    */
@@ -197,6 +237,8 @@ interface Entry {
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
   dmClient?: string
   release?: () => void
+  /** This launch writes the computer-use overlay (`ComputerLaunch`); unset for every other launch. */
+  computer?: ComputerLaunch
   cancelled: boolean
   cancel(): void
   cancellation: Promise<never>
@@ -222,6 +264,8 @@ interface Entry {
 }
 type ToolCallItem = Extract<ChatItem, { kind: 'tool_call' }>
 interface HeldToolImages { images: NonNullable<ToolCallItem['images']>; invalid: boolean }
+/** Image bytes for one tool_call item: a tool result's lifted image or a desktop-control screenshot. */
+interface ToolImageBytes { itemId: string; bytes: Uint8Array }
 /** Transcript items hold at most 8 images (`chat.ts`). */
 const IMAGES_PER_ITEM = 8
 const INVALID_IMAGE_NOTE = 'image not shown (invalid)'
@@ -313,6 +357,9 @@ class SessionManager {
   private readonly entries = new Map<string, Entry>()
   /** Each chat's pending browser origin prompt, by chat id, as `siteChanged` last reported it. */
   private readonly sites = new Map<string, Extract<SitePromptEvent, { kind: 'site' }>>()
+  /** Each chat's last desktop-control end that needs the person, by chat id, as `desktopControlEnded` reported it. */
+  private readonly desktopEnds = new Map<string, { folder: string | null; chatId: string; reason: string; id: string }>()
+  private desktopEndCount = 0
   private readonly callsignStates = new Map<string, Callsigns>()
   /** Ticket-key lookups per folder and attempt, and their settled values. */
   private readonly ticketKeys = new Map<string, Promise<string | null>>()
@@ -388,30 +435,44 @@ class SessionManager {
   attention(folder: string | null): AttentionItem[] {
     const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder)
     const ids = new Set(live.map(entry => entry.chat.id))
-    const sitesOnly = [...this.sites.values()].filter(site => site.folder === folder && !ids.has(site.chatId))
-    return [...live.flatMap(entry => this.attentionOf(entry)), ...sitesOnly.flatMap(site => this.siteItems(site.chatId))]
+    const chatOnly = new Set([...this.sites.values(), ...this.desktopEnds.values()]
+      .filter(item => item.folder === folder && !ids.has(item.chatId)).map(item => item.chatId))
+    return [...live.flatMap(entry => this.attentionOf(entry)), ...[...chatOnly].flatMap(chatId => this.chatItems(chatId))]
   }
   siteChanged(event: SitePromptEvent): void {
     if (event.kind === 'site') this.sites.set(event.chatId, event)
     else if (!this.sites.delete(event.chatId)) return
-    const entry = this.entries.get(event.chatId)
-    if (entry !== undefined) this.pushAttention(entry)
-    else this.deps.push({ type: 'attention', folder: event.folder, chatId: event.chatId, items: this.siteItems(event.chatId) })
+    this.pushChatItems(event)
   }
-  /** The entry's queue, head `shown`, then its site prompt: masked, bounded titles and never tool input, prompt detail or options. */
+  desktopControlEnded(event: DesktopControlEnd): void {
+    if (event.reason !== null) this.desktopEnds.set(event.chatId, { folder: event.folder, chatId: event.chatId, reason: event.reason, id: `desktop-control:${++this.desktopEndCount}` })
+    else if (!this.desktopEnds.delete(event.chatId)) return
+    this.pushChatItems(event)
+  }
+  /** The chat's whole attention list again after one of its chat-level items changed. */
+  private pushChatItems(ref: { folder: string | null; chatId: string }): void {
+    const entry = this.entries.get(ref.chatId)
+    if (entry !== undefined) this.pushAttention(entry)
+    else this.deps.push({ type: 'attention', folder: ref.folder, chatId: ref.chatId, items: this.chatItems(ref.chatId) })
+  }
+  /** The entry's queue, head `shown`, then its chat-level items: masked, bounded titles and never tool input, prompt detail or options. */
   private attentionOf(entry: Entry): AttentionItem[] {
     return [...mask((entry.prompts?.queue() ?? []).map((prompt, index) => ({
       chatId: entry.chat.id, promptId: prompt.id, kind: prompt.kind, threadId: prompt.threadId, callsign: prompt.callsign,
       arbitration: prompt.arbitration.state, title: mask(prompt.title).slice(0, 200), shown: index === 0
-    }))), ...this.siteItems(entry.chat.id)]
+    }))), ...this.chatItems(entry.chat.id)]
   }
-  /** The chat's pending origin prompt as an item: always shown, never arbitrated, on the chat's own row, titled by its masked origin. */
-  private siteItems(chatId: string): AttentionItem[] {
-    const site = this.sites.get(chatId)
-    return site === undefined ? [] : [{
-      chatId, promptId: site.promptId, kind: 'site', threadId: null, callsign: null, arbitration: 'off',
-      title: mask(site.origin).slice(0, 200), shown: true
-    }]
+  /**
+   * The chat's own items, always shown, never arbitrated and on its own row: its pending origin prompt titled by the
+   * masked origin, then its desktop control's last end that needs the person.
+   */
+  private chatItems(chatId: string): AttentionItem[] {
+    const site = this.sites.get(chatId), end = this.desktopEnds.get(chatId)
+    const chatItem = { chatId, threadId: null, callsign: null, arbitration: 'off', shown: true } as const
+    return [
+      ...site === undefined ? [] : [{ ...chatItem, promptId: site.promptId, kind: 'site' as const, title: mask(site.origin).slice(0, 200) }],
+      ...end === undefined ? [] : [{ ...chatItem, promptId: end.id, kind: 'desktop_control' as const, title: desktopEndText(end.reason).slice(0, 200) }]
+    ]
   }
   /** Pushes the entry's attention list whenever it differs from the one last pushed; `[]` once it empties. */
   private pushAttention(entry: Entry): void {
@@ -559,7 +620,7 @@ class SessionManager {
   private codexLive(entry: Entry | undefined): entry is Entry {
     return entry?.process !== undefined && entry.protocol === 'codex' && entry.codex.ready && !entry.cancelled && !entry.ending
   }
-  ompRequest(ref: ChatRef, type: 'get_available_models'): Promise<unknown> | null {
+  ompRequest(ref: ChatRef, type: 'get_available_models' | 'get_state' | 'computer_status'): Promise<unknown> | null {
     const entry = this.entries.get(this.chatFor(ref).id)
     return this.ompLive(entry) ? this.request(entry, { type, id: randomUUID() }) : null
   }
@@ -807,7 +868,7 @@ class SessionManager {
       if (event.type === 'thread_claim') this.claim(entry, event)
       else this.settleRequest(entry, event)
     }
-    this.storeToolImages(entry, result.blobs)
+    this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
     // A submitted ask form's answer to OMP's next request of it (`ompAskForm.ts`).
     this.write(entry, result.lines)
     let frame: unknown
@@ -837,7 +898,7 @@ class SessionManager {
     for (const event of result.events) this.emit(entry, event)
     entry.prompts?.update(this.stampedPrompts(entry))
     for (const claim of result.internalEvents) this.claim(entry, claim)
-    this.storeToolImages(entry, result.blobs)
+    this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
     if (entry.claude.initialized) entry.admit()
     else if (result.events.some(event => event.type === 'status' && event.status === 'failed')) {
       entry.rejectReady(new Error('The agent rejected protocol initialization.'))
@@ -861,20 +922,21 @@ class SessionManager {
     if (failed?.type === 'status') entry.rejectReady(new Error(failed.detail ?? 'Codex refused to start the thread.'))
   }
   /**
-   * Keeps each tool-result image in the chat's image store, in arrival order, then upserts its tool_call item (as last
-   * shown) with the image. A blob the store refuses is dropped, and the item notes it.
+   * Keeps each tool image (a tool result's, or a desktop-control screenshot) in the chat's image store, in arrival
+   * order, then upserts its tool_call item (as last shown) with the image. Bytes the store refuses are dropped, and the
+   * item notes it.
    */
-  private storeToolImages(entry: Entry, blobs: readonly ToolResultBlob[]): void {
-    if (!blobs.length) return
+  private storeToolImages(entry: Entry, images: readonly ToolImageBytes[]): void {
+    if (!images.length) return
     const ref = imagesRef(entry.chat)
     entry.imageWork = this.tracked((entry.imageWork ?? Promise.resolve()).then(async () => {
       const touched = new Set<string>()
-      for (const blob of blobs) {
-        const held = entry.toolImages.get(blob.itemId) ?? { images: [], invalid: false }
-        entry.toolImages.set(blob.itemId, held)
-        touched.add(blob.itemId)
+      for (const image of images) {
+        const held = entry.toolImages.get(image.itemId) ?? { images: [], invalid: false }
+        entry.toolImages.set(image.itemId, held)
+        touched.add(image.itemId)
         if (held.images.length >= IMAGES_PER_ITEM) continue
-        try { held.images.push(await this.deps.chatImages.putToolImage(ref, Buffer.from(blob.base64, 'base64'))) }
+        try { held.images.push(await this.deps.chatImages.putToolImage(ref, image.bytes)) }
         catch { held.invalid = true }
       }
       if (this.deleting.has(entry.chat.id) || this.deps.store.getChat(entry.chat) === null) return
@@ -977,7 +1039,9 @@ class SessionManager {
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
     // Codex needs no settings or extension files: its containment is on argv and its instructions go over the protocol.
     if (entry.protocol === 'codex') return paths
-    return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
+    // Only a desktop-control launch writes the computer-use overlay; every other start rewrites the default one.
+    const overlay = entry.computer ? entry.computer.writeOverlay(chat.role) : writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })
+    return { ...paths, omp: { ...await this.step(entry, overlay), extension: deps.ompExtension } }
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this
@@ -1027,7 +1091,9 @@ class SessionManager {
       : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
-      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
+      newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }),
+      // Only a desktop-control launch has one: its TEMP and TMP name the computer folder its overlay writer made.
+      computer: entry.computer })
   }
   private spawn(entry: Entry, spec: AgentChatLaunchSpec): void {
     entry.todos.clear()
@@ -1152,16 +1218,26 @@ class SessionManager {
       try { listener(chatId) } catch { /* A listener's failure is its own. */ }
     }
   }
-  async start(ref: ChatRef, options: { firstMessage?: string } = {}): Promise<StartResult> {
+  /** A desktop-control launch is a Skitarii chat's own fresh launch: never one already starting or running. */
+  private assertComputerLaunch(chat: ChatRecord, computer: ComputerLaunch | undefined, reserved: Entry | undefined, previous: Entry | undefined): void {
+    if (computer === undefined) return
+    if (this.deps.agentFor(chat.agent)?.kind !== 'omp') throw new DomainError('unsupported_agent', 'Desktop control is for Skitarii (OMP) chats only.')
+    if (reserved !== undefined || (previous?.process !== undefined && !previous.ending && !previous.cancelled)) {
+      throw new DomainError('busy', 'The chat is already starting or running.')
+    }
+  }
+  async start(ref: ChatRef, options: { firstMessage?: string; computer?: ComputerLaunch } = {}): Promise<StartResult> {
     const chat = this.chatFor(ref)
     this.assertGuiCapable(chat)
     if (this.deps.terminalLive(chat)) return { code: 'busy_elsewhere' }
     this.assertOpen(chat)
     const reserved = this.startingEntries.get(chat.id)
-    if (reserved?.starting) return reserved.starting
     const previous = this.entries.get(chat.id)
+    this.assertComputerLaunch(chat, options.computer, reserved, previous)
+    if (reserved?.starting) return reserved.starting
     if (previous?.process && !previous.ending && !previous.cancelled) return this.snapshot(chat)
     const entry = newEntry(chat, previous)
+    entry.computer = options.computer
     this.startingEntries.set(chat.id, entry)
     // Reserve before yielding or publishing, but retain the old owner until its cleanup completes.
     entry.starting = this.beginStart(entry, previous, options.firstMessage).finally(() => {
@@ -1300,6 +1376,10 @@ class SessionManager {
   private assertSurfaceAllowed(chat: ChatRecord, surface: 'gui' | 'terminal'): void {
     // A cult member's surface is its supervisor's (`cultMemberHost.ts`): the person never moves it either way.
     if (chat.cultRunId !== undefined) throw new DomainError('cult_member_surface', 'A cult member runs where its cult supervisor started it.')
+    // The terminal would launch OMP outside desktop control's overlay and kill paths (design D §3.3).
+    if (surface === 'terminal' && this.deps.holdsDesktopControl?.(chat.id) === true) {
+      throw new DomainError('busy', 'The chat holds desktop control; stop desktop control before switching to the terminal.')
+    }
     this.assertOpen(chat)
     if (this.confirming.has(chat.id)) throw new DomainError('busy', 'A surface switch is already awaiting confirmation.')
     const agent = this.deps.agentFor(chat.agent)
@@ -1372,11 +1452,20 @@ class SessionManager {
     }
   }
   async stop(ref: ChatRef): Promise<void> {
-    const id = this.chatFor(ref).id
+    await this.stopChat(this.chatFor(ref), 'chat-stop')
+  }
+  /** Desktop control's kill of the chats `selects` picks, started before any graceful stop (D §6.3). */
+  private endDesktopControl(reason: ChatEndReason, selects: (chat: ChatRecord) => boolean): Promise<void> {
+    return this.deps.endDesktopControl?.(reason, selects) ?? Promise.resolve()
+  }
+  private async stopChat(chat: ChatRecord, reason: ChatEndReason): Promise<void> {
+    const id = chat.id
+    const killing = this.endDesktopControl(reason, selected => selected.id === id)
     const entries = new Set([this.entries.get(id), this.startingEntries.get(id)])
     const stopping = [...entries].filter((entry): entry is Entry => entry !== undefined)
     await Promise.all(stopping.map(entry => this.stopEntry(entry)))
     await Promise.all(stopping.map(entry => entry.starting))
+    await killing
   }
   /** `AgentChatSessions.endChat`: by id, so a member whose record is already gone is still ended. */
   async endChat(chatId: string, options: { force: boolean }): Promise<void> {
@@ -1399,6 +1488,20 @@ class SessionManager {
   generationOf(chatId: string): string | null { return this.running(chatId)?.generation ?? null }
   pidOf(chatId: string): number | null { return this.running(chatId)?.process?.pid ?? null }
   isRunning(chatId: string): boolean { return this.running(chatId) !== null }
+  addComputerScreen(chatId: string, bytes: Uint8Array): boolean {
+    const entry = this.running(chatId)
+    if (entry === null) return false
+    let latest: ToolCallItem | undefined, running: ToolCallItem | undefined
+    for (const item of entry.toolCalls.values()) {
+      if (item.name !== 'eval') continue
+      latest = item
+      if (item.status === 'running') running = item
+    }
+    const item = running ?? latest
+    if (item === undefined) return false
+    this.storeToolImages(entry, [{ itemId: item.id, bytes }])
+    return true
+  }
   attachGrant(chatId: string, grantId: string): boolean {
     const entry = this.running(chatId)
     if (entry === null || entry.cancelled) return false
@@ -1423,7 +1526,7 @@ class SessionManager {
     if (chat === null) return remove()
     this.deleting.add(chat.id)
     try {
-      await this.stop(chat)
+      await this.stopChat(chat, 'chat-delete')
       // A tool image still being kept lands before the chat's images are removed with it.
       await this.entries.get(chat.id)?.imageWork
       await remove(); this.entries.delete(chat.id); this.callsignStates.delete(chat.id)
@@ -1431,31 +1534,34 @@ class SessionManager {
     finally { this.deleting.delete(chat.id) }
   }
   /** Stops the processes and starts of the chats `selects` picks, and waits for their close and revocation. */
-  private async stopWhere(selects: (chat: ChatRecord) => boolean): Promise<void> {
+  private async stopWhere(selects: (chat: ChatRecord) => boolean, reason: ChatEndReason): Promise<void> {
+    const killing = this.endDesktopControl(reason, selects)
     const stopping = [...new Set([...this.entries.values(), ...this.startingEntries.values()])].filter(entry => selects(entry.chat))
     await Promise.all(stopping.map(entry => this.stopEntry(entry)))
     await Promise.all(stopping.map(entry => entry.starting))
+    await killing
   }
   async releaseFolder(folder: string, forget: () => unknown, relatedFolders: readonly string[] = []): Promise<void> {
     const affected = new Set([folder, ...relatedFolders])
     for (const path of affected) this.releasing.add(path)
     try {
-      await this.stopWhere(chat => chat.folder !== null && affected.has(chat.folder))
+      await this.stopWhere(chat => chat.folder !== null && affected.has(chat.folder), 'untrack')
       await forget()
     } finally {
       for (const path of affected) this.releasing.delete(path)
     }
   }
   endAgent(id: AgentId): Promise<void> {
-    return this.stopWhere(chat => chat.agent === id)
+    return this.stopWhere(chat => chat.agent === id, 'agent-removed')
   }
   dispose(): Promise<void> {
     if (this.disposing) return this.disposing
     this.closing = true
+    const killing = this.endDesktopControl('quit', () => true)
     const entries = [...new Set([...this.entries.values(), ...this.startingEntries.values()])]
     this.disposing = (async () => {
       // Each stop is bounded by `awaitCleanup`; one more bound over it would tie the transport's own.
-      await Promise.all(entries.map(entry => this.stopEntry(entry)))
+      await Promise.all([killing, ...entries.map(entry => this.stopEntry(entry))])
       await boundedShutdown((async () => {
         await Promise.all(entries.map(entry => entry.starting))
         await Promise.all(this.cleanup)
@@ -1484,11 +1590,12 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     releaseFolder: (folder, forget, related) => manager.releaseFolder(folder, forget, related), endAgent: id => manager.endAgent(id),
     setSurface: (ref, surface, confirm) => manager.setSurface(ref, surface, confirm),
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
-    siteChanged: event => manager.siteChanged(event),
+    siteChanged: event => manager.siteChanged(event), desktopControlEnded: event => manager.desktopControlEnded(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
+    addComputerScreen: (chatId, bytes) => manager.addComputerScreen(chatId, bytes),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
     onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
 }

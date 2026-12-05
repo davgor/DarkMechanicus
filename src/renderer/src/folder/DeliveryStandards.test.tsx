@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { CommandResult } from '../../../shared/desktop/api'
 import type { StoredDeliveryPolicy } from '../../../shared/domain/deliveryPolicy'
 import { baselineDeliveryPolicy, defaultPrompts } from '../../../shared/domain/standardsPrompts'
 import { deferred } from '../__mocks__/deferred'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { folderView } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
+import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { DeliveryStandards } from './DeliveryStandards'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -16,7 +19,7 @@ const second = folderView({ name: 'Editor', path: '/world/editor', forgeParent: 
 
 function harness() {
   const records = new Map<string, StoredDeliveryPolicy>()
-  const command = vi.fn(async (folder: string, command: string, input?: { policy: StoredDeliveryPolicy['policy']; expectedRevision: number }) => {
+  const command = vi.fn(async (folder: string, command: string, input?: { policy: StoredDeliveryPolicy['policy']; expectedRevision: number }): Promise<CommandResult<unknown>> => {
     const saved = records.get(folder)
     if (command === 'getProject') return { ok: true, data: { deliveryStandards: saved } }
     if (command !== 'setDeliveryStandards' || !input || input.expectedRevision !== (saved?.revision ?? 0)) throw new Error('Reload and review')
@@ -24,10 +27,12 @@ function harness() {
     records.set(folder, next)
     return { ok: true, data: next }
   })
-  vi.stubGlobal('dm', { command, forge: { memberStatus: async () => ({ readiness: 'ready', syncing: false, error: null }) } })
+  // The window's chat bridge, whose pushes the lock note follows.
+  const agentChat = new FakeAgentChat()
+  vi.stubGlobal('dm', { command, agentChat, forge: { memberStatus: async () => ({ readiness: 'ready', syncing: false, error: null }) } })
   const launch = vi.fn(async () => {})
   const show = (folder = first, compact = false) => render(<DeliveryStandards folder={folder} folders={[first, second]} launch={launch} compact={compact} />)
-  return { show, records, command, launch }
+  return { show, records, command, launch, agentChat }
 }
 
 it('accepts defaults in setup, reopens with the four saved prompts, and launches an explicitly confirmed revision', async () => {
@@ -97,4 +102,40 @@ it.each(['success', 'failure'] as const)('discards a delayed standards read %s a
   expect(screen.queryByText('Saved revision 3')).toBeNull()
   expect(screen.queryByText(/Engine store unavailable/)).toBeNull()
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ticket standards' }).value).toBe('Use the Editor project’s test matrix.')
+})
+
+const LOCK_REFUSAL: CommandResult<unknown> = { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+
+it('shows a lock refusal of Accept defaults as the live lock note, cleared when the other window frees control (DM-1152)', async () => {
+  const h = harness()
+  h.agentChat.elsewhereResult = { ok: true, data: true }
+  h.show()
+  const accept = await screen.findByRole('button', { name: 'Accept defaults' })
+  h.command.mockResolvedValueOnce(LOCK_REFUSAL)
+  fireEvent.click(accept)
+  expect((await screen.findByRole('alert')).textContent).toBe(`${DESKTOP_LOCK_ELSEWHERE_NOTE} Reload saved standards`)
+  act(() => h.agentChat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Accept defaults' }))
+  expect(await screen.findByText('Saved revision 1')).toBeTruthy()
+})
+
+it('shows the lock note for a refusal whose push is late until desktop control turns off, and keeps an ordinary error (DM-1152)', async () => {
+  const h = harness()
+  h.show()
+  const accept = await screen.findByRole('button', { name: 'Accept defaults' })
+  h.command.mockResolvedValueOnce(LOCK_REFUSAL)
+  fireEvent.click(accept)
+  expect((await screen.findByRole('alert')).textContent).toBe(`${DESKTOP_LOCK_NOTE} Reload saved standards`)
+  act(() => h.agentChat.emit({ folder: first.path, chatId: 'owner', type: 'desktop_control', phase: 'active' }))
+  expect(screen.getByRole('alert').textContent).toBe(`${DESKTOP_LOCK_NOTE} Reload saved standards`)
+  act(() => h.agentChat.emit({ folder: first.path, chatId: 'owner', type: 'desktop_control', phase: 'off' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  h.command.mockRejectedValueOnce(new Error('Store unavailable'))
+  fireEvent.click(screen.getByRole('button', { name: 'Accept defaults' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Store unavailable Reload saved standards')
+  act(() => h.agentChat.emit({ type: 'desktop_control_elsewhere', held: true }))
+  act(() => h.agentChat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(screen.getByRole('alert').textContent).toBe('Store unavailable Reload saved standards')
 })

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { TrackedFolderView } from '../../../shared/desktop/api'
 import type { StoredDeliveryPolicy } from '../../../shared/domain/deliveryPolicy'
 import { baselineDeliveryPolicy, defaultPrompts, effectivePrompts } from '../../../shared/domain/standardsPrompts'
-import { errorMessage, runCommand } from '../api/dm'
+import { errorMessage, keptFailure, runCommand } from '../api/dm'
+import { useFailureNote, type LockRefusal } from '../agentChat/useDesktopControlOwners'
 import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
 import { ForgeOpen } from './ForgeOpen'
@@ -66,13 +67,13 @@ function useEditor({ folder, saved, onSave }: EditorProps) {
   const original = effectivePrompts(saved?.policy)
   const [prompts, setPrompts] = useState(original)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | LockRefusal | null>(null)
   const changed = controls.some(([key]) => prompts[key] !== original[key])
   const valid = controls.every(([key]) => prompts[key].trim().length > 0)
   async function perform(work: () => Promise<void>) {
-    setError('')
+    setError(null)
     setBusy(true)
-    try { await work() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    try { await work() } catch (e) { setError(keptFailure(e)) } finally { setBusy(false) }
   }
   function save() {
     void perform(async () => {
@@ -104,6 +105,8 @@ function Editor(props: EditorProps) {
   const { folder, saved, launch, onPrepare, compact, reload } = props
   const model = useEditor(props)
   const { prompts, setPrompts, busy, error, perform } = model
+  // A lock refusal's note follows the live lock, so it clears when desktop control does.
+  const failure = useFailureNote(error)
   const [confirm, setConfirm] = useState(false)
   const revision = saved?.revision
   const startChat = (task: 'prepare' | 'standardize') => {
@@ -118,7 +121,7 @@ function Editor(props: EditorProps) {
     </div></header>
     {!compact && <PromptFields prompts={prompts} disabled={busy} change={setPrompts} />}
     <EditorActions model={model} saved={saved} compact={compact} prepare={() => startChat('prepare')} confirm={() => setConfirm(true)} />
-    {error && <div role="alert">{error} <Button size="sm" onClick={reload}>Reload saved standards</Button></div>}
+    {failure && <div role="alert">{failure} <Button size="sm" onClick={reload}>Reload saved standards</Button></div>}
     {confirm && <Dialog title="Standardize tickets" description={applyQuestion} onClose={() => setConfirm(false)}
       actions={<><Button onClick={() => setConfirm(false)}>Later</Button>
         <Button variant="primary" onClick={() => { setConfirm(false); startChat('standardize') }}>Yes, apply revision {revision}</Button></>}>

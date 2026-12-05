@@ -30,6 +30,8 @@
 .at-root button.at-needs, .at-root button.at-needs:hover { width: 8px; height: 8px; border: 0; padding: 0; background: var(--attention); cursor: pointer; }
 .at-root button.at-needs:hover, .at-root button.at-needs:focus-visible { outline: 2px solid var(--attention); outline-offset: 1px; }
 .at-deciding { color: var(--muted); }
+/* The lock on the root row of the chat holding desktop control: the header badge's light red. */
+.at-desktop-lock { display: inline-flex; align-items: center; color: var(--desktop-lock); }
 .at-status[data-status="running"] { color: var(--st-running); }
 .at-status[data-status="needs_you"] { color: var(--attention); }
 .at-status[data-status="done"] { color: var(--st-accepted); }

@@ -6,16 +6,20 @@
  * the ticket and Standards context of each run's folder. Quit waits for both owners and cancels every arbiter,
  * deleting a chat stops its GUI process before its terminal and record go, untracking a folder or removing an agent
  * stops both owners' processes, and the one native confirmation that may stop a live terminal is built here over an
- * injected dialog. Browser tool approvals are registered never-arbitrated, and each chat's pending browser origin
- * prompt becomes a `browser_site` notification and a needs-you item. Free of Electron runtime imports so it is unit
- * tested; `bootstrap.ts` only passes the real factories, settings, workspaces and Electron's dialog in.
+ * injected dialog. Browser tool approvals and desktop control (the owner chat's prompts, computer use) are registered
+ * never-arbitrated, and each chat's pending browser origin prompt becomes a `browser_site` notification and a needs-you
+ * item; a desktop-control end that did not come from the person becomes a `desktop_control` notification and a
+ * needs-you item. Free of Electron runtime imports so it is unit tested; `bootstrap.ts` only passes the real factories,
+ * settings, workspaces and Electron's dialog in.
  */
 import type { MessageBoxOptions } from 'electron'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import type { AgentChatEvent } from '../../shared/agents/agentChat'
 import type { ChatPushEvent } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { formatCallsign, rootCallsignOf } from '../../shared/agents/callsign'
+import { desktopEndNeedsPerson, desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import type { ActivityBindings } from '../agents/activityBindings'
 import type { ChatRef } from '../agents/chatStore'
@@ -27,6 +31,8 @@ import { endingTerminals, type TerminalSessions } from '../terminals/terminalSes
 import { startsNewCodexThread, type AgentChatSessions, type AgentChatSessionsDeps } from './agentChatSessions'
 import type { AttentionEvent } from './pendingPrompts'
 import { createPromptArbitration } from './promptArbitration'
+
+type DesktopControlEvent = Extract<AgentChatEvent, { type: 'desktop_control' }>
 
 /** What the wiring needs of the terminals: their ownership, their stop of one owner generation, and quit. */
 type TerminalOwners = Pick<TerminalSessions, 'isLive' | 'owner' | 'stop' | 'busy' | 'dispose'>
@@ -59,6 +65,8 @@ interface AgentChatWiringOptions<T extends TerminalOwners> {
   arbiter: ArbiterWiring
   /** The OS notifier for escalated prompts, questions and stalled Magos chats, and the chat record it names. */
   attention: AgentChatAttention
+  /** The desktop-control owner (`DesktopControl.owner`), read at each arbitration: its chat is never arbitrated. */
+  desktopControlOwner: () => DesktopControlHolder | null
 }
 
 export interface AgentChatWiring<T extends TerminalOwners> {
@@ -69,6 +77,12 @@ export interface AgentChatWiring<T extends TerminalOwners> {
    * `browser_site` (the person's own never does), and every change reaches the chat's needs-you items (`AgentChatSessions.siteChanged`).
    */
   sitePrompt(event: SitePromptEvent): void
+  /**
+   * A chat's desktop control changed (`desktopControl.ts`'s push): an end that did not come from the person (D §5.4)
+   * notifies `desktop_control` once and becomes the chat's needs-you item; the person's Stop, Escape or quit raise
+   * nothing. The chat's next start clears that item.
+   */
+  desktopControl(event: DesktopControlEvent): void
   /** Quit is held while either owner has work under way. */
   busy(): boolean
   /**
@@ -132,11 +146,43 @@ function browserToolApproval({ prompt }: ArbitrationInput): boolean {
   return tool.name === 'Bash' && CLI_BROWSER_CALL.test(String(tool.input['command'] ?? '').replace(SHELL_QUOTING, ''))
 }
 
-export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, agentChatsFactory, push, arbiter, attention }: AgentChatWiringOptions<T>): AgentChatWiring<T> {
+/** The chat holding desktop control (`DesktopControl.owner`). */
+export interface DesktopControlHolder {
+  folder: string | null
+  chatId: string
+}
+
+/** A call on OMP's `computer` eval prelude (`computer.click(…)`, `computer .screenshot()`). */
+const COMPUTER_CALL = /\bcomputer\s*\./
+/** The held-control approval OMP names `computer.control`. */
+const COMPUTER_CONTROL = /\bcomputer\.control\b/
+
+/**
+ * Desktop control is never arbitrated (`dc-never-arbitrate`): every prompt of the chat that holds control, on any of
+ * its threads, and any prompt about computer use (an `eval` whose code calls `computer.`, a `computer*` tool, a title or
+ * detail naming `computer.control`) goes to the person. The owner is read at each check, so control ending lifts the
+ * chat rule at once. A false positive only sends a prompt to the person.
+ */
+export function desktopControlPrompt(owner: () => DesktopControlHolder | null): (input: ArbitrationInput) => boolean {
+  return ({ chat, prompt }) => {
+    const holder = owner()
+    if (holder !== null && holder.chatId === chat.id && holder.folder === chat.folder) return true
+    const tool = prompt.tool
+    if (tool !== undefined) {
+      if (tool.name.startsWith('computer')) return true
+      if (tool.name === 'eval' && COMPUTER_CALL.test(String(tool.input['code'] ?? ''))) return true
+    }
+    return COMPUTER_CONTROL.test(prompt.title) || COMPUTER_CONTROL.test(prompt.detail)
+  }
+}
+
+export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, agentChatsFactory, push, arbiter, attention, desktopControlOwner }: AgentChatWiringOptions<T>): AgentChatWiring<T> {
   sweepArbiterRoot(arbiter.arbiterRoot)
   const unregisterBrowser = registerNeverArbitrate(browserToolApproval)
+  const unregisterDesktop = registerNeverArbitrate(desktopControlPrompt(desktopControlOwner))
   const onAttention = notifiedAttention(attention)
   const notifySite = notifiedSite(attention)
+  const notifyDesktopEnd = notifiedDesktopEnd(attention)
   const magos = arbitration(arbiter, onAttention)
   let agentChats: AgentChatSessions | undefined
   // The terminals exist before the GUI manager: until it does, nothing runs in the GUI.
@@ -166,12 +212,24 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
       if (event.kind === 'site' && event.requestedBy !== 'person') notifySite(event)
       gui.siteChanged(event)
     },
+    desktopControl: event => desktopControlChanged(event, gui, notifyDesktopEnd),
     busy: () => terminals.busy() || gui.busy(),
     dispose: async () => {
       unregisterBrowser()
+      unregisterDesktop()
       await Promise.all([terminals.dispose(), gui.dispose(), magos.dispose()])
     }
   }
+}
+
+/** A start clears the chat's end item; an end not from the person notifies once and becomes its needs-you item. */
+function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSessions, 'desktopControlEnded'>,
+  notify: (end: { folder: string | null; chatId: string; reason: string }) => void): void {
+  const ref = { folder: event.folder, chatId: event.chatId }
+  if (event.phase === 'starting') gui.desktopControlEnded({ ...ref, reason: null })
+  if (event.phase !== 'off' || event.reason === undefined || !desktopEndNeedsPerson(event.reason)) return
+  notify({ ...ref, reason: event.reason })
+  gui.desktopControlEnded({ ...ref, reason: event.reason })
 }
 
 /** What the wiring needs to raise an OS notification for an attention event. */
@@ -242,6 +300,25 @@ function notifiedSite(deps: AgentChatAttention): (event: Extract<SitePromptEvent
 }
 
 /**
+ * A desktop-control end that needs the person becomes one `desktop_control` notification naming the chat and the
+ * reason; each end has its own dedupe key, so a second end within ten minutes notifies again.
+ */
+function notifiedDesktopEnd(deps: AgentChatAttention): (end: { folder: string | null; chatId: string; reason: string }) => void {
+  let ends = 0
+  return end => {
+    try {
+      deps.notify({
+        kind: 'desktop_control', key: `desktop-control:${end.chatId}:${++ends}`,
+        title: `${chatName(deps.chat({ folder: end.folder, id: end.chatId }))}: desktop control ended`, body: desktopEndText(end.reason),
+        target: { kind: 'chat', folder: end.folder, chatId: end.chatId }
+      })
+    } catch (error) {
+      try { deps.onError(error) } catch { /* Logging never changes an outcome. */ }
+    }
+  }
+}
+
+/**
  * `chats` with deleting a chat stopping its GUI process first (fenced against a new GUI start), then its terminal
  * (fenced likewise), and only then the record: nothing of the chat runs once it is gone.
  */
@@ -264,12 +341,20 @@ interface ChatOwnerRelease {
 }
 
 export function releasingChatOwners(
-  terminals: Pick<TerminalSessions, 'releaseFolder' | 'endAgent'>, agentChats: Pick<AgentChatSessions, 'releaseFolder' | 'endAgent'>
+  terminals: Pick<TerminalSessions, 'releaseFolder' | 'endAgent'>, agentChats: Pick<AgentChatSessions, 'releaseFolder' | 'endAgent'>,
+  desktop?: { endDesktopControl: NonNullable<AgentChatSessionsDeps['endDesktopControl']> }
 ): ChatOwnerRelease {
   return {
-    releaseFolder: (folder, forget, relatedFolders = []) =>
-      terminals.releaseFolder(folder, () => agentChats.releaseFolder(folder, forget, relatedFolders), relatedFolders),
+    releaseFolder: (folder, forget, relatedFolders = []) => {
+      // Desktop control's kill starts at once, not after the terminals' stops; the GUI release awaits the same kill.
+      const affected = new Set([folder, ...relatedFolders])
+      // The GUI release awaits (and reports) the same kill; this start only must not surface an unhandled rejection.
+      void desktop?.endDesktopControl('untrack', chat => chat.folder !== null && affected.has(chat.folder)).catch(() => undefined)
+      return terminals.releaseFolder(folder, () => agentChats.releaseFolder(folder, forget, relatedFolders), relatedFolders)
+    },
     endAgent: async (id) => {
+      // As in `releaseFolder`: the kill starts before the terminals' stops; the GUI end awaits the same kill.
+      void desktop?.endDesktopControl('agent-removed', chat => chat.agent === id).catch(() => undefined)
       await Promise.all([terminals.endAgent(id), agentChats.endAgent(id)])
     }
   }

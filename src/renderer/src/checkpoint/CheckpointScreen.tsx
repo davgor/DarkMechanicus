@@ -3,6 +3,8 @@ import './checkpoint.css'
 import { useState } from 'react'
 import type { PlanBundle } from '../../../shared/domain/bundle'
 import type { CheckpointView, FollowUpProposal, PlanView, RunView, SprintReportView } from '../../../shared/domain/views'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { Markdown } from '../markdown/Markdown'
 import {
   deliveryNotes,
@@ -400,19 +402,22 @@ function Report(props: CheckpointScreenProps): JSX.Element {
   )
 }
 
+/** Approve and each retry grant are the person's decisions: locked with the note while desktop control is on. */
 function GateActions(props: { gate: GateView; screen: CheckpointScreenProps; onApprove(): void }): JSX.Element {
   const { gate, screen } = props
+  const lock = useDesktopLock()
   return (
     <div className="cp-gate-actions">
-      <button type="button" className="btn btn-primary" disabled={!gate.approveEnabled || screen.busy} onClick={props.onApprove}>
+      <button type="button" className="btn btn-primary" disabled={!gate.approveEnabled || screen.busy || lock !== null} onClick={props.onApprove}>
         {gate.approveLabel}
       </button>
       {gate.blockedNote === null ? null : <p className="ew-muted">{gate.blockedNote}</p>}
       {gate.retries.map((retry) => (
-        <button key={retry.ticketId} type="button" className="btn" disabled={screen.busy} onClick={() => screen.onRetry(retry.ticketId)}>
+        <button key={retry.ticketId} type="button" className="btn" disabled={screen.busy || lock !== null} onClick={() => screen.onRetry(retry.ticketId)}>
           {retry.label}
         </button>
       ))}
+      <DesktopLockNote note={lock} />
       <button type="button" className="btn btn-ghost" onClick={screen.onEditDraft}>
         Edit draft to change the gate
       </button>
@@ -465,6 +470,8 @@ function Gate(props: CheckpointScreenProps): JSX.Element {
     setRefusal(null)
     void props.onApproveWithRedraft(reportId, panel.draftRevision).then(setRefusal)
   }
+  // Authorising automatic continuation is the person's too (D §5.6); GateActions shows the note.
+  const locked = useDesktopLock() !== null
   return (
     <aside className="cp-gate" aria-label="Checkpoint gate">
       <span className="ew-eyebrow">CHECKPOINT GATE</span>
@@ -482,7 +489,7 @@ function Gate(props: CheckpointScreenProps): JSX.Element {
         <input
           type="checkbox"
           checked={gate.autoContinue.checked}
-          disabled={!gate.autoContinue.available || props.busy}
+          disabled={!gate.autoContinue.available || props.busy || locked}
           onChange={(event) => props.onAutoContinue(event.target.checked)}
         />
         <span>

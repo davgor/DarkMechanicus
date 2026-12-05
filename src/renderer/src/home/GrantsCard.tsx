@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import type { TrackedFolderView, YoloStatus } from '../../../shared/desktop/api'
 import type { GrantableRole, GrantView } from '../../../shared/domain/views'
 import { useToasts } from '../app/toasts'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
 import { formatShortDate } from '../sidebar/epicStatusLine'
@@ -171,15 +173,21 @@ function YoloAudit({ audit }: { audit: YoloStatus['audit'] }): JSX.Element | nul
   )
 }
 
+/** Enabling YOLO is locked with the note while desktop control is on; revoking it stays open (D §5.6). */
 function YoloControls({ folder, grant }: { folder: string; grant: GrantView }): JSX.Element {
   const { yolo, error, act } = useGrantYolo(folder, grant.id)
+  const lock = useDesktopLock()
   if (yolo === null) return <span role={error ? 'alert' : undefined}>{error}</span>
+  const enabling = !yolo.expiresAt
   return (
     <div className="grant-row-yolo">
       {yolo.live && grant.active ? (
-        <Button onClick={() => void act(yolo.expiresAt ? 'revoke' : 'enable')}>
-          {yolo.expiresAt ? 'Revoke YOLO' : 'Enable YOLO…'}
-        </Button>
+        <>
+          <Button disabled={enabling && lock !== null} onClick={() => void act(enabling ? 'enable' : 'revoke')}>
+            {enabling ? 'Enable YOLO…' : 'Revoke YOLO'}
+          </Button>
+          {enabling ? <DesktopLockNote note={lock} /> : null}
+        </>
       ) : null}
       {yolo.expiresAt ? <strong role="status" className="tone-warn">YOLO ACTIVE until <time dateTime={yolo.expiresAt} title={yolo.expiresAt}>{YOLO_EXPIRY_FORMAT.format(new Date(yolo.expiresAt))}</time></strong> : null}
       {error ? <span role="alert">{error}</span> : null}

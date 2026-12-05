@@ -8,6 +8,7 @@ import { registerShrineScheme } from './cults/shrineProtocol'
 import { registerAttachmentScheme } from './desktop/attachmentProtocol'
 import { startDesktopBridge } from './desktop/bootstrap'
 import { hardenWebContents, resolveAppUrl } from './desktop/navigation'
+import { guardLockVerdict, type GuardLock } from './desktopControl/lockClassification'
 import { guardIpc } from './ipcGuard'
 import { logger, setupGlobalErrorLogging } from './logger'
 import { disposeBeforeQuit } from './quitDisposal'
@@ -67,6 +68,11 @@ function createMainWindow(): BrowserWindow {
   return mainWindow
 }
 
+/** Opens the first window once the desktop lock rests on the probe's first check, so no lock reader sees the unchecked moment. */
+function openMainWindowOnceLockSettles(lockSettled: Promise<void>): void {
+  void lockSettled.then(() => createMainWindow())
+}
+
 function registerAppVersionHandler(ipc: Pick<IpcMain, 'handle'>): void {
   ipc.handle('app:getVersion', () => app.getVersion())
 }
@@ -97,17 +103,20 @@ function startDesktop(): void {
 
   app.whenReady().then(() => {
     app.dock?.setIcon(appIcon)
-    // Every IPC handler is registered through the guard: it answers only the app page's top frame.
+    // Every handler goes through the guard: app page only; the person's decisions locked under desktop control (D §5.6).
+    let desktopLock: GuardLock | undefined
     const ipc = guardIpc(ipcMain, {
       appUrl,
       onRefused: (channel, senderUrl) => {
         logger.warn(`Refused IPC call on ${channel} from ${senderUrl}`)
-      }
+      },
+      locked: (channel, args) => guardLockVerdict(desktopLock, channel, args)
     })
     registerAppVersionHandler(ipc)
     registerAutoUpdateHandlers(ipc)
     initAutoUpdate()
     const bridge = startDesktopBridge(SKILLS, ipc)
+    desktopLock = { locked: bridge.locked, settled: bridge.lockSettled }
     // Agent chat processes and chat terminals are children of this app: dispose every one before it
     // exits, and only then close the workspaces and app.sqlite, exactly once.
     disposeBeforeQuit(app, {
@@ -125,7 +134,7 @@ function startDesktop(): void {
     removeWindowMenuBar(process.platform, () => {
       Menu.setApplicationMenu(null)
     })
-    createMainWindow()
+    openMainWindowOnceLockSettles(bridge.lockSettled())
 
     app.on('activate', () => {
       onActivateCreateWindow(BrowserWindow.getAllWindows().length, createMainWindow)

@@ -3,12 +3,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it } from 'vitest'
 import type { PendingPrompt } from '../../../shared/agents/agentChat'
 import type { BrowserState } from '../../../shared/browser/browserApi'
+import type { DmApi } from '../../../shared/desktop/api'
 import { deferred } from '../__mocks__/deferred'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { FakeBrowser } from '../__mocks__/fakeBrowser'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { browserScenarios, type BrowserScenarioName } from './__mocks__/browserScenario'
 
 const ref = { folder: null, chatId: 'origin-chat' }
@@ -27,6 +29,8 @@ async function mount(scenario: BrowserScenarioName = 'browser-origin', pending: 
   const browser = new FakeBrowser()
   browser.current = pushed(scenario)
   chat.snapshotResult = { ok: true, data: { items: [], status: 'idle', pending, queued: 0, surface: 'gui', todos: [] } }
+  // The window's chat bridge: the lock mirrors desktop control from its pushes, as the app's one window does.
+  window.dm = { agentChat: chat } as Pick<DmApi, 'agentChat'> as DmApi
   render(<AgentChat {...ref} agentLabel="Magos" api={chat} scheduler={new ManualScheduler()} browser={browser} />)
   await settle()
   const emit = (state: BrowserState): void => act(() => browser.emit(state))
@@ -179,4 +183,46 @@ it('shows no site card for a chat mounted without a browser', async () => {
   render(<AgentChat {...ref} agentLabel="Magos" api={chat} scheduler={new ManualScheduler()} />)
   await settle()
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+const answers = (): Record<string, boolean> =>
+  Object.fromEntries(within(card()).getAllByRole('button').map((button) => [button.textContent, (button as HTMLButtonElement).disabled]))
+
+it('locks Allow once and Always allow with the note while desktop control is on; Deny stays enabled (dc-lock-ui)', async () => {
+  const { chat } = await mount()
+  act(() => chat.emit({ type: 'desktop_control', folder: null, chatId: 'owner-chat', phase: 'active' }))
+  expect(answers()).toEqual({ 'Allow once': true, 'Always allow': true, Deny: false })
+  expect(within(card()).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+  act(() => chat.emit({ type: 'desktop_control', folder: null, chatId: 'owner-chat', phase: 'off', reason: 'stop' }))
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
+  expect(within(card()).queryByRole('note')).toBeNull()
+})
+
+it('names another Dark Mechanicus window while that instance holds control, and unlocks when it is free (dc-lock-ui)', async () => {
+  const { chat } = await mount()
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: true }))
+  expect(answers()).toEqual({ 'Allow once': true, 'Always allow': true, Deny: false })
+  expect(within(card()).getByRole('note').textContent).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
+})
+
+it('keeps the card and shows the lock note when main refuses an Allow because the lock push arrived late (dc-lock-ui)', async () => {
+  const { browser } = await mount()
+  browser.failures.decideOrigin = { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' }
+  fireEvent.click(within(card()).getByRole('button', { name: 'Always allow' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe(DESKTOP_LOCK_NOTE)
+})
+
+it('clears a refused answer\'s note once the other window frees control, and the card can then be answered (DM-1152)', async () => {
+  const { chat, browser } = await mount()
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: true }))
+  browser.failures.decideOrigin = { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' }
+  fireEvent.click(within(card()).getByRole('button', { name: 'Deny' }))
+  await settle()
+  expect(within(card()).getByRole('alert').textContent).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+  act(() => chat.emit({ type: 'desktop_control_elsewhere', held: false }))
+  expect(within(card()).queryByRole('alert')).toBeNull()
+  expect(answers()).toEqual({ 'Allow once': false, 'Always allow': false, Deny: false })
 })

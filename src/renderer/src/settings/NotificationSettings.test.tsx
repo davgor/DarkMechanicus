@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings as Settings } from '../../../shared/desktop/notificationSettings'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { ToastProvider } from '../app/toasts'
 import { NotificationSettings } from './NotificationSettings'
 
@@ -12,7 +13,7 @@ let dm: FakeDm
 
 const stored: Settings = {
   version: 1,
-  events: { approval_needed: true, question: false, checkpoint_ready: true, run_failed: false, run_stalled: true, browser_site: false },
+  events: { approval_needed: true, question: false, checkpoint_ready: true, run_failed: false, run_stalled: true, browser_site: false, desktop_control: true },
   sound: false,
   whenFocused: 'notify',
   arbitration: { enabled: true, alwaysAsk: ['Bash', 'mcp__github__*'], autoHandleNotes: 'npm test is routine.' }
@@ -91,7 +92,7 @@ describe('NotificationSettings (DM-829 c1)', () => {
         control.textContent
       expect(name?.trim(), control.outerHTML).toBeTruthy()
     }
-    expect(screen.getAllByRole('checkbox')).toHaveLength(7)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(8)
     expect(screen.getAllByRole('radio')).toHaveLength(2)
     expect(screen.getAllByRole('switch')).toHaveLength(1)
   })
@@ -106,6 +107,17 @@ describe('NotificationSettings browser_site event (DM-897 c4)', () => {
     await settle()
     expect(dm.settings.saved).toEqual([{ ...stored, events: { ...stored.events, browser_site: true } }])
     expect(box('A site needs your approval').checked).toBe(true)
+  })
+})
+
+describe('NotificationSettings desktop_control event (DM-1165)', () => {
+  it('shows "Desktop control ended without you" with the stored value and saves it in the full object', async () => {
+    await mount()
+    expect(box('Desktop control ended without you').checked).toBe(true)
+    fireEvent.click(box('Desktop control ended without you'))
+    fireEvent.click(button('Save'))
+    await settle()
+    expect(dm.settings.saved).toEqual([{ ...stored, events: { ...stored.events, desktop_control: false } }])
   })
 })
 
@@ -289,5 +301,22 @@ describe('NotificationSettings failed load (DM-1018 c3)', () => {
     expect(screen.queryByText('Loading…')).toBeNull()
     expect(screen.getByRole('alert').textContent).toBe('Could not load the notification settings. Settings file unreadable.')
     expect(button('Retry').disabled).toBe(false)
+  })
+})
+
+describe('NotificationSettings while desktop control is on (dc-lock-ui)', () => {
+  it('locks a loosening save with the note, keeps a tightening save open, and lifts with control', async () => {
+    await mount()
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'active' }))
+    fireEvent.click(box('A question needs you'))
+    expect(button('Save').disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+    fireEvent.click(button('Remove Bash'))
+    expect(button('Save').disabled).toBe(true)
+    expect(button('Revert').disabled).toBe(false)
+    expect(screen.getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'off', reason: 'stop' }))
+    expect(button('Save').disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
   })
 })

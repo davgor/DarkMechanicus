@@ -14,7 +14,8 @@ export const AGENT_CHAT_CHANNELS = {
   start: 'agentChat:start', send: 'agentChat:send', interrupt: 'agentChat:interrupt',
   answer: 'agentChat:answer', setSurface: 'agentChat:setSurface', snapshot: 'agentChat:snapshot', event: 'agentChat:event',
   attention: 'agentChat:attention', stageImage: 'agentChat:stageImage', attachEvidence: 'agentChat:attachEvidence',
-  models: 'agentChat:models', setModel: 'agentChat:setModel', stop: 'agentChat:stop'
+  models: 'agentChat:models', setModel: 'agentChat:setModel', stop: 'agentChat:stop', setDesktopControl: 'agentChat:setDesktopControl',
+  desktopElsewhere: 'agentChat:desktopElsewhere'
 } as const
 
 /** The most images one message may carry. */
@@ -84,6 +85,25 @@ export const agentChatStageImageSchema = z.strictObject({
 export const agentChatAttachEvidenceSchema = z.strictObject({
   folder: z.string(), chatId: chatIdSchema, imageId: chatImageIdSchema, epicId: z.string().min(1), ticketId: z.string().min(1).optional()
 })
+/**
+ * Turns desktop control on or off for one Skitarii GUI chat. The request names the chat and nothing else: main owns
+ * the launch, the overlay and the one native confirmation (design D §3.1).
+ */
+export const agentChatSetDesktopControlSchema = z.strictObject({ ...chatRef, on: z.boolean() })
+/** `desktopElsewhere` takes no payload: it names no chat or folder. */
+export const agentChatDesktopElsewhereSchema = z.undefined()
+/** A chat's desktop control: `off`, or the owner's phase (`starting` until both signatures, `active`, `ending`). */
+const desktopControlPhaseSchema = z.enum(['off', 'starting', 'active', 'ending'])
+export type DesktopControlPhase = z.infer<typeof desktopControlPhaseSchema>
+/**
+ * The chat's desktop control after a request, and why it ended when it did. The end record carries the kill's measured
+ * times in ms: kill decision → overlay closed, and kill decision → owner process exited (D §6.3).
+ */
+const desktopControlStateSchema = z.strictObject({
+  phase: desktopControlPhaseSchema, reason: z.string().max(200).optional(),
+  overlayClosedMs: z.number().nonnegative().optional(), treeExitedMs: z.number().nonnegative().optional()
+})
+export type DesktopControlState = z.infer<typeof desktopControlStateSchema>
 
 const promptFields = {
   id: z.string().min(1), title: z.string(), detail: z.string(),
@@ -134,10 +154,12 @@ const threadTodos = { threadId: z.string().nullable(), phases: z.array(agentTodo
  * One prompt of a live GUI chat that waits on the person or the Magos: never tool input. `shown` marks the head of the
  * chat's queue (the prompt its card shows); prompts behind it keep the translator's `off` until they reach the head.
  * A `site` item is the chat's pending browser origin prompt (any chat, live GUI or not): always shown, never arbitrated
- * (`off`), on the chat's own row (`threadId` and `callsign` null), its title the masked origin.
+ * (`off`), on the chat's own row (`threadId` and `callsign` null), its title the masked origin. A `desktop_control` item
+ * is the chat's desktop control having ended without the person (design D §5.4), shown and placed like a `site` item and
+ * titled "Desktop control ended: <reason>"; it stays until the chat's desktop control next starts.
  */
 export const attentionItemSchema = z.strictObject({
-  chatId: chatIdSchema, promptId: z.string().min(1), kind: z.enum(['approval', 'question', 'site']),
+  chatId: chatIdSchema, promptId: z.string().min(1), kind: z.enum(['approval', 'question', 'site', 'desktop_control']),
   threadId: z.string().nullable(), callsign: callsignSchema.nullable(), arbitration: z.enum(['off', 'deciding', 'escalated']),
   title: z.string().max(200), shown: z.boolean()
 })
@@ -153,9 +175,18 @@ export const agentChatEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...chatRef, type: z.literal('queued'), count: z.number().int().nonnegative() }),
   z.strictObject({ ...chatRef, type: z.literal('todos'), ...threadTodos }),
   /** The chat's whole attention list, on every queue or arbitration change; `[]` once it empties or the chat exits. */
-  z.strictObject({ ...chatRef, type: z.literal('attention'), items: z.array(attentionItemSchema) })
+  z.strictObject({ ...chatRef, type: z.literal('attention'), items: z.array(attentionItemSchema) }),
+  /** The chat's desktop control changed: each phase, and `off` with the reason once control ended. */
+  z.strictObject({ ...chatRef, type: z.literal('desktop_control'), ...desktopControlStateSchema.shape }),
+  /**
+   * Another Dark Mechanicus instance on this desktop holds desktop control (fail closed while the lock check is not
+   * reporting) and this instance has no owner: every window locks its human-only controls naming another window.
+   */
+  z.strictObject({ type: z.literal('desktop_control_elsewhere'), held: z.boolean() })
 ])
 export type AgentChatEvent = z.infer<typeof agentChatEventSchema>
+/** The events of one chat (every kind but the window-wide `desktop_control_elsewhere`). */
+export type ChatEvent = Extract<AgentChatEvent, { chatId: string }>
 export const agentChatSnapshotSchema = z.strictObject({
   items: z.array(chatItemSchema), status: statusSchema, pending: pendingPromptSchema.nullable(),
   queued: z.number().int().nonnegative(), surface: surfaceSchema, todos: z.array(z.strictObject(threadTodos)),
@@ -163,7 +194,9 @@ export const agentChatSnapshotSchema = z.strictObject({
    * A Skitarii chat's model (`provider/id`) and thinking level: as its live session last reported them (`get_state`, at
    * start and after each switch), else as its record stores them; null when neither names one.
    */
-  model: z.string().min(1).nullable().optional(), thinking: thinkingLevelSchema.nullable().optional()
+  model: z.string().min(1).nullable().optional(), thinking: thinkingLevelSchema.nullable().optional(),
+  /** The chat's desktop control phase (main's memory only, never stored); `off` when it holds none. */
+  desktopControl: desktopControlPhaseSchema.optional()
 })
 export type AgentChatSnapshot = z.infer<typeof agentChatSnapshotSchema>
 
@@ -187,4 +220,8 @@ export interface AgentChatApi {
   models(request: z.infer<typeof agentChatModelsSchema>): Promise<CommandResult<ChatModelOption[]>>
   /** Switches a Skitarii chat's model and effort; a busy chat takes it from its next model request. */
   setModel(request: z.infer<typeof agentChatSetModelSchema>): Promise<CommandResult<AgentChatSnapshot>>
+  /** Turns the chat's desktop control on (after main's one native confirmation) or off; answers its state then. */
+  setDesktopControl(request: z.infer<typeof agentChatSetDesktopControlSchema>): Promise<CommandResult<DesktopControlState>>
+  /** Whether another instance holds desktop control now (the `desktop_control_elsewhere` pushes' current value). */
+  desktopElsewhere(): Promise<CommandResult<boolean>>
 }

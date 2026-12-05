@@ -47,8 +47,12 @@ class JsonlProcess implements AgentProcess {
   // The repository's ES library predates Promise.withResolvers.
   private readonly whenEnded = new Promise<void>((resolve) => { this.resolveEnded = resolve })
 
+  /** The child is `windowsAgentJob`'s supervisor: it holds the only handle to the job that owns the CLI's tree. */
+  private readonly supervised: boolean
+
   constructor(private readonly child: ChildProcess, bootstrap?: Buffer) {
     this.pid = child.pid
+    this.supervised = bootstrap !== undefined
     child.stdout?.on('data', (data: Buffer) => this.frame(data))
     child.stdout?.on('end', () => {
       if (this.length || this.dropping) this.deliver()
@@ -203,9 +207,17 @@ class JsonlProcess implements AgentProcess {
     return () => { this.exits.delete(cb) }
   }
 
+  /**
+   * A force stop of a supervised child terminates the supervisor at once (`TerminateProcess`): closing its job handle
+   * kills the whole job (`KILL_ON_JOB_CLOSE`), which ended the real OMP tree in 3.7-5.5 ms against 100-114 ms for the
+   * `taskkill /t /f` route (docs/reports/desktop-control-live-facts.md, fact 3). The tree kill still follows as cleanup.
+   */
   stop(options: { force?: boolean } = {}): Promise<void> {
     // Escalate even when a graceful stop is already pending; never look up an ended PID again.
-    if (options.force && !this.ended) void this.killTree()
+    if (options.force && !this.ended) {
+      if (this.supervised) this.child.kill()
+      void this.killTree()
+    }
     this.stopping ??= this.shutdown()
     return this.stopping
   }

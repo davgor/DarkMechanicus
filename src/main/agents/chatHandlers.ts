@@ -54,6 +54,7 @@ import { startChatOnSurface } from './chatSurfaceStart'
 import type { AgentChatSessions } from '../agentChat/agentChatSessions'
 import type { ChatModels } from '../agentChat/codexModels'
 import { checkModelChoice } from './modelChoice'
+import { desktopControlActive, voiceRefused, type VoiceLock } from '../desktopControl/lockClassification'
 import type { TerminalSessions, TerminalStart } from '../terminals/terminalSessions'
 
 /** Windows long-path maximum; bounds path strings from the renderer. */
@@ -188,6 +189,8 @@ interface ChatHandlerDeps {
   workerCatalog?: WorkerCatalog
   /** The Skitarii and Codex catalogs a new chat's model and thinking level are checked against (`checkModelChoice`); without them neither takes a thinking level. */
   models?: Pick<ChatModels, 'catalogModels'>
+  /** Desktop control's lock: while it is on, a board message to any chat but the owner is refused (`dc-voice-lock`). Required, so a dropped wiring fails typecheck. */
+  voiceLock: VoiceLock
 }
 
 /** Arguments are `unknown` because they come straight from IPC. */
@@ -611,21 +614,26 @@ async function openConversationChat(
     : terminalFailure(deps, () => deps.terminals.paste(chat, boardContextText(message), message.id)))
 }
 
+/** Where a board message to `target` goes: the chat routing reads. */
+function conversationRouting(deps: ChatHandlerDeps): Parameters<typeof resolveConversationChat>[0] {
+  return { reads: deps.conversation.reads, store: deps.chats, boundTerminal: deps.boundTerminal ?? (() => Promise.resolve(null)) }
+}
+
+/** `dc-voice-lock`: while desktop control is on, a board message is refused, before it is stored, unless it reaches the owner chat. */
+async function assertConversationVoice(deps: ChatHandlerDeps, folder: string, target: SendConversationInput['target']): Promise<void> {
+  const lock = deps.voiceLock
+  if (!lock.locked()) return
+  const resolved = await resolveConversationChat(conversationRouting(deps), folder, target)
+  if (voiceRefused(lock, resolved === null ? null : { folder, id: resolved.chatId })) throw desktopControlActive()
+}
+
 async function deliverConversationMessage(
   deps: ChatHandlerDeps,
   folder: string,
   request: SendConversationInput,
   messageId: string
 ): Promise<ConversationDelivery> {
-  const resolved = await resolveConversationChat(
-    {
-      reads: deps.conversation.reads,
-      store: deps.chats,
-      boundTerminal: deps.boundTerminal ?? (() => Promise.resolve(null))
-    },
-    folder,
-    request.target
-  )
+  const resolved = await resolveConversationChat(conversationRouting(deps), folder, request.target)
   const details = await conversationDetails(deps, folder, request.target, messageId)
   const prompt = { ...details, body: request.body, attachmentIds: request.attachments ?? [], messageId }
   return resolved === null
@@ -637,6 +645,7 @@ async function sendConversationMessage(deps: ChatHandlerDeps, input: unknown): P
   const parsed = parseInput(sendConversationSchema, input, 'conversation message')
   const folder = chatFolder(deps, parsed.folder)
   const request: SendConversationInput = { ...parsed, folder }
+  await assertConversationVoice(deps, folder, request.target)
   const messageId = await storeConversationMessage(deps.conversation.workspace(folder), request)
   let delivery: Omit<SendConversationResult, 'messageId'>
   try {

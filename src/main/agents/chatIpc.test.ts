@@ -1,7 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../shared/agents/chat'
 import {
   CHAT_EVENT_CHANNEL,
@@ -35,6 +35,8 @@ import type { BoundTerminalLookup } from './chatHandlers'
 import type { ActivityEntry } from '../../shared/domain/activity'
 import type { ChatStore } from './chatStore'
 import { guardIpc } from '../ipcGuard'
+import { heldElsewhere } from '../desktopControl/__mocks__/lockedDesktop'
+import { refusedWhileLocked } from '../desktopControl/lockClassification'
 import type { OrchestratorRuns } from './orchestratorStart'
 import type { TransferReads } from './transferStart'
 import type { KanbanCards } from '../kanban/startKanbanCard'
@@ -43,6 +45,9 @@ import type { TerminalSessions } from '../terminals/terminalSessions'
 type Listener = Parameters<IpcMain['handle']>[1]
 
 const EVENT = {} as IpcMainInvokeEvent
+const APP_URL = 'http://localhost:5173'
+/** A call from the app page's top frame, which the sender guard trusts. */
+const APP_PAGE_EVENT = { senderFrame: { url: `${APP_URL}/`, parent: null, detached: false, isDestroyed: () => false } } as unknown as IpcMainInvokeEvent
 
 const CHAT_CHANNELS = [
   'chats:boundTerminal',
@@ -93,7 +98,13 @@ function recordingKanban(calls: string[]): KanbanCards {
   }
 }
 
-function createFakeIpcMain(): { handle(channel: string, listener: Listener): void; channels(): string[]; invoke(channel: string, ...args: unknown[]): Promise<unknown> } {
+interface FakeIpcMain {
+  handle(channel: string, listener: Listener): void
+  channels(): string[]
+  invoke(channel: string, ...args: unknown[]): Promise<unknown>
+}
+
+function createFakeIpcMain(event: IpcMainInvokeEvent = EVENT): FakeIpcMain {
   const listeners = new Map<string, Listener>()
   return {
     handle(channel, listener) {
@@ -103,7 +114,7 @@ function createFakeIpcMain(): { handle(channel: string, listener: Listener): voi
       listeners.set(channel, listener)
     },
     channels: () => [...listeners.keys()].sort(),
-    invoke: async (channel, ...args) => listeners.get(channel)?.(EVENT, ...args)
+    invoke: async (channel, ...args) => listeners.get(channel)?.(event, ...args)
   }
 }
 
@@ -137,12 +148,23 @@ function queueingRuns(queued: string[]): OrchestratorRuns {
   return { getEpic: () => Promise.resolve(EPIC), queueRun: (_folder, epicId) => (queued.push(epicId), Promise.resolve(RUN)) }
 }
 
+/** The fake IPC and the registrar the chat channels go on: the sender guard under desktop control's `locked`, when given. */
+function rigIpc(locked: (() => boolean) | undefined): { ipc: FakeIpcMain; registrar: Pick<IpcMain, 'handle'> } {
+  if (locked === undefined) {
+    const ipc = createFakeIpcMain()
+    return { ipc, registrar: ipc }
+  }
+  const ipc = createFakeIpcMain(APP_PAGE_EVENT)
+  return { ipc, registrar: guardIpc(ipc, { appUrl: APP_URL, locked: (channel, args) => locked() && refusedWhileLocked(channel, args) }) }
+}
+
 /**
  * The real handlers and chat records behind fake IPC, with an in-memory store and the bindings old chats stored in `fs`.
  * New chats are terminal chats, as these tests start terminals, unless `gui` keeps the surface the records give the agent.
+ * With `locked`, the channels are registered through the sender guard under desktop control's lock, as main does.
  */
-function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; boundTerminal?: (store: ChatStore) => BoundTerminalLookup; gui?: boolean } = {}): IpcRig {
-  const ipc = createFakeIpcMain()
+function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; boundTerminal?: (store: ChatStore) => BoundTerminalLookup; gui?: boolean; locked?: () => boolean } = {}): IpcRig {
+  const { ipc, registrar } = rigIpc(options.locked)
   const fs = memoryChatFs()
   const store = memoryChatStore(fs)
   const activity = options.bindings === true ? createActivityBindings({ file: BINDINGS_FILE, fs }) : undefined
@@ -154,7 +176,7 @@ function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; 
   const records = createChatRecords({ store, agentFor: connectedAgents(), ...(activity === undefined ? {} : { activity }) })
   const boundThreads = activity === undefined ? undefined : (folder: string, target: Parameters<typeof listBoundThreads>[2]) => listBoundThreads(activity, folder, target)
   registerChatIpc(
-    ipc,
+    registrar,
     createChatHandlers({
       registry: { resolve: (path) => (path === REPO ? REPO : null), list: () => [] },
       agents: { get: connectedAgents() },
@@ -165,6 +187,7 @@ function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; 
       runs: queueingRuns(queued),
       transfers: TRANSFERS,
       kanban: recordingKanban(kanbanCalls),
+      voiceLock: { locked: () => false, owner: () => null },
       ...(options.windows === undefined ? {} : { push: createChatPush(() => options.windows ?? []) }),
       ...(boundThreads === undefined ? {} : { boundThreads }),
       ...(options.boundTerminal === undefined ? {} : { boundTerminal: options.boundTerminal(store) })
@@ -375,7 +398,71 @@ describe('chat IPC: play a Kanban card and kick it back', () => {
     ])
     expect(state.terminalStarts).toHaveLength(1)
   })
+})
 
+describe('chat IPC while desktop control is active (D §5.6 rule 1)', () => {
+  const cleanups: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!()
+  })
+  const code = (result: CommandResult<unknown>): string => (result.ok ? 'ok' : result.error.code)
+
+  it('refuses starting an orchestrator, a planner, a transfer chat or a saving orchestrator, and a card play or kick-back: nothing queued, created or started', async () => {
+    let locked = true
+    const state = ipcRig({ locked: () => locked })
+    const refused = await Promise.all([
+      state.invoke<CommandResult<unknown>>('chats:startOrchestrator', { folder: REPO, epicId: EPIC_ID, agent: 'claude' }),
+      state.invoke<CommandResult<unknown>>('chats:startPlanner', { folder: REPO, epicId: EPIC_ID }),
+      state.invoke<CommandResult<unknown>>('chats:startTransferChat', { folder: REPO, epicId: EPIC_ID, agent: 'claude' }),
+      state.invoke<CommandResult<unknown>>('chats:create', { folder: REPO, agent: 'claude', role: 'orchestrator', title: 'Ship it' }),
+      state.invoke<CommandResult<unknown>>('chats:create', { folder: null, agent: 'claude' }),
+      state.invoke<CommandResult<unknown>>('chats:startKanbanCard', { folder: REPO, cardId: CARD_ID, agent: 'claude' }),
+      state.invoke<CommandResult<unknown>>('chats:kickBackKanbanCard', { folder: REPO, cardId: CARD_ID, comment: 'Still flaky.' })
+    ])
+    expect(refused.map(code)).toEqual(Array(7).fill('desktop_control_active'))
+    expect(state.queued).toEqual([])
+    expect(state.kanbanCalls).toEqual([])
+    expect(state.store.listChats(REPO)).toEqual([])
+    expect(state.terminalStarts).toEqual([])
+    expect(state.agentChats.calls).toEqual([])
+
+    // A chat that cannot save is created as before; reading stays available.
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', { folder: REPO, agent: 'claude', role: 'orchestrator', allowSave: false }))).toBe('ok')
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:list', REPO))).toBe('ok')
+
+    locked = false
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:startOrchestrator', { folder: REPO, epicId: EPIC_ID, agent: 'claude' }))).toBe('ok')
+    expect(state.queued).toEqual([EPIC_ID])
+  })
+
+  it('refuses chats:startOrchestrator in instance B while instance A holds the named mutex', async () => {
+    const b = heldElsewhere()
+    cleanups.push(b.dispose)
+    const state = ipcRig({ locked: () => b.control.locked() })
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:startOrchestrator', { folder: REPO, epicId: EPIC_ID, agent: 'claude' }))).toBe('desktop_control_active')
+    expect(state.queued).toEqual([])
+    b.report('free')
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:startOrchestrator', { folder: REPO, epicId: EPIC_ID, agent: 'claude' }))).toBe('ok')
+    expect(state.queued).toEqual([EPIC_ID])
+  })
+})
+
+describe('chat IPC: a first prompt while desktop control is active (dc-voice-lock)', () => {
+  const code = (result: CommandResult<unknown>): string => (result.ok ? 'ok' : result.error.code)
+
+  it('refuses a new chat with a first prompt in the person\'s voice, creates one without, and both as before once unlocked', async () => {
+    let locked = true
+    const state = ipcRig({ locked: () => locked })
+    const withPrompt = { folder: REPO, agent: 'claude', role: 'worker', title: 'Fix it', firstPrompt: 'Approve the plan.' }
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', withPrompt))).toBe('desktop_control_active')
+    expect(state.store.listChats(REPO)).toEqual([])
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', { folder: REPO, agent: 'claude', role: 'worker', title: 'Fix it' }))).toBe('ok')
+    expect(state.store.listChats(REPO)).toHaveLength(1)
+
+    locked = false
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', withPrompt))).toBe('ok')
+    expect(state.store.listChats(REPO)).toHaveLength(2)
+  })
 })
 
 describe('chat IPC: Kanban requests a renderer cannot shape', () => {
@@ -447,7 +534,8 @@ describe('chat IPC behind the sender guard', () => {
       plannerAgents: { list: reached, checkAuth: reached },
       runs: {} as OrchestratorRuns,
       transfers: {} as TransferReads,
-      kanban: {} as KanbanCards
+      kanban: {} as KanbanCards,
+      voiceLock: { locked: () => false, owner: () => null }
     })
     registerChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: 'http://localhost:5173' }), handlers)
     const stranger = { senderFrame: { url: 'https://example.com/', parent: null, detached: false, isDestroyed: () => false } } as unknown as IpcMainInvokeEvent

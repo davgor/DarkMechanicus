@@ -582,3 +582,35 @@ Transcript content was not read or quoted; the session file was checked by `grep
 ```
 
 Nothing was restarted, installed, rerun or dispatched by this check.
+
+## S7 → S8 (2026-12-05)
+
+- **Ticket:** DM-1153. Run `rn_01m8dkxc4sq5042d6k76q2r5x3`, attempt `at_01m92frdc5yeeqf9cxeec29ezx`. Checks ran from worktree `C:\Users\davgo\dmwork\dm2-1153` on `work2/dm-1153`, based on `origin/sprint/agent-gui-s8` @ `001b8b88` (S7 increment `2b58af33` + main v0.109.0).
+- **S7 increment (I):** `2b58af333fc9469277e5f9c614a61c22c47dcf1f` (head of PR #133, `epic-agent-gui-chat`).
+- **Merge commit (M):** `f15cb62fe4626350412b84140df5ada06f9f89b4`, PR #133 squash-merged 2026-12-05T05:41:30Z.
+- **Release containing M:** `v0.108.0` (release commit `edeaa128`, single parent M). Later releases v0.109.0 (`d01d760d`, PR #134 DM-1063) and v0.110.0 (`42a2fa64`, PR #136 DM-1212, published 06:52:04Z) also contain M.
+
+### Checks
+
+| # | Check | Exact command | Output excerpt | Verdict |
+|---|---|---|---|---|
+| 1 | Fetch | `git fetch origin`; `git log origin/main --oneline -8` | `42a2fa64 v0.110.0`, `ebc1ae90 (#136)`, `d01d760d v0.109.0`, `f6af93bf (#134)`, `edeaa128 v0.108.0`, `f15cb62f Sprint 7 … (#133)`, `f62f30aa v0.107.0`. | pass |
+| 2 | PR into main holds I | `gh pr view 133 --json mergeCommit,mergedAt,headRefOid,headRefName` | `headRefOid 2b58af33…`, `mergeCommit f15cb62f…`, `mergedAt 2026-12-05T05:41:30Z`. | pass |
+| 3 | M on main; squash tree rule | `git merge-base --is-ancestor f15cb62f origin/main`; `git diff --quiet 2b58af33 f15cb62f` | exit 0 (`onmain`); exit 0 (trees identical). | pass |
+| 4 | Deploy for M | `gh run view 47485660191 --json conclusion,headSha,displayTitle,createdAt` | `Deploy`, `success`, headSha `f15cb62f…`, created 2026-12-05T05:48:04Z. Not a skip: `git diff --name-only f62f30aa f15cb62f \| node scripts/release-paths.mjs` prints `true`. | pass |
+| 5 | Release vX | `git log -1 --format='%H parents=%P' edeaa128`; `git tag --contains f15cb62f`; `gh release list -L 4` | `edeaa128… parents=f15cb62f…`; tags `v0.108.0 v0.109.0 v0.110.0`; v0.108.0 published 05:55:44Z, v0.109.0 06:11:18Z, v0.110.0 (Latest) 06:52:04Z. vX = **v0.108.0**. | pass |
+| 6 | Installed version | `(Get-Item '…\Programs\dark-mechanicus\DarkMechanicus.exe').VersionInfo.FileVersion` | `0.109.0` ≥ 0.108.0. (v0.110.0 was published after the restart and is not installed; that does not affect this check.) | pass |
+| 7 | Running process | `Get-Process DarkMechanicus \| sort StartTime` (earliest) | PID 20240, started **2026-12-05T06:15:29.92Z**, after the v0.109.0 publication (06:11:18Z). | pass |
+| 8 | Magos continuity (DM-1040 fallback) | `grep -n -o 'App restarted after an update from v0.99.0 to v0.109.0'` on the Magos session file (no other transcript content read) | First match line 14,981 at `2026-12-05T06:16:25.913Z`, 56 s after the process start. File `…\agents\omp\chat_5c20535d-0320-4e28-8410-04e775097d19\sessions\2026-11-27T04-23-44-156Z_01a21b3e-b51c-77d1-b89d-0b423dd491b7.jsonl`, 15,125 lines, modified 2026-12-05T06:56:46Z. Later matches (15,107/15,111 at 06:55:51Z) mention the string; not a second restart. The run's `activeSprintOrdinal` is 8 after the person's approval (~06:50Z), so the Magos acted after the restart. | pass (fallback) |
+
+### Deviation
+
+No `## S7 → S8 pre-restart record (Fix 73)` line exists: the person restarted onto v0.109.0 before the orchestrator appended it. Continuity is shown by DM-1040's fallback instead: the same chat id `chat_5c20535d-0320-4e28-8410-04e775097d19` and the same session file `01a21b3e-b51c-77d1-b89d-0b423dd491b7` (still the session from 2026-11-27) hold the restart marker, and the session kept growing after it. The marker reads "from v0.99.0": the installed app had not taken v0.100.0 – v0.108.0 since the S6 → S7 restart.
+
+### Verdict: **GO**
+
+```json
+{"gate":"S7->S8","increment":"2b58af333fc9469277e5f9c614a61c22c47dcf1f","mainCommit":"f15cb62fe4626350412b84140df5ada06f9f89b4","deployRun":47485660191,"mainCommitDeploy":"success","releaseCommit":"edeaa128541f13ce0766570146d1a94a40c1d02f","release":"v0.108.0","alsoContainingM":["v0.109.0","v0.110.0"],"installedVersion":"0.109.0","processStart":"2026-12-05T06:15:29.92Z","restartMarkerAt":"2026-12-05T06:16:25.913Z","magosChatId":"chat_5c20535d-0320-4e28-8410-04e775097d19","magosSessionId":"01a21b3e-b51c-77d1-b89d-0b423dd491b7","verdict":"GO","deviations":["no-pre-restart-record-dm1040-fallback"]}
+```
+
+Nothing was restarted, installed, rerun or dispatched by this check.

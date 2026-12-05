@@ -239,6 +239,17 @@ The canvas behind a published HTML Shrine (`cults/shrine.css`): a member's page 
 |---|---|---|---|
 | `--shrine-canvas` (new) | — | `#fff` | Canvas behind a sandboxed HTML Shrine |
 
+### Desktop control (DM-1165)
+
+The light red of desktop control: the Skitarii chat header's "Desktop control on" badge (`.agent-chat-desktop-badge`, `agentChat/agentChat.css`), dark ink on a pale fill inside a soft border, and the lock on the owning chat's root row in the chat tree (`.at-desktop-lock`, `agentTree/agentTree.css`), the same red lightened for the dark rail. The badge always carries its text, so the colour is never the only cue.
+
+| Token | Today | Proposed | Role |
+|---|---|---|---|
+| `--desktop-badge-border` (new) | — | `#f2a6a6` | Desktop control badge border |
+| `--desktop-badge-bg` (new) | — | `#ffd6d6` | Desktop control badge fill |
+| `--desktop-badge-ink` (new) | — | `#6b0a14` | Desktop control badge text |
+| `--desktop-lock` (new) | — | `#ff9b9b` | Desktop control lock in the chat tree |
+
 ## 4. Collision rules
 
 Hue (h) and lightness (L) are OKLCH. ΔE is the OKLab distance: about 0.02 is just noticeable, and above 0.1 is clearly different. Every state is always shown with its text label (the existing rule in `epic/tones.css`), so color is never the only cue.

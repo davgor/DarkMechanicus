@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { AgentChatEvent, AgentTodoPhase, PendingPrompt } from '../../../shared/agents/agentChat'
+import type { AgentChatEvent, AgentTodoPhase, ChatEvent, PendingPrompt } from '../../../shared/agents/agentChat'
 import type { ChatItem } from '../../../shared/agents/chat'
 import { agentChatState, reduceAgentChat } from './agentChatModel'
 
@@ -95,7 +95,7 @@ const prompt: PendingPrompt = { id: 'p1', kind: 'question', title: 'Choose', det
   })
 
 it('records the injected arrival time for every event, including deltas and ephemeral state', () => {
-  const events: AgentChatEvent[] = [
+  const events: ChatEvent[] = [
     { ...ref, type: 'status', status: 'busy' },
     { ...ref, type: 'delta', itemId: 'a', kind: 'text', text: 'Hello' },
     { ...ref, type: 'item', item: item('a', 'Hello') },

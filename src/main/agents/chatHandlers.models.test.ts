@@ -54,7 +54,8 @@ function subject() {
       kickBack: async () => { throw new Error('unused') },
       branch: async () => null
     },
-    models: { catalogModels: async (agentId) => (catalogReads.push(agentId), CATALOG) }
+    models: { catalogModels: async (agentId) => (catalogReads.push(agentId), CATALOG) },
+    voiceLock: { locked: () => false, owner: () => null }
   })
   return { handlers, calls, catalogReads }
 }

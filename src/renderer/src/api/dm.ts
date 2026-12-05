@@ -1,6 +1,7 @@
 import type { CommandName } from '../../../shared/domain/api'
 import type { DomainErrorCode, DomainErrorShape } from '../../../shared/domain/errors'
 import type { CommandInput, CommandOutput } from '../../../shared/desktop/api'
+import { desktopLockRefusalNote, lockRefusal, type LockRefusal } from '../agentChat/useDesktopControlOwners'
 
 /** A structured command failure surfaced to UI code (code + human message). */
 export class CommandError extends Error {
@@ -28,6 +29,17 @@ export async function runCommand<K extends CommandName>(
   throw new CommandError(result.error)
 }
 
+/** A failure's message; a desktop-control lock refusal reads as the lock note, for a push that arrived late. */
 export function errorMessage(error: unknown): string {
+  if (error instanceof CommandError && error.code === 'desktop_control_active') return desktopLockRefusalNote()
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * A failure a view keeps on screen: a desktop-control lock refusal as itself, whose note follows the live lock
+ * (`useFailureNote`) and clears with it; anything else as its message.
+ */
+export function keptFailure(error: unknown): string | LockRefusal {
+  if (error instanceof CommandError && error.code === 'desktop_control_active') return lockRefusal()
+  return errorMessage(error)
 }
