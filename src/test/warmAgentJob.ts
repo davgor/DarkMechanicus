@@ -3,9 +3,10 @@
  *
  * Every agent launch on Windows starts the Windows PowerShell supervisor of `windowsAgentJob.ts`, which loads its
  * prebuilt .NET assembly. On a freshly booted CI runner the first such launch reads powershell.exe and the .NET
- * Framework from a cold disk: it added 3.3 to 12.6 s to whichever test launched an agent first (the claude variant of
- * restartResume.wiring.test.ts timed out on it), while later launches took about 0.3 s. That one-time cost belongs
- * to the machine, not to any test, so it is paid here, once, under its own bound.
+ * Framework from a cold disk: about 2.1 to 3.2 s (once 6.4 s) across 16 shards, where it had added up to 12.6 s to
+ * whichever test launched an agent first (the claude variant of restartResume.wiring.test.ts timed out on it), while
+ * later launches take about 0.3 s. That one-time cost belongs to the machine, not to any test, so it is paid here,
+ * once, under its own bound.
  */
 import type { TestProject } from 'vitest/node'
 import { startAgentProcess, type AgentProcessExit } from '../main/agentChat/agentProcess'
