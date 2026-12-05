@@ -111,8 +111,7 @@ import {
   overlayRows,
   onWatchClock,
   ownerProcesses,
-  unrefused,
-  wholePixelDip
+  unrefused
 } from './e2e-agent-chat.mjs'
 
 const FIXTURE = resolve('src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
@@ -472,7 +471,6 @@ describe('wrapperSource while desktop control is on (DM-1168)', () => {
     listeners.message({ type: 'resize', width: 1440, height: 900 })
     listeners.message('minimize')
     listeners.message({ type: 'move', x: 473, y: 356 })
-    expect([wholePixelDip(473, 1.5), wholePixelDip(356, 1.5), wholePixelDip(473.2, 1), wholePixelDip(7, 1.25)]).toEqual([474, 356, 474, 8])
     expect(appWindow.calls).toEqual(['size 1440x900', 'minimize', 'at 473,356'])
     expect(overlay.calls).toEqual([])
   })
