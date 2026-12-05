@@ -8,7 +8,8 @@ import { createActivityBindings } from '../agents/activityBindings'
 import { createChatStore, type ChatRef } from '../agents/chatStore'
 import { agentChatRig, filesUnder } from './__mocks__/agentChatRig'
 import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
-import { createAgentChatSessions, type AgentChatSessionsDeps } from './agentChatSessions'
+import { startAgentProcess } from './agentProcess'
+import { createAgentChatSessions, type AgentChatSessionsDeps, type ChatEndReason } from './agentChatSessions'
 import { folderStoreId } from './folderStoreId'
 import { DomainError } from '../../core/errors'
 import type { ArbiterOutcome, AttentionEvent } from './pendingPrompts'
@@ -2965,5 +2966,61 @@ describe('a desktop-control launch (DM-1156)', () => {
     expect(r.store.getChat(chat)!.surface).toBe('gui')
     holds = false
     expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+  })
+})
+
+/**
+ * An OMP chat whose processes record each stop, and a desktop-control kill that, like `desktopControl.ts`, force-stops
+ * the chat it picks. The kill and its force stop must both be issued before the path's call returns its promise:
+ * before any graceful stop, and so never behind the 5 s bounded shutdown.
+ */
+async function desktopKillChat() {
+  const order: string[] = []
+  const held: { chat?: ChatRecord } = {}
+  const r: Rig = rig('omp', {
+    startProcess: spec => {
+      const child = startAgentProcess(spec, undefined, false)
+      return { pid: child.pid, write: line => child.write(line), onLine: listener => child.onLine(listener), onStderr: listener => child.onStderr(listener),
+        onExit: listener => child.onExit(listener),
+        stop: options => { order.push(options?.force ? 'stop:force' : 'stop'); return child.stop(options) } }
+    },
+    endDesktopControl: (reason, selects) => {
+      const picked = selects(r.store.getChat(held.chat!)!)
+      order.push(`kill:${reason}:${picked}`)
+      return picked ? r.sessions.endChat(held.chat!.id, { force: true }) : Promise.resolve()
+    }
+  })
+  const chat = r.newChat('hello')
+  held.chat = chat
+  await r.sessions.start(chat)
+  await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+  return { r, chat, order }
+}
+
+describe("desktop control's kill runs first on every chat path (DM-1160)", () => {
+  const paths: Array<[ChatEndReason, (r: Rig, chat: ChatRecord, order: string[]) => Promise<void>]> = [
+    ['chat-stop', (r, chat) => r.sessions.stop(chat)],
+    ['chat-delete', (r, chat, order) => r.sessions.deleteChat(chat, async () => { order.push('remove') })],
+    ['untrack', (r, _chat, order) => r.sessions.releaseFolder(r.repo, () => { order.push('forget') })],
+    ['agent-removed', r => r.sessions.endAgent('omp')],
+    ['quit', r => r.sessions.dispose()]
+  ]
+
+  for (const [reason, end] of paths) it(`${reason}: the kill and its force stop come first; the path completes`, async () => {
+    const { r, chat, order } = await desktopKillChat()
+    const done = end(r, chat, order)
+    expect(order).toEqual([`kill:${reason}:true`, 'stop:force'])
+    await done
+    expect(r.sessions.isRunning(chat.id)).toBe(false)
+    expect(order.slice(0, 2)).toEqual([`kill:${reason}:true`, 'stop:force'])
+    if (reason === 'untrack') expect(order.at(-1)).toBe('forget')
+    if (reason === 'chat-delete') expect(order.at(-1)).toBe('remove')
+  })
+
+  it('an untrack of another folder leaves the controlling chat alone', async () => {
+    const { r, chat, order } = await desktopKillChat()
+    await r.sessions.releaseFolder(join(r.root, 'elsewhere'), () => { order.push('forget') })
+    expect(order).toEqual(['kill:untrack:false', 'forget'])
+    expect(r.sessions.isRunning(chat.id)).toBe(true)
   })
 })

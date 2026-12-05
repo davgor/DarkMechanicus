@@ -448,3 +448,17 @@ it('never initiates a force kill for an already ended process', async () => {
   await runner.stop({ force: true })
   expect(kill).toHaveBeenCalledTimes(naturalCleanupCalls)
 })
+
+it('a force stop terminates the owned job supervisor at once (Windows), then runs the tree kill as cleanup', async () => {
+  const { runner, child, finish } = stub()
+  const order: string[] = []
+  vi.spyOn(child, 'kill').mockImplementation(() => { order.push('terminate-supervisor'); return true })
+  vi.spyOn(processTree, 'killProcessTree').mockImplementation(async () => { order.push('tree-kill'); return true })
+  const stopped = runner.stop({ force: true })
+  // Closing the supervisor's only job handle ends the job's whole tree (KILL_ON_JOB_CLOSE): 3.7-5.5 ms on the host
+  // against 100-114 ms for taskkill (desktop-control-live-facts.md, fact 3). Off Windows there is no owned job.
+  expect(order).toEqual(process.platform === 'win32' ? ['terminate-supervisor', 'tree-kill'] : ['tree-kill'])
+  finish()
+  await stopped
+  expect(order).toHaveLength(process.platform === 'win32' ? 2 : 1)
+})

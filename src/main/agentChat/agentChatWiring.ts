@@ -264,11 +264,16 @@ interface ChatOwnerRelease {
 }
 
 export function releasingChatOwners(
-  terminals: Pick<TerminalSessions, 'releaseFolder' | 'endAgent'>, agentChats: Pick<AgentChatSessions, 'releaseFolder' | 'endAgent'>
+  terminals: Pick<TerminalSessions, 'releaseFolder' | 'endAgent'>, agentChats: Pick<AgentChatSessions, 'releaseFolder' | 'endAgent'>,
+  desktop?: { endDesktopControl: NonNullable<AgentChatSessionsDeps['endDesktopControl']> }
 ): ChatOwnerRelease {
   return {
-    releaseFolder: (folder, forget, relatedFolders = []) =>
-      terminals.releaseFolder(folder, () => agentChats.releaseFolder(folder, forget, relatedFolders), relatedFolders),
+    releaseFolder: (folder, forget, relatedFolders = []) => {
+      // Desktop control's kill starts at once, not after the terminals' stops; the GUI release awaits the same kill.
+      const affected = new Set([folder, ...relatedFolders])
+      void desktop?.endDesktopControl('untrack', chat => chat.folder !== null && affected.has(chat.folder))
+      return terminals.releaseFolder(folder, () => agentChats.releaseFolder(folder, forget, relatedFolders), relatedFolders)
+    },
     endAgent: async (id) => {
       await Promise.all([terminals.endAgent(id), agentChats.endAgent(id)])
     }

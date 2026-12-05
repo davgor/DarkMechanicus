@@ -597,6 +597,36 @@ describe('agent chat wiring: untrack and agent removal', () => {
   })
 })
 
+describe('agent chat wiring: desktop control on untrack (DM-1160)', () => {
+  it("an untrack starts desktop control's kill at once, before the terminals have stopped (DM-1160)", async () => {
+    const order: string[] = []
+    const [REPO_A, REPO_B] = ['C:\\repo', 'C:\\member']
+    const gate: { open?: () => void } = {}
+    const terminals = {
+      releaseFolder: async (_folder: string, forget: () => unknown) => {
+        order.push('terminals-stopping')
+        await new Promise<void>(resolve => { gate.open = resolve })
+        await forget()
+      },
+      endAgent: async () => {}
+    }
+    const agentChats = { releaseFolder: async (_folder: string, forget: () => unknown) => { order.push('gui-release'); await forget() }, endAgent: async () => {} }
+    const picks: boolean[] = []
+    const desktop = {
+      endDesktopControl: vi.fn(async (reason: string, selects: (chat: ChatRecord) => boolean) => {
+        order.push(`kill:${reason}`)
+        for (const folder of [REPO_A, REPO_B, 'C:\\other', null]) picks.push(selects({ folder } as ChatRecord))
+      })
+    }
+    const released = releasingChatOwners(terminals, agentChats, desktop).releaseFolder(REPO_A, () => { order.push('forget') }, [REPO_B])
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping'])
+    gate.open!()
+    await released
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping', 'gui-release', 'forget'])
+    expect(picks).toEqual([true, true, false, false])
+  })
+})
+
 describe('agent chat wiring: the native confirmation of a terminal→GUI switch', () => {
   it('asks Cancel-first, modal to the requesting window, and changes nothing on Cancel', async () => {
     const state = open(async () => ({ response: 0 })), chat = state.terminalChat()
