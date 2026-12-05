@@ -22,6 +22,9 @@ how the art is made and kept is [0010](../decisions/0010-antics-art.md).
 On the epic Agent tab a selected terminal chat or thread shows no composer, so the stage fills the surface with no
 floor band (`measureStage` finds no floor edge).
 
+On Antics, questions and forms float over the chat column. Answering them or closing them does not move the floor
+or resize the scene. Approvals and browser site prompts still dock above the composer; Gradient keeps questions docked too.
+
 **Settings → Appearance** (`AppearanceSettings.tsx`) chooses the backdrop: **Antics** (the default) or **Gradient** (the
 still brass and crimson `--agent-backdrop` glow). Main owns the value (`src/shared/desktop/appearanceSettings.ts`,
 stored in the app database under `appearanceSettings` by `src/main/desktop/appSettings.ts`, read and written through

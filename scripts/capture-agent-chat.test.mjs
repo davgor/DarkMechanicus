@@ -2088,6 +2088,7 @@ describe('capture-agent-chat: question-multi observations', () => {
     const short = { viewport: { width: 1024, height: 768 } }
     expect(question({ checkedInView: ['Lint'] }, 2, short)).toEqual([])
     expect(question({}, 2, short)).toEqual([])
+    expect(question({ choicesScroll: false }, 2, short)).toEqual([])
     expect(question({ checkedInView: [] }, 2, short)).toEqual([expect.stringMatching(/^question-multi: expected both checked options in view/)])
     expect(question({ checkedInView: ['Lint'], choicesScroll: false }, 2, short)).toHaveLength(1)
     expect(question({}, 2, { ...short, transcriptHeight: 120 })).toEqual([expect.stringMatching(/^question-multi: expected the transcript keeps at least its 128 px minimum/)])

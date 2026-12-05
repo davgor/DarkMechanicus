@@ -46,7 +46,7 @@ interface Props {
  * What the floor stands on: the composer and the cards docked above it (the pending prompt, a site prompt, the to-dos).
  * The turn's activity line above them is not one: it stays where it is, drawn over the scene on its own glass plate.
  */
-const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card'
+const FLOOR_EDGES = '.chat-composer, .agent-prompt:not(.agent-question-layer > *), .todo-card'
 /** What moves the floor band's bottom edge when it docks or leaves: the floor edges and the turn's activity line. */
 const BAND_EDGES = `${FLOOR_EDGES}, .turn-activity`
 /** A rail's cards (the epic rail's Browser tab docks a site prompt) are beside the stage, not under it. */

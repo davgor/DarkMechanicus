@@ -997,10 +997,10 @@ const STATE_CHECKS = {
     (o) => JSON.stringify(o.questionCard)],
     ['an enabled Submit', (o) => o.questionCard?.submitEnabled === true, (o) => JSON.stringify(o.questionCard)],
     ['two options checked', (o) => o.checkedCount === 2, (o) => JSON.stringify(o.checkedCount)],
-    ['both checked options in view in the option list (in a window under 800 px tall, Lint in view and the list scrolling)',
-      (o) => (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height
-        ? o.questionCard?.checkedInView?.[0] === 'Lint' && o.questionCard.choicesScroll === true
-        : JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'), (o) => JSON.stringify(o.questionCard)],
+    ['both checked options in view, or in a short window Lint visible and the list scrolling to Unit tests',
+      (o) => JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'
+        || (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height && o.questionCard?.checkedInView?.[0] === 'Lint'
+          && o.questionCard.choicesScroll === true), (o) => JSON.stringify(o.questionCard)],
     ...DOCKED_CARD_CHECKS,
     ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
       (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]

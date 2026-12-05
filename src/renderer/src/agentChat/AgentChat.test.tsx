@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
@@ -597,8 +598,37 @@ describe('Agents toggle and rail chevron', () => {
   })
 })
 
-it('keeps one record of a form question: waiting beside its card, then Answered with the summary after the one Submit', async () => {
+it('floats a live question and its answer notice on Antics but docks the next approval', async () => {
+  // Vitest does not apply imported stylesheets. Use the production rules to check which content leaves normal flow.
+  render(<style>{readFileSync('src/renderer/src/agentChat/pendingPrompt.css', 'utf8')}</style>)
   const { emit } = await mount()
+  const approval = agentChatScenarios.approval.snapshot.pending!
+  emit([{ ...ref, type: 'pending', prompt: {
+    ...approval, id: 'branch', kind: 'question', title: 'Which branch?', options: [{ id: 'main', label: 'Main' }]
+  } }])
+  const chat = screen.getByRole('region', { name: 'Magos chat' })
+  const floats = (element: Element): boolean => {
+    for (let node: Element | null = element; node && node !== chat; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'absolute') return true
+    }
+    return false
+  }
+  const question = within(chat).getByRole('alertdialog', { name: 'Which branch?' })
+  expect(floats(question)).toBe(true)
+  fireEvent.click(within(question).getByRole('radio', { name: 'Main' }))
+  fireEvent.click(within(question).getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(floats(within(chat).getByText('Answer sent.'))).toBe(true)
+  emit([{ ...ref, type: 'pending', prompt: approval }])
+  const docked = within(chat).getByRole('alertdialog')
+  expect(floats(docked)).toBe(false)
+  expect(within(docked).getByRole('button', { name: 'Deny' })).toHaveProperty('disabled', false)
+})
+
+it('keeps one record of a form question: waiting beside its card, then Answered with the summary after the one Submit', async () => {
+  const { emit, api } = await mount()
+  const composer = screen.getByRole('textbox', { name: 'Message Magos' })
+  composer.focus()
   const at = '2026-11-27T00:00:00.000Z'
   const form = { fields: [{ id: 'databases', title: 'Which databases?', multi: true, text: 'none' as const, required: false, options: [{ id: 'option_0', label: 'SQLite', preselected: true }] }] }
   emit([
@@ -607,10 +637,15 @@ it('keeps one record of a form question: waiting beside its card, then Answered 
     { ...ref, type: 'pending', prompt: { id: 'ui_ask', kind: 'question', title: 'Answer 1 questions', detail: '', threadId: null, callsign: null,
       attributed: true, arbitration: { state: 'off', reason: null }, options: [], form } }
   ])
+  expect(document.activeElement).toBe(composer)
   const record = () => screen.getByRole('article', { name: 'Question: Answer 1 questions' })
   expect(within(record()).getByText('Waiting for your answer')).toBeTruthy()
   expect(screen.queryByText('Not answered')).toBe(null)
   expect(screen.queryByText('Use select')).toBe(null)
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(screen.getByText('Answer sent.')).toBeTruthy()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'ui_ask', fields: [{ fieldId: 'databases', optionIds: ['option_0'] }] }]])
   emit([
     { ...ref, type: 'item', item: { kind: 'approval_decision', id: 'omp:decision:ui_ask', at, requestId: 'ui_ask', decision: 'allow_once', decidedBy: 'person' } },
     { ...ref, type: 'item', item: { kind: 'user_message', id: 'omp:answer:ui_ask', at, text: 'Which databases?: SQLite' } },

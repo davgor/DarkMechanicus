@@ -863,7 +863,7 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
   const surface = stage.parentElement!
   const outsideRail = (element: Element): boolean => element.closest('.rr, .agent-chat-rail') === null
-  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt, .todo-card')].filter(outsideRail)
+  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt:not(.agent-question-layer > *), .todo-card')].filter(outsideRail)
   const pane = [...surface.querySelectorAll('.agent-chat-scroll')].find(outsideRail)?.getBoundingClientRect()
   const onFloor = (bottom: number): boolean => floorLine !== null && Math.abs(bottom - floorLine) <= 1
   const propTops = [...stage.querySelectorAll('.antics-prop:not([data-prop="ladder"])')].map((prop) => prop.getBoundingClientRect())
@@ -2795,12 +2795,12 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
 }
 
 /**
- * The prompt card docked under the transcript (DM-1064), whatever it asks: its kind (`approval`, `single`, `multi` or
+ * The chat's prompt card, docked or floating: its kind (`approval`, `single`, `multi` or
  * `form`), its height, whether its answer is in view in the card and the window (Submit, or every answer button of an
  * approval), the transcript's height beside it against its declared minimum, and the window's size; null without one.
  */
 function dockedCardObservations(): Record<string, unknown> | null {
-  const card = $('.agent-chat-main > .agent-prompt[role="alertdialog"]')
+  const card = $('.agent-chat-main .agent-prompt[role="alertdialog"]')
   if (card === null) return null
   const answers = [...card.querySelectorAll<HTMLElement>('button[type="submit"], .agent-prompt-options > button')]
   const kind = card.classList.contains('agent-prompt-multi-card') ? 'multi' : card.classList.contains('agent-prompt-form-card') ? 'form'
