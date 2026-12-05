@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DmApi } from '../../../shared/desktop/api'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ChatComposer } from './ChatComposer'
@@ -9,8 +9,11 @@ import { COMPOSER_RESIZE, DEFAULT_HEIGHT, MIN_HEIGHT, MIN_WIDTH } from './Compos
 import { KEY_STEP } from './edgeResize'
 import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 
+// A handle tells a double-click from two drags by `performance.now()`; each test owns that clock.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   localStorage.clear()
 })
@@ -132,10 +135,22 @@ const heightHandle = (): HTMLElement => screen.getByRole('separator', { name: 'R
 const widthHandle = (): HTMLElement => screen.getByRole('separator', { name: 'Resize message width' })
 const card = (input: HTMLElement): HTMLElement => input.closest<HTMLElement>('.chat-composer') as HTMLElement
 
+/** A separate drag: a second past the last press, so it is never taken for a double-click. */
 function drag(handle: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }): void {
+  vi.advanceTimersByTime(1_000)
   fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y })
   fireEvent.pointerMove(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
   fireEvent.pointerUp(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
+}
+
+/** Two presses `gap` ms and `shift` px apart, released where pressed: a double-click when both are small. */
+function pressTwice(handle: HTMLElement, gap = 200, shift = 0): void {
+  vi.advanceTimersByTime(1_000)
+  for (const at of [0, shift]) {
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: at, clientY: at })
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: at, clientY: at })
+    vi.advanceTimersByTime(gap)
+  }
 }
 
 it('drags the bottom edge down to grow the height and up to the one-line floor, capped at 60% of the chat pane', () => {
@@ -192,6 +207,7 @@ it('lands a drag at the release point when the last move was coalesced into it, 
   fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
   fireEvent.pointerUp(heightHandle(), { pointerId: 1, clientY: 40 })
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT + 40}px`)
+  vi.advanceTimersByTime(1_000)
   fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
   fireEvent.pointerMove(heightHandle(), { pointerId: 1, clientY: 10 })
   fireEvent.pointerCancel(heightHandle(), { pointerId: 1, clientY: 300 })
@@ -221,7 +237,7 @@ it('falls back to the default size when the stored size is malformed', () => {
   expect(card(input).style.width).toBe('')
 })
 
-it('steps each edge with the arrow keys and restores its default on double-click', () => {
+it('steps each edge with the arrow keys and restores its default on a double-click, made of its own presses', () => {
   stubLayout()
   const { input } = mount()
   fireEvent.keyDown(heightHandle(), { key: 'ArrowDown' })
@@ -231,8 +247,12 @@ it('steps each edge with the arrow keys and restores its default on double-click
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT + KEY_STEP}px`)
   fireEvent.keyDown(widthHandle(), { key: 'ArrowLeft' })
   expect(card(input).style.width).toBe(`${760 - KEY_STEP}px`)
-  fireEvent.doubleClick(heightHandle())
-  fireEvent.doubleClick(widthHandle())
+  // Too slow, or too far apart: two clicks, not a double-click.
+  pressTwice(heightHandle(), 600)
+  pressTwice(heightHandle(), 200, 10)
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + KEY_STEP}px`)
+  pressTwice(heightHandle())
+  pressTwice(widthHandle())
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   expect(card(input).style.width).toBe('')
 })
