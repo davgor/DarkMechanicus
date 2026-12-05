@@ -255,6 +255,16 @@ describe('chat store run link', () => {
     expect(reopened.getChat(transfer)).toMatchObject({ role: 'orchestrator', transferEpicId: 'ep_1', sessionId: 'session_1' })
     expect(reopened.getChat(plain)).not.toHaveProperty('transferEpicId')
   })
+
+  it('keeps the parent of a summoned child chat across a reopen, and a chat without one has none', () => {
+    const fs = memoryFs()
+    const store = openStore(fs)
+    const parent = store.createChat(NEW_CHAT)
+    const child = store.createChat({ ...NEW_CHAT, role: 'worker', allowSave: false, parentChatId: parent.id })
+    expect(child.parentChatId).toBe(parent.id)
+    expect(openStore(fs).getChat(child)).toEqual(child)
+    expect(openStore(fs).getChat(parent)).not.toHaveProperty('parentChatId')
+  })
 })
 
 describe('chat store item replacement', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHAT_ROLES, ERROR_PROBLEMS, canSavePlans, chatItemSchema, chatRecordSchema, type ChatItem } from './chat'
+import { CHAT_ROLES, ERROR_PROBLEMS, canSavePlans, chatItemSchema, chatRecordSchema, childThreadId, type ChatItem } from './chat'
 
 const BASE = { id: 'it_1', at: '2026-01-01T00:00:01.000Z' }
 
@@ -172,6 +172,25 @@ describe('chatItemSchema: nested threads', () => {
     expect(plain).not.toHaveProperty('threadLabel')
     expect(chatItemSchema.parse({ ...request, threadId: 'th_1', threadLabel: 'Summarize a.txt' })).toMatchObject({ threadId: 'th_1', threadLabel: 'Summarize a.txt' })
     expect(chatItemSchema.safeParse({ ...request, threadLabel: '' }).success).toBe(false)
+  })
+
+  it('names the child chat a summoned thread is, by a chat id, and the thread by that chat', () => {
+    const child = { ...thread, id: childThreadId('chat_7'), parentItemId: null, childChatId: 'chat_7' }
+    expect(child.id).toBe('child:chat_7')
+    expect(chatItemSchema.parse(child)).toEqual(child)
+    expect(chatItemSchema.parse(thread)).not.toHaveProperty('childChatId')
+    expect(chatItemSchema.safeParse({ ...child, childChatId: '../chat_7' }).success).toBe(false)
+  })
+})
+
+describe('chatRecordSchema: summoned child chats', () => {
+  const record = { id: 'chat_7', folder: '/repo', agent: 'antigravity', model: null, role: 'worker', allowSave: false, title: 'Scout',
+    createdAt: BASE.at, updatedAt: BASE.at, sessionId: null }
+
+  it('reads the parent a child chat was summoned by, and a chat stored without one', () => {
+    expect(chatRecordSchema.parse({ ...record, parentChatId: 'chat_1' })).toHaveProperty('parentChatId', 'chat_1')
+    expect(chatRecordSchema.parse(record)).not.toHaveProperty('parentChatId')
+    expect(chatRecordSchema.safeParse({ ...record, parentChatId: '' }).success).toBe(false)
   })
 })
 
