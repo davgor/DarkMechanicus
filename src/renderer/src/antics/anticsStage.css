@@ -50,9 +50,13 @@
 
 /* The floor band (DM-1084) between a chat's transcript pane and its composer or docked cards: empty and transparent, so
    the stage's floor and its dooders show in it. A mounted stage sets --antics-band on its surface (0 when the band would
-   leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. */
+   leave the transcript under 240 px); without a stage the band is 0 and the chat lays out as before. A filling pane
+   (flex 1) leaves it open; a pane the person sized taller (agentChat.css `.agent-chat-pane`, flex `0 1 auto`) takes its
+   room first: the far larger shrink weight closes the band before the pane gives way, so the pane can cover the whole
+   scene down to the composer (DM-1253). The stage measures pane plus band, which this keeps, so its layout holds. */
 .antics-band {
-  flex: 0 0 var(--antics-band, 0px);
+  flex: 0 1000 var(--antics-band, 0px);
+  min-height: 0;
   pointer-events: none;
 }
 

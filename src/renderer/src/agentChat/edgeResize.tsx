@@ -84,6 +84,20 @@ export function EdgeResizeHandles<Box extends HTMLElement, Inner extends HTMLEle
   return <><EdgeHandle axis="height" resize={resize} /><EdgeHandle axis="width" resize={resize} /></>
 }
 
+/** Two presses on one handle this close in time (ms) and place (px) are a double-click. */
+const DOUBLE_PRESS_MS = 500
+const DOUBLE_PRESS_PX = 4
+
+/**
+ * Whether this press repeats `last` closely enough to be a double-click. The handle detects it from its own presses: it
+ * cancels `pointerdown`'s default (no text selection mid-drag), and Chromium then counts no clicks and fires no
+ * `dblclick` for it.
+ */
+function secondPress(last: { at: number; x: number; y: number } | null, at: number, event: PointerEvent): boolean {
+  return last !== null && at - last.at <= DOUBLE_PRESS_MS
+    && Math.abs(event.clientX - last.x) <= DOUBLE_PRESS_PX && Math.abs(event.clientY - last.y) <= DOUBLE_PRESS_PX
+}
+
 /**
  * An edge handle. A drag measures where the box is now (an unset axis has no number of its own) and sets the axis to
  * that plus the pointer's travel; arrow keys step it; a double-click restores the spec's default.
@@ -91,7 +105,8 @@ export function EdgeResizeHandles<Box extends HTMLElement, Inner extends HTMLEle
 function EdgeHandle<Box extends HTMLElement, Inner extends HTMLElement>({ axis, resize }: { axis: Axis; resize: EdgeResize<Box, Inner> }): JSX.Element {
   const { spec, box, inner, size } = resize
   const { pointer, grow, shrink, orientation } = AXES[axis]
-  const drag = useRef<{ pointer: number; from: number; start: number } | null>(null)
+  const drag = useRef<{ pointer: number; from: number; start: number; moved: boolean } | null>(null)
+  const lastPress = useRef<{ at: number; x: number; y: number } | null>(null)
   const scale = axis === 'width' && spec.centred ? 2 : 1
   const measured = (): number => {
     const target = axis === 'height' && spec.heightOn === 'inner' ? inner.current : box.current
@@ -100,12 +115,21 @@ function EdgeHandle<Box extends HTMLElement, Inner extends HTMLElement>({ axis, 
   function down(event: PointerEvent<HTMLDivElement>): void {
     if (event.button !== 0) return
     event.preventDefault()
+    const at = performance.now()
+    if (secondPress(lastPress.current, at, event)) {
+      lastPress.current = null
+      resize.set(axis, spec.defaults[axis])
+      return
+    }
+    lastPress.current = { at, x: event.clientX, y: event.clientY }
     event.currentTarget.setPointerCapture?.(event.pointerId)
-    drag.current = { pointer: event.pointerId, from: event[pointer], start: measured() }
+    drag.current = { pointer: event.pointerId, from: event[pointer], start: measured(), moved: false }
   }
+  /** Follows the pointer once it has left its press point: a click (no travel) leaves an unset axis to the layout. */
   function move(event: PointerEvent<HTMLDivElement>): void {
     const active = drag.current
-    if (active === null || active.pointer !== event.pointerId) return
+    if (active === null || active.pointer !== event.pointerId || (!active.moved && event[pointer] === active.from)) return
+    active.moved = true
     resize.set(axis, active.start + scale * (event[pointer] - active.from))
   }
   /** Ends the drag; a release lands at its own point too, as Chromium can coalesce the last move into it. */
@@ -124,7 +148,6 @@ function EdgeHandle<Box extends HTMLElement, Inner extends HTMLElement>({ axis, 
     <div className={`edge-resize edge-resize-${axis}`} role="separator" tabIndex={0} aria-orientation={orientation}
       aria-label={spec.labels[axis]} aria-valuenow={size[axis] ?? undefined} aria-valuemin={spec.min[axis]}
       title={`Drag to change the ${axis} · double-click to reset`}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}
-      onDoubleClick={() => resize.set(axis, spec.defaults[axis])} />
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} />
   )
 }

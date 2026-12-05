@@ -472,8 +472,9 @@ describe('the Antics floor band', () => {
     expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
     rerender(chatSurface(CAST, false))
     expect(surface.style.getPropertyValue('--antics-band')).toBe('')
-    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics.
-    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 0 var(--antics-band, 0px)', 'pointer-events': 'none' })
+    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics. It
+    // shrinks far ahead of a sized transcript pane (flex-shrink 1), so a pane dragged taller closes it before giving way.
+    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 1000 var(--antics-band, 0px)', 'min-height': '0', 'pointer-events': 'none' })
     expect(surface.querySelector('.antics-band')!.getAttribute('aria-hidden')).toBe('true')
     expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
   })
