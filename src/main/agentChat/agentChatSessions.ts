@@ -31,7 +31,7 @@ import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask
 import { desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
-import type { ToolResultBlob, TurnImage } from './toolResultImages'
+import type { TurnImage } from './toolResultImages'
 
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'agentFor' | 'folders' | 'checkAuth' | 'currentCodexPath' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
@@ -191,6 +191,13 @@ export interface AgentChatSessions {
   /** True while the chat's GUI process runs (from spawn until its exit). */
   isRunning(chatId: string): boolean
   /**
+   * Keeps a desktop-control screenshot (`desktopScreens.ts`) as a tool image of the running process's `eval` item: the
+   * one still running, else the latest (the call can end before its file is read). Stored and capped like every tool
+   * image, so the item names it by id only; bytes the intake refuses are dropped and the item notes it. False, and
+   * nothing kept, when no process runs or it has no `eval` item.
+   */
+  addComputerScreen(chatId: string, bytes: Uint8Array): boolean
+  /**
    * Adds a grant issued while the chat runs (a cult petition's) to its running process, so it is renewed with the
    * others and revoked when the process ends. False, and nothing held, when none runs on or it is being stopped.
    */
@@ -257,6 +264,8 @@ interface Entry {
 }
 type ToolCallItem = Extract<ChatItem, { kind: 'tool_call' }>
 interface HeldToolImages { images: NonNullable<ToolCallItem['images']>; invalid: boolean }
+/** Image bytes for one tool_call item: a tool result's lifted image or a desktop-control screenshot. */
+interface ToolImageBytes { itemId: string; bytes: Uint8Array }
 /** Transcript items hold at most 8 images (`chat.ts`). */
 const IMAGES_PER_ITEM = 8
 const INVALID_IMAGE_NOTE = 'image not shown (invalid)'
@@ -859,7 +868,7 @@ class SessionManager {
       if (event.type === 'thread_claim') this.claim(entry, event)
       else this.settleRequest(entry, event)
     }
-    this.storeToolImages(entry, result.blobs)
+    this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
     // A submitted ask form's answer to OMP's next request of it (`ompAskForm.ts`).
     this.write(entry, result.lines)
     let frame: unknown
@@ -889,7 +898,7 @@ class SessionManager {
     for (const event of result.events) this.emit(entry, event)
     entry.prompts?.update(this.stampedPrompts(entry))
     for (const claim of result.internalEvents) this.claim(entry, claim)
-    this.storeToolImages(entry, result.blobs)
+    this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
     if (entry.claude.initialized) entry.admit()
     else if (result.events.some(event => event.type === 'status' && event.status === 'failed')) {
       entry.rejectReady(new Error('The agent rejected protocol initialization.'))
@@ -913,20 +922,21 @@ class SessionManager {
     if (failed?.type === 'status') entry.rejectReady(new Error(failed.detail ?? 'Codex refused to start the thread.'))
   }
   /**
-   * Keeps each tool-result image in the chat's image store, in arrival order, then upserts its tool_call item (as last
-   * shown) with the image. A blob the store refuses is dropped, and the item notes it.
+   * Keeps each tool image (a tool result's, or a desktop-control screenshot) in the chat's image store, in arrival
+   * order, then upserts its tool_call item (as last shown) with the image. Bytes the store refuses are dropped, and the
+   * item notes it.
    */
-  private storeToolImages(entry: Entry, blobs: readonly ToolResultBlob[]): void {
-    if (!blobs.length) return
+  private storeToolImages(entry: Entry, images: readonly ToolImageBytes[]): void {
+    if (!images.length) return
     const ref = imagesRef(entry.chat)
     entry.imageWork = this.tracked((entry.imageWork ?? Promise.resolve()).then(async () => {
       const touched = new Set<string>()
-      for (const blob of blobs) {
-        const held = entry.toolImages.get(blob.itemId) ?? { images: [], invalid: false }
-        entry.toolImages.set(blob.itemId, held)
-        touched.add(blob.itemId)
+      for (const image of images) {
+        const held = entry.toolImages.get(image.itemId) ?? { images: [], invalid: false }
+        entry.toolImages.set(image.itemId, held)
+        touched.add(image.itemId)
         if (held.images.length >= IMAGES_PER_ITEM) continue
-        try { held.images.push(await this.deps.chatImages.putToolImage(ref, Buffer.from(blob.base64, 'base64'))) }
+        try { held.images.push(await this.deps.chatImages.putToolImage(ref, image.bytes)) }
         catch { held.invalid = true }
       }
       if (this.deleting.has(entry.chat.id) || this.deps.store.getChat(entry.chat) === null) return
@@ -1478,6 +1488,20 @@ class SessionManager {
   generationOf(chatId: string): string | null { return this.running(chatId)?.generation ?? null }
   pidOf(chatId: string): number | null { return this.running(chatId)?.process?.pid ?? null }
   isRunning(chatId: string): boolean { return this.running(chatId) !== null }
+  addComputerScreen(chatId: string, bytes: Uint8Array): boolean {
+    const entry = this.running(chatId)
+    if (entry === null) return false
+    let latest: ToolCallItem | undefined, running: ToolCallItem | undefined
+    for (const item of entry.toolCalls.values()) {
+      if (item.name !== 'eval') continue
+      latest = item
+      if (item.status === 'running') running = item
+    }
+    const item = running ?? latest
+    if (item === undefined) return false
+    this.storeToolImages(entry, [{ itemId: item.id, bytes }])
+    return true
+  }
   attachGrant(chatId: string, grantId: string): boolean {
     const entry = this.running(chatId)
     if (entry === null || entry.cancelled) return false
@@ -1571,6 +1595,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
+    addComputerScreen: (chatId, bytes) => manager.addComputerScreen(chatId, bytes),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
     onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
 }
