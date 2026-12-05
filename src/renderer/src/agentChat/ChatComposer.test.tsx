@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ChatComposer } from './ChatComposer'
-import { COMPOSER_SIZE_KEY, DEFAULT_HEIGHT, KEY_STEP, MIN_HEIGHT, MIN_WIDTH } from './ComposerResize'
+import { COMPOSER_RESIZE, DEFAULT_HEIGHT, MIN_HEIGHT, MIN_WIDTH } from './ComposerResize'
+import { KEY_STEP } from './edgeResize'
 
 afterEach(() => {
   cleanup()
@@ -203,7 +204,7 @@ it('keeps the size across a send and a remount', async () => {
   await act(async () => { fireEvent.keyDown(first.input, { key: 'Enter' }) })
   expect(first.input.style.height).toBe('300px')
   expect(card(first.input).style.width).toBe('360px')
-  expect(JSON.parse(localStorage.getItem(COMPOSER_SIZE_KEY) ?? 'null')).toEqual({ height: 300, width: 360 })
+  expect(JSON.parse(localStorage.getItem(COMPOSER_RESIZE.key) ?? 'null')).toEqual({ height: 300, width: 360 })
   first.unmount()
   const second = mount()
   expect(second.input.style.height).toBe('300px')
@@ -211,7 +212,7 @@ it('keeps the size across a send and a remount', async () => {
 })
 
 it('falls back to the default size when the stored size is malformed', () => {
-  localStorage.setItem(COMPOSER_SIZE_KEY, JSON.stringify({ height: 2, width: 'wide' }))
+  localStorage.setItem(COMPOSER_RESIZE.key, JSON.stringify({ height: 2, width: 'wide' }))
   const { input } = mount()
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   expect(card(input).style.width).toBe('')
