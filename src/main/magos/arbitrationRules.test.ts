@@ -154,7 +154,7 @@ describe('arbitrationExclusion precedence', () => {
     expect(arbitrationExclusion(inputFor('win32', own))).toEqual({ reason: 'question' })
   })
 
-  it.each(['codex', 'cursor', 'autonomous', 'omp'])('treats %s as unsupported_kind', (agentKind) => {
+  it.each(['codex', 'cursor', 'autonomous', 'omp', 'antigravity'])('treats %s as unsupported_kind', (agentKind) => {
     expect(exclusion('win32', bash('npm test'), { agentKind })).toBe('unsupported_kind')
   })
 

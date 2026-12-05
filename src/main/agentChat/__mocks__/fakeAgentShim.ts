@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** The CLI a shim plays: `fake-claude` lets argv pick Claude or OMP; `fake-codex` sets the Codex persona. */
-type FakeAgentShimKind = 'claude' | 'codex'
+type FakeAgentShimKind = 'claude' | 'codex' | 'antigravity'
 
 /** The fixture is Node input, never an executable whose git mode matters. */
 export function fakeAgentShim(directory: string, fixture: string, platform: NodeJS.Platform = process.platform, kind: FakeAgentShimKind = 'claude'): string {

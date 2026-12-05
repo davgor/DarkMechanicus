@@ -80,6 +80,11 @@ const hostSessionSchema = z.object({
   seenThroughItemId: z.string().min(1).optional()
 })
 
+/** An Antigravity chat's permission mode (agy's own mode words, plus Dark Mechanicus's stored `unattended`); absent means `auto`. */
+export const CHAT_PERMISSION_MODES = ['unattended', 'default', 'accept-edits', 'auto', 'plan'] as const
+export const chatPermissionModeSchema = z.enum(CHAT_PERMISSION_MODES)
+export type ChatPermissionMode = z.infer<typeof chatPermissionModeSchema>
+
 export const chatRecordSchema = z.object({
   id: chatIdSchema,
   /**
@@ -112,6 +117,11 @@ export const chatRecordSchema = z.object({
   titleError: z.string().max(256).optional(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
+  /**
+   * An Antigravity chat's stored permission mode; absent means `auto`. `unattended` is only ever a stored choice (it
+   * launches `agy acp --dangerously-skip-permissions`), never the default.
+   */
+  permissionMode: chatPermissionModeSchema.optional(),
   /** The vendor's own session id, once the agent has reported it. */
   sessionId: z.string().min(1).nullable(),
   /**

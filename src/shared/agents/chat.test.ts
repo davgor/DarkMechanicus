@@ -244,3 +244,16 @@ describe('host sessions and host changes', () => {
     expect(chatRecordSchema.parse(record)).toEqual(record)
   })
 })
+
+describe('chatRecordSchema permissionMode', () => {
+  const base = { id: 'ch_x', folder: null, agent: 'antigravity', model: null, role: 'worker', allowSave: false, title: 't', createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T00:00:00Z', sessionId: null }
+
+  it.each(['unattended', 'default', 'accept-edits', 'auto', 'plan'])('keeps the stored mode %s', permissionMode => {
+    expect(chatRecordSchema.parse({ ...base, permissionMode })).toMatchObject({ permissionMode })
+  })
+
+  it('leaves the mode absent when none is stored and refuses any other word', () => {
+    expect(chatRecordSchema.parse(base)).not.toHaveProperty('permissionMode')
+    expect(chatRecordSchema.safeParse({ ...base, permissionMode: 'yolo' }).success).toBe(false)
+  })
+})
