@@ -155,6 +155,18 @@ describe('confirming desktop control after the relaunch', () => {
     expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'off', reason: 'status-unconfirmed' })
     expect(a.control.owner()).toBeNull()
   })
+
+  it('confirms control when get_state reports the system prompt as one string (before OMP 18.20.2) carrying the marker', async () => {
+    const asString = (line: string): string => {
+      const frame = JSON.parse(line) as { data?: { systemPrompt?: unknown } }
+      const parts = frame.data?.systemPrompt
+      return Array.isArray(parts) ? JSON.stringify({ ...frame, data: { ...frame.data, systemPrompt: parts.join('\n\n') } }) : line
+    }
+    const a = instance({ rewrite: line => (line.includes('"systemPrompt"') ? asString(line) : line) })
+    const { chat } = await idleChat(a.r)
+    expect(await a.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
+    expect(a.control.owner()).toMatchObject({ chatId: chat.id, phase: 'active' })
+  })
 })
 
 describe('refusals before any dialog', () => {

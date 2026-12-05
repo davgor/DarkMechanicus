@@ -1014,8 +1014,11 @@ function computerPersona(overlay: string): { harness: Harness; temp: string } {
   return { harness: launch(['--mode', 'rpc-ui', '--config', config], { TEMP: temp, TMP: temp, TMPDIR: temp }), temp }
 }
 
-/** `get_state`, then `/computer status`, as main confirms desktop control: the status line, the `get_state` reply and the acknowledgement. */
-async function computerSignature(harness: Harness): Promise<{ status: string; state: { data: { systemPrompt?: string } }; acknowledged: object }> {
+/**
+ * `get_state`, then `/computer status`, as main confirms desktop control: the status line, the `get_state` reply and the
+ * acknowledgement. OMP 18.20.2 reports the system prompt as an array of string parts.
+ */
+async function computerSignature(harness: Harness): Promise<{ status: string; state: { data: { systemPrompt?: string[] } }; acknowledged: object }> {
   harness.send({ type: 'get_state', id: 'state' })
   harness.send({ type: 'prompt', id: 'status', message: '/computer status' })
   await harness.until(() => harness.stdout.includes('"id":"status"'))
@@ -1032,7 +1035,9 @@ it('OMP computer persona with computer.enabled in its --config answers /computer
   const { status, state, acknowledged } = await computerSignature(harness)
   expect(status).toBe(recordedFrames.find((frame) => frame.type === 'command_output')!.text)
   expect(status).toMatch(/^Computer use: enabled · prelude: active · configured: display=all, /)
-  expect(state.data.systemPrompt).toContain(PRELUDE_MARKER)
+  expect(state.data.systemPrompt).toBeInstanceOf(Array)
+  expect(state.data.systemPrompt!.every((part) => typeof part === 'string')).toBe(true)
+  expect(state.data.systemPrompt!.filter((part) => part.includes(PRELUDE_MARKER))).toHaveLength(1)
   expect(acknowledged).toEqual({ id: 'status', type: 'response', command: 'prompt', success: true, data: { agentInvoked: false } })
   expect(lines(harness.stdout).some((line) => JSON.parse(line).type === 'agent_start')).toBe(false)
   expect(await finish(harness)).toBe(0)

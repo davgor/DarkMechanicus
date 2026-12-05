@@ -45,7 +45,10 @@ const RECORD_FILE = 'desktop-live-smoke.json'
 
 /** The run's fixed bounds: wall clock and model spend. Never raised after a failure. */
 export const SMOKE_BOUNDS = Object.freeze({ wallMs: 5 * 60_000, costUsd: 0.5 })
-/** OMP's own caps on each launch the shim starts; two launches make model requests, so their caps stay inside $0.50. */
+/**
+ * OMP's own caps on each GUI launch the shim starts. A run makes three capped launches (the chat, the enable's relaunch
+ * and Stop's relaunch), but only the two that receive the fixed prompts spend, so two caps stay inside $0.50.
+ */
 export const LAUNCH_CAPS = Object.freeze({ model: 'anthropic/claude-haiku-4-5', thinking: 'minimal', maxTime: '5m', maxCost: '0.24' })
 /** The foreground watcher's interval and the bound the record holds its gaps to. */
 export const GUARD_POLL_MS = 50
@@ -117,6 +120,11 @@ export function pollGaps(samples) {
   let maxGapMs = 0
   for (let index = 1; index < samples.length; index++) maxGapMs = Math.max(maxGapMs, samples[index].at - samples[index - 1].at)
   return { count: samples.length, maxGapMs }
+}
+
+/** The guard held its bound: not required, or its armed reads never more than GUARD_POLL_BOUND_MS apart. */
+export function guardPollOk(guard) {
+  return !guard.required || (typeof guard.armedSamples?.maxGapMs === 'number' && guard.armedSamples.maxGapMs <= GUARD_POLL_BOUND_MS)
 }
 
 /** One JSONL line's assistant spend (`message.usage.cost.total`), else 0. */
@@ -488,7 +496,10 @@ function finalChecks(context) {
   record.clock.elapsedMs = Date.now() - record.clock.startMs
   record.clock.withinBound = record.clock.elapsedMs <= SMOKE_BOUNDS.wallMs
   record.cost.withinBound = record.cost.totalUsd <= SMOKE_BOUNDS.costUsd
-  record.checks = { steps: record.steps.every((entry) => entry.ok), tempClean: record.temp.clean, configUnchanged: record.config.unchanged, clock: record.clock.withinBound, cost: record.cost.withinBound, guardNotTripped: !record.guard.tripped }
+  record.checks = {
+    steps: record.steps.every((entry) => entry.ok), tempClean: record.temp.clean, configUnchanged: record.config.unchanged, clock: record.clock.withinBound,
+    cost: record.cost.withinBound, guardNotTripped: !record.guard.tripped, guardPoll: guardPollOk(record.guard)
+  }
 }
 
 export function parseSmokeArgs(argv) {

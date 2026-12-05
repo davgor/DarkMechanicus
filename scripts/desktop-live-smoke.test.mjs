@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
-  GUARD_REASON, LAUNCH_CAPS, SMOKE_BOUNDS, classifyDmProcesses, compareVersions, guardStart, guardStep, liveDriven, maskHome, parseSmokeArgs,
-  pollGaps, sessionCost, shimExtraArgs, smokePrompts
+  GUARD_POLL_BOUND_MS, GUARD_REASON, LAUNCH_CAPS, SMOKE_BOUNDS, classifyDmProcesses, compareVersions, guardPollOk, guardStart, guardStep, liveDriven,
+  maskHome, parseSmokeArgs, pollGaps, sessionCost, shimExtraArgs, smokePrompts
 } from './desktop-live-smoke.mjs'
 
 const FIXTURE = 4100
@@ -82,12 +83,29 @@ describe('lock-awareness classification (DM-1169 c3)', () => {
   })
 })
 
-describe('smoke helpers', () => {
+describe('foreground guard poll bound (DM-1169 c3)', () => {
   it('holds the watcher\'s gaps to what it read', () => {
     expect(pollGaps([{ at: 0 }, { at: 50 }, { at: 140 }, { at: 190 }])).toEqual({ count: 4, maxGapMs: 90 })
     expect(pollGaps([])).toEqual({ count: 0, maxGapMs: 0 })
   })
 
+  it('fails the guard\'s poll check when a required guard\'s armed reads drift past the bound, and passes an unrequired one', () => {
+    expect(guardPollOk({ required: true, armedSamples: { count: 10, maxGapMs: GUARD_POLL_BOUND_MS } })).toBe(true)
+    expect(guardPollOk({ required: true, armedSamples: { count: 10, maxGapMs: GUARD_POLL_BOUND_MS + 1 } })).toBe(false)
+    expect(guardPollOk({ required: true })).toBe(false)
+    expect(guardPollOk({ required: false })).toBe(true)
+  })
+
+  it('re-evaluates the committed live run 2 record through the poll check: its armed reads stayed within the bound', () => {
+    const record = JSON.parse(readFileSync(new URL('../docs/reports/desktop-live-smoke.json', import.meta.url), 'utf8'))
+    expect(record.guard.required).toBe(true)
+    expect(record.guard.armedSamples).toEqual({ count: 143, maxGapMs: 84 })
+    expect(guardPollOk(record.guard)).toBe(true)
+    expect(record.checks.guardPoll).toBe(true)
+  })
+})
+
+describe('smoke helpers', () => {
   it('sums the assistant messages\' cost in an omp session file and skips everything else', () => {
     const lines = [
       JSON.stringify({ type: 'session', id: 'x' }),
@@ -104,7 +122,8 @@ describe('smoke helpers', () => {
     expect(shimExtraArgs(['usage', '--json'], LAUNCH_CAPS)).toEqual([])
     expect(shimExtraArgs(['--mode', 'rpc-ui'], LAUNCH_CAPS)).toEqual(['--model', LAUNCH_CAPS.model, '--thinking', LAUNCH_CAPS.thinking, '--max-time', '5m', '--max-cost', LAUNCH_CAPS.maxCost])
     expect(shimExtraArgs(['--mode', 'rpc-ui', '--model', 'x/y', '--thinking', 'high'], LAUNCH_CAPS)).toEqual(['--max-time', '5m', '--max-cost', LAUNCH_CAPS.maxCost])
-    expect(2 * Number(LAUNCH_CAPS.maxCost)).toBeLessThanOrEqual(SMOKE_BOUNDS.costUsd)
+    // Three capped GUI launches per run; only the launches that receive the fixed prompts spend.
+    expect(Object.keys(smokePrompts('T', false)).length * Number(LAUNCH_CAPS.maxCost)).toBeLessThanOrEqual(SMOKE_BOUNDS.costUsd)
   })
 
   it('names only the fixture window in the live drive prompt', () => {

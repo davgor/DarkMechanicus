@@ -376,7 +376,13 @@
     "configUnchanged": true,
     "clock": true,
     "cost": true,
-    "guardNotTripped": true
+    "guardNotTripped": true,
+    "guardPoll": true
+  },
+  "reevaluation": {
+    "at": "2026-12-05",
+    "checks": ["guardPoll"],
+    "note": "Added after run 2 (tested revision 64ce58ab) without a new live run: guardPollOk(guard) = !required || armedSamples.maxGapMs <= GUARD_POLL_BOUND_MS (100). Run 2's guard was required and its armed reads' largest gap was 84 ms (143 armed samples), so guardPoll is true. scripts/desktop-live-smoke.test.mjs re-evaluates this record through the check."
   },
   "cost": {
     "sessions": [
