@@ -14,6 +14,8 @@ import { builtInAgent } from './__mocks__/chatFixtures'
 import { hasMailbox } from './chatMailboxOperations'
 import { createChildChats, MAX_LIVE_CHILDREN, type ChildChats, type SummonInput } from './childChats'
 import type { GrantChat } from './chatGrants'
+import type { ChatModelOption } from '../../shared/agents/models'
+import type { PendingPrompt } from '../../shared/agents/agentChat'
 
 type HostKind = 'omp' | 'antigravity'
 type Rig = ReturnType<typeof agentChatRig>
@@ -25,6 +27,9 @@ const ATTEMPT = 'at_01j0000000000000000000000a'
 /** The fake agy's `turn_text` reply and the fake OMP's text and approval replies. */
 const AGY_REPLY = 'Seven is the only prime number that is one less than a power of two.'
 const OMP_REPLY = 'Hello world'
+/** The one Skitarii catalog model the tests' model checks know, with the efforts it takes. */
+const FABLE: ChatModelOption = { provider: 'anthropic', id: 'claude-fable-5', name: 'Claude Fable 5', line: 'fable', revision: '5.0.0', efforts: ['low', 'high'],
+  images: true, contextWindow: 1_000_000, reasoning: true, inputCost: null }
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -47,9 +52,9 @@ interface Issued { grant: { role: string; allowSave: boolean }; chat?: GrantChat
  * One session manager over both fake CLIs: the rig's own kind and the other host, each a connected agent with its own
  * shim, and Claude (which cannot host a child). `sessions` replaces the manager the service sees.
  */
-function hosts(kind: HostKind, sessions?: (r: Rig) => ChildChatsSessions) {
+function hosts(kind: HostKind, sessions?: (r: Rig) => ChildChatsSessions, overrides: Parameters<typeof agentChatRig>[1] = {}) {
   const agents = new Map<string, AgentView>()
-  const r = agentChatRig(kind, { agentFor: id => agents.get(id) ?? null })
+  const r = agentChatRig(kind, { agentFor: id => agents.get(id) ?? null, ...overrides })
   const other: HostKind = kind === 'omp' ? 'antigravity' : 'omp'
   agents.set(kind, builtInAgent(kind, { executablePath: r.executable }))
   agents.set(other, builtInAgent(other, { executablePath: fakeAgentShim(join(r.root, 'other agent'), fakeAgentFixture, process.platform, other === 'antigravity' ? 'antigravity' : 'claude') }))
@@ -65,7 +70,7 @@ function hosts(kind: HostKind, sessions?: (r: Rig) => ChildChatsSessions) {
   const children = createChildChats({
     store: r.store, sessions: sessions?.(r) ?? r.sessions, agents: { get: id => agents.get(id) ?? null },
     checkAuth: async (agentKind) => ({ state: signedOut.has(agentKind) ? 'signed_out' : 'signed_in', reason: 'Fake sign-in status.' }),
-    models: { catalogModels: async () => [] }
+    models: { catalogModels: async () => [FABLE] }
   })
   cleanups.push(async () => { children.dispose(); await r.cleanup() })
   return { r, agents, children, issued, exits, signedOut }
@@ -128,6 +133,9 @@ describe('child chats: summon, wait and message across hosts (c1)', () => {
     vi.useRealTimers()
     expect(await waiting).toEqual({ state: 'running' })
     expect(children.list(parent)).toEqual([expect.objectContaining({ chatId: view.chatId, state: 'running' })])
+    // A message sent while the turn runs is queued: the child stays running and its thread with it.
+    await children.message({ parent, child: view.chatId, text: 'And then?' })
+    expect(children.list(parent)).toEqual([expect.objectContaining({ chatId: view.chatId, state: 'running' })])
   })
 })
 
@@ -159,9 +167,10 @@ describe('child chats: stopping a child and naming it (c1)', () => {
 })
 
 describe('child chats: authority and refusals (c2)', () => {
-  it('launches the child with a worker grant, no Save and no mailbox', async () => {
-    const h = hosts('omp'), { children } = h, parent = await liveParent(h)
-    const view = await summon(children, parent, { host: 'omp', prompt: 'Say hello' })
+  it('launches the child with a worker grant, no Save and no mailbox, on the chosen model and effort, in the parent\'s epic', async () => {
+    const h = hosts('omp'), { r, children } = h, parent = await liveParent(h, { epicId: 'ep_1' })
+    const view = await summon(children, parent, { host: 'omp', prompt: 'Say hello', model: 'anthropic/claude-fable-5', effort: 'high' })
+    expect(r.store.getChat({ folder: r.repo, id: view.chatId })).toMatchObject({ model: 'anthropic/claude-fable-5', thinking: 'high', epicId: 'ep_1' })
     const [launch] = h.issued.filter(entry => entry.chat?.id === view.chatId)
     expect(launch.grant).toMatchObject({ role: 'worker', allowSave: false })
     expect(launch.chat).toMatchObject({ id: view.chatId, agent: 'omp', kind: 'omp', parentChatId: parent.id })
@@ -178,6 +187,7 @@ describe('child chats: authority and refusals (c2)', () => {
     const stopped = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: true, surface: 'gui' })
     h.signedOut.add('antigravity')
     const cases: Array<[SummonInput, string, RegExp]> = [
+      [{ parent: { folder: r.repo, id: 'chat_gone' }, host: 'omp', label: 'x', prompt: 'x' }, 'not_found', /summoning chat no longer exists/],
       [{ parent: childChat, host: 'omp', label: 'x', prompt: 'x' }, 'unsupported', /summoned agent cannot summon/],
       [{ parent: cult, host: 'omp', label: 'x', prompt: 'x' }, 'unsupported', /cult member cannot summon/],
       [{ parent: stopped, host: 'omp', label: 'x', prompt: 'x' }, 'invalid_state', /not running/],
@@ -286,6 +296,26 @@ describe('child chats: a child\'s prompts in its parent (c3)', () => {
     expect(r.sessions.attention(r.repo)).toEqual([])
     expect(r.pushes.filter(event => event.type === 'attention').at(-1)).toMatchObject({ chatId: parent.id, items: [] })
   })
+
+  it('notifies a child\'s prompt on its parent, on the child\'s thread', async () => {
+    const refs: unknown[] = [], noticed: PendingPrompt[] = []
+    const h = hosts('omp', undefined, { arbitrate: input => {
+      refs.push(input.ref)
+      return { state: 'off', reason: null, awaitingPerson: prompt => { noticed.push(prompt) } }
+    } })
+    const { r, children } = h, parent = await liveParent(h)
+    const view = await summon(children, parent, { host: 'omp', prompt: '[approval]' })
+    await eventually(() => noticed.length > 0)
+    expect(refs).toEqual([{ folder: r.repo, id: parent.id }])
+    expect(noticed).toEqual([expect.objectContaining({ threadId: childThreadId(view.chatId), callsign: expect.objectContaining({ role: 'Servitor' }) })])
+  })
+
+  it('writes no thread into a chat that has not run in this app session', () => {
+    const h = hosts('omp'), { r } = h
+    const idle = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: true, surface: 'gui' })
+    r.sessions.childThread(idle, { id: childThreadId('chat_x'), at: '2026-12-05T00:00:00.000Z', kind: 'thread', parentItemId: null, label: 'Scout', state: 'running', childChatId: 'chat_x' })
+    expect(r.store.readTranscript(idle)?.items ?? []).toEqual([])
+  })
 })
 
 /** The ways a parent's process ends, each as main's path runs it. */
@@ -342,5 +372,37 @@ describe('child chats: lifetime (c4)', () => {
     await r.sessions.endAgent('antigravity')
     await eventually(() => !r.sessions.isRunning(view.chatId) && childGrants(h, view.chatId).every(grant => r.revoked.includes(grant)))
     expect(threads(r, parent)).toEqual([expect.objectContaining({ id: childThreadId(view.chatId), state: 'failed' })])
+  })
+})
+
+describe('child chats: children this service did not summon', () => {
+  it('reads their state from the session manager and waits on none of them', async () => {
+    const h = hosts('omp'), { r, children } = h, parent = await liveParent(h)
+    const idle = await summon(children, parent, { host: 'omp', prompt: 'Say hello' })
+    await children.wait({ parent, child: idle.chatId, timeoutSeconds: 10 })
+    const busy = await summon(children, parent, { host: 'omp', prompt: '[hung]' })
+    const crashed = await summon(children, parent, { host: 'omp', prompt: '[crash]' })
+    const stopped = await summon(children, parent, { host: 'omp', prompt: 'Say hello' })
+    await children.stop({ parent, child: stopped.chatId })
+    await eventually(() => r.sessions.snapshot({ folder: r.repo, id: crashed.chatId }).status === 'failed')
+    // A second service over the same manager stands for one that never saw these children summoned.
+    const other = createChildChats({ store: r.store, sessions: r.sessions, agents: { get: () => null }, checkAuth: async () => ({ state: 'signed_in', reason: '' }) })
+    cleanups.push(async () => other.dispose())
+    expect(Object.fromEntries(other.list(parent).map(view => [view.chatId, view.state])))
+      .toEqual({ [idle.chatId]: 'idle', [busy.chatId]: 'running', [crashed.chatId]: 'failed', [stopped.chatId]: 'exited' })
+    expect(await other.wait({ parent, child: idle.chatId, timeoutSeconds: 1 })).toEqual({ state: 'idle', reply: OMP_REPLY })
+    expect(await other.wait({ parent, child: busy.chatId, timeoutSeconds: 1 })).toEqual({ state: 'running' })
+    expect(() => other.list({ folder: r.repo, id: 'chat_gone' })).toThrow('The summoning chat no longer exists.')
+  })
+
+  it('keeps a child stop that fails after its parent ended to itself', async () => {
+    let parentId = ''
+    const h = hosts('omp', r => ({ ...r.sessions, stop: ref => ref.id === parentId ? r.sessions.stop(ref) : Promise.reject(new Error('The child is stuck.')) }))
+    const { r, children } = h, parent = await liveParent(h)
+    parentId = parent.id
+    const view = await summon(children, parent, { host: 'omp', prompt: '[hung]' })
+    await r.sessions.stop(parent)
+    // The parent's end asked for the stop; its failure stays inside the service, and the manager still holds the child.
+    expect(r.sessions.isRunning(view.chatId)).toBe(true)
   })
 })
