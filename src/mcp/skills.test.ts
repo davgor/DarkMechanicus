@@ -305,6 +305,36 @@ describe('the Techmarine in the collaboration policy', () => {
   })
 })
 
+describe('the Sprint 7 learning guidance', () => {
+  it('moved past 1.27.0 when the guides added the Sprint 7 learnings', () => {
+    const [major = 0, minor = 0, patch = 0] = SKILLS_VERSION.split('.').map(Number)
+    expect(major > 1 || (major === 1 && (minor > 27 || (minor === 27 && patch >= 1)))).toBe(true)
+  })
+
+  it('makes heartbeat loops log every response, stop on non-busy errors and check note length', () => {
+    const worker = skill('worker').body
+    const heartbeat = orchestratorFactBodies('orchestrator.heartbeat-loops').join('\n')
+    for (const body of [worker, heartbeat]) {
+      expect(body).toContain('280 characters')
+      expect(body).toContain('`invalid_input`')
+      expect(body).toMatch(/stop on any error (but|other than) `busy`/)
+      expect(body).toContain('heartbeat directly between your own steps')
+    }
+  })
+
+  it('requires a rehearsal on the fake before a capped live run', () => {
+    expect(skill('worker').body).toContain('`node scripts/e2e-agent-chat.mjs --live-rehearse` instead of `--live`')
+    expect(skill('worker').body).toContain('Any harness edit after the rehearsal needs a new rehearsal')
+    expect(orchestratorFactBodies('orchestrator.live-run-rehearsal').join('\n')).toContain('Before authorizing a capped live run')
+  })
+
+  it('merges the delivery target right before the acceptance gate and keeps a perf check alone on its host', () => {
+    const round = orchestratorFactBodies('orchestrator.acceptance-gate-host').join('\n')
+    expect(round).toContain('Right before the acceptance gate starts, `git fetch origin` and merge the branch the sprint delivers into')
+    expect(round).toContain('run nothing else on that host, your own reviews and test suites included')
+  })
+})
+
 /** The orchestrator's rules live in its kernel guide plus the built-in orchestrator knowledge facts (those whose id starts with `idPrefix`). */
 function orchestratorFactBodies(idPrefix = 'orchestrator.'): string[] {
   return BUILTIN_KNOWLEDGE.flatMap(({ path, source }) => {
