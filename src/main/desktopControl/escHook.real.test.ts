@@ -62,21 +62,34 @@ describe.skipIf(process.platform !== 'win32')('the real Escape hook helper', () 
     expect(kills).toEqual([])
   })
 
-  it('reports its forced death (taskkill /F) as hook-exited within 200 ms', async () => {
+  it('reports its termination (TerminateProcess) as hook-exited within 200 ms', async () => {
     const { hook, kills, killed } = await startHook()
     await nextLine(hook, (line) => line.type === 'hb')
     expect(kills).toEqual([])
 
+    // The bound measures how fast the helper's death is reported, so the clock starts at the TerminateProcess call.
     const killStart = performance.now()
+    process.kill(hook.pid)
+    const kill = await killed
+    const reportedMs = kill.atMs - killStart
+    console.log(`TerminateProcess of the helper -> hook-exited in ${reportedMs.toFixed(1)} ms`)
+    expect(kill.reason).toBe('hook-exited')
+    expect(reportedMs).toBeLessThanOrEqual(200)
+    expect(kills).toHaveLength(1)
+    expect(await goneWithin(hook.pid, 1000)).toBe(true)
+  })
+
+  it('reports a taskkill /F of the helper as exactly one hook-exited decision', async () => {
+    const { hook, kills, killed } = await startHook()
+    await nextLine(hook, (line) => line.type === 'hb')
+    expect(kills).toEqual([])
+
     const taskkill = spawn('taskkill.exe', ['/PID', String(hook.pid), '/F'], { stdio: 'ignore', windowsHide: true })
     const taskkillExit = once(taskkill, 'exit')
     const kill = await killed
-    const reportedMs = kill.atMs - killStart
     const [code] = await taskkillExit
-    console.log(`taskkill /F of the helper -> hook-exited in ${reportedMs.toFixed(1)} ms`)
     expect(kill.reason).toBe('hook-exited')
     expect(code).toBe(0)
-    expect(reportedMs).toBeLessThanOrEqual(200)
     expect(kills).toHaveLength(1)
     expect(await goneWithin(hook.pid, 1000)).toBe(true)
   })

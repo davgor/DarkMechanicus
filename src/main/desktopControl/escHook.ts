@@ -102,7 +102,8 @@ public static class DmEscHook {
     hook = SetWindowsHookEx(WH_KEYBOARD_LL, Proc, GetModuleHandle("user32.dll"), 0);
     int error = Marshal.GetLastWin32Error();
     Emit("{\"type\":\"ready\",\"pid\":" + self + ",\"hook\":" + B(hook != IntPtr.Zero) + ",\"error\":" + error + ",\"qpcNs\":" + NowNs() + "}");
-    if (hook == IntPtr.Zero) { Quit("hook-failed"); return 1; }
+    // Drain the writer first so the ready line (with the Win32 error) reaches stdout before the exit line.
+    if (hook == IntPtr.Zero) { Queue.CompleteAdding(); writer.Join(); Quit("hook-failed"); return 1; }
     pinger = new Thread(() => { while (!StopPings.WaitOne(pingMs)) Send(1, 0xE8); });
     pinger.IsBackground = true; pinger.Start();
     Thread stdin = new Thread(() => {
