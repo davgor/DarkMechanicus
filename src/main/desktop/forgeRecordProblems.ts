@@ -66,15 +66,15 @@ const FORMAT = 'darkmechanicus.forge-accepted-problems/1'
 const STORED = z.object({ format: z.literal(FORMAT), members: z.record(z.string(), z.array(z.string())) })
 
 /** The accepted problems under `gitDir`; absent or corrupt data provides no evidence. */
-export function readAcceptedProblems(gitDir: string): AcceptedProblems {
+export function readAcceptedProblems(gitDir: string): AcceptedProblems | undefined {
   let text: string
   try { text = readFileSync(join(gitDir, ACCEPTED_FILE), 'utf8') }
-  catch { return new Map() }
+  catch { return undefined }
   let stored: unknown
   try { stored = JSON.parse(text) }
-  catch { return new Map() }
+  catch { return undefined }
   const parsed = STORED.safeParse(stored)
-  return parsed.success ? new Map(Object.entries(parsed.data.members).map(([folder, keys]) => [folder, new Set(keys)])) : new Map()
+  return parsed.success ? new Map(Object.entries(parsed.data.members).map(([folder, keys]) => [folder, new Set(keys)])) : undefined
 }
 
 export function writeAcceptedProblems(gitDir: string, accepted: AcceptedProblems): void {

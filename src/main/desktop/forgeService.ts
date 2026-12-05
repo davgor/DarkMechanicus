@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { IpcMain } from 'electron'
 import type { ChatRecord } from '../../shared/agents/chat'
@@ -262,31 +263,11 @@ class ForgeService {
       if (pendingMerge) throw new Error('Finish the Forge World merge commit before syncing.')
       const checked = await this.ensure(root)
       this.assertSyncTarget(root, attachmentKey)
-      const gitDir = (await this.git.run(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
-      const accepted = readAcceptedProblems(gitDir)
-      const beforeMerge = async () => {
-        const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
-        for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
-        const local = await this.memberReports(root, attachmentKey, folder => !accepted.has(folder))
-        this.assertSyncTarget(root, attachmentKey)
-        for (const { folder, problems } of local) accepted.set(folder, new Set(problems.map(problemKey)))
-        writeAcceptedProblems(gitDir, accepted)
-      }
-      await this.git.sync(root, async (merged, upstream, published) => {
-        this.assertSyncTarget(root, attachmentKey)
-        await this.ensure(root, merged)
-        const reports = await this.memberReports(root, attachmentKey)
-        const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
-        for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
-        const { next, introduced, known } = judgeProblems(accepted, reports, published)
-        this.assertSyncTarget(root, attachmentKey)
-        writeAcceptedProblems(gitDir, next)
-        this.warnings.set(root, known)
-        if (introduced.length) {
-          await this.markOnOrigin(root, upstream, introduced)
-          throw heldMergeError(introduced)
-        }
-      }, { beforeMerge, beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked, onPhase: phase => { watch.stage = phase } })
+      const validation = await this.syncValidation(root, attachmentKey)
+      await this.git.sync(root, validation.validate, {
+        beforeMerge: validation.beforeMerge, beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() },
+        checked, onPhase: phase => { watch.stage = phase }
+      })
       watch.stage = 'finish'
       this.assertSyncTarget(root, attachmentKey)
       await this.deps.onSynced(root)
@@ -309,10 +290,55 @@ class ForgeService {
     } finally { watch.finished() }
   }
 
-  private async memberReports(root: string, key: string | undefined, include?: (folder: string) => boolean): Promise<MemberProblems[]> {
+  private async syncValidation(root: string, key: string | undefined) {
+    const gitDir = (await this.git.run(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+    let accepted = readAcceptedProblems(gitDir)
+    const beforeMerge = async (heldParent?: string) => {
+      if (heldParent && accepted !== undefined) return
+      this.assertSyncTarget(root, key)
+      const local = heldParent ? await this.historicalReports(root, key, heldParent) : await this.memberReports(root, key)
+      this.assertSyncTarget(root, key)
+      accepted = new Map(local.map(({ folder, problems }) => [folder, new Set(problems.map(problemKey))]))
+      writeAcceptedProblems(gitDir, accepted)
+    }
+    const validate = async (merged: WorldCheckout, upstream: string | undefined, published: boolean) => {
+      this.assertSyncTarget(root, key)
+      await this.ensure(root, merged)
+      const reports = await this.memberReports(root, key)
+      const { next, introduced, known } = judgeProblems(accepted ?? new Map(), reports, published)
+      this.assertSyncTarget(root, key)
+      writeAcceptedProblems(gitDir, next)
+      this.warnings.set(root, known)
+      if (introduced.length) {
+        await this.markOnOrigin(root, upstream, introduced)
+        throw heldMergeError(introduced)
+      }
+    }
+    return { beforeMerge, validate }
+  }
+
+  /** No historical records enter the live member database. Only a path and reason reproduced by the importer on
+   * the pre-merge tree count as prior evidence. A local database conflict it cannot reproduce stays unknown. */
+  private async historicalReports(root: string, key: string | undefined, revision: string): Promise<MemberProblems[]> {
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm-forge-baseline-')))
+    try {
+      const folders = await this.git.restoreTicketSnapshot(root, revision, scratch)
+      const reports: MemberProblems[] = []
+      for (const folder of folders) {
+        this.assertSyncTarget(root, key)
+        const member = join(scratch, folder)
+        try {
+          const { result } = await this.deps.pool.reconcile(member)
+          reports.push({ folder, problems: recordProblems(result) })
+        } finally { await this.deps.pool.close(member) }
+      }
+      return reports
+    } finally { rmSync(scratch, { recursive: true, force: true }) }
+  }
+
+  private async memberReports(root: string, key: string | undefined): Promise<MemberProblems[]> {
     const reports: MemberProblems[] = []
     for (const { folder } of this.worldAt(root).projects) {
-      if (include && !include(folder)) continue
       const member = join(root, folder)
       if (this.deps.registry.resolve(member) && existsSync(join(member, '.darkmechanicus/project.json'))) {
         await this.pendingMember(member, key)?.promise.catch(() => undefined)

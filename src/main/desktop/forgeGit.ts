@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { replaceForgeFile, type RenameRetryNote } from '../../core/repo/forgeManifest'
 import { credentialArgs, type CredentialSession } from '../git/credentials'
@@ -88,8 +88,8 @@ export type ForgeSyncPhase = 'commit' | 'merge' | 'validate' | 'push'
 interface ForgeSyncOptions {
   /** Refuses publication by throwing; asked before each push and again as Git starts it. */
   beforePush?: () => void
-  /** Captures missing local reconciliation evidence before mixing in another checkout's work. */
-  beforeMerge?: () => Promise<void>
+  /** Capture local evidence for a new merge, or recover the pre-merge parent for an older held merge. */
+  beforeMerge?: (heldParent?: string) => Promise<void>
   /**
    * A Forge World check made just before: its root, origin and `main` are reused, and the trees it inspected are not
    * inspected again. Without one the sync checks them itself.
@@ -232,7 +232,7 @@ export class ForgeGit {
    * Returns HEAD's commit before the merge, origin's main (none while origin has no main) and the range of unpublished
    * history. Leaves the index and HEAD's tree inspected.
    */
-  private async mergeOrigin(root: string, url: string, inspected: Set<string>, beforeMerge?: () => Promise<void>) {
+  private async mergeOrigin(root: string, url: string, inspected: Set<string>, beforeMerge?: ForgeSyncOptions['beforeMerge']) {
     const hasUpstream = (await this.run(root, ['ls-remote', '--heads', url, MAIN_REF], url)).stdout.trim() !== ''
     if (hasUpstream) await this.run(root, ['fetch', '--no-tags', url, MAIN_REF], url)
     const [local = '', upstream] = (await this.run(root, ['rev-parse', 'HEAD', ...(hasUpstream ? ['FETCH_HEAD'] : [])])).stdout.trim().split(/\s+/)
@@ -240,12 +240,7 @@ export class ForgeGit {
     if (upstream !== undefined) await this.inspectCommit(root, upstream, inspected)
     // Reject private unpublished history before opening a merge or invoking validation.
     await this.inspectOutgoing(root, range + local)
-    const unpublished = local !== upstream
-    const hasMerge = unpublished && (await this.run(root, ['rev-list', '--merges', '--max-count=1', range + local])).stdout.trim() !== ''
-    const own = upstream !== undefined && unpublished && !hasMerge &&
-      (await this.run(root, ['merge-base', '--is-ancestor', upstream, local], undefined, { acceptExitCodes: [0, 1] })).code === 0
-    // An unpublished merge, including one left by an interrupted sync, cannot establish its own baseline.
-    if (unpublished && !own && !hasMerge) await beforeMerge?.()
+    const own = await this.prepareMerge(root, { local, upstream, range }, beforeMerge)
     if (upstream === undefined) {
       // The commit before this inspected the index it left, and HEAD is `local`.
       await this.inspectCommit(root, local, inspected)
@@ -253,8 +248,46 @@ export class ForgeGit {
       await this.run(root, ['merge', '--no-edit', '-m', 'Merge remote main into Forge World main', upstream])
       await this.inspectCheckout(root, inspected)
     }
-    const published = upstream !== undefined && (local === upstream || (!own && (await this.run(root, ['rev-parse', 'HEAD'])).stdout.trim() === upstream))
+    const published = local === upstream || (!own && upstream !== undefined && (await this.run(root, ['rev-parse', 'HEAD'])).stdout.trim() === upstream)
     return { local, upstream, range, own, published }
+  }
+
+  private async prepareMerge(root: string, refs: { local: string; upstream?: string; range: string }, beforeMerge?: ForgeSyncOptions['beforeMerge']): Promise<boolean> {
+    const { local, upstream, range } = refs
+    if (local === upstream) return false
+    // Follow the local line, not the peer commits it merged. Its oldest unpublished merge's first parent predates
+    // every held merge, even when the old client continued committing or merging after its first failed validation.
+    const merges = await this.run(root, ['rev-list', '--first-parent', '--reverse', '--merges', '--parents', range + local])
+    const heldParent = merges.stdout.trim().split(/\s+/)[1]
+    if (!heldParent && upstream !== undefined) {
+      const base = await this.run(root, ['merge-base', '--is-ancestor', upstream, local], undefined, { acceptExitCodes: [0, 1] })
+      if (base.code === 0) return true
+    }
+    await beforeMerge?.(heldParent)
+    return false
+  }
+
+  /** A private repository with its own index, refs, config and worktree. Only immutable objects are shared with
+   * the live world. Restore just its ticket records, with no checkout hooks, smudge filters or EOL conversions. */
+  async restoreTicketSnapshot(root: string, revision: string, scratch: string): Promise<string[]> {
+    const tree = (await this.run(root, ['ls-tree', '-r', '-z', revision])).stdout
+    inspectEntries(tree)
+    const paths = tree.split('\0').map(entry => entry.slice(entry.indexOf('\t') + 1))
+    if (!paths.includes(FORGE_FILE)) return []
+    const { projects } = parseForge((await this.run(root, ['show', `${revision}:${FORGE_FILE}`])).stdout)
+    const members = new Set(projects.map(project => project.folder))
+    const records = paths.filter(path => {
+      const [folder, dir] = path.split('/', 3)
+      return folder !== undefined && members.has(folder) && dir === '.darkmechanicus'
+    })
+    const objects = (await this.run(root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])).stdout.trim()
+    await this.run(scratch, ['init', '--template=', '--initial-branch=main', '--object-format=' + (revision.length === 64 ? 'sha256' : 'sha1')])
+    writeFileSync(join(scratch, '.git/objects/info/alternates'), objects + '\n')
+    mkdirSync(join(scratch, '.git/info'), { recursive: true })
+    writeFileSync(join(scratch, '.git/info/attributes'), '* -text !eol !filter !ident !working-tree-encoding\n')
+    await this.run(scratch, ['reset', '--mixed', '--quiet', revision])
+    await this.run(scratch, ['checkout-index', '-z', '--stdin'], undefined, { stdin: [FORGE_FILE, ...records, ''].join('\0') })
+    return [...members].filter(folder => existsSync(join(scratch, folder, '.darkmechanicus/project.json')))
   }
 
   private async push(root: string, url: string, revision: string, beforePush?: () => void): Promise<void> {

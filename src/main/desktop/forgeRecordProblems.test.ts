@@ -41,6 +41,6 @@ it('reads back the accepted problems it wrote, and nothing from a file of anothe
     writeAcceptedProblems(scratch.path, accepted)
     expect(readAcceptedProblems(scratch.path)).toEqual(accepted)
     writeFileSync(join(scratch.path, 'darkmechanicus', 'forge-accepted-problems.json'), JSON.stringify({ format: 'other', members: { Tickets: ['x'] } }))
-    expect(readAcceptedProblems(scratch.path)).toEqual(new Map())
+    expect(readAcceptedProblems(scratch.path)).toBeUndefined()
   } finally { scratch.cleanup() }
 })

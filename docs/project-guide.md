@@ -89,7 +89,9 @@ Forge World sync commits and pushes all tracked and nonignored files in the dedi
 
 When this computer's commits only add to what GitHub already has, sync publishes them before it reconciles each member ticket store, so a change reaches GitHub even while those projects are busy. If that published revision has rejected records or conflicts, sync warns instead of holding back later work. You can see the member, record path and reason on the Forge World page and above the member's tickets.
 
-Before publishing a merge, sync checks for problems the member didn’t have before. Each computer remembers accepted problems in the world's `.git` folder. If this is an older checkout with no usable baseline, sync checks its local records **before** merging other history. A member brought in by a merge has no previously accepted problems. Known problems show as warnings; a new one holds back the merge, including after a restart. The error names the member, record path and reason, and notes if origin holds the same record. Fix the record and sync again to publish the merge.
+Before merging other history, sync checks the local members for problems, including any introduced since the last sync. A member brought in by the merge has no previously accepted problems. Each computer remembers its pre-merge results in the world's `.git` folder, so restarting cannot turn a held merge into an accepted one. If an older client already left an unpublished merge without those results, sync checks the ticket records from before that merge in a temporary, separate ticket store. Only problems it can reproduce there count as known.
+
+Known problems show as warnings; a new one holds back the merge. The error names the member, record path and reason, and notes if origin holds the same record. Fix the record and sync again to publish the merge.
 
 A sync that fails, or that is still running after one minute, is written to the main log with the world's folder and the step it was on: the health check before committing, commit, merge, validate, push, or the finish after publishing.
 

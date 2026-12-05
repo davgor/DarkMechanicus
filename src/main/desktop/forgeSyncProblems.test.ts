@@ -7,6 +7,9 @@ import type { ReconcileResultView } from '../../shared/domain/views'
 import type { ForgeMemberStatus } from '../../shared/desktop/forgeWorld'
 import { gitIn, scratchDir } from '../../test/gitScratch'
 import { idOf, T0 } from '../../test/repoFixtures'
+import { openWorkspace } from '../../core/workspace'
+import { TEST_STORAGE } from '../../test/workspaceHarness'
+import { createTestWorkspacePool } from './__mocks__/projectWorkspaceFixture'
 import { createGitRunner, type GitRunRequest } from '../git/runner'
 import { createFolderRegistry } from './folderRegistry'
 import { createForge, updateForge } from './forgeManifest'
@@ -16,9 +19,9 @@ import type { WorkspacePool } from './workspacePool'
 
 const ORIGIN_URL = 'https://github.com/owner/tickets.git'
 const INVALID = 'Card file is not valid JSON.'
-const cleanups: Array<() => void> = []
-afterEach(() => {
-  while (cleanups.length) cleanups.pop()?.()
+const cleanups: Array<() => void | Promise<void>> = []
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()?.()
 })
 
 /** Like Git's own test suite, disposable fixtures need real objects, not power-loss hardware flushes. */
@@ -67,10 +70,14 @@ function publishedWorld(parent: string, bare: string, world: string): void {
 }
 
 /** Starts a Forge service syncing `world`, whose GitHub origin is the bare repository `bare`; `stop` ends it, as a quit would. */
-function startService(home: string, bare: string, world: string) {
+function startService(home: string, bare: string, world: string, realImporter: boolean) {
   const registry = createFolderRegistry({ file: join(home, 'folders.json'), dmHome: home, homeDir: home })
   registry.track(world)
-  const pool = { get: () => ({ call: async () => false }), reconcile: async (path: string) => reconcileCards(path) } as unknown as WorkspacePool
+  const realPool = realImporter ? createTestWorkspacePool((repoRoot, deferOpenReconcile) => openWorkspace({
+    repoRoot, homeDir: home, transport: 'desktop', role: 'desktop', label: 'Baseline fixture', deferOpenReconcile, ...TEST_STORAGE
+  }), home) : undefined
+  if (realPool) cleanups.push(() => realPool.closeAll())
+  const pool = realPool ?? { get: () => ({ call: async () => false }), reconcile: async (path: string) => reconcileCards(path) } as unknown as WorkspacePool
   const real = createGitRunner()
   const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>()
   const forge = startForge({ handle: (name, handler) => { handlers.set(name, handler) } }, {
@@ -117,7 +124,7 @@ function twoCheckoutWorld() {
   }
   return {
     bare, world, peerRoot: peer, peerPushes, remoteMain,
-    start: () => startService(join(scratch.path, 'home'), bare, world),
+    start: (realImporter = false) => startService(join(scratch.path, 'home'), bare, world, realImporter),
     head: (): string => gitIn(world, 'rev-parse', 'HEAD').trim(),
     accepted: join(world, '.git', 'darkmechanicus', 'forge-accepted-problems.json')
   }
@@ -255,4 +262,63 @@ it.each(['missing', 'unreadable'] as const)('adopts the problems this checkout a
     format: 'darkmechanicus.forge-accepted-problems/1',
     members: { Tickets: [JSON.stringify(['.darkmechanicus/kanban/kc_broken/card.json', INVALID])] }
   })
+})
+
+/** An unparseable profile: exercise the actual record importer, not just file identity. */
+function brokenProfile(root: string, name: string): string {
+  const dir = join(root, 'Tickets/.darkmechanicus/profiles')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, name + '.json'), '{')
+  return `.darkmechanicus/profiles/${name}.json`
+}
+
+function commitFiles(root: string, message: string): void {
+  gitIn(root, 'add', '-A')
+  gitIn(root, 'commit', '-m', message)
+}
+
+it.each([false, true])('recovers a pre-upgrade unpublished merge from its local parent (new peer problem: %s)', async peerBad => {
+  const f = twoCheckoutWorld()
+  const old = brokenProfile(f.world, 'already-broken')
+  commitFiles(f.world, 'Common ancestor with a rejected profile')
+  gitIn(f.world, 'push', f.bare, 'main')
+  gitIn(f.peerRoot, 'pull', '--ff-only', 'origin', 'main')
+  const added = peerBad ? brokenProfile(f.peerRoot, 'newly-broken') : undefined
+  writeFileSync(join(f.peerRoot, 'peer.txt'), 'valid peer work')
+  commitFiles(f.peerRoot, 'Peer work')
+  gitIn(f.peerRoot, 'push', 'origin', 'main')
+  const remote = f.remoteMain()
+  writeFileSync(join(f.world, 'local.txt'), 'valid local work')
+  commitFiles(f.world, 'Local work')
+  gitIn(f.world, 'fetch', f.bare, 'main')
+  gitIn(f.world, 'merge', '--no-edit', 'FETCH_HEAD') // The old client left this unpublished, with no baseline.
+  const held = f.head()
+  const forge = f.start(true)
+  await forge.ready
+  if (added) {
+    const error = `Tickets: ${added} (also on origin): ${added} is not valid JSON.`
+    await expect(forge.sync()).rejects.toThrow(error)
+    await expect(forge.sync()).rejects.toThrow(error)
+    expect(f.remoteMain()).toBe(remote)
+  } else {
+    await forge.sync()
+    expect(f.remoteMain()).toBe(f.head())
+    expect(gitIn(f.bare, 'merge-base', '--is-ancestor', held, 'main')).toBe('')
+  }
+  expect((await forge.status()).warning).toContain(`Tickets: ${old}: ${old} is not valid JSON.`)
+})
+
+it('publishes unrelated peer work when the local member broke since the last clean sync', async () => {
+  const f = twoCheckoutWorld()
+  writeAcceptedProblems(join(f.world, '.git'), new Map([['Tickets', new Set()]]))
+  const local = brokenProfile(f.world, 'local-only')
+  writeFileSync(join(f.peerRoot, 'peer.txt'), 'valid peer work')
+  commitFiles(f.peerRoot, 'Peer work')
+  gitIn(f.peerRoot, 'push', 'origin', 'main')
+  const forge = f.start(true)
+  await forge.ready
+  await forge.sync()
+  expect(f.remoteMain()).toBe(f.head())
+  expect(gitIn(f.bare, 'show', 'main:peer.txt')).toBe('valid peer work')
+  expect(await forge.status()).toMatchObject({ error: null, warning: expect.stringContaining(`Tickets: ${local}: ${local} is not valid JSON.`) })
 })
