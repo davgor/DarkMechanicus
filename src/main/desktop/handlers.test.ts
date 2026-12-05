@@ -1,8 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { HUMAN_ONLY_CAPABILITIES } from '../../core/authz'
+import { COMMAND_CAPABILITIES } from '../../core/commands/capabilities'
 import { DomainError } from '../../core/errors'
+import { heldElsewhere, ownedHere } from '../desktopControl/__mocks__/lockedDesktop'
 import type { ProjectWorkspace as Workspace } from './workspaceClient'
 import {
   DESKTOP_COMMANDS,
@@ -94,6 +97,8 @@ interface WorldOptions {
   /** Successive results of the native folder picker. */
   picks?: (string | null)[]
   externalFails?: boolean
+  /** Desktop control's lock (default: unlocked). */
+  locked?: () => boolean
 }
 
 interface World {
@@ -178,6 +183,7 @@ function createWorld(options: WorldOptions = {}): World {
     deps: {
       registry: createRegistryFake(tracked, options.aliases ?? {}),
       ...folderDeps(log, options),
+      locked: options.locked ?? (() => false),
       onUnexpectedError: (error) => {
         world.unexpected.push(error instanceof Error ? error.message : String(error))
       },
@@ -574,6 +580,60 @@ describe('kanban card commands', () => {
     const results = await Promise.all(calls.map((call) => handlers.command('/repos/a', call.name, call.input)))
 
     expect(results).toEqual(calls.map((call) => ({ ok: true, data: { ...call, repoRoot: '/repos/a' } })))
+  })
+})
+
+describe('human-only commands while desktop control is active', () => {
+  const humanOnly = (name: string): boolean => HUMAN_ONLY_CAPABILITIES.includes(COMMAND_CAPABILITIES[name as keyof typeof COMMAND_CAPABILITIES])
+  // Every command the desktop may call, from the capability table: a new human-only command is covered here unedited.
+  const desktopCommands = Object.keys(COMMAND_CAPABILITIES).filter(name => (DESKTOP_COMMANDS as readonly string[]).includes(name))
+  const cleanups: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!()
+  })
+
+  it('refuses every human-only command with desktop_control_active before opening its workspace; every other command runs', async () => {
+    const world = createWorld({ tracked: ['/repos/a'], locked: () => true })
+    const handlers = createDesktopHandlers(world.deps)
+    expect(desktopCommands.filter(humanOnly)).toEqual(expect.arrayContaining(['approveAndAdvance', 'grantRetry', 'deleteKanbanCard']))
+    expect(desktopCommands.filter(name => !humanOnly(name)).length).toBeGreaterThan(0)
+
+    for (const name of desktopCommands) {
+      const result = await handlers.command('/repos/a', name, { probe: name })
+      expect(result, name).toEqual(humanOnly(name)
+        ? { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+        : { ok: true, data: { name, input: { probe: name }, repoRoot: '/repos/a' } })
+    }
+    expect(world.opened).toEqual(desktopCommands.filter(name => !humanOnly(name)).map(() => '/repos/a'))
+  })
+
+  it('refuses approveAndAdvance in instance B while instance A holds the named mutex, and runs it once the mutex is free', async () => {
+    const b = heldElsewhere()
+    cleanups.push(b.dispose)
+    const world = createWorld({ tracked: ['/repos/a'], locked: () => b.control.locked() })
+    const handlers = createDesktopHandlers(world.deps)
+
+    expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['desktop_control_active'])
+    expect(world.opened).toEqual([])
+    // A's owner process ended: its hook helper is gone and the mutex is free.
+    b.report('free')
+    expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['allowed'])
+    expect(world.opened).toEqual(['/repos/a'])
+  })
+
+  it('stays locked through Stop until the owner process has exited, then runs approveAndAdvance normally', async () => {
+    const a = await ownedHere()
+    cleanups.push(a.dispose)
+    const world = createWorld({ tracked: ['/repos/a'], locked: () => a.control.locked() })
+    const handlers = createDesktopHandlers(world.deps)
+
+    expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['desktop_control_active'])
+    const stopped = a.stop()
+    expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['desktop_control_active'])
+    a.exitOwner()
+    expect(await stopped).toEqual({ phase: 'off', reason: 'stopped' })
+    expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['allowed'])
+    expect(world.opened).toEqual(['/repos/a'])
   })
 })
 

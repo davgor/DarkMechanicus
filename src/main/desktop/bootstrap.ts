@@ -98,6 +98,7 @@ import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResum
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
 import { createMachineOwner } from '../desktopControl/machineOwner'
+import { confirmUnlessLocked } from '../desktopControl/lockClassification'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
 import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
@@ -270,10 +271,10 @@ function broadcastDownloadProgress(progress: AgentDownloadProgress): void {
   }
 }
 
-function createInstaller(agents: AgentRegistry): AgentInstaller {
+function createInstaller(agents: AgentRegistry, locked: () => boolean): AgentInstaller {
   return createAgentInstaller({
     environment: nodeInstallEnvironment(),
-    confirm: confirmInstall,
+    confirm: confirmUnlessLocked(locked, confirmInstall),
     http: createInstallerHttp(),
     run: runInstallerProcess,
     files: createInstallerFiles(),
@@ -314,11 +315,11 @@ function confirmNotificationSettings(summary: string): Promise<boolean> {
   return shown.then(({ response }) => response === 1)
 }
 
-function createCustom(agents: AgentRegistry): CustomAgents {
+function createCustom(agents: AgentRegistry, locked: () => boolean): CustomAgents {
   return createCustomAgents({
     agents,
     pickExecutable: pickCustomExecutable,
-    confirm: confirmCustomAgent,
+    confirm: confirmUnlessLocked(locked, confirmCustomAgent),
     launch: agentRunDeps()
   })
 }
@@ -388,6 +389,8 @@ interface DesktopBridge {
   chats: { busy: () => boolean; dispose: () => Promise<void> }
   close: () => Promise<void>
   github: GithubBridge
+  /** True while desktop control is on in this or any other Dark Mechanicus window: the IPC guard's lock (D §5.6). */
+  locked: () => boolean
 }
 
 /** The desktop's own workspace for a tracked folder; the run commands of a chat never reach a folder that is not tracked. */
@@ -831,13 +834,16 @@ function senderWindow(sender: WebContents): BrowserWindow | null {
  */
 function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'>, sessions: AgentChatSessions): DesktopControl<WebContents> {
   const userData = app.getPath('userData')
-  return createDesktopControl<WebContents>({
+  const confirm = nativeDesktopControlConfirmation<WebContents, BrowserWindow>({ windowFor: senderWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options) })
+  const control: DesktopControl<WebContents> = createDesktopControl<WebContents>({
     platform: process.platform, userData, store, agentFor: id => agents.get(id), sessions,
     machine: process.platform === 'win32' ? createMachineOwner({ userData, log: line => logger.warn(line) }) : null,
-    confirm: nativeDesktopControlConfirmation<WebContents, BrowserWindow>({ windowFor: senderWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options) }),
+    // An owner that appeared after the enable's checks (another window took control meanwhile) refuses the dialog too.
+    confirm: confirmUnlessLocked(() => control.locked(), confirm),
     push: createAgentChatPush(() => BrowserWindow.getAllWindows()),
     log: line => logger.warn(line)
   })
+  return control
 }
 
 /** The chat terminals and sign-in terminals with the context delivery that serves board messages through them. */
@@ -1604,10 +1610,11 @@ type BridgeHandlerOptions = Pick<ForgeBridgeOptions, 'registry' | 'pool' | 'agen
   Pick<ChatProcesses, 'releaseFolder' | 'endAgent' | 'mail' | 'logins'> & {
     forge: ReturnType<typeof startForgeBridge>
     installer: ReturnType<typeof createInstaller>
+    locked: () => boolean
   }
 
 function bridgeHandlers(options: BridgeHandlerOptions) {
-  const { registry, pool, releaseFolder, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills } = options
+  const { registry, pool, releaseFolder, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked } = options
   const folderRunner = createGitRunner()
   return createDesktopHandlers({
     registry,
@@ -1626,7 +1633,8 @@ function bridgeHandlers(options: BridgeHandlerOptions) {
     probeAgent: probeExecutable,
     installAgent: (kind) => installer.download(kind),
     checkAuth: (agent) => getCurrentAgentAuthStatus(agent, codexPathResolver(agents), agentRunDeps()),
-    customAgents: createCustom(agents),
+    customAgents: createCustom(agents, locked),
+    locked,
     // Removing an agent ends its chats' terminals and GUI processes, and its sign-in terminal.
     endAgentSessions: async (id) => {
       await Promise.all([endAgent(id), logins.endAgent(id)])
@@ -1686,21 +1694,29 @@ function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings): voi
   }))
 }
 
+/**
+ * Desktop control's lock for what is built before its owner: the native confirmations (D §5.6 rule 3), the human-only
+ * commands and the IPC guard. The owner starts with the chats, before any IPC is registered; until then it reads locked.
+ */
+function desktopLock(): { locked: () => boolean; bind(control: Pick<DesktopControl<WebContents>, 'locked'>): void } {
+  let control: Pick<DesktopControl<WebContents>, 'locked'> | null = null
+  return { locked: () => control === null || control.locked(), bind: next => { control = next } }
+}
+
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
   const appDb = openAppDatabase(app.getPath('userData'))
   const registry = openFolderRegistry()
   // Cult sanctums pass the untracked-folder gates through `gates.resolve`; Folders, reach and forge lists stay registry-only.
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
-  const sanctums = createSanctumRegistry({ userData: app.getPath('userData') })
-  const gates = withSanctums(registry, sanctums)
+  const sanctums = createSanctumRegistry({ userData: app.getPath('userData') }), gates = withSanctums(registry, sanctums)
   const agents = openAgentRegistry(appDb)
-  const installer = createInstaller(agents)
-  const pool = openDesktopPool()
-  const folderDefaults = createFolderAgentDefaults({ db: appDb })
+  const lock = desktopLock()
+  const installer = createInstaller(agents, lock.locked)
+  const pool = openDesktopPool(), folderDefaults = createFolderAgentDefaults({ db: appDb })
   // Which threads of old chats acted on which runs and attempts, as they stored it next to the chats.
   const activity = createActivityBindings({ file: join(app.getPath('userData'), 'agents', 'activity-bindings.jsonl') })
   const sourceCheckouts = startSourceCheckout(ipc, registry)
-  const settings = createAppSettings({ db: appDb, confirm: confirmNotificationSettings, logger })
+  const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger })
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
@@ -1711,16 +1727,17 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
       return verifySetup(chat, authorization)
     }
   })
+  lock.bind(desktopControl)
   const github = startGithub(ipc)
   const forge = startForgeBridge(ipc, { registry, pool, github, skills, store, chats, terminals, agentChats, agents, folderDefaults, contextDelivery, suspendChatMail })
   verifySetup = forge.assertSetupLaunch
   const approvals = startLearningApprovals(ipc, registry, pool, startGit(forge, ipc, registry, github))
   const releasing: ChatProcesses['releaseFolder'] = (folder, forget, related = []) =>
     releaseFolder(folder, async () => { await approvals.release([folder, ...related]); await forget() }, related)
-  const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills })
+  const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
   startSettings(ipc, settings)
-  registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmYolo }))
+  registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
   startAttachmentProtocol(ipc, registry, pool)
@@ -1734,5 +1751,5 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked }
 }

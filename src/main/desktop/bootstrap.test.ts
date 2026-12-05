@@ -470,6 +470,30 @@ it('requires native consent to loosen approvals and persists only the confirmed 
   expect(restarted.owners).toHaveLength(0)
 })
 
+// Desktop control and its machine-wide owner exist on Windows only; elsewhere nothing is ever locked.
+it.runIf(process.platform === 'win32')('while another window holds desktop control, refuses a loosening settings change without a dialog and every human-only command', async () => {
+  const f = await bridgeFixture()
+  const tighter = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, enabled: false } }
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', tighter))).toEqual(tighter)
+  expect(f.bridge.locked()).toBe(false)
+
+  desktop.machineHeld.mockReturnValue(true)
+  expect(f.bridge.locked()).toBe(true)
+  expect(await f.invoke('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS)).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(tighter)
+  // Refused before the folder is even looked up.
+  expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'desktop_control_active' } })
+
+  // That window's owner process exited and released the mutex: the confirmation asks again.
+  desktop.machineHeld.mockReturnValue(false)
+  expect(f.bridge.locked()).toBe(false)
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Loosen approval settings?' }))
+  expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+})
+
 it('selects the source checkout only via the native picker, then reports when the persisted location disappears', async () => {
   const f = await bridgeFixture()
   const checkout = join(f.root, 'source-code')
