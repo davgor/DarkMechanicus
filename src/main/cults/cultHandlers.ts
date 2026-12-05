@@ -13,7 +13,7 @@ import { fail } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import { chatIdSchema } from '../../shared/agents/chat'
 import { ARCHETYPE_INFO, CULT_ARCHETYPES, CUSTOM_WORKER_TYPE, STANDARD_WORKER_TYPES, WORKER_TYPE_INFO } from '../../shared/cults/archetypes'
-import { type CultInput, type CultMemberView, type CultPetitionView, type CultRunView, type CultView, MAX_CULT_DOCUMENTS, MAX_PORTFOLIO_FOLDERS } from '../../shared/cults/cult'
+import { CULT_AGENTS, type CultAgent, type CultInput, type CultMemberView, type CultPetitionView, type CultRunView, type CultView, MAX_CULT_DOCUMENTS, MAX_PORTFOLIO_FOLDERS } from '../../shared/cults/cult'
 import {
   CULT_EVENT_CHANNEL,
   MAX_PIPELINE_PAGE,
@@ -67,6 +67,7 @@ const definitionSchema = z.strictObject({
   targetEpicId: id.nullable().optional(),
   magosName: line(80),
   magosModelId: z.string().min(1).max(200).nullable(),
+  agent: z.enum(CULT_AGENTS).optional(),
   defaultTimeLimitMs: timeLimit,
   defaultCap: cap.optional(),
   acolyteGraceMs: timing.optional(),
@@ -110,8 +111,8 @@ export interface CultHandlerDeps {
   pipeline: Pick<CultPipeline, 'page'>
   /** The Folders registry only: a sanctum is never a folder the renderer may name. */
   folders: { resolve(path: string): string | null }
-  /** The OMP model catalog (`OmpModelCatalog`): cached, or asked again on refresh. */
-  models: { list(): Promise<CultModelsView>; refresh(): Promise<CultModelsView> }
+  /** Each host's model catalog (`OmpModelCatalog`, `AntigravityCultModelCatalog`): cached, or asked again on refresh. */
+  models: Readonly<Record<CultAgent, { list(): Promise<CultModelsView>; refresh(): Promise<CultModelsView> }>>
   /** Resolves when `epicId` is an epic of the tracked `folder`'s own workspace; throws (`not_found`) otherwise. */
   epicIn: (folder: string, epicId: string) => Promise<unknown>
   /** Exports a run's ready jobs to a new saved epic of a tracked folder (`cultJobExport.ts`). */
@@ -128,7 +129,7 @@ export interface CultHandlers {
   create(input: unknown): Answer<CultView>
   update(cultId: unknown, input: unknown): Answer<CultView>
   delete(cultId: unknown): Answer<null>
-  models(refresh: unknown): Answer<CultModelsView>
+  models(agent: unknown, refresh: unknown): Answer<CultModelsView>
   archetypes(): Answer<CultCatalogView>
   start(cultId: unknown, overrides: unknown): Answer<CultRunDetail>
   pause(runId: unknown): Answer<CultRunDetail>
@@ -318,8 +319,10 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
       return deps.cults.updateCult(cult.id, await definition(deps, input))
     }),
     delete: (cultId: unknown) => answer(deps, () => deleteCult(deps, cultId)),
-    models: (refresh: unknown) => answer(deps, () =>
-      parseInput(z.boolean().optional(), refresh, 'refresh') === true ? deps.models.refresh() : deps.models.list()),
+    models: (agent: unknown, refresh: unknown) => answer(deps, () => {
+      const catalog = deps.models[parseInput(z.enum(CULT_AGENTS), agent, 'agent')]
+      return parseInput(z.boolean().optional(), refresh, 'refresh') === true ? catalog.refresh() : catalog.list()
+    }),
     archetypes: () => answer(deps, catalog),
     ...controls(deps),
     runs: (cultId: unknown) => answer(deps, () => runsOf(deps, cultId)),

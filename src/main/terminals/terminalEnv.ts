@@ -11,7 +11,8 @@
  *    the invocation; on Windows a packaged app's `ELECTRON_RUN_AS_NODE=1` stays, as today, because there is no
  *    launcher to hold it (a known limitation); for an OMP chat with a mailbox, or an Antigravity chat whose agy runs
  *    the chat bridge, the path of its launch's DM client descriptor (`DM_SKITARII_CLIENT_DESCRIPTOR`, `terminalFiles.ts`),
- *    and for no other chat;
+ *    and for no other chat; for an OMP or Antigravity chat, the path of its session manifest (`DM_HOST_SESSIONS`), which
+ *    `dm usage` reads to find the chat's own host session and its child chats';
  * 4. on macOS, the chat's launcher folder first on `PATH`.
  *
  * A Codex chat never inherits `OPENAI_API_KEY` or `CODEX_API_KEY` (`codexContainment.ts`), in any letter case.
@@ -21,11 +22,12 @@
  */
 import { DM_CLIENT_DESCRIPTOR_ENV } from '../../../resources/skitarii/extension/dmClient'
 import type { DarkMechanicusCli } from '../../shared/agents/chat'
+import { HOST_SESSIONS_ENV } from '../../shared/agents/hostSessions'
 import type { AgentView } from '../../shared/desktop/api'
 import { CODEX_REMOVED_ENV } from '../agentChat/codexContainment'
 
 /** Names main's own environment never passes on, in any letter case, even when the layers above set none. */
-const NEVER_PASSED = ['DM_SESSION_TOKEN', 'DM_DESKTOP_PIPE', 'DM_BROWSER_PIPE', DM_CLIENT_DESCRIPTOR_ENV]
+const NEVER_PASSED = ['DM_SESSION_TOKEN', 'DM_DESKTOP_PIPE', 'DM_BROWSER_PIPE', DM_CLIENT_DESCRIPTOR_ENV, HOST_SESSIONS_ENV]
 
 const SCRUBBED = /^(?:ELECTRON_.*|NODE_OPTIONS)$/i
 
@@ -49,6 +51,8 @@ interface TerminalEnvOptions {
   launcherDir: string | null
   /** The launch's DM client descriptor (`writeDmClientDescriptor`): an OMP chat with a mailbox, or an Antigravity chat of a folder. */
   dmClient?: string
+  /** The chat's session manifest (`DM_HOST_SESSIONS`, read by `dm usage`); inside the chat's own agent folder. */
+  hostSessions?: string
   /** Set only for a project-less chat that reaches no folder: it starts with no grant, so none is required. */
   grantless?: true
   /** Structured stdio has no terminal, including any inherited terminal variables. */
@@ -112,7 +116,8 @@ export function terminalEnv(options: TerminalEnvOptions): Record<string, string>
     ...(options.kind === 'omp' ? OMP_CONSTANTS : {}),
     ...(options.kind === 'claude' ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}),
     ...dmEnv(options.cli, options.platform, options.grantless === true),
-    ...dmClientEnv(options.kind, options.dmClient)
+    ...dmClientEnv(options.kind, options.dmClient),
+    ...(options.hostSessions === undefined ? {} : { [HOST_SESSIONS_ENV]: options.hostSessions })
   }
   const removed = [...NEVER_PASSED, ...(options.headless ? ['TERM', 'COLORTERM'] : []), ...(options.kind === 'codex' ? CODEX_REMOVED_ENV : [])]
   const env = layered(options.base, own, removed)

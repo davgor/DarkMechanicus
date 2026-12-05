@@ -1,6 +1,6 @@
-import type { AgentChatApi, AgentChatEvent, AgentChatSnapshot, AttentionItem } from '../../../shared/agents/agentChat'
+import type { AgentChatApi, AgentChatEvent, AgentChatSnapshot, AttentionItem, ChatModelsView } from '../../../shared/agents/agentChat'
 import type { ChatImageRef } from '../../../shared/agents/chat'
-import { CODEX_PROVIDER, type ChatModelOption } from '../../../shared/agents/models'
+import { ANTIGRAVITY_PROVIDER, CODEX_PROVIDER } from '../../../shared/agents/models'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
 import { deferred, type Deferred } from './deferred'
@@ -19,7 +19,7 @@ export class FakeAgentChat implements AgentChatApi {
   attachEvidenceResult: CommandResult<{ commentId: string; attachmentId: string }> = {
     ok: true, data: { commentId: 'cm_1', attachmentId: 'im_1' }
   }
-  modelsResult: CommandResult<ChatModelOption[]> = { ok: true, data: [] }
+  modelsResult: CommandResult<ChatModelsView> = { ok: true, data: { current: [] } }
   failures: Partial<Record<Method, DomainErrorShape>> = {}
   calls: { method: Method; args: unknown[] }[] = []
   private holds: Partial<Record<Method, Deferred[]>> = {}
@@ -87,8 +87,8 @@ export class FakeAgentChat implements AgentChatApi {
 
   setModel(request: Parameters<AgentChatApi['setModel']>[0]) {
     return this.call('setModel', request, () => {
-      // Main keeps a Codex chat's bare model id; a Skitarii chat's as `provider/id`.
-      const model = request.provider === CODEX_PROVIDER ? request.modelId : `${request.provider}/${request.modelId}`
+      // Main keeps a Codex or Antigravity chat's bare model id; a Skitarii chat's as `provider/id`.
+      const model = request.provider === CODEX_PROVIDER || request.provider === ANTIGRAVITY_PROVIDER ? request.modelId : `${request.provider}/${request.modelId}`
       if (this.snapshotResult.ok) this.snapshotResult = { ok: true, data: { ...this.snapshotResult.data, model, thinking: request.effort ?? this.snapshotResult.data.thinking ?? null } }
       return this.snapshotResult
     })
@@ -99,6 +99,11 @@ export class FakeAgentChat implements AgentChatApi {
       if (this.snapshotResult.ok) this.snapshotResult = { ok: true, data: { ...this.snapshotResult.data, mode: request.mode } }
       return this.snapshotResult
     })
+  }
+
+  /** Main answers the moved chat's snapshot; the fake answers the current one. */
+  transfer(request: Parameters<AgentChatApi['transfer']>[0]) {
+    return this.call('transfer', request, () => this.snapshotResult)
   }
 
   attention(request: Parameters<AgentChatApi['attention']>[0]) {

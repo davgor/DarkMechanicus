@@ -5,6 +5,7 @@ import { CHAT_IMAGE_MAX_BYTES, chatIdSchema, chatImageIdSchema, chatImageRefSche
 import { callsignSchema } from './callsign'
 import { agentIdSchema } from '../desktop/agentKinds'
 import type { ChatModelOption } from './models'
+import type { AgentId } from '../desktop/api'
 
 export { CHAT_IMAGE_MAX_BYTES, chatImageIdSchema, chatImageRefSchema }
 
@@ -14,7 +15,8 @@ export const AGENT_CHAT_CHANNELS = {
   start: 'agentChat:start', send: 'agentChat:send', interrupt: 'agentChat:interrupt',
   answer: 'agentChat:answer', setSurface: 'agentChat:setSurface', snapshot: 'agentChat:snapshot', event: 'agentChat:event',
   attention: 'agentChat:attention', stageImage: 'agentChat:stageImage', attachEvidence: 'agentChat:attachEvidence',
-  models: 'agentChat:models', setModel: 'agentChat:setModel', setMode: 'agentChat:setMode', stop: 'agentChat:stop'
+  models: 'agentChat:models', setModel: 'agentChat:setModel', setMode: 'agentChat:setMode', stop: 'agentChat:stop',
+  transfer: 'agentChat:transfer'
 } as const
 
 /** The most images one message may carry. */
@@ -80,6 +82,16 @@ export const agentChatSetModelSchema = z.strictObject({
 export const agentChatSetModeSchema = z.strictObject({ ...chatRef, mode: chatPermissionModeSchema })
 /** A model switch without its chat reference, as main's sessions take it. */
 export type AgentChatModelChoice = Omit<z.infer<typeof agentChatSetModelSchema>, 'folder' | 'chatId'>
+/**
+ * Moves a GUI chat between Skitarii and Antigravity: main stops its process, keeps that host's session on the record and
+ * starts the other host's (resuming the session it kept there). `model` and `thinking` name the target's choice; absent,
+ * the target's kept choice stands.
+ */
+export const agentChatTransferSchema = z.strictObject({
+  ...chatRef, agent: agentIdSchema, model: z.string().min(1).max(200).nullable().optional(), thinking: thinkingLevelSchema.nullable().optional()
+})
+/** A move without its chat reference, as main's sessions take it. */
+export type AgentChatTransfer = Omit<z.infer<typeof agentChatTransferSchema>, 'folder' | 'chatId'>
 /** The one channel image bytes cross: plain base64, validated as `uploadAttachment` validates it; main measures and keeps it. */
 export const agentChatStageImageSchema = z.strictObject({
   ...chatRef,
@@ -176,9 +188,24 @@ export const agentChatSnapshotSchema = z.strictObject({
    */
   mode: chatPermissionModeSchema.nullable().optional(),
   /** The modes a live Antigravity session offers that Dark Mechanicus knows (agy's own; `unattended` is the app's). */
-  modes: z.array(chatPermissionModeSchema).optional()
+  modes: z.array(chatPermissionModeSchema).optional(),
+  /**
+   * Whether the chat can move to another host now (`transfer`), and why not. The target's sign-in, its model and a run
+   * Magos's run state are checked when the move is asked for.
+   */
+  transfer: z.strictObject({ allowed: z.boolean(), reason: z.string().nullable() }).optional()
 })
 export type AgentChatSnapshot = z.infer<typeof agentChatSnapshotSchema>
+
+/**
+ * What `agentChat:models` answers: the models of the chat's own host (an agent's, before a chat starts) and, for a chat
+ * that may move, the other one of Skitarii and Antigravity when it is connected and signed in. `kept` says that host
+ * already holds a session of this chat, which a move back resumes.
+ */
+export interface ChatModelsView {
+  current: ChatModelOption[]
+  other?: { agentId: AgentId; displayName: string; options: ChatModelOption[]; kept: boolean }
+}
 
 /** One invoke per request; subscriptions validate pushes before delivering them to the renderer. */
 export interface AgentChatApi {
@@ -197,9 +224,11 @@ export interface AgentChatApi {
   stageImage(request: z.infer<typeof agentChatStageImageSchema>): Promise<CommandResult<{ image: ChatImageRef }>>
   attachEvidence(request: z.infer<typeof agentChatAttachEvidenceSchema>): Promise<CommandResult<{ commentId: string; attachmentId: string }>>
   /** The models a Skitarii chat (or, before it starts, agent) can use, normalized; `featuredModels` groups them. */
-  models(request: z.infer<typeof agentChatModelsSchema>): Promise<CommandResult<ChatModelOption[]>>
+  models(request: z.infer<typeof agentChatModelsSchema>): Promise<CommandResult<ChatModelsView>>
   /** Switches a Skitarii chat's model and effort; a busy chat takes it from its next model request. */
   setModel(request: z.infer<typeof agentChatSetModelSchema>): Promise<CommandResult<AgentChatSnapshot>>
   /** Switches an Antigravity chat's permission mode; to or from unattended needs an idle chat, whose process restarts on its session. */
   setMode(request: z.infer<typeof agentChatSetModeSchema>): Promise<CommandResult<AgentChatSnapshot>>
+  /** Moves a GUI chat between Skitarii and Antigravity; refused, with its reason, unless the chat is idle and may move. */
+  transfer(request: z.infer<typeof agentChatTransferSchema>): Promise<CommandResult<AgentChatSnapshot>>
 }

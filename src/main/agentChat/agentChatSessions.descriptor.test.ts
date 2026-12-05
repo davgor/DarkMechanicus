@@ -101,6 +101,9 @@ describe('antigravity GUI launch: the chat bridge descriptor (DM-1226)', () => {
     expect(readFileSync(path!, 'utf8')).not.toContain(r.token)
     expect(specs).toHaveLength(1)
     expect(specs[0]!.env).toMatchObject({ [DM_CLIENT_DESCRIPTOR_ENV]: path, DM_SESSION_TOKEN: r.token })
+    // The chat's session manifest (`dm usage`) sits in the chat's own folder and is named in agy's environment (DM-1241).
+    expect(specs[0]!.env).toMatchObject({ DM_HOST_SESSIONS: join(r.userData, 'agents', 'antigravity', chat.id, 'host-sessions.json') })
+    expect(existsSync(join(r.userData, 'agents', 'antigravity', chat.id, 'host-sessions.json'))).toBe(true)
     const frames = r.writes.map(line => JSON.parse(line) as SessionFrame)
     const starts = frames.filter(frame => frame.method === 'session/new')
     expect(starts).toHaveLength(1)

@@ -418,6 +418,21 @@ describe('cult launcher: refusals', () => {
   })
 })
 
+describe("cult launcher: the cult's host", () => {
+  it('creates the members of an Antigravity cult with agent antigravity, asking the cheapest model of that host, and an OMP cult stays on omp', async () => {
+    const asked: string[] = []
+    const launcher = launcherWith({ cheapestModel: async (agent) => { asked.push(agent); return CHEAPEST } })
+    const agy = await launcher.launch(h.cults.createCult(folderCult({ name: 'Agy', agent: 'antigravity', magosModelId: null })).id)
+    const acolyte = await launcher.startAcolyte(agy.run, { mission: 'Sweep.' })
+    expect([agy.magos.chat.agent, acolyte.chat.agent]).toEqual(['antigravity', 'antigravity'])
+    expect(h.cults.getCult(agy.run.cultId)).toMatchObject({ agent: 'antigravity' })
+
+    const omp = await launcher.launch(h.cults.createCult(folderCult({ name: 'Omp', magosModelId: null })).id)
+    expect(omp.magos.chat.agent).toBe('omp')
+    expect(asked).toEqual(['antigravity', 'antigravity', 'omp'])
+  })
+})
+
 describe('cult launcher: the Magos', () => {
   it('runs on the cheapest model when the cult names none', async () => {
     const { magos } = await h.launcher.launch(h.cults.createCult(folderCult({ magosModelId: null })).id)

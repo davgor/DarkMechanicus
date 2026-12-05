@@ -56,6 +56,18 @@ export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-app
 /** DM-1235's summoned-agent states, each captured at 1024x768 and 1440x900: the tree with the node, its host label and its docked prompt, and the child's own chat open. */
 export const SUMMONED_AGENT_CAPTURES = Object.freeze(['summoned-agent-tree', 'summoned-agent-open'])
 /**
+ * DM-1224's Antigravity chat states, each captured at 1024x768 and 1440x900: the Magos on Gemini 4 Neon · High with the Auto
+ * mode chip and its Changes card (agy's write and edit), and the same chat busy in Ask mode with its mode menu open
+ * (the five modes, Unattended disabled with its reason).
+ */
+export const ANTIGRAVITY_CAPTURES = Object.freeze(['antigravity-chat', 'antigravity-mode-menu'])
+/**
+ * DM-1239's host move states, each captured at 1024x768 and 1440x900: a Skitarii chat's model menu with the Antigravity
+ * group and its hint, the same menu disabled with the snapshot's reason while a turn runs, and the transcript's one
+ * Moved to marker line.
+ */
+export const HOST_MOVE_CAPTURES = Object.freeze(['model-menu-two-hosts', 'model-menu-move-disabled', 'transcript-host-change'])
+/**
  * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
  * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
  */
@@ -74,7 +86,7 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...ANTIGRAVITY_CAPTURES, ...HOST_MOVE_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...SUMMONED_AGENT_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -633,6 +645,26 @@ function startModelChecks(label, dialog, model, effort) {
   ]
 }
 
+/** The Antigravity chip pair of DM-1224: the mode chip just before the model chip, neither clipped nor overlapping the other. */
+const ANTIGRAVITY_CHIP_CHECKS = (mode) => [
+  [`the mode chip reads ${mode} and the model chip Gemini 4 Neon · High, the mode chip first`,
+    (o) => o.modeChip?.chip === mode && o.modeChip.beforeModel === true, (o) => JSON.stringify(o.modeChip)],
+  ['the chips do not overlap and neither label is clipped', (o) => o.modeChip?.overlap === false && o.modeChip.clipped === false, (o) => JSON.stringify(o.modeChip)]
+]
+const ANTIGRAVITY_MODES = ['Auto', 'Ask', 'Accept edits', 'Plan', 'Unattended']
+
+/** DM-1239: the model menu of a Skitarii chat lists Antigravity after the Skitarii models, with the hint that a pick moves the chat. */
+const BUSY_MOVE_REASON = 'Finish or stop the current turn first'
+const HOST_MENU_CHECKS = [
+  ['the chip reads Opus 5.5 · High and the Skitarii groups come first', (o) => o.modelPicker?.chip === 'Opus 5.5 · High' && o.modelPicker.groups?.[0]?.label === 'Claude',
+    (o) => JSON.stringify([o.modelPicker?.chip, o.modelPicker?.groups?.[0]])],
+  ['an Antigravity group after them, headed Antigravity with the hint Moves this chat to Antigravity',
+    (o) => o.modelPicker?.host?.name === 'Antigravity' && o.modelPicker.host.hint === 'Moves this chat to Antigravity' && o.modelPicker.host.afterCurrent === true,
+    (o) => JSON.stringify(o.modelPicker?.host)],
+  ['the group lists Gemini 4 Neon and shows inside the menu', (o) => o.modelPicker?.host?.rows?.includes('Gemini 4 Neon') === true && o.modelPicker.host.inView === true,
+    (o) => JSON.stringify(o.modelPicker?.host)]
+]
+
 /** A Codex chat's `model/list` (the `models` golden) as the flat menu shows it, in its own order. */
 const CODEX_MODELS = ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra', 'GPT-6-Sol', 'GPT-6-Luna', 'GPT-5.6-Luna']
 
@@ -1004,6 +1036,35 @@ const STATE_CHECKS = {
     ['Opus 5.5 is checked and a collapsed More models expander follows the groups', (o) => JSON.stringify(o.modelPicker?.checked) === '["Opus 5.5"]'
       && o.modelPicker?.more?.name === 'More models' && o.modelPicker?.more?.expanded === 'false',
     (o) => JSON.stringify([o.modelPicker?.checked, o.modelPicker?.more])]
+  ],
+  'antigravity-chat': [
+    ...ANTIGRAVITY_CHIP_CHECKS('Auto'),
+    ['the menu is closed', (o) => o.modeChip?.menu === null, (o) => JSON.stringify(o.modeChip?.menu)],
+    ['the Changes card lists the agy write and edit as two files', (o) => o.changesHeader === 'Changes · 2 files', (o) => JSON.stringify(o.changesHeader)]
+  ],
+  'antigravity-mode-menu': [
+    ...ANTIGRAVITY_CHIP_CHECKS('Ask'),
+    ['the menu lists Auto, Ask, Accept edits, Plan and Unattended with Ask checked', (o) => JSON.stringify(o.modeChip?.menu?.labels) === JSON.stringify(ANTIGRAVITY_MODES)
+      && JSON.stringify(o.modeChip.menu.checked) === '["Ask"]', (o) => JSON.stringify(o.modeChip?.menu)],
+    ['only Unattended is disabled, with the restart reason shown', (o) => JSON.stringify(o.modeChip?.menu?.disabled)
+      === '[{"label":"Unattended","reason":"Restarts the chat: wait until it is idle"}]', (o) => JSON.stringify(o.modeChip?.menu?.disabled)],
+    ['the menu opens upward from the chip and stays inside the window and whatever clips it',
+      (o) => o.modeChip?.menu?.upward === true && o.modeChip.menu.inWindow === true && o.modeChip.menu.unclipped === true, (o) => JSON.stringify(o.modeChip?.menu)]
+  ],
+  'model-menu-two-hosts': [
+    ...HOST_MENU_CHECKS,
+    ['the Antigravity group is enabled and carries no refusal', (o) => o.modelPicker?.host?.reason === null && o.modelPicker.host.disabledRows === 0,
+      (o) => JSON.stringify(o.modelPicker?.host)]
+  ],
+  'model-menu-move-disabled': [
+    ...HOST_MENU_CHECKS,
+    [`every Antigravity row is disabled and the group gives the reason "${BUSY_MOVE_REASON}"`,
+      (o) => o.modelPicker?.host?.reason === BUSY_MOVE_REASON && o.modelPicker.host.disabledRows === o.modelPicker.host.rows.length,
+      (o) => JSON.stringify(o.modelPicker?.host)]
+  ],
+  'transcript-host-change': [
+    ['one marker line reading Moved to Antigravity with the model label', (o) => JSON.stringify(o.hostChanges) === '["Moved to Antigravity · Gemini 4 Neon"]',
+      (o) => JSON.stringify(o.hostChanges)]
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),

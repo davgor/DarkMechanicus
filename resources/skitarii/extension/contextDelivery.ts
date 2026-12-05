@@ -191,6 +191,52 @@ export function contextReceipts(text: string, claudeSessionId?: string): Context
   return index
 }
 
+const AGY_REQUEST_OPEN = '<USER_REQUEST>\n'
+const AGY_REQUEST_CLOSE = '\n</USER_REQUEST>'
+/** Controls and format characters that would not display faithfully; escaped in the delivered JSON as the OMP extension does. */
+const FORMAT_CHARS = /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g
+
+/** The text of one peer delivery turn: the mail data note and the page of messages as inert JSON, as the OMP extension injects it. */
+export function peerContextPacket(messages: readonly PeerContextBody[], project?: string): string {
+  const last = messages.at(-1)?.seq ?? 0
+  const page = { ...(project === undefined ? {} : { project }), messages, snapshotHighWater: last, nextCursor: last, hasMore: false }
+  const json = JSON.stringify(page, null, 2).replace(FORMAT_CHARS, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return `${MAIL_DATA_NOTE}\n${json}`
+}
+
+/** What was sent in an Antigravity `USER_INPUT` row: the text inside its request wrapper. */
+function antigravityRequest(content: string): string | null {
+  if (!content.startsWith(AGY_REQUEST_OPEN)) return null
+  const end = content.lastIndexOf(AGY_REQUEST_CLOSE)
+  return end < AGY_REQUEST_OPEN.length - 1 ? null : content.slice(AGY_REQUEST_OPEN.length, end)
+}
+
+/** The request text and entry id `step-<index>` of a `USER_INPUT` row that did not fail; null for any other row. */
+function antigravityInput(line: string): { request: string; entryId: string } | null {
+  let row: unknown
+  try { row = JSON.parse(line) } catch { return null }
+  if (!record(row) || row.type !== 'USER_INPUT' || row.source !== 'USER_EXPLICIT' || row.status === 'ERROR') return null
+  if (typeof row.content !== 'string' || typeof row.step_index !== 'number') return null
+  const request = antigravityRequest(row.content)
+  return request === null ? null : { request, entryId: `step-${row.step_index}` }
+}
+
+/**
+ * Receipts from an Antigravity session's `transcript_full.jsonl` (the short file truncates long content): only a
+ * persisted `USER_INPUT` row proves an input, named `step-<index>` as its entry id.
+ */
+export function antigravityContextReceipts(text: string): ContextReceiptIndex {
+  const index: ContextReceiptIndex = { peers: new Map(), people: new Map(), recoveries: new Map() }
+  for (const line of text.split('\n')) {
+    const input = antigravityInput(line)
+    if (input === null) continue
+    index.people.set(input.request, input.entryId)
+    const agentInput = { type: 'message', message: { role: 'user', attribution: 'agent', content: input.request } }
+    for (const message of peerContextBodies(agentInput)) index.peers.set(peerContextKey(message), { ...message, entryId: input.entryId })
+  }
+  return index
+}
+
 function indexClaudeEntry(index: ContextReceiptIndex, entry: Record<string, unknown>, sessionId: string): void {
   if (entry.type !== 'user' || entry.sessionId !== sessionId || typeof entry.uuid !== 'string' || entry.isSidechain === true) return
   const person = userText(entry.message)

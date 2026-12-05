@@ -123,6 +123,16 @@ async function drain(): Promise<void> {
   for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
+describe("cult dispatcher: summon tiering uses the cult's host", () => {
+  it('asks the model catalog of the cult\'s own agent', async () => {
+    running([], { ...GENERAL, agent: 'antigravity' })
+    const asked: string[] = []
+    const models = async (agent: string) => { asked.push(agent); return [] }
+    await expect(send('mg', 'cult_summon_acolyte', { mission: 'Sweep.' }, { models })).rejects.toMatchObject({ code: 'model_unavailable' })
+    expect(asked).toEqual(['antigravity'])
+  })
+})
+
 describe('cult dispatcher: operations it does not serve', () => {
   it('refuses a non-cult operation, and a Shrine publish without the run Shrines, with operation_unavailable', async () => {
     running()

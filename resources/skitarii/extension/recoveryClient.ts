@@ -5,7 +5,7 @@ import type { BoardContextBody } from './contextDelivery'
 import { DESKTOP_CONTROL_LIMITS, serializedCredentialWithinBound } from './controlLimits'
 import type { DmCallResult, DmClientDeps, DmClientError } from './dmClient'
 
-interface RecoveryIdentity { chatId: string; generation: string; address: string }
+export interface RecoveryIdentity { chatId: string; generation: string; address: string }
 interface RecoveryDescriptor { version: 1; chatId: string; generation: string; recoveryAddress: string }
 type ClientCode = Extract<DmClientError, { source: 'client' }>['code']
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -39,7 +39,8 @@ function parseReply(bytes: Buffer, requestId: string): DmCallResult<unknown> {
   } catch { /* Only complete, correctly encoded and correlated envelopes are usable. */ }
   return failure('malformed_output', 'The recovery reply is invalid.')
 }
-function transport(bound: RecoveryIdentity, wire: string, requestId: string, signal?: AbortSignal): Promise<DmCallResult<unknown>> {
+function transport(bound: RecoveryIdentity, sent: { wire: string; requestId: string; limits: ControlLimits }, signal?: AbortSignal): Promise<DmCallResult<unknown>> {
+  const { wire, requestId, limits } = sent
   return new Promise(resolve => {
     const socket = createConnection(bound.address)
     const chunks: Buffer[] = []
@@ -54,14 +55,14 @@ function transport(bound: RecoveryIdentity, wire: string, requestId: string, sig
       resolve(answer)
     }
     const abort = (): void => finish(failure('cancelled', 'Recovery context was cancelled.'))
-    const timer = setTimeout(() => finish(failure('timeout', 'Recovery control did not answer in time.')), 25_000)
+    const timer = setTimeout(() => finish(failure('timeout', 'Recovery control did not answer in time.')), limits.timeoutMs)
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) { abort(); return }
     socket.on('connect', () => socket.write(wire))
     socket.on('error', () => finish(failure('process_failed', 'The desktop recovery control is unavailable.')))
     socket.on('data', (chunk: Buffer) => {
       bytes += chunk.length
-      if (bytes > DESKTOP_CONTROL_LIMITS.responseBytes) { finish(failure('malformed_output', 'Recovery reply exceeded its bound.')); return }
+      if (bytes > limits.responseBytes) { finish(failure('malformed_output', 'Recovery reply exceeded its bound.')); return }
       chunks.push(chunk)
       const newline = chunk.indexOf(10)
       if (newline < 0) return
@@ -71,8 +72,18 @@ function transport(bound: RecoveryIdentity, wire: string, requestId: string, sig
     socket.on('close', () => { if (!settled) finish(failure('process_failed', 'Recovery control closed before replying.')) })
   })
 }
-/** Direct authenticated local control reuses the launch grant, never transfers source/project authority. */
-export async function callRecovery(deps: DmClientDeps, args?: unknown, signal?: AbortSignal): Promise<DmCallResult<unknown>> {
+/** What one call waits for and accepts back; a long wait or a child's reply needs more than the default. */
+export interface ControlLimits { timeoutMs: number; responseBytes: number }
+const DEFAULT_LIMITS: ControlLimits = { timeoutMs: 25_000, responseBytes: DESKTOP_CONTROL_LIMITS.responseBytes }
+
+/** One operation of the desktop control pipe, for the launch's bound chat. */
+export interface ControlOperation { op: string; args: unknown }
+
+/**
+ * Direct authenticated local control reuses the launch grant, never transfers source/project authority.
+ * `operation` names the op from the launch's bound identity, so a request can never name another chat.
+ */
+export async function callControl(deps: DmClientDeps, operation: (bound: RecoveryIdentity) => ControlOperation, signal?: AbortSignal, limits: ControlLimits = DEFAULT_LIMITS): Promise<DmCallResult<unknown>> {
   let bound: RecoveryIdentity | null
   try { bound = await identity(deps) } catch { return failure('context_unavailable', 'The recovery descriptor cannot be read.') }
   if (bound === null) return failure('descriptor_missing', 'This launch has no recovery context descriptor.')
@@ -80,10 +91,14 @@ export async function callRecovery(deps: DmClientDeps, args?: unknown, signal?: 
   if (token === undefined || token === '') return failure('no_grant', 'Recovery needs this live launch grant.')
   if (token.length > 1024 || !serializedCredentialWithinBound(token)) return failure('invalid_input', 'The recovery credential exceeds its independent bound.')
   const requestId = randomUUID()
-  const request = { version: 1, requestId, token, ...(args === undefined ? { op: 'recovery_context', args: { chatId: bound.chatId, generation: bound.generation } } : { op: 'recover_tooling', args }) }
+  const request = { version: 1, requestId, token, ...operation(bound) }
   const wire = JSON.stringify(request) + '\n'
   if (Buffer.byteLength(wire) > DESKTOP_CONTROL_LIMITS.requestBytes) return failure('invalid_input', 'The recovery request exceeds its bound.')
-  return transport(bound, wire, requestId, signal)
+  return transport(bound, { wire, requestId, limits }, signal)
+}
+/** Direct authenticated local control reuses the launch grant, never transfers source/project authority. */
+export function callRecovery(deps: DmClientDeps, args?: unknown, signal?: AbortSignal): Promise<DmCallResult<unknown>> {
+  return callControl(deps, bound => args === undefined ? { op: 'recovery_context', args: { chatId: bound.chatId, generation: bound.generation } } : { op: 'recover_tooling', args }, signal)
 }
 export async function readRecoveryContext(deps: DmClientDeps): Promise<DmCallResult<BoardContextBody[]>> {
   const answer = await callRecovery(deps)

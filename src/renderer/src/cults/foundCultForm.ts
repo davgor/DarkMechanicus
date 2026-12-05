@@ -12,7 +12,8 @@ import {
   type WorkerType
 } from '../../../shared/cults/archetypes'
 import type { CultDefinitionInput } from '../../../shared/cults/cultApi'
-import type { CultDocumentView, CultView } from '../../../shared/cults/cult'
+import type { CultAgent, CultDocumentView, CultView } from '../../../shared/cults/cult'
+import type { AgentAuthStatus, AgentId, AgentView } from '../../../shared/desktop/api'
 import { formatDuration, parseDuration, parseTimeLimit } from '../../../shared/cults/duration'
 import {
   DEFAULT_ACOLYTE_GRACE_MS,
@@ -22,6 +23,9 @@ import {
   capIssue,
   shutdownTimingIssue
 } from '../../../shared/cults/runState'
+
+/** The hosts, in the order the choice lists them. */
+const CULT_HOSTS: readonly CultAgent[] = ['omp', 'antigravity']
 
 /** The default time limit a new cult offers. */
 const DEFAULT_TIME_LIMIT = '30m'
@@ -38,6 +42,8 @@ export interface FoundCultDraft {
   targetEpicId: string | null
   magosName: string
   magosModelId: string | null
+  /** The host the members run on; chosen when founding, never changed afterwards. */
+  agent: CultAgent
   /** As typed: a duration such as `30m`, `90hr` or `1d 6h`. */
   timeLimit: string
   unlimited: boolean
@@ -78,8 +84,8 @@ export interface DraftCheck {
 
 const copySlots = (slots: readonly RosterSlot[]): RosterSlot[] => slots.map((slot) => ({ ...slot }))
 
-/** A fresh form: General, 30m, cap 6 and the default timings. */
-export function newDraft(magosName: string, folderPath: string | null): FoundCultDraft {
+/** A fresh form: General on `agent` (Skitarii by default), 30m, cap 6 and the default timings. */
+export function newDraft(magosName: string, folderPath: string | null, agent: CultAgent = 'omp'): FoundCultDraft {
   return {
     archetype: 'general',
     name: '',
@@ -88,6 +94,7 @@ export function newDraft(magosName: string, folderPath: string | null): FoundCul
     targetEpicId: null,
     magosName,
     magosModelId: null,
+    agent,
     timeLimit: DEFAULT_TIME_LIMIT,
     unlimited: false,
     cap: String(DEFAULT_CAP),
@@ -109,6 +116,7 @@ export function draftOf(cult: CultView): FoundCultDraft {
     targetEpicId: cult.targetEpicId,
     magosName: cult.magosName,
     magosModelId: cult.magosModelId,
+    agent: cult.agent,
     timeLimit: cult.defaultTimeLimitMs === null ? DEFAULT_TIME_LIMIT : formatDuration(cult.defaultTimeLimitMs),
     unlimited: cult.defaultTimeLimitMs === null,
     cap: String(cult.defaultCap),
@@ -242,6 +250,7 @@ function definitionOf(draft: FoundCultDraft, parsed: Parsed): CultDefinitionInpu
     targetEpicId: draft.archetype === 'plan_forge' ? draft.targetEpicId : null,
     magosName: draft.magosName.trim(),
     magosModelId: draft.magosModelId,
+    agent: draft.agent,
     defaultTimeLimitMs: parsed.limit.ms,
     defaultCap: parsed.cap.cap,
     // Only called with no field errors, and `timing` gives a null ms only together with an error.
@@ -263,4 +272,15 @@ export function checkDraft(draft: FoundCultDraft): DraftCheck {
   const backstop = parsed.grace.ms !== null && parsed.window.ms !== null ? backstopMs(parsed.grace.ms, parsed.window.ms) : null
   const valid = Object.keys(errors).length === 0 && rosterIssues.length === 0
   return { input: valid ? definitionOf(draft, parsed) : null, errors, rosterIssues, backstopMs: backstop }
+}
+
+/** The hosts a new cult may be founded on: the connected agents of those kinds whose own CLI says it is signed in, Skitarii first. */
+export function cultHosts(agents: readonly AgentView[], statuses: Readonly<Partial<Record<AgentId, AgentAuthStatus>>>): CultAgent[] {
+  const ready = (kind: CultAgent): boolean => agents.some((agent) => agent.kind === kind && statuses[agent.id]?.state === 'signed_in')
+  return CULT_HOSTS.filter(ready)
+}
+
+/** Choosing a host: the model chosen for the other one is no model of this one. */
+export function chooseHost(draft: FoundCultDraft, agent: CultAgent): Partial<FoundCultDraft> {
+  return agent === draft.agent ? {} : { agent, magosModelId: null }
 }

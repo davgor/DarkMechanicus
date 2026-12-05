@@ -97,7 +97,7 @@ describe('AgentChoice', () => {
 function model(models: AgentModels, value = '', valid = true): string[] {
   const changes: string[] = []
   const choice: AgentModelChoice = {
-    agent: 'claude', models, value, model: value === '' ? null : value, thinking: null, valid,
+    agent: 'claude', models, catalog: null, value, model: value === '' ? null : value, thinking: null, valid,
     chooseAgent: () => undefined, chooseModel: (next) => { changes.push(next) }
   }
   render(<ModelChoice choice={choice} folder={null} />)
@@ -160,7 +160,7 @@ describe('ModelChoice: a Skitarii agent', () => {
   it('offers an OMP agent its catalog, featured then More, and yields provider/id and the effort chosen, or nothing for Default', async () => {
     const dm = new FakeDm()
     const api = dm.agentChat as FakeAgentChat
-    api.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    api.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     window.dm = dm
     render(<SkitariiChoice />)
     await settle()

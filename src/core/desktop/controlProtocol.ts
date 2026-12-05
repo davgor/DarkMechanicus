@@ -1,7 +1,7 @@
 import type { ZodType } from 'zod'
 import {
   NAMING_CONTROL, NamingControlError, namingErrorCodeSchema, namingFailure, namingOperationSchema, namingReplySchema, namingRequestSchema,
-  requestBound, responseBound, type NamingErrorCode, type NamingOperation, type NamingReply, type NamingRequest
+  operationDeadlines, requestBound, responseBound, type NamingErrorCode, type NamingOperation, type NamingReply, type NamingRequest
 } from '../../shared/agents/chatNaming'
 import {
   BROWSER_CONTROL, BrowserControlError, browserErrorCodeSchema, browserFailure, browserOperationSchema, browserReplySchema, browserRequestSchema,
@@ -51,6 +51,8 @@ export interface ControlProtocol<
   requestBytesOf?(op: Op['op']): number
   /** The largest request frame either side reads, when an operation may exceed `limits.requestBytes`. */
   readonly frameRequestBytes?: number
+  /** One operation's own deadlines, when it holds its lane longer than `limits.serverMs` (a wait); the client's outlasts the server's. */
+  deadlinesOf?(operation: Op): { readonly serverMs: number; readonly clientMs: number }
   /** One operation's reply bound, when it differs from `limits.responseBytes`. */
   responseBytesOf?(op: Op['op']): number
 }
@@ -78,7 +80,8 @@ export const NAMING_PROTOCOL: ControlProtocol<NamingOperation, NamingRequest, Na
   // Naming is smallest, a long cult text the largest; a cult result may outgrow the naming reply bound.
   requestBytesOf: requestBound,
   frameRequestBytes: NAMING_CONTROL.cultRequestBytes,
-  responseBytesOf: responseBound
+  responseBytesOf: responseBound,
+  deadlinesOf: operationDeadlines
 }
 
 function browserErrorCodeOf(error: unknown): BrowserErrorCode {

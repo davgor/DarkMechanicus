@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { boardContextText, contextReceipts, peerContextKey, CONTEXT_OUTBOX_FILE, type BoardContextBody, type ContextReceiptIndex, type PeerContextBody } from '../../../resources/skitarii/extension/contextDelivery'
+import { antigravityContextReceipts, boardContextText, contextReceipts, peerContextKey, CONTEXT_OUTBOX_FILE, type BoardContextBody, type ContextReceiptIndex, type PeerContextBody } from '../../../resources/skitarii/extension/contextDelivery'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentView } from '../../shared/desktop/api'
+import { antigravitySessionFiles } from '../terminals/antigravitySession'
 import { claudeSessionFiles } from '../terminals/claudeSession'
 import { ompFilePaths } from '../terminals/ompSession'
 import { writePrivateFile } from '../terminals/privateFile'
@@ -55,6 +56,12 @@ export interface AgentContextDelivery {
   hasBoardMessage(chat: ChatRecord, messageId: string, text: string): boolean
   queueBoard(chat: ChatRecord, message: BoardContextBody): Promise<void>
   pendingBoard(chat: ChatRecord): BoardContextBody[]
+  /**
+   * The ledger's claim on peer bodies about to be sent as one input turn: the messages with no receipt and no earlier
+   * input attempt, each now recorded as an unverified attempt so a crash or restart never sends it again; only a
+   * transcript receipt (`hasMessage`) later marks it delivered.
+   */
+  claimPeerInput(chat: ChatRecord, messages: readonly PeerContextBody[]): PeerContextBody[]
   publishBoard(chat: ChatRecord): Promise<void>
   reconcileBoard(folder: string, transport: BoardContextTransport): Promise<void>
   reserveBoardInput(chat: ChatRecord, messageId: string, content: string): boolean
@@ -62,6 +69,11 @@ export interface AgentContextDelivery {
 interface CachedFile { stamp: string; receipts: ContextReceiptIndex }
 const UNVERIFIED_BOARD_INPUT = 'A host input attempt is unverified; automatic replay is paused to avoid duplicate turns.'
 const MAIN_SESSION = /^\d{4}-\d{2}-\d{2}T[\d-]+Z_[0-9a-f-]+\.jsonl$/i
+
+function receiptsOf(kind: AgentView['kind'], text: string, sessionId: string | null): ContextReceiptIndex {
+  if (kind === 'antigravity') return antigravityContextReceipts(text)
+  return contextReceipts(text, kind === 'claude' ? sessionId! : undefined)
+}
 
 function fileStamp(file: string): string {
   const stat = statSync(file, { bigint: true })
@@ -100,10 +112,11 @@ class ContextDeliveryService implements AgentContextDelivery {
 
   #paths(chat: ChatRecord): string[] {
     const kind = this.options.agentKind(chat)
+    const env = this.options.env ?? process.env, platform = this.options.platform ?? process.platform
     if (kind === 'omp') return ompSessionFiles(this.options.userData, chat.id)
+    if (kind === 'antigravity' && chat.sessionId !== null) return antigravitySessionFiles({ env, platform, sessionId: chat.sessionId })
     if (kind !== 'claude' || chat.folder === null || chat.sessionId === null) return []
-    return claudeSessionFiles({ env: this.options.env ?? process.env, platform: this.options.platform ?? process.platform,
-      folder: chat.folder, sessionId: chat.sessionId })
+    return claudeSessionFiles({ env, platform, folder: chat.folder, sessionId: chat.sessionId })
   }
 
   #fileReceipt(chat: ChatRecord, file: string): ContextReceiptIndex | null {
@@ -113,7 +126,7 @@ class ContextDeliveryService implements AgentContextDelivery {
       let cached = this.#files.get(file)
       if (cached?.stamp !== stamp) {
         const text = this.options.readTranscript === undefined ? readFileSync(file, 'utf8') : this.options.readTranscript(file)
-        cached = { stamp, receipts: contextReceipts(text, kind === 'claude' ? chat.sessionId! : undefined) }
+        cached = { stamp, receipts: receiptsOf(kind, text, chat.sessionId) }
         // Keep the pre-read stamp: an append racing this read must invalidate the next observation.
         this.#files.set(file, cached)
       }
@@ -153,7 +166,7 @@ class ContextDeliveryService implements AgentContextDelivery {
       const found = receipts.recoveries.get(message.id)
       if (found?.text === message.text) return true
       // Terminal-only hosts have no attributed peer API: the exact input is explicitly marked peer data.
-      if (this.options.agentKind(chat) === 'claude' && receipts.people.has(message.text)) return true
+      if (['claude', 'antigravity'].includes(this.options.agentKind(chat)) && receipts.people.has(message.text)) return true
     }
     return false
   }
@@ -184,6 +197,22 @@ class ContextDeliveryService implements AgentContextDelivery {
       return true
     }
     return false
+  }
+
+  claimPeerInput(chat: ChatRecord, messages: readonly PeerContextBody[]): PeerContextBody[] {
+    const folder = chat.folder ?? 'projectless'
+    const claimed: PeerContextBody[] = []
+    for (const message of messages) {
+      const messageId = peerContextKey(message)
+      const prior = this.options.deliveries.proof(folder, chat.id, 'peer', messageId)
+      if (prior?.state === 'delivered' || prior?.inputUncertain === true) continue
+      const bodyHash = this.#hash(chat, 'peer', { id: message.id, seq: message.seq, body: message.body,
+        ...(message.project === undefined ? {} : { project: message.project }) })
+      this.options.deliveries.record({ folder, chatId: chat.id, source: 'peer', messageId, bodyHash, state: 'pending',
+        inputUncertain: true, problem: UNVERIFIED_BOARD_INPUT, at: this.#now() })
+      claimed.push(message)
+    }
+    return claimed
   }
 
   hasBoardMessage(chat: ChatRecord, messageId: string, text: string): boolean {

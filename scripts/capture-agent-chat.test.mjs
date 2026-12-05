@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ANTICS_CAPTURES,
+  ANTIGRAVITY_CAPTURES,
   ANTICS_SCENE_STATES,
   ANTICS_STATES,
   BUILD_LIMIT_MS,
@@ -11,6 +12,7 @@ import {
   CODEX_MODEL_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
+  HOST_MOVE_CAPTURES,
   MIN_COLORS,
   MIN_PNG_BYTES,
   OVERALL_LIMIT_MS,
@@ -451,6 +453,23 @@ function epicModelPickerRecord(patch = {}) {
   return ready('model-picker-epic', { modelPicker: { ...MODEL_PICKER_EPIC, ...patch } })
 }
 
+/** DM-1224's Antigravity states at both sizes, as the page reads the Antigravity chat's chips, Changes card and mode menu. */
+const ANTIGRAVITY_MODES = ['Auto', 'Ask', 'Accept edits', 'Plan', 'Unattended']
+const RESTART_REASON = 'Restarts the chat: wait until it is idle'
+const antigravityMenu = (patch = {}) => ({
+  labels: ANTIGRAVITY_MODES, checked: ['Ask'], disabled: [{ label: 'Unattended', reason: RESTART_REASON }], upward: true, inWindow: true, unclipped: true, ...patch
+})
+function antigravityRecord(state, patch = {}) {
+  const menu = state.startsWith('antigravity-mode-menu')
+  return ready(state, {
+    changesHeader: menu ? null : 'Changes · 2 files',
+    modeChip: { chip: menu ? 'Ask' : 'Auto', beforeModel: true, overlap: false, clipped: false, menu: menu ? antigravityMenu() : null, ...patch }
+  })
+}
+function antigravityRecords() {
+  return Object.fromEntries(['1024', '1440'].flatMap((size) => ANTIGRAVITY_CAPTURES.map((state) => [`${state}-${size}`, antigravityRecord(`${state}-${size}`)])))
+}
+
 /** A start surface's Model field with `model` at `effort` chosen and the chip opened again over the host's catalog. */
 function startModel({ label = 'Model', dialog, model, effort, patch = {} }) {
   return {
@@ -693,6 +712,8 @@ function passing() {
     'epic-agent-tabs-1024': ready('epic-agent-tabs-1024', { agentTabs: AGENT_TABS }),
     'epic-agent-tabs-1440': ready('epic-agent-tabs-1440', { agentTabs: AGENT_TABS }),
     'model-picker-epic': epicModelPickerRecord(),
+    ...antigravityRecords(),
+    ...hostMoveRecords(),
     'new-chat-model': newChatModelRecord(),
     'start-run-model': startRunModelRecord(),
     'start-run-agents': startRunAgentsRecord(),
@@ -797,7 +818,7 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 156 states once each, in capture order', () => {
+  it('lists the 166 states once each, in capture order', () => {
     expect(STATES).toEqual([
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
       'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
@@ -821,7 +842,9 @@ describe('capture-agent-chat: state list and bounds', () => {
       'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
       'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
       'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
-      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'summoned-agent-tree-1024', 'summoned-agent-tree-1440',
+      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'antigravity-chat-1024', 'antigravity-chat-1440',
+      'antigravity-mode-menu-1024', 'antigravity-mode-menu-1440', 'model-menu-two-hosts-1024', 'model-menu-two-hosts-1440',
+      'model-menu-move-disabled-1024', 'model-menu-move-disabled-1440', 'transcript-host-change-1024', 'transcript-host-change-1440', 'summoned-agent-tree-1024', 'summoned-agent-tree-1440',
       'summoned-agent-open-1024', 'summoned-agent-open-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
       'lexmechanic-model', 'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
       'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
@@ -831,7 +854,7 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([156, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([166, true])
   })
 })
 
@@ -899,6 +922,32 @@ describe('capture-agent-chat: Codex capture sizes', () => {
   })
 })
 
+describe('capture-agent-chat: Antigravity states (DM-1224)', () => {
+  it('captures antigravity-chat and antigravity-mode-menu at 1024x768 and 1440x900 only', () => {
+    expect(ANTIGRAVITY_CAPTURES).toEqual(['antigravity-chat', 'antigravity-mode-menu'])
+    expect(STATES.filter((state) => state.startsWith('antigravity-'))).toEqual(ANTIGRAVITY_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of ANTIGRAVITY_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+    }
+  })
+
+  it('passes both states with the five mode labels and the Changes card', () => {
+    for (const [state, record] of Object.entries(antigravityRecords())) expect(validateObservations(state, record)).toEqual([])
+  })
+
+  it('fails an Auto-less menu, an enabled Unattended, overlapping or clipped chips, and a missing Changes card', () => {
+    const menu = (patch) => validateObservations('antigravity-mode-menu-1024', antigravityRecord('antigravity-mode-menu-1024', { menu: antigravityMenu(patch) }))
+    expect(menu({ labels: ANTIGRAVITY_MODES.slice(1) })).toEqual([expect.stringMatching(/^antigravity-mode-menu-1024: expected the menu lists Auto, Ask, Accept edits, Plan and Unattended/)])
+    expect(menu({ disabled: [] })).toEqual([expect.stringMatching(/^antigravity-mode-menu-1024: expected only Unattended is disabled/)])
+    expect(menu({ upward: false })).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', antigravityRecord('antigravity-chat-1440', { overlap: true }))).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', antigravityRecord('antigravity-chat-1440', { clipped: true }))).toHaveLength(1)
+    expect(validateObservations('antigravity-chat-1440', { ...antigravityRecord('antigravity-chat-1440'), observations: { ...antigravityRecord('antigravity-chat-1440').observations, changesHeader: null } }))
+      .toEqual([expect.stringMatching(/^antigravity-chat-1440: expected the Changes card lists/)])
+  })
+})
+
 describe('capture-agent-chat: Sprint 3 states and bounds', () => {
   it('captures the full Sprint 3 image and polish set, each state once', () => {
     expect(S3_STATES).toEqual([
@@ -917,9 +966,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2355 s overall bound: 156 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2505 s overall bound: 166 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_355_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_505_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 
@@ -2296,5 +2345,50 @@ describe('capture-agent-chat: the Antics scene preview', () => {
       'scene-glass-1440: expected one glass pane; got 0',
       'scene-overlay-stage-1024: expected the map overlay with surfaces and at least three stations; got 1 overlays, 3 surfaces, 2 stations'
     ])
+  })
+})
+
+/** DM-1239's host move states, as the page reads the Skitarii chat's two-host model menu and the Moved to marker line. */
+const GEMINI = ['Gemini 4 Neon', 'Gemini 4 Neon Fast']
+const hostGroup = (patch = {}) => ({
+  name: 'Antigravity', hint: 'Moves this chat to Antigravity', kept: false, reason: null, rows: GEMINI, disabledRows: 0, inView: true, afterCurrent: true, ...patch
+})
+const menuRecord = (state, patch = {}) => ready(state, { modelPicker: { chip: 'Opus 5.5 · High', groups: [{ label: 'Claude', models: ['Opus 5.5'] }], host: hostGroup(patch) } })
+const MOVE_DISABLED = { reason: 'Finish or stop the current turn first', disabledRows: GEMINI.length }
+function hostMoveRecords() {
+  return Object.fromEntries(['1024', '1440'].flatMap((size) => [
+    [`model-menu-two-hosts-${size}`, menuRecord(`model-menu-two-hosts-${size}`)],
+    [`model-menu-move-disabled-${size}`, menuRecord(`model-menu-move-disabled-${size}`, MOVE_DISABLED)],
+    [`transcript-host-change-${size}`, ready(`transcript-host-change-${size}`, { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] })]
+  ]))
+}
+
+describe('capture-agent-chat: host move states (DM-1239)', () => {
+  const disabled = MOVE_DISABLED
+
+  it('captures the three states at 1024x768 and 1440x900 only', () => {
+    expect(HOST_MOVE_CAPTURES).toEqual(['model-menu-two-hosts', 'model-menu-move-disabled', 'transcript-host-change'])
+    expect(STATES.filter((state) => HOST_MOVE_CAPTURES.some((name) => state.startsWith(name)))).toEqual(HOST_MOVE_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of HOST_MOVE_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+    }
+  })
+
+  it('passes the enabled menu, the disabled menu with its reason and the single marker line', () => {
+    expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024'))).toEqual([])
+    expect(validateObservations('model-menu-move-disabled-1440', menuRecord('model-menu-move-disabled-1440', disabled))).toEqual([])
+    expect(validateObservations('transcript-host-change-1440', ready('transcript-host-change-1440', { hostChanges: ['Moved to Antigravity · Gemini 4 Neon'] }))).toEqual([])
+  })
+
+  it('fails a missing hint, a group scrolled out of the menu, an enabled disabled-state and a missing or doubled marker', () => {
+    expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024', { hint: '' }))).toHaveLength(1)
+    expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024', { inView: false }))).toHaveLength(1)
+    expect(validateObservations('model-menu-two-hosts-1024', menuRecord('model-menu-two-hosts-1024', disabled))).toHaveLength(1)
+    expect(validateObservations('model-menu-move-disabled-1024', menuRecord('model-menu-move-disabled-1024'))).toHaveLength(1)
+    expect(validateObservations('model-menu-move-disabled-1024', menuRecord('model-menu-move-disabled-1024', { ...disabled, disabledRows: 1 }))).toHaveLength(1)
+    const marker = (hostChanges) => validateObservations('transcript-host-change-1024', ready('transcript-host-change-1024', { hostChanges }))
+    expect(marker([])).toHaveLength(1)
+    expect(marker(['Moved to Antigravity · Gemini 4 Neon', 'Moved to Antigravity · Gemini 4 Neon'])).toHaveLength(1)
   })
 })

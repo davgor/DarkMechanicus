@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
+import { boardContextText, peerContextPacket } from '../../../resources/skitarii/extension/contextDelivery'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -482,5 +483,73 @@ describe('tooling recovery context receipts', () => {
     expect(delivery.hasBoardMessage(chat, message.id, message.text)).toBe(false)
     await delivery.queueRecovery(chat, message)
     expect(ledger.pending()).toHaveLength(0)
+  })
+})
+
+const SESSION = 'agy-session-1'
+const AGY: ChatRecord = { ...CHAT, agent: 'antigravity', sessionId: SESSION, surface: 'gui' }
+const MAIL = { id: 'mm_agy', seq: 3, body: 'agy peer body', from: { endpointId: 'me_peer', name: 'Peer', deleted: false } }
+const userInput = (request: string, step = 0, status = 'DONE') => JSON.stringify({ step_index: step, source: 'USER_EXPLICIT', type: 'USER_INPUT', status,
+  created_at: '2026-12-05T05:09:43Z', content: `<USER_REQUEST>\n${request}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>` }) + '\n'
+
+function agyFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'dm1228-agy-'))
+  roots.push(root)
+  const env = { USERPROFILE: root, HOME: root }
+  const file = join(root, '.gemini', 'antigravity-cli', 'brain', SESSION, '.system_generated', 'logs', 'transcript_full.jsonl')
+  mkdirSync(join(file, '..'), { recursive: true })
+  const open = () => {
+    const ledger = createConversationDeliveries({ userData: root, onChanged: vi.fn() })
+    return { ledger, delivery: createAgentContextDelivery({ userData: root, deliveries: ledger, agentKind: () => 'antigravity', env, platform: process.platform }) }
+  }
+  return { root, file, ...open(), open }
+}
+
+describe('Antigravity transcript receipts', () => {
+  it('finds the committed sample transcript for the chat session and its user input, and nothing in a missing file', () => {
+    const { file, delivery } = agyFixture()
+    const request = 'Can you add antigravity support to the application. I\'d like it to use the antigravity terminal over the same UI that I use for OMP'
+    expect(delivery.hasInput(AGY, request)).toBe(false)
+    copyFileSync(join('src', 'core', 'space', 'fixtures', 'usage', 'antigravity', 'main-session.transcript.jsonl'), file)
+    expect(delivery.hasInput(AGY, request)).toBe(true)
+    expect(delivery.hasInput(AGY, 'never typed')).toBe(false)
+    expect(delivery.hasInput({ ...AGY, sessionId: null }, request)).toBe(false)
+    expect(delivery.hasInput({ ...AGY, sessionId: '../escape' }, request)).toBe(false)
+  })
+
+  it('finds a delivered message and a delivered board body by their text, and not an undelivered one or a failed row', () => {
+    const { file, ledger, delivery } = agyFixture()
+    const sent = peerContextPacket([MAIL])
+    const board = { id: 'board_agy', text: '[Board message from the person]\nHello' }
+    writeFileSync(file, userInput(sent, 0, 'ERROR') + userInput(boardContextText(board), 1))
+    expect(delivery.hasMessage(AGY, MAIL)).toBe(false)
+    expect(delivery.hasBoardMessage(AGY, board.id, board.text)).toBe(true)
+    appendFileSync(file, userInput(sent, 2))
+    expect(delivery.hasMessage(AGY, MAIL)).toBe(true)
+    expect(delivery.hasMessage(AGY, { ...MAIL, id: 'mm_other' })).toBe(false)
+    expect(delivery.hasMessage(AGY, { ...MAIL, body: 'another body' })).toBe(false)
+    expect(ledger.proof('/fixture', AGY.id, 'peer', MAIL.id)).toMatchObject({ state: 'delivered', entryId: 'step-2' })
+  })
+
+  it('does not resend after a restart between the claim and the receipt, and marks it delivered once the transcript holds it', () => {
+    const { file, delivery, open } = agyFixture()
+    expect(delivery.claimPeerInput(AGY, [MAIL])).toEqual([MAIL])
+    const restarted = open()
+    expect(restarted.delivery.claimPeerInput(AGY, [MAIL])).toEqual([])
+    expect(restarted.ledger.proof('/fixture', AGY.id, 'peer', MAIL.id)).toMatchObject({ state: 'pending', inputUncertain: true })
+    writeFileSync(file, userInput(peerContextPacket([MAIL])))
+    expect(restarted.delivery.hasMessage(AGY, MAIL)).toBe(true)
+    expect(restarted.ledger.proof('/fixture', AGY.id, 'peer', MAIL.id)).toMatchObject({ state: 'delivered' })
+    expect(restarted.delivery.claimPeerInput(AGY, [MAIL])).toEqual([])
+    expect(open().ledger.pending()).toEqual([])
+  })
+
+  it('claims a project-less chat\'s world-scoped message under the project-less ledger scope and never twice', () => {
+    const { ledger, delivery } = agyFixture()
+    const scoped = { ...MAIL, project: '/world/Alpha' }
+    const projectless = { ...AGY, folder: null }
+    expect(delivery.claimPeerInput(projectless, [scoped])).toEqual([scoped])
+    expect(delivery.claimPeerInput(projectless, [scoped])).toEqual([])
+    expect(ledger.proof('projectless', AGY.id, 'peer', JSON.stringify(['/world/Alpha', MAIL.id]))).toMatchObject({ state: 'pending', inputUncertain: true })
   })
 })

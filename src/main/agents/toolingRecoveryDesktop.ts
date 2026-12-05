@@ -28,7 +28,7 @@ interface DesktopRecoveryDeps {
   onNoticeError?(error: unknown): void
   terminals: Pick<TerminalSessions, 'start' | 'isRunning' | 'activeChats' | 'paste' | 'pasteIfRunning'>
   /** The one GUI session manager (`wireAgentChats`): a GUI repair chat's start, liveness and recovery user turns. */
-  agentChats: Pick<AgentChatSessions, 'start' | 'send' | 'isLive'>
+  agentChats: Pick<AgentChatSessions, 'start' | 'send' | 'isLive' | 'setSurface'>
   context: AgentContextDelivery
   deliveries: ConversationDeliveries
   /** Same-chat activation on the stored surface (`resumeChatOnSurface`): null once the agent runs, else why not. */
@@ -128,9 +128,10 @@ class DesktopRecovery implements DesktopToolingRecovery {
     await this.#resumePending(chat, entry, message.text)
   }
   async #deliverNotice(chat: ChatRecord, entry: RecoveryDelivery): Promise<void> {
-    if (this.#liveNotice(entry) && this.deps.terminals.isRunning(chat.id) && this.deps.agents.get(chat.agent)?.kind === 'claude') {
-      await this.#pasteRecovery(chat, entry, entry.text, true)
-    }
+    if (!this.#liveNotice(entry)) return
+    const kind = this.deps.agents.get(chat.agent)?.kind
+    if (kind === 'claude' && this.deps.terminals.isRunning(chat.id)) await this.#pasteRecovery(chat, entry, entry.text, true)
+    else if (kind === 'antigravity' && chat.surface === 'gui' && this.deps.agentChats.isLive(chat)) await this.#sendRecovery(chat, entry, entry.text)
   }
   #liveNotice(entry: RecoveryDelivery): boolean {
     const incident = this.#incidents?.get(entry.messageId.slice(REPAIR_NOTICE_PREFIX.length))
@@ -150,6 +151,20 @@ class DesktopRecovery implements DesktopToolingRecovery {
     if (kind === 'omp') await this.deps.resume(chat)
     else if (kind === 'claude' && chat.surface === 'gui') await this.#sendRecovery(chat, entry, text)
     else if (kind === 'claude') await this.#pasteRecovery(chat, entry, text)
+    else if (kind === 'antigravity') await this.#sendAntigravity(chat, entry, text)
+  }
+  /** An Antigravity chat takes recovery as a GUI user turn: a terminal-surface one is switched first, unless its terminal still runs. */
+  async #sendAntigravity(chat: ChatRecord, entry: ConversationDelivery, text: string): Promise<void> {
+    let target = chat
+    if (chat.surface !== 'gui') {
+      if (this.deps.terminals.isRunning(chat.id)) {
+        this.#recordRestartPending(entry, 'This Antigravity chat runs in its terminal; the recovery message is sent once it is on the GUI surface.')
+        return
+      }
+      await this.deps.agentChats.setSurface(chat, 'gui')
+      target = { ...chat, surface: 'gui' }
+    }
+    await this.#sendRecovery(target, entry, text)
   }
   async #pasteRecovery(chat: ChatRecord, entry: ConversationDelivery, text: string, liveOnly = false): Promise<void> {
     if (entry.inputUncertain) return
@@ -194,8 +209,8 @@ class DesktopRecovery implements DesktopToolingRecovery {
   }
   #transportProblem(chat: ChatRecord): string | null {
     const kind = this.deps.agents.get(chat.agent)?.kind
-    return kind === 'omp' || kind === 'claude' ? null :
-      'This selected host has no verified tooling-recovery context transport. OMP and Claude are supported. The diagnostic is retained; no repair card or chat was created. Choose a supported host explicitly before replaying this incident; no provider/model was substituted.'
+    return kind === 'omp' || kind === 'claude' || kind === 'antigravity' ? null :
+      'This selected host has no verified tooling-recovery context transport. OMP, Claude and Antigravity are supported. The diagnostic is retained; no repair card or chat was created. Choose a supported host explicitly before replaying this incident; no provider/model was substituted.'
   }
   async #createCard(folder: string, input: { title: string; body: string; idempotencyKey: string }): Promise<string> {
     return (await this.deps.workspace(folder).createKanbanCard({ ...input,

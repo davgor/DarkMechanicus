@@ -11,8 +11,9 @@ import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore } from '../agents/useAgentMail'
 import { installDomShims } from './__mocks__/domShims'
 import type { OpenRepair, RecoveryEvent } from '../../../shared/agents/toolingRecovery'
-import { chatModelOptions } from '../../../shared/agents/models'
+import { antigravityModelOptions, chatModelOptions } from '../../../shared/agents/models'
 import hostCatalog from '../../../main/agentChat/__fixtures__/omp/models.json'
+import antigravityInit from '../../../main/agentChat/__fixtures__/antigravity/init.out.jsonl?raw'
 import { FakeBackend, scenario } from './__mocks__/fakeBackend'
 import { fakeOrchestration, readyAgent } from './__mocks__/fakeOrchestration'
 import { epicDetail, folder, runView, transferView } from './__mocks__/fixtures'
@@ -379,7 +380,7 @@ describe('AgentPickerDialog', () => {
 describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
   it('starts a Skitarii Lexmechanic on the catalog model and effort chosen under the cards', async () => {
     const backend = noRunBackend()
-    backend.agentChat.modelsResult = { ok: true, data: chatModelOptions(hostCatalog) }
+    backend.agentChat.modelsResult = { ok: true, data: { current: chatModelOptions(hostCatalog) } }
     const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
     const { agent, status } = readyAgent('omp')
     Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { omp: status } }) })
@@ -395,6 +396,27 @@ describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
     fireEvent.click(roleCard(screen.getByRole('dialog'), 'Lexmechanic'))
     await waitFor(() => expect((backend.chats as FakeChats).callsOf('startPlanner')).toHaveLength(1))
     expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1', model: 'anthropic/claude-opus-5-5', thinking: 'max' }]])
+  })
+})
+
+describe('AgentPickerDialog: an Antigravity Lexmechanic', () => {
+  it('starts the Lexmechanic on the bare Antigravity model and effort chosen under the cards', async () => {
+    const backend = noRunBackend()
+    backend.agentChat.modelsResult = { ok: true, data: { current: antigravityModelOptions((JSON.parse(antigravityInit.split(/\r?\n/)[1]) as { result: unknown }).result) } }
+    const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
+    const { agent, status } = readyAgent('antigravity')
+    Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { antigravity: status } }) })
+    render(<AgentPickerDialog ws={ws} onClose={() => undefined} />)
+    const dialog = within(screen.getByRole('dialog'))
+    await waitFor(() => expect(backend.agentChat.callsOf('models')).toEqual([[{ folder: FOLDER, agentId: 'antigravity' }]]))
+    fireEvent.click(dialog.getByRole('button', { name: 'Model: Default' }))
+    const menu = within(dialog.getByRole('menu', { name: 'Model and effort' }))
+    fireEvent.click(menu.getAllByRole('menuitemradio').find((entry) => entry.querySelector('.model-picker-name')?.textContent === 'Gemini 4 Neon')!)
+    fireEvent.click(within(menu.getByRole('group', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }))
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Model: Gemini 4 Neon · High' })).toBeTruthy())
+    fireEvent.click(roleCard(screen.getByRole('dialog'), 'Lexmechanic'))
+    await waitFor(() => expect((backend.chats as FakeChats).callsOf('startPlanner')).toHaveLength(1))
+    expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1', model: 'gemini-4-neon', thinking: 'high' }]])
   })
 })
 

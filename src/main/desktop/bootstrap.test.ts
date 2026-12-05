@@ -698,6 +698,7 @@ it('binds the live terminal grant to its own folder and releases its port, grant
     ok: true, data: { applied: true }
   })
   expect(await data(f.invoke<CommandResult<ChatRecord[]>>('chats:list', project.path))).toMatchObject([{ id: chat.id, title: 'Review the project' }])
+  expect(await live.request({ op: 'list_agents', args: {} })).toMatchObject({ ok: true, data: { agents: [] } })
 
   const released = vi.fn()
   port.once('close', released)

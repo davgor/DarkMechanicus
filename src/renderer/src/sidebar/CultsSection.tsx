@@ -1,16 +1,18 @@
 import { useId, useState } from 'react'
 import { ARCHETYPE_INFO, WORKER_TYPE_INFO } from '../../../shared/cults/archetypes'
 import type { CultMemberDetail, CultRunDetail } from '../../../shared/cults/cultApi'
-import type { CultView } from '../../../shared/cults/cult'
+import type { CultAgent, CultView } from '../../../shared/cults/cult'
 import { formatDuration } from '../../../shared/cults/duration'
 import { remainingMs, type EndReason } from '../../../shared/cults/runState'
-import type { TrackedFolderView } from '../../../shared/desktop/api'
+import type { AgentView, TrackedFolderView } from '../../../shared/desktop/api'
+import type { AgentStatuses } from '../agents/useAgents'
 import { Button } from '../components/Button'
 import { classNames } from '../components/classNames'
 import { Dialog } from '../components/Dialog'
 import { Icon } from '../components/Icon'
 import { Menu } from '../components/Menu'
 import { FoundCultDialog } from '../cults/FoundCultDialog'
+import { cultHosts } from '../cults/foundCultForm'
 import { useCults, type CultEntry, type CultsModel } from '../cults/useCults'
 import { useNow } from '../epic/clock'
 import { SidebarSection } from './SidebarSection'
@@ -24,6 +26,9 @@ type Member = CultMemberDetail
 
 interface CultsSectionProps {
   folders: readonly TrackedFolderView[]
+  /** The connected agents and their sign-in states: which hosts a new cult may run on. */
+  agents: readonly AgentView[]
+  statuses: AgentStatuses
   /** The cult whose page is open in the main area. */
   selectedCultId: string | null
   onSelectCult(cultId: string): void
@@ -210,7 +215,7 @@ function DeleteCultDialog({ entry, onConfirm, onClose }: { entry: CultEntry; onC
   )
 }
 
-function PendingDialog({ pending, model, folders, onClose }: { pending: Pending; model: CultsModel; folders: readonly TrackedFolderView[]; onClose(): void }): JSX.Element {
+function PendingDialog({ pending, model, folders, hosts, onClose }: { pending: Pending; model: CultsModel; folders: readonly TrackedFolderView[]; hosts: readonly CultAgent[]; onClose(): void }): JSX.Element {
   if (pending.kind === 'delete') return <DeleteCultDialog entry={pending.entry} onConfirm={() => model.remove(pending.entry.cult.id)} onClose={onClose} />
   if (pending.kind === 'edit') {
     const { cult } = pending
@@ -219,7 +224,7 @@ function PendingDialog({ pending, model, folders, onClose }: { pending: Pending;
     return <FoundCultDialog folders={folders} cult={cult} pickers={model.pickers} locked={activeRun({ cult, runs }) !== null}
       onSubmit={(input) => model.update(cult.id, input)} onClose={onClose} />
   }
-  return <FoundCultDialog folders={folders} pickers={model.pickers} onSubmit={model.create} onClose={onClose} />
+  return <FoundCultDialog folders={folders} hosts={hosts} pickers={model.pickers} onSubmit={model.create} onClose={onClose} />
 }
 
 function CultList({ model, props, onAsk }: { model: CultsModel; props: CultsSectionProps; onAsk(pending: Pending): void }): JSX.Element {
@@ -244,7 +249,7 @@ export function CultsSection(props: CultsSectionProps): JSX.Element {
   return (
     <SidebarSection title="Cults" className="sidebar-cults" action={<Button variant="ghost" icon="plus" aria-label="Found a cult" onClick={() => setPending({ kind: 'found' })} />}>
       <CultList model={model} props={props} onAsk={setPending} />
-      {pending === null ? null : <PendingDialog pending={pending} model={model} folders={props.folders} onClose={() => setPending(null)} />}
+      {pending === null ? null : <PendingDialog pending={pending} model={model} folders={props.folders} hosts={cultHosts(props.agents, props.statuses)} onClose={() => setPending(null)} />}
     </SidebarSection>
   )
 }

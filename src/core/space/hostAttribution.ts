@@ -271,7 +271,7 @@ function threadSpans(pass: Pass, thread: HostThread, identity: UsageStreamIdenti
       accumulation: 'delta',
       eventId: `span-${start}`,
       observedAt: iso(end),
-      attributes: { spanStart: iso(start), activeBasis: ACTIVE_BASIS[pass.transcript.host] },
+      attributes: { spanStart: iso(start), activeBasis: ACTIVE_BASIS[thread.host ?? pass.transcript.host] },
       usage: { coverage: identity.coverage, parentActor: identity.parentActor }
     })
     shareOf(pass, thread, bucket).activeMs += end - start

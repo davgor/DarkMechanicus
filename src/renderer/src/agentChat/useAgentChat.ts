@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
-import type { ChatItem } from '../../../shared/agents/chat'
+import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot, AgentChatTransfer } from '../../../shared/agents/agentChat'
+import type { ChatItem, ChatPermissionMode } from '../../../shared/agents/chat'
 import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { AgentMailContext } from '../agents/useAgentMail'
@@ -290,11 +290,18 @@ export function useAgentChat(
   const setSurface = useCallback((surface: AgentChatSnapshot['surface']) =>
     load(() => api.setSurface({ ...identity, surface }), true), [api, identity, load])
   const models = useCallback(() => api.models(identity), [api, identity])
+  // An Antigravity chat's mode switch; its snapshot carries the new mode (and the offered ones) into every view.
+  const setMode = useCallback((mode: ChatPermissionMode) =>
+    load(() => api.setMode({ ...identity, mode }), true), [api, identity, load])
   // A refused switch keeps the chat as it was; its snapshot carries the switched model and effort into every view.
   const setModel = useCallback((choice: AgentChatModelChoice) =>
     load(() => api.setModel({ ...identity, ...choice }), true), [api, identity, load])
 
+  // A move's snapshot carries the other host (agent, model and effort) into every view.
+  const transfer = useCallback((target: AgentChatTransfer) =>
+    load(() => api.transfer({ ...identity, ...target }), true), [api, identity, load])
+
   return {
-    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel
+    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel, setMode, transfer
   }
 }

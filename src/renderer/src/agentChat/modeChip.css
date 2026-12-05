@@ -1,0 +1,52 @@
+/*
+ * An Antigravity chat's permission mode chip in the composer row, left of the model chip, and the upward menu it opens.
+ * It reuses the model chip's and menu's look (`modelPicker.css`); only its width and the item's reason line are its own.
+ */
+.mode-chip {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mode-chip-button[data-mode="unattended"] {
+  color: var(--danger, var(--ink));
+}
+
+.mode-chip-menu {
+  width: 260px;
+}
+
+.mode-chip-item[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.mode-chip-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.mode-chip-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mode-chip-reason {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: normal;
+}
+
+.mode-chip-error {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--danger, var(--ink));
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
