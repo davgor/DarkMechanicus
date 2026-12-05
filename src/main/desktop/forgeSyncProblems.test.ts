@@ -10,6 +10,7 @@ import { idOf, T0 } from '../../test/repoFixtures'
 import { createGitRunner, type GitRunRequest } from '../git/runner'
 import { createFolderRegistry } from './folderRegistry'
 import { createForge, updateForge } from './forgeManifest'
+import { writeAcceptedProblems } from './forgeRecordProblems'
 import { startForge } from './forgeService'
 import type { WorkspacePool } from './workspacePool'
 
@@ -39,8 +40,8 @@ function reconcileCards(member: string): { result: ReconcileResultView; hasLocal
   return { result: { imported: [], unchanged: [], conflicts: [], profileConflicts: [], kanbanConflicts: [], rejected, branchChanged: false, pausedRuns: [] }, hasLocalCache: true }
 }
 
-function card(root: string, id: string, content: string): void {
-  const dir = join(root, 'Tickets', '.darkmechanicus', 'kanban', id)
+function card(root: string, id: string, content: string, folder = 'Tickets'): void {
+  const dir = join(root, folder, '.darkmechanicus', 'kanban', id)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'card.json'), content)
 }
@@ -106,16 +107,16 @@ function twoCheckoutWorld() {
   gitIn(scratch.path, 'clone', bare, peer)
   const remoteMain = (): string => gitIn(bare, 'rev-parse', 'refs/heads/main').trim()
   /** Commits `id` with `content` on the peer and pushes it, as the other computer's own fast-forward sync would. */
-  const peerPushes = (id: string, content: string): string => {
+  const peerPushes = (id: string, content: string, folder = 'Tickets'): string => {
     gitIn(peer, 'pull', '--ff-only', 'origin', 'main')
-    card(peer, id, content)
+    card(peer, id, content, folder)
     gitIn(peer, 'add', '-A')
     gitIn(peer, 'commit', '-m', 'Peer work ' + id)
     gitIn(peer, 'push', 'origin', 'main')
     return remoteMain()
   }
   return {
-    bare, world, peerPushes, remoteMain,
+    bare, world, peerRoot: peer, peerPushes, remoteMain,
     start: () => startService(join(scratch.path, 'home'), bare, world),
     head: (): string => gitIn(world, 'rev-parse', 'HEAD').trim(),
     accepted: join(world, '.git', 'darkmechanicus', 'forge-accepted-problems.json')
@@ -128,10 +129,12 @@ it('publishes a merge past a rejection origin already holds, and warns with the 
   const f = twoCheckoutWorld()
   const forge = f.start()
   await forge.ready
+  writeAcceptedProblems(join(f.world, '.git'), new Map([['Tickets', new Set()]]))
   card(f.world, 'kc_broken', '{')
-  // The first validation adopts the problems this checkout holds; its own commit is published before it.
   await forge.sync()
   expect(f.remoteMain()).toBe(f.head())
+  const warning = knownWarning('.darkmechanicus/kanban/kc_broken/card.json')
+  expect(await forge.status()).toMatchObject({ error: null, warning })
   const peer = f.peerPushes('kc_peer', '{"title":"Peer card"}')
   card(f.world, 'kc_local', '{"title":"Local card"}')
 
@@ -140,22 +143,50 @@ it('publishes a merge past a rejection origin already holds, and warns with the 
   expect(f.remoteMain()).toBe(f.head())
   expect(gitIn(f.world, 'rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toContain(peer)
   expect(gitIn(f.bare, 'show', 'main:Tickets/.darkmechanicus/kanban/kc_local/card.json')).toBe('{"title":"Local card"}')
-  const warning = knownWarning('.darkmechanicus/kanban/kc_broken/card.json')
   expect(await forge.status()).toMatchObject({ error: null, warning })
   expect(await forge.memberStatus()).toMatchObject({ error: null, warning })
+})
+
+it('warns on an unchanged retry when an own push reached origin before its baseline was updated', async () => {
+  const f = twoCheckoutWorld()
+  const forge = f.start()
+  await forge.ready
+  card(f.world, 'kc_broken', '{')
+  await forge.sync()
+  const published = f.remoteMain()
+  expect(published).toBe(f.head())
+  // Restore the last clean baseline as if the app stopped between publishing and reconciliation.
+  writeAcceptedProblems(join(f.world, '.git'), new Map([['Tickets', new Set()]]))
+  await forge.sync()
+  expect(f.remoteMain()).toBe(published)
+  expect(await forge.status()).toMatchObject({ error: null, warning: knownWarning('.darkmechanicus/kanban/kc_broken/card.json') })
 })
 
 const HELD = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\n'
   + `Tickets: .darkmechanicus/kanban/kc_bad/card.json (also on origin): ${INVALID}`
 
+it('holds back a peer member whose invalid records never existed in the local checkout', async () => {
+  const f = twoCheckoutWorld()
+  updateForge(f.peerRoot, manifest => manifest.projects.push({ folder: 'Other', repository: 'https://github.com/owner/other.git' }))
+  const store = join(f.peerRoot, 'Other', '.darkmechanicus')
+  mkdirSync(store, { recursive: true })
+  writeFileSync(join(store, 'project.json'), JSON.stringify({
+    format: 'darkmechanicus.project', formatVersion: 1, projectId: idOf('project', 2), name: 'Other', keyPrefix: 'OT', createdAt: T0
+  }))
+  const peer = f.peerPushes('kc_bad', '{', 'Other')
+  card(f.world, 'kc_local', '{}')
+  const forge = f.start()
+  await forge.ready
+  await expect(forge.sync()).rejects.toThrow(HELD.replace('Tickets:', 'Other:'))
+  expect(f.remoteMain()).toBe(peer)
+})
+
 /**
- * A clean world whose checkout already accepted no problems, then a peer pushes an invalid card and this checkout
+ * A clean world with no accepted-problems file, then a peer pushes an invalid card and this checkout
  * commits its own work: the next sync has a merge to hold back. `peer` is origin's main after the peer's push.
  */
 function heldMergeWorld() {
   const f = twoCheckoutWorld()
-  mkdirSync(join(f.accepted, '..'), { recursive: true })
-  writeFileSync(f.accepted, JSON.stringify({ format: 'darkmechanicus.forge-accepted-problems/1', members: { Tickets: [] } }))
   const peer = f.peerPushes('kc_bad', '{')
   card(f.world, 'kc_local', '{"title":"Local card"}')
   return { ...f, peer }
@@ -193,8 +224,9 @@ it('publishes the held merge once the record is fixed, and the same record break
   expect(await forge.status()).toMatchObject({ error: null, warning: null })
 
   // Fixed, the problem left the accepted set.
-  card(f.world, 'kc_bad', '{')
-  await expect(forge.sync()).rejects.toThrow(`Tickets: .darkmechanicus/kanban/kc_bad/card.json: ${INVALID}`)
+  f.peerPushes('kc_bad', '{')
+  card(f.world, 'kc_another', '{}')
+  await expect(forge.sync()).rejects.toThrow(HELD)
 })
 
 it.each(['missing', 'unreadable'] as const)('adopts the problems this checkout already holds when its accepted state is %s', async state => {

@@ -4,9 +4,8 @@ import { z } from 'zod'
 import type { ReconcileResultView } from '../../shared/domain/views'
 
 /**
- * A record a member reconcile could not take: a rejected file (its path under the member folder), or a record whose
- * tracked copy disagrees with this database (`epic <id>`, `profile <name>`, `Kanban card <id>`), with the importer's
- * reason. `onOrigin` marks a record file origin's main holds exactly as this checkout does.
+ * A member-relative path to rejected or conflicting records, with the importer's reason.
+ * `onOrigin` marks records origin's main holds exactly as this checkout does.
  */
 export interface RecordProblem {
   path: string
@@ -23,9 +22,9 @@ export interface MemberProblems {
 export function recordProblems(result: ReconcileResultView): RecordProblem[] {
   return [
     ...result.rejected.map(({ path, message }) => ({ path, message })),
-    ...result.conflicts.map(conflict => ({ path: 'epic ' + conflict.epicId, message: conflict.message })),
-    ...result.profileConflicts.map(conflict => ({ path: 'profile ' + conflict.name, message: conflict.message })),
-    ...result.kanbanConflicts.map(conflict => ({ path: 'Kanban card ' + conflict.cardId, message: conflict.message }))
+    ...result.conflicts.map(conflict => ({ path: conflict.path ?? `.darkmechanicus/epics/${conflict.epicId}`, message: conflict.message })),
+    ...result.profileConflicts.map(conflict => ({ path: `.darkmechanicus/profiles/${conflict.name}.json`, message: conflict.message })),
+    ...result.kanbanConflicts.map(conflict => ({ path: conflict.path ?? `.darkmechanicus/kanban/${conflict.cardId}/card.json`, message: conflict.message }))
   ]
 }
 
@@ -66,7 +65,7 @@ const ACCEPTED_FILE = join('darkmechanicus', 'forge-accepted-problems.json')
 const FORMAT = 'darkmechanicus.forge-accepted-problems/1'
 const STORED = z.object({ format: z.literal(FORMAT), members: z.record(z.string(), z.array(z.string())) })
 
-/** The accepted problems stored under `gitDir`; empty when missing or unreadable, so each member adopts its current problems. */
+/** The accepted problems under `gitDir`; absent or corrupt data provides no evidence. */
 export function readAcceptedProblems(gitDir: string): AcceptedProblems {
   let text: string
   try { text = readFileSync(join(gitDir, ACCEPTED_FILE), 'utf8') }
@@ -87,18 +86,21 @@ export function writeAcceptedProblems(gitDir: string, accepted: AcceptedProblems
 }
 
 /**
- * Splits each member's problems against the accepted set: a member with no accepted entry adopts its problems; any
- * other problem outside its entry was introduced since. The next accepted set is the problems this checkout still
- * holds and accepted, so a fixed problem is dropped and the same record breaking again later is new.
+ * An unpublished merge needs prior evidence for each problem. Published revisions instead advance the baseline
+ * and warn: there is nothing to hold back. Both discard accepted problems that have since been fixed.
  */
-export function judgeProblems(accepted: AcceptedProblems, reports: readonly MemberProblems[]) {
+export function judgeProblems(accepted: AcceptedProblems, reports: readonly MemberProblems[], published: boolean) {
   const next: AcceptedProblems = new Map(accepted)
   const introduced: MemberProblems[] = []
   const known: MemberProblems[] = []
   for (const { folder, problems } of reports) {
     const entry = accepted.get(folder)
-    const added = entry === undefined ? [] : problems.filter(problem => !entry.has(problemKey(problem)))
-    const kept = problems.filter(problem => !added.includes(problem))
+    const added: RecordProblem[] = []
+    const kept: RecordProblem[] = []
+    for (const problem of problems) {
+      if (published || entry?.has(problemKey(problem))) kept.push(problem)
+      else added.push(problem)
+    }
     next.set(folder, new Set(kept.map(problemKey)))
     if (added.length > 0) introduced.push({ folder, problems: added })
     known.push({ folder, problems: kept })

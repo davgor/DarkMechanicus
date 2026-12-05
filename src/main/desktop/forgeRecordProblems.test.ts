@@ -15,9 +15,9 @@ it('names every kind of reconcile problem by its record, with the importer\'s re
   expect(knownProblemsWarning([{ folder: 'Tickets', problems }, { folder: 'Empty', problems: [] }])).toBe([
     'Synced with ticket records that still need reconciliation:',
     'Tickets: .darkmechanicus/attachments/ab.md: Hash does not match',
-    'Tickets: epic ep_1: Epic changed here and in the repository',
-    'Tickets: profile reviewer: Profile file changed during a save',
-    'Tickets: Kanban card kc_1: Card changed here and in the repository'
+    'Tickets: .darkmechanicus/epics/ep_1: Epic changed here and in the repository',
+    'Tickets: .darkmechanicus/profiles/reviewer.json: Profile file changed during a save',
+    'Tickets: .darkmechanicus/kanban/kc_1/card.json: Card changed here and in the repository'
   ].join('\n'))
   expect(knownProblemsWarning([{ folder: 'Empty', problems: [] }])).toBeNull()
 })
@@ -26,10 +26,12 @@ it('treats a reason that changed for the same record as a new problem and keeps 
   const before = { path: 'a.json', message: 'Invalid JSON' }
   const after = { path: 'a.json', message: 'Unknown key' }
   const accepted = new Map([['Tickets', new Set([problemKey(before)])], ['Other', new Set(['kept'])]])
-  const { next, introduced, known } = judgeProblems(accepted, [{ folder: 'Tickets', problems: [after] }])
+  const { next, introduced, known } = judgeProblems(accepted, [{ folder: 'Tickets', problems: [after] }], false)
   expect(introduced).toEqual([{ folder: 'Tickets', problems: [after] }])
   expect(known).toEqual([{ folder: 'Tickets', problems: [] }])
   expect(next).toEqual(new Map([['Tickets', new Set()], ['Other', new Set(['kept'])]]))
+  expect(judgeProblems(accepted, [{ folder: 'Incoming', problems: [before] }], false).introduced)
+    .toEqual([{ folder: 'Incoming', problems: [before] }])
 })
 
 it('reads back the accepted problems it wrote, and nothing from a file of another shape', () => {

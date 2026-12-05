@@ -262,20 +262,31 @@ class ForgeService {
       if (pendingMerge) throw new Error('Finish the Forge World merge commit before syncing.')
       const checked = await this.ensure(root)
       this.assertSyncTarget(root, attachmentKey)
-      await this.git.sync(root, async (merged, upstream) => {
+      const gitDir = (await this.git.run(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+      const accepted = readAcceptedProblems(gitDir)
+      const beforeMerge = async () => {
+        const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
+        for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
+        const local = await this.memberReports(root, attachmentKey, folder => !accepted.has(folder))
+        this.assertSyncTarget(root, attachmentKey)
+        for (const { folder, problems } of local) accepted.set(folder, new Set(problems.map(problemKey)))
+        writeAcceptedProblems(gitDir, accepted)
+      }
+      await this.git.sync(root, async (merged, upstream, published) => {
         this.assertSyncTarget(root, attachmentKey)
         await this.ensure(root, merged)
-        const reports: MemberProblems[] = []
-        for (const project of this.worldAt(root).projects) {
-          const member = join(root, project.folder)
-          if (this.deps.registry.resolve(member) && existsSync(join(member, '.darkmechanicus/project.json'))) {
-            await this.pendingMember(member, attachmentKey)?.promise.catch(() => undefined)
-            this.assertSyncTarget(root, attachmentKey)
-            reports.push({ folder: project.folder, problems: await this.prepareMember(root, member, attachmentKey) })
-          }
+        const reports = await this.memberReports(root, attachmentKey)
+        const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
+        for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
+        const { next, introduced, known } = judgeProblems(accepted, reports, published)
+        this.assertSyncTarget(root, attachmentKey)
+        writeAcceptedProblems(gitDir, next)
+        this.warnings.set(root, known)
+        if (introduced.length) {
+          await this.markOnOrigin(root, upstream, introduced)
+          throw heldMergeError(introduced)
         }
-        await this.judgeMembers(root, attachmentKey, reports, upstream)
-      }, { beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked, onPhase: phase => { watch.stage = phase } })
+      }, { beforeMerge, beforePush: () => { this.assertSyncTarget(root, attachmentKey); current?.() }, checked, onPhase: phase => { watch.stage = phase } })
       watch.stage = 'finish'
       this.assertSyncTarget(root, attachmentKey)
       await this.deps.onSynced(root)
@@ -298,23 +309,18 @@ class ForgeService {
     } finally { watch.finished() }
   }
 
-  /**
-   * Holds back publication for member problems this checkout did not already accept (see `judgeProblems`), naming
-   * each, and keeps the accepted ones as the world's warning. The accepted set lives in the world's Git directory, so
-   * a merge held back here stays held back after a restart until its problems are fixed.
-   */
-  private async judgeMembers(root: string, key: string | undefined, reports: readonly MemberProblems[], upstream: string | undefined): Promise<void> {
-    const gitDir = (await this.git.run(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
-    const folders = new Set(this.worldAt(root).projects.map(project => project.folder))
-    const accepted = readAcceptedProblems(gitDir)
-    for (const folder of accepted.keys()) if (!folders.has(folder)) accepted.delete(folder)
-    const { next, introduced, known } = judgeProblems(accepted, reports)
-    this.assertSyncTarget(root, key)
-    writeAcceptedProblems(gitDir, next)
-    this.warnings.set(root, known)
-    if (introduced.length === 0) return
-    await this.markOnOrigin(root, upstream, introduced)
-    throw heldMergeError(introduced)
+  private async memberReports(root: string, key: string | undefined, include?: (folder: string) => boolean): Promise<MemberProblems[]> {
+    const reports: MemberProblems[] = []
+    for (const { folder } of this.worldAt(root).projects) {
+      if (include && !include(folder)) continue
+      const member = join(root, folder)
+      if (this.deps.registry.resolve(member) && existsSync(join(member, '.darkmechanicus/project.json'))) {
+        await this.pendingMember(member, key)?.promise.catch(() => undefined)
+        this.assertSyncTarget(root, key)
+        reports.push({ folder, problems: await this.prepareMember(root, member, key) })
+      }
+    }
+    return reports
   }
 
   /** Marks each problem whose record origin's main (`upstream`) holds exactly as HEAD does, so the person knows where to fix it. */

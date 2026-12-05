@@ -85,6 +85,7 @@ interface KanbanConflict {
   kind: 'kanban_card' | 'kanban_event'
   entityId: string
   cardId: string
+  path?: string
   message: string
   /**
    * A card conflict's tracked record, noted as seen (`imported_hash`, and its generation) so the local edit's next
@@ -241,7 +242,8 @@ function stageCard(deps: KanbanImportDeps, card: StagedCard, found: { definition
       card.syncedEvents.push(event)
     } else {
       const message = `Kanban event ${event.eventId} already exists with different content; its tracked file was not imported, as events are never rewritten.`
-      scan.conflicts.push({ kind: 'kanban_event', entityId: event.eventId, cardId, message })
+      const path = displayPath(deps.layout, ownedPaths(deps.layout).kanbanEventFile(cardId, event.eventId))
+      scan.conflicts.push({ kind: 'kanban_event', entityId: event.eventId, cardId, path, message })
     }
   }
 }

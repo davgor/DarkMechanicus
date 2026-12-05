@@ -88,6 +88,8 @@ export type ForgeSyncPhase = 'commit' | 'merge' | 'validate' | 'push'
 interface ForgeSyncOptions {
   /** Refuses publication by throwing; asked before each push and again as Git starts it. */
   beforePush?: () => void
+  /** Captures missing local reconciliation evidence before mixing in another checkout's work. */
+  beforeMerge?: () => Promise<void>
   /**
    * A Forge World check made just before: its root, origin and `main` are reused, and the trees it inspected are not
    * inspected again. Without one the sync checks them itself.
@@ -230,7 +232,7 @@ export class ForgeGit {
    * Returns HEAD's commit before the merge, origin's main (none while origin has no main) and the range of unpublished
    * history. Leaves the index and HEAD's tree inspected.
    */
-  private async mergeOrigin(root: string, url: string, inspected: Set<string>): Promise<{ local: string; upstream?: string; range: string }> {
+  private async mergeOrigin(root: string, url: string, inspected: Set<string>, beforeMerge?: () => Promise<void>) {
     const hasUpstream = (await this.run(root, ['ls-remote', '--heads', url, MAIN_REF], url)).stdout.trim() !== ''
     if (hasUpstream) await this.run(root, ['fetch', '--no-tags', url, MAIN_REF], url)
     const [local = '', upstream] = (await this.run(root, ['rev-parse', 'HEAD', ...(hasUpstream ? ['FETCH_HEAD'] : [])])).stdout.trim().split(/\s+/)
@@ -238,6 +240,12 @@ export class ForgeGit {
     if (upstream !== undefined) await this.inspectCommit(root, upstream, inspected)
     // Reject private unpublished history before opening a merge or invoking validation.
     await this.inspectOutgoing(root, range + local)
+    const unpublished = local !== upstream
+    const hasMerge = unpublished && (await this.run(root, ['rev-list', '--merges', '--max-count=1', range + local])).stdout.trim() !== ''
+    const own = upstream !== undefined && unpublished && !hasMerge &&
+      (await this.run(root, ['merge-base', '--is-ancestor', upstream, local], undefined, { acceptExitCodes: [0, 1] })).code === 0
+    // An unpublished merge, including one left by an interrupted sync, cannot establish its own baseline.
+    if (unpublished && !own && !hasMerge) await beforeMerge?.()
     if (upstream === undefined) {
       // The commit before this inspected the index it left, and HEAD is `local`.
       await this.inspectCommit(root, local, inspected)
@@ -245,17 +253,8 @@ export class ForgeGit {
       await this.run(root, ['merge', '--no-edit', '-m', 'Merge remote main into Forge World main', upstream])
       await this.inspectCheckout(root, inspected)
     }
-    return { local, upstream, range }
-  }
-
-  /**
-   * Whether `local` is origin's `upstream` followed only by commits that are not merges: what this checkout committed
-   * itself on top of what origin already holds, with no other history that would need validating first.
-   */
-  private async onlyOwnCommits(root: string, upstream: string, local: string): Promise<boolean> {
-    if (local === upstream) return false
-    const ancestor = await this.run(root, ['merge-base', '--is-ancestor', upstream, local], undefined, { acceptExitCodes: [0, 1] })
-    return ancestor.code === 0 && (await this.run(root, ['rev-list', '--merges', '--max-count=1', upstream + '..' + local])).stdout.trim() === ''
+    const published = upstream !== undefined && (local === upstream || (!own && (await this.run(root, ['rev-parse', 'HEAD'])).stdout.trim() === upstream))
+    return { local, upstream, range, own, published }
   }
 
   private async push(root: string, url: string, revision: string, beforePush?: () => void): Promise<void> {
@@ -271,7 +270,7 @@ export class ForgeGit {
    * member reconciles can wait a long time behind busy workspaces. A merge of other history, including a resolved
    * merge left by an earlier sync, is published only after `validate` accepts it.
    */
-  async sync(root: string, validate: (checkout: WorldCheckout, upstream: string | undefined) => Promise<void>, { beforePush, checked, onPhase = () => undefined }: ForgeSyncOptions = {}) {
+  async sync(root: string, validate: (checkout: WorldCheckout, upstream: string | undefined, published: boolean) => Promise<void>, { beforeMerge, beforePush, checked, onPhase = () => undefined }: ForgeSyncOptions = {}) {
     onPhase('commit')
     if (checked !== undefined) parseForge(readFileSync(join(root, FORGE_FILE), 'utf8'))
     const { url, inspected } = checked ?? await this.checkSyncTarget(root)
@@ -281,16 +280,17 @@ export class ForgeGit {
     await this.restoreContentAddressed(root)
     await this.commitRepository(root)
     onPhase('merge')
-    const { local, upstream, range } = await this.mergeOrigin(root, url, inspected)
-    let published: string | undefined
-    if (upstream !== undefined && await this.onlyOwnCommits(root, upstream, local)) {
+    const merge = await this.mergeOrigin(root, url, inspected, beforeMerge)
+    const { local, upstream, range } = merge
+    let published = merge.published ? upstream : undefined
+    if (merge.own) {
       // The merge left HEAD at `local`, its tree inspected, and inspected the outgoing history.
       onPhase('push')
       await this.push(root, url, local, beforePush)
       published = local
     }
     onPhase('validate')
-    await validate({ url, inspected }, upstream)
+    await validate({ url, inspected }, upstream, published !== undefined)
     // Reconciliation/health upgrades can create portable records after merging.
     // Include those writes in this same sync rather than leaving them behind.
     onPhase('commit')

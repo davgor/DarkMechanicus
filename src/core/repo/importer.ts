@@ -135,6 +135,7 @@ interface Conflict {
   kind: 'epic' | 'run' | 'comment'
   entityId: string
   epicId: string
+  path?: string
   message: string
 }
 
@@ -1067,7 +1068,7 @@ function planRuns(db: Db, scan: Scan, plan: Plan, from: { skippedEpics: Set<stri
       const appended = owned ? arrivingEvents(db, run.record) : localOnlyEvents(db, run.record)
       if (appended.length === 0) {
         const message = `Tracked history for run ${run.runId} changed while local run changes are waiting to be exported.`
-        plan.conflicts.push({ kind: 'run', entityId: run.runId, epicId: run.record.epicId, message })
+        plan.conflicts.push({ kind: 'run', entityId: run.runId, epicId: run.record.epicId, path: run.path, message })
         continue
       }
       if (owned) {
@@ -1118,7 +1119,7 @@ function planKnownComment(plan: Plan, file: CommentFiles, known: Record<string, 
     return
   }
   const message = `Comment ${file.commentId} already exists with different content; ${file.path} was not imported.`
-  plan.conflicts.push({ kind: 'comment', entityId: file.commentId, epicId: file.epicId, message })
+  plan.conflicts.push({ kind: 'comment', entityId: file.commentId, epicId: file.epicId, path: file.path, message })
 }
 
 /**
@@ -1988,9 +1989,9 @@ function finishReconcile(deps: ImporterDeps, finish: Finish): ReconcileResultVie
   const result: ReconcileResultView = {
     imported: [...applied.imported, ...side.imported],
     unchanged: unique(contexts.flatMap((context) => [...context.plan.unchanged, ...context.profiles.unchanged, ...context.kanban.unchanged])),
-    conflicts: conflicts.map((conflict) => ({ epicId: conflict.epicId, message: conflict.message })),
+    conflicts: conflicts.map(({ epicId, path, message }) => ({ epicId, path, message })),
     profileConflicts: unique(contexts.flatMap((context) => context.profiles.conflicts)),
-    kanbanConflicts: unique(contexts.flatMap((context) => context.kanban.conflicts.map((conflict) => ({ cardId: conflict.cardId, message: conflict.message })))),
+    kanbanConflicts: unique(contexts.flatMap((context) => context.kanban.conflicts.map(({ cardId, path, message }) => ({ cardId, path, message })))),
     rejected: unique([...applied.rejected, ...side.rejected]),
     branchChanged,
     pausedRuns
@@ -2077,9 +2078,9 @@ function unchangedResult(deps: ImporterDeps, context: ApplyContext, plans: SideP
   const result: ReconcileResultView = {
     imported: [],
     unchanged: [...plan.unchanged, ...profiles.unchanged, ...kanban.unchanged],
-    conflicts: plan.conflicts.map((conflict) => ({ epicId: conflict.epicId, message: conflict.message })),
+    conflicts: plan.conflicts.map(({ epicId, path, message }) => ({ epicId, path, message })),
     profileConflicts: profiles.conflicts,
-    kanbanConflicts: kanban.conflicts.map((conflict) => ({ cardId: conflict.cardId, message: conflict.message })),
+    kanbanConflicts: kanban.conflicts.map(({ cardId, path, message }) => ({ cardId, path, message })),
     rejected: [...plan.rejected, ...profiles.rejected, ...kanban.rejected, ...sideRejected],
     branchChanged: false,
     pausedRuns: []

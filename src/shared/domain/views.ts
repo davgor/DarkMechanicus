@@ -1146,11 +1146,12 @@ export interface ReconcileResultView {
   /** Epic and run ids, `profile:<name>` for named profiles, and `kanban:<cardId>` for Kanban cards. */
   imported: string[]
   unchanged: string[]
-  conflicts: { epicId: string; message: string }[]
+  /** A run or comment conflict names its own file; otherwise the conflict covers the epic's records. */
+  conflicts: { epicId: string; path?: string; message: string }[]
   /** Named profiles kept local because their tracked file changed while a local save waits to be exported. */
   profileConflicts: { name: string; message: string }[]
-  /** Kanban cards whose tracked records disagree with this database; the local card is kept. */
-  kanbanConflicts: { cardId: string; message: string }[]
+  /** A card definition conflict, or an immutable card event conflict naming its own file. */
+  kanbanConflicts: { cardId: string; path?: string; message: string }[]
   rejected: { path: string; message: string }[]
   branchChanged: boolean
   pausedRuns: string[]

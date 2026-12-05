@@ -473,7 +473,7 @@ describe('reconcileRepository conflicts', () => {
     flush(source)
     copyTracked(source, target)
     const result = reconcileRepository(deps)
-    expect(result.conflicts).toEqual([{ epicId: EPIC, message: expect.stringContaining(RUN) }])
+    expect(result.conflicts).toEqual([{ epicId: EPIC, path: `.darkmechanicus/history/${RUN}/run.json`, message: expect.stringContaining(RUN) }])
     expect(target.db.get('SELECT state FROM runs WHERE id = ?', RUN)).toEqual({ state: 'running' })
     expect(target.db.all("SELECT seq FROM events WHERE kind = 'repository.reconciled'")).toHaveLength(2)
   })
@@ -1129,7 +1129,7 @@ describe('reconcileRepository comment conflicts', () => {
     const result = reconcileRepository(deps)
     const shown = `.darkmechanicus/epics/${EPIC}/comments/${C1}.json`
     expect(result).toMatchObject({ imported: [], rejected: [] })
-    expect(result.conflicts).toEqual([{ epicId: EPIC, message: `Comment ${C1} already exists with different content; ${shown} was not imported.` }])
+    expect(result.conflicts).toEqual([{ epicId: EPIC, path: shown, message: `Comment ${C1} already exists with different content; ${shown} was not imported.` }])
     expect(target.db.get('SELECT body FROM comments WHERE id = ?', C1)).toEqual({ body: 'Blocked on the **keychain** fixture' })
     const conflict = (): unknown => target.db.get("SELECT conflict FROM sync_state WHERE kind = 'comment' AND entity_id = ?", C1)
     expect(conflict()).toEqual({ conflict: result.conflicts[0]?.message })
@@ -1289,7 +1289,8 @@ describe('reconcileRepository unchanged comment files', () => {
     reconcileRepository(deps)
     const file = ownedPaths(target.layout).commentFile(EPIC, C1)
     target.fs.put(file, (target.fs.get(file) ?? '').replace('**keychain**', '**KEYCHAIN**'))
-    const conflict = { epicId: EPIC, message: `Comment ${C1} already exists with different content; .darkmechanicus/epics/${EPIC}/comments/${C1}.json was not imported.` }
+    const path = `.darkmechanicus/epics/${EPIC}/comments/${C1}.json`
+    const conflict = { epicId: EPIC, path, message: `Comment ${C1} already exists with different content; ${path} was not imported.` }
     expect(reconcileRepository(deps).conflicts).toEqual([conflict])
     expect(reconcileRepository(deps).conflicts).toEqual([conflict])
     expect(target.db.get('SELECT body FROM comments WHERE id = ?', C1)).toEqual({ body: 'Blocked on the **keychain** fixture' })

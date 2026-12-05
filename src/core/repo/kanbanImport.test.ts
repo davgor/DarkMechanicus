@@ -174,6 +174,7 @@ describe('Kanban import conflicts', () => {
     const result = reconcile(b)
     expect(result.kanbanConflicts).toHaveLength(1)
     expect(result.kanbanConflicts[0]?.cardId).toBe(card.id)
+    expect(result.kanbanConflicts[0]?.path).toBe(`.darkmechanicus/kanban/${card.id}/events/${changed.id}.json`)
     expect(result.kanbanConflicts[0]?.message).toContain('already exists with different content')
     expect(getKanbanCard(b.s.desktop, { cardId: card.id }).createdAt).toBe(card.createdAt)
   })
