@@ -56,6 +56,9 @@ const readSchema = z.strictObject({
 const seenSchema = z.strictObject({ ...refShape, throughSeq: seq.min(1) })
 const conversationSchema = z.strictObject({ ...refShape, limit: z.number().int().min(1).max(AGENT_MAIL_LIMITS.conversationSize).optional() })
 
+/** A message as `hasMessage` sees it: carrying the folder it was read in when that is not its chat's own. */
+type ScopedMessage = AgentMailMessageView & { project?: string }
+
 export interface AgentMailDesktopDeps {
   registry: Pick<FolderRegistry, 'resolve'>
   /** The chat records; read only (listing through it would provision). */
@@ -67,8 +70,13 @@ export interface AgentMailDesktopDeps {
   /** The person's context in the folder's held desktop workspace (never a fresh session). */
   workspaceFor: (folder: string, background?: boolean) => ProjectWorkspace
   delivery?: {
-    hasMessage(chat: ChatRecord, message: AgentMailMessageView & { project?: string }): boolean
+    hasMessage(chat: ChatRecord, message: ScopedMessage): boolean
     resume(chat: ChatRecord): Promise<string | null>
+    /**
+     * A host with no mail watcher of its own (Antigravity): main puts a chat's unread messages into it as one input turn
+     * instead of waking it. `owns` says which chats; `deliver` answers null once handed over, else why not.
+     */
+    mail?: { owns(chat: ChatRecord): boolean; deliver(chat: ChatRecord, messages: readonly ScopedMessage[]): Promise<string | null> }
   }
   /** The standing cult wake (`src/main/cults/cultWake.ts`): told which undelivered messages each chat holds. */
   cultWake?: { offer(folder: string, recipient: ChatRecord, messages: readonly AgentMailMessageView[]): Promise<void> }
@@ -151,6 +159,8 @@ class ChatMailDesk {
   private discoveryTimer: NodeJS.Timeout | null = null
   private readonly deliveryProblems = new Map<string, string>()
   private readonly unobservable = new Set<string>()
+  /** Per folder and chat, the undelivered messages the last read found, scoped as `hasMessage` saw them. */
+  private readonly undelivered = new Map<string, ScopedMessage[]>()
 
   private readonly deps: AgentMailDesktopDeps
 
@@ -224,16 +234,19 @@ class ChatMailDesk {
     const delivery = { pendingCount: 0, deliveredCount: 0, problem: null as string | null }
     let afterSeq = 0
     let throughSeq: number | undefined
+    const undelivered: ScopedMessage[] = []
     for (;;) {
       const page = await box.workspace.call('mailRead', box.chat, { afterSeq, throughSeq, limit: AGENT_MAIL_LIMITS.pageSize })
       const pending = this.inspectPage(box.folder, box.chat, page.messages, delivery)
       // Only main's records decide whether a sender may wake this member (`cultWake.ts`); the body is never read there.
       if (pending.length > 0) await this.deps.cultWake?.offer(box.folder, box.chat, pending)
+      undelivered.push(...pending.map((message) => (box.chat.folder === box.folder ? message : { ...message, project: box.folder })))
       if (!page.hasMore) break
       afterSeq = page.nextCursor
       throughSeq = page.snapshotHighWater
     }
     const key = `${box.folder}\0${box.chat.id}`
+    this.undelivered.set(key, undelivered)
     if (delivery.problem === null) this.unobservable.delete(key)
     else this.unobservable.add(key)
     delivery.problem ??= delivery.pendingCount === 0 ? null : this.deliveryProblems.get(key) ??
@@ -313,7 +326,7 @@ class ChatMailDesk {
     const chat = await this.chatAt(folder, state.chatId, true)
     if (chat === null) return true
     if (this.watches.get(folder) !== watch) return false
-    const problem = await this.wake(delivery, chat)
+    const problem = await this.wake(delivery, chat, this.undelivered.get(`${folder}\0${chat.id}`)!)
     if (this.watches.get(folder) !== watch) return false
     const key = `${folder}\0${chat.id}`
     if (problem === null) this.deliveryProblems.delete(key)
@@ -323,9 +336,9 @@ class ChatMailDesk {
   }
 
   /** The activation's answer, or its refusal (a GUI start or terminal attach the chat's state forbids) as the blocker. */
-  private async wake(delivery: NonNullable<AgentMailDesktopDeps['delivery']>, chat: ChatRecord): Promise<string | null> {
+  private async wake(delivery: NonNullable<AgentMailDesktopDeps['delivery']>, chat: ChatRecord, messages: readonly ScopedMessage[]): Promise<string | null> {
     try {
-      return await delivery.resume(chat)
+      return delivery.mail?.owns(chat) === true ? await delivery.mail.deliver(chat, messages) : await delivery.resume(chat)
     } catch (error) {
       if (!(error instanceof DomainError)) this.deps.onUnexpectedError?.(error)
       return error instanceof Error ? error.message : String(error)
