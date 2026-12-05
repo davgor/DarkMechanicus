@@ -3465,11 +3465,10 @@ function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatI
   if (mount === 'roles') {
     return <div className="preview-roles"><AgentRolePicker onChoose={() => undefined} /></div>
   }
-  if (mount === 'kanban') return kanbanPage()
   if (mount === 'newChat' || mount === 'newChatModel') return newChatDialog(mount, context)
   if (mount === 'settings' || mount === 'appearance') return settingsPage(mount, context)
   const clock: Clock = context.clock
-  const page = { chat: folderChat, models: folderChat, codexModels: folderChat, mail: mailChat, techmarine: techmarinePage }[mount as string]
+  const page = { chat: folderChat, models: folderChat, codexModels: folderChat, mail: mailChat, techmarine: techmarinePage, kanban: kanbanPage }[mount as string]
   if (page !== undefined) return page(context, mount === 'models' ? 'omp' : mount === 'codexModels' ? 'codex' : null, definition)
   if (mount === 'composer') {
     const dm = new FakeDm()

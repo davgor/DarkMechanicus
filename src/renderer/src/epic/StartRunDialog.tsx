@@ -187,7 +187,8 @@ function LeavePendingSection(): JSX.Element {
  * Leave pending: queue the run and wait for an external orchestrator. A signed-out agent has Sign in
  * in the list and can be chosen once it is signed in, without leaving the dialog; without a usable
  * agent the first choice links to where one is added, and Leave pending still works. Additional instructions typed
- * here go to the agent Run with agent starts, after its run lines; Leave pending queues the run without them.
+ * here go to the agent Run with agent starts, after its run lines; Leave pending queues the run without them. Run with
+ * agent spends the person's budget, so it is locked with the note while desktop control is on (D §5.6).
  */
 export function StartRunDialog(props: StartRunDialogProps): JSX.Element {
   const preferred = useFolderDefaultAgent(props.folderPath)
@@ -196,7 +197,6 @@ export function StartRunDialog(props: StartRunDialogProps): JSX.Element {
   const { branch, setBranch, problem, start } = useBranchStart(props)
   const [instructions, setInstructions] = useState('')
   const blocked = props.busy || problem !== null
-  // Starting the orchestrator spends the person's budget: locked while desktop control is on (D §5.6).
   const lock = useDesktopLock()
   const canRun = agent !== null && preferred.loaded && choice.valid && !blocked && lock === null
   return (

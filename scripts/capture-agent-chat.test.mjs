@@ -741,9 +741,8 @@ describe('capture-agent-chat: arguments and environment', () => {
   })
 })
 
-describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 159 states once each, in capture order', () => {
-    expect(STATES).toEqual([
+/** Every state the capture takes, in capture order. */
+const CAPTURE_ORDER = [
       'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread', 'agent-tree',
       'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos', 'agent-todos-collapsed',
       'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you', 'agent-planners', 'chat-rail-legacy',
@@ -774,7 +773,11 @@ describe('capture-agent-chat: state list and bounds', () => {
       'browser-origin-page-1440', 'browser-origin-person-1024', 'browser-origin-person-1440', 'browser-sites-1024', 'browser-sites-1440',
       'browser-origin-terminal-1024', 'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
-    ])
+]
+
+describe('capture-agent-chat: state list and bounds', () => {
+  it('lists the 159 states once each, in capture order', () => {
+    expect(STATES).toEqual(CAPTURE_ORDER)
     expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([159, true])
   })
 
