@@ -17,8 +17,9 @@ import type { BuiltInAgentKind } from '../desktop/api'
  * - `gemini`: `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, …).
  * - `codex`: Codex CLI `TokenUsage` (`token_count` events' `total_token_usage` and `last_token_usage`).
  * - `omp`: OMP (Skitarii) session `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, `cost`).
+ * - `antigravity`: Antigravity CLI transcript rows (`input_tokens`, `cache_read_tokens`, `output_tokens`).
  */
-const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'omp'] as const
+const USAGE_FORMATS = ['anthropic_messages', 'openai_chat', 'openai_responses', 'gemini', 'codex', 'omp', 'antigravity'] as const
 export type UsageFormat = (typeof USAGE_FORMATS)[number]
 
 /**
@@ -61,5 +62,9 @@ export const HOST_USAGE_SUPPORT: Readonly<Record<BuiltInAgentKind, HostUsageSupp
   },
   cursor: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Cursor Agent writes no token usage.' },
   autonomous: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Autonomous exposes no usage to Dark Mechanicus.' },
-  antigravity: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Antigravity exposes no usage through agy.' }
+  antigravity: {
+    tokens: 'host',
+    activeTime: 'host',
+    detail: 'Antigravity transcript.jsonl (brain/<session>/.system_generated/logs): tokens per model step and step times; no price or reasoning count.'
+  }
 }

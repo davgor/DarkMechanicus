@@ -123,6 +123,22 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
     knownPrefixes: ['cost.'],
     includesCachedInput: false,
     includesReasoning: true
+  },
+  // docs/reports/antigravity-integration.md P3: `cache_read_tokens` sits apart from `input_tokens` (the full prompt is their
+  // sum); no cache-write or thinking count exists, and `output_tokens` is taken as the total output.
+  antigravity: {
+    paths: {
+      input: 'input_tokens',
+      cachedInput: 'cache_read_tokens',
+      cacheWrite: null,
+      output: 'output_tokens',
+      reasoning: null,
+      total: null,
+      listPrice: null
+    },
+    knownPrefixes: [],
+    includesCachedInput: false,
+    includesReasoning: true
   }
 }
 

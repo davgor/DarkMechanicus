@@ -9,7 +9,7 @@ import { makeBundle, tid } from '../../test/bundles'
 import { claim, type IssuedClaim, seedEpic, seedRevision, startedRun } from '../../test/execution'
 import { createTestClock, createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { attributeHostUsage } from './hostAttribution'
-import { type HostTranscript, readClaudeTranscript, readOmpTranscript } from './hostTranscripts'
+import { type HostTranscript, readAntigravityTranscript, readClaudeTranscript, readOmpTranscript } from './hostTranscripts'
 
 const SETTLE = 15 * 60_000
 const T0 = Date.parse('2026-11-15T09:00:00.000Z')
@@ -429,5 +429,33 @@ describe('DM-173 c3: read order never double-counts (sequences 3n, 3n+1, 3n+2)',
     report(ctx, runId, inSession(runId), at(122))
     expect(orchestration(ctx, runId)).toMatchObject({ value: 53_000, coverage: 'observed' })
     expect(runTotal(metrics(ctx, runId))).toBe(53_000)
+  })
+})
+
+describe('DM-1240: Antigravity transcripts', () => {
+  const agyRow = (step: number, sec: number, patch: Record<string, unknown>): unknown => ({ step_index: step, source: 'MODEL', status: 'DONE', created_at: iso(at(0) + sec * 1000), ...patch })
+  const planner = (step: number, sec: number, calls: unknown[] = []): unknown => agyRow(step, sec, { type: 'PLANNER_RESPONSE', model: 'm', input_tokens: 10, cache_read_tokens: 90, output_tokens: 5, tool_calls: calls })
+  const user = (step: number, sec: number, content: string): unknown => agyRow(step, sec, { type: 'USER_INPUT', source: 'USER_EXPLICIT', content })
+  const RUN = `rn_${'0'.repeat(25)}1`
+  const ATTEMPT = `at_${'0'.repeat(25)}a`
+  const SET = { runId: RUN, executing: new Set([ATTEMPT]), carriedForward: new Set<string>() }
+  const OPTIONS = { asOf: at(600), settleMs: SETTLE, gapToleranceMs: 60_000, billing: 'unknown' as const }
+
+  it('c3: usage after a user input holding one claim token belongs to that attempt; idle time between turns is not counted', () => {
+    const main = jsonl([
+      user(0, 0, 'start'),
+      planner(1, 5, [{ name: 'run_command', args: { CommandLine: JSON.stringify(`dm call claim_ticket '{"runId":"${RUN}"}'`) } }]),
+      agyRow(2, 6, { type: 'GENERIC', content: '{"ok": true}' })
+    ])
+    const worker = jsonl([user(0, 100, `work on ${ATTEMPT}.secretvalue`), planner(1, 110), user(2, 500, 'next turn'), planner(3, 520)])
+    const result = attributeHostUsage(readAntigravityTranscript(main, [{ name: 'worker.jsonl', text: worker }], 's1'), SET, OPTIONS)
+    expect(result.linked).toBe(true)
+    const attempt = result.buckets.find((bucket) => bucket.bucket.kind === 'attempt')
+    const total = attempt?.reports.filter((report) => report.metric === 'tokens_total').reduce((sum, report) => sum + (report.measurement.state === 'observed' ? Number(report.measurement.value) : 0), 0)
+    expect(total).toBe(210)
+    const spans = attempt?.reports.filter((report) => report.metric === 'active_ms').map((report) => report.attributes?.activeBasis)
+    expect(new Set(spans)).toEqual(new Set(['turn_steps']))
+    // 10 s from the input to the model's answer, then 20 s from the second input to its answer; the 390 s between turns are idle.
+    expect(result.shares.find((share) => share.bucket.kind === 'attempt')?.activeMs).toBe(30_000)
   })
 })

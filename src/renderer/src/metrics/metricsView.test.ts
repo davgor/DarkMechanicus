@@ -121,7 +121,7 @@ describe('DM-193 c4: measurement capabilities the app cannot read are labelled, 
       { agent: 'Cursor', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.cursor.detail },
       { agent: 'Autonomous', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.autonomous.detail },
       { agent: 'Skitarii', tokens: 'Read from the host', activeTime: 'Read from the host', detail: HOST_USAGE_SUPPORT.omp.detail },
-      { agent: 'Antigravity', tokens: 'Not readable', activeTime: 'Not readable', detail: HOST_USAGE_SUPPORT.antigravity.detail },
+      { agent: 'Antigravity', tokens: 'Read from the host', activeTime: 'Read from the host', detail: HOST_USAGE_SUPPORT.antigravity.detail },
       { agent: 'Custom agents', tokens: 'Not readable', activeTime: 'Not readable', detail: 'Dark Mechanicus cannot read a custom agent’s usage.' }
     ])
   })
