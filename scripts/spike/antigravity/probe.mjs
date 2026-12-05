@@ -492,7 +492,7 @@ function updateProvenance(name, scenario, argv, turns) {
   prov.agyVersion = agyVersion()
   prov.model = MODEL
   prov.protocol = 'Agent Client Protocol v1 (newline-delimited JSON-RPC 2.0 over stdio)'
-  prov.scenarios = { ...(prov.scenarios ?? {}), [name]: { argv: ['agy', ...argv], liveTurns: turns, ...(scenario.opts?.clientCapabilities ? { clientCapabilities: scenario.opts.clientCapabilities } : {}) } }
+  prov.scenarios = { ...prov.scenarios, [name]: { argv: ['agy', ...argv], liveTurns: turns, ...scenario.opts?.clientCapabilities && { clientCapabilities: scenario.opts.clientCapabilities } } }
   prov.normalisation = NORMALISATION_RULES
   prov.liveTurns = turnsUsed()
   prov.maxLiveTurns = MAX_TURNS

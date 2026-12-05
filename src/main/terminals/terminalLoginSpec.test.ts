@@ -72,6 +72,9 @@ describe('terminalLoginSpec', () => {
     expect(() => terminalLoginSpec({ ...macInput('claude'), agent: { id: 'cu_01', kind: 'custom', executablePath: '/opt/mine' } })).toThrow(/no sign-in command/)
   })
 
+})
+
+describe('terminalLoginSpec on Windows', () => {
   it('on Windows, quotes an .exe line as Node does, and follows a Claude .cmd to the program it runs', () => {
     const env = { Path: 'C:\\Windows', SystemRoot: 'D:\\Windows', ELECTRON_RUN_AS_NODE: '1' }
     const exe = terminalLoginSpec({ agent: { id: 'codex', kind: 'codex', executablePath: 'C:\\Tools\\codex.exe' }, home: 'C:\\Users\\me', platform: 'win32', env })

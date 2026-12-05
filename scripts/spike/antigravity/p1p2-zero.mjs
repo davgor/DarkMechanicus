@@ -1,8 +1,6 @@
-import { spawnAcp, mcpEntry, grepTree, mkScratch, save, state, out, ROOT, GEMINI } from './lib.mjs'
+import { spawnAcp, mcpEntry, grepTree, mkScratch, ROOT, GEMINI } from './lib.mjs'
 import { join } from 'node:path'
-import { readFileSync, existsSync, rmSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-import { AGY } from './acp.mjs'
+import { readFileSync, existsSync } from 'node:fs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const rd = (f) => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
 const APP = 'dm1216-zero'

@@ -29,21 +29,26 @@ export class Acp {
     let m
     try { m = JSON.parse(line) } catch { this.frames.push({ dir: 'raw', line }); return }
     this.frames.push({ dir: 'in', m })
-    if (m.id !== undefined && !m.method && this.pending.has(m.id)) {
-      const p = this.pending.get(m.id); this.pending.delete(m.id)
-      m.error ? p.reject(Object.assign(new Error(m.error.message), { rpc: m.error })) : p.resolve(m.result)
-    } else if (m.method && m.id !== undefined) {
-      // agent -> client request
-      let result = {}
-      if (m.method === 'session/request_permission') {
-        const opts = m.params?.options ?? []
-        const allow = opts.find((o) => /allow/.test(o.kind)) ?? opts[0]
-        result = this.permissionPolicy ? this.permissionPolicy(m.params, allow) : { outcome: { outcome: 'cancelled' } }
-      } else if (m.method === 'fs/read_text_file' || m.method === 'fs/write_text_file') {
-        return this.send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported' } })
-      }
-      this.send({ jsonrpc: '2.0', id: m.id, result })
+    if (m.id !== undefined && !m.method && this.pending.has(m.id)) this.settle(m)
+    else if (m.method && m.id !== undefined) this.answerAgentRequest(m)
+  }
+  settle(m) {
+    const p = this.pending.get(m.id); this.pending.delete(m.id)
+    if (m.error) p.reject(Object.assign(new Error(m.error.message), { rpc: m.error }))
+    else p.resolve(m.result)
+  }
+  answerAgentRequest(m) {
+    if (m.method === 'fs/read_text_file' || m.method === 'fs/write_text_file') {
+      this.send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported' } })
+      return
     }
+    let result = {}
+    if (m.method === 'session/request_permission') {
+      const opts = m.params?.options ?? []
+      const allow = opts.find((o) => /allow/.test(o.kind)) ?? opts[0]
+      result = this.permissionPolicy ? this.permissionPolicy(m.params, allow) : { outcome: { outcome: 'cancelled' } }
+    }
+    this.send({ jsonrpc: '2.0', id: m.id, result })
   }
   send(o) { this.frames.push({ dir: 'out', m: o }); this.child.stdin.write(JSON.stringify(o) + '\n') }
   request(method, params, timeoutMs = 120000) {

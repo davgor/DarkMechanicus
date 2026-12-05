@@ -247,10 +247,13 @@ describe('a confirmed install of a vendor installer', () => {
     expect(world.registry.list()).toEqual([result.outcome === 'installed' ? result.agent : null])
   })
 
+})
+
+describe('a confirmed install of an Antigravity or Cursor installer', () => {
   it.each([
-    ['win32', WINDOWS, 'C:\\Users\\Ada\\AppData\\Local\\agy\\bin\\agy.exe', 'https://antigravity.google/cli/install.ps1', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
-    ['darwin', MAC, '/Users/ada/.local/bin/agy', 'https://antigravity.google/cli/install.sh', '/bin/bash']
-  ] as const)('antigravity on %s: downloads the official script, runs it, probes and stores the agy it installed', async (_platform, environment, exe, url, runner) => {
+    ['win32', { environment: WINDOWS, exe: 'C:\\Users\\Ada\\AppData\\Local\\agy\\bin\\agy.exe', url: 'https://antigravity.google/cli/install.ps1', runner: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }],
+    ['darwin', { environment: MAC, exe: '/Users/ada/.local/bin/agy', url: 'https://antigravity.google/cli/install.sh', runner: '/bin/bash' }]
+  ] as const)('antigravity on %s: downloads the official script, runs it, probes and stores the agy it installed', async (_platform, { environment, exe, url, runner }) => {
     const world = createWorld({ environment, installed: [exe], probes: [{ ok: true, version: '1.5.24' }] })
 
     const result = await world.installer.download('antigravity')
