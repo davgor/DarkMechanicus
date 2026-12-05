@@ -470,6 +470,19 @@ describe('OMP 19.4 ask form: text fields, titles and cancel', () => {
     expect(h.state.ask).toBeNull()
     expect(h.send({ type: 'answer', id: 'late', promptId: 'ui_form', fields: [] })).toEqual([])
   })
+
+  it('still answers an older OMP\'s one-field ask form from its first select, ending the form there', () => {
+    const h = initialized()
+    const html = '<form><fieldset><legend>Which region?</legend><label><input type="radio" name="region" value="eu" checked> EU</label>'
+      + '<label><input type="radio" name="region" value="us"> US</label></fieldset></form>'
+    h.feed({ type: 'tool_execution_start', toolCallId: 'call_ask', toolName: 'ask', args: { html } })
+    h.feed({ type: 'extension_ui_request', id: 'ui_r', method: 'select', title: 'Which region?', options: ['EU', 'US', 'Other (type your own)'], initialIndex: 0, selectionMarker: 'radio' })
+    expect(h.state.pending[0].prompt).toMatchObject({ id: 'ui_r', title: 'Which region?', detail: '' })
+    expect(h.send({ type: 'answer', id: 'a', promptId: 'ui_r', fields: [{ fieldId: 'region', optionIds: ['option_1'] }] }))
+      .toEqual(['{"type":"extension_ui_response","id":"ui_r","value":"US"}'])
+    expect(h.state.ask).toBeNull()
+    expect(h.state.pending).toEqual([])
+  })
 })
 
 describe('OMP 19.4 ask form: a form main cannot show', () => {
