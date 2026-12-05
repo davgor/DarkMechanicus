@@ -247,6 +247,36 @@ describe('a confirmed install of a vendor installer', () => {
     expect(world.registry.list()).toEqual([result.outcome === 'installed' ? result.agent : null])
   })
 
+  it.each([
+    ['win32', WINDOWS, 'C:\\Users\\Ada\\AppData\\Local\\agy\\bin\\agy.exe', 'https://antigravity.google/cli/install.ps1', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
+    ['darwin', MAC, '/Users/ada/.local/bin/agy', 'https://antigravity.google/cli/install.sh', '/bin/bash']
+  ] as const)('antigravity on %s: downloads the official script, runs it, probes and stores the agy it installed', async (_platform, environment, exe, url, runner) => {
+    const world = createWorld({ environment, installed: [exe], probes: [{ ok: true, version: '1.5.24' }] })
+
+    const result = await world.installer.download('antigravity')
+
+    expect(result).toEqual({
+      outcome: 'installed',
+      updated: false,
+      agent: {
+        id: 'antigravity',
+        kind: 'antigravity',
+        displayName: 'Antigravity',
+        args: [],
+        executablePath: exe,
+        version: '1.5.24',
+        needsReview: false,
+        connectedVia: 'downloaded',
+        connectedAt: '2026-01-01T00:00:00.000Z',
+        lastProbed: '2026-01-01T00:00:00.000Z'
+      }
+    })
+    expect(world.log.some((line) => line.startsWith(`download ${url} -> `))).toBe(true)
+    expect(world.launches[0]?.file).toBe(runner)
+    expect(world.log).toContain(`probe antigravity ${exe}`)
+    expect(world.registry.list()).toEqual([result.outcome === 'installed' ? result.agent : null])
+  })
+
   it('takes the first location the vendor documents where an executable exists', async () => {
     const world = createWorld({
       environment: MAC,

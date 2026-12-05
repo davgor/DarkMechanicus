@@ -26,7 +26,7 @@ const cell = (view: RunMetricsView, attemptId: string, metric: UsageMetric) => v
 describe('DM-173 c4: hosts that cannot report usage', () => {
   it('only OMP and Claude Code hosts are read; every other built-in agent is marked unavailable', () => {
     const states = Object.fromEntries(Object.entries(HOST_USAGE_SUPPORT).map(([agent, support]) => [agent, `${support.tokens}/${support.activeTime}`]))
-    expect(states).toEqual({ omp: 'host/host', claude: 'host/host', codex: 'unavailable/unavailable', cursor: 'unavailable/unavailable', autonomous: 'unavailable/unavailable' })
+    expect(states).toEqual({ omp: 'host/host', claude: 'host/host', codex: 'unavailable/unavailable', cursor: 'unavailable/unavailable', autonomous: 'unavailable/unavailable', antigravity: 'unavailable/unavailable' })
   })
 
   it('an unsupported host reads unavailable everywhere with no number and no estimate', async () => {

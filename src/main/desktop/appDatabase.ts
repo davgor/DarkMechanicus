@@ -457,6 +457,34 @@ CREATE TABLE cult_job_exports (
 CREATE INDEX cult_job_exports_run ON cult_job_exports(run_id, created_at);
 `
 
+/**
+ * v12 lets `kind` be `antigravity`. The `agents` rebuild is V4's, with the same columns and checks and the new kind in
+ * the CHECK; `folder_agent_defaults` rows are held in a temp table and put back, since dropping `agents` cascades to them.
+ */
+const V12 = `
+CREATE TEMP TABLE folder_agent_defaults_keep AS SELECT folder, agent_id, updated_at FROM folder_agent_defaults;
+CREATE TABLE agents_v12 (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('claude','codex','cursor','autonomous','omp','antigravity','custom')),
+  display_name TEXT NOT NULL,
+  executable_path TEXT NOT NULL,
+  args_json TEXT NOT NULL DEFAULT '[]',
+  version TEXT,
+  connected_via TEXT NOT NULL CHECK (connected_via IN ('found','downloaded','custom')),
+  connected_at TEXT NOT NULL,
+  last_probed TEXT NOT NULL,
+  needs_review INTEGER NOT NULL DEFAULT 0 CHECK (needs_review IN (0, 1)),
+  CHECK (kind = 'custom' OR id = kind),
+  CHECK (kind <> 'custom' OR substr(id, 1, 3) = 'cu_')
+);
+INSERT INTO agents_v12 (id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review)
+  SELECT id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_v12 RENAME TO agents;
+INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) SELECT folder, agent_id, updated_at FROM folder_agent_defaults_keep;
+DROP TABLE folder_agent_defaults_keep;
+`
+
 /** The V10 `cults` rebuild, refused with foreign keys on unless no cult exists (an empty table has nothing to cascade). */
 function rebuildCults(db: Db): void {
   const enforced = db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
@@ -479,7 +507,8 @@ export const APP_MIGRATIONS: Migration[] = [
   { version: 8, sql: V8 },
   { version: 9, sql: V9 },
   { version: 10, sql: V10_JOBS, data: rebuildCults },
-  { version: 11, sql: V11 }
+  { version: 11, sql: V11 },
+  { version: 12, sql: V12 }
 ]
 
 /**

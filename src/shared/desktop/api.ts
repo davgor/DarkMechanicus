@@ -51,7 +51,7 @@ export interface TrackedFolderView {
 }
 
 /** The agents the app knows how to find and sign in (and, all but Autonomous, download); vendor maps are keyed by these. */
-export type BuiltInAgentKind = 'claude' | 'codex' | 'cursor' | 'autonomous' | 'omp'
+export type BuiltInAgentKind = 'claude' | 'codex' | 'cursor' | 'autonomous' | 'omp' | 'antigravity'
 
 /** What an agent is: a built-in vendor CLI, or a custom CLI the person connected. */
 type AgentKind = BuiltInAgentKind | 'custom'

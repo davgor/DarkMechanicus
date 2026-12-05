@@ -106,7 +106,8 @@ describe('createAgentRegistry upsert', () => {
       { id: 'codex', kind: 'codex', display_name: 'Codex', args_json: '[]', needs_review: 0 },
       { id: 'cursor', kind: 'cursor', display_name: 'Cursor', args_json: '[]', needs_review: 0 },
       { id: 'autonomous', kind: 'autonomous', display_name: 'Autonomous', args_json: '[]', needs_review: 0 },
-      { id: 'omp', kind: 'omp', display_name: 'Skitarii', args_json: '[]', needs_review: 0 }
+      { id: 'omp', kind: 'omp', display_name: 'Skitarii', args_json: '[]', needs_review: 0 },
+      { id: 'antigravity', kind: 'antigravity', display_name: 'Antigravity', args_json: '[]', needs_review: 0 }
     ])
   })
 

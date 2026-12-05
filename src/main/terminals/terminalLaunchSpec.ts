@@ -304,12 +304,24 @@ function ompLaunch(context: KindContext): KindLaunch {
   }
 }
 
+/** Antigravity: a fresh `agy` in the folder with the first prompt pasted in; the app cannot read its session to resume it. */
+function antigravityLaunch(context: KindContext): KindLaunch {
+  return {
+    args: [],
+    pasteFirst: firstPrompt(context, context.sessionStarted),
+    kickoffIn: routeOf(kickoffFor(context, context.sessionStarted), 'paste'),
+    sessionId: null,
+    resumed: false
+  }
+}
+
 const KIND_LAUNCHES: Record<AgentView['kind'], (context: KindContext) => KindLaunch> = {
   claude: claudeLaunch,
   autonomous: autonomousLaunch,
   codex: codexLaunch,
   cursor: cursorLaunch,
   omp: ompLaunch,
+  antigravity: antigravityLaunch,
   custom: customLaunch
 }
 

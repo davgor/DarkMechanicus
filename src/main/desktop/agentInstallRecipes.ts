@@ -31,7 +31,7 @@ import { posix, win32 } from 'node:path'
 import type { BuiltInAgentKind } from '../../shared/desktop/api'
 
 /** The built-in kinds with a recipe (`downloadable` in their definitions); Autonomous has its own managed installer. */
-export const DOWNLOADABLE_AGENT_KINDS = ['claude', 'codex', 'cursor', 'omp'] as const satisfies readonly BuiltInAgentKind[]
+export const DOWNLOADABLE_AGENT_KINDS = ['claude', 'codex', 'cursor', 'omp', 'antigravity'] as const satisfies readonly BuiltInAgentKind[]
 
 export type DownloadableAgentKind = (typeof DOWNLOADABLE_AGENT_KINDS)[number]
 
@@ -133,6 +133,7 @@ const OMP_FAILURE_HINTS: readonly FailureHint[] = [
 const CLAUDE_NOTE =
   "Anthropic's installer checks the download against the SHA-256 in its release manifest, then keeps Claude Code up to date in the background."
 const CURSOR_NOTE = 'Cursor publishes no checksum for this installer, so it cannot be verified before it runs.'
+const ANTIGRAVITY_NOTE = 'Google publishes no checksum for this installer, so it cannot be verified before it runs.'
 
 const claudeLayout = (join: typeof win32.join, exe: string) => (env: InstallEnvironment): InstallLayout => ({
   executables: [join(env.homeDir, '.local', 'bin', exe)],
@@ -170,10 +171,20 @@ function ompLayout(env: InstallEnvironment, platform: InstallPlatform): InstallL
   return { executables: [posix.join(bin, 'omp')], folders: [bin, posix.join(env.homeDir, '.omp')] }
 }
 
+function antigravityLayout(env: InstallEnvironment, platform: InstallPlatform): InstallLayout {
+  if (platform === 'win32') {
+    const bin = win32.join(env.localAppData, 'agy', 'bin')
+    return { executables: [win32.join(bin, 'agy.exe')], folders: [bin] }
+  }
+  const bin = posix.join(env.homeDir, '.local', 'bin')
+  return { executables: [posix.join(bin, 'agy')], folders: [bin] }
+}
+
 const OMP_DOCS = 'https://github.com/can1357/oh-my-pi'
 const CLAUDE_DOCS = 'https://code.claude.com/docs/en/setup'
 const CODEX_DOCS = 'https://github.com/openai/codex'
 const CURSOR_DOCS = 'https://cursor.com/docs/cli/installation'
+const ANTIGRAVITY_DOCS = 'https://antigravity.google/docs/getting-started'
 
 /** Autonomous has no recipe: it is installed and updated by its own managed installer, so the app never downloads it. */
 const RECIPES: Record<DownloadableAgentKind, Record<InstallPlatform, RecipeSpec>> = {
@@ -273,6 +284,28 @@ const RECIPES: Record<DownloadableAgentKind, Record<InstallPlatform, RecipeSpec>
       failureHints: OMP_FAILURE_HINTS,
       notes: OMP_NOTES,
       layout: (env) => ompLayout(env, 'darwin')
+    }
+  },
+  antigravity: {
+    // Docs: `irm https://antigravity.google/cli/install.ps1 | iex` and `curl -fsSL https://antigravity.google/cli/install.sh | sh`.
+    // Windows: %LOCALAPPDATA%\agy\bin\agy.exe; macOS: ~/.local/bin/agy.
+    win32: {
+      docsUrl: ANTIGRAVITY_DOCS,
+      scriptUrl: 'https://antigravity.google/cli/install.ps1',
+      integrity: NO_PUBLISHED_CHECKSUM,
+      interpreter: 'powershell',
+      env: {},
+      notes: [ANTIGRAVITY_NOTE, WINDOWS_PATH_NOTE],
+      layout: (env) => antigravityLayout(env, 'win32')
+    },
+    darwin: {
+      docsUrl: ANTIGRAVITY_DOCS,
+      scriptUrl: 'https://antigravity.google/cli/install.sh',
+      integrity: NO_PUBLISHED_CHECKSUM,
+      interpreter: '/bin/bash',
+      env: {},
+      notes: [ANTIGRAVITY_NOTE, UNIX_PATH_NOTE],
+      layout: (env) => antigravityLayout(env, 'darwin')
     }
   }
 }

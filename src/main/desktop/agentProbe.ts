@@ -90,7 +90,9 @@ const LINE_MATCHERS: Record<BuiltInAgentKind, LineMatcher> = {
   // `Autonomous 0.79.0 · darwin-arm64 · OMP 18.11.2` (docs/reports/autonomous-acp.md); the first version on it is Autonomous's own.
   autonomous: (line) => /^Autonomous \d/.test(line),
   // `omp/18.16.0` (docs/reports/omp-cli.md, section 2). `omp --help` starts `omp v18.16.0`, which is not a version line.
-  omp: (line) => OMP_VERSION_LINE.test(line)
+  omp: (line) => OMP_VERSION_LINE.test(line),
+  // `agy --version` prints the bare version (`1.5.24`), its only output line.
+  antigravity: (line) => /^\d+\.\d+\.\d+$/.test(line)
 }
 
 /** The first output line that names the CLI, with the version found on it, or null for a stranger. */

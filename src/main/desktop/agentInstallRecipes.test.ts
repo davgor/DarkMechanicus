@@ -37,7 +37,8 @@ const SOURCES: Record<DownloadableAgentKind, Record<InstallPlatform, string>> = 
     darwin: 'https://github.com/openai/codex/releases/latest/download/install.sh'
   },
   cursor: { win32: 'https://cursor.com/install?win32=true', darwin: 'https://cursor.com/install' },
-  omp: { win32: 'https://omp.sh/install.ps1', darwin: 'https://omp.sh/install' }
+  omp: { win32: 'https://omp.sh/install.ps1', darwin: 'https://omp.sh/install' },
+  antigravity: { win32: 'https://antigravity.google/cli/install.ps1', darwin: 'https://antigravity.google/cli/install.sh' }
 }
 
 /** The hosts each vendor's own documentation lives on: a recipe must cite one of them. */
@@ -45,7 +46,8 @@ const DOC_HOSTS: Record<DownloadableAgentKind, string[]> = {
   claude: ['code.claude.com'],
   codex: ['github.com', 'developers.openai.com'],
   cursor: ['cursor.com'],
-  omp: ['github.com']
+  omp: ['github.com'],
+  antigravity: ['antigravity.google']
 }
 
 describe('every kind has a recipe for Windows and macOS on both processors', () => {

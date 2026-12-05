@@ -60,5 +60,6 @@ export const HOST_USAGE_SUPPORT: Readonly<Record<BuiltInAgentKind, HostUsageSupp
     detail: 'The in-app Codex chat does not know its rollout file; relay its token_count totals over MCP.'
   },
   cursor: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Cursor Agent writes no token usage.' },
-  autonomous: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Autonomous exposes no usage to Dark Mechanicus.' }
+  autonomous: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Autonomous exposes no usage to Dark Mechanicus.' },
+  antigravity: { tokens: 'unavailable', activeTime: 'unavailable', detail: 'Antigravity exposes no usage through agy.' }
 }
