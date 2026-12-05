@@ -2,14 +2,15 @@
  * DM-938: the isolated branches a generated sprint learning card codifies guardrails on, and the read-only Git
  * verification of the manifests its submission names, modeled on `incrementVerify.ts`.
  *
- * Every affected repository's branch is `learnings/<cardKey>/<repo|root>`, rooted at the completed increment commit
- * the card's link row recorded (`sprint_learning_cards.bases_json`), so a retry of the card, a replayed claim or a
- * reclaim after a lost token always names the same branch. Verification only asks Git (`commitParents`,
- * `isAncestor`, `branchCommit`): it never merges, checks out or writes a ref.
+ * Every affected repository's branch is `learnings/<claim-time cardKey>/<repo|root>`, rooted at the completed
+ * increment commit the card's link row recorded (`sprint_learning_cards.bases_json`). Re-keying the card never
+ * moves a branch that has already been issued. Verification only asks Git: it never merges, checks out or writes a ref.
  */
 import type { LearningBranchManifest, VerifiedLearningManifest } from '../../shared/domain/kanban'
 import type { SprintLearningCardView } from '../../shared/domain/learnings'
 import { contentHash } from '../canonical'
+import type { Db } from '../db/database'
+import { createdKey, storedMoves } from '../repo/kanbanKeys'
 import type { GitAdapter } from '../repo/types'
 
 type Check = VerifiedLearningManifest['checks'][number]
@@ -28,6 +29,35 @@ function repoSegment(repo: string | null): string {
   if (repo === null) return 'root'
   const safe = repo.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/\.{2,}/g, '.').replace(/^[.-]+|[.-]+$/g, '').replace(/\.lock$/i, '-lock')
   return safe === '' ? 'repo' : safe
+}
+
+/** The namespace actually issued to this attempt, never the key the submitter put in a manifest. */
+export function assignedLearningKey(db: Db, cardId: string, current: string, attemptId: string | undefined): string {
+  if (attemptId === undefined) return current
+  const claimed = db.get<{ key: string | null }>(
+    "SELECT json_extract(payload_json, '$.learningKey') AS key FROM kanban_events WHERE card_id = ? AND attempt_id = ? AND kind = 'claimed'",
+    cardId, attemptId
+  )
+  if (claimed?.key != null) return claimed.key
+  const moves = storedMoves(db, cardId)
+  if (moves.length === 0) return current
+  // Legacy local claims logged the issued key in a workspace event rather than the portable claim.
+  const local = db.get<{ key: string }>(
+    `SELECT json_extract(payload_json, '$.key') AS key FROM events WHERE kind = 'kanban.claimed'
+     AND json_extract(payload_json, '$.attemptId') = ? AND json_extract(payload_json, '$.cardId') = ? ORDER BY seq DESC LIMIT 1`,
+    attemptId, cardId
+  )
+  if (local?.key) return local.key
+  // An imported submission also carries the branch verified at submission. Only take its key
+  // if this card held it; the verifier still checks the exact branch in every repository against Git.
+  const submitted = db.get<{ branch: string | null }>(
+    `SELECT json_extract(evidence_json, '$.learning.manifests[0].branch') AS branch FROM kanban_attempts
+     WHERE card_id = ? AND id = ? AND json_extract(evidence_json, '$.learning.manifests[0].passed') = 1`, cardId, attemptId
+  )
+  const key = submitted?.branch?.split('/')[1]
+  if (key && moves.some((move) => move.from === key || move.to === key)) return key
+  // Imported, never submitted, and no local event: legacy claims predate portable re-keys.
+  return createdKey(current, moves)
 }
 
 /** The deterministic isolated branch of one card in one repository. */

@@ -19,7 +19,7 @@ import { collectLearningEvidence } from '../learningEvidence'
 import { getStagedLearningDrafts } from '../learningPublication'
 import { verifyLearningManifests } from '../learningBranches'
 import { claimKanbanCard, failKanbanCard, playKanbanCard, submitKanbanCard } from './attempts'
-import { createKanbanCard, getKanbanCard } from './cards'
+import { createKanbanCard, getKanbanCard, recordCardEvent } from './cards'
 import { buildKanbanEventRecord, kanbanEventRecord } from '../../repo/portable'
 
 const EPIC = 'epic/x'
@@ -221,6 +221,46 @@ describe('learning card packet across repositories and claims', () => {
 })
 
 describe('learning card submission', () => {
+  it('accepts only the branch issued to a legacy attempt, even after a re-key', async () => {
+    const w = world()
+    const packet = claimKanbanCard(w.orchestrator, { cardId: learningCard(w) })
+    const db = w.desktop.db
+    db.run("UPDATE kanban_events SET payload_json = json_remove(payload_json, '$.learningKey') WHERE attempt_id = ? AND kind = 'claimed'", packet.attemptId)
+    const newKey = 'DM-98'
+    db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', newKey, packet.cardId)
+    recordCardEvent(w.desktop, { id: packet.cardId, key: newKey }, { kind: 'rekeyed', payload: { from: packet.key, to: newKey } })
+    const manifests = codify(w, packet)
+    const repo = w.repos[0] as Repo
+    const original = manifests[0] as LearningBranchManifest
+    const wrong = { ...original, branch: `learnings/${newKey}/root` }
+    repo.repo.git('branch', wrong.branch, original.commit)
+    expect((await refusal(submitCommand(w, packet, completeLearning(packet, [wrong])))).message).toContain(original.branch)
+    const view = await submitCommand(w, packet, completeLearning(packet, manifests))
+    expect(view.evidence?.learning?.manifests).toMatchObject([{ branch: original.branch, passed: true }])
+  })
+
+  it('uses the effective key for a first claim and reuses the issued branches on a reclaim after another move', async () => {
+    const w = world()
+    const cardId = learningCard(w)
+    const card = getKanbanCard(w.desktop, { cardId })
+    recordCardEvent(w.desktop, card, { kind: 'rekeyed', payload: { from: card.key, to: 'DM-97' } })
+    w.desktop.db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', 'DM-97', cardId)
+    const packet = claimKanbanCard(w.orchestrator, { cardId })
+    expect(packet.learning?.branches[0]?.branch).toBe('learnings/DM-97/root')
+    const claim = w.desktop.db.get<{ id: string }>("SELECT id FROM kanban_events WHERE kind = 'claimed' AND attempt_id = ?", packet.attemptId)!
+    expect(kanbanEventRecord.parse(buildKanbanEventRecord(w.desktop.db, claim.id)).payload).toMatchObject({ learningKey: 'DM-97' })
+    w.desktop.db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', 'DM-98', cardId)
+    recordCardEvent(w.desktop, { id: cardId, key: 'DM-98' }, { kind: 'rekeyed', payload: { from: 'DM-97', to: 'DM-98' } })
+    w.desktop.db.run("DELETE FROM events WHERE kind = 'kanban.claimed'")
+    expect(getKanbanCard(w.desktop, { cardId }).learning?.branches[0]?.branch).toBe('learnings/DM-97/root')
+    failKanbanCard(w.orchestrator, { attemptId: packet.attemptId, reason: 'Lost the claim token.' })
+    const retry = claimKanbanCard(w.orchestrator, { cardId })
+    expect(retry.key).toBe('DM-98')
+    expect(retry.learning?.branches).toEqual(packet.learning?.branches)
+    const view = await submitCommand(w, retry, completeLearning(retry, codify(w, retry)))
+    expect(view.evidence?.learning?.manifests).toMatchObject([{ branch: 'learnings/DM-97/root', passed: true }])
+  })
+
   it('verifies the manifests read-only, stages the drafts and moves the card to Ready for review', async () => {
     const w = world(['api', 'web'])
     const packet = claimKanbanCard(w.orchestrator, { cardId: learningCard(w) })

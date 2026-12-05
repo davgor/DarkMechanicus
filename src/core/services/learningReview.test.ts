@@ -7,9 +7,10 @@ import type { LearningIntegrationManifest } from '../../shared/domain/learnings'
 import type { LearningIntegrationPlan } from '../../shared/git/learningIntegration'
 import { integrationManifest, LEARNING_SOURCE, publishLearning } from '../../test/learningFixtures'
 import { idOf } from '../../test/repoFixtures'
-import { createTestCtx, type TestCtx } from '../../test/testContext'
+import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { contentHash } from '../canonical'
-import { createKanbanCard, getKanbanCard } from './kanban/cards'
+import { claimKanbanCard, playKanbanCard } from './kanban/attempts'
+import { createKanbanCard, getKanbanCard, recordCardEvent } from './kanban/cards'
 import { getLearning, listLearnings, replaceLearning } from './learnings'
 
 const BASE = 'a'.repeat(40)
@@ -78,6 +79,21 @@ describe('the learning review section of a Kanban card', () => {
     const ctx = createTestCtx({ role: 'desktop' })
     const card = createKanbanCard(ctx, { title: 'Fix the flaky upload test' })
     expect(getKanbanCard(ctx, { cardId: card.id })).not.toHaveProperty('learning')
+  })
+
+  it('shows the assigned branches of an imported legacy claim with no submission or local claim log', () => {
+    const ctx = createTestCtx({ role: 'desktop' })
+    const { cardId, key } = linkCard(ctx)
+    playKanbanCard(ctx, { cardId })
+    const packet = claimKanbanCard(withRole(ctx, 'orchestrator'), { cardId })
+    ctx.db.run("UPDATE kanban_events SET payload_json = json_remove(payload_json, '$.learningKey') WHERE kind = 'claimed'")
+    ctx.db.run("DELETE FROM events WHERE kind = 'kanban.claimed'")
+    const expected = packet.learning?.branches.map(({ branch }) => branch)
+    const branches = () => getKanbanCard(ctx, { cardId }).learning?.branches.map(({ branch }) => branch)
+    expect(branches()).toEqual(expected)
+    recordCardEvent(ctx, { id: cardId, key }, { kind: 'rekeyed', payload: { from: key, to: 'DM-99' } })
+    ctx.db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', 'DM-99', cardId)
+    expect(branches()).toEqual([`learnings/${key}/api`, `learnings/${key}/web`])
   })
 
   it('shows provenance and each isolated branch before any integration or publication', () => {

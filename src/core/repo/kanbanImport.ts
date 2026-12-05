@@ -661,6 +661,7 @@ interface MoveContext {
   now: string
   clock: Clock
   machineId: string
+  keyPrefix: string
 }
 
 /** What applying cards needs besides the database. */
@@ -716,7 +717,7 @@ function settleKey(db: Db, card: { id: string; createdAt: string; key: string },
   if (holder === undefined) {
     return card.key
   }
-  const fresh = nextProjectKey(db, apply.staged)
+  const fresh = nextProjectKey(db, apply.keyPrefix, apply.staged)
   if ((holder.created_at.localeCompare(card.createdAt) || holder.id.localeCompare(card.id)) < 0) {
     return fresh
   }
@@ -782,7 +783,7 @@ export function cardsOnTicketKeys(db: Db): { id: string; key: string }[] {
 export function yieldTicketKeys(db: Db, context: MoveContext): string[] {
   const cards = cardsOnTicketKeys(db)
   for (const card of cards) {
-    moveHeldCard(db, { cardId: card.id, from: card.key, to: nextProjectKey(db) }, context)
+    moveHeldCard(db, { cardId: card.id, from: card.key, to: nextProjectKey(db, context.keyPrefix) }, context)
   }
   return cards.map((card) => card.id)
 }

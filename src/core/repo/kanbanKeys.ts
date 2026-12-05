@@ -84,6 +84,6 @@ export function keyPrefix(db: Db): string {
 }
 
 /** The next free key of the project's sequence: above every key it has handed out, and above `taken`. */
-export function nextProjectKey(db: Db, taken: Iterable<string> = []): string {
-  return `${keyPrefix(db)}-${maxKeyNumber([...allProjectKeys(db), ...taken]) + 1}`
+export function nextProjectKey(db: Db, prefix = keyPrefix(db), taken: Iterable<string> = []): string {
+  return `${prefix}-${maxKeyNumber([...allProjectKeys(db), ...taken]) + 1}`
 }

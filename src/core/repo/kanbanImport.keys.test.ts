@@ -18,10 +18,10 @@ interface Machine {
   machineId: string
 }
 
-/** The computer that starts the project, whose keys are `DM-n`. */
-function machineA(): Machine {
+/** The computer that starts the project. */
+function machineA(keyPrefix = 'DM'): Machine {
   const env = createRepoEnv()
-  initializeRepository({ layout: env.layout, fs: env.fs, ids: createSequentialIds(), clock: env.clock }, { name: 'Demo', keyPrefix: 'DM' })
+  initializeRepository({ layout: env.layout, fs: env.fs, ids: createSequentialIds(), clock: env.clock }, { name: 'Demo', keyPrefix })
   const machineId = 'mc_0000000000000000000000000a'
   return { env, s: kanbanSessions(env, { machineId }), machineId }
 }
@@ -83,6 +83,25 @@ function boardKeys(target: Machine): Record<string, string> {
 function unique(keys: Record<string, string>): boolean {
   return new Set(Object.values(keys)).size === Object.keys(keys).length
 }
+
+it('uses the portable prefix for both card/card and card/ticket moves on the first import', () => {
+  const a = machineA('ABC')
+  const b = machine(1)
+  const fresh = machine(2)
+  reconcile(a)
+  pull(a, b)
+  const first = createKanbanCard(a.s.desktop, { title: 'First offline' })
+  b.env.clock.advanceSeconds(60)
+  const later = createKanbanCard(b.s.desktop, { title: 'Later offline' })
+  expect([first.key, later.key]).toEqual(['ABC-1', 'ABC-1'])
+  const ticket = makeTicket(1, { key: first.key })
+  saveRevision(a.env, { epicId: idOf('epic', 1), revisionId: idOf('revision', 1), number: 1, bundle: makeBundle([[1]], [], { tickets: [ticket] }) })
+  flush(a.env)
+  copyTracked(a.env, fresh.env)
+  copyCards(b, fresh, [later.id])
+  expect(problems(reconcile(fresh))).toEqual([])
+  expect(boardKeys(fresh)).toEqual({ [first.id]: 'ABC-3', [later.id]: 'ABC-2' })
+})
 
 describe('a card arriving with a key a card made here holds', () => {
   it('imports both: the card created first keeps the key, and the later one moves above every key', () => {

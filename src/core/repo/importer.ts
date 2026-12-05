@@ -1901,7 +1901,7 @@ function applyKanban(apply: RecordApply, context: ApplyContext): void {
   const { deps, applied, now } = apply
   const { kanban } = context
   applied.rejected.push(...kanban.rejected)
-  const cardApply = { now, clock: deps.clock, machineId: deps.machineId, staged: stagedKeys(kanban) }
+  const cardApply = { now, clock: deps.clock, machineId: deps.machineId, keyPrefix: context.project.keyPrefix, staged: stagedKeys(kanban) }
   for (const card of kanban.cards) {
     const record = guardedRecord(deps.layout, 'kanban_card', card.cardId, { related: [...card.events, ...card.syncedEvents].map((event) => event.eventId) })
     if (applyRecord(apply, record, { path: card.path, write: () => applyCard(deps.db, card, cardApply) }) === 'applied' &&

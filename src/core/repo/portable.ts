@@ -737,7 +737,7 @@ export const kanbanEventRecord = z.discriminatedUnion('kind', [
       attachments: z.array(attachmentRef).max(LIMITS.attachmentsPerRecord)
     })
   ),
-  attemptEvent('claimed', { machineId: idOf('machine'), leaseExpiresAt: isoTime }),
+  attemptEvent('claimed', { machineId: idOf('machine'), leaseExpiresAt: isoTime, learningKey: ticketKey.optional() }),
   attemptEvent('running', {}),
   attemptEvent('submitted', { outputs: attemptOutputs, evidence: attemptEvidence }),
   attemptEvent('failed', { reason: shortText }),

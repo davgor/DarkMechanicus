@@ -168,7 +168,7 @@ export function cardView(ctx: Ctx, cardId: string): KanbanCardView {
   const row = loadSummaryRow(ctx, cardId)
   const attempts = ctx.db.all<AttemptRow>('SELECT * FROM kanban_attempts WHERE card_id = ? ORDER BY number', cardId)
   const attachments = cardAttachments(ctx, cardId)
-  const learning = learningReviewOf(ctx, cardId)
+  const learning = learningReviewOf(ctx, cardId, attempts.at(-1)?.id)
   return {
     ...toSummaryView(row),
     ...effectiveTicket({ body: row.body, acceptanceCriteria: parseJson<TicketCriterion[]>(row.acceptance_criteria_json, []) },

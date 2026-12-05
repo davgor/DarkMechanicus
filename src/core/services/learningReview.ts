@@ -15,7 +15,7 @@ import type {
 import type { LearningIntegrationPlan } from '../../shared/git/learningIntegration'
 import type { Ctx } from '../context'
 import { parseJson } from '../db/database'
-import { learningBranchName } from './learningBranches'
+import { assignedLearningKey, learningBranchName } from './learningBranches'
 
 type LearningIncrementBase = SprintLearningCardView['bases'][number]
 
@@ -95,13 +95,14 @@ function publishedIntegration(ctx: Ctx, cardId: string): LearningIntegrationSumm
  * The review section of a sprint learning card: its immutable link (provenance, snapshot, isolated branches), its
  * newest integration and its publication. Null for an ordinary card, whose view never carries the section.
  */
-export function learningReviewOf(ctx: Ctx, cardId: string): KanbanLearningReviewView | null {
+export function learningReviewOf(ctx: Ctx, cardId: string, attemptId: string | undefined): KanbanLearningReviewView | null {
   const link = ctx.db.get<LinkRow>(
     `SELECT c.key, l.run_id, l.sprint_id, l.report_id, l.revision_id, l.checkpoint_id, l.evidence_hash, l.snapshot_json, l.bases_json
      FROM sprint_learning_cards l JOIN kanban_cards c ON c.id = l.card_id WHERE l.card_id = ?`,
     cardId
   )
   if (link === undefined) return null
+  const branchKey = assignedLearningKey(ctx.db, cardId, link.key, attemptId)
   const publication = ctx.db.get<PublicationRow>(
     'SELECT attempt_id, drafts_hash, record_ids_json, published_at FROM learning_publications WHERE card_id = ?',
     cardId
@@ -117,7 +118,7 @@ export function learningReviewOf(ctx: Ctx, cardId: string): KanbanLearningReview
     branches: parseJson<LearningIncrementBase[]>(link.bases_json, []).map((base) => ({
       repo: base.repo,
       base: { branch: base.branch, commit: base.commit, attemptId: base.attemptId },
-      branch: learningBranchName(link.key, base.repo)
+      branch: learningBranchName(branchKey, base.repo)
     })),
     integration: latestIntegration(ctx, cardId),
     publication:
