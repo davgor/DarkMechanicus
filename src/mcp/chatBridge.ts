@@ -37,6 +37,7 @@ export interface BridgeTool {
   call: (args: unknown, signal: AbortSignal) => Promise<ToolResult>
 }
 
+const RECOVERY_TOOL_NAME = 'recover_tooling'
 const OPTIONAL = new WeakSet<object>()
 
 /** The extension's schema builders as plain JSON Schema, so a tool keeps the extension's exact parameters. */
@@ -53,7 +54,9 @@ export const JSON_SCHEMA_TYPES: TypeBuilder = {
     const optional = { ...(schema as object) }
     OPTIONAL.add(optional)
     return optional
-  }
+  },
+  Null: () => ({ type: 'null' }),
+  Union: (schemas) => ({ anyOf: schemas })
 }
 
 /** An extension tool as the bridge serves it: its name, description and parameters, run with the request's signal. */
@@ -66,12 +69,12 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
   }
 }
 
-/** The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, and the human-wait tools, all with the extension's names, limits and results. */
+/** The registry: `dm_call` over `client`, for a mailbox holder the five mail tools, `recover_tooling` over the control pipe, and the human-wait tools, all with the extension's names, limits and results. */
 export function bridgeTools(client: DmClient, deps: DmClientDeps, mailbox = false, summon = false): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
   return [
-    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
+    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME || tool.name === RECOVERY_TOOL_NAME || (mailbox && (MAIL_TOOL_NAMES as readonly string[]).includes(tool.name))).map(fromExtension),
     ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES }),
     ...(summon ? summonTools(deps, JSON_SCHEMA_TYPES).map((tool) => fromExtension(tool as unknown as MailToolDefinition)) : [])
   ]
