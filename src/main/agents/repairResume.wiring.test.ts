@@ -5,6 +5,7 @@
  * session through the persisted incident guard, sends the fixed restart text once, and a caller message still reaches it.
  */
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { NamingOperationContext } from '../naming/controlPipe'
@@ -41,8 +42,19 @@ type Rig = ReturnType<typeof agentChatRig>
 const userTurns = (r: Rig, chat: ChatRecord): string[] =>
   r.store.readTranscript(chat)!.items.filter(item => item.kind === 'user_message').map(item => item.text)
 
+type Kind = 'claude' | 'omp' | 'antigravity'
+
+/** The later launch resumed `session`: on argv for Claude and OMP, over `session/resume` for agy (its FAKE_AGENT_CONTROL_LOG). */
+function expectResumed(r: Rig, kind: Kind, session: string): void {
+  if (kind !== 'antigravity') { expect(launchesOf(r.env, kind)[1]!.argv.slice(-2)).toEqual(['--resume', session]); return }
+  const received: Array<{ frame: { method?: string; params?: { sessionId?: string } } }> = readFileSync(r.env.FAKE_AGENT_CONTROL_LOG!, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
+  const frames = received.map(entry => entry.frame)
+  expect(frames.filter(frame => frame.method === 'session/new')).toHaveLength(1)
+  expect(frames.filter(frame => frame.method === 'session/resume').map(frame => frame.params!.sessionId)).toEqual([session])
+}
+
 /** The open incident an escalate left behind: card filed, repair chat created and started, caller still open. */
-function seedIncident(r: Rig, kind: 'claude' | 'omp') {
+function seedIncident(r: Rig, kind: Kind) {
   const caller = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'orchestrator', allowSave: false, title: 'Epic Magos' })
   const repair = r.store.createChat({ folder: r.repo, agent: kind, model: null, role: 'orchestrator', allowSave: false, surface: 'gui',
     cardId: 'kc_repair', repairIncidentId: 'ti_restart', firstPrompt: KICKOFF })
@@ -71,11 +83,12 @@ function appBroker(r: Rig, sessions: () => AgentChatSessions): ToolingRecoveryBr
 const chatContext = (chat: ChatRecord) => ({ binding: { grantId: 'gr_chat', folder: chat.folder, chatId: chat.id, ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }), generation: 'after-restart', signal: new AbortController().signal, assertCurrent() {} },
   signal: new AbortController().signal, deadline: Infinity, remainingMs: () => 1000, assertActive() {}, publish: (fn: () => void) => fn() }) as NamingOperationContext
 
-for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GUI chat after an app restart`, () => {
+for (const kind of ['claude', 'omp', 'antigravity'] as const) describe(`a ${kind} Techmarine GUI chat after an app restart`, () => {
   it('resumes its same session with its earlier transcript, the fixed restart text once, and a caller message after it', async () => {
     let broker: ToolingRecoveryBroker | undefined
     const r = agentChatRig(kind, { assertRecoveryLaunch: async chat => broker!.assertLaunch(chat, undefined) })
     rigs.push(r)
+    r.env.FAKE_AGENT_CONTROL_LOG = join(r.root, 'agy-frames.jsonl')
     const { caller, repair } = seedIncident(r, kind)
     let sessions: AgentChatSessions = r.sessions
 
@@ -99,9 +112,9 @@ for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GU
     const restart = '[App restarted: continue Techmarine repair ti_restart on card kc_repair; read recover_tooling status first]'
     expect(logs).toEqual([`Repair resume sent incident ti_restart's Techmarine chat ${repair.id} the restart message.`])
     expect(createRecoveryStore({ userData: r.userData }).get('ti_restart')).toMatchObject({ startup: 'running', problem: null, closed: null })
-    const launches = launchesOf(r.env, kind)
+    const launches = launchesOf(r.env, kind === 'antigravity' ? 'acp' : kind)
     expect(launches).toHaveLength(2)
-    expect(launches[1]!.argv.slice(-2)).toEqual(['--resume', session])
+    expectResumed(r, kind, session)
     expect(r.store.getChat(repair)!.sessionId).toBe(session)
     expect(userTurns(r, repair)).toEqual([KICKOFF, restart])
 
@@ -114,6 +127,6 @@ for (const kind of ['claude', 'omp'] as const) describe(`a ${kind} Techmarine GU
     expect(turns).toHaveLength(3)
     expect(turns.slice(0, 2)).toEqual([KICKOFF, restart])
     expect(turns[2]).toContain('Caller data after the restart')
-    expect(launchesOf(r.env, kind)).toHaveLength(2)
+    expect(launchesOf(r.env, kind === 'antigravity' ? 'acp' : kind)).toHaveLength(2)
   })
 })

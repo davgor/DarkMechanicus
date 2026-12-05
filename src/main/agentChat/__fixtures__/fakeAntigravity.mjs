@@ -3,8 +3,12 @@
  * (synthetic ones included). Offline: it never contacts Google and reads no credential. A prompt picks its golden by
  * the scenario name written in the text (`turn_text`, `approval_allow`, ...), like `fakeCodex.mjs`; `turn_text` otherwise.
  * Requests answer with the id the client sent; every other golden line goes out unchanged.
+ * `session/cancel`, or a `cancelled` reply to a held request, ends the running turn as the `cancel` golden ends it.
+ * With FAKE_AGENT_SIGNED_OUT=1 a session start is refused with the `auth_required` golden's -32000 error. With
+ * FAKE_AGENT_CONTROL_LOG, every frame received is recorded there as the client sent it. A `[crash]` prompt writes a
+ * stderr line (holding the launch's DM_SESSION_TOKEN, so a test sees it masked) and exits 3.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -61,6 +65,9 @@ function scenarioIn(text) {
 
 const promptText = (params) => (Array.isArray(params?.prompt) ? params.prompt : []).map((block) => (block?.type === 'text' ? block.text : '')).join('\n')
 
+/** A client reply that cancels the agent's request: a permission's `cancelled` outcome or an elicitation's `cancel`. */
+const cancelsRequest = (message) => message.result?.outcome?.outcome === 'cancelled' || message.result?.action === 'cancel'
+
 /** The `acp` run: start it with `antigravityRun`. */
 class FakeAcp {
   constructor(write) {
@@ -69,6 +76,7 @@ class FakeAcp {
     this.queue = []
     this.waitingOn = null
     this.promptId = null
+    /** The client's id of the running `session/prompt`; null while no turn runs. */
     this.currentId = null
   }
 
@@ -82,6 +90,7 @@ class FakeAcp {
       const line = this.queue.shift()
       if (isResponse(line.value) && line.value.id === this.promptId) {
         this.reply(this.currentId, line.value)
+        this.currentId = null
         continue
       }
       this.write(line.raw)
@@ -89,19 +98,32 @@ class FakeAcp {
     }
   }
 
-  /** A client reply to the agent's own request resumes the paused turn. */
+  /** Ends the running turn as the `cancel` golden's prompt response ends it; nothing when no turn runs. */
+  cancelTurn() {
+    if (this.currentId === null) return
+    this.queue = []
+    this.waitingOn = null
+    this.reply(this.currentId, answerFor('cancel', 'session/prompt'))
+    this.currentId = null
+  }
+
+  /** A client reply to the agent's own request resumes the paused turn, or ends it when the reply cancels the request. */
   receiveReply(message) {
     if (message.id === undefined || message.id !== this.waitingOn) return
+    if (cancelsRequest(message)) { this.cancelTurn(); return }
     this.waitingOn = null
     this.drain()
   }
 
   receive(message) {
     if (message === null || typeof message !== 'object') return
+    if (process.env.FAKE_AGENT_CONTROL_LOG) appendFileSync(process.env.FAKE_AGENT_CONTROL_LOG, `${JSON.stringify({ pid: process.pid, at: Date.now(), frame: message })}\n`)
     if (message.method === undefined) {
       this.receiveReply(message)
     } else if (message.id !== undefined) {
       this.receiveRequest(message)
+    } else if (message.method === 'session/cancel') {
+      this.cancelTurn()
     }
   }
 
@@ -115,13 +137,21 @@ class FakeAcp {
   }
 }
 
+/** The `auth_required` golden's -32000 refusal when FAKE_AGENT_SIGNED_OUT=1; null otherwise. */
+const signedOut = () => (process.env.FAKE_AGENT_SIGNED_OUT === '1' ? answerFor('auth_required', 'session/prompt') : null)
+
+/** A `[crash]` prompt: one stderr line with the launch's grant token, then exit 3. */
+function crash() {
+  process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\n`, () => process.exit(3))
+}
+
 /** One handler per method the fake answers. */
 const REQUESTS = {
   initialize: (acp, id) => acp.reply(id, answerFor('init', 'initialize')),
-  'session/new': (acp, id) => acp.reply(id, answerFor('init', 'session/new')),
+  'session/new': (acp, id) => acp.reply(id, signedOut() ?? answerFor('init', 'session/new')),
   'session/resume': (acp, id, params) => {
     const unknown = params?.sessionId !== KNOWN_SESSION
-    acp.reply(id, answerFor(unknown ? 'resume_unknown' : 'resume', 'session/resume'))
+    acp.reply(id, signedOut() ?? answerFor(unknown ? 'resume_unknown' : 'resume', 'session/resume'))
   },
   'session/set_model': (acp, id) => acp.reply(id, { result: {} }),
   'session/close': (acp, id) => acp.reply(id, { result: {} }),
@@ -130,7 +160,9 @@ const REQUESTS = {
     acp.reply(id, { result: {} })
   },
   'session/prompt': (acp, id, params) => {
-    const turn = turnOf(scenarioIn(promptText(params)))
+    const text = promptText(params)
+    if (text.includes('[crash]')) { crash(); return }
+    const turn = turnOf(scenarioIn(text))
     acp.promptId = turn.promptId
     acp.currentId = id
     acp.queue = turn.lines

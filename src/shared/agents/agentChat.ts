@@ -1,7 +1,7 @@
 /** Structured CLI chat transport. Main owns launch details, identity and all pending prompts. */
 import { z } from 'zod'
 import type { CommandResult } from '../desktop/api'
-import { CHAT_IMAGE_MAX_BYTES, chatIdSchema, chatImageIdSchema, chatImageRefSchema, chatItemSchema, thinkingLevelSchema, type ChatImageRef } from './chat'
+import { CHAT_IMAGE_MAX_BYTES, chatIdSchema, chatImageIdSchema, chatImageRefSchema, chatItemSchema, chatPermissionModeSchema, thinkingLevelSchema, type ChatImageRef } from './chat'
 import { callsignSchema } from './callsign'
 import { agentIdSchema } from '../desktop/agentKinds'
 import type { ChatModelOption } from './models'
@@ -163,7 +163,13 @@ export const agentChatSnapshotSchema = z.strictObject({
    * A Skitarii chat's model (`provider/id`) and thinking level: as its live session last reported them (`get_state`, at
    * start and after each switch), else as its record stores them; null when neither names one.
    */
-  model: z.string().min(1).nullable().optional(), thinking: thinkingLevelSchema.nullable().optional()
+  model: z.string().min(1).nullable().optional(), thinking: thinkingLevelSchema.nullable().optional(),
+  /**
+   * An Antigravity chat's permission mode in effect: its live session's mode (an unattended chat stays `unattended`),
+   * else the mode its record asks for (`auto` when none); null when the live session reports a mode Dark Mechanicus
+   * does not know. Absent for every other kind.
+   */
+  mode: chatPermissionModeSchema.nullable().optional()
 })
 export type AgentChatSnapshot = z.infer<typeof agentChatSnapshotSchema>
 

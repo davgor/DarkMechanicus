@@ -30,6 +30,7 @@ import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminal
 import { writeCultRules } from '../cults/cultRules'
 import { OMP_WORKER_MODELS_ROLE, ompWorkerCatalogPath } from '../terminals/ompSession'
 import { parse } from 'yaml'
+import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
 
 /** The app logger the main process passes the Magos gate; neither the gate nor its runner imports one. */
 const log = { info: vi.fn<Console['info']>(), warn: vi.fn<Console['warn']>() }
@@ -39,7 +40,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
-function rig(kind: 'claude' | 'omp' | 'codex' = 'claude', overrides: Parameters<typeof agentChatRig>[1] = {}, fixture?: string) {
+function rig(kind: 'claude' | 'omp' | 'codex' | 'antigravity' = 'claude', overrides: Parameters<typeof agentChatRig>[1] = {}, fixture?: string) {
   const value = agentChatRig(kind, overrides, fixture)
   cleanups.push(value.cleanup)
   return value
@@ -2928,5 +2929,323 @@ describe('codex native GUI disposal ends the process tree', () => {
     await r.sessions.start(chat)
     await r.sessions.endAgent('codex')
     expect([treeAlive(log), r.revoked, r.sessions.isLive(chat)]).toEqual([[false, false], ['grant-1'], false])
+  })
+})
+
+type AcpFrame = { jsonrpc?: string; id?: number; method?: string; params?: Record<string, unknown>; result?: unknown }
+const acpFrames = (r: Rig): AcpFrame[] => r.writes.map(line => JSON.parse(line) as AcpFrame)
+const sentAcp = (r: Rig, method: string) => acpFrames(r).filter(frame => frame.method === method)
+const acpKinds = (r: Rig, chat: ChatRef) => r.store.readTranscript(chat)!.items.map(item => item.kind)
+const acpStatuses = (r: Rig, chat: ChatRef) => r.pushes.flatMap(event => event.type === 'status' && event.chatId === chat.id ? [event.status] : [])
+/** An Antigravity chat over the fake agy (`fakeAntigravity.mjs`); `patch` sets fields such as its permission mode. */
+function acpChat(r: Rig, patch: Partial<ChatRecord> = {}, fields: Partial<Parameters<Rig['store']['createChat']>[0]> = {}): ChatRecord {
+  const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui', ...fields })
+  return Object.keys(patch).length ? r.store.updateChat(chat, patch as Parameters<Rig['store']['updateChat']>[1]) : chat
+}
+/** The frames the fake agy received, per process, in arrival order (FAKE_AGENT_CONTROL_LOG). */
+function acpReceived(r: Rig): () => Array<{ pid: number; frame: AcpFrame }> {
+  const file = join(r.root, 'agy-frames.jsonl')
+  r.env.FAKE_AGENT_CONTROL_LOG = file
+  return () => existsSync(file) ? readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line) as { pid: number; frame: AcpFrame }) : []
+}
+const APPROVAL_TURN = 'Create approved.txt (approval_allow)'
+
+describe('antigravity native GUI start and resume', () => {
+  it('spawns agy acp, applies Auto once the session answers, runs the first message and stores the session id', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    const snapshot = await r.sessions.start(chat, { firstMessage: 'Think briefly about turn_text' })
+    expect(r.steps).toEqual(['auth', 'issue', 'spawn', 'bind'])
+    const launches = readFileSync(r.env.FAKE_AGENT_LOG!, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line)).filter(row => row.mode === 'acp')
+    expect(launches.map(row => row.argv)).toEqual([['acp']])
+    // The session/new answer is the init golden's (mode default, Auto offered): set_mode auto once, before the prompt.
+    expect(acpFrames(r).map(frame => frame.method)).toEqual(['initialize', 'session/new', 'session/set_mode', 'session/prompt'])
+    expect(sentAcp(r, 'session/set_mode')).toEqual([{ jsonrpc: '2.0', id: 3, method: 'session/set_mode', params: { sessionId: 'session-0001', modeId: 'auto' } }])
+    expect(sentAcp(r, 'session/prompt')[0].params).toEqual({ sessionId: 'session-0001', prompt: [{ type: 'text', text: 'Think briefly about turn_text' }] })
+    expect(snapshot).toMatchObject({ surface: 'gui', mode: 'auto' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    expect(acpStatuses(r, chat)).toEqual(['starting', 'idle', 'busy', 'idle'])
+    expect(r.store.readTranscript(chat)!.items.flatMap(item => item.kind === 'user_message' || item.kind === 'assistant_text' ? [item.text] : []))
+      .toEqual(['Think briefly about turn_text', 'Seven is the only prime number that is one less than a power of two.'])
+    expect(r.store.getChat(chat)).toMatchObject({ sessionId: 'session-0001', sessionStarted: true, kickoffSent: true })
+    // Antigravity gets no Claude settings or Skitarii files: its instructions go over the protocol.
+    expect(existsSync(join(r.userData, 'agents', 'settings', `${chat.id}.json`))).toBe(false)
+    expect(existsSync(join(r.userData, 'agents', 'omp', chat.id))).toBe(false)
+    expect(sentAcp(r, 'session/new')[0].params).toMatchObject({ cwd: r.repo, mcpServers: [], _meta: { antigravity: { systemPrompt: { append: expect.stringContaining('Dark Mechanicus') } } } })
+  })
+
+  it('resumes the stored session on the next send: session/resume with its id, then the prompt', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), received = acpReceived(r)
+    await r.sessions.start(chat)
+    await r.sessions.stop(chat)
+    expect(r.sessions.snapshot(chat).status).toBe('exited')
+    await r.sessions.send(chat, { text: 'Again, turn_text' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    const pids = [...new Set(received().map(entry => entry.pid))]
+    expect(pids).toHaveLength(2)
+    const second = received().filter(entry => entry.pid === pids[1]).map(entry => entry.frame)
+    expect(second.map(frame => frame.method)).toEqual(['initialize', 'session/resume', 'session/set_mode', 'session/prompt'])
+    expect(second[1].params).toMatchObject({ sessionId: 'session-0001', cwd: r.repo })
+    expect(second[3].params).toEqual({ sessionId: 'session-0001', prompt: [{ type: 'text', text: 'Again, turn_text' }] })
+    expect(r.store.getChat(chat)).toMatchObject({ sessionId: 'session-0001', sessionStarted: true })
+  })
+})
+
+/** The fake agy's `session/new` answer (the init golden's), rewritten by `edit`. */
+function sessionAnswer(edit: (answer: { result: { modes: { currentModeId: string; availableModes: Array<{ id: string }> }; configOptions: Array<{ id: string }> } }) => unknown): string {
+  return editedFixtures(directory => {
+    const file = join(directory, 'antigravity', 'init.out.jsonl')
+    const lines = readFileSync(file, 'utf8').split('\n')
+    const answer = JSON.parse(lines[1])
+    lines[1] = JSON.stringify(edit(answer) ?? answer)
+    writeFileSync(file, lines.join('\n'))
+  })
+}
+
+describe('antigravity native GUI modes', () => {
+  it('keeps the session mode when it offers none of the chat\'s, and the snapshot says which mode is in effect', async () => {
+    const fixture = sessionAnswer(answer => { answer.result.modes.availableModes = answer.result.modes.availableModes.filter(mode => mode.id !== 'auto') })
+    const r = rig('antigravity', {}, fixture), chat = acpChat(r)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: 'default' })
+    expect(sentAcp(r, 'session/set_mode')).toEqual([])
+    expect(r.store.getChat(chat)!.permissionMode).toBeUndefined()
+  })
+
+  it('reports a live session mode Dark Mechanicus does not know as null', async () => {
+    const fixture = sessionAnswer(answer => {
+      answer.result.modes = { currentModeId: 'review', availableModes: [{ id: 'review' }] }
+      answer.result.configOptions = answer.result.configOptions.filter(option => option.id !== 'mode')
+    })
+    const r = rig('antigravity', {}, fixture), chat = acpChat(r)
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: null })
+    expect(sentAcp(r, 'session/set_mode')).toEqual([])
+  })
+
+  it('sends nothing for a mode the session is already in, and reports an unattended chat as unattended', async () => {
+    for (const permissionMode of ['default', 'unattended'] as const) {
+      const r = rig('antigravity'), chat = acpChat(r, { permissionMode })
+      expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle', mode: permissionMode })
+      expect(sentAcp(r, 'session/set_mode')).toEqual([])
+    }
+  })
+})
+
+describe('antigravity native GUI start refusals', () => {
+  it('fails a start agy refuses with any other error, revoking its grant and keeping no session', async () => {
+    const fixture = sessionAnswer(() => ({ jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'Internal error: workspace unavailable' } }))
+    const r = rig('antigravity', {}, fixture), chat = acpChat(r)
+    expect(await r.sessions.start(chat, { firstMessage: 'hello' })).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'Internal error: workspace unavailable' }))
+    expect([alive(r.children[0]!.pid!), r.revoked, r.sessions.isLive(chat), r.store.getChat(chat)!.sessionId]).toEqual([false, ['grant-1'], false, null])
+    expect(sentAcp(r, 'session/prompt')).toEqual([])
+  })
+
+  it('fails a launch that carries no ACP session parameters and revokes its grant', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), start = r.deps.startProcess!
+    // The manager hands the process starter its launch spec object, then reads the ACP session parameters from it.
+    r.deps.startProcess = spec => { Reflect.deleteProperty(spec, 'acpSession'); return start(spec) }
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'failed' })
+    expect(r.pushes).toContainEqual(expect.objectContaining({ type: 'status', status: 'failed', detail: 'The Antigravity launch has no session parameters.' }))
+    expect([r.revoked, r.sessions.isLive(chat)]).toEqual([['grant-1'], false])
+  })
+})
+
+describe('antigravity native GUI approvals and Stop', () => {
+  it('replays a held approval to a later attach, writes exactly one answer frame and records it once', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    const pending = r.sessions.snapshot(chat).pending!
+    expect(pending).toMatchObject({ kind: 'approval', title: 'echo yes > approved.txt', arbitration: { state: 'off', reason: null } })
+    // A renderer that attaches later reads the same prompt from a fresh snapshot and the attention list.
+    expect(r.sessions.snapshot(chat).pending).toEqual(pending)
+    expect(r.sessions.attention(r.repo)).toEqual([expect.objectContaining({ chatId: chat.id, promptId: pending.id, kind: 'approval', shown: true })])
+    await r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })
+    await expect(r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })).rejects.toMatchObject({ code: 'stale_prompt' })
+    expect(acpFrames(r).filter(frame => frame.id === 102 && frame.method === undefined)).toEqual([{ jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } }])
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'approval_request' || item.kind === 'approval_decision')).toEqual([
+      expect.objectContaining({ kind: 'approval_request', requestId: pending.id, category: 'command' }),
+      expect.objectContaining({ kind: 'approval_decision', requestId: pending.id, decision: 'allow_once', decidedBy: 'person' })
+    ])
+    expect(r.sessions.snapshot(chat).pending).toBeNull()
+  })
+
+  it('Stop while an approval is held cancels it and the turn, and the process stays up', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    const pending = r.sessions.snapshot(chat).pending!
+    await r.sessions.interrupt(chat)
+    expect(r.sessions.snapshot(chat).pending).toBeNull()
+    expect(acpFrames(r).slice(-2)).toEqual([
+      { jsonrpc: '2.0', id: 102, result: { outcome: { outcome: 'cancelled' } } },
+      { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'session-0001' } }
+    ])
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
+    expect(r.store.readTranscript(chat)!.items).toContainEqual(expect.objectContaining({ kind: 'approval_decision', requestId: pending.id, decision: 'cancelled' }))
+    expect(acpKinds(r, chat)).toContain('turn_stopped')
+    await expect(r.sessions.answer(chat, { promptId: pending.id, optionId: 'allow_once' })).rejects.toMatchObject({ code: 'stale_prompt' })
+    expect(alive(r.children[0]!.pid!)).toBe(true)
+  })
+
+  it('stopping the chat with an approval held drops it, ends the process and revokes its grant', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    const pid = r.children[0]!.pid!
+    await r.sessions.stop(chat)
+    expect(r.sessions.snapshot(chat)).toMatchObject({ status: 'exited', pending: null, queued: 0 })
+    expect([alive(pid), r.revoked, r.sessions.isLive(chat), r.sessions.attention(r.repo)]).toEqual([false, ['grant-1'], false, []])
+  })
+})
+
+describe('antigravity native GUI prompts while busy (D3: queued, never sent mid-turn)', () => {
+  it('queues a prompt sent during a turn with a truthful count and sends it when the turn ends', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    await r.sessions.send(chat, { text: 'Then turn_text' })
+    expect(sentAcp(r, 'session/prompt')).toHaveLength(1)
+    expect(r.sessions.snapshot(chat)).toMatchObject({ status: 'busy', queued: 1 })
+    await r.sessions.answer(chat, { promptId: r.sessions.snapshot(chat).pending!.id, optionId: 'allow_once' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).filter(kind => kind === 'assistant_text').length === 2)
+    expect(sentAcp(r, 'session/prompt').map(frame => frame.params!.prompt)).toEqual([[{ type: 'text', text: APPROVAL_TURN }], [{ type: 'text', text: 'Then turn_text' }]])
+    expect(r.pushes.flatMap(event => event.type === 'queued' && event.chatId === chat.id ? [event.count] : [])).toEqual([1, 0])
+    expect(r.sessions.snapshot(chat).queued).toBe(0)
+    expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'user_message').map(item => item.text)).toEqual([APPROVAL_TURN, 'Then turn_text'])
+  })
+
+  it('a Stop that starts the queued turn keeps the chat alive past the five-second interrupt deadline', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { firstMessage: APPROVAL_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    await r.sessions.send(chat, { text: `Again ${APPROVAL_TURN}` })
+    const pushed = r.deps.push
+    const next = new Promise<void>(resolve => {
+      r.deps.push = event => { pushed(event); if (event.type === 'queued' && event.count === 0) resolve() }
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await r.sessions.interrupt(chat)
+    await next
+    await vi.advanceTimersByTimeAsync(5000)
+    vi.useRealTimers()
+    expect(r.pushes.some(event => event.type === 'status' && event.status === 'failed')).toBe(false)
+    expect([r.sessions.isLive(chat), r.sessions.snapshot(chat).status, sentAcp(r, 'session/prompt').length]).toEqual([true, 'busy', 2])
+  })
+
+  it('refuses an empty turn as invalid input with nothing written', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const before = r.writes.length
+    await expect(r.sessions.send(chat, { text: '' })).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(r.writes.length).toBe(before)
+  })
+})
+
+describe('antigravity native GUI images, threads and tool images', () => {
+  it('sends a staged image through the chat-image path and names only its ref in the transcript', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    const image = await r.sessions.stageImage(chat, SWATCH)
+    await r.sessions.send(chat, { text: 'What colour is this image_in?', imageIds: [image.id] })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    expect(sentAcp(r, 'session/prompt')[0].params!.prompt).toEqual([{ type: 'text', text: 'What colour is this image_in?' }, { type: 'image', mimeType: 'image/png', data: SWATCH.toString('base64') }])
+    expect(r.store.readTranscript(chat)!.items.filter(item => item.kind === 'user_message')).toEqual([expect.objectContaining({ text: 'What colour is this image_in?', images: [image] })])
+    expect(filesUnder(join(r.userData, 'agents', 'chats')).join('\n')).not.toContain(SWATCH.toString('base64'))
+  })
+
+  it('keeps a tool-result image in the chat image store and stores its tool_call with the ref', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.send(chat, { text: 'View red.png (image_result)' })
+    // The golden's read asks first (mode default).
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    await r.sessions.answer(chat, { promptId: r.sessions.snapshot(chat).pending!.id, optionId: 'allow_once' })
+    await eventually(() => r.sessions.snapshot(chat).items.some(item => item.kind === 'tool_call' && (item.images?.length ?? 0) === 1))
+    const tool = r.sessions.snapshot(chat).items.find(item => item.kind === 'tool_call')!
+    expect(tool).toMatchObject({ name: 'read', status: 'completed', images: [expect.objectContaining({ mime: 'image/png' })] })
+  })
+
+  it('binds a native subagent to the attempt its prompt claims once the project verifies it', async () => {
+    const fixture = editedFixtures(directory => {
+      const file = join(directory, 'antigravity', 'subagent.synthetic.out.jsonl')
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('Read README.md and report its first line.', `Read README.md. Claim ${CLAIM}`))
+    })
+    const r = rig('antigravity', {}, fixture)
+    verifiedClaim(r, 'DM-442')
+    const chat = acpChat(r, {}, { role: 'orchestrator', runId: RUN })
+    await r.sessions.send(chat, { text: 'Use invoke_subagent once (subagent)' })
+    await settled(r)
+    await eventually(() => r.deps.bindings.threadsOf(chat).length === 1)
+    expect(r.claims.verified).toEqual([ATTEMPT])
+    expect(r.deps.bindings.threadsOf(chat)).toEqual([expect.objectContaining({ kind: 'attempt', attemptId: ATTEMPT, threadId: expect.stringContaining('thread:tc-1') })])
+    expect(readFileSync(r.bindingsFile, 'utf8')).not.toContain(CLAIM.split('.')[1])
+  })
+})
+
+describe('antigravity native GUI exit, sign-out and grants', () => {
+  it('reports an exit with a masked stderr tail, revokes the grant and leaves no child', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const pid = r.children[0]!.pid!
+    await r.sessions.send(chat, { text: '[crash]' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'failed')
+    const exit = r.pushes.filter(event => event.type === 'status' && event.status === 'failed').at(-1)
+    expect(exit).toMatchObject({ detail: expect.stringContaining('fake-agent crash') })
+    expect(JSON.stringify(r.pushes)).not.toContain(r.token)
+    await eventually(() => !alive(pid))
+    expect([r.revoked, r.sessions.isLive(chat)]).toEqual([['grant-1'], false])
+  })
+
+  it('a start agy refuses with -32000 ends signed_out with an auth_required item, revokes the grant and pauses the run', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, {}, { role: 'orchestrator', runId: RUN })
+    r.env.FAKE_AGENT_SIGNED_OUT = '1'
+    expect(await r.sessions.start(chat, { firstMessage: 'hello' })).toMatchObject({ status: 'signed_out' })
+    expect(r.sessions.snapshot(chat).items).toEqual([expect.objectContaining({ kind: 'auth_required', agent: 'antigravity', message: 'Authentication required', cutShort: false })])
+    expect(acpStatuses(r, chat).at(-1)).toBe('signed_out')
+    expect(acpStatuses(r, chat)).not.toContain('failed')
+    expect(sentAcp(r, 'session/prompt')).toEqual([])
+    expect([alive(r.children[0]!.pid!), r.revoked, r.sessions.isLive(chat)]).toEqual([false, ['grant-1'], false])
+    expect(r.store.getChat(chat)!.sessionId).toBeNull()
+    expect(r.store.getChat(chat)!.kickoffSent).not.toBe(true)
+    await eventually(() => r.state.pauses.length === 1)
+    expect(r.state.pauses).toEqual([SIGNED_OUT_PAUSE_REASON])
+  })
+})
+
+describe('antigravity native GUI grants and surfaces', () => {
+  it('revokes the grant and ends the process on stop, untrack and quit', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const first = r.children[0]!.pid!
+    await r.sessions.stop(chat)
+    expect([alive(first), r.revoked]).toEqual([false, ['grant-1']])
+    await r.sessions.start(chat)
+    const second = r.children[1]!.pid!
+    await r.sessions.releaseFolder(r.repo, async () => undefined)
+    expect([alive(second), r.revoked]).toEqual([false, ['grant-1', 'grant-2']])
+    await r.sessions.start(chat)
+    const third = r.children[2]!.pid!
+    await r.sessions.dispose()
+    expect([alive(third), r.revoked]).toEqual([false, ['grant-1', 'grant-2', 'grant-3']])
+  })
+
+  it('switches to the terminal by ending the process and keeping the session, and back without asking', async () => {
+    const r = rig('antigravity'), chat = acpChat(r)
+    await r.sessions.start(chat)
+    const pid = r.children[0]!.pid!
+    expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+    expect([alive(pid), r.revoked, r.store.getChat(chat)!.sessionId]).toEqual([false, ['grant-1'], 'session-0001'])
+    const confirm = vi.fn(async () => true)
+    expect(await r.sessions.setSurface(chat, 'gui', confirm)).toMatchObject({ surface: 'gui' })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('the other GUI protocols keep their own branches beside antigravity', () => {
+  it.each(['claude', 'omp', 'codex'] as const)('%s writes no ACP frame and reports no Antigravity mode', async (kind) => {
+    const r = rig(kind), chat = r.newChat()
+    const snapshot = await r.sessions.start(chat)
+    expect(snapshot).toMatchObject({ status: 'idle' })
+    expect(snapshot).not.toHaveProperty('mode')
+    expect(r.writes.filter(line => /"method":"session\//.test(line))).toEqual([])
   })
 })
