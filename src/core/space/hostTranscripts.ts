@@ -59,6 +59,10 @@ export interface HostThread {
   runLinks: { at: number; runId: string }[]
   /** A usage sample the host has not finished writing (Claude Code's last message) was left for a later read. */
   pendingUsage: boolean
+  /** The attempt of the one claim token the thread's first user input holds; null when it holds none or several, unset when the thread has no user input (read only for OMP and Antigravity). */
+  openingClaim?: string | null
+  /** The host that wrote the thread, when it is not its transcript's (a child chat's thread merged into its parent's). */
+  host?: HostKind
 }
 
 export interface HostTranscript {
@@ -135,6 +139,12 @@ function bindIncoming(thread: HostThread, incoming: string, at: number): void {
   if (attemptId !== null && thread.claims.at(-1)?.attemptId !== attemptId) {
     thread.claims.push({ at, attemptId })
   }
+}
+
+/** A user's input to the thread: the first one also decides its opening claim, then it binds like any incoming message. */
+function userInput(thread: HostThread, incoming: string, at: number): void {
+  if (thread.openingClaim === undefined) thread.openingClaim = claimedAttempt(incoming)
+  bindIncoming(thread, incoming, at)
 }
 
 function parseLines(text: string): Record<string, unknown>[] {
@@ -242,7 +252,7 @@ const OMP_LINES: Readonly<Record<string, OmpHandler>> = {
   },
   'message:assistant': ompAssistant,
   'message:toolResult': (reader, line, at) => ompToolResult(reader, record(line.message), at),
-  'message:user': (reader, line, at) => bindIncoming(reader.thread, contentText(record(line.message).content), at),
+  'message:user': (reader, line, at) => userInput(reader.thread, contentText(record(line.message).content), at),
   custom_message: (reader, line, at) => bindIncoming(reader.thread, contentText(line.content), at)
 }
 
@@ -469,7 +479,7 @@ function agyThread(name: string, parent: string | null, fileText: string): HostT
   })
   const thread = emptyThread(name, parent, rows[0]?.at ?? 0)
   rows.forEach(({ row, at, step }, index) => {
-    if (row.type === 'USER_INPUT') bindIncoming(thread, text(row.content), at)
+    if (row.type === 'USER_INPUT') userInput(thread, text(row.content), at)
     if (row.type === 'PLANNER_RESPONSE') {
       const usage = { input_tokens: row.input_tokens, cache_read_tokens: row.cache_read_tokens, output_tokens: row.output_tokens }
       if (Object.values(usage).some((value) => typeof value === 'number')) thread.usage.push({ key: `step-${step}`, at, breakdown: breakdownOf('antigravity', usage), model: text(row.model) || null })

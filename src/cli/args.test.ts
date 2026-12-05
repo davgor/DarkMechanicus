@@ -159,6 +159,7 @@ describe('parseCliArgs usage', () => {
       kind: 'usage',
       runId: 'run_1',
       sessionFile: null,
+      hostSessions: null,
       billing: 'unknown',
       dryRun: false,
       unavailable: null

@@ -434,3 +434,43 @@ describe('child chats: children this service did not summon', () => {
     expect(r.sessions.isRunning(view.chatId)).toBe(true)
   })
 })
+
+describe('child chats: the parent chat\'s session manifest for dm usage (DM-1241)', () => {
+  const manifestOf = (r: Rig, chat: ChatRecord, kind: HostKind) => {
+    try {
+      return JSON.parse(readFileSync(join(r.userData, 'agents', kind, chat.id, 'host-sessions.json'), 'utf8')) as { self: { host: string; sessionFile: string } | null; children: { chatId: string; host: string; sessionFile: string | null; label: string }[] }
+    } catch {
+      return null
+    }
+  }
+  const slashed = (path: string | undefined): string => (path ?? '').replaceAll('\\', '/')
+
+  it('names the Antigravity chat\'s transcript by agy\'s path rule once its session id is known, and each child after summon', async () => {
+    const h = hosts('antigravity'), { r, children } = h, parent = await liveParent(h)
+    const sessionId = r.store.getChat({ folder: r.repo, id: parent.id })!.sessionId!
+    await eventually(() => manifestOf(r, parent, 'antigravity')?.self !== null && manifestOf(r, parent, 'antigravity') !== null)
+    expect(manifestOf(r, parent, 'antigravity')).toMatchObject({ version: 1, self: { host: 'antigravity' }, children: [] })
+    expect(slashed(manifestOf(r, parent, 'antigravity')!.self!.sessionFile)).toMatch(new RegExp(`/\\.gemini/antigravity-cli/brain/${sessionId}/\\.system_generated/logs/transcript\\.jsonl$`))
+    const omp = await summon(children, parent, { host: 'omp', label: 'Skitarii child', prompt: `Say hello ${CLAIM}` })
+    await eventually(() => manifestOf(r, parent, 'antigravity')?.children.find(child => child.chatId === omp.chatId)?.sessionFile != null)
+    const listed = manifestOf(r, parent, 'antigravity')!.children.find(child => child.chatId === omp.chatId)!
+    expect(listed).toMatchObject({ host: 'omp', label: 'Skitarii child' })
+    expect(slashed(listed.sessionFile!)).toMatch(new RegExp(`/agents/omp/${omp.chatId}/sessions/.+_[0-9a-f-]{36}\\.jsonl$`))
+    // Paths, hosts, chat ids and labels only: neither the claim token in the child's prompt nor any prompt text.
+    const text = readFileSync(join(r.userData, 'agents', 'antigravity', parent.id, 'host-sessions.json'), 'utf8')
+    expect(text).not.toContain('fixtureSecret')
+    expect(text).not.toContain('Say hello')
+  })
+
+  it('lists an Antigravity child with its own transcript path once its session id is known', async () => {
+    const h = hosts('omp'), { r, children } = h, parent = await liveParent(h)
+    const agy = await summon(children, parent, { host: 'antigravity', label: 'Antigravity child' })
+    await children.wait({ parent, child: agy.chatId, timeoutSeconds: 10 })
+    const sessionId = r.store.getChat({ folder: r.repo, id: agy.chatId })!.sessionId!
+    await eventually(() => manifestOf(r, parent, 'omp')?.children.some(child => child.sessionFile !== null) === true)
+    const listed = manifestOf(r, parent, 'omp')!.children
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ chatId: agy.chatId, host: 'antigravity', label: 'Antigravity child' })
+    expect(slashed(listed[0]!.sessionFile!).endsWith(`/brain/${sessionId}/.system_generated/logs/transcript.jsonl`)).toBe(true)
+  })
+})

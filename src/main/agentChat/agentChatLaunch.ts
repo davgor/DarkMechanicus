@@ -78,6 +78,7 @@ function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
     launcherDir: platform === 'win32' ? null : paths.launcherDir,
     headless: true,
     ...(dmClient === undefined ? {} : { dmClient }),
+    ...(paths.hostSessions === undefined ? {} : { hostSessions: paths.hostSessions }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
 }

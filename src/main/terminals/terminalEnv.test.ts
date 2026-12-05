@@ -136,3 +136,22 @@ describe('arbiterEnv', () => {
       .toEqual({ PI_FORCE_HYPERLINKS: '1', PI_FORCE_SYNC_OUTPUT: '1' })
   })
 })
+
+describe('terminalEnv: the session manifest (DM_HOST_SESSIONS)', () => {
+  const MANIFEST = 'C:\\data\\agents\\antigravity\\ch_1\\host-sessions.json'
+  const names = (env: Record<string, string>): string[] => Object.keys(env).filter((key) => key.toUpperCase() === 'DM_HOST_SESSIONS')
+
+  it.each([true, false])('names the chat\'s own manifest once, over any inherited variant (headless %s)', (headless) => {
+    const base = { DM_HOST_SESSIONS: 'C:\\other\\a.json', dm_host_sessions: 'C:\\other\\b.json' }
+    const env = terminalEnv({ base, platform: 'win32', kind: 'antigravity', cli: CLI, launcherDir: null, hostSessions: MANIFEST, ...(headless ? { headless: true as const } : {}) })
+    expect(names(env)).toEqual(['DM_HOST_SESSIONS'])
+    expect(env['DM_HOST_SESSIONS']).toBe(MANIFEST)
+  })
+
+  it.each(['omp', 'claude', 'codex', 'antigravity', 'custom'] as const)('passes no inherited manifest to a %s launch that has none, nor to a sign-in terminal or arbiter', (kind) => {
+    const base = { DM_HOST_SESSIONS: 'C:\\other\\a.json', dm_host_sessions: 'C:\\other\\b.json' }
+    expect(names(terminalEnv({ base, platform: 'win32', kind, cli: CLI, launcherDir: null }))).toEqual([])
+    expect(names(terminalLoginEnv(base))).toEqual([])
+    expect(names(arbiterEnv(base, 'omp'))).toEqual([])
+  })
+})
