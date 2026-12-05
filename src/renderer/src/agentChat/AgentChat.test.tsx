@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
@@ -595,6 +596,33 @@ describe('Agents toggle and rail chevron', () => {
     expect(screen.getByRole('complementary', { name: 'Chat agents' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Collapse Chat agents' }).getAttribute('aria-expanded')).toBe('true')
   })
+})
+
+it('floats a live question and its answer notice on Antics but docks the next approval', async () => {
+  // Vitest does not apply imported stylesheets. Use the production rules to check which content leaves normal flow.
+  render(<style>{readFileSync('src/renderer/src/agentChat/pendingPrompt.css', 'utf8')}</style>)
+  const { emit } = await mount()
+  const approval = agentChatScenarios.approval.snapshot.pending!
+  emit([{ ...ref, type: 'pending', prompt: {
+    ...approval, id: 'branch', kind: 'question', title: 'Which branch?', options: [{ id: 'main', label: 'Main' }]
+  } }])
+  const chat = screen.getByRole('region', { name: 'Magos chat' })
+  const floats = (element: Element): boolean => {
+    for (let node: Element | null = element; node && node !== chat; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'absolute') return true
+    }
+    return false
+  }
+  const question = within(chat).getByRole('alertdialog', { name: 'Which branch?' })
+  expect(floats(question)).toBe(true)
+  fireEvent.click(within(question).getByRole('radio', { name: 'Main' }))
+  fireEvent.click(within(question).getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(floats(within(chat).getByText('Answer sent.'))).toBe(true)
+  emit([{ ...ref, type: 'pending', prompt: approval }])
+  const docked = within(chat).getByRole('alertdialog')
+  expect(floats(docked)).toBe(false)
+  expect(within(docked).getByRole('button', { name: 'Deny' })).toHaveProperty('disabled', false)
 })
 
 it('keeps one record of a form question: waiting beside its card, then Answered with the summary after the one Submit', async () => {
