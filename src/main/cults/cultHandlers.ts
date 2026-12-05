@@ -334,7 +334,7 @@ export function createCultHandlers(deps: CultHandlerDeps): CultHandlers {
   }
 }
 
-const CULT_CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
+export const CULT_CHANNELS = ['list', 'get', 'create', 'update', 'delete', 'models', 'archetypes', 'start', 'pause', 'resume', 'stop', 'killNow',
   'raiseCap', 'decidePetition', 'dismissAcolyte', 'runs', 'pipeline', 'jobs', 'pickDocuments', 'pickPortfolioFolder', 'exportJobs', 'exports'] as const
 
 /** One `cults:<method>` channel per handler; each forwards its payload arguments untouched to be validated. */

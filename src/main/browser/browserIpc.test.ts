@@ -17,6 +17,7 @@ import { pngBytes } from '../../test/images'
 import { createChatImages } from '../agentChat/chatImages'
 import type { ChatWindow } from '../agents/chatIpc'
 import { guardIpc } from '../ipcGuard'
+import { refusedWhileLocked } from '../desktopControl/lockClassification'
 import { createBrowserHost, type AgentTab, type BrowserHost, type HostContents } from './browserHost'
 import { createBrowserIpcHandlers, createBrowserPush, registerBrowserIpc, type PanelContents } from './browserIpc'
 import { createBrowserOwnership, type BrowserOwnership } from './browserOwnership'
@@ -87,8 +88,8 @@ function historyContents() {
 }
 type HistoryContents = ReturnType<typeof historyContents>
 
-/** The guarded registrar, recording each listener once and each refused channel. */
-function guarded() {
+/** The guarded registrar, recording each listener once and each refused channel; `locked` is desktop control's lock. */
+function guarded(locked: () => boolean = () => false) {
   const listeners = new Map<string, Listener>()
   const refused: string[] = []
   const ipc = guardIpc({
@@ -96,13 +97,13 @@ function guarded() {
       if (listeners.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`)
       listeners.set(channel, listener)
     }
-  }, { appUrl: APP_URL, onRefused: (channel) => { refused.push(channel) } })
+  }, { appUrl: APP_URL, onRefused: (channel) => { refused.push(channel) }, locked: (channel, args) => locked() && refusedWhileLocked(channel, args) })
   const invoke = async (channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<unknown>
   return { ipc, listeners, refused, invoke }
 }
 
 /** Recording host, settings and sites over real ownership; the tab's driver and contents are fakes. */
-function rig() {
+function rig(locked: () => boolean = () => false) {
   const calls: unknown[][] = []
   const record = <T>(name: string, result: T) => vi.fn((...args: unknown[]) => { calls.push([name, ...args]); return result })
   const contents = historyContents()
@@ -118,7 +119,7 @@ function rig() {
   const settings = { setEnabled: record('setEnabled', Promise.resolve()) }
   const sites = { list: record('list', Promise.resolve(['https://a.example'])), remove: record('remove', Promise.resolve([])) }
   const images = { put: record('put', Promise.resolve({ id: 'ci_00000000000000000000000000', mime: 'image/png' as const, width: 4, height: 3, bytes: PNG.length })) }
-  const { ipc, listeners, refused, invoke } = guarded()
+  const { ipc, listeners, refused, invoke } = guarded(locked)
   const onUnexpectedError = vi.fn()
   registerBrowserIpc(ipc, createBrowserIpcHandlers({
     registry: { resolve: (path) => (path === REPO ? REPO : null) }, host, ownership, settings, sites, images,
@@ -382,6 +383,29 @@ describe('browser panel origin decisions', () => {
     expect(result).toEqual({ ok: false, error: { code: 'capacity_exceeded', message: 'A folder can always allow at most 200 sites.' } })
     expect(state.host.state(REF).pendingOrigin).toBeNull()
     expect(state.tab().loadURL).not.toHaveBeenCalled()
+  })
+})
+
+describe('browser panel while desktop control is active (D §5.6)', () => {
+  const LOCKED = { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+
+  it('refuses site Allow and enabling the browser before the host or settings; Deny and turning it off still reach them', async () => {
+    let locked = true
+    const state = rig(() => locked)
+    expect(await state.invoke(BROWSER_CHANNELS.decideOrigin, { ...CHAT, promptId: 'p1', decision: 'once' })).toEqual(LOCKED)
+    expect(await state.invoke(BROWSER_CHANNELS.decideOrigin, { ...CHAT, promptId: 'p1', decision: 'always' })).toEqual(LOCKED)
+    expect(await state.invoke(BROWSER_CHANNELS.setEnabled, { enabled: true })).toEqual(LOCKED)
+    expect(state.calls).toEqual([])
+
+    expect(codeOf(await state.invoke(BROWSER_CHANNELS.decideOrigin, { ...CHAT, promptId: 'p1', decision: 'deny' }))).toBe('ok')
+    expect(codeOf(await state.invoke(BROWSER_CHANNELS.setEnabled, { enabled: false }))).toBe('ok')
+    expect(state.calls).toEqual([['decideOrigin', REF, 'p1', 'deny'], ['setEnabled', false]])
+
+    locked = false
+    expect(codeOf(await state.invoke(BROWSER_CHANNELS.decideOrigin, { ...CHAT, promptId: 'p1', decision: 'once' }))).toBe('ok')
+    expect(codeOf(await state.invoke(BROWSER_CHANNELS.setEnabled, { enabled: true }))).toBe('ok')
+    expect(state.calls.slice(2)).toEqual([['decideOrigin', REF, 'p1', 'once'], ['setEnabled', true]])
+    expect(state.refused).toEqual([])
   })
 })
 

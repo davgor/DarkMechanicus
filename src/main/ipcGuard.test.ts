@@ -2,7 +2,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import type { TrackedFolderView } from '../shared/desktop/api'
 import { createStubWorkspace } from '../test/stubWorkspace'
 import { createDesktopHandlers } from './desktop/handlers'
@@ -11,6 +11,8 @@ import { createKnowledgeHandlers } from './desktop/knowledgeHandlers'
 import type { FsAdapter } from '../core/repo/types'
 import { guardIpc, isTrustedSender, type SenderFrame } from './ipcGuard'
 import { idleAgentDeps } from '../test/idleAgents'
+import { heldElsewhere } from './desktopControl/__mocks__/lockedDesktop'
+import { refusedWhileLocked } from './desktopControl/lockClassification'
 
 const PAGE = pathToFileURL('/opt/app/out/renderer/index.html').href
 const DEV = 'http://localhost:5173'
@@ -167,6 +169,97 @@ describe('guardIpc', () => {
 
 const FOLDER = '/repos/demo'
 
+const LOCKED = { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+
+/** A guard locked by `locked()` through the real classification, with a recording handler on every listed channel. */
+function lockedChannels(locked: () => boolean, channels: readonly string[]) {
+  const ipc = createFakeIpcMain()
+  const reached: unknown[][] = []
+  const guarded = guardIpc(ipc, { appUrl: PAGE, locked: (channel, args) => locked() && refusedWhileLocked(channel, args) })
+  for (const channel of channels) {
+    guarded.handle(channel, (_event, ...args) => {
+      reached.push([channel, ...args])
+      return 'handled'
+    })
+  }
+  return { reached, invoke: (channel: string, ...args: unknown[]) => ipc.invoke(channel, frameAt(PAGE), ...args) }
+}
+
+/** Calls through the real classification, and whether each is refused while desktop control is active. */
+const CALLS: Array<[channel: string, args: unknown[], refused: boolean]> = [
+  ['browser:decideOrigin', [{ folder: null, chatId: 'chat_1', promptId: 'p1', decision: 'once' }], true],
+  ['browser:decideOrigin', [{ folder: null, chatId: 'chat_1', promptId: 'p1', decision: 'always' }], true],
+  ['browser:decideOrigin', [{ folder: null, chatId: 'chat_1', promptId: 'p1', decision: 'deny' }], false],
+  ['browser:setEnabled', [{ enabled: true }], true],
+  ['browser:setEnabled', [{ enabled: false }], false],
+  ['chats:startOrchestrator', [{ folder: FOLDER }], true],
+  ['chats:startPlanner', [{ folder: FOLDER }], true],
+  ['chats:startTransferChat', [{ folder: FOLDER }], true],
+  ['chats:startKanbanCard', [{ folder: FOLDER }], true],
+  ['chats:kickBackKanbanCard', [{ folder: FOLDER }], true],
+  ['chats:create', [{ folder: FOLDER, agent: 'claude', role: 'orchestrator' }], true],
+  ['chats:create', [{ folder: FOLDER, agent: 'claude', role: 'planner', allowSave: true }], true],
+  ['chats:create', [{ folder: null, agent: 'claude' }], true],
+  ['chats:create', [{ folder: FOLDER, agent: 'claude', role: 'orchestrator', allowSave: false }], false],
+  ['chats:create', [{ folder: FOLDER, agent: 'claude', role: 'worker' }], false],
+  ['autoUpdate:quitAndInstall', [], true],
+  ['dm:approveLearningCard', [FOLDER, {}], true],
+  ['corrections:createCrossRepo', [FOLDER, {}], true],
+  // GO-time choice 2: an approving answer is refused in every chat, the owner's own included; Deny is not.
+  ['agentChat:answer', [{ folder: null, chatId: 'chat_owner', promptId: 'p1', optionId: 'allow_once' }], true],
+  ['agentChat:answer', [{ folder: null, chatId: 'chat_other', promptId: 'p1', optionId: 'allow_chat' }], true],
+  ['agentChat:answer', [{ folder: null, chatId: 'chat_other', promptId: 'p1', optionIds: ['allow_once'] }], true],
+  ['agentChat:answer', [{ folder: null, chatId: 'chat_owner', promptId: 'p1', optionId: 'deny' }], false],
+  // Stop, interrupt and Stop desktop control are never locked; reading stays available.
+  ['agentChat:stop', [{ folder: null, chatId: 'chat_owner' }], false],
+  ['agentChat:interrupt', [{ folder: null, chatId: 'chat_owner' }], false],
+  ['agentChat:setDesktopControl', [{ folder: null, chatId: 'chat_owner', on: false }], false],
+  ['chats:list', [FOLDER], false],
+  // A channel nobody classified fails closed.
+  ['test:unclassified', [], true]
+]
+const CALL_CHANNELS = [...new Set(CALLS.map(([channel]) => channel))]
+
+describe('guardIpc while desktop control is active', () => {
+  it('refuses each locked call with desktop_control_active before its handler, and lets the rest through', async () => {
+    const guard = lockedChannels(() => true, CALL_CHANNELS)
+    for (const [channel, args, refused] of CALLS) {
+      expect(await guard.invoke(channel, ...args), `${channel} ${JSON.stringify(args)}`).toEqual(refused ? LOCKED : 'handled')
+    }
+    expect(guard.reached).toEqual(CALLS.filter(([, , refused]) => !refused).map(([channel, args]) => [channel, ...args]))
+  })
+
+  it('runs every call as before when desktop control is off', async () => {
+    const guard = lockedChannels(() => false, CALL_CHANNELS)
+    for (const [channel, args] of CALLS) expect(await guard.invoke(channel, ...args)).toBe('handled')
+    expect(guard.reached).toHaveLength(CALLS.length)
+  })
+
+  it('checks the sender first: an untrusted sender is unauthorized whether or not control is on', async () => {
+    const ipc = createFakeIpcMain()
+    guardIpc(ipc, { appUrl: PAGE, locked: () => true }).handle('autoUpdate:quitAndInstall', () => 'handled')
+    expect(await ipc.invoke('autoUpdate:quitAndInstall', frameAt('https://evil.example/'))).toEqual(REFUSED)
+  })
+})
+
+describe('guardIpc in instance B while instance A holds desktop control', () => {
+  it('refuses approveAndAdvance and chats:startOrchestrator over the machine owner seam (the probe reads the mutex held)', async () => {
+    const b = heldElsewhere()
+    onTestFinished(b.dispose)
+    const { opened, handlers } = trustingDesktop(() => b.control.locked())
+    const ipc = createFakeIpcMain()
+    const guarded = guardIpc(ipc, { appUrl: PAGE, locked: (channel, args) => b.control.locked() && refusedWhileLocked(channel, args) })
+    registerDesktopIpc(guarded, handlers)
+    let started = 0
+    guarded.handle('chats:startOrchestrator', () => { started += 1 })
+
+    expect(await ipc.invoke('dm:command', frameAt(PAGE), FOLDER, 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'desktop_control_active' } })
+    expect(await ipc.invoke('chats:startOrchestrator', frameAt(PAGE), { folder: FOLDER })).toEqual(LOCKED)
+    expect(opened).toEqual([])
+    expect(started).toBe(0)
+  })
+})
+
 const FOLDER_VIEW: TrackedFolderView = {
   path: FOLDER,
   name: 'demo',
@@ -180,10 +273,11 @@ const FOLDER_VIEW: TrackedFolderView = {
 }
 
 /** Desktop handlers over a registry that tracks every folder and a pool that records what it opens. */
-function trustingDesktop() {
+function trustingDesktop(locked: () => boolean = () => false) {
   const workspace = createStubWorkspace({ canned: { listEpics: [] } })
   const opened: string[] = []
   const handlers = createDesktopHandlers({
+    locked,
     registry: {
       list: () => [FOLDER_VIEW],
       track: () => ({ folder: FOLDER_VIEW, added: false }),
@@ -316,6 +410,9 @@ describe('main-process IPC registration', () => {
     expect(importers).toEqual(['index.ts'])
     expect(index.match(/\bipcMain\b/g)).toHaveLength(2)
     expect(index).toMatch(/guardIpc\(\s*ipcMain\b/)
+    // The guard refuses the classified calls while desktop control is on in any window (D §5.6 rule 1).
+    expect(index).toContain('locked: (channel, args) => desktopLocked?.() !== false && refusedWhileLocked(channel, args)')
+    expect(index).toContain('desktopLocked = bridge.locked')
     expect(sources.filter(([, text]) => /\.ipc\.(?:handle|handleOnce|on|once)\(/.test(text))).toEqual([])
   })
 })
