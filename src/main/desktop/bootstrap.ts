@@ -93,7 +93,7 @@ import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessions
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
 import { createCodexModels, routeChatModels, type ChatModels } from '../agentChat/codexModels'
-import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
+import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring, type DesktopControlHolder } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
@@ -641,7 +641,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages,
-    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false })
+    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null })
   desktopControl = startDesktopControl(store, agents, owners.agentChats, event => owners.desktopControl(event))
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
@@ -685,7 +685,7 @@ interface ChatOwners extends ContextTerminals {
 /** The terminals first, with a lazy GUI liveness check, then the one GUI session manager over their ownership. */
 function createChatOwners(
   store: ChatStore, options: Omit<TerminalDeps, 'beforeContextPaste' | 'agentChatLive'>, push: ReturnType<typeof createChatPush>,
-  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl'>
+  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl'>
 ): ChatOwners {
   let context: ContextTerminals | undefined
   let agentChats: AgentChatSessions | undefined
@@ -700,7 +700,8 @@ function createChatOwners(
     agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl }),
     push,
     arbiter: gui.arbiter,
-    attention: gui.attention
+    attention: gui.attention,
+    desktopControlOwner: gui.desktopControlOwner
   })
   if (context === undefined) throw new Error('The chat terminals were not created.')
   agentChats = owners.agentChats
