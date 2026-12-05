@@ -15,6 +15,7 @@ import type { ChatRef, ChatStore } from '../agents/chatStore'
 import { resolveLaunchFolder } from '../agents/launchFolder'
 import { ensureScratchFolder } from '../agents/scratchFolder'
 import type { SitePromptEvent } from '../browser/browserHost'
+import { forgeReachFolders, hasForgeManifest } from '../desktop/forgeContext'
 import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
@@ -232,6 +233,8 @@ interface Entry {
   /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
+  /** The members this world launch may reach; never substitute a member for the chat's own folder. */
+  worldMembers?: string[]
   /** The launch generation, minted per start before any file is written; its descriptor and grant bindings name it. */
   generation?: string
   /** This launch's DM client descriptor (`writeLaunchDmClient`), removed with its cleanup; unset when it has none. */
@@ -750,10 +753,26 @@ class SessionManager {
     if (chat.folder !== null && this.releasing.has(chat.folder)) throw new Error("The chat's folder is being untracked.")
     if (this.switching.has(chat.id)) throw new DomainError('busy', 'The chat is switching surfaces.')
   }
+  /** Snapshot the launch's owner and authority separately: a world stays the cwd, never the grant target. */
+  private launchLocation(entry: Entry) {
+    const { chat } = entry
+    const folder = this.folder(chat)
+    if (chat.folder === null) return { folder, reach: reachTargets(folder, this.deps.reachFolders()) }
+    return { folder, reach: entry.worldMembers === undefined ? undefined
+      : reachTargets(ensureScratchFolder(this.deps.userData, chat.id), entry.worldMembers) }
+  }
+  private assertFolder(entry: Entry): void {
+    const folder = this.folder(entry.chat)
+    if (!entry.worldMembers?.length) return
+    const current = forgeReachFolders(folder, this.deps.reachFolders())
+    if (entry.worldMembers.some(member => this.releasing.has(member) || !current?.includes(member))) {
+      throw new Error('A member of this Forge World is no longer available to the chat.')
+    }
+  }
   private assertCurrent(entry: Entry): void {
     this.assertOpen(entry.chat)
     if (entry.cancelled) throw new Error('The chat start was cancelled.')
-    this.folder(entry.chat)
+    this.assertFolder(entry)
     if (this.deps.terminalLive(entry.chat)) throw new Error('The chat is running in a terminal.')
   }
   private async pauseRun(folder: string, runId: string): Promise<void> {
@@ -1000,7 +1019,7 @@ class SessionManager {
     const every = this.deps.timers?.repeat ?? repeat
     const release = this.deps.keepAwake?.() ?? (() => undefined)
     const stopFolder = every(() => {
-      try { this.folder(entry.chat) } catch (error) {
+      try { this.assertFolder(entry) } catch (error) {
         this.emit(entry, { type: 'status', status: 'failed', detail: message(error) })
         void this.stopEntry(entry).catch(() => undefined) // stopEntry publishes a failed shutdown.
       }
@@ -1026,7 +1045,7 @@ class SessionManager {
   }
   private async startFiles(entry: Entry, folder: string, reach: ReachTarget[] | undefined, repairCheckout: string | undefined): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
-    const cli = deps.cliFor(chat.folder)
+    const cli = deps.cliFor(reach === undefined ? folder : null)
     const gamedev = reach === undefined ? await this.step(entry, deps.gamedevFor(folder)) : undefined
     // A cult member starts only with the rules its launcher wrote (`cultMemberHost.ts`): a missing file fails the start.
     const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
@@ -1051,12 +1070,15 @@ class SessionManager {
     const identity = { ...mailboxChat(chat), kind: agent.kind }
     const issuing = reach === undefined
       ? deps.issueChatCli(cwd, grant, identity).then(value => ({ cli: value.cli, grantIds: [value.grantId], endpointId: value.endpointId }))
-      : (reach.length ? deps.issueReachCli(reach, grant) : Promise.resolve({ cli: deps.cliFor(null), grantIds: [] })).then(value => ({ ...value, endpointId: null }))
-    return this.step(entry, issuing.then(async value => {
+      : (reach.length ? deps.issueReachCli(reach, grant, chat.folder ?? undefined, chat.folder === null ? undefined : identity)
+        : Promise.resolve({ cli: deps.cliFor(null), grantIds: [] })).then(value => ({ ...value, endpointId: null }))
+    const issued = issuing.then(async value => {
       if (entry.cancelled || this.closing) { await this.revoke(value.grantIds); throw new Error('The chat start was cancelled.') }
       entry.grantIds = value.grantIds
       return value
-    }))
+    })
+    // Untracking a world member waits for start: let a late issue finish revoking before its workspace is closed.
+    return entry.worldMembers?.length ? issued : this.step(entry, issued)
   }
   /**
    * Writes the launch's descriptor by the terminal's rule (`writeLaunchDmClient`) once its grant is issued and before the
@@ -1181,8 +1203,7 @@ class SessionManager {
       return this.snapshot(chat)
     }
     this.assertCurrent(entry)
-    const folder = this.folder(chat)
-    const reach = chat.folder === null ? reachTargets(folder, deps.reachFolders()) : undefined
+    const { folder, reach } = this.launchLocation(entry)
     // A repair chat runs in the code checkout its guard answers; its grant, files and descriptor stay on its folder.
     const repairCheckout = await this.repairCheckout(entry)
     this.assertCurrent(entry)
@@ -1254,6 +1275,8 @@ class SessionManager {
       if (previous?.cleanup) await this.step(entry, this.awaitCleanup(previous))
       this.assertCurrent(entry)
       entry.chat = this.chatFor(entry.chat)
+      const world = entry.chat.folder
+      if (world !== null && hasForgeManifest(world)) entry.worldMembers = forgeReachFolders(world, this.deps.reachFolders())
       this.entries.set(entry.chat.id, entry)
       // Seed stored identities and bound attempts' ticket lookups before the process can report threads.
       this.callsigns(entry)
@@ -1545,7 +1568,10 @@ class SessionManager {
     const affected = new Set([folder, ...relatedFolders])
     for (const path of affected) this.releasing.add(path)
     try {
-      await this.stopWhere(chat => chat.folder !== null && affected.has(chat.folder), 'untrack')
+      const affectedMember = (member: string) => affected.has(member)
+      await this.stopWhere(chat => (chat.folder !== null && affected.has(chat.folder))
+        || this.startingEntries.get(chat.id)?.worldMembers?.some(affectedMember) === true
+        || this.entries.get(chat.id)?.worldMembers?.some(affectedMember) === true, 'untrack')
       await forget()
     } finally {
       for (const path of affected) this.releasing.delete(path)
