@@ -23,7 +23,7 @@ import { claimedAttemptId as claimedAttempt } from './claimedAttempt'
 export { claimedAttemptId } from './claimedAttempt'
 
 /** The hosts whose session files are read. */
-type HostKind = 'omp' | 'claude_code'
+type HostKind = 'omp' | 'claude_code' | 'antigravity'
 
 /** A span of activity in epoch milliseconds; `end` null while it is still running. */
 interface HostInterval {
@@ -428,11 +428,79 @@ export function readCodexTotals(textOfFile: string): { at: number; breakdown: Us
   })
 }
 
-/** Which host wrote a session file, from its lines: OMP opens with a versioned `session` header, Claude Code lines carry a uuid and session id. */
+/** The model's tool calls in one Antigravity step; each argument value is a JSON-encoded string. */
+function agyCalls(row: Record<string, unknown>): ToolCall[] {
+  return (Array.isArray(row.tool_calls) ? row.tool_calls : []).map((item) => ({ name: text(record(item).name), text: JSON.stringify(record(item).args ?? {}) }))
+}
+
+interface AgyRow {
+  row: Record<string, unknown>
+  at: number
+  step: number
+}
+
+/** Whether the time from `row` to `next` is activity: not before the person's next input, nor after a step that ended the turn or asked the person. */
+function agyActiveGap(row: Record<string, unknown>, next: Record<string, unknown>): boolean {
+  const calls = agyCalls(row)
+  const turnOver = row.type === 'PLANNER_RESPONSE' && calls.length === 0
+  return !turnOver && !calls.some((call) => call.name === 'ask_question') && next.type !== 'USER_INPUT'
+}
+
+/**
+ * The tool results of a planner step: the rows that follow it one step at a time (rows carry no call ids, so a call is
+ * paired with the row at its own position only while the step indexes are consecutive; a gap leaves the call unanswered).
+ */
+function agyLink(thread: HostThread, rows: readonly AgyRow[], index: number): void {
+  const start = rows[index]
+  if (start === undefined) return
+  agyCalls(start.row).forEach((call, offset) => {
+    const answer = rows[index + 1 + offset]
+    if (answer === undefined || answer.step !== start.step + 1 + offset || answer.row.type === 'PLANNER_RESPONSE' || answer.row.status === 'RUNNING') return
+    const answered = text(answer.row.content)
+    const failed = answer.row.status === 'ERROR' || REFUSED.test(answered)
+    linkCall(thread, call, { at: answer.at, failed, text: failed ? '' : answered })
+  })
+}
+
+function agyThread(name: string, parent: string | null, fileText: string): HostThread {
+  const rows: AgyRow[] = parseLines(fileText).flatMap((row) => {
+    const at = msOf(row.created_at)
+    return at === null || typeof row.step_index !== 'number' ? [] : [{ row, at, step: row.step_index }]
+  })
+  const thread = emptyThread(name, parent, rows[0]?.at ?? 0)
+  rows.forEach(({ row, at, step }, index) => {
+    if (row.type === 'USER_INPUT') bindIncoming(thread, text(row.content), at)
+    if (row.type === 'PLANNER_RESPONSE') {
+      const usage = { input_tokens: row.input_tokens, cache_read_tokens: row.cache_read_tokens, output_tokens: row.output_tokens }
+      if (Object.values(usage).some((value) => typeof value === 'number')) thread.usage.push({ key: `step-${step}`, at, breakdown: breakdownOf('antigravity', usage), model: text(row.model) || null })
+      agyLink(thread, rows, index)
+    }
+    const next = rows[index + 1]
+    if (next !== undefined && agyActiveGap(row, next.row)) thread.activity.push({ start: at, end: Math.max(at, next.at) })
+    // A step still running keeps the thread's last span open: it may still grow.
+    else if (next === undefined && row.status === 'RUNNING') thread.activity.push({ start: at, end: null })
+  })
+  return finish(thread)
+}
+
+/**
+ * An Antigravity session's `transcript.jsonl`: one row per step, each a usage sample when the model answered
+ * (`PLANNER_RESPONSE`, keyed by step index; its time has one-second resolution). `subagents` are other conversations'
+ * transcripts started from this one, read as threads of their own (named by the caller; the claim token in their first
+ * user input binds them). The committed sample holds no native subagent, so where a real one writes its rows is
+ * UNVERIFIED (docs/reports/antigravity-integration.md P3).
+ */
+export function readAntigravityTranscript(main: string, subagents: readonly TranscriptFile[] = [], sessionId = ''): HostTranscript {
+  const threads = [agyThread('main', null, main), ...subagents.map((file) => agyThread(stem(file.name), 'main', file.text))]
+  return { host: 'antigravity', sessionId, threads }
+}
+
+/** Which host wrote a session file, from its lines: OMP opens with a versioned `session` header, Claude Code lines carry a uuid and session id, Antigravity rows a numeric step index with a created_at. */
 export function detectHost(textOfFile: string): HostKind | null {
   for (const line of parseLines(textOfFile).slice(0, 20)) {
     if (line.type === 'session' && typeof line.version === 'number') return 'omp'
     if (typeof line.uuid === 'string' && typeof line.sessionId === 'string') return 'claude_code'
+    if (typeof line.step_index === 'number' && typeof line.source === 'string' && typeof line.type === 'string' && typeof line.created_at === 'string') return 'antigravity'
   }
   return null
 }

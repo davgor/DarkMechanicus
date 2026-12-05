@@ -254,6 +254,9 @@ function isClosed(pass: Pass, spans: readonly Span[], index: number): boolean {
   return span !== undefined && !span.open && (index < spans.length - 1 || pass.options.asOf - span.end >= pass.options.settleMs)
 }
 
+/** What each host's activity spans are drawn from. */
+const ACTIVE_BASIS: Readonly<Record<HostTranscript['host'], string>> = { omp: 'requests_and_tools', claude_code: 'turn_lines', antigravity: 'turn_steps' }
+
 /** The thread's closed activity spans as `active_ms` deltas, each in the bucket of its claim. */
 function threadSpans(pass: Pass, thread: HostThread, identity: UsageStreamIdentity, spans: readonly Span[]): void {
   const closed = spans.filter((_, index) => isClosed(pass, spans, index))
@@ -268,7 +271,7 @@ function threadSpans(pass: Pass, thread: HostThread, identity: UsageStreamIdenti
       accumulation: 'delta',
       eventId: `span-${start}`,
       observedAt: iso(end),
-      attributes: { spanStart: iso(start), activeBasis: pass.transcript.host === 'omp' ? 'requests_and_tools' : 'turn_lines' },
+      attributes: { spanStart: iso(start), activeBasis: ACTIVE_BASIS[pass.transcript.host] },
       usage: { coverage: identity.coverage, parentActor: identity.parentActor }
     })
     shareOf(pass, thread, bucket).activeMs += end - start

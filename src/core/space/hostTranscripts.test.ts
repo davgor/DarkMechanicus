@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { claimedAttemptId, readClaudeTranscript, readOmpTranscript } from './hostTranscripts'
+import { claimedAttemptId, detectHost, readAntigravityTranscript, readClaudeTranscript, readOmpTranscript } from './hostTranscripts'
 
 const fixture = (path: string): string => readFileSync(new URL(`./fixtures/usage/${path}`, import.meta.url), 'utf8')
 const CLAUDE = '6f1c2a4e-9b3d-4c8a-a1e2-3f4b5c6d7e8f'
@@ -107,4 +107,97 @@ it('exports the unchanged historical attempt-id attribution helper', () => {
   expect(claimedAttemptId(`${ATTEMPT_A}.secretA ${ATTEMPT_B}.secretB`)).toBeNull()
   // Historical attribution reads ids, not verification credentials. Private translator claims are stricter.
   expect(claimedAttemptId(`${ATTEMPT_A}.secretA ${ATTEMPT_A}.secretB`)).toBe(ATTEMPT_A)
+})
+
+describe('DM-1240: Antigravity transcript (sample from the integration probe, docs/reports/antigravity-integration.md P3)', () => {
+  const MAIN = fixture('antigravity/main-session.transcript.jsonl')
+  const TEXT_ONLY = fixture('antigravity/text-only-session.transcript.jsonl')
+  const main = readAntigravityTranscript(MAIN, [], 'sess-agy').threads[0]
+  const sec = (iso: string): number => Date.parse(iso)
+
+  it('c1: one sample per model row, with its tokens and model; total = input + cached input + output (hand-summed)', () => {
+    expect(main?.usage.map((item) => item.key)).toEqual(['step-1', 'step-7', 'step-13', 'step-75', 'step-77'])
+    expect(main?.usage.map((item) => [item.breakdown.input, item.breakdown.cachedInput, item.breakdown.output])).toEqual([
+      [13_169, 0, 570],
+      [18_396, 13_170, 1027],
+      [22_321, 31_567, 613],
+      [7512, 148_855, 486],
+      [2683, 154_318, 607]
+    ])
+    expect(new Set(main?.usage.map((item) => item.model))).toEqual(new Set(['gemini-4-neon-high']))
+    expect(main?.usage.map((item) => item.breakdown.total)).toEqual([13_739, 32_593, 54_501, 156_853, 157_608])
+    // 64081 input + 347910 cached input + 3303 output
+    expect(main?.usage.reduce((sum, item) => sum + (item.breakdown.total ?? 0), 0)).toBe(415_294)
+    expect(main?.usage[0]?.at).toBe(sec('2026-12-05T05:09:43Z'))
+    expect(main?.usage.at(-1)?.at).toBe(sec('2026-12-05T05:16:40Z'))
+  })
+
+  it('a text-only session is one thread with one sample (11995 + 0 + 23)', () => {
+    const read = readAntigravityTranscript(TEXT_ONLY, [], 'text-only')
+    expect(read).toMatchObject({ host: 'antigravity', sessionId: 'text-only' })
+    expect(read.threads).toHaveLength(1)
+    expect(read.threads[0]?.usage.map((item) => item.breakdown.total)).toEqual([12_018])
+  })
+
+  it('c3: active time covers the steps of a turn and leaves the idle gap before the next user input out', () => {
+    const active = (main?.activity ?? []).reduce((sum, span) => sum + ((span.end ?? 0) - span.start), 0)
+    // 5 + 1 + 10 + 5 + 30 + 15 + 178 + 165 seconds between steps; the 8 seconds from the final answer (75) to the next input (76) are idle.
+    expect(active).toBe(409_000)
+    expect(main?.activity.some((span) => span.start === sec('2026-12-05T05:16:32Z'))).toBe(false)
+  })
+
+  it('tolerates a torn last line and blank lines, and reads an empty file as an empty thread', () => {
+    const torn = readAntigravityTranscript(`${MAIN}\n\n{"step_index":99,"source":"MODEL","type":"PLANNER_RESP`).threads[0]
+    expect(torn?.usage).toHaveLength(5)
+    expect(readAntigravityTranscript('').threads[0]).toMatchObject({ usage: [], activity: [], startedAt: 0 })
+  })
+
+  it('c2: detectHost names the transcript, and OMP and Claude Code files stay as they were', () => {
+    expect(detectHost(MAIN)).toBe('antigravity')
+    expect(detectHost(TEXT_ONLY)).toBe('antigravity')
+    expect(detectHost(jsonl([{ type: 'session', version: 3, id: 's', timestamp: iso(0) }]))).toBe('omp')
+    expect(detectHost(CLAUDE_MAIN.text)).toBe('claude_code')
+    expect(detectHost('{"hello":1}\nnot json')).toBeNull()
+  })
+
+  const row = (step: number, sec: number, patch: Record<string, unknown>): Record<string, unknown> => ({ step_index: step, source: 'MODEL', status: 'DONE', created_at: new Date(T0 + sec * 1000).toISOString(), ...patch })
+  const call = (name: string, args: Record<string, string>) => ({ name, args })
+  const planner = (step: number, sec: number, calls: unknown[]): Record<string, unknown> => row(step, sec, { type: 'PLANNER_RESPONSE', model: 'm', input_tokens: 1, cache_read_tokens: 0, output_tokens: 1, tool_calls: calls })
+  const dm = (runId: string): unknown => call('run_command', { CommandLine: JSON.stringify(`dm call claim_ticket '{"runId":"${runId}"}'`) })
+
+  it('links a run from a dm call answered by the next step, and not from a refused, errored, running or detached answer', () => {
+    const link = (answer: Record<string, unknown> | null, gap = 0): number => {
+      const lines = [planner(1, 0, [dm(RUN_A)]), ...(answer === null ? [] : [{ ...answer, step_index: 2 + gap }])]
+      return readAntigravityTranscript(jsonl(lines)).threads[0]?.runLinks.length ?? 0
+    }
+    expect(link(row(0, 5, { type: 'GENERIC', content: '{"ok": true}' }))).toBe(1)
+    expect(link(row(0, 5, { type: 'GENERIC', content: '{"ok": false}' }))).toBe(0)
+    expect(link(row(0, 5, { type: 'GENERIC', status: 'ERROR' }))).toBe(0)
+    expect(link(row(0, 5, { type: 'GENERIC', status: 'RUNNING' }))).toBe(0)
+    expect(link(row(0, 5, { type: 'GENERIC', content: '{"ok": true}' }), 3)).toBe(0)
+    expect(link(null)).toBe(0)
+  })
+
+  it('pairs each call with the row at its own position', () => {
+    const lines = [planner(1, 0, [call('read_file', {}), dm(RUN_B)]), row(2, 1, { type: 'GENERIC', content: 'file' }), row(3, 2, { type: 'GENERIC', content: '{"ok": true}' })]
+    const thread = readAntigravityTranscript(jsonl(lines)).threads[0]
+    expect(thread?.runLinks).toEqual([{ at: T0 + 2000, runId: RUN_B }])
+  })
+
+  it('binds a claim token from user input, once per attempt, and none when two attempts are named', () => {
+    const user = (step: number, sec: number, content: string): Record<string, unknown> => row(step, sec, { type: 'USER_INPUT', source: 'USER_EXPLICIT', content })
+    const one = readAntigravityTranscript(jsonl([user(0, 0, `<USER_REQUEST>claim ${ATTEMPT_A}.secretA</USER_REQUEST>`), user(1, 10, `again ${ATTEMPT_A}.secretA`)])).threads[0]
+    expect(one?.claims).toEqual([{ at: T0, attemptId: ATTEMPT_A }])
+    const two = readAntigravityTranscript(jsonl([user(0, 0, `${ATTEMPT_A}.secretA ${ATTEMPT_B}.secretB`)])).threads[0]
+    expect(two?.claims).toEqual([])
+  })
+
+  it('reads a subagent conversation as a thread of main, named by its file; an open step keeps the last span open; ask_question is waiting', () => {
+    const sub = jsonl([row(0, 0, { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: `${ATTEMPT_A}.secretA` }), planner(1, 1, [call('ask_question', {})]), row(2, 100, { type: 'GENERIC', status: 'RUNNING' })])
+    const read = readAntigravityTranscript(MAIN, [{ name: 'worker-1.jsonl', text: sub }])
+    expect(read.threads.map((thread) => [thread.name, thread.parent])).toEqual([['main', null], ['worker-1', 'main']])
+    const worker = read.threads[1]
+    expect(worker?.claims).toEqual([{ at: T0, attemptId: ATTEMPT_A }])
+    expect(worker?.activity).toEqual([{ start: T0, end: T0 + 1000 }, { start: T0 + 100_000, end: null }])
+  })
 })

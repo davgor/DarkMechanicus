@@ -139,3 +139,15 @@ describe('DM-173 c1: parent/child inclusion through the metric services', () => 
     expect(stored?.usage?.coverage).toBe('inclusive')
   })
 })
+
+describe('DM-1240: Antigravity usage format (docs/reports/antigravity-integration.md P3)', () => {
+  it('cached input is reported apart from input, not subtracted from it: 22321 input + 31567 cached + 613 output = 54501', () => {
+    const breakdown = breakdownOf('antigravity', { input_tokens: 22_321, cache_read_tokens: 31_567, output_tokens: 613 })
+    expect(breakdown).toMatchObject({ input: 22_321, cachedInput: 31_567, output: 613, cacheWrite: null, reasoning: null, total: 54_501, totalBasis: 'derived_disjoint', listPriceUsd: null })
+  })
+
+  it('a row missing its output count has no derivable total, and an unknown token field blocks the sum', () => {
+    expect(breakdownOf('antigravity', { input_tokens: 5, cache_read_tokens: 0 }).total).toBeNull()
+    expect(breakdownOf('antigravity', { input_tokens: 5, cache_read_tokens: 0, output_tokens: 1, tool_tokens: 9 }).total).toBeNull()
+  })
+})
