@@ -1042,8 +1042,7 @@ interface ChatServices {
 function antigravityWorkers(agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>, chatModels: Pick<ChatModels, 'catalogModels'>): AntigravityWorkers {
   return {
     agent: () => agents.list().find(agent => agent.kind === 'antigravity') ?? null,
-    signedIn: async agent => agent.kind === 'antigravity' &&
-      (await getCurrentAgentAuthStatus({ ...agent, kind: agent.kind }, codexPathResolver(agents), agentRunDeps())).state === 'signed_in',
+    signedIn: async agent => (await getCurrentAgentAuthStatus({ ...agent, kind: 'antigravity' }, codexPathResolver(agents), agentRunDeps())).state === 'signed_in',
     models: chatModels
   }
 }
