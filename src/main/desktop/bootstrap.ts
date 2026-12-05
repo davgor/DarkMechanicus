@@ -93,6 +93,7 @@ import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessions
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
 import { createOmpModels, type OmpModels } from '../agentChat/ompModels'
 import { createCodexModels, routeChatModels, type ChatModels } from '../agentChat/codexModels'
+import { createAntigravityModels } from '../agentChat/antigravityModels'
 import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type AgentChatWiring, type ArbiterWiring } from '../agentChat/agentChatWiring'
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
@@ -768,11 +769,15 @@ function skitariiModels(sessions: AgentChatSessions, agents: Pick<AgentRegistry,
 
 /**
  * The model catalogs `agentChat:models`, `setModel` and new chats' model checks read: a Codex chat's from its live
- * `model/list` (and the last list kept per agent), every other from the Skitarii service, which refuses non-OMP agents.
+ * `model/list` (and the last list kept per agent), an Antigravity chat's from its live `session/new` or a zero-turn catalog
+ * session, every other from the Skitarii service, which refuses non-OMP agents.
  */
 function chatModelCatalogs(sessions: AgentChatSessions, agents: Pick<AgentRegistry, 'get'>, store: Pick<ChatStore, 'getChat'>, omp: OmpModels): ChatModels {
   const deps = { agentFor: (id: AgentId) => agents.get(id), chatAgent: (ref: ChatRef) => store.getChat(ref)?.agent ?? null }
-  return routeChatModels(createCodexModels({ ...deps, sessions, log: line => logger.debug(line) }), omp, deps)
+  return routeChatModels({
+    codex: createCodexModels({ ...deps, sessions, log: line => logger.debug(line) }), omp,
+    antigravity: createAntigravityModels({ ...deps, sessions, platform: process.platform, env: process.env })
+  }, deps)
 }
 
 /**
