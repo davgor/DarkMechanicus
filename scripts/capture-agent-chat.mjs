@@ -51,6 +51,14 @@ export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-
  * DM-1100's `codex-model-picker`.
  */
 export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
+/**
+ * DM-1165's desktop control states, each captured at 1024x768 and 1440x900: a Skitarii chat's header with desktop
+ * control Off, Starting, On (the light red badge and Stop) and Ended by a fail-closed end, and the chat rail's tree with
+ * the lock on the owner's root row.
+ */
+export const DESKTOP_CONTROL_CAPTURES = Object.freeze([
+  'desktop-header-off', 'desktop-header-starting', 'desktop-header-on', 'desktop-header-ended', 'desktop-tree-lock'
+])
 /** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
@@ -66,7 +74,8 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES]
+    .flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
   'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440',
@@ -193,7 +202,7 @@ const CHAT_STATES = new Set([
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor', 'antics-floor-anchor-docked',
-  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
+  'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
@@ -623,6 +632,43 @@ const CODEX_CHAT_CHECKS = [
     (o) => o.codex?.agent === 'Magos · Codex' && o.codex.model === 'GPT-6.2-Astra · Medium', (o) => JSON.stringify([o.codex?.agent, o.codex?.model])]
 ]
 
+/** The least WCAG contrast of the desktop control badge's text on its fill: AA for body text. */
+const BADGE_CONTRAST = 4.5
+const DESKTOP_OFF = { text: 'Desktop control: Off', pressed: 'false' }
+const desktopOf = (o) => o.desktop ?? {}
+const showsDesktop = (o) => JSON.stringify(desktopOf(o))
+const NO_BADGE = ['no badge and no Stop', (o) => o.desktop != null && o.desktop.badge === null && o.desktop.stop === false, showsDesktop]
+const BADGE_CHECKS = [
+  [`the light red "Desktop control on" badge (role status) with Stop, its text at least ${BADGE_CONTRAST}:1 on an opaque fill`,
+    (o) => o.desktop?.badge?.text === 'Desktop control on' && o.desktop.badge.role === 'status' && o.desktop.badge.fillAlpha === 1
+      && o.desktop.badge.contrast >= BADGE_CONTRAST && o.desktop.stop === true && o.desktop.toggle === null, showsDesktop]
+]
+/** DM-1165: the header's desktop control in each pushed phase, and the lock on the owner's root row alone. */
+const DESKTOP_CONTROL_CHECKS = {
+  'desktop-header-off': [
+    ['the "Desktop control: Off" toggle, unpressed', (o) => JSON.stringify(desktopOf(o).toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
+    NO_BADGE,
+    ['no Starting note and no Ended line', (o) => o.desktop?.note === null && o.desktop.ended === null, showsDesktop]
+  ],
+  'desktop-header-starting': [
+    ['"Starting desktop control" in place of the toggle', (o) => o.desktop?.note === 'Starting desktop control' && o.desktop.toggle === null, showsDesktop],
+    NO_BADGE
+  ],
+  'desktop-header-on': BADGE_CHECKS,
+  'desktop-header-ended': [
+    ['the fail-closed end\'s line "Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)" beside the toggle back Off', (o) => o.desktop?.ended === 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)'
+      && JSON.stringify(o.desktop.toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
+    NO_BADGE
+  ],
+  'desktop-tree-lock': [
+    ...BADGE_CHECKS,
+    ['one lock named "Desktop control on", on the tree\'s root row', (o) => {
+      const root = Array.isArray(o.treeRows) ? o.treeRows.find((row) => row.level === 1)?.name : undefined
+      return root !== undefined && JSON.stringify(o.desktop?.locks) === JSON.stringify([{ row: root, name: 'Desktop control on' }])
+    }, (o) => JSON.stringify([o.desktop?.locks, o.treeRows?.length])]
+  ]
+}
+
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
 const PRIVATE_TAB = "Private tab (agents can't see this; sign-ins here don't carry over)"
@@ -940,6 +986,7 @@ const STATE_CHECKS = {
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
+  ...DESKTOP_CONTROL_CHECKS,
   'codex-transcript': [
     ...CODEX_CHAT_CHECKS,
     ['the completed shell card of the test run', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Done')]),

@@ -646,7 +646,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages,
     holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve() })
-  desktopControl = startDesktopControl(store, agents, owners.agentChats)
+  desktopControl = startDesktopControl(store, agents, owners.agentChats, event => owners.desktopControl(event))
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
     workspace: folder => desktopWorkspace(folders, workspaces, folder), resolveFolder: folder => folders.resolve(folder),
@@ -832,10 +832,13 @@ function senderWindow(sender: WebContents): BrowserWindow | null {
 
 /**
  * The one desktop-control owner over the GUI chats. The machine-wide owner (its mutex probe spawns PowerShell) exists
- * only on Windows; elsewhere every enable is refused. The confirmation is modal to the requesting window.
+ * only on Windows; elsewhere every enable is refused. The confirmation is modal to the requesting window. Each change
+ * is pushed to every window and handed to `changed` (the wiring's end notification and needs-you item).
  */
-function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'>, sessions: AgentChatSessions): DesktopControl<WebContents> {
+function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'>, sessions: AgentChatSessions,
+  changed: AgentChatWiring<TerminalSessions>['desktopControl']): DesktopControl<WebContents> {
   const userData = app.getPath('userData')
+  const push = createAgentChatPush(() => BrowserWindow.getAllWindows())
   const confirm = nativeDesktopControlConfirmation<WebContents, BrowserWindow>({ windowFor: senderWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options) })
   const control: DesktopControl<WebContents> = createDesktopControl<WebContents>({
     platform: process.platform, userData, store, agentFor: id => agents.get(id), sessions,
@@ -843,7 +846,10 @@ function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'
     overlay: new DesktopOverlay(),
     // An owner that appeared after the enable's checks (another window took control meanwhile) refuses the dialog too.
     confirm: confirmUnlessLocked(() => control.locked(), confirm),
-    push: createAgentChatPush(() => BrowserWindow.getAllWindows()),
+    push: event => {
+      push(event)
+      if (event.type === 'desktop_control') changed(event)
+    },
     log: line => logger.warn(line)
   })
   return control

@@ -8,15 +8,18 @@
  * stops both owners' processes, and the one native confirmation that may stop a live terminal is built here over an
  * injected dialog. Browser tool approvals and desktop control (the owner chat's prompts, computer use) are registered
  * never-arbitrated, and each chat's pending browser origin prompt becomes a `browser_site` notification and a needs-you
- * item. Free of Electron runtime imports so it is unit tested; `bootstrap.ts` only passes the real factories, settings,
- * workspaces and Electron's dialog in.
+ * item; a desktop-control end that did not come from the person becomes a `desktop_control` notification and a
+ * needs-you item. Free of Electron runtime imports so it is unit tested; `bootstrap.ts` only passes the real factories,
+ * settings, workspaces and Electron's dialog in.
  */
 import type { MessageBoxOptions } from 'electron'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import type { AgentChatEvent } from '../../shared/agents/agentChat'
 import type { ChatPushEvent } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { formatCallsign, rootCallsignOf } from '../../shared/agents/callsign'
+import { desktopEndNeedsPerson, desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import type { ActivityBindings } from '../agents/activityBindings'
 import type { ChatRef } from '../agents/chatStore'
@@ -28,6 +31,8 @@ import { endingTerminals, type TerminalSessions } from '../terminals/terminalSes
 import { startsNewCodexThread, type AgentChatSessions, type AgentChatSessionsDeps } from './agentChatSessions'
 import type { AttentionEvent } from './pendingPrompts'
 import { createPromptArbitration } from './promptArbitration'
+
+type DesktopControlEvent = Extract<AgentChatEvent, { type: 'desktop_control' }>
 
 /** What the wiring needs of the terminals: their ownership, their stop of one owner generation, and quit. */
 type TerminalOwners = Pick<TerminalSessions, 'isLive' | 'owner' | 'stop' | 'busy' | 'dispose'>
@@ -72,6 +77,12 @@ export interface AgentChatWiring<T extends TerminalOwners> {
    * `browser_site` (the person's own never does), and every change reaches the chat's needs-you items (`AgentChatSessions.siteChanged`).
    */
   sitePrompt(event: SitePromptEvent): void
+  /**
+   * A chat's desktop control changed (`desktopControl.ts`'s push): an end that did not come from the person (D §5.4)
+   * notifies `desktop_control` once and becomes the chat's needs-you item; the person's Stop, Escape or quit raise
+   * nothing. The chat's next start clears that item.
+   */
+  desktopControl(event: DesktopControlEvent): void
   /** Quit is held while either owner has work under way. */
   busy(): boolean
   /**
@@ -171,6 +182,7 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
   const unregisterDesktop = registerNeverArbitrate(desktopControlPrompt(desktopControlOwner))
   const onAttention = notifiedAttention(attention)
   const notifySite = notifiedSite(attention)
+  const notifyDesktopEnd = notifiedDesktopEnd(attention)
   const magos = arbitration(arbiter, onAttention)
   let agentChats: AgentChatSessions | undefined
   // The terminals exist before the GUI manager: until it does, nothing runs in the GUI.
@@ -200,6 +212,7 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
       if (event.kind === 'site' && event.requestedBy !== 'person') notifySite(event)
       gui.siteChanged(event)
     },
+    desktopControl: event => desktopControlChanged(event, gui, notifyDesktopEnd),
     busy: () => terminals.busy() || gui.busy(),
     dispose: async () => {
       unregisterBrowser()
@@ -207,6 +220,16 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
       await Promise.all([terminals.dispose(), gui.dispose(), magos.dispose()])
     }
   }
+}
+
+/** A start clears the chat's end item; an end not from the person notifies once and becomes its needs-you item. */
+function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSessions, 'desktopControlEnded'>,
+  notify: (end: { folder: string | null; chatId: string; reason: string }) => void): void {
+  const ref = { folder: event.folder, chatId: event.chatId }
+  if (event.phase === 'starting') gui.desktopControlEnded({ ...ref, reason: null })
+  if (event.phase !== 'off' || event.reason === undefined || !desktopEndNeedsPerson(event.reason)) return
+  notify({ ...ref, reason: event.reason })
+  gui.desktopControlEnded({ ...ref, reason: event.reason })
 }
 
 /** What the wiring needs to raise an OS notification for an attention event. */
@@ -269,6 +292,25 @@ function notifiedSite(deps: AgentChatAttention): (event: Extract<SitePromptEvent
       deps.notify({
         kind: 'browser_site', key: `site:${event.promptId}`, title: `${chatName(deps.chat(ref))} wants a site`, body: event.origin,
         target: { kind: 'chat', folder: event.folder, chatId: event.chatId }
+      })
+    } catch (error) {
+      try { deps.onError(error) } catch { /* Logging never changes an outcome. */ }
+    }
+  }
+}
+
+/**
+ * A desktop-control end that needs the person becomes one `desktop_control` notification naming the chat and the
+ * reason; each end has its own dedupe key, so a second end within ten minutes notifies again.
+ */
+function notifiedDesktopEnd(deps: AgentChatAttention): (end: { folder: string | null; chatId: string; reason: string }) => void {
+  let ends = 0
+  return end => {
+    try {
+      deps.notify({
+        kind: 'desktop_control', key: `desktop-control:${end.chatId}:${++ends}`,
+        title: `${chatName(deps.chat({ folder: end.folder, id: end.chatId }))}: desktop control ended`, body: desktopEndText(end.reason),
+        target: { kind: 'chat', folder: end.folder, chatId: end.chatId }
       })
     } catch (error) {
       try { deps.onError(error) } catch { /* Logging never changes an outcome. */ }

@@ -28,6 +28,7 @@ import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCode
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
 import { PendingPrompts, type ArbitrationGate, type AttentionEvent } from './pendingPrompts'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
+import { desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 import type { ChatImages, ChatImagesRef } from './chatImages'
 import type { ToolResultBlob, TurnImage } from './toolResultImages'
@@ -101,6 +102,8 @@ export function startsNewCodexThread(chat: Pick<ChatRecord, 'sessionStarted' | '
 type ConfirmTerminalStop = (chat: ChatRecord) => Promise<boolean>
 /** What `start` answers: the chat's snapshot, or that its terminal owns it. */
 export type StartResult = AgentChatSnapshot | { code: 'busy_elsewhere' }
+/** A chat's desktop control end that needs the person (its reason), or `null` once its control starts again. */
+interface DesktopControlEnd { folder: string | null; chatId: string; reason: string | null }
 export interface AgentChatSessions {
   /**
    * `computer`: a desktop-control launch of a Skitarii chat (`ComputerLaunch`), refused `busy` while the chat's process
@@ -119,11 +122,17 @@ export interface AgentChatSessions {
   snapshot(ref: ChatRef): AgentChatSnapshot
   /**
    * Every queued prompt of the folder's live GUI chats (null: project-less chats), head first per chat, then each of
-   * the folder's chats' pending browser origin prompt (`siteChanged`); never tool input.
+   * the folder's chats' pending browser origin prompt (`siteChanged`) and desktop-control end (`desktopControlEnded`);
+   * never tool input.
    */
   attention(folder: string | null): AttentionItem[]
   /** A chat's pending browser origin prompt changed (`BrowserHost`): its attention list is pushed again. */
   siteChanged(event: SitePromptEvent): void
+  /**
+   * A chat's desktop control ended without the person (`reason`), or started again (`null`, clearing that end): its
+   * attention list is pushed again with or without the `desktop_control` item.
+   */
+  desktopControlEnded(event: DesktopControlEnd): void
   /**
    * A live terminal switches to the GUI only after `confirmTerminalStop` (Main-only, per call) resolves true for the
    * same owner generation; omitted, it refuses `busy`. Nothing renderer-supplied can stand in for it.
@@ -339,6 +348,9 @@ class SessionManager {
   private readonly entries = new Map<string, Entry>()
   /** Each chat's pending browser origin prompt, by chat id, as `siteChanged` last reported it. */
   private readonly sites = new Map<string, Extract<SitePromptEvent, { kind: 'site' }>>()
+  /** Each chat's last desktop-control end that needs the person, by chat id, as `desktopControlEnded` reported it. */
+  private readonly desktopEnds = new Map<string, { folder: string | null; chatId: string; reason: string; id: string }>()
+  private desktopEndCount = 0
   private readonly callsignStates = new Map<string, Callsigns>()
   /** Ticket-key lookups per folder and attempt, and their settled values. */
   private readonly ticketKeys = new Map<string, Promise<string | null>>()
@@ -414,30 +426,44 @@ class SessionManager {
   attention(folder: string | null): AttentionItem[] {
     const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder)
     const ids = new Set(live.map(entry => entry.chat.id))
-    const sitesOnly = [...this.sites.values()].filter(site => site.folder === folder && !ids.has(site.chatId))
-    return [...live.flatMap(entry => this.attentionOf(entry)), ...sitesOnly.flatMap(site => this.siteItems(site.chatId))]
+    const chatOnly = new Set([...this.sites.values(), ...this.desktopEnds.values()]
+      .filter(item => item.folder === folder && !ids.has(item.chatId)).map(item => item.chatId))
+    return [...live.flatMap(entry => this.attentionOf(entry)), ...[...chatOnly].flatMap(chatId => this.chatItems(chatId))]
   }
   siteChanged(event: SitePromptEvent): void {
     if (event.kind === 'site') this.sites.set(event.chatId, event)
     else if (!this.sites.delete(event.chatId)) return
-    const entry = this.entries.get(event.chatId)
-    if (entry !== undefined) this.pushAttention(entry)
-    else this.deps.push({ type: 'attention', folder: event.folder, chatId: event.chatId, items: this.siteItems(event.chatId) })
+    this.pushChatItems(event)
   }
-  /** The entry's queue, head `shown`, then its site prompt: masked, bounded titles and never tool input, prompt detail or options. */
+  desktopControlEnded(event: DesktopControlEnd): void {
+    if (event.reason !== null) this.desktopEnds.set(event.chatId, { folder: event.folder, chatId: event.chatId, reason: event.reason, id: `desktop-control:${++this.desktopEndCount}` })
+    else if (!this.desktopEnds.delete(event.chatId)) return
+    this.pushChatItems(event)
+  }
+  /** The chat's whole attention list again after one of its chat-level items changed. */
+  private pushChatItems(ref: { folder: string | null; chatId: string }): void {
+    const entry = this.entries.get(ref.chatId)
+    if (entry !== undefined) this.pushAttention(entry)
+    else this.deps.push({ type: 'attention', folder: ref.folder, chatId: ref.chatId, items: this.chatItems(ref.chatId) })
+  }
+  /** The entry's queue, head `shown`, then its chat-level items: masked, bounded titles and never tool input, prompt detail or options. */
   private attentionOf(entry: Entry): AttentionItem[] {
     return [...mask((entry.prompts?.queue() ?? []).map((prompt, index) => ({
       chatId: entry.chat.id, promptId: prompt.id, kind: prompt.kind, threadId: prompt.threadId, callsign: prompt.callsign,
       arbitration: prompt.arbitration.state, title: mask(prompt.title).slice(0, 200), shown: index === 0
-    }))), ...this.siteItems(entry.chat.id)]
+    }))), ...this.chatItems(entry.chat.id)]
   }
-  /** The chat's pending origin prompt as an item: always shown, never arbitrated, on the chat's own row, titled by its masked origin. */
-  private siteItems(chatId: string): AttentionItem[] {
-    const site = this.sites.get(chatId)
-    return site === undefined ? [] : [{
-      chatId, promptId: site.promptId, kind: 'site', threadId: null, callsign: null, arbitration: 'off',
-      title: mask(site.origin).slice(0, 200), shown: true
-    }]
+  /**
+   * The chat's own items, always shown, never arbitrated and on its own row: its pending origin prompt titled by the
+   * masked origin, then its desktop control's last end that needs the person.
+   */
+  private chatItems(chatId: string): AttentionItem[] {
+    const site = this.sites.get(chatId), end = this.desktopEnds.get(chatId)
+    const chatItem = { chatId, threadId: null, callsign: null, arbitration: 'off', shown: true } as const
+    return [
+      ...site === undefined ? [] : [{ ...chatItem, promptId: site.promptId, kind: 'site' as const, title: mask(site.origin).slice(0, 200) }],
+      ...end === undefined ? [] : [{ ...chatItem, promptId: end.id, kind: 'desktop_control' as const, title: desktopEndText(end.reason).slice(0, 200) }]
+    ]
   }
   /** Pushes the entry's attention list whenever it differs from the one last pushed; `[]` once it empties. */
   private pushAttention(entry: Entry): void {
@@ -1540,7 +1566,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     releaseFolder: (folder, forget, related) => manager.releaseFolder(folder, forget, related), endAgent: id => manager.endAgent(id),
     setSurface: (ref, surface, confirm) => manager.setSurface(ref, surface, confirm),
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
-    siteChanged: event => manager.siteChanged(event),
+    siteChanged: event => manager.siteChanged(event), desktopControlEnded: event => manager.desktopControlEnded(event),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),

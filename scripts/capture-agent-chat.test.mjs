@@ -8,6 +8,7 @@ import {
   BUILD_LIMIT_MS,
   CODEX_CHAT_CAPTURES,
   CODEX_MODEL_CAPTURES,
+  DESKTOP_CONTROL_CAPTURES,
   DEFAULT_VIEWPORT,
   FLOOR_ANCHOR_CAPTURES,
   MIN_COLORS,
@@ -239,7 +240,8 @@ function passingChatStates() {
     'mail-card': mailRecord(),
     'model-picker': modelPickerRecord(),
     ...codexModelRecords(),
-    ...codexChatRecords()
+    ...codexChatRecords(),
+    ...desktopControlRecords()
   }
 }
 
@@ -739,38 +741,38 @@ describe('capture-agent-chat: arguments and environment', () => {
 })
 
 describe('capture-agent-chat: state list and bounds', () => {
-  it('lists the 141 states once each, in capture order', () => {
+  it('lists the 151 states once each, in capture order', () => {
     expect(STATES).toEqual([
-      'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
-      'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
-      'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
-      'agent-planners', 'chat-rail-legacy', 'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024',
-      'epic-agent-glass-1440', 'agent-composer-1024', 'agent-composer-1440', 'chat-images',
-      'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024',
-      'question-form-1440', 'question-checklist-long-1024', 'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440',
-      'question-single-1024', 'question-single-1440', 'agent-transcript',
-      'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
+      'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread', 'agent-tree',
+      'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos', 'agent-todos-collapsed',
+      'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you', 'agent-planners', 'chat-rail-legacy',
+      'chat-watch-only', 'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
+      'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440', 'epic-agent-picker',
+      'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
+      'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
+      'agent-transcript', 'agent-worked-for', 'image-result', 'agent-image-viewer', 'agent-image-evidence', 'mail-card', 'epic-agent-tabs-1024',
       'epic-agent-tabs-1440', 'techmarine-chip-1024', 'techmarine-chip-1440', 'techmarine-gui-1024', 'techmarine-gui-1440',
-      'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
-      'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440', 'antics-epic-1024', 'antics-epic-1440',
-      'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440', 'antics-stumble-1024', 'antics-stumble-1440',
-      'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024', 'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440',
-      'antics-still-1024', 'antics-still-1440', 'antics-off-1024', 'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440',
-      'antics-techmarine-repairing-1024', 'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440',
-      'antics-floor-anchor-1024', 'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440',
-      'antics-floor-anchor-docked-1024', 'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024',
-      'antics-floor-anchor-docked-epic-1440', 'model-picker', 'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440',
-      'codex-model-chosen-1024', 'codex-model-chosen-1440', 'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024',
-      'codex-approval-1440', 'codex-question-1024', 'codex-question-1440', 'new-chat-model', 'start-run-model', 'start-run-agents',
-      'lexmechanic-model', 'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
-      'browser-empty-1024', 'browser-empty-1440', 'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024',
-      'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440', 'browser-private-1024', 'browser-private-1440',
-      'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024', 'browser-origin-page-1440',
-      'browser-origin-person-1024', 'browser-origin-person-1440', 'browser-sites-1024', 'browser-sites-1440', 'browser-origin-terminal-1024',
-      'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
+      'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440', 'epic-agent-dialog-1024', 'antics-folder-1024', 'antics-folder-1440',
+      'antics-epic-1024', 'antics-epic-1440', 'antics-lexmechanic-1024', 'antics-lexmechanic-1440', 'antics-wave-1024', 'antics-wave-1440',
+      'antics-stumble-1024', 'antics-stumble-1440', 'antics-bubble-1024', 'antics-bubble-1440', 'antics-bubble-menu-1024',
+      'antics-bubble-menu-1440', 'antics-poke-1024', 'antics-poke-1440', 'antics-still-1024', 'antics-still-1440', 'antics-off-1024',
+      'antics-off-1440', 'antics-techmarine-lead-1024', 'antics-techmarine-lead-1440', 'antics-techmarine-repairing-1024',
+      'antics-techmarine-repairing-1440', 'antics-techmarine-fixed-1024', 'antics-techmarine-fixed-1440', 'antics-floor-anchor-1024',
+      'antics-floor-anchor-1440', 'antics-floor-anchor-epic-1024', 'antics-floor-anchor-epic-1440', 'antics-floor-anchor-docked-1024',
+      'antics-floor-anchor-docked-1440', 'antics-floor-anchor-docked-epic-1024', 'antics-floor-anchor-docked-epic-1440', 'model-picker',
+      'model-picker-epic', 'codex-model-picker-1024', 'codex-model-picker-1440', 'codex-model-chosen-1024', 'codex-model-chosen-1440',
+      'codex-transcript-1024', 'codex-transcript-1440', 'codex-approval-1024', 'codex-approval-1440', 'codex-question-1024', 'codex-question-1440',
+      'desktop-header-off-1024', 'desktop-header-off-1440', 'desktop-header-starting-1024', 'desktop-header-starting-1440',
+      'desktop-header-on-1024', 'desktop-header-on-1440', 'desktop-header-ended-1024', 'desktop-header-ended-1440', 'desktop-tree-lock-1024',
+      'desktop-tree-lock-1440', 'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model', 'settings-notifications',
+      'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint', 'browser-empty-1024', 'browser-empty-1440',
+      'browser-agent-1024', 'browser-agent-1440', 'browser-person-1024', 'browser-person-1440', 'browser-stopped-1024', 'browser-stopped-1440',
+      'browser-private-1024', 'browser-private-1440', 'browser-origin-1024', 'browser-origin-1440', 'browser-origin-page-1024',
+      'browser-origin-page-1440', 'browser-origin-person-1024', 'browser-origin-person-1440', 'browser-sites-1024', 'browser-sites-1440',
+      'browser-origin-terminal-1024', 'browser-camera-1024', 'browser-camera-1440', 'browser-camera-terminal-1024', 'browser-camera-terminal-1440',
       'browser-agent', 'browser-person', 'browser-origin'
     ])
-    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([141, true])
+    expect([new Set(STATES).size, Object.isFrozen(STATES)]).toEqual([151, true])
   })
 
   it('captures every Antics state at 1024x768 and at 1440x900, under one name each', () => {
@@ -803,6 +805,65 @@ describe('capture-agent-chat: Codex capture sizes', () => {
   })
 })
 
+/** DM-1165's desktop control states as the page reads them: the toggle, the badge with its legibility, Stop, the note, the Ended line and the locks. */
+const DESKTOP_OFF = { text: 'Desktop control: Off', pressed: 'false' }
+const DESKTOP_BADGE = { text: 'Desktop control on', role: 'status', fillAlpha: 1, contrast: 9.44 }
+const DESKTOP_PATCHES = {
+  'desktop-header-off': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: null, locks: [] } },
+  'desktop-header-starting': { desktop: { toggle: null, badge: null, stop: false, note: 'Starting desktop control', ended: null, locks: [] } },
+  'desktop-header-on': { desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [] } },
+  'desktop-header-ended': { desktop: { toggle: DESKTOP_OFF, badge: null, stop: false, note: null, ended: 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)', locks: [] } },
+  'desktop-tree-lock': {
+    treeRows: [row('Magos'), row('Acolyte:DM-2', false, 2)],
+    desktop: { toggle: null, badge: DESKTOP_BADGE, stop: true, note: null, ended: null, locks: [{ row: 'Magos', name: 'Desktop control on' }] }
+  }
+}
+function desktopRecord(state, desktop = {}, patch = {}) {
+  const base = DESKTOP_PATCHES[state.replace(/-(1024|1440)$/, '')]
+  return ready(state, { ...STANDALONE, ...base, desktop: { ...base.desktop, ...desktop }, ...patch })
+}
+function desktopControlRecords() {
+  return Object.fromEntries(Object.keys(DESKTOP_PATCHES).flatMap((state) => ['1024', '1440']
+    .map((size) => [`${state}-${size}`, desktopRecord(`${state}-${size}`)])))
+}
+
+describe('capture-agent-chat: desktop control states (DM-1165)', () => {
+  it('captures the five states at 1024x768 and at 1440x900 only, and passes each as the page reads it', () => {
+    expect(DESKTOP_CONTROL_CAPTURES).toEqual(Object.keys(DESKTOP_PATCHES))
+    expect(Object.isFrozen(DESKTOP_CONTROL_CAPTURES)).toBe(true)
+    expect(STATES.filter((state) => state.startsWith('desktop-'))).toEqual(DESKTOP_CONTROL_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]))
+    for (const state of DESKTOP_CONTROL_CAPTURES) {
+      expect(viewportOf(`${state}-1024`, { width: 1920, height: 1080 })).toEqual({ width: 1024, height: 768 })
+      expect(viewportOf(`${state}-1440`, { width: 1920, height: 1080 })).toEqual({ width: 1440, height: 900 })
+      for (const size of ['1024', '1440']) expect(validateObservations(`${state}-${size}`, desktopRecord(`${state}-${size}`))).toEqual([])
+    }
+  })
+
+  it('fails a badge under 4.5:1 or on a see-through fill, and a badge without Stop', () => {
+    expect(validateObservations('desktop-header-on-1024', desktopRecord('desktop-header-on-1024', { badge: { ...DESKTOP_BADGE, contrast: 4.49 } })))
+      .toEqual([expect.stringMatching(/^desktop-header-on-1024: expected the light red "Desktop control on" badge \(role status\) with Stop, its text at least 4.5:1/)])
+    expect(validateObservations('desktop-header-on-1440', desktopRecord('desktop-header-on-1440', { badge: { ...DESKTOP_BADGE, fillAlpha: 0.7 } }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-on-1440', desktopRecord('desktop-header-on-1440', { stop: false }))).toHaveLength(1)
+  })
+
+  it('fails a badge or Stop while off, starting or ended, and an Off state missing its toggle', () => {
+    expect(validateObservations('desktop-header-off-1024', desktopRecord('desktop-header-off-1024', { badge: DESKTOP_BADGE, stop: true })))
+      .toEqual(['desktop-header-off-1024: expected no badge and no Stop; got ' + JSON.stringify({ ...DESKTOP_PATCHES['desktop-header-off'].desktop, badge: DESKTOP_BADGE, stop: true })])
+    expect(validateObservations('desktop-header-starting-1024', desktopRecord('desktop-header-starting-1024', { stop: true }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-ended-1440', desktopRecord('desktop-header-ended-1440', { toggle: null }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-ended-1440', desktopRecord('desktop-header-ended-1440', { ended: 'Ended: you stopped it' }))).toHaveLength(1)
+    expect(validateObservations('desktop-header-off-1440', desktopRecord('desktop-header-off-1440', {}, { desktop: null })).length).toBeGreaterThan(0)
+  })
+
+  it('fails a lock on any row but the root, or a second lock', () => {
+    const lock = (row) => ({ row, name: 'Desktop control on' })
+    expect(validateObservations('desktop-tree-lock-1024', desktopRecord('desktop-tree-lock-1024', { locks: [lock('Acolyte:DM-2')] })))
+      .toEqual([`desktop-tree-lock-1024: expected one lock named "Desktop control on", on the tree's root row; got ${JSON.stringify([[lock('Acolyte:DM-2')], 2])}`])
+    expect(validateObservations('desktop-tree-lock-1440', desktopRecord('desktop-tree-lock-1440', { locks: [lock('Magos'), lock('Acolyte:DM-2')] }))).toHaveLength(1)
+    expect(validateObservations('desktop-tree-lock-1440', desktopRecord('desktop-tree-lock-1440', { locks: [] }))).toHaveLength(1)
+  })
+})
+
 describe('capture-agent-chat: Sprint 3 states and bounds', () => {
   it('captures the full Sprint 3 image and polish set, each state once', () => {
     expect(S3_STATES).toEqual([
@@ -821,9 +882,9 @@ describe('capture-agent-chat: Sprint 3 states and bounds', () => {
     expect(viewportOf('agent-transcript', { width: 1920, height: 1080 })).toEqual({ width: 1920, height: 1080 })
   })
 
-  it('declares 15 s per state within a 2130 s overall bound: 141 states at 15 s plus 15 s to start', () => {
+  it('declares 15 s per state within a 2280 s overall bound: 151 states at 15 s plus 15 s to start', () => {
     expect(STATE_DEADLINE_MS).toBe(15_000)
-    expect(OVERALL_LIMIT_MS).toBe(2_130_000)
+    expect(OVERALL_LIMIT_MS).toBe(2_280_000)
     expect(OVERALL_LIMIT_MS).toBe(STATES.length * STATE_DEADLINE_MS + 15_000)
   })
 

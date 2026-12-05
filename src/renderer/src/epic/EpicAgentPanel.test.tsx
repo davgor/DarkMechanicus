@@ -611,6 +611,18 @@ describe('EpicAgentPanel: needs you dots', () => {
   })
 })
 
+describe('EpicAgentPanel: desktop-control lock on the owner chat\'s root row (DM-1165 c2)', () => {
+  it('locks the owner chat\'s root row after an active desktop_control push, never a worker row, and removes it on off', async () => {
+    const { backend, rail } = await railWith([])
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual([])
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'active' }))
+    await waitFor(() => expect(locks()).toEqual(['Magos']))
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
+  })
+})
+
 describe('EpicAgentPanel: needs you header and pushes', () => {
   it('dots a waiting worker under an expanded parent and a second, collapsed parent, and counts 2 needs you', async () => {
     const { rail } = await railWith([prompt('th_1', 'off'), prompt('th_3', 'escalated', inquisitor)], nested)
@@ -762,8 +774,9 @@ describe('EpicAgentPanel: one push subscription per GUI chat', () => {
     await waitFor(() => expect(selected.getAttribute('aria-selected')).toBe('true'))
     expect(within(stage).getByRole('region', { name: 'Lexmechanic-2 chat' })).toBeTruthy()
     // The lead and the selected chat appear in several views (feed, centre chat, changes card, row progress) and
-    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener.
-    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1))
+    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener and
+    // the bridge's one desktop-control owners listener (DM-1165).
+    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1 + 1))
     const reads = (backend.agentChat.callsOf('snapshot') as [{ chatId: string }][]).map(([request]) => request.chatId)
     expect(new Set(reads)).toEqual(new Set(['chat_orch', ...planners.map((chat) => chat.id)]))
   })
