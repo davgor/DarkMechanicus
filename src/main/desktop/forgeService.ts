@@ -362,13 +362,7 @@ class ForgeService {
     const parent = join(this.deps.home, 'forge-worlds', parts[0])
     mkdirSync(parent, { recursive: true })
     const root = await this.existingCheckout(url) ?? join(parent, projectName(parts[1]))
-    if (!existsSync(root)) {
-      await this.git.run(parent, ['clone', '--no-checkout', '--', url, root], url)
-      if ((await this.git.run(root, ['rev-parse', '--verify', 'HEAD'], undefined, { acceptExitCodes: [0, 128] })).code === 0) {
-        await this.git.inspectTree(root, 'HEAD')
-        await this.git.run(root, ['checkout', 'HEAD', '--', '.'])
-      }
-    }
+    if (!existsSync(root)) await this.git.cloneWorld(parent, url, root)
     if (realpathSync.native(root) !== resolve(root)) throw new Error('Invalid Forge World checkout.')
     if (githubRemote((await this.git.run(root, ['remote', 'get-url', 'origin'])).stdout.trim()).toLowerCase() !== url.toLowerCase()) throw new Error('Checkout origin differs from requested Forge World.')
     if (!existsSync(join(root, FORGE_FILE)) && adopt) createForge(root, parts[0], this.deps.onRenameRetry)

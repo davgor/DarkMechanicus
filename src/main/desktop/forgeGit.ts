@@ -1,12 +1,25 @@
-import { lstatSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import type { RenameRetryNote } from '../../core/repo/forgeManifest'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
+import { replaceForgeFile, type RenameRetryNote } from '../../core/repo/forgeManifest'
 import { credentialArgs, type CredentialSession } from '../git/credentials'
 import { createGitRunner, type GitRunner } from '../git/runner'
+import { CONTENT_ADDRESSED_PATHS, ensureForgeAttributes } from './forgeAttributes'
 import { ensureForgeDirections, FORGE_DIRECTIONS } from './forgeDirections'
 import { FORGE_FILE, githubRemote, parseForge } from './forgeManifest'
 
 const MAIN_REF = 'refs/heads/main'
+
+/** A merged index entry of an ordinary file, `<mode> <object> 0\t<path>`, from `ls-files --stage -z`. */
+const FILE_ENTRY = /^100[0-7]{3} ([0-9a-f]+) 0\t([\s\S]*)$/
+
+/** A file named by the SHA-256 of its bytes, as attachment folders name theirs. */
+const HASH_NAME = /^([0-9a-f]{64})\.[a-z]+$/
+
+/** The id Git gives a blob of `bytes`, in the object format of `object` (SHA-256 for a 64-digit id, otherwise SHA-1). */
+function blobId(bytes: Buffer, object: string): string {
+  return createHash(object.length === 64 ? 'sha256' : 'sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex')
+}
 
 function privateState(path: string): boolean {
   return /(?:^|\/)\.darkmechanicus\/local(?:\/|$)/i.test(path)
@@ -142,6 +155,40 @@ export class ForgeGit {
     }
   }
 
+  /**
+   * Writes back the committed bytes of each tracked content-addressed file (`CONTENT_ADDRESSED_PATHS`) whose checkout
+   * differs from its index blob only by line endings: what a checkout under `core.autocrlf` left before
+   * `.gitattributes` marked those paths `-text`. Git counts such a file unchanged, so neither a `.gitattributes`
+   * change nor a commit repairs it, and its name's hash fails until its bytes are restored. A file whose bytes already
+   * hold the hash its name says is kept. Only files whose size differs from their blob's are read.
+   */
+  private async restoreContentAddressed(root: string): Promise<void> {
+    const listing = (await this.run(root, ['ls-files', '--stage', '-z', '--', ...CONTENT_ADDRESSED_PATHS.map(path => ':(glob)' + path)])).stdout
+    const files = listing.split('\0').flatMap(entry => {
+      const [, object = '', path = ''] = FILE_ENTRY.exec(entry) ?? []
+      const file = join(root, path)
+      const stat = object === '' ? undefined : lstatSync(file, { throwIfNoEntry: false })
+      return stat?.isFile() ? [{ object, file, size: stat.size }] : []
+    })
+    if (files.length === 0) return
+    const batch = await this.run(root, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], undefined, { stdin: files.map(f => f.object).join('\n') + '\n' })
+    const sizes = new Map(batch.stdout.split('\n').map(line => line.split(' ') as [string, string | undefined]))
+    for (const { object, file, size } of files) {
+      if (sizes.get(object) === String(size)) continue
+      const bytes = readFileSync(file)
+      const committed = Buffer.from(bytes.toString('latin1').replace(/\r\n/g, '\n'), 'latin1')
+      const named = HASH_NAME.exec(basename(file))?.[1]
+      if (blobId(committed, object) !== object || named === createHash('sha256').update(bytes).digest('hex')) continue
+      const temporary = file + '.' + randomUUID() + '.tmp'
+      try {
+        writeFileSync(temporary, committed, { flag: 'wx' })
+        replaceForgeFile(temporary, file, this.onRenameRetry)
+      } finally {
+        if (existsSync(temporary)) unlinkSync(temporary)
+      }
+    }
+  }
+
   /** Keep the dedicated ticket repository on main while retaining all off-branch work. */
   async ensureMain(root: string): Promise<void> {
     const branch = await this.run(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], undefined, { acceptExitCodes: [0, 1] })
@@ -152,11 +199,20 @@ export class ForgeGit {
     if (!manifest.isFile() || manifest.isSymbolicLink()) throw new Error('Invalid Forge World manifest.')
     parseForge(readFileSync(join(root, FORGE_FILE), 'utf8'))
     await this.inspectCheckout(root)
+    await this.restoreContentAddressed(root)
     await this.commitRepository(root)
     const prior = (await this.run(root, ['rev-parse', 'HEAD'])).stdout.trim()
     const main = await this.run(root, ['show-ref', '--verify', '--quiet', 'refs/heads/main'], undefined, { acceptExitCodes: [0, 1] })
     await this.run(root, main.code === 0 ? ['switch', 'main'] : ['switch', '-c', 'main'])
     if (main.code === 0) await this.run(root, ['merge', '--no-edit', '-m', 'Recover off-main Forge World work into main', prior])
+  }
+
+  /** Clones the world at `url` into `root` and checks out its main tree once that tree is inspected; an empty origin leaves none. */
+  async cloneWorld(parent: string, url: string, root: string): Promise<void> {
+    await this.run(parent, ['clone', '--no-checkout', '--', url, root], url)
+    if ((await this.run(root, ['rev-parse', '--verify', 'HEAD'], undefined, { acceptExitCodes: [0, 128] })).code !== 0) return
+    await this.inspectTree(root, 'HEAD')
+    await this.run(root, ['checkout', 'HEAD', '--', '.'])
   }
 
   /** What a sync checks first when no Forge World check just did: the root, the manifest, the origin and `main`. */
@@ -221,6 +277,8 @@ export class ForgeGit {
     const { url, inspected } = checked ?? await this.checkSyncTarget(root)
     await this.inspectHead(root, inspected)
     ensureForgeDirections(root, this.onRenameRetry)
+    ensureForgeAttributes(root, this.onRenameRetry)
+    await this.restoreContentAddressed(root)
     await this.commitRepository(root)
     onPhase('merge')
     const { local, upstream, range } = await this.mergeOrigin(root, url, inspected)

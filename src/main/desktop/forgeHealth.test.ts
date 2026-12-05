@@ -13,6 +13,7 @@ import { ForgeGit } from './forgeGit'
 import { createForge, updateForge } from './forgeManifest'
 import { ensureForgeWorld } from './forgeHealth'
 import { FORGE_DIRECTIONS } from './forgeDirections'
+import { FORGE_ATTRIBUTES } from './forgeAttributes'
 import { createFolderRegistry } from './folderRegistry'
 import { createTestWorkspacePool as createWorkspacePool } from './__mocks__/projectWorkspaceFixture'
 import { startForge } from './forgeService'
@@ -51,10 +52,11 @@ it('retrofits an old world and known code checkout once without rotating a valid
   await ensureForgeWorld(f.root, { git, home: f.home })
   expect(JSON.parse(readFileSync(join(f.source, FORGE_CONFIG), 'utf8'))).toEqual({ version: 1, worldRepository: worldUrl, projectFolder: 'Software' })
   expect(readFileSync(join(f.root, FORGE_DIRECTIONS), 'utf8')).toContain('darkmechanicus:forge-repositories:')
+  expect(readFileSync(join(f.root, FORGE_ATTRIBUTES), 'utf8')).toMatch(/^\*\*\/attachments\/\*\* -text$/m)
   expect(boundForgeRoot(nodeFs, f.home, f.source)).toBe(f.member)
-  const before = [forgeBindingEpoch(nodeFs, f.home, f.source), readFileSync(join(f.root, FORGE_DIRECTIONS), 'utf8'), readFileSync(join(f.source, FORGE_CONFIG), 'utf8')]
+  const before = [forgeBindingEpoch(nodeFs, f.home, f.source), readFileSync(join(f.root, FORGE_DIRECTIONS), 'utf8'), readFileSync(join(f.source, FORGE_CONFIG), 'utf8'), readFileSync(join(f.root, FORGE_ATTRIBUTES), 'utf8')]
   await ensureForgeWorld(f.root, { git, home: f.home })
-  expect([forgeBindingEpoch(nodeFs, f.home, f.source), readFileSync(join(f.root, FORGE_DIRECTIONS), 'utf8'), readFileSync(join(f.source, FORGE_CONFIG), 'utf8')]).toEqual(before)
+  expect([forgeBindingEpoch(nodeFs, f.home, f.source), readFileSync(join(f.root, FORGE_DIRECTIONS), 'utf8'), readFileSync(join(f.source, FORGE_CONFIG), 'utf8'), readFileSync(join(f.root, FORGE_ATTRIBUTES), 'utf8')]).toEqual(before)
 })
 
 it('keeps a portable world valid when the code checkout is absent on this computer', async () => {

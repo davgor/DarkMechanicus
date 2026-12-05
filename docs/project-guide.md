@@ -93,6 +93,8 @@ At startup, Dark Mechanicus checks every tracked Forge World independently. The 
 
 `FORGE-REPOSITORIES.md` contains a versioned, marked section maintained by the app. Future versions can update that section while preserving custom prose before and after it; a fully custom guide receives a separate maintained section. Malformed section markers require correction rather than a destructive rewrite. Existing valid local bindings keep their identity on repeated checks.
 
+The world's `.gitattributes` holds a marked section maintained by the app that marks content-addressed files (`**/attachments/**` and `**/recovered-attachments/**`) `-text`, so a clone, checkout or merge writes their committed bytes whatever `core.autocrlf` or `core.eol` the computer sets. Other rules in the file are kept, and other records keep the computer's line-ending settings. A sync also restores any such file that an earlier checkout converted, when it differs from its committed version only by line endings, and commits no line-ending change for it.
+
 Development contract: new Forge requirements belong in the shared `ensureForgeWorld` health path and its startup, existing-world upgrade, idempotence, and second-computer tests. Extend the marked instructions there when guidance changes. Do not implement upgrades only in new-world creation, depend on the developer's live Forge World, or guess missing repository mappings.
 
 ## Planning workflow
