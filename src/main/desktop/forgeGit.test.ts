@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
 import { createGitRunner, type GitRunner } from '../git/runner'
 import { FORGE_GIT_MAINTENANCE, ForgeGit } from './forgeGit'
+import { ensureForgeDirections } from './forgeDirections'
 import { createForge, githubRemote, parseForge } from './forgeManifest'
 
 const cleanups: Array<() => void> = []
@@ -69,9 +70,39 @@ it('rejects ambiguous project folders and credential-bearing clone URLs', () => 
   expect(() => parseForge(JSON.stringify(data))).toThrow()
 })
 
-it('syncs every repository file, recovered attachment and deletion between real checkouts while excluding private and ignored files', async () => {
+/**
+ * A world already published from `first`, seeded with plain git instead of a whole sync (three git processes instead
+ * of about twenty): its manifest, directions, portable project file, notes and a file a peer will delete. The round
+ * trip is split over the tests below so each stays well inside its timeout on a loaded Windows runner.
+ */
+function publishedWorld() {
+  const pair = repositoryPair()
+  const { first, bare } = pair
+  seedForgeFixture(first, 'tester', [{ folder: 'Demo', repository: 'tester/Demo' }])
+  ensureForgeDirections(first)
+  const store = join(first, 'Demo', '.darkmechanicus')
+  mkdirSync(store, { recursive: true })
+  writeFileSync(join(store, 'project.json'), '{}')
+  writeFileSync(join(first, 'notes.txt'), 'World notes')
+  writeFileSync(join(first, 'Demo', 'obsolete.md'), 'Remove after first sync')
+  gitIn(first, 'add', '-A')
+  gitIn(first, 'commit', '-m', 'Published world')
+  gitIn(first, 'push', bare, 'HEAD:refs/heads/main')
+  return { ...pair, store }
+}
+
+/** A peer's edits in `checkout`: one committed (notes), the rest left for sync to commit (a project file, a deletion). */
+function peerEdits(checkout: string) {
+  writeFileSync(join(checkout, 'Demo/.darkmechanicus/project.json'), '{"changed":true}')
+  writeFileSync(join(checkout, 'notes.txt'), 'Updated notes')
+  unlinkSync(join(checkout, 'Demo', 'obsolete.md'))
+  gitIn(checkout, 'add', 'notes.txt')
+  gitIn(checkout, 'commit', '-m', 'Update world notes independently')
+}
+
+it('syncs every repository file and recovered attachment to a new checkout while excluding private and ignored files', async () => {
   const { root, bare, first, second, client, setup } = repositoryPair()
-  const { store, attachment } = portableFiles(first)
+  const { attachment } = portableFiles(first)
   await client.sync(first, async () => undefined)
   gitIn(root, 'clone', bare, second)
   setup(second)
@@ -82,12 +113,25 @@ it('syncs every repository file, recovered attachment and deletion between real 
   expect(readFileSync(join(second, 'Demo/.darkmechanicus/recovered-attachments/im_example/evidence.png'))).toEqual(attachment)
   expect(readFileSync(join(second, 'Demo/.darkmechanicus/recovered-attachments/im_example/metadata.json'), 'utf8')).toBe('{"id":"im_example","attemptId":"at_missing"}')
   expect(existsSync(join(second, 'FORGE-REPOSITORIES.md'))).toBe(true)
-  writeFileSync(join(second, 'Demo/.darkmechanicus/project.json'), '{"changed":true}')
-  writeFileSync(join(second, 'notes.txt'), 'Updated notes')
-  unlinkSync(join(second, 'Demo', 'obsolete.md'))
-  gitIn(second, 'add', 'notes.txt')
-  gitIn(second, 'commit', '-m', 'Update world notes independently')
+})
+
+it("publishes a peer checkout's committed edit, uncommitted edit and deletion", async () => {
+  const { root, bare, second, client, setup } = publishedWorld()
+  gitIn(root, 'clone', bare, second)
+  setup(second)
+  peerEdits(second)
   await client.sync(second, async () => undefined)
+  expect(gitIn(bare, 'show', 'main:Demo/.darkmechanicus/project.json')).toBe('{"changed":true}')
+  expect(gitIn(bare, 'show', 'main:notes.txt')).toBe('Updated notes')
+  expect(gitIn(bare, 'ls-tree', '-r', '--name-only', 'main')).not.toContain('Demo/obsolete.md')
+})
+
+it("brings a peer's published edits and deletion into a synced checkout", async () => {
+  const { root, bare, first, second, client, store } = publishedWorld()
+  gitIn(root, 'clone', bare, second)
+  peerEdits(second)
+  gitIn(second, 'commit', '-a', '-m', 'Publish the rest of the peer edits')
+  gitIn(second, 'push', 'origin', 'HEAD:refs/heads/main')
   await client.sync(first, async () => undefined)
   expect(readFileSync(join(store, 'project.json'), 'utf8')).toBe('{"changed":true}')
   expect(readFileSync(join(first, 'notes.txt'), 'utf8')).toBe('Updated notes')
