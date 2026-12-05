@@ -233,37 +233,46 @@ function bridgeTool(name: string, raw: JsonObject): { name: string; input: JsonO
   const tool = firstString(raw, ['tool', 'tool_name', 'toolName', 'name'])
   return tool ? { name: tool, input: object(raw.arguments) ?? {} } : null
 }
+function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: JsonObject } {
+  const [first, ...rest] = changed
+  return { name: first.old_string === '' ? 'write' : 'edit', input: { ...first, ...(rest.length ? { files: changed.map(entry => entry.path) } : {}) } }
+}
+function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: JsonObject } {
+  const kind = string(call.kind), title = string(call.title)
+  const name = kind && kind !== 'other' ? kind : title || 'tool'
+  const fallback = title ? { title } : {}
+  return bridgeTool(name, raw) ?? bridgeTool(title, raw) ?? { name, input: Object.keys(raw).length ? raw : fallback }
+}
 /** The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
 function toolShape(call: JsonObject): { name: string; input: JsonObject } {
-  const raw = object(call.rawInput) ?? {}, kind = string(call.kind), title = string(call.title)
-  const changed = diffs(call)
-  if (changed.length) {
-    const [first, ...rest] = changed
-    return { name: first.old_string === '' ? 'write' : 'edit', input: { ...first, ...(rest.length ? { files: changed.map(entry => entry.path) } : {}) } }
-  }
-  if (kind === 'execute') return { name: 'shell', input: { command: string(raw.command) || title, ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
-  const name = kind && kind !== 'other' ? kind : title || 'tool'
-  const bridge = bridgeTool(name, raw) ?? bridgeTool(title, raw)
-  if (bridge) return bridge
-  return { name, input: Object.keys(raw).length ? raw : title ? { title } : {} }
+  const raw = object(call.rawInput) ?? {}, changed = diffs(call)
+  if (changed.length) return diffShape(changed)
+  if (string(call.kind) !== 'execute') return plainShape(call, raw)
+  return { name: 'shell', input: { command: string(raw.command) || string(call.title), ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
+}
+function liftImages(context: Reduction, id: string, status: Tool['status'], merged: JsonObject): ReturnType<typeof liftToolImages> {
+  const { state } = context
+  if (status === 'running') return { blobs: [], notes: [] }
+  const images = liftToolImages(`${state.namespace}tool:${id}`, imageBlocks(merged))
+  if (!state.imagesLifted.has(id)) { state.imagesLifted.add(id); context.blobs.push(...images.blobs) }
+  return images
 }
 function toolCall(context: Reduction, update: JsonObject, created: boolean): void {
   const { state } = context, id = string(update.toolCallId)
   if (!id) { state.skipped++; return }
   if (created) closeStreams(context)
-  const merged = mask({ ...(state.tools.get(id) ?? {}), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
+  const merged = mask({ ...state.tools.get(id), ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null)) })
   state.tools.set(id, merged)
   const status = TOOL_STATUS[string(merged.status)] ?? 'running'
   const output = outputText(merged), { name, input } = toolShape(merged)
-  const images = status === 'running' ? { blobs: [], notes: [] } : liftToolImages(`${state.namespace}tool:${id}`, imageBlocks(merged))
-  if (!state.imagesLifted.has(id) && status !== 'running') { state.imagesLifted.add(id); context.blobs.push(...images.blobs) }
+  const images = liftImages(context, id, status, merged)
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
   const next: Tool = { kind: 'tool_call', id: `${state.namespace}tool:${id}`, at: previous?.at ?? context.at, name, status,
     input: summaryInput(input), resultSummary: summary ? clip(summary, OUTPUT_LIMIT) : null }
   state.toolItems.set(id, mask(next))
   item(context.events, next)
-  if (name === SUBAGENT_TOOL) subagents(context, id, next.id, object(merged.rawInput) ?? {}, object(update.rawInput), status)
+  if (name === SUBAGENT_TOOL) subagents(context, { toolId: id, parentItemId: next.id, input: object(merged.rawInput) ?? {}, raw: object(update.rawInput), status })
 }
 const THREAD_STATE: Record<Tool['status'], Thread['state']> = { running: 'running', completed: 'done', failed: 'failed', cancelled: 'failed', denied: 'failed' }
 /** A turn that ended without finishing leaves no tool call running. */
@@ -302,7 +311,8 @@ function subagentLabel(entry: JsonObject): string {
  * A thread item per spawned agent, updated when the call finishes. `raw` is the update's unmasked input: a claim is read
  * from it, since the stored copy has its tokens masked. A prompt with zero or two tokens claims nothing.
  */
-function subagents(context: Reduction, toolId: string, parentItemId: string, input: JsonObject, raw: JsonObject | null, status: Tool['status']): void {
+interface Spawn { toolId: string; parentItemId: string; input: JsonObject; raw: JsonObject | null; status: Tool['status'] }
+function subagents(context: Reduction, { toolId, parentItemId, input, raw, status }: Spawn): void {
   const { state } = context, entries = subagentEntries(input), rawEntries = raw ? subagentEntries(raw) : []
   entries.forEach((entry, index) => {
     const id = `${state.namespace}thread:${toolId}${entries.length > 1 ? `:${index + 1}` : ''}`, previous = state.threads.get(id)
@@ -347,20 +357,24 @@ function applyConfig(state: AcpProtocolState, configOptions: unknown): void {
 
 // ---- Notifications -------------------------------------------------------------------------------------------
 
-function sessionUpdate(context: Reduction, params: JsonObject): void {
-  const { state } = context, update = object(params.update)
-  if (!update || (state.sessionId && string(params.sessionId) && string(params.sessionId) !== state.sessionId)) { state.skipped++; return }
+const textChunk = (kind: Stream['kind']) => (context: Reduction, update: JsonObject): void => {
   const content = object(update.content)
-  switch (string(update.sessionUpdate)) {
-    case 'agent_message_chunk': chunk(context, 'text', content?.type === 'text' ? string(content.text) : ''); break
-    case 'agent_thought_chunk': chunk(context, 'thinking', content?.type === 'text' ? string(content.text) : ''); break
-    case 'tool_call': toolCall(context, update, true); break
-    case 'tool_call_update': toolCall(context, update, false); break
-    case 'plan': plan(context, update); break
-    case 'config_option_update': applyConfig(state, update.configOptions); break
-    case 'current_mode_update': state.mode = string(update.currentModeId) || state.mode; break
-    default: state.skipped++
-  }
+  chunk(context, kind, content?.type === 'text' ? string(content.text) : '')
+}
+const UPDATES: Record<string, (context: Reduction, update: JsonObject) => void> = {
+  agent_message_chunk: textChunk('text'),
+  agent_thought_chunk: textChunk('thinking'),
+  tool_call: (context, update) => toolCall(context, update, true),
+  tool_call_update: (context, update) => toolCall(context, update, false),
+  plan,
+  config_option_update: ({ state }, update) => applyConfig(state, update.configOptions),
+  current_mode_update: ({ state }, update) => { state.mode = string(update.currentModeId) || state.mode }
+}
+function sessionUpdate(context: Reduction, params: JsonObject): void {
+  const { state } = context, update = object(params.update), foreign = string(params.sessionId) && string(params.sessionId) !== state.sessionId
+  const handler = update ? UPDATES[string(update.sessionUpdate)] : undefined
+  if (!update || !handler || (state.sessionId && foreign)) { state.skipped++; return }
+  handler(context, update)
 }
 
 // ---- Server requests -----------------------------------------------------------------------------------------
@@ -375,12 +389,13 @@ function dropPending(context: Reduction): void {
   context.state.pending.clear()
   pendingEvent(context)
 }
-function hold(context: Reduction, held: HeldPrompt, category: ApprovalCategory, tool: string, toolInput: JsonObject | undefined): void {
+interface Shown { category: ApprovalCategory; tool: string; input?: JsonObject }
+function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: Shown): void {
   const { prompt } = held
   if (context.state.pending.has(prompt.id)) return
   context.state.pending.set(prompt.id, { ...held, prompt: mask(prompt) })
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, requestId: prompt.id, category, tool, summary: prompt.title,
-    ...(toolInput ? { input: toolInput as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
+    ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
   pendingEvent(context)
 }
 function promptBase(context: Reduction, id: RequestId, toolCallId: string) {
@@ -401,7 +416,7 @@ function permissionRequest(context: Reduction, id: RequestId, params: JsonObject
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
   const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200), tool: { name, input: shown }, options }
-  hold(context, { requestId: id, prompt, choices, fields: [] }, category(call, name), name, shown)
+  hold(context, { requestId: id, prompt, choices, fields: [] }, { category: category(call, name), tool: name, input: shown })
 }
 
 // ---- Questions (D1, synthetic) -------------------------------------------------------------------------------
@@ -415,13 +430,14 @@ function enumChoices(property: JsonObject): { values: string[]; labels: string[]
   const names: unknown[] = Array.isArray(source.enumNames) ? source.enumNames : []
   return { values, labels: values.map((value, index) => string(names[index]) || value) }
 }
+const SCALARS: Record<string, QuestionField['type']> = { string: 'string', number: 'number', integer: 'number' }
 function questionField(key: string, raw: unknown, required: boolean): QuestionField | null {
   const property = object(raw) ?? {}, type = string(property.type), title = string(property.title) || key
   if (type === 'boolean') return { key, title, type, values: ['true', 'false'], labels: ['Yes', 'No'], text: 'none', required }
-  if (type !== 'string' && type !== 'number' && type !== 'integer' && type !== 'array') return null
   const { values, labels } = enumChoices(property)
   if (type === 'array') return values.length ? { key, title, type, values, labels, text: 'none', required } : null
-  return { key, title, type: type === 'string' ? 'string' : 'number', values, labels, text: values.length ? 'none' : 'only', required }
+  const scalar = SCALARS[type]
+  return scalar ? { key, title, type: scalar, values, labels, text: values.length ? 'none' : 'only', required } : null
 }
 function formOptions(field: QuestionField): { id: string; label: string }[] {
   return field.values.map((_, index) => ({ id: `option_${index}`, label: clip(field.labels[index], 500) }))
@@ -446,24 +462,29 @@ function elicitationRequest(context: Reduction, id: RequestId, params: JsonObjec
   const known = fields.filter(field => field !== null)
   const prompt = params.mode === 'form' && known.length && known.length === fields.length ? elicitationPrompt(context, id, params, known) : null
   if (!prompt) { unsupported(context, id, 'elicitation/create'); return }
-  hold(context, { requestId: id, prompt, choices: {}, fields: known }, 'other', 'ask_question', undefined)
+  hold(context, { requestId: id, prompt, choices: {}, fields: known }, { category: 'other', tool: 'ask_question' })
 }
-/** One field's value from the chosen options and free text; undefined leaves an optional field out, null is an answer the field cannot take. */
-function fieldValue(field: QuestionField, optionIds: string[], text: string | undefined): string | number | boolean | string[] | null | undefined {
-  const chosen: string[] = []
-  for (const id of optionIds.filter(option => option !== 'text')) {
-    const value = /^option_\d+$/.test(id) ? field.values[Number(id.slice('option_'.length))] : undefined
-    if (value === undefined) return null
-    chosen.push(value)
-  }
-  const custom = text?.trim() ? text : undefined
-  if ((optionIds.includes('text') && custom === undefined) || (custom !== undefined && field.text === 'none')) return null
-  if (field.type !== 'array' && chosen.length > 1) return null
-  if (!chosen.length && custom === undefined) return field.required ? null : undefined
+/** The wire values behind option ids; null when one is not an option of the field. */
+function chosenValues(field: QuestionField, optionIds: string[]): string[] | null {
+  const chosen = optionIds.filter(option => option !== 'text').map(id => /^option_\d+$/.test(id) ? field.values[Number(id.slice('option_'.length))] : undefined)
+  return chosen.every(value => value !== undefined) ? chosen : null
+}
+function convertValue(field: QuestionField, chosen: string[], custom: string | undefined): string | number | boolean | string[] | null {
   if (field.type === 'array') return chosen
   if (field.type === 'boolean') return chosen[0] === 'true'
   if (field.type === 'number') return custom !== undefined && Number.isFinite(Number(custom)) ? Number(custom) : null
   return custom ?? chosen[0]
+}
+/** Free text the field cannot take, or the text option chosen with nothing typed. */
+function badFreeText(field: QuestionField, optionIds: string[], custom: string | undefined): boolean {
+  return custom === undefined ? optionIds.includes('text') : field.text === 'none'
+}
+/** One field's value from the chosen options and free text; undefined leaves an optional field out, null is an answer the field cannot take. */
+function fieldValue(field: QuestionField, optionIds: string[], text: string | undefined): string | number | boolean | string[] | null | undefined {
+  const chosen = chosenValues(field, optionIds), custom = text?.trim() ? text : undefined
+  if (!chosen || badFreeText(field, optionIds, custom) || (field.type !== 'array' && chosen.length > 1)) return null
+  if (!chosen.length && custom === undefined) return field.required ? null : undefined
+  return convertValue(field, chosen, custom)
 }
 function answerContent(held: HeldPrompt, command: Extract<AcpCommand, { type: 'answer' }>): JsonObject | null {
   const form = held.prompt.kind === 'question' && held.prompt.form
@@ -582,13 +603,15 @@ function response(context: Reduction, frame: JsonObject): void {
   else if (sent.method === 'session/prompt') promptDone(context, result)
   else Object.assign(state, sent.apply)
 }
+function serverRequest(context: Reduction, id: RequestId, method: string, params: JsonObject): void {
+  if (method === 'session/request_permission') permissionRequest(context, id, params)
+  else if (method === 'elicitation/create') elicitationRequest(context, id, params)
+  else unsupported(context, id, method)
+}
 function dispatch(context: Reduction, frame: JsonObject): void {
   const method = string(frame.method), isId = typeof frame.id === 'number' || typeof frame.id === 'string'
-  const params = object(frame.params) ?? {}
-  if (method === 'session/request_permission' && isId) permissionRequest(context, frame.id as RequestId, params)
-  else if (method === 'elicitation/create' && isId) elicitationRequest(context, frame.id as RequestId, params)
-  else if (method && isId) unsupported(context, frame.id as RequestId, method)
-  else if (method === 'session/update') sessionUpdate(context, params)
+  if (method && isId) serverRequest(context, frame.id as RequestId, method, object(frame.params) ?? {})
+  else if (method === 'session/update') sessionUpdate(context, object(frame.params) ?? {})
   else if (isId && !method) response(context, frame)
   else context.state.skipped++
 }

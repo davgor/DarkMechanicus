@@ -51,6 +51,7 @@ function harness(namespace = '') {
   }
   return {
     get state() { return state },
+    session: SESSION,
     events, written, blobs, claims,
     init: (session: AcpSessionSpec = SESSION) => take(acpInitLines(state, { clientVersion: '1.2.3', agent: AGENT, session })),
     feed: (frame: unknown) => take(translateAcpLine(typeof frame === 'string' ? frame : JSON.stringify(frame), state, at)),
@@ -75,10 +76,10 @@ const SEND: AcpCommand = { type: 'send', id: 'p1', text: 'go' }
  * the id of the same method's request the translator wrote; a response to a request the translator never makes (the probe's
  * set_model, session/load, session/close) is dropped. `hooks` run after the line at that index.
  */
-function replay(h: Harness, name: string, out: string, hooks: Record<number, () => void> = {}, session: AcpSessionSpec = SESSION): void {
+function replay(h: Harness, name: string, out: string, hooks: Record<number, () => void> = {}): void {
   const methods = new Map(frames(`${name}.in.jsonl`).filter(frame => frame.id !== undefined && frame.method).map(frame => [frame.id, frame.method as string]))
   const claimed = new Set<unknown>()
-  h.init(session)
+  h.init(h.session)
   lines(out).forEach((line, index) => {
     const frame = JSON.parse(line) as Json
     if (frame.method === undefined && frame.id !== undefined) {
@@ -177,6 +178,9 @@ describe('acp turn (turn_text is synthetic)', () => {
     expect(h.statuses()).toEqual(['starting', 'busy'])
   })
 
+})
+
+describe('acp turn (turn_text is synthetic) (more)', () => {
   it('shows an error for a refused prompt and returns to idle', () => {
     const h = harness()
     h.init()
@@ -246,6 +250,9 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic)', () =
     expect(tool).toMatchObject({ name: 'read', status: 'completed', resultSummary: null })
   })
 
+})
+
+describe('acp tools (tool_command, edit_file, image_result are synthetic) (more)', () => {
   it('notes an image it cannot show instead of lifting it', () => {
     const h = harness()
     h.init()
@@ -307,7 +314,8 @@ describe('acp cancel (cancel is synthetic)', () => {
 describe('acp resume', () => {
   it('resumes a stored session with session/resume and starts no new one', () => {
     const h = harness()
-    replay(h, 'resume', outFile('resume'), {}, { ...SESSION, sessionId: 'session-0001' })
+    h.session = { ...SESSION, sessionId: 'session-0001' }
+    replay(h, 'resume', outFile('resume'))
     expectFramesEqualRecorded(h, 'resume')
     expect(h.written.map(frame => frame.method)).toEqual(['initialize', 'session/resume'])
     expect(h.statuses()).toEqual(['starting', 'idle'])
@@ -316,7 +324,8 @@ describe('acp resume', () => {
 
   it('starts a new session after the recorded unknown-session error and stores one context_reset item', () => {
     const h = harness('n:')
-    replay(h, 'resume_unknown', outFile('resume_unknown'), {}, { ...SESSION, sessionId: 'session-0001' })
+    h.session = { ...SESSION, sessionId: 'session-0001' }
+    replay(h, 'resume_unknown', outFile('resume_unknown'))
     expect(h.written.map(frame => frame.method)).toEqual(['initialize', 'session/resume', 'session/new'])
     // The recording follows the failed resume with session/load; the translator starts a new session instead.
     expectFramesEqualRecorded(h, 'resume_unknown', ['session/resume'])
@@ -504,6 +513,9 @@ describe('acp approvals', () => {
     expect(h.items()).toContainEqual(expect.objectContaining({ kind: 'error', message: ACP_UNSUPPORTED_REQUEST }))
   })
 
+})
+
+describe('acp approvals (more)', () => {
   it('answers every held request as cancelled on interrupt, clears the pending list and still cancels the turn', () => {
     const h = READY()
     h.feed(permission(7, OFFERED))
@@ -588,6 +600,9 @@ describe('acp questions (D1, synthetic)', () => {
       { jsonrpc: '2.0', id: 9, result: { action: 'accept', content: { name: 'Zed' } } }])
   })
 
+})
+
+describe('acp questions (D1, synthetic) (more)', () => {
   it('shows several fields as one form answered together, with multi, boolean and number fields', () => {
     const h = READY()
     h.feed({ jsonrpc: '2.0', id: 9, method: 'elicitation/create', params: { sessionId: 'S', mode: 'form', message: 'Details',
@@ -692,14 +707,15 @@ describe('acp plan (synthetic)', () => {
   })
 })
 
-describe('acp models and modes', () => {
-  const initResult = () => (JSON.parse(lines(outFile('init'))[1]) as { result: Json }).result
-  const started = () => {
-    const h = harness()
-    replay(h, 'init', outFile('init'))
-    return h
-  }
+const initResult = () => (JSON.parse(lines(outFile('init'))[1]) as { result: Json }).result
+const started = () => {
+  const h = harness()
+  replay(h, 'init', outFile('init'))
+  return h
+}
 
+
+describe('acp models and modes', () => {
   it('keeps the catalog, model, thinking level and mode of the session result', () => {
     const h = started()
     expect(h.state.catalog).toEqual(antigravityModelOptions(initResult()))
@@ -736,6 +752,9 @@ describe('acp models and modes', () => {
     expect(h.send({ type: 'set_model', modelId: 'claude-opus-5-5' })[0].params).toMatchObject({ modelId: 'claude-opus-5-5-medium' })
   })
 
+})
+
+describe('acp models and modes (more)', () => {
   it('writes session/set_mode for a listed mode only, and shows a refusal as an error without failing the chat', () => {
     const h = started()
     expect(h.send({ type: 'set_mode', modeId: 'turbo' })).toEqual([])
@@ -790,12 +809,13 @@ describe('acp config robustness', () => {
   })
 })
 
+const TOKEN_A = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
+const TOKEN_B = 'at_01j0000000000000000000000b.fixtureSecretBBBBBBBBBBBBBBBBBBB'
+const spawn = (h: Harness, prompt: string, extra: Json = {}) => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'pending', rawInput: { prompt, ...extra } }))
+const finish = (h: Harness, status: string) => h.feed(update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status }))
+const threads = (h: Harness) => h.items().filter(entry => entry.kind === 'thread')
+
 describe('acp native subagents (D2, synthetic)', () => {
-  const TOKEN_A = 'at_01j0000000000000000000000a.fixtureSecretAAAAAAAAAAAAAAAAAAA'
-  const TOKEN_B = 'at_01j0000000000000000000000b.fixtureSecretBBBBBBBBBBBBBBBBBBB'
-  const spawn = (h: Harness, prompt: string, extra: Json = {}) => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'pending', rawInput: { prompt, ...extra } }))
-  const finish = (h: Harness, status: string) => h.feed(update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status }))
-  const threads = (h: Harness) => h.items().filter(entry => entry.kind === 'thread')
 
   it('replays the subagent golden: a running thread, then done, and the inner permission request is held, not auto-answered', () => {
     const h = harness(), out = syntheticOut('subagent'), request = indexOfLine(out, 'session/request_permission')
@@ -834,6 +854,9 @@ describe('acp native subagents (D2, synthetic)', () => {
     expect(threads(h)).toMatchObject([{ kind: 'thread', state: 'failed' }])
   })
 
+})
+
+describe('acp native subagents (D2, synthetic) (more)', () => {
   it('emits one thread per spawned agent, each with its own claim', () => {
     const h = READY()
     h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'invoke_subagent', kind: 'other', status: 'pending',
@@ -916,6 +939,9 @@ describe('acp robustness', () => {
     expect(h.statuses()).toEqual(['starting', 'failed'])
   })
 
+})
+
+describe('acp robustness (more)', () => {
   it('shows a new file as write, several diffs as one card with its files, a command with its cwd, and an unknown status as running', () => {
     const h = harness()
     h.init()
