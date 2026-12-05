@@ -354,3 +354,22 @@ describe('CultMemberHost on Antigravity: control applied by main', () => {
     expect(r.exits).toEqual([chat.id])
   })
 })
+
+describe('CultMemberHost on Antigravity: a failed graceful end', () => {
+  it('interrupts first, then reports a graceful end that fails to onError without failing the shutdown', async () => {
+    const calls: string[] = [], errors: unknown[] = [], refused = new Error('The member could not be stopped.')
+    const sessions = {
+      start: async () => ({ status: 'idle' }), pidOf: () => 7, isRunning: () => true, onStatus: () => () => undefined,
+      interrupt: async () => { calls.push('interrupt') },
+      endChat: async () => { calls.push('endChat'); throw refused }
+    } as unknown as Parameters<typeof createCultMemberHost>[0]['sessions']
+    const r = memberRig({}, 'antigravity')
+    const host = createCultMemberHost({ userData: r.userData, sessions, onError: error => { errors.push(error) } })
+    const chat = r.member()
+    await host.start(chat, { kickoff: KICKOFF, cultRole: 'magos', rules: RULES })
+    expect(await host.applyControl(chat.id, { action: 'shutdown' })).toBe(true)
+    await eventually(() => errors.length === 1)
+    expect(calls).toEqual(['interrupt', 'endChat'])
+    expect(errors).toEqual([refused])
+  })
+})
