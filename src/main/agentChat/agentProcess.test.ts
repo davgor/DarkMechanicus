@@ -78,29 +78,30 @@ function stub(stdin: Writable = new PassThrough()) {
   child.stdout = new PassThrough()
   child.stderr = new PassThrough()
   child.stdin = stdin
-  const launch = vi.fn((_file: string, _args: string[], _options: SpawnOptions) => child)
-  const runner = run([], launch)
+  // A recording spawn: each launch's file, argv and options, in order.
+  const launches: [file: string, args: string[], options: SpawnOptions][] = []
+  const runner = run([], (file, args, options) => { launches.push([file, args, options]); return child })
   const finish = (code = 0): void => {
     Object.defineProperty(child, 'exitCode', { value: code, configurable: true })
     child.stdout?.emit('end')
     child.emit('exit', code, null)
     child.emit('close', code, null)
   }
-  return { child, launch, runner, finish }
+  return { child, launches, runner, finish }
 }
 
 it('spawns shell-free with piped stdio, hidden Windows windows and a POSIX process group', () => {
-  const { launch, finish } = stub()
-  expect(launch).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({
-    cwd: scratch, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32'
-  }))
+  const { launches, finish } = stub()
+  expect(launches).toHaveLength(1)
+  const [[file, args, options]] = launches
+  expect(options).toMatchObject({ cwd: scratch, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32' })
   if (process.platform === 'win32') {
-    expect(launch.mock.calls[0][0]).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/)
-    expect(launch.mock.calls[0][1].slice(0, 6)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand'])
+    expect(file).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/)
+    expect(args.slice(0, 6)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand'])
   } else {
-    expect(launch.mock.calls[0].slice(0, 2)).toEqual([process.execPath, []])
+    expect([file, args]).toEqual([process.execPath, []])
   }
-  expect(launch.mock.calls[0][2]).not.toHaveProperty('shell')
+  expect(options).not.toHaveProperty('shell')
   finish()
 })
 
@@ -163,10 +164,10 @@ it.runIf(process.platform === 'win32')('queues metadata before immediate public 
   const stopped = runner.stop()
   expect(input.writableEnded).toBe(true)
   expect(writes).toHaveLength(2)
-  const launch = writes[0].subarray(8 + writes[0].readUInt32LE(4))
+  const frame = writes[0].subarray(8 + writes[0].readUInt32LE(4))
   expect(writes[0].subarray(0, 4).toString()).toBe('DMA1')
-  expect(launch.subarray(0, 4).toString()).toBe('DMJ1')
-  expect(launch.length).toBe(12 + launch.readUInt32LE(4) + launch.readUInt32LE(8))
+  expect(frame.subarray(0, 4).toString()).toBe('DMJ1')
+  expect(frame.length).toBe(12 + frame.readUInt32LE(4) + frame.readUInt32LE(8))
   expect(writes[1].toString()).toBe('{"type":"prompt","message":"immediate"}\n')
   finish()
   await stopped

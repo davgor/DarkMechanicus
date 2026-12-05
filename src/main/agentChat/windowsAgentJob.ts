@@ -10,8 +10,8 @@ function quoteArgument(value: string): string {
   return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`
 }
 
-/** Far above the compiled supervisor's size (about 9 KiB); a larger assembly frame is malformed. */
-const MAX_ASSEMBLY_BYTES = 1024 * 1024
+/** 1 MiB: far above the compiled supervisor's size (about 9 KiB); a larger assembly frame is malformed. */
+const MAX_ASSEMBLY_BYTES = 1_048_576
 
 // PowerShell's module-loading UI progress otherwise contaminates stderr with CLIXML. The CLI's exit code leaves
 // through PowerShell's own `exit`: `[Environment]::Exit` called from inside the running pipeline held every stop
