@@ -614,3 +614,7 @@ No `## S7 → S8 pre-restart record (Fix 73)` line exists: the person restarted 
 ```
 
 Nothing was restarted, installed, rerun or dispatched by this check.
+
+## S8 → closeout pre-restart record (Fix 73)
+
+- pre-restart: chatId=chat_5c20535d-0320-4e28-8410-04e775097d19 sessionId=01a21b3e-b51c-77d1-b89d-0b423dd491b7 lastItemId=toolu_019HfFr9mokRfiSCenZQVitj (2026-12-05T20:32:12Z, before the person installs v0.121.0)
