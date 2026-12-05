@@ -306,6 +306,23 @@ it('a start after an update consumes the marker and skips a chat of an untracked
   await vi.waitFor(() => expect(logged.warn).toContainEqual(['Restart resume skipped chat magos-1: its folder is no longer tracked.']))
 })
 
+it('a start after a crash removes every chat\'s leftover computer folder before any chat launches, keeping the chats\' other files (DM-1166)', async () => {
+  const chats = ['chat_a', 'chat_b']
+  await bridgeFixture({ seed: userData => {
+    for (const chatId of chats) {
+      const computer = join(userData, 'agents', 'omp', chatId, 'computer')
+      mkdirSync(computer, { recursive: true })
+      writeFileSync(join(computer, 'omp-computer-1.png'), pngBytes(4, 4, 1))
+      writeFileSync(join(computer, 'omp-computer-2.png'), pngBytes(4, 4, 2))
+      writeFileSync(join(userData, 'agents', 'omp', chatId, 'config.yml'), 'computer:\n  enabled: true\n')
+    }
+  } })
+  for (const chatId of chats) {
+    expect(existsSync(join(desktop.userData, 'agents', 'omp', chatId, 'computer'))).toBe(false)
+    expect(readFileSync(join(desktop.userData, 'agents', 'omp', chatId, 'config.yml'), 'utf8')).toBe('computer:\n  enabled: true\n')
+  }
+})
+
 /** Leaves an open learning integration this machine owns in the project's database, as an interrupted approval does. */
 function seedPendingLearningIntegration(folder: string): void {
   const local = join(folder, '.darkmechanicus', 'local')

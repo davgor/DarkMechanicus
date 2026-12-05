@@ -97,6 +97,7 @@ import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, 
 import { restartMarkerHook, resumeAfterRestart } from '../agentChat/restartResume'
 import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
+import { sweepComputerFolders } from '../desktopControl/desktopScreens'
 import { createMachineOwner } from '../desktopControl/machineOwner'
 import { DesktopOverlay } from '../desktopControl/overlayWindows'
 import { setBeforeInstall } from '../autoUpdate'
@@ -833,6 +834,9 @@ function senderWindow(sender: WebContents): BrowserWindow | null {
  */
 function startDesktopControl(store: ChatStore, agents: Pick<AgentRegistry, 'get'>, sessions: AgentChatSessions): DesktopControl<WebContents> {
   const userData = app.getPath('userData')
+  // Built with the chat owners, before the bridge resumes or launches any chat: no screenshot a crashed desktop-control
+  // session left behind survives a start (D §5.7 step 4).
+  sweepComputerFolders(userData, line => logger.warn(line))
   return createDesktopControl<WebContents>({
     platform: process.platform, userData, store, agentFor: id => agents.get(id), sessions,
     machine: process.platform === 'win32' ? createMachineOwner({ userData, log: line => logger.warn(line) }) : null,

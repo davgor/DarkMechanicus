@@ -153,6 +153,10 @@ interface KillRigOptions {
   unconfirmed?: boolean
   /** A hook decision made inside the acquire, before the owner exists. */
   early?: EscKill
+  /** The computer launch fails to start: the enable ends with `launch-failed`. */
+  launchFails?: boolean
+  /** The profile folder (default a path no test creates): a test that reads the chat's `computer` folder names a temp one. */
+  userData?: string
 }
 
 /** A session manager whose running process exits `EXIT_AFTER_MS` after a stop; each step lands in `order`. */
@@ -165,7 +169,12 @@ function killSessions(order: string[], options: KillRigOptions) {
     for (const listener of exits) listener(KILL_CHAT.id)
   }
   const sessions = {
-    start: vi.fn(async () => { owned.running = true; order.push('start'); return {} }),
+    start: vi.fn(async () => {
+      order.push('start')
+      if (options.launchFails) return { code: 'launch_failed' }
+      owned.running = true
+      return {}
+    }),
     endChat: vi.fn((_chatId: string, stop: { force: boolean }) => {
       order.push(stop.force ? 'force-stop' : 'stop')
       if (!owned.running) return Promise.resolve()
@@ -178,7 +187,8 @@ function killSessions(order: string[], options: KillRigOptions) {
     }),
     onExit: (listener: (chatId: string) => void) => { exits.add(listener); return () => { exits.delete(listener) } },
     isRunning: () => owned.running,
-    pidOf: () => owned.running ? 4321 : null
+    pidOf: () => owned.running ? 4321 : null,
+    addComputerScreen: vi.fn(() => true)
   }
   return { sessions, exit }
 }
@@ -200,7 +210,7 @@ export function desktopKillRig(options: KillRigOptions = {}) {
   const pushes: AgentChatEvent[] = []
   const instance = (machine: MachineOwner, overlayOf: DesktopControlOverlay, push: (event: AgentChatEvent) => void): DesktopControl<typeof SENDER> =>
     createDesktopControl<typeof SENDER>({
-      platform: 'win32', userData: 'C:\\dm-user-data', store: { getChat: () => KILL_CHAT }, agentFor: () => builtInAgent('omp'),
+      platform: 'win32', userData: options.userData ?? 'C:\\dm-user-data', store: { getChat: () => KILL_CHAT }, agentFor: () => builtInAgent('omp'),
       sessions: sessions as unknown as AgentChatSessions, overlay: overlayOf, machine, confirm: async () => true, push, nowMs: () => Date.now()
     })
   const mine = sharedMachine(mutex, order, options.early)
