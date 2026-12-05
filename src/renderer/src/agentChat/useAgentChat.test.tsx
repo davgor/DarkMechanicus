@@ -126,6 +126,16 @@ afterEach(cleanup)
     expect(view.result.current.state).toMatchObject({ mode: 'plan', model: 'gemini-4-neon', thinking: 'high' })
   })
 
+  it('moves the chat to the other host with the chat identity and applies the snapshot the move returns', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: snapshot({ model: 'gemini-4-neon', thinking: 'high' }) }
+    const view = mount(api)
+    await settle()
+    await act(async () => { await view.result.current.transfer({ agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }) })
+    expect(view.api.callsOf('transfer')).toEqual([[{ ...ref, agent: 'antigravity', model: 'gemini-4-neon', thinking: 'high' }]])
+    expect(view.result.current.state).toMatchObject({ model: 'gemini-4-neon', thinking: 'high' })
+  })
+
   it('starts an exited GUI session once on mount, retaining snapshot todos', async () => {
     const api = new FakeAgentChat()
     const todos = [{ threadId: null, phases: [{ name: 'Work', tasks: [] }] }]

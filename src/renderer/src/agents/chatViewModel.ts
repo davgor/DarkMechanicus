@@ -120,6 +120,19 @@ const RESET_TEXTS: Readonly<Record<ResetItem['reason'], string>> = {
   session_lost: 'The earlier session could not be resumed, so the chat continues in a new one.'
 }
 
+/** A model id as a person reads it: `gemini-4-neon` as `Gemini 4 Neon`, a Skitarii `provider/id` without its provider (`claude-opus-5-5` as `Claude Opus 5.5`). */
+export function modelLabel(id: string): string {
+  const words = id.slice(id.lastIndexOf('/') + 1).split(/[-_]+/).filter(Boolean)
+  // Adjacent numbers are one version: `claude-opus-5-5` reads `Claude Opus 5.5`.
+  const joined = words.reduce<string[]>((out, word) => (/^\d+$/.test(word) && /^\d+(\.\d+)*$/.test(out.at(-1) ?? '') ? [...out.slice(0, -1), `${out.at(-1)}.${word}`] : [...out, word]), [])
+  return joined.map((word) => word[0].toUpperCase() + word.slice(1)).join(' ')
+}
+
+/** A move to another host: the one quiet line the transcript keeps for it. */
+export function hostChangeText(host: string, model: string | null): string {
+  return model === null ? `Moved to ${host}` : `Moved to ${host} · ${modelLabel(model)}`
+}
+
 /** A context reset: the agent's own message when it gave one, else the reason in words. */
 export function resetText(reason: ResetItem['reason'], message: string | undefined): string {
   return message !== undefined && message !== '' ? message : RESET_TEXTS[reason]

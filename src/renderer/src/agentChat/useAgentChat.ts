@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot } from '../../../shared/agents/agentChat'
+import type { AgentChatAnswer, AgentChatApi, AgentChatEvent, AgentChatModelChoice, AgentChatSnapshot, AgentChatTransfer } from '../../../shared/agents/agentChat'
 import type { ChatItem, ChatPermissionMode } from '../../../shared/agents/chat'
 import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import type { CommandResult } from '../../../shared/desktop/api'
@@ -297,7 +297,11 @@ export function useAgentChat(
   const setModel = useCallback((choice: AgentChatModelChoice) =>
     load(() => api.setModel({ ...identity, ...choice }), true), [api, identity, load])
 
+  // A move's snapshot carries the other host (agent, model and effort) into every view.
+  const transfer = useCallback((target: AgentChatTransfer) =>
+    load(() => api.transfer({ ...identity, ...target }), true), [api, identity, load])
+
   return {
-    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel, setMode
+    state: view.identity === identity ? view.state : agentChatState(), start, send, stageImage, interrupt, answer, setSurface, models, setModel, setMode, transfer
   }
 }

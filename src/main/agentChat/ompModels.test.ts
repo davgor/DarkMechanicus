@@ -42,11 +42,11 @@ describe('a live Skitarii chat', () => {
     await r.sessions.start(chat)
     const before = r.writes.length
     const result = await r.handlers.models({ folder: r.repo, chatId: chat.id })
-    expect(result).toEqual({ ok: true, data: EXPECTED })
+    expect(result).toEqual({ ok: true, data: { current: EXPECTED } })
     const sent = r.writes.slice(before).map(line => JSON.parse(line) as { type: string; id: string })
     expect(sent).toEqual([{ type: 'get_available_models', id: expect.any(String) }])
     expect(r.runs).toEqual([])
-    expect(result.ok && featuredModels(result.data).featured.map(option => option.name)).toEqual(LATEST)
+    expect(result.ok && featuredModels(result.data.current).featured.map(option => option.name)).toEqual(LATEST)
     // The reply is main's own: nothing of it reaches the transcript or the window.
     expect(r.pushes.some(event => JSON.stringify(event).includes('claude-opus-5-5'))).toBe(false)
   })
@@ -65,7 +65,7 @@ describe('a live Skitarii chat', () => {
     expect(r.runs).toHaveLength(1)
     await r.sessions.start(chat)
     const live = await r.handlers.models({ folder: r.repo, chatId: chat.id })
-    expect(sessionless).toEqual({ ok: true, data: EXPECTED })
+    expect(sessionless).toEqual({ ok: true, data: { current: EXPECTED } })
     expect(live).toEqual(sessionless)
   })
 })
