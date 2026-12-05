@@ -414,34 +414,43 @@ function mailedChat(): MailedChat {
   return { mail, chat, resized, cards: [] }
 }
 
+/** Where the pane stood after each step of `pinnedThrough`, and the newest Sent mail card's text. */
+interface PinnedSteps {
+  scrolled: number
+  grown: number
+  shrunk: number
+  mailed: number
+  newestCard: string | null
+}
+
 /**
  * The shown chat's pane at its bottom: its own scroll's event arrives after the viewport shrank, and then a mail card
- * arrives. The pane is pinned to the newest card throughout.
+ * arrives. Returns the pane's scroll position after each step.
  */
-async function staysPinned({ mail, resized, cards }: MailedChat, body: string): Promise<void> {
+async function pinnedThrough({ mail, resized, cards }: MailedChat, body: string): Promise<PinnedSteps> {
   const pane = screen.getByLabelText('Chat messages')
   const box = { content: 1000, view: 400 }
   paneGeometry(pane, box)
   resized()
-  expect(pane.scrollTop).toBe(600)
+  const scrolled = pane.scrollTop
   fireEvent.scroll(pane)
   // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
   // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
   box.content = 1100
   resized()
-  expect(pane.scrollTop).toBe(700)
+  const grown = pane.scrollTop
   box.view = 340
   fireEvent.scroll(pane)
   resized()
-  expect(pane.scrollTop).toBe(760)
+  const shrunk = pane.scrollTop
   // A mail card arrives: a transcript change, which moves only a pinned view.
   box.content = 1190
   cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: { label: 'Lexmechanic', kind: 'callsign' }, to: { label: 'Magos', kind: 'callsign' }, body }))
   mail.setConversation(MAIL_FOLDER, 'lex-chat', [...cards])
   act(() => { mail.put({ folder: MAIL_FOLDER, chatId: 'lex-chat' }, true) })
   await settle()
-  expect(within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.textContent).toContain(body)
-  expect(pane.scrollTop).toBe(850)
+  const newestCard = within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.querySelector('.chat-mail-body')?.textContent ?? null
+  return { scrolled, grown, shrunk, mailed: pane.scrollTop, newestCard }
 }
 
 describe('DM-1063: a pinned transcript stays at its newest item', () => {
@@ -449,13 +458,15 @@ describe('DM-1063: a pinned transcript stays at its newest item', () => {
     const page = mailedChat()
     const view = render(page.chat('lex-chat'))
     await settle()
-    await staysPinned(page, 'Fake coordination mail for the orchestrator.')
+    const atBottom = { scrolled: 600, grown: 700, shrunk: 760, mailed: 850 }
+    expect(await pinnedThrough(page, 'Fake coordination mail for the orchestrator.'))
+      .toEqual({ ...atBottom, newestCard: 'Fake coordination mail for the orchestrator.' })
     // Another tab, then back: the chat's view mounts again.
     view.rerender(page.chat('magos-chat'))
     await settle()
     view.rerender(page.chat('lex-chat'))
     await settle()
-    await staysPinned(page, 'A second mail for the orchestrator.')
+    expect(await pinnedThrough(page, 'A second mail for the orchestrator.')).toEqual({ ...atBottom, newestCard: 'A second mail for the orchestrator.' })
   })
 })
 
