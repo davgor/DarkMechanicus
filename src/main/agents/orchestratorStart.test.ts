@@ -10,10 +10,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { DomainError } from '../../core/errors'
-import { ompHostCatalog } from '../../core/hostCatalogs/omp'
+import { antigravityHostCatalog } from '../../core/hostCatalogs/antigravity'
+import { ompHostCatalog, ompHostModels } from '../../core/hostCatalogs/omp'
 import { hostCatalog } from '../../core/schemas'
 import type { ChatRecord } from '../../shared/agents/chat'
-import { chatModelOptions, type ChatModelOption } from '../../shared/agents/models'
+import { antigravityModelOptions, chatModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { EpicDetailView, HostCatalog, RunView } from '../../shared/domain/views'
 import { builtInAgent, connectedAgents } from './__mocks__/chatFixtures'
 import { onTerminalSurface, recordingAgentChats, type RecordingAgentChats } from './__mocks__/agentChatDoubles'
@@ -202,6 +203,58 @@ describe('Start run with a Skitarii (OMP) Magos', () => {
     expect(result.problem).toBeNull()
     expect(firstMessage()).not.toContain('Worker models:')
     expect(errors).toEqual([failure])
+  })
+})
+
+const AGY_MODELS = antigravityModelOptions((JSON.parse(readFileSync(new URL('../agentChat/__fixtures__/antigravity/models.out.jsonl', import.meta.url), 'utf8').split('\n')[1]!) as { result: unknown }).result)
+const WITH_BOTH = connectedAgents([builtInAgent('claude'), builtInAgent('omp'), builtInAgent('antigravity')])
+
+/** Start run's deps for a GUI Antigravity Magos; Skitarii is connected and signed in unless `skitariiSignedIn` says otherwise. */
+function agyMagosRig(userData: string, skitariiSignedIn = true) {
+  const records = endingTerminals(createChatRecords({ store: terminals.store, agentFor: WITH_BOTH }), terminals.sessions)
+  const workerCatalog = createWorkerCatalog({
+    userData, agentFor: WITH_BOTH, models: { catalogModels: async () => chatModelOptions(OMP_HOST) },
+    antigravity: { agent: () => builtInAgent('antigravity'), signedIn: async () => true, models: { catalogModels: async () => AGY_MODELS } },
+    skitarii: { agent: () => builtInAgent('omp'), signedIn: async () => skitariiSignedIn, models: { catalogModels: async () => chatModelOptions(OMP_HOST) } }
+  })
+  const runs: OrchestratorRuns = { getEpic: async () => EPIC, queueRun: async () => RUN }
+  return { runs, chats: records, terminals: terminals.sessions, agentChats, workerCatalog }
+}
+
+describe('Start run with an Antigravity Magos', () => {
+  let userData: string
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'worker-catalog-'))
+  })
+  afterEach(() => {
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  it('queues the run, creates an orchestrator GUI chat, and names a valid antigravity catalog holding both hosts\' models in its kickoff', async () => {
+    const result = await startOrchestratorRun(agyMagosRig(userData), request('antigravity', 'gemini-4-neon'))
+
+    expect(result.problem).toBeNull()
+    expect(result.run).toEqual(RUN)
+    expect(result.chat).toMatchObject({ agent: 'antigravity', role: 'orchestrator', runId: 'rn_2', epicId: 'ep_1', surface: 'gui', model: 'gemini-4-neon' })
+    const file = join(userData, 'agents', 'antigravity', (result.chat as ChatRecord).id, 'host-catalog.json')
+    const kickoff = orchestratorKickoff({ epicId: 'ep_1', epicTitle: 'Agent chats', branch: 'epic/agent-chats', repositoryBranches: undefined, runId: 'rn_2' })
+    expect(firstMessage()).toBe(`${kickoff}\n\n${workerCatalogLine(file, null, 'antigravity')}`)
+    expect(firstMessage()).not.toContain('task tool')
+    const written = JSON.parse(readFileSync(file, 'utf8')) as HostCatalog
+    expect(hostCatalog.parse(written)).toEqual(written)
+    expect(written).toMatchObject({ hostType: 'antigravity', canSelectWorkerModel: true })
+    expect(written).toEqual(antigravityHostCatalog(AGY_MODELS, ompHostModels(chatModelOptions(OMP_HOST), null)))
+    const ids = written.models.map((model) => model.id)
+    expect(ids.filter((id) => id.startsWith('agy/'))).toHaveLength(AGY_MODELS.length)
+    expect(ids.filter((id) => !id.startsWith('agy/')).length).toBeGreaterThan(0)
+    expect(terminals.host.spawns).toEqual([])
+  })
+
+  it('lists only agy/ models when Skitarii is signed out', async () => {
+    const result = await startOrchestratorRun(agyMagosRig(userData, false), request('antigravity', null))
+
+    const written = JSON.parse(readFileSync(join(userData, 'agents', 'antigravity', (result.chat as ChatRecord).id, 'host-catalog.json'), 'utf8')) as HostCatalog
+    expect(written.models.every((model) => model.id.startsWith('agy/'))).toBe(true)
   })
 })
 

@@ -50,7 +50,7 @@ import { createActivityBindings, type ActivityBindings } from '../agents/activit
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
 import { createYoloDesktopRuntime } from '../../core/services/yoloFence'
 import { createChatHandlers } from '../agents/chatHandlers'
-import { createWorkerCatalog, type AntigravityWorkers } from '../agents/workerCatalog'
+import { createWorkerCatalog, type HostWorkers } from '../agents/workerCatalog'
 import type { PlannerAgents } from '../agents/plannerStart'
 import { createConversationDeliveries, type ConversationDeliveries } from '../agents/conversationDeliveries'
 import { createAgentContextDelivery, type AgentContextDelivery, type BoardContextTransport } from '../agents/agentContextDelivery'
@@ -1035,12 +1035,12 @@ interface ChatServices {
   appDb: Db
 }
 
-/** Antigravity as a Skitarii Magos's worker catalog sees it: the connected agent, its sign-in state and its model catalog. */
-function antigravityWorkers(agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>, chatModels: Pick<ChatModels, 'catalogModels'>): AntigravityWorkers {
+/** One host as another host's Magos worker catalog sees it: the connected agent, its sign-in state and its model catalog. */
+function hostWorkers(kind: 'antigravity' | 'omp', agents: Pick<AgentRegistry, 'get' | 'list' | 'upsert'>, models: Pick<ChatModels, 'catalogModels'>): HostWorkers {
   return {
-    agent: () => agents.list().find(agent => agent.kind === 'antigravity') ?? null,
-    signedIn: async agent => (await getCurrentAgentAuthStatus({ ...agent, kind: 'antigravity' }, codexPathResolver(agents), agentRunDeps())).state === 'signed_in',
-    models: chatModels
+    agent: () => agents.list().find(agent => agent.kind === kind) ?? null,
+    signedIn: async agent => (await getCurrentAgentAuthStatus({ ...agent, kind }, codexPathResolver(agents), agentRunDeps())).state === 'signed_in',
+    models
   }
 }
 
@@ -1065,7 +1065,7 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     terminals,
     agentChats,
     plannerAgents: plannerAgents(agents),
-    workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id), antigravity: antigravityWorkers(agents, chatModels) }),
+    workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id), antigravity: hostWorkers('antigravity', agents, chatModels), skitarii: hostWorkers('omp', agents, ompModels) }),
     // New chats' Skitarii and Codex models are checked against the same catalogs (and caches) as agentChat:models.
     models: chatModels,
     // Every window hears of a chat created, renamed or deleted, so none keeps a stale list.

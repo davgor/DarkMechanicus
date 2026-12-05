@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { antigravityModelOptions } from '../../shared/agents/models'
+import type { HostModel } from '../../shared/domain/views'
 import { hostCatalog } from '../schemas'
 import { ompHostCatalog } from './omp'
-import { antigravityHostModels } from './antigravity'
+import { antigravityHostCatalog, antigravityHostModels } from './antigravity'
 
 const LINES = readFileSync(fileURLToPath(new URL('../../main/agentChat/__fixtures__/antigravity/models.out.jsonl', import.meta.url)), 'utf8').split('\n')
 const OPTIONS = antigravityModelOptions((JSON.parse(LINES[1]!) as { result: unknown }).result)
@@ -33,5 +34,23 @@ describe('antigravityHostModels', () => {
     const [model] = antigravityHostModels([{ ...OPTIONS[0]!, efforts: [], reasoning: false, contextWindow: 1000 }])
     expect(model).not.toHaveProperty('efforts')
     expect(model).toMatchObject({ reasoningLevels: ['routine'], contextWindowTokens: 1000 })
+  })
+})
+
+describe('antigravityHostCatalog', () => {
+  const OMP_MODEL = { id: 'anthropic/claude-haiku-5-5', label: 'Claude Haiku 5.5', reasoningLevels: ['routine'], modalities: ['text'], contextWindowTokens: 200000, skills: [], costTier: 'low', latencyTier: null } satisfies HostModel
+
+  it('is a schema-valid antigravity host that can select the worker model, listing agy/ models then the others', () => {
+    const catalog = antigravityHostCatalog(OPTIONS, [OMP_MODEL])
+    expect(hostCatalog.parse(JSON.parse(JSON.stringify(catalog)))).toEqual(catalog)
+    expect(catalog).toMatchObject({ hostId: 'antigravity', hostType: 'antigravity', canSelectWorkerModel: true })
+    expect(catalog.tools).toEqual(['repo_read', 'repo_write', 'shell', 'browser', 'test_execution', 'network'])
+    expect(catalog.models.map((model) => model.id)).toEqual([...OPTIONS.map((option) => `agy/${option.id}`), OMP_MODEL.id])
+  })
+
+  it('changes its catalogRevision exactly when the listed models do', () => {
+    expect(antigravityHostCatalog(OPTIONS).catalogRevision).toBe(antigravityHostCatalog(OPTIONS).catalogRevision)
+    expect(antigravityHostCatalog(OPTIONS).catalogRevision).not.toBe(antigravityHostCatalog(OPTIONS, [OMP_MODEL]).catalogRevision)
+    expect(antigravityHostCatalog(OPTIONS).catalogRevision).toMatch(/^antigravity-[0-9a-f]{8}$/)
   })
 })

@@ -63,7 +63,7 @@ function hostModel(option: ChatModelOption): HostModel {
 }
 
 /** FNV-1a over the text, as 8 hex digits: the same models always give the same catalog revision. */
-function digest(text: string): string {
+export function digest(text: string): string {
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++) {
     hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0
@@ -75,7 +75,7 @@ function digest(text: string): string {
  * The models to register: the featured ones, then `current` (the Magos's own model, as `provider/id` or OMP's bare
  * id) when the catalog has it and it is not featured already.
  */
-function ompHostModels(options: readonly ChatModelOption[], current: string | null): HostModel[] {
+export function ompHostModels(options: readonly ChatModelOption[], current: string | null): HostModel[] {
   const chosen = featuredModels(options).featured
   const running = current === null ? undefined : options.find((option) => `${option.provider}/${option.id}` === current || option.id === current)
   if (running !== undefined && !chosen.includes(running)) chosen.push(running)

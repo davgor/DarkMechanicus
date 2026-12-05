@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { defaultCapabilityProfile, type ReasoningLevel, type TicketContent } from '../../shared/domain/bundle'
 import { makeBundle, makeTicket, tid } from '../../test/bundles'
 import { claim, errorCode, hostCatalog, hostModel, lastEventPayload, startedRun, submitClaim } from '../../test/execution'
+import { antigravityHostCatalog } from '../hostCatalogs/antigravity'
 import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { failAttempt, rejectAttempt } from './attempts'
 import { matchCapabilities, registerHost } from './hosts'
@@ -29,6 +30,19 @@ describe('registerHost', () => {
       hostId: 'host-a',
       catalogRevision: 'cat-1',
       models: ['m1', 'm2']
+    })
+  })
+
+  it('accepts an Antigravity Magos catalog and emits host.registered with its agy/ and OMP models', () => {
+    const ctx = createTestCtx()
+    const catalog = antigravityHostCatalog(
+      [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'antigravity', line: 'gemini', revision: null, efforts: ['low', 'high'], reasoning: true, images: true, contextWindow: null, inputCost: null }],
+      [hostModel('anthropic/claude-haiku-5-5')]
+    )
+    const view = registerHost(ctx, catalog)
+    expect(view).toMatchObject({ hostId: 'antigravity', hostType: 'antigravity', canSelectWorkerModel: true })
+    expect(lastEventPayload(ctx, 'host.registered')).toEqual({
+      catalogId: view.id, hostId: 'antigravity', catalogRevision: catalog.catalogRevision, models: ['agy/gemini-4-neon', 'anthropic/claude-haiku-5-5']
     })
   })
 

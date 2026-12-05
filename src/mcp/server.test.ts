@@ -1,5 +1,6 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { describe, expect, it } from 'vitest'
+import { CHILD_OPERATION_NAMES } from '../shared/agents/childChatControl'
 import { DomainError } from '../core/errors'
 import { BUILTIN_KNOWLEDGE } from '../core/knowledge/builtin'
 import { parseFact } from '../core/knowledge/fact'
@@ -537,7 +538,8 @@ const VOCABULARY = new Set<string>([
   ...LEARNING_DISPOSITIONS,
   CRITERION_NEEDS_PERSON,
   BARE_OPTIONAL_TICKET,
-  DM_CALL_TOOL_NAME
+  DM_CALL_TOOL_NAME,
+  ...CHILD_OPERATION_NAMES
 ])
 
 const BUILTIN_FACT_BODIES = BUILTIN_KNOWLEDGE.map(({ path, source }) => {

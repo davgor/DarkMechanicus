@@ -426,3 +426,8 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   }
   return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, summon: mayEverSummon(options), ...cultRole })
 }
+
+/** Where Start run writes an Antigravity Magos's worker-model catalog: its chat's own folder, removed with the chat. */
+export function antigravityWorkerCatalogPath(userData: string, chatId: string): string {
+  return join(antigravityChatFolder(userData, chatId), 'host-catalog.json')
+}
