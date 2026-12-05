@@ -94,7 +94,7 @@ export interface AcpProtocolState {
 }
 
 /** What a chat launch gives the init lines: DM's version, the agent id (for `auth_required`) and the session spec. */
-export interface AcpStart { clientVersion: string; agent: AgentId; session: AcpSessionSpec }
+interface AcpStart { clientVersion: string; agent: AgentId; session: AcpSessionSpec }
 
 export type AcpCommand =
   /** `images` are chat images already through DM intake. */

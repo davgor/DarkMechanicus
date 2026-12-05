@@ -86,7 +86,7 @@ interface BridgeLaunch {
  * pipe, the human-wait tools, for a summoner the summon tools, and for a cult member the cult tools of its role, all with
  * the extension's names, limits and results.
  */
-export function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
+function bridgeTools(client: DmClient, deps: DmClientDeps, launch: BridgeLaunch = {}): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
   const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
   const mail = (name: string): boolean => launch.mailbox === true && (MAIL_TOOL_NAMES as readonly string[]).includes(name)
@@ -139,7 +139,7 @@ interface ChatBridge {
 }
 
 /** The bridge's MCP server: `tools/list` and `tools/call` answered from the registry. */
-export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
+function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const unavailable = bridgeUnavailable(options.deps.env, options.deps.platform)
   const client = unavailable === null ? createDmClient(options.deps) : null
   let registry: Promise<Map<string, BridgeTool>> | undefined

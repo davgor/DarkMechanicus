@@ -7,7 +7,7 @@
  */
 import type { HostThread, HostTranscript } from './hostTranscripts'
 
-export interface ChildSession {
+interface ChildSession {
   chatId: string
   transcript: HostTranscript
 }

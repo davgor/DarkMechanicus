@@ -20,7 +20,7 @@ import type { AgentChatSessions } from './agentChatSessions'
 import { startAgentProcess, type AgentProcess } from './agentProcess'
 import type { OmpModels } from './ompModels'
 
-export const ANTIGRAVITY_CATALOG_TIMEOUT_MS = 30_000
+const ANTIGRAVITY_CATALOG_TIMEOUT_MS = 30_000
 export const ANTIGRAVITY_CATALOG_CACHE_MS = 10 * 60_000
 
 export interface AntigravityModelsDeps {
@@ -39,7 +39,7 @@ export interface AntigravityModelsDeps {
   timeoutMs?: number
 }
 
-export type AntigravityModels = Pick<OmpModels, 'catalogModels' | 'chatModels'>
+type AntigravityModels = Pick<OmpModels, 'catalogModels' | 'chatModels'>
 
 const INITIALIZE = 1, NEW_SESSION = 2, CLOSE_SESSION = 3
 type Frame = { id?: unknown; result?: unknown; error?: { message?: unknown } }

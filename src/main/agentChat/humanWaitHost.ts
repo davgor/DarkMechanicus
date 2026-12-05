@@ -28,7 +28,7 @@ export interface HumanWaitClock {
   after(callback: () => void, ms: number): () => void
 }
 
-export interface HumanWaitHostDeps {
+interface HumanWaitHostDeps {
   clock?: HumanWaitClock
   /** Sends the wake as a user turn of the chat. */
   send(chat: ChatRef, text: string): Promise<void>

@@ -51,7 +51,7 @@ export interface AgentChatLaunchSpec {
 }
 
 /** The ACP session spec plus the chat's stored permission mode (`auto` when it has none). */
-export type AcpSession = AcpSessionSpec & { mode: ChatPermissionMode }
+type AcpSession = AcpSessionSpec & { mode: ChatPermissionMode }
 
 /**
  * What main sends Codex over the protocol: `thread/start` or `thread/resume`, and the containment fields of every

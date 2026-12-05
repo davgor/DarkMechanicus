@@ -33,7 +33,7 @@ const recoveryContextSchema = z.strictObject({ op: z.literal('recovery_context')
   chatId: z.string().min(1).max(128), generation: z.string().min(1).max(128)
 }) })
 /** A GUI chat's human wait: its request, or (once main woke the chat) the wake's id the chat now claims. */
-export const humanWaitArgsSchema = z.union([
+const humanWaitArgsSchema = z.union([
   z.strictObject({ question: z.string().trim().min(1).max(1500), why: z.string().trim().min(1).max(1500) }),
   z.strictObject({ waitId: z.string().length(36) })
 ])

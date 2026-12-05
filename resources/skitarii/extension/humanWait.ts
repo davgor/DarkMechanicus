@@ -41,7 +41,7 @@ function completed(event: unknown): boolean {
 
 export const STALE_TEXT = 'This human wait is stale, not authorized in this chat, or already handled. Do not send or repeat a reminder.'
 export const UNAVAILABLE_TEXT = 'External human contact was refused or unavailable. No external message was sent.'
-export const UNCONFIRMED_TEXT = 'External human contact could not be confirmed. Do not claim delivery or retry.'
+const UNCONFIRMED_TEXT = 'External human contact could not be confirmed. Do not claim delivery or retry.'
 const CONTACT_REFUSALS = ['unauthorized', 'operation_unavailable', 'no_grant', 'descriptor_missing', 'descriptor_invalid', 'descriptor_stale']
 
 /** What the agent reads after `wait_for_human` recorded its request. */

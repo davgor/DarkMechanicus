@@ -81,7 +81,7 @@ const hostSessionSchema = z.object({
 })
 
 /** An Antigravity chat's permission mode (agy's own mode words, plus Dark Mechanicus's stored `unattended`); absent means `auto`. */
-export const CHAT_PERMISSION_MODES = ['unattended', 'default', 'accept-edits', 'auto', 'plan'] as const
+const CHAT_PERMISSION_MODES = ['unattended', 'default', 'accept-edits', 'auto', 'plan'] as const
 export const chatPermissionModeSchema = z.enum(CHAT_PERMISSION_MODES)
 export type ChatPermissionMode = z.infer<typeof chatPermissionModeSchema>
 

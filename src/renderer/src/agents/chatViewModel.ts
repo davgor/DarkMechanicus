@@ -121,7 +121,7 @@ const RESET_TEXTS: Readonly<Record<ResetItem['reason'], string>> = {
 }
 
 /** A model id as a person reads it: `gemini-4-neon` as `Gemini 4 Neon`, a Skitarii `provider/id` without its provider (`claude-opus-5-5` as `Claude Opus 5.5`). */
-export function modelLabel(id: string): string {
+function modelLabel(id: string): string {
   const words = id.slice(id.lastIndexOf('/') + 1).split(/[-_]+/).filter(Boolean)
   // Adjacent numbers are one version: `claude-opus-5-5` reads `Claude Opus 5.5`.
   const joined = words.reduce<string[]>((out, word) => (/^\d+$/.test(word) && /^\d+(\.\d+)*$/.test(out.at(-1) ?? '') ? [...out.slice(0, -1), `${out.at(-1)}.${word}`] : [...out, word]), [])

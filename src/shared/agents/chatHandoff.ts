@@ -11,7 +11,7 @@ const OMITTED_LINE_RESERVE = 64
 const TARGET_KEYS = ['command', 'file_path', 'notebook_path', 'path', 'url', 'pattern'] as const
 const TODO_LIST_TOOLS: Record<string, true> = { TodoWrite: true, todo: true }
 
-export interface HandoffOptions {
+interface HandoffOptions {
   /** Only items after this one; an id not in the transcript counts from its start. */
   afterItemId?: string
   /** Names the host the transcript came from, in the handoff's heading. */

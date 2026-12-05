@@ -41,14 +41,14 @@ interface CultModelList {
   reason: string | null
 }
 
-export interface AntigravityCultModelCatalogOptions {
+interface AntigravityCultModelCatalogOptions {
   /** The connected Antigravity agent, or null when none is. */
   agent: () => AgentView | null
   /** Antigravity's chat catalog (`AntigravityModels.catalogModels`); the chat catalog caches it, `refresh` asks again. */
   catalogModels: (agent: AgentId, options: { refresh?: boolean }) => Promise<ChatModelOption[]>
 }
 
-export interface AntigravityCultModelCatalog {
+interface AntigravityCultModelCatalog {
   list(): Promise<CultModelList>
   refresh(): Promise<CultModelList>
 }

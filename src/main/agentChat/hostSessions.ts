@@ -17,7 +17,7 @@ import { hostSessionsPath } from '../terminals/terminalFiles'
 import { writePrivateFile } from '../terminals/privateFile'
 
 /** The hosts whose chats have a manifest, or are listed in one. */
-export type ManifestHost = 'omp' | 'antigravity'
+type ManifestHost = 'omp' | 'antigravity'
 
 /** One chat as the manifest sees it. */
 export interface ManifestChat {
@@ -25,7 +25,7 @@ export interface ManifestChat {
   host: ManifestHost
 }
 
-export interface HostSessionsInput {
+interface HostSessionsInput {
   userData: string
   /** The home folder agy keeps its sessions under (`~/.gemini/antigravity-cli`). */
   home: string

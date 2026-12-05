@@ -41,10 +41,10 @@ interface WorkerCatalogDeps {
 }
 
 /** The host a catalog was written for, which decides the kickoff line. */
-export type CatalogHost = 'omp' | 'antigravity'
+type CatalogHost = 'omp' | 'antigravity'
 
 /** A written catalog file; `note` says why the other host's models are missing from it when they should have been listed. */
-export interface WrittenCatalog {
+interface WrittenCatalog {
   host: CatalogHost
   path: string
   note: string | null

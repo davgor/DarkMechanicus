@@ -5,7 +5,7 @@ import type { BoardContextBody } from './contextDelivery'
 import { DESKTOP_CONTROL_LIMITS, serializedCredentialWithinBound } from './controlLimits'
 import type { DmCallResult, DmClientDeps, DmClientError } from './dmClient'
 
-export interface RecoveryIdentity { chatId: string; generation: string; address: string }
+interface RecoveryIdentity { chatId: string; generation: string; address: string }
 interface RecoveryDescriptor { version: 1; chatId: string; generation: string; recoveryAddress: string }
 type ClientCode = Extract<DmClientError, { source: 'client' }>['code']
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -77,7 +77,7 @@ export interface ControlLimits { timeoutMs: number; responseBytes: number }
 const DEFAULT_LIMITS: ControlLimits = { timeoutMs: 25_000, responseBytes: DESKTOP_CONTROL_LIMITS.responseBytes }
 
 /** One operation of the desktop control pipe, for the launch's bound chat. */
-export interface ControlOperation { op: string; args: unknown }
+interface ControlOperation { op: string; args: unknown }
 
 /**
  * Direct authenticated local control reuses the launch grant, never transfers source/project authority.

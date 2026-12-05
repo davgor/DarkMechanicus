@@ -31,7 +31,7 @@ const CHILD_HOST_KINDS: Partial<Record<AgentView['kind'], true>> = { omp: true, 
 type ChildHostKind = 'omp' | 'antigravity'
 
 /** `idle`: its last turn finished and its process waits; `exited` and `failed`: its process ended. */
-export type ChildState = 'running' | 'idle' | 'exited' | 'failed'
+type ChildState = 'running' | 'idle' | 'exited' | 'failed'
 
 export interface ChildView {
   chatId: string
@@ -51,7 +51,7 @@ export interface SummonInput {
 }
 
 /** What `wait` resolves with: the child's state, and once it is no longer running its last reply (null when it has none). */
-export type WaitResult = { state: 'running' } | { state: Exclude<ChildState, 'running'>; reply: string | null }
+type WaitResult = { state: 'running' } | { state: Exclude<ChildState, 'running'>; reply: string | null }
 
 interface ChildInput { parent: ChatRef; child: string }
 
@@ -65,7 +65,7 @@ export interface ChildChats {
   dispose(): void
 }
 
-export interface ChildChatsDeps {
+interface ChildChatsDeps {
   store: Pick<ChatStore, 'createChat' | 'getChat' | 'listChats' | 'readTranscript'>
   sessions: Pick<AgentChatSessions, 'start' | 'send' | 'interrupt' | 'stop' | 'snapshot' | 'isLive' | 'isRunning' | 'onExit' | 'onStatus' | 'childThread'>
   agents: { get(id: AgentId): AgentView | null }

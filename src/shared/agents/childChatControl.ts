@@ -2,9 +2,9 @@ import { z } from 'zod'
 import { chatIdSchema, thinkingLevelSchema } from './chat'
 
 /** The longest prompt or message a pipe request carries: well inside the shared 32 KiB request frame. */
-export const CHILD_TEXT_MAX_CHARS = 8000
+const CHILD_TEXT_MAX_CHARS = 8000
 /** The longest wait one request holds. */
-export const CHILD_WAIT_MAX_SECONDS = 150
+const CHILD_WAIT_MAX_SECONDS = 150
 /** What the pipe adds to a wait's own seconds before it cancels the operation. */
 export const CHILD_WAIT_MARGIN_MS = 5_000
 /** A wait's reply is at most 20,000 characters of the child's last message; its frame outgrows the shared reply bound. */
@@ -35,7 +35,7 @@ export const CHILD_OPERATION_SCHEMAS = [
 ] as const
 
 const state = z.enum(['running', 'idle', 'exited', 'failed'])
-export const childViewSchema = z.strictObject({
+const childViewSchema = z.strictObject({
   chatId: chatIdSchema, threadId: z.string().max(100), label: z.string().max(120), host: z.string().max(80), state
 })
 export const CHILD_RESULT_SCHEMAS = [
@@ -49,7 +49,7 @@ export const CHILD_RESULT_SCHEMAS = [
 export const CHILD_ERROR_CODES = [
   'child_caller', 'not_your_child', 'invalid_state', 'unsupported', 'unsupported_agent', 'no_agent', 'capacity_exceeded'
 ] as const
-export type ChildErrorCode = (typeof CHILD_ERROR_CODES)[number]
+type ChildErrorCode = (typeof CHILD_ERROR_CODES)[number]
 export const CHILD_ERROR_MESSAGES: Readonly<Record<ChildErrorCode, string>> = {
   child_caller: 'A summoned agent cannot summon or manage agents.',
   not_your_child: 'This chat summoned no agent with that id.',

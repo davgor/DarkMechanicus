@@ -24,15 +24,15 @@ export interface BridgeCommand {
 }
 
 /** `registered`: the entry runs this app's bridge; `stale`: it names another command; `absent`: there is none. */
-export type McpEntryState = 'registered' | 'stale' | 'absent'
+type McpEntryState = 'registered' | 'stale' | 'absent'
 
-export interface AntigravityMcpView {
+interface AntigravityMcpView {
   state: McpEntryState
   /** The person declined the terminal's registration; it is not asked again. */
   declined: boolean
 }
 
-export interface AntigravityMcpDeps {
+interface AntigravityMcpDeps {
   /** The connected Antigravity agent's executable; null when none is connected. */
   agyPath(): string | undefined
   probe: Pick<AgentProbeDeps, 'platform' | 'inspect' | 'comspec'>
