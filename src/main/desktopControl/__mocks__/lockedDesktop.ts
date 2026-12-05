@@ -21,6 +21,9 @@ function scratchOwnerDir(): { dir: string; remove: () => void } {
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
+/** The overlay windows, for instances whose border this mock never shows. */
+const NO_OVERLAY = { open: () => {}, close: () => {} }
+
 interface ProbeStream extends MutexProbe { report(state: MutexState): void }
 
 function probeStream(): ProbeStream {
@@ -49,7 +52,7 @@ export function heldElsewhere() {
   probe.report('held')
   const control = createDesktopControl<typeof SENDER>({
     platform: 'win32', userData: join(owners.dir, 'b'), store: { getChat: () => null }, agentFor: () => null, sessions: IDLE_SESSIONS,
-    machine, confirm: async () => false, push: () => {}
+    machine, overlay: NO_OVERLAY, confirm: async () => false, push: () => {}
   })
   return {
     control,
@@ -88,7 +91,7 @@ export async function ownedHere() {
   probe.report('free')
   const control = createDesktopControl<typeof SENDER>({
     platform: 'win32', userData: join(owners.dir, 'a'), store: { getChat: () => OWNER_CHAT }, agentFor: () => builtInAgent('omp'), sessions,
-    machine, confirm: async () => true, push: () => {}
+    machine, overlay: NO_OVERLAY, confirm: async () => true, push: () => {}
   })
   const state = await control.set(SENDER, OWNER_CHAT, true)
   if (state.phase !== 'active') throw new Error(`Desktop control did not start: ${JSON.stringify(state)}`)

@@ -631,7 +631,7 @@ describe('human-only commands while desktop control is active', () => {
     const stopped = a.stop()
     expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['desktop_control_active'])
     a.exitOwner()
-    expect(await stopped).toEqual({ phase: 'off', reason: 'stopped' })
+    expect(await stopped).toEqual({ phase: 'off', reason: 'stop' })
     expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['allowed'])
     expect(world.opened).toEqual(['/repos/a'])
   })
