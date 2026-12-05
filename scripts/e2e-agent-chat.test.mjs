@@ -1,4 +1,4 @@
-import { fork, spawnSync } from 'node:child_process'
+import { fork, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
@@ -9,6 +9,7 @@ import { folderStoreId } from '../src/main/agentChat/folderStoreId'
 import { resolveAgentExecutable } from '../src/main/terminals/agentExecutable'
 import {
   CODEX_CONTAINMENT_ARGS,
+  DESKTOP_BOUNDS,
   LIVE_CAPABILITIES_PROMPT,
   LIVE_FIRST_PROMPT,
   RESTART_SEED_SOURCE,
@@ -91,7 +92,21 @@ import {
   withNodeFirst,
   wrapperSource,
   writeShim,
-  writeSourceMarkers
+  writeSourceMarkers,
+  computerEnabled,
+  crashMisses,
+  crashTimings,
+  desktopEnd,
+  desktopRecords,
+  fixtureActivationPoint,
+  fixtureDriven,
+  keysAfter,
+  killBoundMisses,
+  killTimings,
+  overlayAbove,
+  overlayRows,
+  ownerProcesses,
+  unrefused
 } from './e2e-agent-chat.mjs'
 
 const FIXTURE = resolve('src', 'main', 'agentChat', '__fixtures__', 'fakeAgentCli.mjs')
@@ -437,6 +452,21 @@ describe('wrapperSource', () => {
     listeners.message('minimize')
     listeners.message('restore')
     expect(window.calls).toEqual(['minimize', 'restore'])
+  })
+})
+
+describe('wrapperSource while desktop control is on (DM-1168)', () => {
+  it('resizes and minimizes the app window, never a desktop-control overlay window listed before it', () => {
+    const listeners = {}
+    const window = (title) => ({ title, calls: [], getTitle() { return this.title }, isMaximized: () => false, setContentSize(width, height) { this.calls.push(`size ${width}x${height}`) }, minimize() { this.calls.push('minimize') } })
+    const [overlay, appWindow] = [window('Dark Mechanicus desktop control'), window('Dark Mechanicus')]
+    const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
+    const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [overlay, appWindow] } } : {})
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    listeners.message({ type: 'resize', width: 1440, height: 900 })
+    listeners.message('minimize')
+    expect(appWindow.calls).toEqual(['size 1440x900', 'minimize'])
+    expect(overlay.calls).toEqual([])
   })
 })
 
@@ -842,7 +872,10 @@ describe('parseArgs', () => {
     expect(parseArgs(['--out', 'x']).agent).toBe('claude')
     expect(parseArgs(['--out', 'x', '--agent', 'omp'])).toMatchObject({ agent: 'omp', keys: ['ready', 'new-chat', 'quit'] })
     expect(parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,new-chat']).keys).toEqual(['ready', 'new-chat'])
-    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow('--agent omp runs only ready, new-chat, quit, coord-tabs, coord-mail, coord-wake, coord-close, model-pick, model-busy, model-restart, polish-multiquestion; stream drive the claude fake.')
+    const ompSteps = 'ready, new-chat, quit, coord-tabs, coord-mail, coord-wake, coord-close, model-pick, model-busy, model-restart, polish-multiquestion, ' +
+      'desktop-enable, desktop-drive, desktop-injected-esc, desktop-lock, desktop-stop, desktop-failclosed, desktop-overlay-lost, desktop-single-owner, ' +
+      'desktop-untrack, desktop-quit, desktop-restart-off, desktop-crash'
+    expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow(`--agent omp runs only ${ompSteps}; stream drive the claude fake.`)
     expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, not cursor.')
     expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, not nothing.')
   })
@@ -1402,5 +1435,146 @@ describe('browserToolCalls', () => {
       { op: 'browser_screenshot', args: { label: 'hidden' }, status: 'failed', reply: { ok: false, error: { code: 'view_hidden', message: 'm' } } },
       { op: 'browser_read', args: { mode: 'text' }, status: 'completed', reply: null }
     ])
+  })
+})
+
+describe('desktop steps (DM-1168)', () => {
+  const desktop = ['desktop-enable', 'desktop-drive', 'desktop-injected-esc', 'desktop-lock', 'desktop-stop', 'desktop-failclosed', 'desktop-overlay-lost',
+    'desktop-single-owner', 'desktop-untrack', 'desktop-quit', 'desktop-restart-off', 'desktop-crash']
+
+  it('run only when named, after ready, each its own verdict step under its own deadline, with the omp fake', () => {
+    expect(parseArgs(['--out', 'x']).keys.filter((key) => key.startsWith('desktop-'))).toEqual([])
+    expect(parseArgs(['--out', 'x', '--agent', 'omp']).keys.filter((key) => key.startsWith('desktop-'))).toEqual([])
+    const parsed = parseArgs(['--out', 'x', '--steps', desktop.join(',')])
+    expect(parsed).toMatchObject({ agent: 'omp', keys: ['ready', ...desktop] })
+    const phases = stepPhases(parsed.keys)
+    expect(phases.map((phase) => phase.name)).toEqual(['app ready', ...desktop])
+    expect(phases.slice(1).every((phase) => Number.isInteger(phase.deadlineMs))).toBe(true)
+    expect(() => parseArgs(['--out', 'x', '--agent', 'claude', '--steps', 'desktop-enable'])).toThrow('desktop-enable drive the omp fake: leave out --agent claude.')
+  })
+
+  it('give the app and its children an isolated TEMP, whatever case the inherited key has, and only for a desktop step', () => {
+    const root = 'C:\\e2e-root'
+    const env = sessionEnv({ Temp: 'C:\\Users\\someone\\AppData\\Local\\Temp', tmp: 'C:\\t' }, root, ['ready', 'desktop-enable'])
+    expect(Object.keys(env).filter((key) => /^(?:temp|tmp)$/i.test(key)).sort()).toEqual(['TEMP', 'TMP'])
+    expect(env).toMatchObject({ TEMP: join(root, 'tmp'), TMP: join(root, 'tmp') })
+    expect(sessionEnv({ TEMP: 'C:\\t' }, root, ['ready', 'new-chat']).TEMP).toBe('C:\\t')
+  })
+})
+
+describe('desktop steps: window list, pushed records and the --config overlay', () => {
+  it('find the overlay windows topmost above the fixture with display affinity none, and say what is wrong otherwise', () => {
+    const overlay = (z, extra = {}) => ({ z, hwnd: 100 + z, pid: 7, title: 'Dark Mechanicus desktop control', x: 0, y: 0, width: 1920, height: 1080, topmost: true, transparent: true, noActivate: true, displayAffinity: '0x0', ...extra })
+    const fixture = (z) => ({ z, hwnd: 900, pid: 9, title: 'DM e2e desktop fixture 1', topmost: true, displayAffinity: '0x0' })
+    const appWindow = { z: 5, hwnd: 500, pid: 7, title: 'Dark Mechanicus', topmost: false, displayAffinity: '0x0' }
+    const pids = { appPid: 7, fixturePid: 9 }
+    expect(overlayRows({ windows: [overlay(0), appWindow, fixture(1)] }, 7).map((row) => row.hwnd)).toEqual([100])
+    expect(overlayAbove({ windows: [overlay(0), fixture(1), appWindow] }, pids)).toMatchObject({ ok: true, unprotected: true, above: true, fixtureZ: [1] })
+    expect(overlayAbove({ windows: [fixture(0), overlay(1)] }, pids)).toMatchObject({ ok: false, above: false })
+    expect(overlayAbove({ windows: [overlay(0, { displayAffinity: '0x11' }), fixture(1)] }, pids)).toMatchObject({ ok: false, unprotected: false })
+    expect(overlayAbove({ windows: [overlay(0, { topmost: false }), fixture(1)] }, pids)).toMatchObject({ ok: false, unprotected: false })
+    expect(overlayAbove({ windows: [fixture(0)] }, pids)).toMatchObject({ ok: false, overlays: [] })
+    expect(overlayAbove({ windows: [overlay(0)] }, pids)).toMatchObject({ ok: false, fixtureZ: [] })
+  })
+
+  it('read the pushed records from the page console and find a chat\'s end at or after a time', () => {
+    const line = (record) => `[e2e-desktop] ${JSON.stringify(record)}`
+    const records = desktopRecords([
+      'another console line',
+      line({ type: 'desktop_control', chatId: 'chat_a', phase: 'active', at: 10 }),
+      line({ type: 'desktop_control', chatId: 'chat_a', phase: 'off', reason: 'stop', overlayClosedMs: 2, treeExitedMs: 9, at: 20 }),
+      line({ type: 'desktop_control_elsewhere', held: false, at: 21 }),
+      line({ type: 'desktop_control', chatId: 'chat_b', phase: 'off', reason: 'quit', at: 30 })
+    ])
+    expect(records).toHaveLength(4)
+    expect(desktopEnd(records, 'chat_a', 15)).toMatchObject({ reason: 'stop', overlayClosedMs: 2, treeExitedMs: 9 })
+    expect(desktopEnd(records, 'chat_a', 21)).toBeNull()
+    expect(desktopEnd(records, 'chat_b', 0)).toMatchObject({ reason: 'quit' })
+  })
+
+  it('read an OMP --config overlay\'s computer use as the fake persona does', () => {
+    expect(computerEnabled('extensions: []\r\ncomputer:\r\n  enabled: true\r\n  display: all\r\n')).toBe(true)
+    expect(computerEnabled('computer:\n  display: all\n\n  enabled: true\nother: 1\n')).toBe(true)
+    expect(computerEnabled('computer:\n  enabled: false\n')).toBe(false)
+    expect(computerEnabled('computer:\nenabled: true\n')).toBe(false)
+    expect(computerEnabled('extensions: []\n')).toBe(false)
+  })
+})
+
+describe('desktop steps: processes and kill timings', () => {
+  it('find the controlling tree under main\'s job supervisor, and main\'s hook helpers and probes', () => {
+    const processes = [
+      { pid: 11, ppid: 1, kind: 'mutex-probe' }, { pid: 12, ppid: 1, kind: 'esc-hook' }, { pid: 13, ppid: 1, kind: 'agent-job' },
+      { pid: 14, ppid: 13, kind: 'other' }, { pid: 15, ppid: 14, kind: 'other' }, { pid: 16, ppid: 15, kind: 'other' },
+      { pid: 20, ppid: 1, kind: 'agent-job' }, { pid: 21, ppid: 20, kind: 'other' }
+    ]
+    expect(ownerProcesses(processes, { appPid: 1, fakePid: 15 })).toEqual({ supervisor: 13, tree: [13, 14, 15, 16], hooks: [12], probes: [11] })
+    expect(() => ownerProcesses(processes, { appPid: 1, fakePid: 99 })).toThrow('runs under no job supervisor of the app 1')
+    expect(() => ownerProcesses([{ pid: 5, ppid: 6, kind: 'other' }, { pid: 6, ppid: 5, kind: 'other' }], { appPid: 1, fakePid: 5 })).toThrow('no job supervisor')
+  })
+
+  it('time the kill from the overlay\'s destruction less main\'s close and the tree\'s last exit, and name each missed bound', () => {
+    const end = { overlayClosedMs: 3.2, treeExitedMs: 9.4 }
+    const watch = { windows: { 100: 50.4 }, exits: { 13: 54.1, 15: 55, 16: 58.6 }, alreadyGone: [14], actionMs: 0.4 }
+    const timings = killTimings(end, watch, { overlays: [100], tree: [13, 14, 15, 16] })
+    expect(timings).toEqual({ overlayClosedMs: 3.2, treeExitedMs: 9.4, treeEndedMs: 11.4, decidedAtMs: 47.2, overlayGoneAtMs: 50.4, treeEndedAtMs: 58.6 })
+    expect(killBoundMisses(timings)).toEqual([])
+    expect(killBoundMisses({ overlayClosedMs: 10.1, treeEndedMs: 151, treeExitedMs: 150 })).toEqual([
+      'the overlay closed (main) 10.1 ms after the kill decision (bound 10 ms)', 'the tree ended (its pids) 151 ms after the kill decision (bound 150 ms)'
+    ])
+    expect(DESKTOP_BOUNDS).toEqual({ overlayMs: 10, treeMs: 150, overlayTickMs: 500, crashMs: 1000 })
+    expect(() => killTimings({}, watch, { overlays: [100], tree: [13] })).toThrow('carries no kill timings')
+    expect(() => killTimings(end, { ...watch, exits: { 13: null } }, { overlays: [100], tree: [13] })).toThrow('did not see every overlay window destroyed')
+    expect(() => killTimings(end, watch, { overlays: [], tree: [13] })).toThrow('did not see every overlay window destroyed')
+  })
+
+  it('time each overlay window and process after DM main\'s exit and name what outlived the crash bound', () => {
+    const watch = { windows: { 100: 41 }, exits: { 1: 40, 13: 45.5, 12: 1100, 15: null }, alreadyGone: [16] }
+    const timings = crashTimings(watch, { appPid: 1, overlays: [100], pids: [13, 12, 15, 16] })
+    expect(timings).toEqual({ mainExitedAtMs: 40, windows: { 100: 1 }, processes: { 13: 5.5, 12: 1060, 15: null } })
+    expect(crashMisses(timings)).toEqual([
+      'process 12 was gone only 1060 ms after DM main exited (bound 1000 ms)', 'process 15 was never seen gone after DM main exited (bound 1000 ms)'
+    ])
+    expect(() => crashTimings({ windows: {}, exits: { 1: null }, alreadyGone: [] }, { appPid: 1, overlays: [], pids: [] })).toThrow('was not seen to exit')
+  })
+})
+
+describe('desktop steps: fixture, refusals and the helper\'s process ops', () => {
+  it('read the fixture\'s drive, its keys after a time, its activation point, and every call not refused with desktop_control_active', () => {
+    const keys = [{ key: 'h', trusted: true, at: 10 }, { key: 'Escape', trusted: true, at: 20 }]
+    expect(fixtureDriven({ clicks: 1, text: 'hello', keys })).toMatchObject({ ok: true, escape: { key: 'Escape', at: 20 } })
+    expect(fixtureDriven({ clicks: 1, text: 'hello', keys: [{ key: 'Escape', trusted: false, at: 20 }] }).ok).toBe(false)
+    expect(fixtureDriven({ clicks: 0, text: 'hello', keys }).ok).toBe(false)
+    expect(keysAfter({ keys }, 10)).toEqual([keys[1]])
+    expect(keysAfter(null, 0)).toEqual([])
+    expect(fixtureActivationPoint({ bounds: { contentPhysical: { x: 580, y: 46, width: 840, height: 471 }, scaleFactor: 1.5 } })).toEqual({ x: 598, y: 64 })
+    const refused = { ok: false, error: { code: 'desktop_control_active', message: 'm' } }
+    expect(unrefused({ a: refused, b: { ok: false, error: { code: 'invalid_input' } }, c: { ok: true, data: null }, d: { thrown: 'x' } }).map((entry) => entry.name)).toEqual(['b', 'c', 'd'])
+  })
+
+  it.runIf(process.platform === 'win32')('the UI Automation helper lists a process tree with no command line and times a kill on one clock', async () => {
+    const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'e2e-native-dialog.ps1')], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const lines = []
+    const waiting = []
+    helper.stdout.setEncoding('utf8').on('data', (chunk) => {
+      lines.push(...chunk.split(/\r?\n/).filter(Boolean))
+      while (lines.length > 0 && waiting.length > 0) waiting.shift()(JSON.parse(lines.shift()))
+    })
+    const next = () => new Promise((resolveLine) => waiting.push(resolveLine))
+    const ask = (request) => { const answer = next(); helper.stdin.write(`${JSON.stringify(request)}\n`); return answer }
+    const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    try {
+      expect(await next()).toEqual({ ready: true })
+      const tree = await ask({ op: 'tree', pid: process.pid })
+      expect(tree.processes).toContainEqual(expect.objectContaining({ pid: victim.pid, ppid: process.pid, name: 'node.exe', kind: 'other' }))
+      expect(JSON.stringify(tree)).not.toMatch(/setInterval|CommandLine/i)
+      const watch = await ask({ op: 'watchKill', hwnds: [], pids: [victim.pid, 0x7ffffff0], hide: null, kill: victim.pid, timeoutMs: 5000 })
+      expect(watch).toMatchObject({ ok: true, alreadyGone: [0x7ffffff0] })
+      expect(watch.exits[String(victim.pid)]).toBeGreaterThanOrEqual(0)
+      expect(watch.exits[String(victim.pid)]).toBeLessThan(watch.elapsedMs + 0.001)
+    } finally {
+      victim.kill()
+      helper.stdin.end()
+    }
   })
 })

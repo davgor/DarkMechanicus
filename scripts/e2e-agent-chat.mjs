@@ -15,6 +15,7 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps antics-cast,antics-poke,antics-hidden,antics-toggle,antics-cpu,antics-techmarine
  *   node scripts/e2e-agent-chat.mjs --out <dir> --agent codex --steps codex-new-chat,codex-stream,codex-approval,codex-question,codex-stop,codex-steer,codex-model,codex-toggle,codex-quit
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --steps desktop-enable,desktop-drive,desktop-injected-esc,desktop-lock,desktop-stop,desktop-failclosed,desktop-overlay-lost,desktop-single-owner,desktop-untrack,desktop-quit,desktop-restart-off,desktop-crash
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
  * coord or model step is named). Both shims are always written, but the omp agent is only connected with `--agent omp`:
@@ -94,7 +95,24 @@
  * Techmarine tab's, is fixed and salutes once the repair is available, and leaves after the Magos's resume. Steps
  * after `antics-cast` (but `antics-techmarine`) drive its chat.
  *
- * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics and codex ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
+ * The `desktop-*` steps (desktop control, DM-1168) also run only when named, on the omp fake (`--agent omp` implied),
+ * on Windows, each once under its own deadline; the app and its children get an isolated TEMP. `desktop-enable` starts
+ * the desktop fixture window (`desktop-fixture.electron.cjs`, top centre, the only window ever clicked or driven) and a
+ * Skitarii folder chat, turns control on from the header through its native confirmation (answered by
+ * `e2e-native-dialog.ps1`), and checks the overlay windows in `scripts/spike/desktop/windows.ps1`'s list: topmost above
+ * the fixture, display affinity none. `desktop-drive` has the fake's `[computer]` turn click, type "hello" and inject
+ * Escape into the fixture, `desktop-injected-esc` that the injected Escape ended nothing, `desktop-lock` that main
+ * refuses the human-only controls with `desktop_control_active`, and `desktop-stop` that the header's Stop ends control
+ * within D §6.2's bounds (overlay ≤ 10 ms, tree ≤ 150 ms after the kill decision, from main's end record and the
+ * helper's kill watch of the overlay windows and the tree's pids) with no key after. Every later step turns control on
+ * again through the same IPC call and its dialog: `desktop-failclosed` kills the hook helper (`hook-exited`),
+ * `desktop-overlay-lost` hides an overlay window (decided within 500 ms), `desktop-single-owner` runs a second
+ * isolated instance whose enable and checkpoint Approve and Start run are refused, `desktop-untrack` stops tracking a
+ * controlling chat's folder, `desktop-quit` quits with control on, `desktop-restart-off` relaunches and finds the chat
+ * Off with the default overlay, and `desktop-crash` runs `taskkill /F` on this run's DM main (no OMP pid, helper or
+ * overlay window 1 s after). The fixture's state record is kept as `<out>/desktop-fixture-state.json`.
+ *
+ * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics, codex and desktop ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
  * invocation log; a failed step leaves `<out>/e2e-<step>-failed.png` and its detail carries the run's latest
  * wall-clock marks (quit asked, app exited, a restart launch, the no-resume window). The verdict is written even when
@@ -484,7 +502,7 @@ export function sessionEnv(base, root, keys, rehearse = false) {
   // The live run's Codex signs in as the person's own (DM-1104): their CODEX_HOME reaches the app, and from it only the
   // Codex child, which is the only agent connected. Nothing here reads it. A rehearsal runs the fake there instead.
   if (keys.some((key) => STEPS[key].live)) Object.assign(env, rehearse ? rehearsalEnv(env, root) : { CODEX_HOME: liveCodexHome(base) })
-  return env
+  return keys.some((key) => STEPS[key].desktop) ? desktopTemp(env, root) : env
 }
 
 /**
@@ -499,13 +517,19 @@ function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false
   return {
     out, root, exe, agent, env, omp: agent === 'omp' || keys.some((key) => STEPS[key].browser && STEPS[key].skitarii),
     userData: join(root, 'user-data'), folder: join(root, FOLDER_NAME), wrapper: join(root, 'app.cjs'),
-    second: keys.includes('polish-untrack') ? join(root, SECOND_FOLDER_NAME) : null,
+    second: ['polish-untrack', 'desktop-untrack'].some((key) => keys.includes(key)) ? join(root, SECOND_FOLDER_NAME) : null,
     source: keys.some((key) => STEPS[key].repair) ? join(root, SOURCE_FOLDER_NAME) : null, sourceCheckout: null, repair: null,
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
     store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null,
-    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null
+    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null, desktop: desktopSession(keys)
   }
+}
+
+/** What the desktop steps share: the fixture window, the desktop chat, the owner while control is on, the second instance. */
+function desktopSession(keys) {
+  if (!keys.some((key) => STEPS[key].desktop)) return null
+  return { fixture: null, chat: null, owner: null, confirmations: 0, secondInstance: null, startedAt: Date.now() }
 }
 
 function git(session, folder, args) {
@@ -624,13 +648,19 @@ function seedStores(session) {
   session.sourceCheckout = seeded.source
 }
 
+/** The title of every desktop-control overlay window (`overlayWindows.ts`, overlayWindowOptions); scripts cannot import TypeScript. */
+const OVERLAY_TITLE = 'Dark Mechanicus desktop control'
+/** Main's expression for the app window: the first window that is not an overlay window (they have no other title). */
+const APP_WINDOW = `BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle?.() !== ${JSON.stringify(OVERLAY_TITLE)})`
+
 /**
  * The Electron entry the harness launches: the app's own `home` path is the isolated one (Electron reads the real
  * profile otherwise), its version is the package's (an unpackaged entry file otherwise reports Electron's own), a
  * `quit` message asks for a normal quit, with the app's process disposal, on every platform, a `resize` message
  * sets the app window's content size, and `minimize` and `restore` minimize the app window and restore it (the
  * `antics-hidden` step). A harness that goes away (crash, kill) closes the IPC channel: the app then quits the same
- * way, so it never outlives the run.
+ * way, so it never outlives the run. The app window is the first window that is not a desktop-control overlay window
+ * (`APP_WINDOW`): while control is on, an overlay window may be listed first.
  *
  * Windows' native occlusion tracking is off. An unattended run's window is often covered by other windows. Chromium
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
@@ -645,14 +675,14 @@ export function wrapperSource({ repo, main, home, version, prelude = [] }) {
     `app.setVersion(${JSON.stringify(version)})`,
     `process.on('disconnect', () => app.quit())`,
     `process.on('message', (message) => {`,
+    `  const window = ${APP_WINDOW}`,
     `  if (message === 'quit') app.quit()`,
     `  if (message?.type === 'resize') {`,
-    `    const [window] = BrowserWindow.getAllWindows()`,
     `    if (window?.isMaximized()) window.unmaximize()`,
     `    window?.setContentSize(message.width, message.height)`,
     `  }`,
-    `  if (message === 'minimize') BrowserWindow.getAllWindows()[0]?.minimize()`,
-    `  if (message === 'restore') BrowserWindow.getAllWindows()[0]?.restore()`,
+    `  if (message === 'minimize') window?.minimize()`,
+    `  if (message === 'restore') window?.restore()`,
     `})`,
     // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
     ...prelude,
@@ -715,7 +745,7 @@ async function setup(session) {
   if (session.exe === null && !existsSync(BUILT_MAIN)) throw new Error('out/main/index.js is missing: run `npm run build` first.')
   if (session.exe !== null && !existsSync(session.exe)) throw new Error(`The packaged app ${session.exe} does not exist.`)
   const { env } = session
-  for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.CLAUDE_CONFIG_DIR, env.DARKMECHANICUS_HOME, session.userData]) {
+  for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.CLAUDE_CONFIG_DIR, env.DARKMECHANICUS_HOME, session.userData, ...(session.desktop === null ? [] : [env.TEMP])]) {
     mkdirSync(directory, { recursive: true })
   }
   seedFixtures(session)
@@ -909,8 +939,8 @@ async function startPackagedMain(session, signal) {
 /** The packaged app's main-process command for each named message `tellApp` sends (a resize is an object). */
 const MAIN_COMMANDS = {
   quit: 'app.quit()',
-  minimize: 'BrowserWindow.getAllWindows()[0]?.minimize()',
-  restore: 'BrowserWindow.getAllWindows()[0]?.restore()'
+  minimize: `${APP_WINDOW}?.minimize()`,
+  restore: `${APP_WINDOW}?.restore()`
 }
 
 /** Asks the app to resize, minimize or restore its window, or to quit: over the wrapper's IPC, or in the packaged app's main. */
@@ -920,7 +950,7 @@ function tellApp(session, message) {
   }
   const command = typeof message === 'string'
     ? MAIN_COMMANDS[message]
-    : `(() => { const [window] = BrowserWindow.getAllWindows(); if (window?.isMaximized()) window.unmaximize(); window?.setContentSize(${message.width}, ${message.height}) })()`
+    : `(() => { const window = ${APP_WINDOW}; if (window?.isMaximized()) window.unmaximize(); window?.setContentSize(${message.width}, ${message.height}) })()`
   return evaluateMain(session, `(${command}, true)`)
 }
 
@@ -3674,7 +3704,7 @@ function dmCall(session, { repo, command, args }, signal) {
 
 /** A GUI chat of the second folder, started from its New chat and live: its record, its one fake process and its grant. */
 async function startSecondChat(session, signal) {
-  if (session.second === null) throw new Error('polish-untrack needs the second fixture folder, seeded only when it is requested.')
+  if (session.second === null) throw new Error('The second fixture folder is seeded only for polish-untrack and desktop-untrack.')
   const { path: folder } = await until(session, signal, trackedFolder, SECOND_FOLDER_NAME)
   await until(session, signal, newChatIn, SECOND_FOLDER_NAME)
   await until(session, signal, fill, '.dialog[role="dialog"] textarea', 'hello second')
@@ -5795,6 +5825,854 @@ async function anticsTechmarineLeft(session, signal) {
   }
 }
 
+// Desktop control (DM-1168, design D §9 step 3): the built app's journey on the fake OMP computer-use persona and the
+// desktop fixture window, each step once under its own deadline.
+
+/** The promoted fixture window the fake persona drives (DM-1167), and the window-list, screen and crop probes. */
+const DESKTOP_FIXTURE = join(REPO, 'scripts', 'desktop-fixture.electron.cjs')
+const DESKTOP_PROBES = join(REPO, 'scripts', 'spike', 'desktop')
+/** The enable's one native confirmation and its yes (`desktopControl.ts`, desktopControlDialog). */
+const DESKTOP_CONFIRM = { title: 'Turn on desktop control?', button: 'Turn on desktop control' }
+/** The lock notes (`useDesktopControlOwners.ts`): this window's owner, and another instance's. */
+const DESKTOP_LOCK_NOTE = 'Locked while desktop control is on: press Esc or Stop first'
+const DESKTOP_LOCK_ELSEWHERE_NOTE = 'Locked while desktop control is on in another Dark Mechanicus window'
+/** What main logs when an injected key reaches the hook after the controlling process exited (`desktopControl.ts`, end). */
+const INJECTED_AFTER_EXIT = /an injected key \(vk \d+\) arrived after chat/
+const DESKTOP_CHAT_PROMPT = 'hello desktop'
+/** The desktop chat's own title, so its sidebar row is never another chat's (the fake names every chat alike). */
+const DESKTOP_CHAT_TITLE = 'E2E desktop chat'
+/** The page's console line for each desktop-control push (`installDesktopRecorder`). */
+const DESKTOP_RECORD = '[e2e-desktop] '
+/**
+ * D §6.2's bounds: the overlay closed and the controlling tree ended after main's kill decision, the overlay check's
+ * tick (a lost overlay is decided within it) and the crash bound (no OMP pid, helper or overlay window once DM main has
+ * been dead this long). Fixed; never raised after a failure.
+ */
+export const DESKTOP_BOUNDS = Object.freeze({ overlayMs: 10, treeMs: 150, overlayTickMs: 500, crashMs: 1000 })
+/** How long a kill watch (`watchKill`) spins at most, and how long the harness lets it start before it triggers a kill. */
+const KILL_WATCH_MS = 5_000
+const KILL_WATCH_LEAD_MS = 300
+/** How long an injected Escape is given to end control before `desktop-injected-esc` says it did not. */
+const INJECTED_ESC_HOLD_MS = 1_500
+
+/** The app's overlay windows in a `windows.ps1` list: `appPid`'s rows with the overlay's title. */
+export function overlayRows(list, appPid) {
+  return (list?.windows ?? []).filter((row) => row.pid === appPid && row.title === OVERLAY_TITLE)
+}
+
+/**
+ * The overlay above the fixture (DM-1158 c4), from a `windows.ps1` list of both processes: at least one overlay window,
+ * every one topmost with display affinity none (content protection off), and all of them above every fixture window in
+ * the z-order (z 0 is the top).
+ */
+export function overlayAbove(list, { appPid, fixturePid }) {
+  const overlays = overlayRows(list, appPid)
+  const fixture = (list?.windows ?? []).filter((row) => row.pid === fixturePid)
+  const shown = {
+    overlays: overlays.map(({ z, hwnd, x, y, width, height, topmost, transparent, noActivate, displayAffinity }) => ({ z, hwnd, x, y, width, height, topmost, transparent, noActivate, displayAffinity })),
+    fixtureZ: fixture.map((row) => row.z)
+  }
+  if (overlays.length === 0 || fixture.length === 0) return { ok: false, ...shown }
+  const unprotected = overlays.every((row) => row.topmost === true && row.displayAffinity === '0x0')
+  const above = Math.max(...overlays.map((row) => row.z)) < Math.min(...shown.fixtureZ)
+  return { ok: unprotected && above, unprotected, above, ...shown }
+}
+
+/** The desktop-control pushes the page logged (`installDesktopRecorder`), in order, from the renderer's console lines. */
+export function desktopRecords(lines) {
+  return lines.filter((line) => line.startsWith(DESKTOP_RECORD)).map((line) => JSON.parse(line.slice(DESKTOP_RECORD.length)))
+}
+
+/** The chat's latest end record (`phase: off`) pushed at or after `since` (the page's epoch ms); null while there is none. */
+export function desktopEnd(records, chatId, since) {
+  return records.findLast((record) => record.type === 'desktop_control' && record.chatId === chatId && record.phase === 'off' && record.at >= since) ?? null
+}
+
+/** Whether an OMP `--config` overlay turns computer use on, read as the fake persona reads it: `computer:` `enabled: true`. */
+export function computerEnabled(overlay) {
+  const lines = overlay.split(/\r?\n/)
+  const start = lines.findIndex((line) => /^computer:\s*$/.test(line))
+  const block = []
+  for (const line of start < 0 ? [] : lines.slice(start + 1)) {
+    if (/^\s+\S/.test(line)) block.push(line.trim())
+    else if (line.trim()) break
+  }
+  return block.some((line) => /^enabled:\s*true\s*$/.test(line))
+}
+
+/**
+ * The controlling chat's processes in the app's process tree (the helper's `tree` answer): the job supervisor main
+ * spawned over the fake OMP process `fakePid` with everything under it, and main's ESC hook helpers and mutex probes.
+ */
+export function ownerProcesses(processes, { appPid, fakePid }) {
+  const byPid = new Map(processes.map((entry) => [entry.pid, entry]))
+  const seen = new Set()
+  let supervisor = byPid.get(fakePid)
+  while (supervisor !== undefined && !seen.has(supervisor.pid) && !(supervisor.kind === 'agent-job' && supervisor.ppid === appPid)) {
+    seen.add(supervisor.pid)
+    supervisor = byPid.get(supervisor.ppid)
+  }
+  if (supervisor === undefined || seen.has(supervisor.pid)) throw new Error(`The fake OMP process ${fakePid} runs under no job supervisor of the app ${appPid}.`)
+  const tree = [supervisor.pid]
+  for (let index = 0; index < tree.length; index++) tree.push(...processes.filter((entry) => entry.ppid === tree[index]).map((entry) => entry.pid))
+  const of = (kind) => processes.filter((entry) => entry.kind === kind && entry.ppid === appPid).map((entry) => entry.pid)
+  return { supervisor: supervisor.pid, tree, hooks: of('esc-hook'), probes: of('mutex-probe') }
+}
+
+const tenth = (ms) => Math.round(ms * 10) / 10
+
+/**
+ * The kill's timings (D §6.2) from main's end record and one kill watch (`watchKill`), whose times share one clock.
+ * Main closes every overlay window synchronously as the first act of its kill decision and measures that close
+ * (`overlayClosedMs`), so the decision is the last overlay window's destruction less that; the tree ended when the last
+ * of its processes (`tree`: the job supervisor, the fake and its children) exited. `treeExitedMs` is main's own figure,
+ * up to the close of the supervisor's pipes.
+ */
+export function killTimings(end, watch, { overlays, tree }) {
+  if (!Number.isFinite(end?.overlayClosedMs) || !Number.isFinite(end?.treeExitedMs)) throw new Error(`The end record carries no kill timings: ${JSON.stringify(end)}`)
+  const gone = overlays.map((hwnd) => watch.windows[String(hwnd)])
+  const exits = tree.filter((pid) => !watch.alreadyGone.includes(pid)).map((pid) => watch.exits[String(pid)])
+  if (gone.length === 0 || exits.length === 0 || [...gone, ...exits].some((at) => !Number.isFinite(at))) {
+    const { windows, exits: seen, alreadyGone, startedAt, actionMs, polls, elapsedMs } = watch
+    throw new Error(`The kill watch did not see every overlay window destroyed and every process exit: ${JSON.stringify({ windows, exits: seen, alreadyGone, startedAt, actionMs, polls, elapsedMs })}`)
+  }
+  const decidedAt = Math.max(...gone) - end.overlayClosedMs
+  return {
+    overlayClosedMs: tenth(end.overlayClosedMs), treeExitedMs: tenth(end.treeExitedMs), treeEndedMs: tenth(Math.max(...exits) - decidedAt),
+    decidedAtMs: tenth(decidedAt), overlayGoneAtMs: tenth(Math.max(...gone)), treeEndedAtMs: tenth(Math.max(...exits))
+  }
+}
+
+/** Each of D §6.2's kill bounds the timings miss, said in words; none when all hold. */
+export function killBoundMisses(timings, bounds = DESKTOP_BOUNDS) {
+  return [
+    ['the overlay closed (main)', timings.overlayClosedMs, bounds.overlayMs],
+    ['the tree ended (its pids)', timings.treeEndedMs, bounds.treeMs],
+    ['the tree exited (main)', timings.treeExitedMs, bounds.treeMs]
+  ].filter(([, ms, bound]) => ms > bound).map(([what, ms, bound]) => `${what} ${ms} ms after the kill decision (bound ${bound} ms)`)
+}
+
+/**
+ * After `taskkill /F` of DM main: when each overlay window was destroyed and each process exited, in ms after main's
+ * own exit on the watch's clock (null: never seen gone).
+ */
+export function crashTimings(watch, { appPid, overlays, pids }) {
+  const died = watch.exits[String(appPid)]
+  if (!Number.isFinite(died)) throw new Error(`DM main (${appPid}) was not seen to exit: ${JSON.stringify(watch.exits)}`)
+  const after = (at) => (Number.isFinite(at) ? tenth(at - died) : null)
+  return {
+    mainExitedAtMs: tenth(died),
+    windows: Object.fromEntries(overlays.map((hwnd) => [hwnd, after(watch.windows[String(hwnd)])])),
+    processes: Object.fromEntries(pids.filter((pid) => !watch.alreadyGone.includes(pid)).map((pid) => [pid, after(watch.exits[String(pid)])]))
+  }
+}
+
+/** Each overlay window or process still there `bound` ms after DM main exited, said in words. */
+export function crashMisses(timings, bound = DESKTOP_BOUNDS.crashMs) {
+  return [
+    ...Object.entries(timings.windows).map(([hwnd, ms]) => [`overlay window ${hwnd}`, ms]),
+    ...Object.entries(timings.processes).map(([pid, ms]) => [`process ${pid}`, ms])
+  ].filter(([, ms]) => ms === null || ms > bound)
+    .map(([what, ms]) => `${what} ${ms === null ? 'was never seen gone' : `was gone only ${ms} ms`} after DM main exited (bound ${bound} ms)`)
+}
+
+/** The fixture's keydowns (each with its epoch `at`) after `epochMs`. */
+export function keysAfter(state, epochMs) {
+  return (state?.keys ?? []).filter((key) => key.at > epochMs)
+}
+
+/** What the fake's drive left in the fixture's state: a click on its button, "hello" typed and an Escape it saw as trusted. */
+export function fixtureDriven(state) {
+  const escape = state.keys.findLast((key) => key.key === 'Escape') ?? null
+  return { ok: state.clicks >= 1 && state.text === 'hello' && escape?.trusted === true, clicks: state.clicks, text: state.text, escape }
+}
+
+/** A point in the fixture's client area that holds no control (the page body's margin), in physical screen pixels. */
+export function fixtureActivationPoint(state) {
+  const { contentPhysical, scaleFactor } = state.bounds
+  const inset = Math.round(12 * scaleFactor)
+  return { x: contentPhysical.x + inset, y: contentPhysical.y + inset }
+}
+
+/** The locked calls whose answer was anything but a `desktop_control_active` refusal. */
+export function unrefused(answers) {
+  return Object.entries(answers)
+    .filter(([, answer]) => answer?.ok !== false || answer.error?.code !== 'desktop_control_active')
+    .map(([name, answer]) => ({ name, answer }))
+}
+
+/** The desktop steps' TEMP: the app and its children get an isolated one, so no fake screenshot reaches the person's. */
+function desktopTemp(env, root) {
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !/^(?:TEMP|TMP)$/i.test(key)))
+  return { ...kept, TEMP: join(root, 'tmp'), TMP: join(root, 'tmp') }
+}
+
+/** Runs one of the DM-1041/1042 probes (`scripts/spike/desktop`) and parses the one JSON line it prints. */
+function desktopProbe(session, script, args, signal) {
+  const argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(DESKTOP_PROBES, script), ...args]
+  return new Promise((resolveProbe, reject) => {
+    execFile('powershell.exe', argv, { env: session.env, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      try {
+        resolveProbe(JSON.parse(stdout.trim().split(/\r?\n/).pop() ?? ''))
+      } catch {
+        reject(new Error(`${script} failed: ${error?.message ?? ''} ${stdout}${stderr}`.trim()))
+      }
+    })
+  })
+}
+
+/** The app's and the fixture's process ids: the window lists name only their windows. */
+const desktopPids = (session) => [session.child.pid, session.desktop.fixture.pid]
+
+/** Polls the window list (`windows.ps1`) of the app and the fixture until `test` answers `{ok: true}`, which it returns. */
+function windowsWhere(session, signal, test) {
+  return waitFor(async () => {
+    session.lastProbe = test(await desktopProbe(session, 'windows.ps1', ['-Pids', desktopPids(session).join(',')], signal))
+    return session.lastProbe.ok && session.lastProbe
+  }, signal)
+}
+
+/** The overlay windows' handles once at least one is listed. */
+async function overlayHwnds(session, signal) {
+  const listed = await windowsWhere(session, signal, (list) => {
+    const rows = overlayRows(list, session.child.pid)
+    return { ok: rows.length > 0, hwnds: rows.map((row) => row.hwnd) }
+  })
+  return listed.hwnds
+}
+
+function readFixture(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The desktop fixture window (`desktop-fixture.electron.cjs`), launched once per run with a profile under the isolated
+ * root, at the top centre of the primary display (`--mode=top`) where the overlay's note lies over it. Only this window
+ * is ever clicked or driven.
+ */
+async function desktopFixture(session, signal) {
+  const { desktop } = session
+  if (desktop.fixture !== null) return desktop.fixture
+  if (process.platform !== 'win32') throw new Error('The desktop steps run on Windows only.')
+  const root = join(session.root, 'desktop-fixture')
+  mkdirSync(root, { recursive: true })
+  const title = `DM e2e desktop fixture ${process.pid}`
+  const statePath = join(root, 'state.json')
+  const args = [DESKTOP_FIXTURE, `--state=${statePath}`, `--title=${title}`, `--profile=${join(root, 'profile')}`, '--mode=top']
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !STRIPPED_ENV.test(key)))
+  const child = spawn(require('electron'), args, { cwd: REPO, env, stdio: 'ignore', windowsHide: false })
+  desktop.fixture = { child, title, statePath, pid: null, read: () => readFixture(statePath) }
+  const ready = await waitFor(() => desktop.fixture.read()?.ready === true && desktop.fixture.read(), signal)
+  desktop.fixture.pid = ready.pid
+  return desktop.fixture
+}
+
+/**
+ * Keeps the fixture's last state record (`<out>/desktop-fixture-state.json`: clicks, text, every key with its time and
+ * `isTrusted`), then ends the fixture window's own process tree, if the run started it, and waits for its exit.
+ */
+async function closeDesktopFixture(session) {
+  const fixture = session.desktop?.fixture
+  if (fixture === undefined || fixture === null) return
+  if (existsSync(fixture.statePath)) copyFileSync(fixture.statePath, join(session.out, 'desktop-fixture-state.json'))
+  if (!isRunning(fixture.child)) return
+  const exited = new Promise((resolveExit) => fixture.child.once('exit', resolveExit))
+  spawnSync('taskkill.exe', ['/PID', String(fixture.child.pid), '/T', '/F'], { windowsHide: true })
+  await exited
+}
+
+async function renameChat(_h, folder, chatId, title) {
+  const result = await window.dm.chats.rename({ folder, chatId, title })
+  return { ok: result.ok && result.data.title === title, error: result.ok ? null : result.error.message }
+}
+
+/**
+ * The app's desktop-control lock check reports the desktop free. A freshly started app reads its machine-wide owner as
+ * held until its mutex probe's first report (fail closed), so until then it refuses, among others, a new chat's first
+ * prompt; a step that starts chats or sends in an app it just started waits for this first.
+ */
+function lockCheckFree(session, signal) {
+  return until(session, signal, desktopElsewhere, false)
+}
+
+/** The run's desktop chat: a Skitarii GUI chat of the fixture folder, named by its fake, then given its own title. */
+async function desktopChat(session, signal) {
+  const { desktop } = session
+  if (desktop.chat !== null) return desktop.chat
+  await lockCheckFree(session, signal)
+  const chat = await openFolderChat(session, signal, DESKTOP_CHAT_PROMPT)
+  if (chat.agent !== 'omp') throw new Error(`The desktop chat runs ${chat.agent}, not omp.`)
+  await until(session, signal, chatNamed, session.folderPath, chat.id, FAKE_CHAT_TITLE)
+  await until(session, signal, renameChat, session.folderPath, chat.id, DESKTOP_CHAT_TITLE)
+  desktop.chat = { id: chat.id, folder: session.folderPath, sessionId: chat.sessionId }
+  return desktop.chat
+}
+
+/**
+ * Page side, once per page: logs every desktop-control push as one console line (`DESKTOP_RECORD` and the page's epoch
+ * time), which the harness reads from the console it collects, so a push made while the app quits is still seen; and
+ * `h.desktopHeader(chatId)` reads the chat header's desktop control.
+ */
+function installDesktopRecorder(h) {
+  if (h.desktopHeader) return { ok: true }
+  window.dm.agentChat.onEvent((event) => {
+    if (event.type === 'desktop_control' || event.type === 'desktop_control_elsewhere') console.log(`[e2e-desktop] ${JSON.stringify({ ...event, at: Date.now() })}`)
+  })
+  h.desktopHeader = (chatId) => {
+    const box = h.chatSection(chatId)?.querySelector('.agent-chat-desktop') ?? null
+    const text = (selector) => box?.querySelector(selector)?.textContent ?? null
+    return {
+      badge: text('.agent-chat-desktop-badge'), note: text('.agent-chat-desktop-note'), ended: text('.agent-chat-desktop-ended'),
+      error: text('.agent-chat-desktop-error'), stop: !!h.button(box, 'Stop desktop control'), off: !!h.button(box, 'Desktop control: Off')
+    }
+  }
+  return { ok: true }
+}
+
+/** The chat header shows `want`: `off` (the toggle), `on` (the badge and Stop), else an end line starting with `want`. */
+function desktopHeaderShows(h, chatId, want) {
+  const shown = h.desktopHeader(chatId)
+  const on = shown.badge === 'Desktop control on' && shown.stop
+  const ok = want === 'on' ? on : want === 'off' ? shown.off : (shown.ended ?? '').startsWith(want)
+  return { ok, want, ...shown }
+}
+
+function clickDesktopButton(h, chatId, label) {
+  const button = h.button(h.chatSection(chatId)?.querySelector('.agent-chat-desktop') ?? null, label)
+  if (!button || button.disabled) return { ok: false, label, found: !!button }
+  const clickedAt = Date.now()
+  button.click()
+  return { ok: true, clickedAt }
+}
+
+/** The header's own IPC call, not awaited (an enable waits on its dialog); its answer lands in `h.desktopAnswers`. */
+function requestDesktopControl(h, folder, chatId, on) {
+  h.desktopAnswers ??= []
+  const requestedAt = Date.now()
+  void window.dm.agentChat.setDesktopControl({ folder, chatId, on }).then((answer) => h.desktopAnswers.push({ chatId, on, answer, at: Date.now() }))
+  return { ok: true, requestedAt }
+}
+
+/** An enable main refuses before any dialog (another owner): its answer. */
+async function refusedEnable(_h, folder, chatId) {
+  return { ok: true, answer: await window.dm.agentChat.setDesktopControl({ folder, chatId, on: true }) }
+}
+
+async function desktopPhase(_h, folder, chatId, phase) {
+  const result = await window.dm.agentChat.snapshot({ folder, chatId })
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const current = result.data.desktopControl ?? 'off'
+  return { ok: current === phase, phase: current }
+}
+
+/**
+ * The person's human-only controls, each called as its control calls it while desktop control is active: checkpoint
+ * Approve, Kanban Kick back and Delete, Start run, site Allow and an approval's Allow. Each request is incomplete, so
+ * none could take effect even unlocked; main must refuse each before its handler.
+ */
+async function lockedCalls(_h, folder, chatId) {
+  const calls = {
+    approveAndAdvance: () => window.dm.command(folder, 'approveAndAdvance', {}),
+    kickBackKanbanCard: () => window.dm.chats.kickBackKanbanCard({}),
+    deleteKanbanCard: () => window.dm.command(folder, 'deleteKanbanCard', {}),
+    startRun: () => window.dm.chats.startOrchestrator({}),
+    siteAllow: () => window.dm.browser.decideOrigin({ folder, chatId, promptId: 'e2e-desktop', decision: 'always' }),
+    approvalAllow: () => window.dm.agentChat.answer({ folder, chatId, promptId: 'e2e-desktop', optionId: 'allow_once' })
+  }
+  const answers = {}
+  for (const [name, call] of Object.entries(calls)) answers[name] = await call().catch((error) => ({ thrown: String(error) }))
+  return { ok: true, answers }
+}
+
+/** The lock is lifted: checkpoint Approve (an incomplete request) is no longer refused with `desktop_control_active`. */
+async function lockLifted(_h, folder) {
+  const answer = await window.dm.command(folder, 'approveAndAdvance', {})
+  return { ok: answer.ok || answer.error.code !== 'desktop_control_active', code: answer.ok ? null : answer.error.code }
+}
+
+async function desktopElsewhere(_h, held) {
+  const answer = await window.dm.agentChat.desktopElsewhere()
+  return { ok: answer.ok && answer.data === held, answer }
+}
+
+/** The window shows the lock note `note` somewhere (a role card, a composer, a dialog), as text. */
+function lockNoteShown(_h, note) {
+  return { ok: document.body.innerText.includes(note) }
+}
+
+const desktopRecordsOf = (session) => desktopRecords(session.console)
+
+/** The run's owner (from the last enable), for a step that needs control on. */
+function activeOwner(session) {
+  if (session.desktop.owner === null) throw new Error('No desktop control is on: run desktop-enable first.')
+  return session.desktop.owner
+}
+
+/**
+ * The controlling chat's processes once control is active: its one live fake, whose `--config` overlay must turn
+ * computer use on as main wrote it; the job supervisor over it and everything under it; main's ESC hook helper and
+ * mutex probe. The helper watches each, so its exit time stays readable.
+ */
+async function ownerOf(session, chat) {
+  const live = liveGuiLaunch(session, chat.id)
+  if (live === null) throw new Error(`The chat has no one live GUI fake: ${JSON.stringify(coordLaunches(readLog(session), chat.id))}`)
+  const entry = fakeAgentLog(readLog(session)).find((logged) => logged.pid === live.launch.pid && logged.at === live.launch.at)
+  const config = entry.argv[entry.argv.indexOf('--config') + 1]
+  if (!computerEnabled(readFileSync(config, 'utf8'))) throw new Error(`The controlling launch's --config overlay ${config} does not turn computer use on.`)
+  const appPid = session.child.pid
+  const { processes } = await session.dialogs.request({ op: 'tree', pid: appPid })
+  const owner = ownerProcesses(processes, { appPid, fakePid: live.launch.pid })
+  if (owner.hooks.length !== 1) throw new Error(`Expected one ESC hook helper under the app: ${JSON.stringify(processes)}`)
+  for (const pid of [...owner.tree, ...owner.hooks, ...owner.probes]) await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
+  return { fakePid: live.launch.pid, computerDir: join(dirname(config), 'computer'), ...owner }
+}
+
+/**
+ * Turns the chat's control on through its one native confirmation, which the UI Automation helper answers "Turn on
+ * desktop control" in the isolated app only: from the header toggle (`via: 'header'`, the chat shown) or through the
+ * same IPC call. Waits for `active` and finds the controlling processes.
+ */
+async function enableControl(session, signal, { chat, via }) {
+  const { desktop } = session
+  await page(session, installDesktopRecorder)
+  desktop.confirmations += 1
+  const png = `e2e-desktop-confirm-${desktop.confirmations}.png`
+  const answered = session.dialogs.request({ op: 'dialog', pid: session.child.pid, ...DESKTOP_CONFIRM, png: join(session.out, png), timeoutMs: 15_000 })
+  answered.catch(() => {})
+  const since = via === 'header'
+    ? (await until(session, signal, clickDesktopButton, chat.id, 'Desktop control: Off')).clickedAt
+    : (await page(session, requestDesktopControl, chat.folder, chat.id, true)).requestedAt
+  const dialog = await answered
+  await until(session, signal, desktopPhase, chat.folder, chat.id, 'active')
+  const owner = await ownerOf(session, chat)
+  desktop.owner = { chat, since, ...owner }
+  return { dialog: { buttons: dialog.buttons, clicked: dialog.clicked, png }, owner: { fakePid: owner.fakePid, supervisor: owner.supervisor, tree: owner.tree, hooks: owner.hooks } }
+}
+
+/**
+ * A kill watch (`watchKill`) of the owner's overlay windows and process tree, with `extra` pids, that hides or kills
+ * one at its time 0 when told to. Without such an action the harness triggers the kill itself, so it first lets the
+ * watch start: the helper answers one request at a time, so nothing else may be asked of it until this one answers.
+ * The watch's answer is wrapped (`{ watch }`): an async function returning the promise itself would wait for it.
+ */
+async function startKillWatch(session, signal, { overlays, extra = [], hide = null, kill = null, watchMs = KILL_WATCH_MS }) {
+  const pids = [...session.desktop.owner.tree, ...extra]
+  const watch = session.dialogs.request({ op: 'watchKill', hwnds: overlays, pids, hide, kill, timeoutMs: watchMs })
+  watch.catch(() => {})
+  if (hide === null && kill === null) await delay(KILL_WATCH_LEAD_MS, undefined, { signal })
+  return { watch }
+}
+
+/**
+ * The end of control with `reason` at or after `since`: main's end record and the kill's timings from it and the kill
+ * watch. A missed D §6.2 bound fails the step.
+ */
+async function measuredEnd(session, signal, { reason, since, watch, overlays }) {
+  const { chat, tree } = session.desktop.owner
+  const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), chat.id, since), signal)
+  if (end.reason !== reason) throw new Error(`Control ended with ${end.reason}, not ${reason}: ${JSON.stringify(end)}`)
+  const watched = await watch
+  const timings = killTimings(end, watched, { overlays, tree })
+  const misses = killBoundMisses(timings)
+  if (misses.length > 0) throw new Error(`${reason}: ${misses.join('; ')}: ${JSON.stringify(timings)}`)
+  return { end: { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }, timings, watch: { actionMs: tenth(watched.actionMs), polls: watched.polls, elapsedMs: tenth(watched.elapsedMs) } }
+}
+
+/** Whether main logged an injected key after the controlling process exited, in its log file or its output. */
+function injectedAfterExit(session) {
+  const log = join(session.userData, 'logs', 'main.log')
+  return INJECTED_AFTER_EXIT.test(session.stdout) || (existsSync(log) && INJECTED_AFTER_EXIT.test(readFileSync(log, 'utf8')))
+}
+
+/** Screenshots the fake left: the chat's computer folder, and any `omp-computer-*.png` in the run's isolated TEMP. */
+function computerLeftovers(session, owner) {
+  const temp = session.env.TEMP
+  const shots = existsSync(temp) ? readdirSync(temp).filter((name) => /^omp-computer-.*\.png$/.test(name)) : []
+  return [...(existsSync(owner.computerDir) ? [owner.computerDir] : []), ...shots.map((name) => join(temp, name))]
+}
+
+/**
+ * After an end: no overlay window is listed; the hook helper has exited; no key reached the fixture after the kill was
+ * triggered (`since`), so none after the tree ended; main logged no injected key after the exit; the chat's computer
+ * folder and every fake screenshot are gone; and the lock is lifted. The owner is then cleared.
+ */
+async function afterEnd(session, signal, since) {
+  const owner = session.desktop.owner
+  await windowsWhere(session, signal, (list) => ({ ok: overlayRows(list, session.child.pid).length === 0 }))
+  const hook = await waitFor(async () => {
+    const answer = await session.dialogs.request({ op: 'exitTime', pid: owner.hooks[0] })
+    return answer.exited && answer
+  }, signal)
+  const late = keysAfter(session.desktop.fixture.read(), since)
+  if (late.length > 0) throw new Error(`Keys reached the fixture after the kill: ${JSON.stringify(late)}`)
+  if (injectedAfterExit(session)) throw new Error('Main logged an injected key after the controlling process exited.')
+  const left = computerLeftovers(session, owner)
+  if (left.length > 0) throw new Error(`Screenshots outlived control: ${left.join(', ')}`)
+  const lifted = await until(session, signal, lockLifted, owner.chat.folder)
+  session.desktop.owner = null
+  return { overlaysListed: 0, hookExitedAt: hook.exitMs, keysAfterKill: 0, injectedAfterExitLogged: false, leftovers: 0, lockLifted: { approveAndAdvance: lifted.code } }
+}
+
+/** Turns the run's control off, if on, through the header's IPC call, and waits for its end and the lock lifted. */
+async function ensureOff(session, signal) {
+  const owner = session.desktop.owner
+  if (owner === null) return null
+  const { requestedAt } = await page(session, requestDesktopControl, owner.chat.folder, owner.chat.id, false)
+  const end = await waitFor(() => desktopEnd(desktopRecordsOf(session), owner.chat.id, requestedAt), signal)
+  await until(session, signal, lockLifted, owner.chat.folder)
+  session.desktop.owner = null
+  return { reason: end.reason, overlayClosedMs: end.overlayClosedMs, treeExitedMs: end.treeExitedMs }
+}
+
+/**
+ * The whole desktop (`screen.ps1`) cropped to the fixture window at the top centre, where the overlay's border and
+ * note lie over it. The full capture is deleted unread: it may show other windows.
+ */
+async function captureOverlay(session, signal, name) {
+  const full = join(session.root, 'desktop-full.png')
+  const shot = await desktopProbe(session, 'screen.ps1', ['-Out', full], signal)
+  if (shot.result !== 'ok' || shot.nonBlack === 0) throw new Error(`The desktop is not drawn: ${JSON.stringify(shot)}`)
+  const { x, y, width, height } = session.desktop.fixture.read().bounds.physical
+  const area = ['-X', String(x - shot.virtual.x), '-Y', String(y - shot.virtual.y), '-W', String(width), '-H', String(height)]
+  const cropped = await desktopProbe(session, 'crop.ps1', ['-In', full, '-Out', join(session.out, name), ...area], signal)
+  rmSync(full, { force: true })
+  return { file: name, png: `${cropped.width}x${cropped.height}`, fixture: { x, y, width, height }, captureMs: shot.captureMs }
+}
+
+/**
+ * Desktop 1: a Skitarii GUI chat's header shows "Desktop control: Off"; its toggle brings the one native confirmation,
+ * and "Turn on desktop control" relaunches the chat with computer use on: active, the badge and Stop in the header, and
+ * the overlay windows listed topmost above the fixture with display affinity none (content protection off), the border
+ * and note drawn over it on screen.
+ */
+async function desktopEnable(session, signal) {
+  const fixture = await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  await page(session, installDesktopRecorder)
+  const off = await until(session, signal, desktopHeaderShows, chat.id, 'off')
+  const offShots = await captureBothSizes(session, signal, 'e2e-desktop-off')
+  const enabled = await enableControl(session, signal, { chat, via: 'header' })
+  const header = await until(session, signal, desktopHeaderShows, chat.id, 'on')
+  const listed = await windowsWhere(session, signal, (list) => overlayAbove(list, { appPid: session.child.pid, fixturePid: fixture.pid }))
+  const overlay = await captureOverlay(session, signal, 'e2e-desktop-overlay.png')
+  return {
+    chat, fixture: { pid: fixture.pid, title: fixture.title }, header: { off: off.off, badge: header.badge, stop: header.stop }, ...enabled,
+    windows: { overlays: listed.overlays, fixtureZ: listed.fixtureZ }, overlay, screenshots: [...offShots, ...await captureBothSizes(session, signal, 'e2e-desktop-on')]
+  }
+}
+
+/**
+ * Desktop 2: with the fixture made the foreground window (one click in its margin), `[computer title=<fixture>]` has
+ * the fake drive it after a foreground check before every input: the fixture reads back the click, "hello" and an
+ * Escape it saw as trusted, and the fake's screenshot lands in the chat's computer folder, never the person's TEMP.
+ */
+async function desktopDrive(session, signal) {
+  const { chat, computerDir } = activeOwner(session)
+  const { fixture } = session.desktop
+  const activated = await session.dialogs.request({ op: 'activate', pid: fixture.pid, ...fixtureActivationPoint(fixture.read()) })
+  if (activated.foregroundPid !== fixture.pid) throw new Error(`The fixture is not the foreground window after its activation: ${JSON.stringify(activated)}`)
+  const text = `[computer title="${fixture.title}"]`
+  const reply = `Computer turn on "${fixture.title}": the foreground check named the fixture before every input. Input sent: click, text hello, Escape. Screenshot: omp-computer-1.png.`
+  await until(session, signal, composeAndSend, chat.id, text)
+  await until(session, signal, turnDone, chat.folder, chat.id, { text })
+  const shown = await until(session, signal, guiShows, chat.id, text, reply)
+  const driven = await waitFor(() => {
+    session.lastProbe = fixtureDriven(fixture.read())
+    return session.lastProbe.ok && session.lastProbe
+  }, signal)
+  const personTemp = join(tmpdir(), 'omp-computer-1.png')
+  if (existsSync(personTemp) && statSync(personTemp).mtimeMs >= session.desktop.startedAt) throw new Error(`The fake's screenshot reached the harness's own TEMP: ${personTemp}`)
+  return {
+    activated: { foregroundPid: activated.foregroundPid }, prompt: text, reply: shown.answered.text, fixture: { clicks: driven.clicks, text: driven.text, escape: driven.escape },
+    screenshotInComputerFolder: existsSync(join(computerDir, 'omp-computer-1.png')), screenshot: await capture(session, 'e2e-desktop-drive.png', WINDOW)
+  }
+}
+
+/**
+ * Desktop 3: the fake's injected Escape (trusted to the fixture) ends nothing: well after it, no end record, the chat
+ * still active with the badge and Stop, and the overlay still listed above the fixture.
+ */
+async function desktopInjectedEsc(session, signal) {
+  const { chat, since } = activeOwner(session)
+  const { escape } = fixtureDriven(session.desktop.fixture.read())
+  if (escape?.trusted !== true) throw new Error('The fixture saw no injected Escape: run desktop-drive first.')
+  await delay(Math.max(0, escape.at + INJECTED_ESC_HOLD_MS - Date.now()), undefined, { signal })
+  const ended = desktopEnd(desktopRecordsOf(session), chat.id, since)
+  if (ended !== null) throw new Error(`The injected Escape ended control: ${JSON.stringify(ended)}`)
+  const phase = await page(session, desktopPhase, chat.folder, chat.id, 'active')
+  const header = await page(session, desktopHeaderShows, chat.id, 'on')
+  if (!phase.ok || !header.ok) throw new Error(`Control is not on after the injected Escape: ${JSON.stringify({ phase, header })}`)
+  const listed = await windowsWhere(session, signal, (list) => overlayAbove(list, { appPid: session.child.pid, fixturePid: session.desktop.fixture.pid }))
+  return { escape, heldMs: Date.now() - escape.at, phase: phase.phase, header: { badge: header.badge, stop: header.stop }, overlays: listed.overlays, screenshot: await capture(session, 'e2e-desktop-injected-esc.png', WINDOW) }
+}
+
+/**
+ * Desktop 4: while control is on, main refuses each human-only control with `desktop_control_active` (an open call
+ * still answers), and the epic's Agent tab shows the Magos and Lexmechanic role cards locked with the lock note.
+ */
+async function desktopLock(session, signal) {
+  const { chat } = activeOwner(session)
+  const { answers } = await page(session, lockedCalls, chat.folder, chat.id)
+  const failed = unrefused(answers)
+  if (failed.length > 0) throw new Error(`Not refused with desktop_control_active: ${JSON.stringify(failed)}`)
+  const open = await page(session, async () => (await window.dm.listFolders()).length)
+  await until(session, signal, openEpic, EPIC_TITLE)
+  await until(session, signal, agentToggle)
+  await until(session, signal, lockNoteShown, DESKTOP_LOCK_NOTE)
+  const screenshots = await captureBothSizes(session, signal, 'e2e-desktop-lock')
+  await until(session, signal, leaveEpic, FOLDER_NAME)
+  await until(session, signal, showChat, chat.id, DESKTOP_CHAT_TITLE)
+  const refused = Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, answer.error.code]))
+  return { refused, openCall: { listFolders: open }, lockNote: DESKTOP_LOCK_NOTE, screenshots }
+}
+
+/**
+ * Desktop 5: the header's Stop ends control with `stop`: the overlay closed within 10 ms and the tree ended within
+ * 150 ms of the kill decision (main's end record and the kill watch), no key after, the lock lifted, and the header's
+ * end line with both times.
+ */
+async function desktopStop(session, signal) {
+  const { chat } = activeOwner(session)
+  const overlays = await overlayHwnds(session, signal)
+  const { watch } = await startKillWatch(session, signal, { overlays })
+  const { clickedAt } = await until(session, signal, clickDesktopButton, chat.id, 'Stop desktop control')
+  const measured = await measuredEnd(session, signal, { reason: 'stop', since: clickedAt, watch, overlays })
+  const after = await afterEnd(session, signal, clickedAt)
+  const header = await until(session, signal, desktopHeaderShows, chat.id, 'Ended: ')
+  return { ...measured, ...after, header: header.ended, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-ended') }
+}
+
+/** Desktop 6: killing the ESC hook helper from outside ends control with `hook-exited`, within the kill bounds. */
+async function desktopFailclosed(session, signal) {
+  await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  const enabled = await enableControl(session, signal, { chat, via: 'ipc' })
+  const [hook] = session.desktop.owner.hooks
+  const overlays = await overlayHwnds(session, signal)
+  const since = Date.now()
+  const { watch } = await startKillWatch(session, signal, { overlays, extra: [hook], kill: hook })
+  const measured = await measuredEnd(session, signal, { reason: 'hook-exited', since, watch, overlays })
+  const detectedMs = tenth(measured.timings.decidedAtMs - measured.watch.actionMs)
+  return { hook, dialog: enabled.dialog, ...measured, detectedMs, ...await afterEnd(session, signal, since) }
+}
+
+/**
+ * Desktop 7: with the overlay listed above the fixture, hiding one overlay window from outside ends control with
+ * `overlay-lost` within the overlay check's 500 ms tick, and the kill within its bounds.
+ */
+async function desktopOverlayLost(session, signal) {
+  const fixture = await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  await enableControl(session, signal, { chat, via: 'ipc' })
+  const listed = await windowsWhere(session, signal, (list) => overlayAbove(list, { appPid: session.child.pid, fixturePid: fixture.pid }))
+  const overlays = listed.overlays.map((row) => row.hwnd)
+  const since = Date.now()
+  const { watch } = await startKillWatch(session, signal, { overlays, hide: { pid: session.child.pid, hwnd: overlays[0] } })
+  const measured = await measuredEnd(session, signal, { reason: 'overlay-lost', since, watch, overlays })
+  const detectedMs = tenth(measured.timings.decidedAtMs - measured.watch.actionMs)
+  if (detectedMs > DESKTOP_BOUNDS.overlayTickMs) throw new Error(`The lost overlay was decided ${detectedMs} ms after it was hidden (bound ${DESKTOP_BOUNDS.overlayTickMs} ms).`)
+  return { windows: { overlays: listed.overlays, fixtureZ: listed.fixtureZ }, hidden: overlays[0], ...measured, detectedMs, ...await afterEnd(session, signal, since) }
+}
+
+/** A second isolated instance of the app (its own root, profile, folder and fakes), ready and its lock check reporting. */
+async function startSecondInstance(session, signal) {
+  const second = createSession(session.out, session.exe, 'omp', { keys: ['ready'] })
+  session.desktop.secondInstance = second
+  await setup(second)
+  await appReady(second, signal)
+  await lockCheckFree(second, signal)
+  return second
+}
+
+/** Ends the second instance if it still runs (cleanup), keeps its output as `<out>/electron-main-b.log` and removes its root. */
+async function stopSecondInstance(session) {
+  const second = session.desktop?.secondInstance
+  if (!second) return
+  session.desktop.secondInstance = null
+  closeSocket(second)
+  forceKill(second.child)
+  if (second.child !== null) await second.exited
+  stopDialogHelper(second)
+  writeFileSync(join(session.out, 'electron-main-b.log'), `${second.stdout}\n--- stderr ---\n${second.stderr}`)
+  removeIsolatedState(second)
+}
+
+/**
+ * Instance A owns control: A's other chat and instance B's chat are refused enabling with `conflict` (before any
+ * dialog), and B's checkpoint Approve and Start run with `desktop_control_active`; B shows the lock as elsewhere.
+ */
+async function singleOwnerRefusals(session, signal, { other, second, theirs }) {
+  const same = await page(session, refusedEnable, other.folder, other.id)
+  const elsewhere = await page(second, refusedEnable, theirs.folder, theirs.id)
+  const approve = await page(second, (_h, folder) => window.dm.command(folder, 'approveAndAdvance', {}), theirs.folder)
+  const startRun = await page(second, () => window.dm.chats.startOrchestrator({}))
+  const conflicts = [same.answer, elsewhere.answer].filter((answer) => answer.ok || answer.error.code !== 'conflict')
+  if (conflicts.length > 0) throw new Error(`An enable was not refused with conflict: ${JSON.stringify(conflicts)}`)
+  const unlocked = unrefused({ approveAndAdvance: approve, startRun })
+  if (unlocked.length > 0) throw new Error(`Instance B did not refuse with desktop_control_active: ${JSON.stringify(unlocked)}`)
+  await until(second, signal, desktopElsewhere, true)
+  return { sameInstance: same.answer.error, otherInstance: elsewhere.answer.error, instanceB: { approveAndAdvance: approve.error.code, startRun: startRun.error.code } }
+}
+
+async function folderChatOf(session, signal, prompt) {
+  const chat = await openFolderChat(session, signal, prompt)
+  return { id: chat.id, folder: session.folderPath, sessionId: chat.sessionId }
+}
+
+/**
+ * Desktop 8: a second isolated instance (B) runs while instance A owns control. Both chats were started while control
+ * was off; then A's other chat and B's chat are refused, B's Approve and Start run are locked, and each window shows
+ * its lock note. Once A stops, B's lock lifts; B then quits cleanly.
+ */
+async function desktopSingleOwner(session, signal) {
+  await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  const before = await ensureOff(session, signal)
+  const other = await folderChatOf(session, signal, 'hello other desktop chat')
+  mark(session, 'second instance starting')
+  const second = await startSecondInstance(session, signal)
+  mark(session, 'second instance ready')
+  const theirs = await folderChatOf(second, signal, 'hello second instance')
+  mark(session, 'second instance chat started')
+  await enableControl(session, signal, { chat, via: 'ipc' })
+  mark(session, 'control on in instance A')
+  const refusals = await singleOwnerRefusals(session, signal, { other, second, theirs })
+  await until(session, signal, lockNoteShown, DESKTOP_LOCK_NOTE)
+  await until(second, signal, lockNoteShown, DESKTOP_LOCK_ELSEWHERE_NOTE)
+  const screenshots = [...await captureBothSizes(session, signal, 'e2e-desktop-single-owner-a'), ...await captureBothSizes(second, signal, 'e2e-desktop-single-owner-b')]
+  const stopped = await ensureOff(session, signal)
+  const lifted = await until(second, signal, lockLifted, theirs.folder)
+  await until(second, signal, desktopElsewhere, false)
+  const quitB = { ...await quit(second, signal), ...await fakeProcessesExited(second, signal) }
+  await stopSecondInstance(session)
+  return { endedBefore: before, ...refusals, stopped, liftedInB: lifted.code, quitB, screenshots }
+}
+
+/** A Skitarii GUI chat of the second fixture folder, from its New chat, with its first turn done. */
+async function secondFolderChat(session, signal) {
+  if (session.second === null) throw new Error('The second fixture folder is seeded only for polish-untrack and desktop-untrack.')
+  const text = 'hello untrack'
+  const { path: folder } = await until(session, signal, trackedFolder, SECOND_FOLDER_NAME)
+  await until(session, signal, newChatIn, SECOND_FOLDER_NAME)
+  await until(session, signal, fill, '.dialog[role="dialog"] textarea', text)
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Start')
+  const { chat } = await until(session, signal, chatRecord, folder, { firstPrompt: text })
+  await until(session, signal, turnDone, folder, chat.id, { text })
+  return { id: chat.id, folder, sessionId: chat.sessionId }
+}
+
+/**
+ * Desktop 9: control on a chat of the second fixture folder; Stop tracking that folder ends control with `untrack`
+ * within the kill bounds, and the folder is gone.
+ */
+async function desktopUntrack(session, signal) {
+  await desktopFixture(session, signal)
+  await ensureOff(session, signal)
+  const chat = await secondFolderChat(session, signal)
+  await enableControl(session, signal, { chat, via: 'ipc' })
+  const overlays = await overlayHwnds(session, signal)
+  const menu = `Actions for ${SECOND_FOLDER_NAME}`
+  await until(session, signal, clickSelector, `button[aria-label="${menu}"]`)
+  await until(session, signal, clickMenuItem, menu, 'Stop tracking folder')
+  await until(session, signal, buttonReady, '.dialog[role="dialog"] .dialog-actions', 'Stop tracking')
+  const { watch } = await startKillWatch(session, signal, { overlays })
+  const since = await page(session, () => Date.now())
+  await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Stop tracking')
+  const measured = await measuredEnd(session, signal, { reason: 'untrack', since, watch, overlays })
+  const after = await afterEnd(session, signal, since)
+  const gone = await until(session, signal, folderGone, SECOND_FOLDER_NAME)
+  return { chat: chat.id, ...measured, ...after, folders: gone.names, screenshot: await capture(session, 'e2e-desktop-untrack.png', WINDOW) }
+}
+
+/**
+ * Desktop 10: quitting the app with control on ends it with `quit` (main's end record, pushed before the windows close)
+ * within the kill bounds, inside the 5 s quit bound; the hook helper, the probe and every fake exit with it.
+ */
+async function desktopQuit(session, signal) {
+  await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  await enableControl(session, signal, { chat, via: 'ipc' })
+  const { hooks, probes } = session.desktop.owner
+  const appPid = session.child.pid
+  const overlays = await overlayHwnds(session, signal)
+  const { watch } = await startKillWatch(session, signal, { overlays, extra: [...hooks, ...probes, appPid], watchMs: QUIT_BOUND_MS + 1_000 })
+  const since = await page(session, () => Date.now())
+  signal.addEventListener('abort', () => forceKill(session.child), { once: true })
+  const askedAt = Date.now()
+  mark(session, 'quit asked')
+  await tellApp(session, 'quit')
+  const { code } = await session.exited
+  const quitMs = Date.now() - askedAt
+  mark(session, 'app exited')
+  closeSocket(session)
+  if (code !== 0 || quitMs > QUIT_BOUND_MS) throw new Error(`The app quit with code ${code} after ${quitMs} ms (bound ${QUIT_BOUND_MS} ms).`)
+  const measured = await measuredEnd(session, signal, { reason: 'quit', since, watch, overlays })
+  const exits = (await watch).exits
+  const helpers = Object.fromEntries([...hooks, ...probes, appPid].map((pid) => [pid, exits[String(pid)] ?? null]))
+  if (Object.values(helpers).includes(null)) throw new Error(`A helper or the app outlived the quit: ${JSON.stringify(helpers)}`)
+  session.desktop.owner = null
+  return { exitCode: code, quitMs, ...measured, helperExitsMs: helpers, ...await fakeProcessesExited(session, signal) }
+}
+
+/**
+ * Desktop 11: relaunched after control was on, the chat comes back Off: the header's toggle, no overlay window, and its
+ * next launch (a message sent) runs with the default `--config` overlay, computer use off.
+ */
+async function desktopRestartOff(session, signal) {
+  const chat = session.desktop.chat
+  if (chat === null) throw new Error('desktop-restart-off needs the desktop chat of an earlier step.')
+  const relaunchedAt = Date.now()
+  const ready = await appReady(session, signal)
+  await lockCheckFree(session, signal)
+  await page(session, installDesktopRecorder)
+  await until(session, signal, showChat, chat.id, DESKTOP_CHAT_TITLE)
+  await until(session, signal, desktopHeaderShows, chat.id, 'off')
+  const text = 'after restart'
+  await until(session, signal, composeAndSend, chat.id, text)
+  await until(session, signal, turnDone, chat.folder, chat.id, { text })
+  const launches = fakeAgentLog(readLog(session)).filter((entry) => entry.mode === 'omp' && entry.at >= relaunchedAt && entry.argv.some((arg) => arg.includes(chat.id)))
+  if (launches.length !== 1) throw new Error(`Expected one launch of the chat after the relaunch: ${JSON.stringify(launches.map((entry) => entry.pid))}`)
+  const config = launches[0].argv[launches[0].argv.indexOf('--config') + 1]
+  if (computerEnabled(readFileSync(config, 'utf8'))) throw new Error(`The relaunched chat's --config overlay ${config} turns computer use on.`)
+  await windowsWhere(session, signal, (list) => ({ ok: overlayRows(list, session.child.pid).length === 0 }))
+  const phase = await until(session, signal, desktopPhase, chat.folder, chat.id, 'off')
+  const header = await until(session, signal, desktopHeaderShows, chat.id, 'off')
+  return { headerVersion: ready.headerVersion, launch: launches[0].pid, computerUse: false, phase: phase.phase, header: { off: header.off, badge: header.badge }, screenshots: await captureBothSizes(session, signal, 'e2e-desktop-restart-off') }
+}
+
+/**
+ * Desktop 12: `taskkill /F` of DM main (this run's instance only) with control on: within 1 s of main's exit every
+ * overlay window is gone and no OMP pid (the controlling tree and every fake), hook helper or probe runs.
+ */
+async function desktopCrash(session, signal) {
+  await desktopFixture(session, signal)
+  const chat = await desktopChat(session, signal)
+  await enableControl(session, signal, { chat, via: 'ipc' })
+  const { hooks, probes, tree } = session.desktop.owner
+  const appPid = session.child.pid
+  const overlays = await overlayHwnds(session, signal)
+  const fakes = fakeAgentPids(readLog(session)).filter((pid) => isAlive(pid))
+  const pids = [...new Set([...tree, ...fakes, ...hooks, ...probes])]
+  const { watch } = await startKillWatch(session, signal, { overlays, extra: [...fakes, ...hooks, ...probes, appPid] })
+  forceKilled.add(session.child)
+  closeSocket(session)
+  mark(session, 'taskkill /F of DM main')
+  const killed = spawnSync('taskkill.exe', ['/PID', String(appPid), '/F'], { windowsHide: true, encoding: 'utf8' })
+  if (killed.status !== 0) throw new Error(`taskkill /F failed: ${killed.stdout}${killed.stderr}`)
+  await session.exited
+  const timings = crashTimings(await watch, { appPid, overlays, pids })
+  const misses = crashMisses(timings)
+  if (misses.length > 0) throw new Error(`${misses.join('; ')}: ${JSON.stringify(timings)}`)
+  const listed = await desktopProbe(session, 'windows.ps1', ['-Pids', String(appPid)], signal)
+  if ((listed.windows ?? []).length > 0) throw new Error(`Windows of the killed app are still listed: ${JSON.stringify(listed.windows)}`)
+  session.desktop.owner = null
+  return { appPid, ...timings, alive: pids.filter((pid) => isAlive(pid)) }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -5926,13 +6804,35 @@ const STEPS = {
       { name: 'antics-techmarine fixed', run: anticsFixed, deadlineMs: 20_000 },
       { name: 'antics-techmarine left', run: anticsTechmarineLeft, deadlineMs: 20_000 }
     ]
-  }
+  },
+  // The desktop-control steps (DM-1168) run only when named, on the omp fake (implied), on Windows. desktop-enable
+  // starts the fixture window and the chat the later ones drive; each later step turns control on again as it needs.
+  // Each deadline is the step's own fixed bound, never raised after a failure; the timing bounds are DESKTOP_BOUNDS.
+  'desktop-enable': { name: 'desktop-enable', run: desktopEnable, desktop: true, skitarii: true, deadlineMs: 90_000 },
+  'desktop-drive': { name: 'desktop-drive', run: desktopDrive, desktop: true, skitarii: true, deadlineMs: 30_000 },
+  'desktop-injected-esc': { name: 'desktop-injected-esc', run: desktopInjectedEsc, desktop: true, skitarii: true, deadlineMs: 20_000 },
+  'desktop-lock': { name: 'desktop-lock', run: desktopLock, desktop: true, skitarii: true, deadlineMs: 30_000 },
+  'desktop-stop': { name: 'desktop-stop', run: desktopStop, desktop: true, skitarii: true, deadlineMs: 30_000 },
+  'desktop-failclosed': { name: 'desktop-failclosed', run: desktopFailclosed, desktop: true, skitarii: true, deadlineMs: 60_000 },
+  'desktop-overlay-lost': { name: 'desktop-overlay-lost', run: desktopOverlayLost, desktop: true, skitarii: true, deadlineMs: 60_000 },
+  'desktop-single-owner': { name: 'desktop-single-owner', run: desktopSingleOwner, desktop: true, skitarii: true, deadlineMs: 180_000 },
+  'desktop-untrack': { name: 'desktop-untrack', run: desktopUntrack, desktop: true, skitarii: true, deadlineMs: 60_000 },
+  'desktop-quit': { name: 'desktop-quit', run: desktopQuit, desktop: true, skitarii: true, deadlineMs: 60_000 },
+  'desktop-restart-off': { name: 'desktop-restart-off', run: desktopRestartOff, desktop: true, skitarii: true, deadlineMs: 60_000 },
+  'desktop-crash': { name: 'desktop-crash', run: desktopCrash, desktop: true, skitarii: true, deadlineMs: 60_000 }
+}
+
+/** A failed desktop-single-owner step's view of the second instance: its last probe and output tail. */
+function secondInstanceDetail(session) {
+  const second = session.desktop?.secondInstance
+  if (!second) return {}
+  return { secondInstance: { lastProbe: second.lastProbe, stderrTail: second.stderr.trimEnd().split(/\r?\n/).slice(-STDERR_TAIL_LINES) } }
 }
 
 async function captureFailure(session, step) {
   const detail = {
     stderrTail: session.stderr.trimEnd().split(/\r?\n/).slice(-STDERR_TAIL_LINES), lastProbe: session.lastProbe,
-    refusedImages: refusedImages(session.console), marks: session.marks.slice(-MARKS_SHOWN)
+    refusedImages: refusedImages(session.console), marks: session.marks.slice(-MARKS_SHOWN), ...secondInstanceDetail(session)
   }
   if (session.page?.socket.readyState !== WebSocket.OPEN) return { ...detail, screenshot: null, screenshotSkipped: 'no renderer connection' }
   const bound = delay(SCREENSHOT_BOUND_MS).then(() => { throw new Error('screenshot timed out') })
@@ -6014,7 +6914,7 @@ function refuseOtherKind(keys, agent) {
  * the selected fake cannot drive. A list that neither starts the app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex
+  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex || STEPS[key].desktop
   const fakeCodex = Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)
   const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? fakeCodex : Object.keys(STEPS).filter((key) => !named(key))
   const keys = requested?.split(',') ?? defaults
@@ -6077,6 +6977,8 @@ async function main(argv) {
     steps.push({ name: 'harness', ok: false, ms: 0, detail: { error: messageOf(error) } })
   } finally {
     forceKill(session.child)
+    await closeDesktopFixture(session)
+    await stopSecondInstance(session).catch((error) => steps.push({ name: 'second instance removed', ok: false, ms: 0, detail: { error: messageOf(error) } }))
     closeSocket(session)
     session.main?.socket.close()
     stopDialogHelper(session)
