@@ -859,6 +859,7 @@ describe('the stage’s cast changes', () => {
 describe('the chat’s lead and seed', () => {
   it('leads with the chat record’s root role, the Techmarine first; other chats have none', () => {
     expect(leadOf({ role: 'orchestrator', runId: 'rn_1' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
+    expect(leadOf({ role: 'orchestrator' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
     expect(leadOf({ role: 'planner' })).toMatchObject({ role: 'lexmechanic', lead: true })
     expect(leadOf({ role: 'orchestrator', repairIncidentId: 'ti_1' })).toMatchObject({ role: 'techmarine', state: 'repairing' })
     expect(leadOf({ role: 'reviewer' })).toBeNull()

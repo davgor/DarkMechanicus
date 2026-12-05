@@ -80,8 +80,13 @@ describe('the lead per chat role', () => {
     expect(settled({ ...value, leadRepair: 'fixed' })[0]).toBe('lead:techmarine:fixed:lead')
   })
 
-  it('a worker’s or reviewer’s chat, or an orchestrator chat outside a run, has no lead: nobody herds', () => {
-    for (const chat of [{ role: 'worker' as const }, { role: 'reviewer' as const }, { role: 'orchestrator' as const }]) {
+  it('an orchestrator chat outside a run: the Magos still leads', () => {
+    const value = folderCastInput({ chat: { role: 'orchestrator' }, items: [thread('th_a', 'Acolyte', 'running')], pending: null, attention: [], repairs: [] })
+    expect(settled(value)).toEqual(['lead:magos:working:lead', 'th_a:acolyte:working'])
+  })
+
+  it('a worker’s or reviewer’s chat has no lead: nobody herds', () => {
+    for (const chat of [{ role: 'worker' as const }, { role: 'reviewer' as const }]) {
       const value = folderCastInput({ chat, items: [thread('th_a', 'Acolyte', 'running')], pending: null, attention: [], repairs: [] })
       expect(settled(value), chat.role).toEqual(['th_a:acolyte:working'])
     }

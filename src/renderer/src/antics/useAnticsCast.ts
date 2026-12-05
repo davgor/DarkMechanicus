@@ -4,8 +4,8 @@
  * (`state.pending` and the folder's needs-you list) and the open tooling repairs the chat escalated
  * (`recovery:openRepairs`). Nothing here starts, grants or writes.
  *
- * - The lead is the chat record's root role: the Techmarine of a repair chat, the Magos of a run's orchestrator chat,
- *   the Lexmechanic of a planner chat. Any other chat (a worker's, a reviewer's) has no lead, so nobody herds.
+ * - The lead is the chat record's root role: the Techmarine of a repair chat, the Magos of an orchestrator chat (run
+ *   or not), the Lexmechanic of a planner chat. Any other chat (a worker's, a reviewer's) has no lead, so nobody herds.
  * - Each sub-agent is the dooder of its callsign's role (Acolyte, Inquisitor; anything else is a Servitor). A new one
  *   arrives (`arrive` for `ARRIVE_MS`), then acts out its status: running works, needs-you waits (waves at the lead),
  *   failed stumbles then leaves, done leaves, idle idles. A sub-agent gone from the tree leaves. One already finished
