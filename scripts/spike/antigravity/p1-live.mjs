@@ -1,4 +1,4 @@
-import { spawnAcp, mcpEntry, prompt, grepTree, mkScratch, save, out, ROOT, MODEL, GEMINI } from './lib.mjs'
+import { spawnAcp, mcpEntry, prompt, grepTree, mkScratch, save, out, ROOT, MODEL } from './lib.mjs'
 import { join } from 'node:path'
 import { readFileSync, existsSync } from 'node:fs'
 const APP = 'dm1216-p1'
@@ -11,7 +11,7 @@ await a.request('initialize', { protocolVersion: 1, clientCapabilities: {} })
 const s = await a.request('session/new', { cwd, mcpServers: [mcpEntry('dm1216probe', logFile, entry)] })
 console.log('session', s.sessionId)
 try { console.log('set_model', JSON.stringify(await a.request('session/set_model', { sessionId: s.sessionId, modelId: MODEL }))) } catch (e) { console.log('set_model err', e.message) }
-const r = await prompt(a, s.sessionId, 'Call the echo tool of the MCP server named dm1216probe with text "hello-p1-marker" and reply with only the tool result.', 'P1')
+const r = await prompt(a, s.sessionId, 'Call the echo tool of the MCP server named dm1216probe with text "hello-p1-marker" and reply with only the tool result.', { label: 'P1' })
 console.log('stop', JSON.stringify(r.res), 'reply:', r.reply)
 console.log('updateKinds', r.updates.map((u) => u.sessionUpdate + (u.title ? ':' + u.title : '')).join(' | '))
 out('p1-updates.json', r.updates)

@@ -53,6 +53,9 @@ describe('buildHandoff', () => {
     expect(text).not.toContain('sub')
   })
 
+})
+
+describe('buildHandoff determinism and summaries', () => {
   it('gives identical text for identical input and never shows a secret token', () => {
     const items: ChatItem[] = [
       { id: 'a', at: AT, kind: 'user_message', text: 'token dmg_0123456789abcdef0123 here' },

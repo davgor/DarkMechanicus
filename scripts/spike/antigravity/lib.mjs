@@ -31,7 +31,7 @@ export function spawnAcp(appData, cwd, extraArgs = [], extraEnv = {}) {
   return new Acp(['--app-data-dir', appData, ...extraArgs], { cwd, env: { ...process.env, ...extraEnv } })
 }
 
-export async function prompt(a, sessionId, text, label, timeoutMs = 180000) {
+export async function prompt(a, sessionId, text, { label, timeoutMs = 180000 }) {
   countTurn(label)
   const from = a.frames.length
   const res = await a.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, timeoutMs)
