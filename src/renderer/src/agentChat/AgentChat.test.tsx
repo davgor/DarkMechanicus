@@ -2,10 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
+import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
+import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
+import { AgentMailContext, createAgentMailStore } from '../agents/useAgentMail'
 import { AgentChat } from './AgentChat'
 import { agentChatScenarios } from './__mocks__/agentChatScenario'
 
@@ -361,6 +365,109 @@ it('repins viewport-only resizes without moving a person who scrolled up', async
   expect(scroll.scrollTop).toBe(850)
   unmount()
   expect(observers.size).toBe(0)
+})
+
+/** The transcript pane laid out as a browser would: its scroll position clamped to its content and viewport. */
+function paneGeometry(pane: HTMLElement, box: { content: number; view: number }): void {
+  let top = 0
+  Object.defineProperties(pane, {
+    scrollHeight: { configurable: true, get: () => box.content },
+    clientHeight: { configurable: true, get: () => box.view },
+    scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, box.content - box.view)) } }
+  })
+}
+
+const MAIL_FOLDER = 'C:\\project'
+
+interface MailedChat {
+  mail: FakeChatMail
+  /** The chat's view, by chat id (another tab shows another chat). */
+  chat(chatId: string): JSX.Element
+  /** Delivers a resize to every observer the shown view holds. */
+  resized(): void
+  /** The mail cards the Lexmechanic's mailbox serves. */
+  cards: ChatMailEntry[]
+}
+
+/** The Lexmechanic's chat in an epic page with the shell's mail store, its resize observers driven by hand. */
+function mailedChat(): MailedChat {
+  const observers = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe() { observers.add(this.notify) }
+    disconnect() { observers.delete(this.notify) }
+  })
+  const mail = new FakeChatMail()
+  const dm = new FakeDm()
+  dm.chats.mail = mail
+  vi.stubGlobal('dm', dm)
+  const store = createAgentMailStore(mail)
+  store.track([MAIL_FOLDER])
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: agentChatScenarios.tool.snapshot }
+  const chat = (chatId: string): JSX.Element => (
+    <AgentMailContext.Provider value={store}>
+      <AgentChat folder={MAIL_FOLDER} chatId={chatId} agentLabel="Lexmechanic" api={api} scheduler={new ManualScheduler()} />
+    </AgentMailContext.Provider>
+  )
+  const resized = (): void => act(() => { for (const notify of observers) notify() })
+  return { mail, chat, resized, cards: [] }
+}
+
+/** Where the pane stood after each step of `pinnedThrough`, and the newest Sent mail card's text. */
+interface PinnedSteps {
+  scrolled: number
+  grown: number
+  shrunk: number
+  mailed: number
+  newestCard: string | null
+}
+
+/**
+ * The shown chat's pane at its bottom: its own scroll's event arrives after the viewport shrank, and then a mail card
+ * arrives. Returns the pane's scroll position after each step.
+ */
+async function pinnedThrough({ mail, resized, cards }: MailedChat, body: string): Promise<PinnedSteps> {
+  const pane = screen.getByLabelText('Chat messages')
+  const box = { content: 1000, view: 400 }
+  paneGeometry(pane, box)
+  resized()
+  const scrolled = pane.scrollTop
+  fireEvent.scroll(pane)
+  // The view scrolls to its grown bottom; before that scroll's event is dispatched the viewport shrinks by 60 px
+  // (an activity line, a prompt card, a taller composer). Browsers dispatch the event before resize observers run.
+  box.content = 1100
+  resized()
+  const grown = pane.scrollTop
+  box.view = 340
+  fireEvent.scroll(pane)
+  resized()
+  const shrunk = pane.scrollTop
+  // A mail card arrives: a transcript change, which moves only a pinned view.
+  box.content = 1190
+  cards.push(mailEntry({ id: `mail-${cards.length}`, direction: 'sent', seq: null, from: { label: 'Lexmechanic', kind: 'callsign' }, to: { label: 'Magos', kind: 'callsign' }, body }))
+  mail.setConversation(MAIL_FOLDER, 'lex-chat', [...cards])
+  act(() => { mail.put({ folder: MAIL_FOLDER, chatId: 'lex-chat' }, true) })
+  await settle()
+  const newestCard = within(pane).getAllByRole('article', { name: 'Sent mail' }).at(-1)?.querySelector('.chat-mail-body')?.textContent ?? null
+  return { scrolled, grown, shrunk, mailed: pane.scrollTop, newestCard }
+}
+
+describe('DM-1063: a pinned transcript stays at its newest item', () => {
+  it('keeps the bottom through a scroll event its own layout caused, for a new mail card and after switching tabs back', async () => {
+    const page = mailedChat()
+    const view = render(page.chat('lex-chat'))
+    await settle()
+    const atBottom = { scrolled: 600, grown: 700, shrunk: 760, mailed: 850 }
+    expect(await pinnedThrough(page, 'Fake coordination mail for the orchestrator.'))
+      .toEqual({ ...atBottom, newestCard: 'Fake coordination mail for the orchestrator.' })
+    // Another tab, then back: the chat's view mounts again.
+    view.rerender(page.chat('magos-chat'))
+    await settle()
+    view.rerender(page.chat('lex-chat'))
+    await settle()
+    expect(await pinnedThrough(page, 'A second mail for the orchestrator.')).toEqual({ ...atBottom, newestCard: 'A second mail for the orchestrator.' })
+  })
 })
 
 it('clears local draft and error state when selecting another chat', async () => {

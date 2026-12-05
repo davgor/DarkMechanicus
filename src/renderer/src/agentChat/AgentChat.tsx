@@ -332,9 +332,14 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  // The scroll position the view last saw or set: only a move up from it (the person scrolling away) unpins.
+  const lastTop = useRef(0)
   useLayoutEffect(() => {
     const scroll = () => {
-      if (pinned.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
+      const node = viewport.current
+      if (!pinned.current || !node) return
+      node.scrollTop = node.scrollHeight
+      lastTop.current = node.scrollTop
     }
     scroll()
     // Content growth and composer/window resizing can move the bottom without a model event.
@@ -347,8 +352,12 @@ function Messages({ state, transcript, folder, agentLabel, imageSrc }: {
   return (
     // The pane's blank room below its last row is Antics play space (`antics/poke.ts`); its padding beside the rows is not.
     <div className="agent-chat-scroll glass-strong" ref={viewport} tabIndex={0} aria-label="Chat messages" data-antics-empty="" onScroll={(event) => {
+      // The event of the view's own scroll comes before the resize observers in a frame: content that grew or a
+      // viewport that shrank since can leave the bottom out of reach without the person scrolling at all.
       const node = event.currentTarget
-      pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 32
+      if (node.scrollHeight - node.scrollTop - node.clientHeight <= 32) pinned.current = true
+      else if (node.scrollTop < lastTop.current) pinned.current = false
+      lastTop.current = node.scrollTop
     }}>
       <div ref={content}>
         {state.items.length === 0 && transcript.length === 0 && state.streaming.size === 0 && <p className="agent-chat-empty">Send a message to {agentLabel} to begin.</p>}
