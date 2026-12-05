@@ -180,14 +180,13 @@ function ChatView({
   const evidence = useChatEvidence({ folder, chatId, api, items: state.items, epic })
   const command = useChatCommand()
   const agents = useChatRail(chatId)
-  const agentsOpen = !agents.state.collapsed
   const { reveal, show } = useThreadReveal(state, revealThreadId, onRevealed)
   const child = useOpenChild(state.items, show)
   const railId = useId()
   const imageSrc = useCallback<ChatImageSrc>((ref) => chatImageUrl(folderKey, chatId, ref.id), [folderKey, chatId])
   const controls = chatControls({ watchOnly, terminal }, state.status === 'busy', command, { interrupt, setSurface, answer })
   const { stop } = controls
-  const showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
+  const agentsOpen = !agents.state.collapsed, showRail = rail === 'toggle' && agentsOpen, surface = useChatBackdrop(backdrop)
   return (
     <section className="agent-chat" aria-label={`${agentLabel} chat`} data-backdrop={surface} data-watch-only={controls.watchOnly}
       onKeyDown={(event) => escapeStops(event, stop)}>

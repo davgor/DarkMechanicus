@@ -199,7 +199,7 @@ function TreeRow({ row, controls, children }: { row: Row; controls: Controls; ch
     ref={(element) => controls.register(row.key, element)} onFocus={(event) => {
       if (event.target === event.currentTarget) controls.focus(row.key)
     }} onKeyDown={(event) => controls.keyDown(event, row)}>
-    <div className="at-row" onClick={() => controls.activate(row)}>
+    <div className="at-row" data-host={row.node?.child?.host ? '' : undefined} onClick={() => controls.activate(row)}>
       <Disclosure row={row} controls={controls} />
       {row.node ? <NodeDetails node={row.node} now={controls.now} progress={controls.progress} /> : <span className="at-name">{row.name}</span>}
       <CollapsedDetails row={row} controls={controls} />

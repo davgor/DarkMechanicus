@@ -6,6 +6,9 @@
 .at-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 3px; border-radius: 4px; cursor: pointer; min-width: 0; }
 .at-root [aria-selected="true"] > .at-row { background: var(--panel-3); }
 .at-root [role="treeitem"]:focus-visible > .at-row { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* A summoned agent's row wraps its detail under the callsign, not under the chevron: the chevron and dot pull left over the row's padding. */
+.at-row[data-host] { padding-left: 31px; }
+.at-row[data-host] > :first-child { margin-left: -28px; }
 .at-row:hover { background: var(--panel-2); }
 .at-chevron { display: inline-flex; align-items: center; justify-content: center; border: 0; padding: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .at-chevron, .at-chevron-space { width: 14px; height: 16px; flex-shrink: 0; }

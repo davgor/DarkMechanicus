@@ -7,6 +7,7 @@ import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from './AgentChat'
+import { childOf } from './ChildChats'
 
 afterEach(() => {
   cleanup()
@@ -114,5 +115,16 @@ describe('a summoned agent’s node and prompts in a folder chat', () => {
     render(<AgentChat folder="/repo" chatId={PARENT} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} />)
     await settle()
     expect(api.callsOf('snapshot').map(([request]) => (request as { chatId: string }).chatId)).toEqual([PARENT])
+  })
+})
+
+describe('childOf', () => {
+  it('names a child by its main-stamped callsign, else by its label, and finds none for a CLI subagent or another id', () => {
+    const unstamped = { ...thread, callsign: undefined, label: 'Scout the repo' } as ChatItem
+    const plain: ChatItem = { id: 'th_plain', at: AT, kind: 'thread', parentItemId: null, label: 'Servitor scout', state: 'running' }
+    expect(childOf([thread], thread.id)).toEqual({ chatId: CHILD, threadId: thread.id, name: 'Acolyte:DM-9', host: 'Antigravity' })
+    expect(childOf([unstamped], thread.id)).toMatchObject({ name: 'Scout the repo' })
+    expect(childOf([plain], 'th_plain')).toBeNull()
+    expect(childOf([plain], 'missing')).toBeNull()
   })
 })
