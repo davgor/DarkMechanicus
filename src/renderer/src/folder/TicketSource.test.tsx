@@ -157,11 +157,15 @@ it('keeps the tracked member when a missing code checkout is followed by a refus
   expect(visits).toEqual([])
 })
 
-it('shows the world sync error and the records its last sync went ahead past, one line each', async () => {
+it('shows the world sync error, and after Sync now the records that sync went ahead past, one line each', async () => {
   const held = 'Forge World sync held back the merge with origin: it adds ticket records that need reconciliation.\nCode: .darkmechanicus/kanban/kc_bad/card.json (also on origin): Card file is not valid JSON.'
   const warning = 'Synced with ticket records that still need reconciliation:\nCode: .darkmechanicus/attachments/ab.md: Hash does not match'
-  show(world, idleSourceCheckout(), { last: 1, error: held, warning })
+  const { api } = show(world, idleSourceCheckout(), { last: 1, error: held, warning: null })
   await settle()
   expect(screen.getByRole('status').textContent).toBe(held)
+  expect(screen.queryByRole('note')).toBeNull()
+  api.status.mockResolvedValue({ last: 2, error: null, warning })
+  await click('Sync now')
+  expect(screen.getByRole('status').textContent).toContain('Last synced')
   expect(screen.getByRole('note').textContent).toBe(warning)
 })
