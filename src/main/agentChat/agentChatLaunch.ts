@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { DomainError } from '../../core/errors'
+import { MCP_SERVER_NAME } from '../../core/version'
 import type { ChatPermissionMode, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
 import { CODEX_EFFORTS, isSafeModelId } from '../../shared/agents/models'
 import type { AgentView } from '../../shared/desktop/api'
@@ -70,11 +72,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
   const { paths, platform } = input
+  const dmClient = paths.omp?.dmClient ?? paths.antigravity?.dmClient
   return terminalEnv({
     base: input.env, platform, kind: input.agent.kind, cli: input.grant,
     launcherDir: platform === 'win32' ? null : paths.launcherDir,
     headless: true,
-    ...(paths.omp?.dmClient === undefined ? {} : { dmClient: paths.omp.dmClient }),
+    ...(dmClient === undefined ? {} : { dmClient }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
 }
@@ -157,9 +160,26 @@ function antigravityArgs(mode: ChatPermissionMode): string[] {
   return mode === 'unattended' ? ['acp', '--dangerously-skip-permissions'] : ['acp']
 }
 
-/** `mcpServers` stays empty until the bridge fills it; secrets never go in its `env` (agy stores that in plaintext). */
-function acpSessionFor(paths: TerminalFiles, cwd: string, mode: ChatPermissionMode, sessionId: string | null): AcpSession {
-  return { cwd, sessionId, mcpServers: [], systemPromptAppend: readFileSync(paths.instructions, 'utf8'), mode }
+/**
+ * The chat bridge's ACP `McpServer` entry (`src/mcp/chatBridge.ts`, built beside the pinned `cli.js`), run by the `dm`
+ * CLI's own runtime. Its `env` holds only the runtime switch: agy stores that field in plaintext, so the grant and the
+ * descriptor path reach the bridge only by inheritance from agy's environment (`environmentFor`).
+ */
+function chatBridgeServer(grant: DarkMechanicusCli, cliScript: string): Record<string, unknown> {
+  return {
+    name: MCP_SERVER_NAME, command: grant.command, args: [join(dirname(cliScript), 'chatBridge.js')],
+    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }]
+  }
+}
+
+/**
+ * The bridge is passed on every start and resume (agy starts none on a resume without it), and only when the launch
+ * has a descriptor for it to read: a project-less chat gets none. Secrets never go in an entry's `env`.
+ */
+function acpSessionFor(input: AgentChatLaunchInput, session: { cwd: string; mode: ChatPermissionMode; sessionId: string | null; cliScript: string }): AcpSession {
+  const { cwd, mode, sessionId, cliScript } = session
+  const mcpServers = input.paths.antigravity === undefined ? [] : [chatBridgeServer(input.grant, cliScript)]
+  return { cwd, sessionId, mcpServers, systemPromptAppend: readFileSync(input.paths.instructions, 'utf8'), mode }
 }
 
 function protocolOf(kind: AgentView['kind']): AgentChatLaunchSpec['protocol'] {
@@ -184,7 +204,7 @@ export function agentChatLaunch(input: AgentChatLaunchInput): AgentChatLaunchSpe
   const { chat, agent, paths, platform } = input
   if (chat.agent !== agent.id) throw new DomainError('invalid_input', 'The chat and launch agent do not match.')
   const protocol = protocolOf(agent.kind)
-  pinnedCliScript(input.grant, input.reach === undefined ? input.folder : null)
+  const cliScript = pinnedCliScript(input.grant, input.reach === undefined ? input.folder : null)
   const cwd = input.repairCheckout ?? input.folder
   const env = environmentFor(input)
   const program = stdioAgentProgram(agent, env, platform, input.shimFs)
@@ -195,6 +215,6 @@ export function agentChatLaunch(input: AgentChatLaunchInput): AgentChatLaunchSpe
     file: program.file, args: [...program.leading, ...args], cwd, env, sessionId, resumed, protocol,
     firstMessage: firstMessageFor(input, resumed),
     ...(protocol === 'codex' ? { codexThread: codexThreadFor(paths, cwd, chat, sessionId) } : {}),
-    ...(protocol === 'antigravity' ? { acpSession: acpSessionFor(paths, cwd, mode, sessionId) } : {})
+    ...(protocol === 'antigravity' ? { acpSession: acpSessionFor(input, { cwd, mode, sessionId, cliScript }) } : {})
   }
 }

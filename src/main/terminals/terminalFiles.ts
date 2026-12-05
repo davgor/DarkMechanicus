@@ -44,6 +44,8 @@ export interface TerminalFiles {
    * it is launched with (`ompSkitariiExtension.ts`), and the launch's mail client descriptor when it has a mailbox.
    */
   omp?: { sessionDir: string; config: string; extension: string; dmClient?: string }
+  /** An Antigravity chat's launch descriptor, which its chat bridge (`src/mcp/chatBridge.ts`) reads; a chat of a folder only. */
+  antigravity?: { dmClient: string }
   /** The folder holding the chat's `dm` launcher (macOS); null on Windows, which has none. */
   launcherDir: string | null
 }
@@ -77,6 +79,8 @@ interface InstructionOptions {
   nameFirstPrompt?: boolean
   /** Whether the chat runs OMP (Skitarii), whose launch may get a mailbox: the Skitarii mail guidance follows the policy. */
   skitariiMail?: boolean
+  /** Whether an Antigravity GUI chat's launch serves its chat bridge: `dm_call` on the `darkmechanicus` MCP server. */
+  mcpBridge?: boolean
   /** A project-less chat's folders and token files (`chatReach.ts`); absent for a chat of a folder. */
   reach?: readonly ReachTarget[]
   /** A cult member's rules (`cultRules.ts`), appended last; absent for every other chat. */
@@ -134,7 +138,7 @@ function firstMessageNamingGuidance(reach: InstructionOptions['reach']): string 
 export function terminalInstructions(options: InstructionOptions): string {
   const dm = options.launcherDir === null ? options.cli : { command: posix.join(options.launcherDir, DM_LAUNCHER_NAME), args: [], env: {} }
   const sections = [
-    cliInstructions({ cli: dm, role: options.role, allowSave: options.allowSave, noLauncher: options.launcherDir === null, ...(options.reach === undefined ? {} : { reach: options.reach }), ...(options.forgeWorld === undefined ? {} : { forgeWorld: options.forgeWorld }) }),
+    cliInstructions({ cli: dm, role: options.role, allowSave: options.allowSave, noLauncher: options.launcherDir === null, ...(options.reach === undefined ? {} : { reach: options.reach }), ...(options.forgeWorld === undefined ? {} : { forgeWorld: options.forgeWorld }), mcpBridge: options.mcpBridge === true }),
     skillBody('collaboration'),
     ...(options.repositoryContext ? [options.repositoryContext] : []),
     ...(options.forgeWorld ? ['This world-level chat has no project mailbox. Use the per-project dm commands above; open a project-level agent when its Skitarii mailbox is needed.'] : []),
@@ -166,6 +170,7 @@ interface WriteOptions {
   conversation?: ConversationTarget
   nameFirstPrompt?: boolean
   skitariiMail?: boolean
+  mcpBridge?: boolean
   gamedev?: string
   /** A project-less chat's folders and token files (`chatReach.ts`); absent for a chat of a folder. */
   reach?: readonly ReachTarget[]
@@ -184,7 +189,7 @@ export async function writeTerminalFiles(options: WriteOptions): Promise<Termina
   if (files.launcherDir !== null) {
     await writeDmLauncher(files.launcherDir, dmLauncherScript(options.cli, pin, desktopPipeFile(options.userData)))
   }
-  const { cli, role, allowSave, orchestratesRun, transferEpicId, cardId, conversation, nameFirstPrompt, skitariiMail, reach, cultRules } = options
+  const { cli, role, allowSave, orchestratesRun, transferEpicId, cardId, conversation, nameFirstPrompt, skitariiMail, mcpBridge, reach, cultRules } = options
   const text = terminalInstructions({
     forgeWorld: isWorldLaunch(options),
     repositoryContext: forgeAgentContext(options.folder, options.forgeResolver),
@@ -194,6 +199,7 @@ export async function writeTerminalFiles(options: WriteOptions): Promise<Termina
     orchestratesRun,
     ...(nameFirstPrompt === undefined ? {} : { nameFirstPrompt }),
     ...(skitariiMail === undefined ? {} : { skitariiMail }),
+    mcpBridge: mcpBridge === true,
     ...(transferEpicId === undefined ? {} : { transferEpicId }),
     ...(cardId === undefined ? {} : { cardId }),
     ...(conversation === undefined ? {} : { conversation }),
@@ -217,16 +223,24 @@ const DM_CLIENT_INHERITED_WINDOWS = ['PATHEXT', 'SystemRoot', 'windir', 'SystemD
 /** A launch generation names its descriptor, so it must be a plain id (`randomUUID`). */
 const GENERATION = /^[A-Za-z0-9_-]{1,128}$/
 
-/** The folder of a chat's descriptors: inside its own OMP folder (`ompFilePaths`). */
-function dmClientDir(userData: string, chatId: string): string {
-  return join(dirname(ompFilePaths(userData, chatId).config), DM_CLIENT_DESCRIPTOR_DIR)
+/** Whose descriptors a folder holds: an OMP chat's, or an Antigravity chat's for its chat bridge. */
+type DmClientKind = 'omp' | 'antigravity'
+
+/**
+ * The folder of a chat's descriptors: inside its own OMP folder (`ompFilePaths`), or for Antigravity
+ * `agents/antigravity/<chat id>/dm-client`.
+ */
+function dmClientDir(userData: string, chatId: string, kind: DmClientKind): string {
+  if (kind === 'omp') return join(dirname(ompFilePaths(userData, chatId).config), DM_CLIENT_DESCRIPTOR_DIR)
+  if (!chatIdSchema.safeParse(chatId).success) throw new Error(`${JSON.stringify(chatId)} is not a chat id.`)
+  return join(userData, 'agents', 'antigravity', chatId, DM_CLIENT_DESCRIPTOR_DIR)
 }
 
-export function dmClientDescriptorPath(userData: string, chatId: string, generation: string): string {
+export function dmClientDescriptorPath(userData: string, chatId: string, generation: string, kind: DmClientKind = 'omp'): string {
   if (!GENERATION.test(generation)) {
     throw new Error(`${JSON.stringify(generation)} is not a launch generation.`)
   }
-  return join(dmClientDir(userData, chatId), `${generation}.json`)
+  return join(dmClientDir(userData, chatId, kind), `${generation}.json`)
 }
 
 interface DmClientOptions {
@@ -241,6 +255,8 @@ interface DmClientOptions {
   platform: NodeJS.Platform
   /** The chat's cult role (`ChatRecord.cultRole`); the extension registers cult tools only when present. */
   cultRole?: 'magos' | 'acolyte'
+  /** Whose folder it goes in; `omp` when absent. */
+  kind?: DmClientKind
 }
 
 /** The descriptor for one launch: the pinned runtime and folder, and the inherited names; never a grant. */
@@ -263,7 +279,7 @@ function dmClientDescriptor(options: Omit<DmClientOptions, 'userData'>): DmClien
 
 /** Writes the launch's descriptor (0600, in a 0700 folder) after removing the chat's earlier ones; returns its path. */
 export async function writeDmClientDescriptor(options: DmClientOptions): Promise<string> {
-  const path = dmClientDescriptorPath(options.userData, options.chatId, options.generation)
+  const path = dmClientDescriptorPath(options.userData, options.chatId, options.generation, options.kind)
   const text = `${JSON.stringify(dmClientDescriptor(options), null, 2)}\n`
   const dir = dirname(path)
   const earlier = await readdir(dir).catch((error: unknown) => {
@@ -344,10 +360,15 @@ export function launchHasMailbox(kind: AgentView['kind'], chatFolder: string | n
 /**
  * The one descriptor rule of every OMP launch: a world launch (a tracked chat with reach) gets the world-mail
  * descriptor; a grant bound to a mailbox gets the full DM client; no mailbox but a desktop pipe gets the recovery-only
- * descriptor; otherwise none. Returns the written path, or null when the launch gets none.
+ * descriptor; otherwise none. An Antigravity launch of a folder gets the full DM client for its chat bridge, mailbox or
+ * not (its `dm_call` needs none); a project-less one gets none. Returns the written path, or null when the launch gets none.
  */
 export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promise<string | null> {
   const { userData, platform, chatId, folder, generation, cli } = options
+  const cultRole = options.cultRole === undefined ? {} : { cultRole: options.cultRole }
+  if (options.kind === 'antigravity') {
+    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', ...cultRole }) : null
+  }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {
     return writeWorldMailDescriptor({ userData, chatId, generation, folder, cli, platform, reach: options.reach })
@@ -356,5 +377,5 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   if (options.endpointId === null) {
     return address === undefined ? null : writeRecoveryClientDescriptor({ userData, chatId, generation, address })
   }
-  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, ...(options.cultRole === undefined ? {} : { cultRole: options.cultRole }) })
+  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, ...cultRole })
 }

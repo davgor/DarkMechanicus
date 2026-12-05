@@ -55,6 +55,8 @@ export default defineConfig(({ command }) => {
             mcp: 'src/mcp/main.ts',
             // `cli` is the `dm` command: the same command table over a one-shot process.
             cli: 'src/cli/main.ts',
+            // The MCP server an Antigravity GUI chat's agy starts for its native `dm_call` (`chatBridge.ts`).
+            chatBridge: 'src/mcp/chatBridge.ts',
             // The `PreToolUse` hook a chat terminal's Claude Code runs before a file write (`claudeSettingsFile.ts`).
             claudeMemoryHook: 'src/main/terminals/claudeMemoryHook.ts'
           }

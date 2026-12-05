@@ -1,0 +1,241 @@
+import { spawn as nodeSpawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { PassThrough, type Readable } from 'node:stream'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DM_CLIENT_DESCRIPTOR_ENV, type DmClientDeps } from '../../resources/skitarii/extension/dmClient'
+import { DM_CALL_DATA_NOTE } from '../../resources/skitarii/extension/contextDelivery'
+import { mailTools } from '../../resources/skitarii/extension/messaging'
+import { removeScratch } from '../test/removeScratch'
+import { bridgeUnavailable, JSON_SCHEMA_TYPES, runChatBridgeIfEntry, startChatBridge, type BridgeProcess } from './chatBridge'
+
+const TOKEN = `dmg_${'b2'.repeat(32)}`
+const CHAT = 'chat-bridge-test'
+const GENERATION = 'gen-1'
+
+/** A fake `dm`: records its argv and whether it got the grant, answers `{ok,data}` or a refusal, and echoes the grant. */
+const FAKE_DM = `
+let input = ''
+process.stdin.on('data', (chunk) => { input += chunk })
+process.stdin.on('end', () => {
+  const [, , , , call, command, dash] = process.argv
+  if (command === 'claim_ticket') {
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unauthorized', message: 'A worker cannot claim here.' } }))
+    process.exit(1)
+  }
+  const data = { argv: [call, command, dash], input: JSON.parse(input), granted: process.env.DM_SESSION_TOKEN === ${JSON.stringify(TOKEN)}, echo: process.env.DM_SESSION_TOKEN }
+  process.stdout.write(JSON.stringify({ ok: true, data }))
+})
+`
+
+const cleanups: (() => Promise<void> | void)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+/** A folder with the fake `dm` as `cli.js` and a launch descriptor for it, as main writes one. */
+function scratch() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dm chat bridge ')))
+  cleanups.push(() => removeScratch(root))
+  const folder = join(root, 'repo')
+  const cli = join(root, 'out', 'main', 'cli.js')
+  mkdirSync(folder)
+  mkdirSync(join(root, 'out', 'main'), { recursive: true })
+  writeFileSync(cli, FAKE_DM)
+  const dir = join(root, 'agents', 'antigravity', CHAT, 'dm-client')
+  mkdirSync(dir, { recursive: true })
+  const descriptor = join(dir, `${GENERATION}.json`)
+  writeFileSync(descriptor, JSON.stringify({
+    version: 1, chatId: CHAT, generation: GENERATION, folder, command: process.execPath, args: [cli, '--repo', folder],
+    cwd: folder, env: { ELECTRON_RUN_AS_NODE: '1' }, inherit: ['PATH', 'SystemRoot', 'TEMP', 'TMP']
+  }))
+  return { root, descriptor }
+}
+
+async function connect(env: DmClientDeps['env'], spawn: DmClientDeps['spawn'] = nodeSpawn) {
+  const logs: string[] = []
+  const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
+  const deps: DmClientDeps = { env, platform: process.platform, readFile: (path) => readFile(path, 'utf8'), spawn }
+  const handle = await startChatBridge({ deps, version: '1.2.3', transport: serverTransport, log: (line) => logs.push(line) })
+  const client = new Client({ name: 'test', version: '0' })
+  await client.connect(clientTransport)
+  cleanups.push(async () => { await client.close(); await handle.close() })
+  return { client, logs, handle }
+}
+
+const textOf = (result: object) => (result as { content: { text: string }[] }).content.map((part) => part.text).join('\n')
+
+describe('the chat bridge with a descriptor and a grant', () => {
+  it('lists dm_call with the extension tool\'s own name, description and parameters', async () => {
+    const { descriptor } = scratch()
+    const { client, logs } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    const extension = mailTools({} as never, JSON_SCHEMA_TYPES).find((tool) => tool.name === 'dm_call')!
+    const { tools } = await client.listTools()
+    expect(tools).toEqual([{ name: 'dm_call', description: extension.description, inputSchema: extension.parameters }])
+    expect(tools[0]!.inputSchema).toMatchObject({ type: 'object', required: ['command'], additionalProperties: false, properties: { args: { type: 'object' } } })
+    expect(client.getServerVersion()).toEqual({ name: 'darkmechanicus', version: '1.2.3' })
+    expect(logs).toEqual([])
+  })
+
+  it('runs the descriptor\'s dm as `call <command> -`, shell-free, under the grant, and returns its data', async () => {
+    const { descriptor } = scratch()
+    const spawn = vi.fn<DmClientDeps['spawn']>((command, args, options) => nodeSpawn(command, args, options))
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN, PATH: process.env.PATH }, spawn)
+    const result = await client.callTool({ name: 'dm_call', arguments: { command: 'get_capabilities' } })
+    expect(result.isError).toBeUndefined()
+    const text = textOf(result)
+    expect(text.startsWith(`${DM_CALL_DATA_NOTE}\n`)).toBe(true)
+    expect(JSON.parse(text.slice(DM_CALL_DATA_NOTE.length + 1))).toEqual({ argv: ['call', 'get_capabilities', '-'], input: {}, granted: true, echo: '[redacted]' })
+    const [command, args, options] = spawn.mock.calls[0]!
+    expect(command).toBe(process.execPath)
+    expect(args.slice(-3)).toEqual(['call', 'get_capabilities', '-'])
+    expect(options).toMatchObject({ shell: false })
+  })
+
+  it('passes args through and returns a refused command\'s code and message', async () => {
+    const { descriptor } = scratch()
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    const passed = await client.callTool({ name: 'dm_call', arguments: { command: 'get_project', args: { verbose: true } } })
+    expect(JSON.parse(textOf(passed).slice(DM_CALL_DATA_NOTE.length + 1))).toMatchObject({ input: { verbose: true } })
+    const refused = await client.callTool({ name: 'dm_call', arguments: { command: 'claim_ticket', args: {} } })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain('"code": "unauthorized"')
+    expect(textOf(refused)).toContain('A worker cannot claim here.')
+  })
+
+  it('refuses a malformed call before running anything, and names an unknown tool', async () => {
+    const { descriptor } = scratch()
+    const spawn = vi.fn<DmClientDeps['spawn']>()
+    const { client } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN }, spawn)
+    const bad = await client.callTool({ name: 'dm_call', arguments: { command: 'rm -rf /' } })
+    expect(bad.isError).toBe(true)
+    expect(textOf(bad)).toContain('Nothing was run.')
+    const missing = await client.callTool({ name: 'dm_call' })
+    expect(textOf(missing)).toContain('Argument "command" is required.')
+    const unknown = await client.callTool({ name: 'dm_other', arguments: {} })
+    expect(unknown).toMatchObject({ isError: true, content: [{ type: 'text', text: 'There is no tool "dm_other" on this server.' }] })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+})
+
+describe('the chat bridge and the grant', () => {
+  it('keeps the grant out of every tool result and log line', async () => {
+    const { descriptor } = scratch()
+    const { client, logs } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN })
+    const results = await Promise.all([
+      client.callTool({ name: 'dm_call', arguments: { command: 'get_capabilities' } }),
+      client.callTool({ name: 'dm_call', arguments: { command: 'claim_ticket' } }),
+      client.listTools()
+    ])
+    expect(JSON.stringify([results, logs])).not.toContain(TOKEN)
+  })
+})
+
+describe('the chat bridge without a descriptor or a grant', () => {
+  const cases: [string, (descriptor: string) => DmClientDeps['env'], string][] = [
+    ['no descriptor', () => ({ DM_SESSION_TOKEN: TOKEN }), 'without a DM client descriptor'],
+    ['an empty descriptor path', () => ({ [DM_CLIENT_DESCRIPTOR_ENV]: '', DM_SESSION_TOKEN: TOKEN }), 'without a DM client descriptor'],
+    ['no grant', (descriptor) => ({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor }), 'holds no Dark Mechanicus grant'],
+    ['a blank grant', (descriptor) => ({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: '  ' }), 'holds no Dark Mechanicus grant']
+  ]
+  it.each(cases)('with %s lists no tools and says why on a call', async (_name, env, reason) => {
+    const { descriptor } = scratch()
+    const spawn = vi.fn<DmClientDeps['spawn']>()
+    const { client, logs } = await connect(env(descriptor), spawn)
+    expect((await client.listTools()).tools).toEqual([])
+    const result = await client.callTool({ name: 'dm_call', arguments: { command: 'get_capabilities' } })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(reason)
+    expect(logs).toEqual([expect.stringContaining(reason)])
+    expect(JSON.stringify([result, logs])).not.toContain(TOKEN)
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('reads the descriptor and grant names in any letter case on Windows only', () => {
+    const lower = { [DM_CLIENT_DESCRIPTOR_ENV.toLowerCase()]: '/descriptor.json', dm_session_token: TOKEN }
+    expect(bridgeUnavailable(lower, 'win32')).toBeNull()
+    expect(bridgeUnavailable(lower, 'linux')).toContain('without a DM client descriptor')
+    expect(bridgeUnavailable({ [DM_CLIENT_DESCRIPTOR_ENV]: '/descriptor.json', DM_SESSION_TOKEN: TOKEN }, 'linux')).toBeNull()
+  })
+})
+
+describe('the chat bridge process', () => {
+  it('stops a running dm child when it closes', async () => {
+    const { descriptor } = scratch()
+    const children: { killed: boolean }[] = []
+    const hang: DmClientDeps['spawn'] = (_command, _args, options) => {
+      const child = nodeSpawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, cwd: undefined })
+      children.push(child)
+      return child
+    }
+    const { client, handle } = await connect({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN }, hang)
+    const call = client.callTool({ name: 'dm_call', arguments: { command: 'get_capabilities' } }).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(children).toHaveLength(1))
+    await handle.close()
+    expect(children[0]!.killed).toBe(true)
+    await call
+  })
+
+  it('starts only as the chatBridge.js entry script', () => {
+    expect(runChatBridgeIfEntry(undefined)).toBe(false)
+    expect(runChatBridgeIfEntry(join('out', 'main', 'mcp.js'))).toBe(false)
+  })
+})
+
+/** A stand-in for the bridge process: piped stdio, recorded signal listeners and exit codes. */
+function fakeProcess(env: DmClientDeps['env'], stdin: Readable = new PassThrough()) {
+  const signals = new Map<string, () => void>()
+  const exits: number[] = []
+  const stdout = new PassThrough(), stderr = new PassThrough()
+  const proc: BridgeProcess = { env, platform: process.platform, stdin, stdout, stderr, exit: code => { exits.push(code) }, once: (event, listener) => signals.set(event, listener) }
+  return { proc, stdin, stdout, stderr, signals, exits }
+}
+
+describe('the chat bridge entry', () => {
+  it('serves MCP on the process stdio with the app version, and exits 0 once stdin ends', async () => {
+    const { root, descriptor } = scratch()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '9.8.7' }))
+    const stdin = new PassThrough()
+    const fake = fakeProcess({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor, DM_SESSION_TOKEN: TOKEN }, stdin)
+    const lines: { id?: number; result?: { serverInfo?: unknown; tools?: { name: string }[] } }[] = []
+    createInterface({ input: fake.stdout }).on('line', line => lines.push(JSON.parse(line)))
+    expect(runChatBridgeIfEntry(join(root, 'out', 'main', 'chatBridge.js'), fake.proc)).toBe(true)
+    const send = (message: object) => stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
+    send({ id: 2, method: 'tools/list' })
+    await vi.waitFor(() => expect(lines.map(line => line.id)).toEqual([1, 2]))
+    expect(lines[0]!.result!.serverInfo).toEqual({ name: 'darkmechanicus', version: '9.8.7' })
+    expect(lines[1]!.result!.tools!.map(tool => tool.name)).toEqual(['dm_call'])
+    expect([...fake.signals.keys()]).toEqual(['SIGINT', 'SIGTERM'])
+    stdin.end()
+    await vi.waitFor(() => expect(fake.exits).toEqual([0]))
+  })
+
+  it('says why on stderr when it has no grant, and stops on a signal', async () => {
+    const { root, descriptor } = scratch()
+    const fake = fakeProcess({ [DM_CLIENT_DESCRIPTOR_ENV]: descriptor })
+    let stderr = ''
+    fake.stderr.on('data', chunk => { stderr += chunk })
+    runChatBridgeIfEntry(join(root, 'out', 'main', 'chatBridge.js'), fake.proc)
+    await vi.waitFor(() => expect(fake.signals.size).toBe(2))
+    expect(stderr).toBe('Dark Mechanicus chat bridge: This chat holds no Dark Mechanicus grant, so the Dark Mechanicus bridge has no tools.\n')
+    fake.signals.get('SIGTERM')!()
+    await vi.waitFor(() => expect(fake.exits).toEqual([0]))
+  })
+
+  it('exits 1 with a line on stderr when the server cannot start', async () => {
+    const { root } = scratch()
+    const broken = Object.assign(new PassThrough(), { on: () => { throw new Error('stdin is gone') } })
+    const fake = fakeProcess({}, broken)
+    let stderr = ''
+    fake.stderr.on('data', chunk => { stderr += chunk })
+    runChatBridgeIfEntry(join(root, 'out', 'main', 'chatBridge.js'), fake.proc)
+    await vi.waitFor(() => expect(fake.exits).toEqual([1]))
+    expect(stderr).toContain('Dark Mechanicus chat bridge: the server could not start.')
+  })
+})

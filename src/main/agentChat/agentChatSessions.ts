@@ -1059,7 +1059,7 @@ class SessionManager {
     const cultRules = chat.cultRunId === undefined ? {} : { cultRules: await this.step(entry, readCultRules(deps.userData, chat.id)) }
     const paths = await this.step(entry, writeTerminalFiles({ userData: deps.userData, chatId: chat.id, platform: deps.platform,
       folder, cli, role: chat.role, allowSave: chat.allowSave, orchestratesRun: chat.runId !== undefined,
-      nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach),
+      nameFirstPrompt: chat.titleStatus === 'pending', skitariiMail: launchHasMailbox(entry.protocol, chat.folder, reach), mcpBridge: entry.protocol === 'antigravity' && reach === undefined,
       transferEpicId: chat.transferEpicId, cardId: chat.cardId, conversation: chat.conversation, gamedev, reach, ...cultRules }))
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
@@ -1092,7 +1092,7 @@ class SessionManager {
     cwd: string; reach: ReachTarget[] | undefined; generation: string; issued: { cli: DarkMechanicusCli; endpointId: string | null }
   }): Promise<TerminalFiles> {
     const { chat } = entry, { deps } = this
-    if (paths.omp === undefined) return paths
+    if (paths.omp === undefined && entry.protocol !== 'antigravity') return paths
     const dmClient = await this.step(entry, writeLaunchDmClient({
       userData: deps.userData, platform: deps.platform, kind: entry.protocol, chatId: chat.id, chatFolder: chat.folder, folder: input.cwd,
       generation: input.generation, cli: input.issued.cli, endpointId: input.issued.endpointId, reach: input.reach,
@@ -1102,7 +1102,9 @@ class SessionManager {
       if (path !== null) entry.dmClient = path
       return path
     }))
-    return dmClient === null ? paths : { ...paths, omp: { ...paths.omp, dmClient } }
+    if (dmClient === null) return paths
+    // An Antigravity launch's descriptor is its chat bridge's (`agentChatLaunch.ts`); an OMP launch's, its mail client's.
+    return paths.omp === undefined ? { ...paths, antigravity: { dmClient } } : { ...paths, omp: { ...paths.omp, dmClient } }
   }
   private launch(entry: Entry, input: {
     agent: AgentView; folder: string; repairCheckout: string | undefined; reach: ReachTarget[] | undefined

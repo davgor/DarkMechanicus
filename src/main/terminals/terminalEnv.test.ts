@@ -4,7 +4,7 @@ import { arbiterEnv, terminalEnv, terminalLoginEnv } from './terminalEnv'
 
 const CLI: DarkMechanicusCli = { env: { DM_SESSION_TOKEN: 'tok' } } as unknown as DarkMechanicusCli
 
-const envFor = (kind: 'omp' | 'claude' | 'codex' | 'custom', base: Record<string, string> = {}): Record<string, string> =>
+const envFor = (kind: 'omp' | 'claude' | 'codex' | 'antigravity' | 'custom', base: Record<string, string> = {}): Record<string, string> =>
   terminalEnv({ base, platform: 'win32', kind, cli: CLI, launcherDir: null })
 
 describe('terminalEnv: what the CLIs read to see a true-color xterm', () => {
@@ -90,18 +90,18 @@ describe('terminalEnv: the Skitarii mail client descriptor', () => {
   const stale = { DM_SKITARII_CLIENT_DESCRIPTOR: 'stale-upper', dm_skitarii_client_descriptor: 'stale-lower', Dm_Skitarii_Client_Descriptor: 'stale-mixed' }
   const descriptorKeys = (env: Record<string, string>): string[] => Object.keys(env).filter((key) => key.toUpperCase() === 'DM_SKITARII_CLIENT_DESCRIPTOR')
 
-  it.each(['win32', 'darwin'] as const)('gives an OMP launch its own descriptor path, once, over any inherited variant (%s)', (platform) => {
-    const env = terminalEnv({ base: stale, platform, kind: 'omp', cli: CLI, launcherDir: '/data/agents/bin/ch_1', dmClient: DESCRIPTOR })
+  it.each([['win32', 'omp'], ['darwin', 'omp'], ['win32', 'antigravity'], ['darwin', 'antigravity']] as const)('gives a %s %s launch its own descriptor path, once, over any inherited variant', (platform, kind) => {
+    const env = terminalEnv({ base: stale, platform, kind, cli: CLI, launcherDir: '/data/agents/bin/ch_1', dmClient: DESCRIPTOR })
     expect(descriptorKeys(env)).toEqual(['DM_SKITARII_CLIENT_DESCRIPTOR'])
     expect(env['DM_SKITARII_CLIENT_DESCRIPTOR']).toBe(DESCRIPTOR)
   })
 
-  it.each(['omp', 'claude', 'codex', 'custom'] as const)('passes no inherited descriptor to a %s launch that has none', (kind) => {
+  it.each(['omp', 'claude', 'codex', 'antigravity', 'custom'] as const)('passes no inherited descriptor to a %s launch that has none', (kind) => {
     expect(descriptorKeys(envFor(kind, stale))).toEqual([])
   })
 
   it.each(['claude', 'codex', 'cursor', 'autonomous', 'custom'] as const)('refuses a descriptor for a %s launch', (kind) => {
-    expect(() => terminalEnv({ base: {}, platform: 'win32', kind, cli: CLI, launcherDir: null, dmClient: DESCRIPTOR })).toThrow(/Only an OMP chat/)
+    expect(() => terminalEnv({ base: {}, platform: 'win32', kind, cli: CLI, launcherDir: null, dmClient: DESCRIPTOR })).toThrow(/Only an OMP or Antigravity chat/)
   })
 
   it('gives a sign-in terminal no descriptor in any letter case', () => {

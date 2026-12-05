@@ -9,8 +9,9 @@
  * 3. the chat's `dm` environment: its grant (`DM_SESSION_TOKEN`), the desktop's naming and browser pipe addresses
  *    (`DM_DESKTOP_PIPE`, `DM_BROWSER_PIPE`) when the issued invocation carries them, and `DARKMECHANICUS_HOME`, nothing else from
  *    the invocation; on Windows a packaged app's `ELECTRON_RUN_AS_NODE=1` stays, as today, because there is no
- *    launcher to hold it (a known limitation); for an OMP chat with a mailbox, the path of its launch's mail client
- *    descriptor (`DM_SKITARII_CLIENT_DESCRIPTOR`, `terminalFiles.ts`), and for no other chat;
+ *    launcher to hold it (a known limitation); for an OMP chat with a mailbox, or an Antigravity chat whose agy runs
+ *    the chat bridge, the path of its launch's DM client descriptor (`DM_SKITARII_CLIENT_DESCRIPTOR`, `terminalFiles.ts`),
+ *    and for no other chat;
  * 4. on macOS, the chat's launcher folder first on `PATH`.
  *
  * A Codex chat never inherits `OPENAI_API_KEY` or `CODEX_API_KEY` (`codexContainment.ts`), in any letter case.
@@ -46,7 +47,7 @@ interface TerminalEnvOptions {
   cli: DarkMechanicusCli
   /** The chat's launcher folder; needed on macOS, ignored on Windows. */
   launcherDir: string | null
-  /** The launch's mail client descriptor (`writeDmClientDescriptor`): an OMP chat with a mailbox only. */
+  /** The launch's DM client descriptor (`writeDmClientDescriptor`): an OMP chat with a mailbox, or an Antigravity chat of a folder. */
   dmClient?: string
   /** Set only for a project-less chat that reaches no folder: it starts with no grant, so none is required. */
   grantless?: true
@@ -54,13 +55,13 @@ interface TerminalEnvOptions {
   headless?: true
 }
 
-/** The descriptor's variable, for an OMP launch that has one; any other kind given one is refused. */
+/** The descriptor's variable, for an OMP or Antigravity launch that has one; any other kind given one is refused. */
 function dmClientEnv(kind: AgentView['kind'], dmClient: string | undefined): Record<string, string> {
   if (dmClient === undefined) {
     return {}
   }
-  if (kind !== 'omp') {
-    throw new Error('Only an OMP chat is started with a mail client descriptor.')
+  if (kind !== 'omp' && kind !== 'antigravity') {
+    throw new Error('Only an OMP or Antigravity chat is started with a DM client descriptor.')
   }
   return { [DM_CLIENT_DESCRIPTOR_ENV]: dmClient }
 }
