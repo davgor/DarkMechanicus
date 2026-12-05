@@ -21,6 +21,8 @@ import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, type DmClie
 import { mailTools, type MailToolDefinition, type ToolResult, type TypeBuilder } from '../../resources/skitarii/extension/messaging'
 import { readPackageVersion } from '../core/packageInfo'
 import { MCP_SERVER_NAME } from '../core/version'
+import { callControl } from '../../resources/skitarii/extension/recoveryClient'
+import { humanWaitTools } from './humanWaitTools'
 import { BoundedStdioServerTransport } from './transport'
 
 const ENTRY_SCRIPT = /(?:^|[\\/])chatBridge\.js$/
@@ -64,9 +66,13 @@ function fromExtension(tool: MailToolDefinition): BridgeTool {
 }
 
 /** The registry: every tool the bridge serves over `client`. */
-export function bridgeTools(client: DmClient): BridgeTool[] {
+export function bridgeTools(client: DmClient, deps: DmClientDeps): BridgeTool[] {
   const extension = mailTools(client, JSON_SCHEMA_TYPES)
-  return extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME).map(fromExtension)
+  const control = (args: Record<string, string>, signal: AbortSignal) => callControl(deps, () => ({ op: 'human_wait', args }), signal)
+  return [
+    ...extension.filter((tool) => tool.name === DM_CALL_TOOL_NAME).map(fromExtension),
+    ...humanWaitTools({ client, control, env: deps.env, types: JSON_SCHEMA_TYPES })
+  ]
 }
 
 /** `name`'s value in `env`: exact on macOS and Linux, any letter case on Windows. */
@@ -104,7 +110,7 @@ interface ChatBridge {
 export function createChatBridge(options: ChatBridgeOptions): ChatBridge {
   const unavailable = bridgeUnavailable(options.deps.env, options.deps.platform)
   const client = unavailable === null ? createDmClient(options.deps) : null
-  const tools = new Map((client === null ? [] : bridgeTools(client)).map((tool) => [tool.name, tool]))
+  const tools = new Map((client === null ? [] : bridgeTools(client, options.deps)).map((tool) => [tool.name, tool]))
   const server = new McpServer({ name: MCP_SERVER_NAME, version: options.version }, { capabilities: { tools: {} } })
   server.server.setRequestHandler(ListToolsRequestSchema, () => ({
     tools: [...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema: inputSchema as { type: 'object' } }))

@@ -168,6 +168,8 @@ export interface AgentChatSessions {
   detachGrant(chatId: string, grantId: string): boolean
   /** Tells `listener` the chat id of every GUI process that exits, however it ended; the returned function stops that. */
   onExit(listener: (chatId: string) => void): () => void
+  /** Tells `listener` the chat id of every turn that ends with the chat idle; the returned function stops that. */
+  onIdle(listener: (chatId: string) => void): () => void
   /** Tells `listener` the chat id of every launch that has just started running (a new generation); the returned function stops that. */
   onLaunch(listener: (chatId: string) => void): () => void
 }
@@ -342,6 +344,7 @@ class SessionManager {
   /** `onExit` and `onLaunch` listeners: told each GUI process's exit and each launch that has started running. */
   private readonly exitListeners = new Set<(chatId: string) => void>()
   private readonly launchListeners = new Set<(chatId: string) => void>()
+  private readonly idleListeners = new Set<(chatId: string) => void>()
   private disposing?: Promise<void>
 
   constructor(private readonly deps: AgentChatSessionsDeps) {}
@@ -364,20 +367,23 @@ class SessionManager {
     entry.toolCalls.set(event.item.id, event.item)
     return { ...event, item: withToolImages(event.item, entry.toolImages.get(event.item.id)) }
   }
+  private statusChanged(entry: Entry, status: AgentChatSnapshot['status']): void {
+    const wasBusy = entry.status === 'busy'
+    entry.status = status
+    // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
+    if (status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
+    if (status === 'idle') {
+      entry.turnActive = false
+      this.clearInterrupt(entry)
+    }
+    this.watchStall(entry)
+    if (status === 'idle' && wasBusy) this.tell(this.idleListeners, entry.chat.id)
+  }
   private emit(entry: Entry, event: OmpEvent): void {
     if (event.type === 'pending') return // The registry publishes only the FIFO head.
     const safe = mask(this.stamped(entry, this.withHeldImages(entry, event)))
     if (safe.type === 'item') this.deps.store.appendItems(entry.chat, [safe.item])
-    if (safe.type === 'status') {
-      entry.status = safe.status
-      // Claude reports a queued turn's start by its output (`consumeClaudeQueue`); OMP and Codex say busy when a turn starts.
-      if (safe.status === 'busy' && entry.protocol !== 'claude') entry.turnActive = true
-      if (safe.status === 'idle') {
-        entry.turnActive = false
-        this.clearInterrupt(entry)
-      }
-      this.watchStall(entry)
-    }
+    if (safe.type === 'status') this.statusChanged(entry, safe.status)
     if (safe.type === 'queued') entry.queued = safe.count
     if (safe.type === 'todos') {
       if (safe.phases.length) entry.todos.set(safe.threadId, safe.phases)
@@ -1562,6 +1568,7 @@ class SessionManager {
   }
   onExit(listener: (chatId: string) => void): () => void { return this.listen(this.exitListeners, listener) }
   onLaunch(listener: (chatId: string) => void): () => void { return this.listen(this.launchListeners, listener) }
+  onIdle(listener: (chatId: string) => void): () => void { return this.listen(this.idleListeners, listener) }
   async deleteChat(ref: ChatRef, remove: () => Promise<void>): Promise<void> {
     const chat = this.deps.store.getChat(ref)
     if (chat === null) return remove()
@@ -1634,5 +1641,5 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
     generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
-    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }
+    onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener), onIdle: listener => manager.onIdle(listener) }
 }
