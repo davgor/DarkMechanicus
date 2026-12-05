@@ -47,6 +47,7 @@ import type { AgentChatSessions } from './agentChatSessions'
 import type { ChatImages } from './chatImages'
 import type { ChatModels } from './codexModels'
 import type { DesktopControl } from '../desktopControl/desktopControl'
+import { desktopControlActive, voiceRefused } from '../desktopControl/lockClassification'
 
 /** An answer request without its chat reference, as the sessions take it. */
 function promptAnswer(request: z.infer<typeof agentChatAnswerSchema>): Parameters<AgentChatSessions['answer']>[1] {
@@ -80,8 +81,11 @@ interface AgentChatHandlerDeps<S> {
   /** Skitarii and Codex model catalogs (`ompModels.ts`, `codexModels.ts`). */
   models: ChatModels
   evidence: EvidenceDeps
-  /** The one desktop-control owner (`desktopControl.ts`); every snapshot carries the chat's phase. */
-  desktopControl: Pick<DesktopControl<S>, 'set' | 'phaseOf'>
+  /**
+   * The one desktop-control owner (`desktopControl.ts`); every snapshot carries the chat's phase, and while control is on
+   * a send or an answer to any chat but the owner is refused (`dc-voice-lock`).
+   */
+  desktopControl: Pick<DesktopControl<S>, 'set' | 'phaseOf' | 'locked' | 'owner'>
   onUnexpectedError?: (error: unknown) => void
 }
 
@@ -219,6 +223,7 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     start: input => answer(deps, () => startChat(deps, input)),
     send: input => answer(deps, async () => {
       const { ref, request } = chatRequest(registry, agentChatSendSchema, input)
+      if (voiceRefused(desktopControl, ref)) throw desktopControlActive()
       await sessions.send(ref, { text: request.text, ...(request.imageIds === undefined ? {} : { imageIds: request.imageIds }) })
       return null
     }),
@@ -232,6 +237,7 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     }),
     answer: input => answer(deps, async () => {
       const { ref, request } = chatRequest(registry, agentChatAnswerSchema, input)
+      if (voiceRefused(desktopControl, ref)) throw desktopControlActive()
       await sessions.answer(ref, promptAnswer(request))
       return null
     }),

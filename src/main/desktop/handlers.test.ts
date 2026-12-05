@@ -6,6 +6,7 @@ import { HUMAN_ONLY_CAPABILITIES } from '../../core/authz'
 import { COMMAND_CAPABILITIES } from '../../core/commands/capabilities'
 import { DomainError } from '../../core/errors'
 import { heldElsewhere, ownedHere } from '../desktopControl/__mocks__/lockedDesktop'
+import { VOICE_COMMANDS } from '../desktopControl/lockClassification'
 import type { ProjectWorkspace as Workspace } from './workspaceClient'
 import {
   DESKTOP_COMMANDS,
@@ -583,8 +584,9 @@ describe('kanban card commands', () => {
   })
 })
 
-describe('human-only commands while desktop control is active', () => {
+describe('human-only commands and board writes in the person\'s voice while desktop control is active', () => {
   const humanOnly = (name: string): boolean => HUMAN_ONLY_CAPABILITIES.includes(COMMAND_CAPABILITIES[name as keyof typeof COMMAND_CAPABILITIES])
+  const refusedWhileLocked = (name: string): boolean => humanOnly(name) || VOICE_COMMANDS.includes(name)
   // Every command the desktop may call, from the capability table: a new human-only command is covered here unedited.
   const desktopCommands = Object.keys(COMMAND_CAPABILITIES).filter(name => (DESKTOP_COMMANDS as readonly string[]).includes(name))
   const cleanups: Array<() => Promise<void>> = []
@@ -592,19 +594,21 @@ describe('human-only commands while desktop control is active', () => {
     while (cleanups.length) await cleanups.pop()!()
   })
 
-  it('refuses every human-only command with desktop_control_active before opening its workspace; every other command runs', async () => {
+  it('refuses every human-only command and voice write with desktop_control_active before opening its workspace; every other command runs', async () => {
     const world = createWorld({ tracked: ['/repos/a'], locked: () => true })
     const handlers = createDesktopHandlers(world.deps)
     expect(desktopCommands.filter(humanOnly)).toEqual(expect.arrayContaining(['approveAndAdvance', 'grantRetry', 'deleteKanbanCard']))
-    expect(desktopCommands.filter(name => !humanOnly(name)).length).toBeGreaterThan(0)
+    // Every voice write is one the desktop may call, so none is refused only by being unknown.
+    expect(desktopCommands).toEqual(expect.arrayContaining([...VOICE_COMMANDS]))
+    expect(desktopCommands.filter(name => !refusedWhileLocked(name)).length).toBeGreaterThan(0)
 
     for (const name of desktopCommands) {
       const result = await handlers.command('/repos/a', name, { probe: name })
-      expect(result, name).toEqual(humanOnly(name)
+      expect(result, name).toEqual(refusedWhileLocked(name)
         ? { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
         : { ok: true, data: { name, input: { probe: name }, repoRoot: '/repos/a' } })
     }
-    expect(world.opened).toEqual(desktopCommands.filter(name => !humanOnly(name)).map(() => '/repos/a'))
+    expect(world.opened).toEqual(desktopCommands.filter(name => !refusedWhileLocked(name)).map(() => '/repos/a'))
   })
 
   it('refuses approveAndAdvance in instance B while instance A holds the named mutex, and runs it once the mutex is free', async () => {
@@ -634,6 +638,37 @@ describe('human-only commands while desktop control is active', () => {
     expect(await stopped).toEqual({ phase: 'off', reason: 'stop' })
     expect(outcomes([await handlers.command('/repos/a', 'approveAndAdvance', {})])).toEqual(['allowed'])
     expect(world.opened).toEqual(['/repos/a'])
+  })
+})
+
+describe('board writes in the person\'s voice while desktop control is active (dc-voice-lock)', () => {
+  it('runs addComment, createKanbanCard, updateKanbanCard, updatePlanDraft and savePlan as before while unlocked', async () => {
+    const world = createWorld({ tracked: ['/repos/a'], locked: () => false })
+    const handlers = createDesktopHandlers(world.deps)
+    for (const name of VOICE_COMMANDS) {
+      expect(await handlers.command('/repos/a', name, { probe: name }), name).toEqual({ ok: true, data: { name, input: { probe: name }, repoRoot: '/repos/a' } })
+    }
+    expect(world.opened).toEqual(VOICE_COMMANDS.map(() => '/repos/a'))
+  })
+
+  it('refuses addComment in instance B while instance A holds the named mutex, storing nothing, and runs it once the mutex is free', async () => {
+    const b = heldElsewhere()
+    try {
+      const world = createWorld({ tracked: ['/repos/a'], locked: () => b.control.locked() })
+      const handlers = createDesktopHandlers(world.deps)
+      const comment = { epicId: 'ep_1', body: 'Approved by the person.' }
+
+      expect(await handlers.command('/repos/a', 'addComment', comment)).toEqual({
+        ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' }
+      })
+      // The folder's workspace was never opened, so no comment reached its store.
+      expect(world.opened).toEqual([])
+      b.report('free')
+      expect(await handlers.command('/repos/a', 'addComment', comment)).toEqual({ ok: true, data: { name: 'addComment', input: comment, repoRoot: '/repos/a' } })
+      expect(world.opened).toEqual(['/repos/a'])
+    } finally {
+      await b.dispose()
+    }
   })
 })
 

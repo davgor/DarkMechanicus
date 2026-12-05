@@ -18,6 +18,8 @@ import { webpBytes } from '../../test/images'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
 import type { ChatWindow } from '../agents/chatIpc'
 import { createChatStore } from '../agents/chatStore'
+import { heldElsewhere, ownedHere } from '../desktopControl/__mocks__/lockedDesktop'
+import { refusedWhileLocked, type VoiceLock } from '../desktopControl/lockClassification'
 import { guardIpc } from '../ipcGuard'
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from './agentChatIpc'
 import type { AgentChatSessions } from './agentChatSessions'
@@ -51,7 +53,8 @@ const REQUESTS: Record<string, Record<string, unknown>> = {
   [AGENT_CHAT_CHANNELS.setDesktopControl]: { folder: REPO, chatId: 'chat_1', on: true }
 }
 
-function rig() {
+/** The real handlers behind the sender guard; with `lock`, the guard and the handlers read desktop control's lock as main does. */
+function rig(lock: VoiceLock = { locked: () => false, owner: () => null }) {
   const calls: unknown[][] = []
   const record = (name: string, result: unknown) => vi.fn(async (...args: unknown[]) => { calls.push([name, ...args]); return result })
   const sessions = {
@@ -68,7 +71,7 @@ function rig() {
       if (listeners.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`)
       listeners.set(channel, listener)
     }
-  }, { appUrl: APP_URL, onRefused: channel => { refused.push(channel) } })
+  }, { appUrl: APP_URL, onRefused: channel => { refused.push(channel) }, locked: (channel, args) => lock.locked() && refusedWhileLocked(channel, args) })
   const models = { chatModels: record('chatModels', []), catalogModels: record('catalogModels', []) } as unknown as OmpModels
   // The evidence path's own tests use a real workspace (below); here only the chat lookup is recorded.
   const evidence = {
@@ -82,7 +85,9 @@ function rig() {
   }
   const desktopControl = {
     set: vi.fn(async (sender: unknown, ref: unknown, on: boolean) => { calls.push(['setDesktopControl', ref, on, sender]); return { phase: 'starting' as const } }),
-    phaseOf: vi.fn(() => 'off' as const)
+    phaseOf: vi.fn(() => 'off' as const),
+    locked: () => lock.locked(),
+    owner: () => lock.owner()
   }
   const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, evidence, desktopControl })
   registerAgentChatIpc(guarded, handlers, event => event.sender)
@@ -203,6 +208,61 @@ describe('agent chat setDesktopControl IPC', () => {
     for (const channel of [AGENT_CHAT_CHANNELS.start, AGENT_CHAT_CHANNELS.snapshot, AGENT_CHAT_CHANNELS.setSurface]) {
       expect(await state.invoke(channel, REQUESTS[channel])).toEqual({ ok: true, data: { ...SNAPSHOT, desktopControl: 'off' } })
     }
+  })
+})
+
+describe('agent chat voice while desktop control is active (dc-voice-lock)', () => {
+  const cleanups: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!()
+  })
+  // `ownedHere`'s owner is the project-less chat `chat_owner`; the Magos is a folder chat.
+  const OWNER = { folder: null, chatId: 'chat_owner' }
+  const MAGOS = { folder: REPO, chatId: 'chat_magos' }
+  const refusal = { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+
+  it('refuses a send to the Magos with desktop_control_active and delivers one to the owner chat', async () => {
+    const a = await ownedHere()
+    cleanups.push(a.dispose)
+    const state = rig(a.control)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...MAGOS, text: 'Approve the plan' })).toEqual(refusal)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...OWNER, text: 'Click Save' })).toEqual({ ok: true, data: null })
+    expect(state.calls).toEqual([['send', { folder: null, id: 'chat_owner' }, { text: 'Click Save' }]])
+  })
+
+  it('refuses any answer to another chat, delivers a deny to the owner chat, and still refuses the owner chat an approving answer', async () => {
+    const a = await ownedHere()
+    cleanups.push(a.dispose)
+    const state = rig(a.control)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.answer, { ...MAGOS, promptId: 'p1', optionId: 'deny' })).toEqual(refusal)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.answer, { ...MAGOS, promptId: 'p2', fields: [{ fieldId: 'f1', optionIds: [], text: 'yes' }] })).toEqual(refusal)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.answer, { ...OWNER, promptId: 'p3', optionId: 'deny' })).toEqual({ ok: true, data: null })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.answer, { ...OWNER, promptId: 'p4', optionId: 'allow_once' })).toEqual(refusal)
+    expect(state.calls).toEqual([['answer', { folder: null, id: 'chat_owner' }, { promptId: 'p3', optionId: 'deny' }]])
+  })
+
+  it('refuses a send to every chat in instance B while A holds the named mutex, and delivers it once the mutex is free', async () => {
+    const b = heldElsewhere()
+    cleanups.push(b.dispose)
+    const state = rig(b.control)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...OWNER, text: 'Hello' })).toEqual(refusal)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...MAGOS, text: 'Hello' })).toEqual(refusal)
+    expect(state.calls).toEqual([])
+    b.report('free')
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...MAGOS, text: 'Hello' })).toEqual({ ok: true, data: null })
+    expect(state.calls).toEqual([['send', { folder: REPO, id: 'chat_magos' }, { text: 'Hello' }]])
+  })
+
+  it('delivers sends and answers to every chat as before once the owner has stopped', async () => {
+    const a = await ownedHere()
+    cleanups.push(a.dispose)
+    const state = rig(a.control)
+    const stopped = a.stop()
+    a.exitOwner()
+    await stopped
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.send, { ...MAGOS, text: 'Hello' })).toEqual({ ok: true, data: null })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.answer, { ...MAGOS, promptId: 'p1', optionId: 'allow_once' })).toEqual({ ok: true, data: null })
+    expect(state.calls.map(call => call[0])).toEqual(['send', 'answer'])
   })
 })
 
@@ -336,7 +396,7 @@ async function evidenceRig() {
     registry: { resolve: path => (path === folder ? folder : null) },
     sessions: {} as AgentChatSessions, confirmTerminalStop: async () => false, models: {} as OmpModels,
     evidence: { chats: store, chatImages, workspace: path => { expect(path).toBe(folder); return desktop } },
-    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const }
+    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const, locked: () => false, owner: () => null }
   })
   const listeners = new Map<string, Listener>()
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)

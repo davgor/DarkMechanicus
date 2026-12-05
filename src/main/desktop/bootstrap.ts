@@ -99,7 +99,7 @@ import { resumeOpenRepairs } from '../agents/repairResume'
 import { createDesktopControl, nativeDesktopControlConfirmation, type DesktopControl } from '../desktopControl/desktopControl'
 import { createMachineOwner } from '../desktopControl/machineOwner'
 import { DesktopOverlay } from '../desktopControl/overlayWindows'
-import { confirmUnlessLocked } from '../desktopControl/lockClassification'
+import { confirmUnlessLocked, type VoiceLock } from '../desktopControl/lockClassification'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
 import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
@@ -1028,6 +1028,8 @@ interface ChatServices {
   suspendChatMail: (chat: ChatRecord) => Promise<void>
   /** The desktop-local app database: the epic chat cleanup's "already asked" markers live here, never in a project. */
   appDb: Db
+  /** Desktop control's lock and owner: board messages to any chat but the owner are refused while it is on. */
+  voiceLock: VoiceLock
 }
 
 /** The connected agents with their sign-in state, for Start planner; a custom CLI has no sign-in check, so pickChatAgent treats it as not signed in. */
@@ -1042,7 +1044,7 @@ function plannerAgents(agents: Pick<AgentRegistry, 'list' | 'upsert'>): PlannerA
 
 /** Serves the `chats:*` and `chatMail:*` channels over the chat records; Start run starts the orchestrator chat's terminal. */
 function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void {
-  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels } = services
+  const { folders, agents, chats, store, terminals, agentChats, workspaces, activity, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, voiceLock } = services
   const reads = conversationReads(workspaces)
   const handlers = createChatHandlers({
     registry: folders,
@@ -1054,6 +1056,7 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id) }),
     // New chats' Skitarii and Codex models are checked against the same catalogs (and caches) as agentChat:models.
     models: chatModels,
+    voiceLock,
     // Every window hears of a chat created, renamed or deleted, so none keeps a stale list.
     push: createChatPush(() => BrowserWindow.getAllWindows()),
     boundThreads: (folder, target) => listBoundThreads(activity, folder, target),
@@ -1125,6 +1128,8 @@ interface TerminalServices {
   store: ChatStore
   terminals: TerminalSessions
   logins: LoginTerminals
+  /** Desktop control's lock: terminal and sign-in input frames are dropped while it is on. */
+  locked: () => boolean
 }
 
 /** Serves `terminals:attach` over the chat terminals and `agents:signIn` over the sign-in terminals, posting each running one's port to its frame. */
@@ -1135,6 +1140,7 @@ function startTerminals(ipc: Pick<IpcMain, 'handle'>, services: TerminalServices
     sessions: services.terminals,
     agents: services.agents,
     logins: services.logins,
+    locked: services.locked,
     channel: () => {
       const { port1, port2 } = new MessageChannelMain()
       return { local: port1, remote: port2 }
@@ -1747,8 +1753,8 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   refreshClaudeCodeEntries(registry)
   const close = telegramLifecycle(ipc, registry, pool, appDb)
   const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
-  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb })
-  startTerminals(ipc, { folders: gates, agents, store, terminals, logins })
+  startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb, voiceLock: desktopControl })
+  startTerminals(ipc, { folders: gates, agents, store, terminals, logins, locked: lock.locked })
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, desktopControl })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake } })

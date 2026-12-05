@@ -411,9 +411,9 @@ allowlist or approval broker for the agent's own desktop actions, which stay unr
    - `confirmCustomAgent` (`:268-273`);
    - `confirmNotificationSettings` (`:276-290`);
    - the desktop-control enable confirmation itself (§3.1).
-4. **Text in the person's voice** (the person's GO-time choice; the recommendation is to refuse, with the reasons
-   below). While control is active, main refuses every write that delivers words to agents as the person's own,
-   unless it goes to the owner chat:
+4. **Text in the person's voice** (GO-time choice 3: refuse; built by `dc-voice-lock`). While control is active,
+   main refuses every write that delivers words to agents as the person's own with `desktop_control_active`, unless
+   it goes to the owner chat:
    - user turns: `agentChat:send` (`src/main/agentChat/agentChatIpc.ts:241`), question answers on `agentChat:answer`
      (`:244`), `chats:sendConversationMessage` (`chatIpc.ts:20`), and the first prompt of `chats:create`;
    - terminal keystrokes: the `input` frames on the terminal `MessagePort` (`src/main/terminals/terminalHandlers.ts:165-166`).
@@ -421,6 +421,12 @@ allowlist or approval broker for the agent's own desktop actions, which stay unr
      applies to sign-in terminal input (`:251`);
    - comments and card text: `dm:command` `addComment`, `createKanbanCard` and `updateKanbanCard`
      (`capabilities.ts:165-168`), and the person's plan edits `updatePlanDraft` and `savePlan`.
+
+   As built: `lockClassification.ts` names these writes. `voiceRefused` checks `agentChat:send`, `agentChat:answer`
+   and `chats:sendConversationMessage` in their handlers against this instance's owner chat; another instance's
+   owner is never this instance's, so everything is refused there. A board message is refused before it is stored.
+   The guard refuses a `chats:create` with a `firstPrompt`, `runCommand` refuses `VOICE_COMMANDS`, and the port
+   drops every terminal and sign-in `input` frame. The owner is a GUI chat, so none of these is its target.
 
    **Why refuse rather than tag.** An agent with control can type into any composer. The plan treats the person's
    chat words as authoritative direction. DM's existing separation of agent-authored text from the person's is only

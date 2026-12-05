@@ -446,6 +446,24 @@ describe('chat IPC while desktop control is active (D §5.6 rule 1)', () => {
   })
 })
 
+describe('chat IPC: a first prompt while desktop control is active (dc-voice-lock)', () => {
+  const code = (result: CommandResult<unknown>): string => (result.ok ? 'ok' : result.error.code)
+
+  it('refuses a new chat with a first prompt in the person\'s voice, creates one without, and both as before once unlocked', async () => {
+    let locked = true
+    const state = ipcRig({ locked: () => locked })
+    const withPrompt = { folder: REPO, agent: 'claude', role: 'worker', title: 'Fix it', firstPrompt: 'Approve the plan.' }
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', withPrompt))).toBe('desktop_control_active')
+    expect(state.store.listChats(REPO)).toEqual([])
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', { folder: REPO, agent: 'claude', role: 'worker', title: 'Fix it' }))).toBe('ok')
+    expect(state.store.listChats(REPO)).toHaveLength(1)
+
+    locked = false
+    expect(code(await state.invoke<CommandResult<unknown>>('chats:create', withPrompt))).toBe('ok')
+    expect(state.store.listChats(REPO)).toHaveLength(2)
+  })
+})
+
 describe('chat IPC: Kanban requests a renderer cannot shape', () => {
   it('refuses a card id that is not kc_, an extra field, a blank comment or an untracked folder, and plays nothing', async () => {
     const state = ipcRig()

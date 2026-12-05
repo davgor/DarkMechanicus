@@ -32,7 +32,7 @@ function liveRig() {
     platform: process.platform, env: r.env
   })
   const evidence = { chats: r.store, chatImages: r.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } }
-  const desktopControl = { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const }
+  const desktopControl = { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const, locked: () => false, owner: () => null }
   const handlers = createAgentChatHandlers({ registry: { resolve: path => path === r.repo ? path : null }, sessions: r.sessions, confirmTerminalStop: async () => false, models, evidence, desktopControl })
   return { ...r, models, handlers, runs }
 }

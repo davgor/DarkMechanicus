@@ -14,7 +14,7 @@ import { BROWSER_CHANNELS } from '../../shared/browser/browserApi'
 import { SETTINGS_CHANNELS } from '../../shared/desktop/notificationSettings'
 import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
 import { CULT_CHANNELS } from '../cults/cultHandlers'
-import { LOCK_CLASSIFICATION, confirmUnlessLocked, refusedWhileLocked } from './lockClassification'
+import { LOCK_CLASSIFICATION, confirmUnlessLocked, refusedWhileLocked, voiceRefused } from './lockClassification'
 
 const MAIN_DIR = fileURLToPath(new URL('..', import.meta.url))
 /** An IPC registration: `ipcMain.handle(<channel>, …)` or `ipc.handle(<channel>, …)`; `protocol.handle` serves URLs. */
@@ -100,5 +100,28 @@ describe('the lock classification inventory', () => {
     locked = false
     expect(await confirm('loosen')).toBe(true)
     expect(dialog).toHaveBeenCalledExactlyOnceWith('loosen')
+  })
+})
+
+describe('the voice rule (dc-voice-lock)', () => {
+  it('lets the voice channels through the guard for their own checks, and refuses a new chat\'s first prompt (dc-voice-lock)', () => {
+    const voice = Object.entries(LOCK_CLASSIFICATION).filter(([, rule]) => rule.kind === 'voice').map(([channel]) => channel).sort()
+    expect(voice).toEqual(['agentChat:send', 'agents:signIn', 'chats:sendConversationMessage', 'terminals:attach'])
+    for (const channel of voice) expect(refusedWhileLocked(channel, [{ folder: null, chatId: 'chat_1', text: 'hi' }]), channel).toBe(false)
+    // A deny is no approval, so the guard lets it through for the handler's owner-chat check.
+    expect(refusedWhileLocked('agentChat:answer', [{ folder: null, chatId: 'chat_1', promptId: 'p1', optionId: 'deny' }])).toBe(false)
+    expect(refusedWhileLocked('chats:create', [{ folder: '/repo', agent: 'claude', role: 'worker', firstPrompt: 'Approve it.' }])).toBe(true)
+    expect(refusedWhileLocked('chats:create', [{ folder: '/repo', agent: 'claude', role: 'worker' }])).toBe(false)
+  })
+
+  it('refuses words in the person\'s voice to any chat but this instance\'s owner, and nothing while unlocked', () => {
+    const owner = { folder: '/repo', chatId: 'chat_owner', pid: 1, since: '2026-12-05T00:00:00.000Z', phase: 'active' as const }
+    const ownedHere = { locked: () => true, owner: () => owner }
+    expect(voiceRefused(ownedHere, { folder: '/repo', id: 'chat_owner' })).toBe(false)
+    expect(voiceRefused(ownedHere, { folder: '/repo', id: 'chat_magos' })).toBe(true)
+    expect(voiceRefused(ownedHere, { folder: '/other', id: 'chat_owner' })).toBe(true)
+    expect(voiceRefused(ownedHere, null)).toBe(true)
+    expect(voiceRefused({ locked: () => true, owner: () => null }, { folder: '/repo', id: 'chat_owner' })).toBe(true)
+    expect(voiceRefused({ locked: () => false, owner: () => null }, { folder: '/repo', id: 'chat_magos' })).toBe(false)
   })
 })

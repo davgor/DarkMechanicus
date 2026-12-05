@@ -9,7 +9,7 @@ import { DomainError, toErrorShape } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import { HUMAN_ONLY_CAPABILITIES } from '../../core/authz'
 import { COMMAND_CAPABILITIES } from '../../core/commands/capabilities'
-import { DESKTOP_CONTROL_ACTIVE_MESSAGE } from '../desktopControl/lockClassification'
+import { VOICE_COMMANDS, desktopControlActive } from '../desktopControl/lockClassification'
 import type { ProjectWorkspace } from './workspaceClient'
 import type { BoardRemovalResultView, BoardRemovalView } from '../../shared/domain/views'
 import {
@@ -83,8 +83,9 @@ export interface DesktopHandlerDeps extends AgentHandlerDeps, AgentAuthHooks, Fo
   /** OMP's agent folder (tests); the default follows `PI_CODING_AGENT_DIR`. */
   ompAgentDir?: () => string
   /**
-   * True while desktop control is on in this or any other Dark Mechanicus window: every human-only command is refused
-   * then, before its folder or service is touched (D §5.6 rule 2).
+   * True while desktop control is on in this or any other Dark Mechanicus window: every human-only command (D §5.6
+   * rule 2) and every board write in the person's voice (`VOICE_COMMANDS`, `dc-voice-lock`) is refused then, before
+   * its folder or service is touched.
    */
   locked: () => boolean
   /** Told about command failures that are not DomainErrors (bugs, I/O), so main can log the stack. */
@@ -161,8 +162,8 @@ async function runCommand(deps: DesktopHandlerDeps, request: CommandRequest): Pr
   try {
     const name = parseInput(commandNameSchema, request.name, 'command name')
     assertDesktopCommand(name)
-    if (deps.locked() && HUMAN_ONLY_CAPABILITIES.includes(COMMAND_CAPABILITIES[name])) {
-      throw new DomainError('desktop_control_active', DESKTOP_CONTROL_ACTIVE_MESSAGE)
+    if (deps.locked() && (HUMAN_ONLY_CAPABILITIES.includes(COMMAND_CAPABILITIES[name]) || VOICE_COMMANDS.includes(name))) {
+      throw desktopControlActive()
     }
     const repoPath = requireTracked(deps.registry, request.folder)
     const workspace = deps.pool.get(repoPath)

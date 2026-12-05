@@ -6,10 +6,17 @@
  *
  * Every channel registered through `guardIpc` is classified here; `lockClassification.test.ts` scans `src/main` for
  * the registrations and fails for a channel that is missing. `voice` channels carry words in the person's voice and are
- * checked in their handlers against the owner chat (`dc-voice-lock`), so the guard lets them through. `open` channels
- * read, stop, tighten or are gated further in: `dm:command` refuses human-only commands in `runCommand` (rule 2), and the
- * native confirmations behind `settings:setNotifications`, `dm:yolo` and `agents:*` refuse while locked (rule 3).
+ * checked further in (`dc-voice-lock`, GO-time choice 3: refuse), so the guard lets them through: `agentChat:send`,
+ * `agentChat:answer` and `chats:sendConversationMessage` in their handlers against the owner chat (`voiceRefused`),
+ * and the terminal and sign-in `input` frames on the port `terminals:attach` and `agents:signIn` hand out, which are
+ * dropped while locked. `open` channels read, stop, tighten or are gated further in: `dm:command` refuses human-only
+ * commands (rule 2) and the board writes in the person's voice (`VOICE_COMMANDS`) in `runCommand`, and the native
+ * confirmations behind `settings:setNotifications`, `dm:yolo` and `agents:*` refuse while locked (rule 3).
  */
+import { DomainError } from '../../core/errors'
+import type { ChatRef } from '../agents/chatStore'
+import type { DesktopControl } from './desktopControl'
+
 type LockRule =
   | { kind: 'locked' }
   /** Refused only when `when` says the call approves or loosens; it reads the raw, unvalidated IPC arguments. */
@@ -63,6 +70,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'agentChat:send': VOICE,
   'agentChat:interrupt': OPEN,
   'agentChat:stop': OPEN,
+  // An approving answer is refused in every chat (GO-time choice 2); any other answer is a voice write, refused in the
+  // handler unless it answers the owner chat.
   'agentChat:answer': lockedWhen(approvingAnswer),
   'agentChat:setSurface': OPEN,
   'agentChat:snapshot': OPEN,
@@ -76,7 +85,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
 
   'chats:list': OPEN,
   'chats:listAll': OPEN,
-  'chats:create': lockedWhen(savingChat),
+  // A first prompt is the person's words to a new chat, which is never the owner (`dc-voice-lock`).
+  'chats:create': lockedWhen(args => savingChat(args) || field(args, 'firstPrompt') !== undefined),
   // Queues a run and issues an `allowSave: true` orchestrator grant without `runCommand`.
   'chats:startOrchestrator': LOCKED,
   // Starts an `allowSave: true` orchestrator for the transfer.
@@ -189,7 +199,7 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'dm:pickFolder': OPEN,
   'dm:untrackFolder': OPEN,
   'dm:openTrackedFolder': OPEN,
-  // Human-only commands are refused in `runCommand` (rule 2).
+  // Human-only commands (rule 2) and the board writes in the person's voice (`VOICE_COMMANDS`) are refused in `runCommand`.
   'dm:command': OPEN,
   'dm:getGamedevPackVersion': OPEN,
   'dm:getMcpConfig': OPEN,
@@ -305,4 +315,29 @@ export function refusedWhileLocked(channel: string, args: readonly unknown[]): b
 /** A native confirmation that answers "not confirmed" without its dialog while desktop control is active (rule 3). */
 export function confirmUnlessLocked<A extends unknown[]>(locked: () => boolean, confirm: (...args: A) => Promise<boolean>): (...args: A) => Promise<boolean> {
   return (...args) => locked() ? Promise.resolve(false) : confirm(...args)
+}
+
+/**
+ * The `dm:command` writes that put words on the board as the person's own (`dc-voice-lock`): refused while locked, as
+ * no owner chat is their target.
+ */
+export const VOICE_COMMANDS: readonly string[] = ['addComment', 'createKanbanCard', 'updateKanbanCard', 'updatePlanDraft', 'savePlan']
+
+/** What the voice rule reads of desktop control: the lock, and this instance's owner chat. */
+export type VoiceLock = Pick<DesktopControl<unknown>, 'locked' | 'owner'>
+
+/**
+ * `dc-voice-lock` (GO-time choice 3: refuse): true when words in the person's voice to `chat` are refused, because
+ * desktop control is on in any instance and `chat` is not this instance's owner chat. A null `chat` (one not made yet)
+ * is never the owner.
+ */
+export function voiceRefused(lock: VoiceLock, chat: ChatRef | null): boolean {
+  if (!lock.locked()) return false
+  const owner = lock.owner()
+  return owner === null || chat === null || owner.chatId !== chat.id || owner.folder !== chat.folder
+}
+
+/** The refusal of a write `voiceRefused` or `VOICE_COMMANDS` stops. */
+export function desktopControlActive(): DomainError {
+  return new DomainError('desktop_control_active', DESKTOP_CONTROL_ACTIVE_MESSAGE)
 }
