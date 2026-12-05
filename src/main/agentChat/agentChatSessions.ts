@@ -5,6 +5,7 @@ import { inspectImageBytes } from '../../core/attachments/intake'
 import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
 import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
+import { chatPermissionModeSchema } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
@@ -23,6 +24,7 @@ import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeT
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { agentChatLaunch, type AgentChatLaunchSpec } from './agentChatLaunch'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
+import { acpInitLines, createAcpState, encodeAcpCommand, translateAcpLine, type AcpProtocolState } from './acpProtocol'
 import { claudeInitLines, claudeInputClipped, createClaudeProtocolState, encodeClaudeCommand, translateClaudeLine, type ClaudeProtocolState } from './claudeProtocol'
 import { codexInitLines, codexStderrDetail, createCodexProtocolState, encodeCodexCommand, translateCodexLine, type CodexProtocolState } from './codexProtocol'
 import { createOmpState, encodeOmpCommand, initLines, translateOmpLine, type OmpEvent, type OmpRequest, type OmpState } from './ompProtocol'
@@ -189,6 +191,11 @@ interface Entry {
   claude: ClaudeProtocolState
   omp: OmpState
   codex: CodexProtocolState
+  acp: AcpProtocolState
+  /** The ACP mode id an Antigravity launch asks for once its session answers (`applyAcpMode`); null for every other kind. */
+  acpMode: string | null
+  /** agy's own sign-in refusal (-32000) of this process, with its message: the process ends `signed_out` (`acpSignedOut`). */
+  signedOut?: string
   /** Main's own requests awaiting their reply: OMP ones by command id (`ompRequest`), Codex listings by `listing`. */
   requests: Map<string, { resolve(data: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; listing?: number }>
   grantIds: string[]
@@ -271,6 +278,9 @@ const repeat = (callback: () => void, ms: number): (() => void) => {
   return () => clearInterval(timer)
 }
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
+/** Finds a status event of `status` among a translator's events. */
+const isStatus = <S extends AgentChatSnapshot['status']>(status: S) =>
+  (event: OmpEvent): event is Extract<OmpEvent, { type: 'status' }> & { status: S } => event.type === 'status' && event.status === status
 /** How long main waits for a live OMP process to answer one of its own requests (`ompRequest`). */
 const OMP_REQUEST_TIMEOUT_MS = 15_000
 
@@ -294,6 +304,7 @@ function newEntry(chat: ChatRecord, previous?: Entry): Entry {
   for (const pending of [cancellation, ready, closed]) void pending.catch(() => undefined)
   return { chat, status: 'starting', queued: 0, turnActive: false, todos: previous?.todos ?? new Map(), protocol: 'claude', attention: '[]',
     claude: createClaudeProtocolState(), omp: createOmpState(`${randomUUID()}:`), codex: createCodexProtocolState(`${randomUUID()}:`),
+    acp: createAcpState(`${randomUUID()}:`), acpMode: null,
     requests: new Map(), grantIds: [], cancelled: false,
     cancellation, cancel, ready, admit, rejectReady, closed, completeClose, rejectClose, toolCalls: new Map(), toolImages: new Map(),
     // A restarted chat still waits for (and chains after) the old process's tool images, so deleteChat sees them land.
@@ -378,12 +389,24 @@ class SessionManager {
     const chat = this.chatFor(ref), entry = this.entries.get(chat.id)
     return mask({ items: this.deps.store.readTranscript(chat)?.items ?? [], status: entry?.status ?? 'exited',
       pending: entry?.prompts ? entry.prompts.snapshot() : null, queued: entry ? entry.queued : 0, surface: chat.surface ?? 'terminal',
-      todos: entry ? [...entry.todos].map(([threadId, phases]) => ({ threadId, phases })) : [], ...this.modelOf(chat, entry) })
+      todos: entry ? [...entry.todos].map(([threadId, phases]) => ({ threadId, phases })) : [], ...this.modelOf(chat, entry), ...this.modeOf(chat, entry) })
   }
   /** The chat's model and thinking level: as its live OMP session's last `get_state` reported them, else as its record keeps them. */
   private modelOf(chat: ChatRecord, entry: Entry | undefined): Required<Pick<AgentChatSnapshot, 'model' | 'thinking'>> {
     const live = entry?.process && entry.protocol === 'omp' ? entry.omp : null
     return { model: live?.model ?? chat.model, thinking: live?.thinking ?? chat.thinking ?? null }
+  }
+  /**
+   * An Antigravity chat's mode in effect: its live session's (agy's own mode id; null for one Dark Mechanicus does not
+   * know), or what its record asks for while no session is live. An unattended chat is unattended whatever agy reports:
+   * its argv flag approves. Nothing for every other kind.
+   */
+  private modeOf(chat: ChatRecord, entry: Entry | undefined): Pick<AgentChatSnapshot, 'mode'> {
+    if (this.deps.agentFor(chat.agent)?.kind !== 'antigravity') return {}
+    const asked = chat.permissionMode ?? 'auto'
+    if (asked === 'unattended' || entry?.process === undefined || entry.protocol !== 'antigravity' || !entry.acp.ready) return { mode: asked }
+    const live = chatPermissionModeSchema.safeParse(entry.acp.mode)
+    return { mode: live.success ? live.data : null }
   }
   attention(folder: string | null): AttentionItem[] {
     const live = [...this.entries.values()].filter(entry => entry.chat.folder === folder)
@@ -423,6 +446,7 @@ class SessionManager {
   private heldPrompts(entry: Entry): PendingPrompt[] {
     if (entry.protocol === 'claude') return [...entry.claude.pending.values()].map(held => held.prompt)
     if (entry.protocol === 'codex') return [...entry.codex.pending.values()].map(held => held.prompt)
+    if (entry.protocol === 'antigravity') return [...entry.acp.pending.values()].map(held => held.prompt)
     return entry.omp.pending.map(held => held.prompt)
   }
   private stampedPrompts(entry: Entry): PendingPrompt[] {
@@ -533,6 +557,7 @@ class SessionManager {
     entry.claude.pending.clear()
     entry.omp.pending = []
     entry.codex.pending.clear()
+    entry.acp.pending.clear()
     entry.prompts?.clear()
   }
   /** Fails every request still awaiting its reply: the process that would answer is exiting or stopped. */
@@ -703,7 +728,10 @@ class SessionManager {
   }
   private async pauseIfSignedOut(entry: Entry): Promise<void> {
     const chat = entry.chat
-    if (this.closing || entry.cancelled || chat.runId === undefined || chat.folder === null) return
+    if (this.closing || chat.runId === undefined || chat.folder === null) return
+    // agy's own sign-in refusal is proof enough, though the chat was stopped for it.
+    if (entry.signedOut !== undefined) { await this.pauseRun(chat.folder, chat.runId); return }
+    if (entry.cancelled) return
     const found = this.deps.agentFor(chat.agent)
     if (!found || found.kind === 'custom') return
     const auth = await this.deps.checkAuth(found.kind, await this.currentPath(found))
@@ -770,10 +798,9 @@ class SessionManager {
     entry.admit()
     entry.ending = (async () => {
       await this.revokeEntry(entry)
-      const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
+      const { status, detail } = this.exitStatus(entry, exit)
       if (entry.queued) this.emit(entry, { type: 'queued', count: 0 })
-      this.emit(entry, { type: 'status', status: entry.interruptFailure ? 'failed' : exit.code === 0 || entry.cancelled ? 'exited' : 'failed',
-        ...(entry.interruptFailure ? { detail: entry.interruptFailure } : detail ? { detail } : {}) })
+      this.emit(entry, { type: 'status', status, ...(detail ? { detail } : {}) })
     })()
     void entry.ending.then(entry.completeClose, entry.rejectClose)
     // Told once per process, after `ending` is set, so a listener already sees the chat not running.
@@ -783,6 +810,16 @@ class SessionManager {
     // Auth may require user/network time; it must never hold process shutdown open.
     void entry.ending.then(() => this.pauseIfSignedOut(entry)).catch(() => undefined)
     return entry.ending
+  }
+  /**
+   * The status an exit leaves: an interrupt that timed out fails, agy's sign-in refusal is `signed_out`, otherwise by
+   * exit code with the stderr tail (masked, at most 2 KiB; Codex's own detail rule).
+   */
+  private exitStatus(entry: Entry, exit: AgentProcessExit): { status: AgentChatSnapshot['status']; detail?: string } {
+    if (entry.interruptFailure) return { status: 'failed', detail: entry.interruptFailure }
+    if (entry.signedOut !== undefined) return { status: 'signed_out', detail: entry.signedOut }
+    const detail = entry.protocol === 'codex' ? codexStderrDetail(exit.stderr) : Buffer.from(mask(exit.stderr)).subarray(-2048).toString('utf8')
+    return { status: exit.code === 0 || entry.cancelled ? 'exited' : 'failed', detail }
   }
   private stopEntry(entry: Entry): Promise<void> {
     this.clearInterrupt(entry)
@@ -861,6 +898,57 @@ class SessionManager {
     if (failed?.type === 'status') entry.rejectReady(new Error(failed.detail ?? 'Codex refused to start the thread.'))
   }
   /**
+   * agy's replies owed (`lines`) are written at once. Once `session/new` or `session/resume` answered, its session id is
+   * the chat's stored session (a later start resumes it) and the chat's mode is applied; the start is admitted once no
+   * `session/set_mode` awaits its answer. agy's sign-in refusal ends the process `signed_out` (`acpSignedOut`).
+   */
+  private acpLine(entry: Entry, raw: string): void {
+    const wasReady = entry.acp.ready, wasTurn = entry.acp.turnActive
+    const result = translateAcpLine(raw, entry.acp, this.now())
+    entry.acp = result.state
+    this.write(entry, result.lines)
+    for (const event of result.events) this.emit(entry, event)
+    entry.prompts?.update(this.stampedPrompts(entry))
+    for (const claim of result.internalEvents) this.claim(entry, claim)
+    this.storeToolImages(entry, result.blobs)
+    // A Stop whose turn ended and let a queued prompt start reports busy, never idle: its deadline is met all the same.
+    if (wasTurn && result.events.some(isStatus('busy'))) this.clearInterrupt(entry)
+    const signedOut = result.events.find(isStatus('signed_out'))
+    if (signedOut) this.acpSignedOut(entry, signedOut.detail, wasReady)
+    else if (entry.acp.ready) this.acpReady(entry, wasReady)
+    else this.acpStartFailed(entry, result.events.find(isStatus('failed'))?.detail)
+  }
+  private acpReady(entry: Entry, wasReady: boolean): void {
+    const { sessionId } = entry.acp
+    if (sessionId !== null && sessionId !== entry.chat.sessionId) this.update(entry, { sessionId, sessionStarted: true })
+    if (!wasReady) this.applyAcpMode(entry)
+    if (![...entry.acp.sent.values()].some(sent => sent.method === 'session/set_mode')) entry.admit()
+  }
+  /** A start agy refused (any error but sign-in) fails; `detail` undefined: no failure yet. */
+  private acpStartFailed(entry: Entry, detail: string | undefined): void {
+    if (detail !== undefined) entry.rejectReady(new Error(detail))
+  }
+  /**
+   * The chat's mode once the session answers: `session/set_mode` only when it differs from the session's own and the
+   * session offers it. Otherwise (or when agy refuses it) the session keeps its own mode, which the snapshot reports.
+   */
+  private applyAcpMode(entry: Entry): void {
+    const wanted = entry.acpMode
+    if (wanted === null || entry.acp.mode === wanted || !entry.acp.modes.includes(wanted)) return
+    const encoded = encodeAcpCommand({ type: 'set_mode', modeId: wanted }, entry.acp, this.now())
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
+  }
+  /**
+   * agy refused for sign-in (-32000): its process ends with the chat `signed_out` (`exitStatus`) and its run is paused
+   * (`pauseIfSignedOut`). A start is admitted, so `runStart` ends the process and answers its snapshot.
+   */
+  private acpSignedOut(entry: Entry, detail: string | undefined, started: boolean): void {
+    entry.signedOut = detail ?? 'Antigravity needs you to sign in.'
+    if (!started) { entry.admit(); return }
+    void this.stopEntry(entry).catch(() => undefined) // stopEntry publishes a failed shutdown.
+  }
+  /**
    * Keeps each tool-result image in the chat's image store, in arrival order, then upserts its tool_call item (as last
    * shown) with the image. A blob the store refuses is dropped, and the item notes it.
    */
@@ -900,6 +988,7 @@ class SessionManager {
   /** One stdout line through the entry's translator; OMP and Claude report their session id in their state. */
   private translate(entry: Entry, raw: string): void {
     if (entry.protocol === 'codex') { this.codexLine(entry, raw); return }
+    if (entry.protocol === 'antigravity') { this.acpLine(entry, raw); return }
     if (entry.protocol === 'omp') this.ompLine(entry, raw)
     else this.claudeLine(entry, raw)
     const state = entry.protocol === 'omp' ? entry.omp : entry.claude
@@ -975,8 +1064,9 @@ class SessionManager {
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
-    // Codex needs no settings or extension files: its containment is on argv and its instructions go over the protocol.
-    if (entry.protocol === 'codex') return paths
+    // Codex and Antigravity need no settings or extension files: Codex's containment is on argv, and both take their
+    // instructions over the protocol.
+    if (entry.protocol === 'codex' || entry.protocol === 'antigravity') return paths
     return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
@@ -1021,13 +1111,19 @@ class SessionManager {
     const { agent, folder, repairCheckout, reach, paths, grant, firstMessage } = input
     const { chat } = entry, { deps } = this
     const found = paths.omp ? ompSessionId(paths.omp.sessionDir) : null
-    const cwd = repairCheckout ?? folder
-    // A Codex chat has started once a thread id is stored; that id is what a later launch resumes.
-    const sessionStarted = agent.kind === 'omp' ? found !== null : agent.kind === 'codex' ? chat.sessionId !== null
-      : chat.sessionId !== null && claudeSessionExists({ env: deps.env, platform: deps.platform, folder: cwd, sessionId: chat.sessionId })
+    const sessionStarted = this.sessionStarted(chat, agent, found, repairCheckout ?? folder)
     return agentChatLaunch({ chat: { ...chat, sessionId: found ?? chat.sessionId, sessionStarted, kickoffSent: chat.kickoffSent === true },
       agent, folder, grant, paths, platform: deps.platform, env: deps.env,
       newSessionId: deps.newSessionId ?? randomUUID, kickoff: firstMessage ?? null, reach, ...(repairCheckout === undefined ? {} : { repairCheckout }) })
+  }
+  /**
+   * Whether the launch resumes: OMP when its session directory holds a session; Codex and Antigravity once a session id
+   * is stored (that id is what a later launch resumes); Claude when its stored session's file exists in `cwd`.
+   */
+  private sessionStarted(chat: ChatRecord, agent: AgentView, found: string | null, cwd: string): boolean {
+    if (agent.kind === 'omp') return found !== null
+    if (agent.kind === 'codex' || agent.kind === 'antigravity') return chat.sessionId !== null
+    return chat.sessionId !== null && claudeSessionExists({ env: this.deps.env, platform: this.deps.platform, folder: cwd, sessionId: chat.sessionId })
   }
   private spawn(entry: Entry, spec: AgentChatLaunchSpec): void {
     entry.todos.clear()
@@ -1045,7 +1141,17 @@ class SessionManager {
       const init = codexInitLines(entry.codex, { clientVersion: this.deps.appVersion, thread: spec.codexThread })
       entry.codex = init.state
       this.write(entry, init.lines)
-    }
+    } else if (entry.protocol === 'antigravity') this.startAcp(entry, spec)
+  }
+  /** `initialize`, then on its answer `session/new` or `session/resume`; the chat's mode waits for the session's answer. */
+  private startAcp(entry: Entry, spec: AgentChatLaunchSpec): void {
+    if (!spec.acpSession) throw new Error('The Antigravity launch has no session parameters.')
+    const { mode, ...session } = spec.acpSession
+    // Unattended is agy's skip-permissions flag on argv; its session keeps agy's default mode.
+    entry.acpMode = mode === 'unattended' ? 'default' : mode
+    const init = acpInitLines(entry.acp, { clientVersion: this.deps.appVersion, agent: entry.chat.agent, session })
+    entry.acp = init.state
+    this.write(entry, init.lines)
   }
   private firstTurn(entry: Entry, firstMessage?: string): void {
     const { chat } = entry
@@ -1063,7 +1169,12 @@ class SessionManager {
       : encodeOmpCommand({ type: 'send', text, id: randomUUID(), ...sent }, entry.omp, this.now())
   }
   private writeTurn(entry: Entry, text: string, images: TurnImages = { refs: [], turn: [], paths: [] }): void {
-    if (entry.protocol === 'codex') { this.writeCodexTurn(entry, text, images); return }
+    if (entry.protocol === 'codex') this.writeCodexTurn(entry, text, images)
+    else if (entry.protocol === 'antigravity') this.writeAcpTurn(entry, text, images)
+    else this.writeCliTurn(entry, text, images)
+  }
+  /** An OMP or Claude turn: sent at once, and counted as queued while a turn runs or others wait (Claude reports its queue by its output). */
+  private writeCliTurn(entry: Entry, text: string, images: TurnImages): void {
     const queued = entry.turnActive || entry.queued > 0
     const encoded = this.encodeTurn(entry, text, images.turn)
     if (!encoded.lines.length) throw new Error('The agent did not initialize its input protocol.')
@@ -1085,6 +1196,20 @@ class SessionManager {
     this.write(entry, encoded.lines)
     entry.codex = encoded.state
     for (const event of encoded.events) this.emit(entry, withSentImages(event, images.refs))
+  }
+  /**
+   * Idle: the turn's `session/prompt`. Busy: queued by the translator and sent once the running turn ends, with `queued`
+   * counting it (decision D3: what agy does with a prompt mid-turn is unverified, so none is sent). The turn's
+   * user_message is stored at once, naming its images; their bytes go only to agy.
+   */
+  private writeAcpTurn(entry: Entry, text: string, images: TurnImages): void {
+    const id = `${entry.acp.namespace}user:${randomUUID()}`
+    const encoded = encodeAcpCommand({ type: 'send', id, text, ...(images.turn.length ? { images: images.turn } : {}) }, entry.acp, this.now())
+    if (!encoded.events.length) throw new DomainError('invalid_input', 'There is nothing to send.')
+    this.write(entry, encoded.lines)
+    entry.acp = encoded.state
+    this.emit(entry, withSentImages({ type: 'item', item: { kind: 'user_message', id, at: this.now(), text } }, images.refs))
+    for (const event of encoded.events) this.emit(entry, event)
   }
   private async bind(entry: Entry, generation: string): Promise<void> {
     const { chat } = entry
@@ -1136,10 +1261,16 @@ class SessionManager {
     this.spawn(entry, spec)
     await this.bind(entry, generation)
     await this.step(entry, entry.ready)
+    if (entry.signedOut !== undefined) return this.endSignedOut(entry)
     this.assertCurrent(entry)
     if (entry.ending) await entry.ending
     else this.launched(entry, firstMessage)
     return this.snapshot(chat)
+  }
+  /** A start agy refused for sign-in: its process is ended and its grant revoked, and the chat stays `signed_out`. */
+  private async endSignedOut(entry: Entry): Promise<StartResult> {
+    await this.stopEntry(entry)
+    return this.snapshot(entry.chat)
   }
   /** The started launch's first turn, then its `onLaunch` listeners. */
   private launched(entry: Entry, firstMessage?: string): void {
@@ -1246,18 +1377,22 @@ class SessionManager {
   private encodeAnswer(entry: Entry, input: AgentChatAnswer) {
     if (entry.protocol === 'claude') return encodeClaudeCommand({ type: 'answer', ...input }, entry.claude, this.now())
     if (entry.protocol === 'codex') return encodeCodexCommand({ type: 'answer', ...input }, entry.codex, this.now())
+    if (entry.protocol === 'antigravity') return encodeAcpCommand({ type: 'answer', ...input }, entry.acp, this.now())
     return encodeOmpCommand({ type: 'answer', id: randomUUID(), ...input }, entry.omp, this.now())
   }
   /** Keeps an encoded command's state as the entry's protocol state. */
-  private keepState(entry: Entry, state: ClaudeProtocolState | OmpState | CodexProtocolState): void {
+  private keepState(entry: Entry, state: ClaudeProtocolState | OmpState | CodexProtocolState | AcpProtocolState): void {
     if (entry.protocol === 'claude') entry.claude = state as ClaudeProtocolState
     else if (entry.protocol === 'codex') entry.codex = state as CodexProtocolState
+    else if (entry.protocol === 'antigravity') entry.acp = state as AcpProtocolState
     else entry.omp = state as OmpState
   }
   private encodeInterrupt(entry: Entry) {
     if (entry.protocol === 'claude') return encodeClaudeCommand({ type: 'interrupt', requestId: randomUUID() }, entry.claude, this.now())
     // Codex: `turn/interrupt` with the active turn id, or held until `turn/started` gives it.
     if (entry.protocol === 'codex') return encodeCodexCommand({ type: 'interrupt' }, entry.codex, this.now())
+    // Antigravity: every held request answered cancelled, then `session/cancel` when a turn runs.
+    if (entry.protocol === 'antigravity') return encodeAcpCommand({ type: 'interrupt' }, entry.acp, this.now())
     return encodeOmpCommand({ type: 'interrupt', id: randomUUID() }, entry.omp, this.now())
   }
   private clearInterrupt(entry: Entry): void {
@@ -1273,6 +1408,8 @@ class SessionManager {
     const encoded = this.encodeInterrupt(entry)
     this.write(entry, encoded.lines)
     this.keepState(entry, encoded.state)
+    // An ACP Stop answers its held requests cancelled: those decisions are recorded and the prompts withdrawn now.
+    if (entry.protocol === 'antigravity') this.withdrawAnswered(entry, encoded.events)
     entry.interruptTimer = setTimeout(() => {
       entry.interruptFailure = 'The agent did not end its turn within 5 seconds of interrupt.'
       this.emit(entry, { type: 'status', status: 'failed', detail: entry.interruptFailure })
@@ -1281,6 +1418,11 @@ class SessionManager {
       void this.stopEntry(entry).catch(() => undefined)
     }, 5000)
     entry.interruptTimer.unref()
+  }
+  /** Records a command's decisions (an ACP Stop's cancelled requests) and withdraws the prompts it answered. */
+  private withdrawAnswered(entry: Entry, events: readonly OmpEvent[]): void {
+    for (const event of events) this.emit(entry, event)
+    entry.prompts?.update(this.stampedPrompts(entry))
   }
   private guiBusy(chat: ChatRecord): boolean {
     if (this.startingEntries.has(chat.id)) return true

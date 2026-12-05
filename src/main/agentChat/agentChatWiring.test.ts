@@ -41,7 +41,7 @@ const TRUSTED = { sender: SENDER, senderFrame: { url: `${APP_URL}/`, parent: nul
 function app(
   dialog: (window: unknown, options: MessageBoxOptions) => Promise<{ response: number }> = async () => ({ response: 0 }),
   arbiterOverrides: Partial<ArbiterWiring> = {}, attentionOverrides: Partial<AgentChatAttention> = {},
-  { kind = 'claude', fixture }: { kind?: 'claude' | 'codex'; fixture?: string } = {}
+  { kind = 'claude', fixture }: { kind?: 'claude' | 'codex' | 'antigravity'; fixture?: string } = {}
 ) {
   // The rig builds the GUI manager; it reaches the terminals and the Magos gate only through what `wireAgentChats` hands its factory.
   let owned: AgentChatOwnerDeps | undefined
@@ -718,6 +718,28 @@ describe('agent chat wiring: a legacy terminal Codex chat switching to the GUI',
     await state.wiring.agentChats.start(chat)
     const frames = state.gui.writes.map(line => JSON.parse(line) as { method?: string })
     expect([frames.some(frame => frame.method === 'thread/start'), frames.some(frame => frame.method === 'thread/resume')]).toEqual([true, false])
+  })
+})
+
+describe('agent chat wiring: an Antigravity chat between the terminal and the GUI', () => {
+  it('switches a stopped terminal chat to the GUI without asking, and starts it over IPC on agy acp with its stored session', async () => {
+    const state = open(undefined, {}, {}, { kind: 'antigravity' })
+    const chat = state.gui.store.updateChat(state.terminalChat(), { sessionStarted: true, sessionId: 'session-0001' })
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.setSurface, surfaceRequest(state, chat))).toMatchObject({ ok: true, data: { surface: 'gui' } })
+    expect(state.showMessageBox).not.toHaveBeenCalled()
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.start, { folder: state.gui.repo, chatId: chat.id })).toMatchObject({ ok: true, data: { status: 'idle', mode: 'auto' } })
+    const frames = state.gui.writes.map(line => JSON.parse(line) as { method?: string; params?: { sessionId?: string } })
+    expect(frames.filter(frame => frame.method === 'session/resume').map(frame => frame.params!.sessionId)).toEqual(['session-0001'])
+    expect(frames.some(frame => frame.method === 'thread/start' || frame.method === 'session/new')).toBe(false)
+  })
+
+  it('asks with the plain stop dialog, never the new Codex thread one, for a started Antigravity chat', async () => {
+    const showMessageBox = vi.fn(async () => ({ response: 1 }))
+    const confirm = nativeTerminalStopConfirmation<unknown, unknown>({ windowFor: () => WINDOW, showMessageBox, agentKind: () => 'antigravity' })
+    const state = open(undefined, {}, {}, { kind: 'antigravity' })
+    const chat = state.gui.store.updateChat(state.terminalChat(), { sessionStarted: true })
+    expect(await confirm(SENDER, chat)).toBe(true)
+    expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(WINDOW, expect.objectContaining({ buttons: ['Cancel', 'Stop terminal and switch'] }))
   })
 })
 

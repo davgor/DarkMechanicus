@@ -6,6 +6,7 @@ import type { ChatRecord } from '../../shared/agents/chat'
 import { removeScratch } from '../../test/removeScratch'
 import { createChatStore, type ChatRef, type ChatStore, type NewChat } from '../agents/chatStore'
 import { agentChatRig } from './__mocks__/agentChatRig'
+import { createAgentChatSessions } from './agentChatSessions'
 import { restartMarkerHook, resumeAfterRestart, takeRestartMarker, writeRestartMarker } from './restartResume'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../resources/skitarii/extension/dmClient'
 import { dmClientDescriptorPath } from '../terminals/terminalFiles'
@@ -248,6 +249,41 @@ for (const kind of ['claude', 'omp'] as const) describe(`restart resume over the
     expect(r.store.getChat(magos)!.sessionId).toBe(session)
     expect(r.store.readTranscript(magos)!.items.filter(item => item.kind === 'user_message').map(item => item.text)).toEqual(['[slow]', TEXT])
   })
+})
+
+it('resumes an Antigravity GUI Magos live at the marker on its stored agy session with the restart text', async () => {
+  const r = agentChatRig('antigravity')
+  rigs.push(r)
+  const frames = join(r.root, 'agy-frames.jsonl')
+  r.env.FAKE_AGENT_CONTROL_LOG = frames
+  const magos = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'orchestrator', allowSave: false, runId: 'run-1', surface: 'gui', firstPrompt: 'Plan the run (turn_text)' })
+  await r.sessions.start(magos)
+  await eventually(() => r.sessions.snapshot(magos).status === 'idle' && r.store.getChat(magos)!.sessionId !== null)
+  const session = r.store.getChat(magos)!.sessionId
+  // The app quits with the Magos live: its process ends, the marker names it.
+  await r.sessions.dispose()
+  const sessions = createAgentChatSessions(r.deps)
+  const file = join(r.userData, 'agents', 'restart-resume.json'), logs: string[] = []
+  writeRestartMarker(file, { fromVersion: '0.83.0', writtenAt: new Date(NOW - 60_000).toISOString(), chats: [{ folder: r.repo, chatId: magos.id }] })
+  try {
+    await resumeAfterRestart({
+      file, version: '0.84.0', now: NOW, trackedFolder: folder => folder, store: r.store, runActive: async () => true, sessions,
+      log: { info: message => { logs.push(message) }, warn: message => { logs.push(message) } }
+    })
+    await eventually(() => sessions.snapshot(magos).status === 'idle')
+    expect(logs).toEqual([`Restart resume sent chat ${magos.id} the restart message.`])
+    const received = readFileSync(frames, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line) as { pid: number; frame: { method?: string; params?: { sessionId?: string; prompt?: unknown } } })
+    const pids = [...new Set(received.map(entry => entry.pid))]
+    expect(pids).toHaveLength(2)
+    const resumed = received.filter(entry => entry.pid === pids[1]).map(entry => entry.frame)
+    expect(resumed.map(frame => frame.method)).toEqual(['initialize', 'session/resume', 'session/set_mode', 'session/prompt'])
+    expect(resumed[1].params).toMatchObject({ sessionId: session })
+    expect(resumed[3].params).toEqual({ sessionId: session, prompt: [{ type: 'text', text: TEXT }] })
+    expect(r.store.getChat(magos)!.sessionId).toBe(session)
+    expect(r.store.readTranscript(magos)!.items.filter(item => item.kind === 'user_message').map(item => item.text)).toEqual(['Plan the run (turn_text)', TEXT])
+  } finally {
+    await sessions.dispose()
+  }
 })
 
 it('the resumed omp GUI Magos launches with its DM client descriptor in its env and on disk, bound to its grant’s generation (DM-1118)', async () => {
