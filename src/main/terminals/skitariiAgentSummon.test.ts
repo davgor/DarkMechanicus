@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachAgentSummon, summonText } from '../../../resources/skitarii/extension/agentSummon'
 import type { DmClientDeps } from '../../../resources/skitarii/extension/dmClient'
 import type { MailApi, MailContext, MailToolDefinition } from '../../../resources/skitarii/extension/messaging'
-import { writeDmClientDescriptor } from './terminalFiles'
+import { reachTargets } from '../agents/chatReach'
+import { writeDmClientDescriptor, writeWorldMailDescriptor } from './terminalFiles'
 
 const roots: string[] = []
 const servers: Server[] = []
@@ -37,7 +38,7 @@ function fakeHost(): { pi: MailApi; tools: MailToolDefinition[]; start: (kind: s
 }
 
 /** A launch whose control pipe answers every request with `answer(request)`, and the extension deps pointing at it. */
-async function launch(options: { summon: boolean; answer?: (request: Request) => unknown }): Promise<{ deps: DmClientDeps; requests: Request[] }> {
+async function launch(options: { summon: boolean; world?: boolean; answer?: (request: Request) => unknown }): Promise<{ deps: DmClientDeps; requests: Request[] }> {
   const root = mkdtempSync(join(tmpdir(), 'dm1233-summon-')); roots.push(root)
   const address = process.platform === 'win32' ? `\\\\.\\pipe\\dm1233-${crypto.randomUUID()}` : join(root, 'p')
   const requests: Request[] = []
@@ -53,8 +54,11 @@ async function launch(options: { summon: boolean; answer?: (request: Request) =>
   }); servers.push(server)
   await new Promise<void>(resolve => server.listen(address, resolve))
   const folder = join(root, 'repo')
-  const cli = { command: process.execPath, args: [join(root, 'cli.js'), '--repo', folder], env: { ELECTRON_RUN_AS_NODE: '1', DM_DESKTOP_PIPE: address } as Record<string, string> }
-  const path = await writeDmClientDescriptor({ userData: root, chatId: 'ch_main', generation: 'gen-1', folder, cli, platform: process.platform, summon: options.summon })
+  const args = options.world === true ? [join(root, 'cli.js')] : [join(root, 'cli.js'), '--repo', folder]
+  const cli = { command: process.execPath, args, env: { ELECTRON_RUN_AS_NODE: '1', DM_DESKTOP_PIPE: address } as Record<string, string> }
+  const base = { userData: root, chatId: 'ch_main', generation: 'gen-1', folder, cli, platform: process.platform, summon: options.summon }
+  const reach = reachTargets(join(root, 'agents', 'scratch', 'ch_main'), [join(folder, 'Alpha')])
+  const path = options.world === true ? await writeWorldMailDescriptor({ ...base, reach }) : await writeDmClientDescriptor(base)
   const deps: DmClientDeps = {
     env: { DM_SKITARII_CLIENT_DESCRIPTOR: path, DM_SESSION_TOKEN: 'fixture-grant' }, platform: process.platform,
     readFile: async file => readFileSync(file, 'utf8'), spawn: vi.fn()
@@ -68,7 +72,7 @@ describe('Skitarii extension: summon tools', () => {
   it('registers the five tools for the main agent of a chat that may summon, and each sends its operation with the token', async () => {
     const { deps, requests } = await launch({ summon: true })
     const host = fakeHost()
-    attachAgentSummon(host.pi, deps, true)
+    attachAgentSummon(host.pi, deps)
     await host.start('main')
     expect(host.tools.map(tool => tool.name)).toEqual(NAMES)
     const [summon, message, wait, stop, list] = host.tools as [MailToolDefinition, MailToolDefinition, MailToolDefinition, MailToolDefinition, MailToolDefinition]
@@ -89,7 +93,7 @@ describe('Skitarii extension: summon tools', () => {
   it('leaves out the model and effort the agent did not give', async () => {
     const { deps, requests } = await launch({ summon: true })
     const host = fakeHost()
-    attachAgentSummon(host.pi, deps, true)
+    attachAgentSummon(host.pi, deps)
     await host.start('main')
     await host.tools[0]!.execute('1', { host: 'omp', label: 'x', prompt: 'p', model: null })
     expect(requests[0]!.args).toEqual({ host: 'omp', label: 'x', prompt: 'p' })
@@ -101,20 +105,38 @@ describe('Skitarii extension: summon tools, who has them', () => {
   it('registers none for a subagent, and none when the descriptor does not allow summoning', async () => {
     const allowed = await launch({ summon: true })
     const sub = fakeHost()
-    attachAgentSummon(sub.pi, allowed.deps, true)
+    attachAgentSummon(sub.pi, allowed.deps)
     await sub.start('sub')
     expect(sub.tools).toEqual([])
     const refused = await launch({ summon: false })
     const child = fakeHost()
-    attachAgentSummon(child.pi, refused.deps, true)
+    attachAgentSummon(child.pi, refused.deps)
     await child.start('main')
     expect(child.tools).toEqual([])
+  })
+
+  it('registers the tools for a Forge World chat that may summon, and sends through the world descriptor\'s control address', async () => {
+    const { deps, requests } = await launch({ summon: true, world: true })
+    const host = fakeHost()
+    attachAgentSummon(host.pi, deps)
+    await host.start('main')
+    expect(host.tools.map(tool => tool.name)).toEqual(NAMES)
+    await host.tools[4]!.execute('1', {})
+    expect(requests.map(request => [request.op, request.token])).toEqual([['list_agents', 'fixture-grant']])
+  })
+
+  it('registers none for a Forge World chat that may not summon', async () => {
+    const { deps } = await launch({ summon: false, world: true })
+    const host = fakeHost()
+    attachAgentSummon(host.pi, deps)
+    await host.start('main')
+    expect(host.tools).toEqual([])
   })
 
   it('shows a refusal as its code and message, not a thrown error', async () => {
     const { deps } = await launch({ summon: true, answer: () => ({ ok: false, error: { code: 'capacity_exceeded', message: 'This chat already has the most summoned agents it may run.' } }) })
     const host = fakeHost()
-    attachAgentSummon(host.pi, deps, true)
+    attachAgentSummon(host.pi, deps)
     await host.start('main')
     const result = await host.tools[0]!.execute('1', { host: 'omp', label: 'x', prompt: 'p' })
     expect(result.isError).toBe(true)

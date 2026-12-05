@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor, type DmCallResult, type DmClientDeps } from './dmClient'
+import { parseWorldMailDescriptor } from './worldDmClient'
 import { inertJson, mailSupport, type MailApi, type MailContext, type MailToolDefinition, type ToolResult, type TypeBuilder } from './messaging'
 import { callControl, type ControlLimits } from './recoveryClient'
 
@@ -103,17 +104,20 @@ export function summonTools(deps: DmClientDeps, type: TypeBuilder): Tool[] {
 async function summonAllowed(deps: DmClientDeps): Promise<boolean> {
   const path = deps.env[DM_CLIENT_DESCRIPTOR_ENV]
   if (path === undefined || !isAbsolute(path)) return false
-  const parsed = parseDmClientDescriptor(path, await deps.readFile(path).catch(() => ''))
+  const text = await deps.readFile(path).catch(() => '')
+  const world = parseWorldMailDescriptor(path, text)
+  if (world !== null) return world.summon === true
+  const parsed = parseDmClientDescriptor(path, text)
   return parsed.ok && parsed.value.summon === true && parsed.value.cultRole === undefined
 }
 
 /**
- * Registers the five tools once (`own`: not a world member's launch), in the chat's main agent, when its descriptor says it may summon: a summoned chat,
+ * Registers the five tools once, in the chat's main agent, when its descriptor says it may summon: a summoned chat,
  * a cult member and every subagent get none.
  */
-export function attachAgentSummon(pi: MailApi, deps: DmClientDeps, own: boolean): void {
+export function attachAgentSummon(pi: MailApi, deps: DmClientDeps): void {
   const support = mailSupport(pi)
-  if (!own || !support.ok) return
+  if (!support.ok) return
   let done = false
   pi.on('session_start', async (_event, ctx: MailContext) => {
     if (done || ctx.agent?.kind !== 'main') return

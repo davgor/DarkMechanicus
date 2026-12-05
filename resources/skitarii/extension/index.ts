@@ -151,6 +151,6 @@ export default async function skitariiExtension(pi: OmpApi): Promise<void> {
   if (world === null) attachCultControl(pi, PROCESS_TIMERS, process.env)
   const status = cult === undefined ? null : cultStatusWriter(process.env)
   if (status !== null) attachCultStatus(pi, status)
-  attachAgentSummon(pi, deps, world === null)
+  attachAgentSummon(pi, deps)
   attachDmClient(pi, client)
 }

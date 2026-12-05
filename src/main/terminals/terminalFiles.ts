@@ -332,15 +332,17 @@ export async function writeRecoveryClientDescriptor(options: Pick<DmClientOption
 
 /** Each world route keeps its own folder pin and token file; no grant is copied into the descriptor. */
 export async function writeWorldMailDescriptor(options: DmClientOptions & { reach: readonly ReachTarget[] }): Promise<string> {
+  const { summon, ...member } = options
   const path = dmClientDescriptorPath(options.userData, options.chatId, options.generation)
   const descriptor: WorldMailDescriptor = {
     version: 1, kind: 'forge-world', chatId: options.chatId, generation: options.generation, folder: options.folder,
     routes: options.reach.map(target => ({
       project: posix.basename(target.folder.replaceAll('\\', '/')),
       tokenFile: target.tokenFile,
-      descriptor: dmClientDescriptor({ ...options, folder: target.folder, cli: { ...options.cli, args: [...options.cli.args, '--repo', target.folder] } }),
+      descriptor: dmClientDescriptor({ ...member, folder: target.folder, cli: { ...options.cli, args: [...options.cli.args, '--repo', target.folder] } }),
     })),
     ...(options.cli.env.DM_DESKTOP_PIPE === undefined ? {} : { recoveryAddress: options.cli.env.DM_DESKTOP_PIPE }),
+    ...(summon === true ? { summon: true as const } : {}),
   }
   const earlier = await readdir(dirname(path)).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -392,6 +394,11 @@ export function launchHasMailbox(kind: AgentView['kind'], chatFolder: string | n
   return kind === 'antigravity' ? reach === undefined : kind === 'omp' && (reach === undefined || chatFolder !== null)
 }
 
+/** A chat that no one summoned and that is no cult member may summon agents on other hosts. */
+function mayEverSummon(options: Pick<LaunchDmClientOptions, 'cultRole' | 'parentChatId'>): boolean {
+  return options.cultRole === undefined && options.parentChatId === undefined
+}
+
 /**
  * The one descriptor rule of every OMP launch: a world launch (a tracked chat with reach) gets the world-mail
  * descriptor; a grant bound to a mailbox gets the full DM client; no mailbox but a desktop pipe gets the recovery-only
@@ -406,12 +413,11 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {
-    return writeWorldMailDescriptor({ userData, chatId, generation, folder, cli, platform, reach: options.reach })
+    return writeWorldMailDescriptor({ userData, chatId, generation, folder, cli, platform, reach: options.reach, summon: mayEverSummon(options) })
   }
   const address = cli.env['DM_DESKTOP_PIPE']
   if (options.endpointId === null) {
     return address === undefined ? null : writeRecoveryClientDescriptor({ userData, chatId, generation, address })
   }
-  const summon = options.cultRole === undefined && options.parentChatId === undefined
-  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, summon, ...cultRole })
+  return writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, summon: mayEverSummon(options), ...cultRole })
 }

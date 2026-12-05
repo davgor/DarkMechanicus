@@ -415,6 +415,9 @@ describe('writeLaunchDmClient: the one descriptor rule of terminal and GUI launc
     expect(await summon({})).toBe(true)
     expect(await summon({ parentChatId: 'ch_parent' })).toBeUndefined()
     expect(await summon({ cultRole: 'acolyte' })).toBeUndefined()
+    const cli = { ...facts(shared).cli, args: [cliFor(FOLDER).args[0]!] }
+    expect(await summon({ reach, cli })).toBe(true)
+    expect(await summon({ reach, cli, parentChatId: 'ch_parent' })).toBeUndefined()
   })
 
   it('writes the recovery-only descriptor with no mailbox but a desktop pipe, and none with neither', async () => {
@@ -432,7 +435,7 @@ describe('writeLaunchDmClient: the one descriptor rule of terminal and GUI launc
     // A launch with reach runs the project-less dm invocation: each route pins its own folder.
     const cli = { ...facts(shared).cli, args: [cliFor(FOLDER).args[0]!] }
     const world = await writeLaunchDmClient(facts(shared, { reach, endpointId: null, cli }))
-    const expected = await writeWorldMailDescriptor({ userData: direct, chatId: 'ch_1', generation: 'gen-1', folder: FOLDER, cli, platform: 'win32', reach })
+    const expected = await writeWorldMailDescriptor({ userData: direct, chatId: 'ch_1', generation: 'gen-1', folder: FOLDER, cli, platform: 'win32', reach, summon: true })
     expect(readFileSync(world!, 'utf8')).toBe(readFileSync(expected, 'utf8'))
     expect(JSON.parse(readFileSync(world!, 'utf8'))).toMatchObject({ kind: 'forge-world', recoveryAddress: PIPE })
     const projectless = await writeLaunchDmClient(facts(shared, { chatFolder: null, reach, endpointId: null, generation: 'gen-2' }))
