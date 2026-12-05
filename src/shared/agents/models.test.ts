@@ -6,7 +6,7 @@ import { agentModels, antigravityModelId, chatModelCatalog, antigravityModelOpti
 
 describe('agentModels', () => {
   it('leaves a new Antigravity chat on the model agy picks, as Codex does, while its chats get the model chip', () => {
-    expect(agentModels('antigravity')).toEqual({ kind: 'cli' })
+    expect(agentModels('antigravity')).toEqual({ kind: 'catalog' })
     expect(chatModelCatalog('antigravity')).toBe('antigravity')
     expect([chatModelCatalog('omp'), chatModelCatalog('codex'), chatModelCatalog('claude'), chatModelCatalog(undefined)]).toEqual(['omp', 'codex', null, null])
   })

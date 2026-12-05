@@ -97,7 +97,7 @@ describe('AgentChoice', () => {
 function model(models: AgentModels, value = '', valid = true): string[] {
   const changes: string[] = []
   const choice: AgentModelChoice = {
-    agent: 'claude', models, value, model: value === '' ? null : value, thinking: null, valid,
+    agent: 'claude', models, catalog: null, value, model: value === '' ? null : value, thinking: null, valid,
     chooseAgent: () => undefined, chooseModel: (next) => { changes.push(next) }
   }
   render(<ModelChoice choice={choice} folder={null} />)

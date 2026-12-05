@@ -532,13 +532,14 @@ interface FirstPromptRequest {
 
 /**
  * The first-prompt popup; Start creates the chat (in its folder, as the chosen role, or project-less) and opens it. A
- * Skitarii agent's folder chat also asks for its model and effort from the OMP catalog.
+ * Skitarii or Antigravity agent's folder chat also asks for its model and effort from its catalog.
  */
 function FirstPromptHost({ shell, request, onClose }: { shell: ShellModel; request: FirstPromptRequest; onClose(): void }): JSX.Element {
   const { actions } = shell
   const { folder, agent } = request
-  const catalog = folder !== null && shell.agents.agents.some((candidate) => candidate.id === agent && candidate.kind === 'omp')
-    ? { folder: folder.path, agent }
+  const kind = shell.agents.agents.find((candidate) => candidate.id === agent)?.kind
+  const catalog = folder !== null && (kind === 'omp' || kind === 'antigravity')
+    ? { folder: folder.path, agent, source: kind }
     : undefined
   return (
     <FirstPromptDialog
