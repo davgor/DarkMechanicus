@@ -71,6 +71,9 @@ const FORGE_RECOVERY = [
 // bare connection open (constructor, first statement, close) takes about 2.4 ms alone but about 10.6 ms while the other
 // files load the filesystem in parallel, which put the test past its 15 s timeout. It runs alone, after the others.
 const MAIL_POLL_LOAD = ['src/core/commands/agentMail.test.ts']
+// The real hook helper takes the session's one desktop-control mutex (`Local\DarkMechanicus.DesktopControl`), so two of
+// these files running at once would refuse each other's helpers. They run one at a time, after the others.
+const DESKTOP_MUTEX = ['src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts']
 
 export default defineConfig({
   test: {
@@ -81,7 +84,7 @@ export default defineConfig({
           ...shared,
           name: 'unit',
           include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.mjs'],
-          exclude: [...configDefaults.exclude, ...GIT_HEAVY, ...FORGE_RECOVERY, ...MAIL_POLL_LOAD],
+          exclude: [...configDefaults.exclude, ...GIT_HEAVY, ...FORGE_RECOVERY, ...MAIL_POLL_LOAD, ...DESKTOP_MUTEX],
           // The agent launch tests are all in this group: a cold Windows runner's first launch is paid once, before them.
           globalSetup: [...shared.globalSetup, 'src/test/warmAgentJob.ts']
         }
@@ -114,6 +117,16 @@ export default defineConfig({
           include: MAIL_POLL_LOAD,
           maxWorkers: 1,
           sequence: { groupOrder: 3 }
+        }
+      },
+      {
+        define,
+        test: {
+          ...shared,
+          name: 'desktop-mutex',
+          include: DESKTOP_MUTEX,
+          maxWorkers: 1,
+          sequence: { groupOrder: 4 }
         }
       }
     ],

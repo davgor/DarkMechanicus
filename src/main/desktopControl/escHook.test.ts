@@ -3,8 +3,8 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  HEARTBEAT_LIMIT_MS, PING_LIMIT_MS, createEscWatchdog, escHookCommand, parseHookLine, startEscHook, type EscHookLine,
-  type EscKill
+  DESKTOP_CONTROL_MUTEX, EscHookAlreadyOwnedError, HEARTBEAT_LIMIT_MS, PING_LIMIT_MS, createEscWatchdog, escHookCommand,
+  parseHookLine, startEscHook, type EscHookLine, type EscKill
 } from './escHook'
 
 const HB: EscHookLine = { type: 'hb', n: 1 }
@@ -19,6 +19,9 @@ function scriptOf(args: string[]): string {
 
 describe('parseHookLine', () => {
   it('reads each helper line', () => {
+    expect(parseHookLine('{"type":"mutex","state":"owned","abandoned":true,"qpcNs":1}')).toEqual({ type: 'mutex', state: 'owned', abandoned: true })
+    expect(parseHookLine('{"type":"mutex","state":"already-owned","abandoned":false}'))
+      .toEqual({ type: 'mutex', state: 'already-owned', abandoned: false })
     expect(parseHookLine('{"type":"ready","pid":7,"hook":true,"error":0,"qpcNs":1}')).toEqual({ type: 'ready', pid: 7, hook: true, error: 0 })
     expect(parseHookLine('{"type":"key","vk":27,"down":true,"injected":false,"lowerIl":false,"own":false,"kind":0,"qpcNs":5}'))
       .toEqual(PHYSICAL_ESC)
@@ -33,7 +36,8 @@ describe('parseHookLine', () => {
       '{"type":"ready","pid":7,"hook":"yes","error":0}',
       '{"type":"key","vk":27,"down":true,"lowerIl":false,"own":false,"kind":0}',
       '{"type":"key","vk":"27","down":true,"injected":false,"lowerIl":false,"own":false,"kind":0}',
-      '{"type":"hb"}', '{"type":"sent","kind":1,"vk":232}', '{"type":"exit","why":3}'
+      '{"type":"hb"}', '{"type":"sent","kind":1,"vk":232}', '{"type":"exit","why":3}',
+      '{"type":"mutex","state":"mine","abandoned":false}', '{"type":"mutex","state":"owned"}'
     ]) {
       expect(parseHookLine(text), text).toBeNull()
     }
@@ -182,7 +186,14 @@ function fakeHelper(): FakeHelper {
   }
 }
 
+const OWNED: EscHookLine = { type: 'mutex', state: 'owned', abandoned: false }
 const READY = { type: 'ready', pid: 4242, hook: true, error: 0 } as const
+
+/** The helper's first two lines once it owns the mutex and has installed the hook. */
+async function ready(helper: FakeHelper): Promise<void> {
+  await helper.line(OWNED)
+  await helper.line(READY)
+}
 
 function startWith(helper: FakeHelper, kills: EscKill[]) {
   return startEscHook({ onKill: (kill) => kills.push(kill), now: () => Date.now(), parentPid: 99, spawnHelper: () => helper.child })
@@ -198,10 +209,13 @@ describe('startEscHook start and ping loss', () => {
     const starting = startEscHook({ onKill: () => {}, parentPid: 99, spawnHelper })
     await helper.line('Add-Type output that is not JSON')
     await helper.line(HB)
+    await helper.line(OWNED)
     await helper.line(READY)
     const hook = await starting
     expect(hook.pid).toBe(4242)
     expect(scriptOf(spawnHelper.mock.calls[0][1])).toContain('[DmEscHook]::Run(99, 250, 1000)')
+    expect(scriptOf(spawnHelper.mock.calls[0][1])).toContain(`new Mutex(false, @"${DESKTOP_CONTROL_MUTEX}")`)
+    expect(DESKTOP_CONTROL_MUTEX).toBe('Local\\DarkMechanicus.DesktopControl')
     await hook.stop()
   })
 
@@ -210,7 +224,7 @@ describe('startEscHook start and ping loss', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     await starting
     const start = Date.now()
     await helper.line(PING)
@@ -233,7 +247,7 @@ describe('startEscHook heartbeat loss and Escape', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     await starting
     vi.advanceTimersByTime(HEARTBEAT_LIMIT_MS)
     expect(kills).toEqual([])
@@ -245,7 +259,7 @@ describe('startEscHook heartbeat loss and Escape', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     const hook = await starting
     const seen: EscHookLine[] = []
     const unsubscribe = hook.onLine((line) => seen.push(line))
@@ -268,7 +282,7 @@ describe('startEscHook exit and stop', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     const hook = await starting
     helper.exit()
     expect(kills.map((kill) => kill.reason)).toEqual(['hook-exited'])
@@ -281,7 +295,7 @@ describe('startEscHook exit and stop', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     await starting
     await helper.line({ type: 'exit', why: 'parent-exited' })
     expect(kills.map((kill) => kill.reason)).toEqual(['hook-exited'])
@@ -292,7 +306,7 @@ describe('startEscHook exit and stop', () => {
     const helper = fakeHelper()
     const kills: EscKill[] = []
     const starting = startWith(helper, kills)
-    await helper.line(READY)
+    await ready(helper)
     const hook = await starting
     const stopped = hook.stop()
     await new Promise((done) => { setImmediate(done) })
@@ -311,6 +325,7 @@ describe('startEscHook readiness failures', () => {
     const helper = fakeHelper()
     const starting = startWith(helper, [])
     const rejected = expect(starting).rejects.toThrow('could not install the hook (error 5)')
+    await helper.line(OWNED)
     await helper.line({ ...READY, hook: false, error: 5 })
     await rejected
     expect(helper.kill).toHaveBeenCalledTimes(1)
@@ -339,5 +354,27 @@ describe('startEscHook readiness failures', () => {
     await expect(starting).rejects.toThrow('sent no ready line')
     expect(helper.kill).toHaveBeenCalledTimes(1)
     expect(kills).toEqual([])
+  })
+})
+
+describe('startEscHook mutex ownership', () => {
+  it('rejects with EscHookAlreadyOwnedError when another process holds the mutex', async () => {
+    const helper = fakeHelper()
+    const kills: EscKill[] = []
+    const starting = startWith(helper, kills)
+    const rejected = expect(starting).rejects.toBeInstanceOf(EscHookAlreadyOwnedError)
+    await helper.line({ type: 'mutex', state: 'already-owned', abandoned: false })
+    await rejected
+    helper.exit()
+    expect(kills).toEqual([])
+  })
+
+  it('rejects a ready line that no owned mutex line preceded', async () => {
+    const helper = fakeHelper()
+    const starting = startWith(helper, [])
+    const rejected = expect(starting).rejects.toThrow('without owning the desktop-control mutex')
+    await helper.line(READY)
+    await rejected
+    expect(helper.kill).toHaveBeenCalledTimes(1)
   })
 })
