@@ -1815,6 +1815,7 @@ const agentStates: Record<string, StateDef> = {
       await openAgentTab()
       await until(() => $('.ats-tab.is-active [aria-label="Magos"]'), 'the selected Magos tab')
       await until(() => $('aside.rr.glass[data-collapsed="false"]') && $('.agent-prompt.glass[role="alertdialog"]'), 'the open glass rail and docked approval card')
+      await floorSettled('section.eap')
     }
   },
   'question-multi': {
@@ -1828,6 +1829,8 @@ const agentStates: Record<string, StateDef> = {
           .find((row) => text(row.querySelector('.agent-prompt-check-label')) === label)?.querySelector('input') ?? null, `the ${label} checkbox`))
       }
       await until(() => text($('.agent-prompt-count')) === '2 selected', '2 selected')
+      // The floor band re-measures once the card docks (DM-1064's transcript height is read beside the settled card).
+      await floorSettled('section.eap')
     }
   },
   'question-form': {
@@ -2637,6 +2640,21 @@ function boxInside(inner: DOMRect, outer: DOMRect): boolean {
   return inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1 && inner.left >= outer.left - 1 && inner.right <= outer.right + 1
 }
 
+/** Whether `element` lies wholly inside `within` and inside the window. */
+function shownIn(element: HTMLElement, within: HTMLElement): boolean {
+  const box = element.getBoundingClientRect()
+  return boxInside(box, within.getBoundingClientRect()) && boxInside(box, new DOMRect(0, 0, window.innerWidth, window.innerHeight))
+}
+
+/** The height of the transcript beside a docked card and the minimum it declares (`--agent-transcript-min`). */
+function transcriptBeside(card: HTMLElement | null): { transcriptHeight: number | null; transcriptMin: number | null } {
+  const transcript = card?.closest('.agent-chat')?.querySelector<HTMLElement>('.agent-chat-scroll') ?? null
+  return {
+    transcriptHeight: transcript === null ? null : Math.round(transcript.getBoundingClientRect().height),
+    transcriptMin: transcript === null ? null : parseFloat(getComputedStyle(transcript).getPropertyValue('--agent-transcript-min'))
+  }
+}
+
 /**
  * Which checked options and whether Submit show in the card, and the transcript's height beside it against its minimum.
  * The scrolling list is a form's fields, else a multi question's options.
@@ -2645,15 +2663,31 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
   const list = form.querySelector<HTMLElement>('.agent-prompt-fields, .agent-prompt-choices')
   const card = form.closest<HTMLElement>('.agent-prompt')
-  const transcript = card?.closest('.agent-chat')?.querySelector<HTMLElement>('.agent-chat-scroll') ?? null
-  const viewport = new DOMRect(0, 0, window.innerWidth, window.innerHeight)
-  const shown = (element: HTMLElement, within: HTMLElement): boolean =>
-    boxInside(element.getBoundingClientRect(), within.getBoundingClientRect()) && boxInside(element.getBoundingClientRect(), viewport)
   return {
-    checkedInView: list === null ? [] : checkedRows.filter((row) => shown(row, list)).map((row) => text(row.querySelector('.agent-prompt-check-label'))),
-    submitInView: submit === null || card === null ? null : shown(submit, card),
-    transcriptHeight: transcript === null ? null : Math.round(transcript.getBoundingClientRect().height),
-    transcriptMin: transcript === null ? null : parseFloat(getComputedStyle(transcript).getPropertyValue('--agent-transcript-min'))
+    checkedInView: list === null ? [] : checkedRows.filter((row) => shownIn(row, list)).map((row) => text(row.querySelector('.agent-prompt-check-label'))),
+    submitInView: submit === null || card === null ? null : shownIn(submit, card),
+    ...transcriptBeside(card)
+  }
+}
+
+/**
+ * The prompt card docked under the transcript (DM-1064), whatever it asks: its kind (`approval`, `single`, `multi` or
+ * `form`), its height, whether its answer is in view in the card and the window (Submit, or every answer button of an
+ * approval), the transcript's height beside it against its declared minimum, and the window's size; null without one.
+ */
+function dockedCardObservations(): Record<string, unknown> | null {
+  const card = $('.agent-chat-main > .agent-prompt[role="alertdialog"]')
+  if (card === null) return null
+  const answers = [...card.querySelectorAll<HTMLElement>('button[type="submit"], .agent-prompt-options > button')]
+  const kind = card.classList.contains('agent-prompt-multi-card') ? 'multi' : card.classList.contains('agent-prompt-form-card') ? 'form'
+    : $('.agent-prompt-single', card) !== null ? 'single' : 'approval'
+  return {
+    kind,
+    cardHeight: Math.round(card.getBoundingClientRect().height),
+    answers: answers.map(text),
+    submitInView: answers.length > 0 && answers.every((answer) => shownIn(answer, card)),
+    ...transcriptBeside(card),
+    viewport: { width: window.innerWidth, height: window.innerHeight }
   }
 }
 
@@ -3386,7 +3420,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
-    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(),
+    questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(), dockedCard: dockedCardObservations(),
     approvalRecord: text($('.chat-approval-card')),
     glass: glassObservations(),
     rolePicker: rolePickerObservations(), agentChoice: agentChoiceObservations(),

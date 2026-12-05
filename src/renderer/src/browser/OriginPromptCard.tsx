@@ -121,7 +121,7 @@ function Card({ pending, ownerLabel, decide }: {
   return (
     <section className="agent-prompt origin-prompt glass" role="alertdialog" aria-label={pending.origin} aria-busy={busy}>
       <h3>{asker(pending, ownerLabel)} <span className="origin-prompt-origin">{pending.origin}</span></h3>
-      {detail !== null && <p className="agent-prompt-detail">{detail}</p>}
+      {detail !== null && <p className="agent-prompt-detail agent-prompt-body">{detail}</p>}
       {error !== null && <p className="agent-prompt-error" role="alert">{error}</p>}
       <div className="agent-prompt-options">
         {DECISIONS.map(({ decision, label }) => (

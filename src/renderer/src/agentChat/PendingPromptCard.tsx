@@ -44,9 +44,7 @@ function ReadOnlyPrompt({ prompt }: { prompt: PendingPrompt }): JSX.Element {
     <section className="agent-prompt agent-prompt-readonly glass" role="region" aria-label={title}>
       <Progress prompt={prompt} />
       <h3>{title}</h3>
-      {prompt.tool && <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p>}
-      <Detail text={prompt.detail} />
-      <Arbitration prompt={prompt} />
+      <Notes prompt={prompt} />
     </section>
   )
 }
@@ -97,6 +95,18 @@ function Detail({ text }: { text: string }): JSX.Element | null {
   return text ? <p className="agent-prompt-detail">{clip(text, 600)}</p> : null
 }
 
+function Tool({ prompt }: { prompt: PendingPrompt }): JSX.Element | null {
+  return prompt.tool ? <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p> : null
+}
+
+/**
+ * An approval's, single question's or read-only card's notes under its heading: its tool, detail and arbitration. They
+ * are the part that scrolls when the docked card yields to the transcript's minimum height, so its answer stays whole.
+ */
+function Notes({ prompt }: { prompt: PendingPrompt }): JSX.Element {
+  return <div className="agent-prompt-body"><Tool prompt={prompt} /><Detail text={prompt.detail} /><Arbitration prompt={prompt} /></div>
+}
+
 function Prompt({ prompt, answer }: { prompt: PendingPrompt; answer: NonNullable<Props['answer']> }): JSX.Element {
   const { busy, notice, closed, submit } = useAnswer(prompt, answer)
   if (closed) return <p className="agent-prompt-notice" role="status">{notice}</p>
@@ -122,10 +132,7 @@ function ChoiceCard({ prompt, title, busy, notice, submit }: CardProps): JSX.Ele
   return (
     <section className={multi ? 'agent-prompt agent-prompt-multi-card glass-strong' : 'agent-prompt glass'} role="alertdialog"
       aria-label={title} aria-busy={busy}>
-      {!multi && <><Progress prompt={prompt} /><h3>{title}</h3></>}
-      {prompt.tool && <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p>}
-      {!multi && <Detail text={prompt.detail} />}
-      <Arbitration prompt={prompt} />
+      {multi ? <><Tool prompt={prompt} /><Arbitration prompt={prompt} /></> : <><Progress prompt={prompt} /><h3>{title}</h3><Notes prompt={prompt} /></>}
       {notice && <p className="agent-prompt-error" role="alert">{notice}</p>}
       {multi
         ? <MultiChoice prompt={prompt} title={title} choices={choices} freeText={freeText} busy={busy} submit={submit} />
@@ -326,7 +333,7 @@ function FormCard({ prompt, fields, title, busy, notice, submit }: FormProps): J
     <section className="agent-prompt agent-prompt-form-card glass-strong" role="alertdialog" aria-label={title} aria-busy={busy}>
       {/* A one-question form's legend already asks it; the heading would only repeat it. */}
       {(fields.length > 1 || fields[0].title !== prompt.title) && <h3>{title}</h3>}
-      {prompt.tool && <p className="agent-prompt-tool">Tool: {clip(prompt.tool.name, 120)}</p>}
+      <Tool prompt={prompt} />
       <Detail text={prompt.detail} />
       <Arbitration prompt={prompt} />
       {notice && <p className="agent-prompt-error" role="alert">{notice}</p>}

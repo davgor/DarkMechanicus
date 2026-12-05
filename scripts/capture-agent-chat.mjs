@@ -53,13 +53,16 @@ export const CODEX_MODEL_CAPTURES = Object.freeze(['codex-model-picker', 'codex-
  * DM-1100's `codex-model-picker`.
  */
 export const CODEX_CHAT_CAPTURES = Object.freeze(['codex-transcript', 'codex-approval', 'codex-question'])
-/** Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width. */
+/**
+ * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
+ * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
+ */
 export const STATES = Object.freeze([
   'graph', 'header-long', 'agent-empty', 'agent-streaming', 'agent-tool', 'agent-approval', 'agent-worker', 'agent-legacy-thread',
   'agent-tree', 'rail-collapsed', 'landing-notification', 'landing-activity', 'chat-rail', 'chat-rail-collapsed', 'agent-todos',
   'agent-todos-collapsed', 'agent-stalled', 'agent-changes', 'agent-approval-named', 'agent-magos-decided', 'agent-needs-you',
   'agent-planners', 'chat-rail-legacy', 'chat-watch-only',
-  'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
+  'agent-glass-1024', 'agent-glass-1440', 'agent-glass-solid', 'epic-agent-glass', 'epic-agent-glass-1024', 'epic-agent-glass-1440',
   'agent-composer-1024', 'agent-composer-1440', 'chat-images', 'agent-role-picker-1024', 'agent-role-picker-1440',
   'epic-agent-picker', 'new-chat-picker', 'question-multi', 'question-form-1024', 'question-form-1440', 'question-checklist-long-1024',
   'question-checklist-long-1440', 'question-radio-list-1024', 'question-radio-list-1440', 'question-single-1024', 'question-single-1440',
@@ -235,6 +238,22 @@ const GLASS_STAGE_CHECKS = [
     (o) => JSON.stringify([o.railWidth, o.railRightOfStage])],
   ...GLASS_PANES.map(([key, name]) => [`${name} is frosted glass (a blur, alpha 0.72 or less) and reports its alpha`,
     (o) => frosted(o.glass?.[key]) && reportsAlpha(o.glass[key]), (o) => JSON.stringify(o.glass?.[key])])
+]
+/**
+ * The transcript's least height beside a docked prompt card, in px: agentChat.css's `--agent-transcript-min` (DM-1064).
+ * Four transcript lines inside the pane's 20 px padding (96 px held two), and the most on the 8 px grid that keeps
+ * every docked card's own acceptance: question-multi's two checked options at 1280x800 and question-form's first
+ * question with both its defaults at 1024x768.
+ */
+export const TRANSCRIPT_MIN_PX = 128
+/**
+ * A docked question or approval card (DM-1064): the transcript beside it keeps `TRANSCRIPT_MIN_PX` (and declares that
+ * minimum), and the card's answer, its Submit or every approval button, shows inside the card and the window.
+ */
+const DOCKED_CARD_CHECKS = [
+  [`the transcript keeps at least its ${TRANSCRIPT_MIN_PX} px minimum beside the docked card`, (o) => o.dockedCard?.transcriptMin === TRANSCRIPT_MIN_PX
+    && o.dockedCard.transcriptHeight >= TRANSCRIPT_MIN_PX, (o) => JSON.stringify(o.dockedCard)],
+  ['Submit in view', (o) => o.dockedCard?.submitInView === true, (o) => JSON.stringify(o.dockedCard)]
 ]
 /** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
 export const VISIBLE_SHARE = 0.5
@@ -824,7 +843,8 @@ const STATE_CHECKS = {
     ['the Magos tab is selected and joined to the glass header', (o) => matches(o.agentTabs?.tabs?.find((tab) => tab.selected)?.name, /^Magos(?:,|$)/)
       && o.agentTabs.activeJoined === true, (o) => JSON.stringify(o.agentTabs)],
     ['the docked approval card is frosted glass', (o) => matches(o.cardHeading, /wants to run/) && frosted(o.glass?.card),
-      (o) => JSON.stringify(o.glass?.card)]
+      (o) => JSON.stringify(o.glass?.card)],
+    ...DOCKED_CARD_CHECKS
   ],
   'agent-glass-solid': [
     ['the page matches reduced transparency', (o) => o.glass?.reducedTransparency === true, (o) => JSON.stringify(o.glass?.reducedTransparency)],
@@ -889,11 +909,11 @@ const STATE_CHECKS = {
     (o) => JSON.stringify(o.questionCard)],
     ['an enabled Submit', (o) => o.questionCard?.submitEnabled === true, (o) => JSON.stringify(o.questionCard)],
     ['two options checked', (o) => o.checkedCount === 2, (o) => JSON.stringify(o.checkedCount)],
-    ['both checked options in view in the option list', (o) => JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]',
-      (o) => JSON.stringify(o.questionCard)],
-    ['Submit in view', (o) => o.questionCard?.submitInView === true, (o) => JSON.stringify(o.questionCard)],
-    ['the transcript keeps at least its declared minimum height beside the card', (o) => o.questionCard?.transcriptMin > 0
-      && o.questionCard?.transcriptHeight >= o.questionCard?.transcriptMin, (o) => JSON.stringify(o.questionCard)],
+    ['both checked options in view in the option list (in a window under 800 px tall, Lint in view and the list scrolling)',
+      (o) => (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height
+        ? o.questionCard?.checkedInView?.[0] === 'Lint' && o.questionCard.choicesScroll === true
+        : JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'), (o) => JSON.stringify(o.questionCard)],
+    ...DOCKED_CARD_CHECKS,
     ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
       (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]
   ],
