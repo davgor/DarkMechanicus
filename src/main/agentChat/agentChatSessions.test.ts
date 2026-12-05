@@ -2990,6 +2990,20 @@ describe('antigravity native GUI start and resume', () => {
   })
 })
 
+describe('antigravity surface switch keeps the conversation', () => {
+  it('Terminal then GUI and a send: session/resume carries the original id', async () => {
+    const r = rig('antigravity'), chat = acpChat(r), received = acpReceived(r)
+    await r.sessions.start(chat)
+    await r.sessions.stop(chat)
+    expect(await r.sessions.setSurface(chat, 'terminal')).toMatchObject({ surface: 'terminal' })
+    expect(await r.sessions.setSurface(chat, 'gui')).toMatchObject({ surface: 'gui' })
+    await r.sessions.send(chat, { text: 'Back again, turn_text' })
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && acpKinds(r, chat).includes('assistant_text'))
+    const resumes = received().filter(entry => entry.frame.method === 'session/resume')
+    expect(resumes.map(entry => entry.frame.params)).toEqual([expect.objectContaining({ sessionId: 'session-0001' })])
+  })
+})
+
 /** The fake agy's `session/new` answer (the init golden's), rewritten by `edit`. */
 function sessionAnswer(edit: (answer: { result: { modes: { currentModeId: string; availableModes: Array<{ id: string }> }; configOptions: Array<{ id: string }> } }) => unknown): string {
   return editedFixtures(directory => {

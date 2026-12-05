@@ -35,7 +35,7 @@ import { terminalEnv, terminalLoginEnv } from './terminalEnv'
 import { terminalInstructions, type TerminalFiles } from './terminalFiles'
 import { windowsCommandLine } from './windowsCommandLine'
 
-interface TerminalChat extends Pick<ChatRecord, 'agent' | 'role' | 'allowSave' | 'model' | 'thinking' | 'sessionId' | 'runId' | 'transferEpicId' | 'cardId' | 'conversation' | 'titleStatus' | 'firstPrompt'> {
+interface TerminalChat extends Pick<ChatRecord, 'agent' | 'role' | 'allowSave' | 'model' | 'thinking' | 'sessionId' | 'runId' | 'transferEpicId' | 'cardId' | 'conversation' | 'titleStatus' | 'firstPrompt' | 'permissionMode'> {
   /** Whether the CLI has written the chat's session yet, so a start resumes it. */
   sessionStarted: boolean
   /** Whether the kickoff (an orchestrator's or a transfer chat's) went with an earlier start. */
@@ -137,6 +137,8 @@ interface KindContext {
   model: string | null
   /** A Skitarii chat's schema-checked thinking level (`--thinking`); null or undefined leaves OMP its default. */
   thinking: ChatRecord['thinking']
+  /** An Antigravity chat's stored permission mode; undefined means `auto`. */
+  permissionMode: ChatRecord['permissionMode']
   /** A usable stored session id (a UUID), or null. */
   sessionId: string | null
   sessionStarted: boolean
@@ -304,14 +306,26 @@ function ompLaunch(context: KindContext): KindLaunch {
   }
 }
 
-/** Antigravity: a fresh `agy` in the folder with the first prompt pasted in; the app cannot read its session to resume it. */
+/** agy's flags for a chat's permission mode: `--mode` for the three it names, none for Ask, the skip flag for Unattended. */
+function antigravityModeArgs(mode: ChatRecord['permissionMode']): string[] {
+  if (mode === 'unattended') {
+    return ['--dangerously-skip-permissions']
+  }
+  if (mode === 'default') {
+    return []
+  }
+  return ['--mode', mode ?? 'auto']
+}
+
+/** Antigravity: `agy --conversation <id>` resumes the chat's conversation; a chat with none starts fresh with the first prompt pasted. */
 function antigravityLaunch(context: KindContext): KindLaunch {
+  const resumed = context.sessionStarted ? context.sessionId : null
   return {
-    args: [],
-    pasteFirst: firstPrompt(context, context.sessionStarted),
-    kickoffIn: routeOf(kickoffFor(context, context.sessionStarted), 'paste'),
-    sessionId: null,
-    resumed: false
+    args: [...antigravityModeArgs(context.permissionMode), ...(resumed === null ? [] : ['--conversation', resumed])],
+    pasteFirst: firstPrompt(context, resumed !== null),
+    kickoffIn: routeOf(kickoffFor(context, resumed !== null), 'paste'),
+    sessionId: resumed,
+    resumed: resumed !== null
   }
 }
 
@@ -420,7 +434,7 @@ function checkedModel(input: TerminalLaunchInput, dropped: DroppedValue[]): stri
 function checkedSessionId(input: TerminalLaunchInput, dropped: DroppedValue[]): string | null {
   const { kind } = input.agent
   const { sessionId, sessionStarted } = input.chat
-  const used = kind === 'claude' || ((kind === 'codex' || kind === 'cursor' || kind === 'omp') && sessionStarted)
+  const used = kind === 'claude' || ((kind === 'codex' || kind === 'cursor' || kind === 'omp' || kind === 'antigravity') && sessionStarted)
   if (!used || sessionId === null) {
     return null
   }
@@ -522,6 +536,7 @@ export function terminalLaunchSpec(input: TerminalLaunchInput): TerminalLaunchSp
     ompExtension: files.omp?.extension,
     model,
     thinking: chat.thinking,
+    permissionMode: chat.permissionMode,
     sessionId,
     sessionStarted: chat.sessionStarted,
     kickoff: chat.kickoffSent || literalPaste !== null ? null : input.kickoff,
