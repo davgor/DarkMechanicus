@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import type { AgentChatAnswer, PendingPrompt } from '../../../shared/agents/agentChat'
 import { formatCallsign } from '../../../shared/agents/callsign'
 import type { CommandResult } from '../../../shared/desktop/api'
+import { DesktopLockNote } from './DesktopLockNote'
+import { useDesktopLock } from './useDesktopControlOwners'
 import './pendingPrompt.css'
 
 interface Props {
@@ -144,15 +146,22 @@ interface ChoiceProps {
   submit: (choice: Choice) => Promise<void>
 }
 
-/** One click answers an approval: a button per option. */
+/**
+ * One click answers an approval: a button per option. Every Allow is locked with the note while desktop control is on,
+ * in every chat including the owner's (GO-time choice 2); Deny stays available.
+ */
 function ApprovalChoice({ choices, busy, submit }: Pick<ChoiceProps, 'choices' | 'busy' | 'submit'>): JSX.Element {
+  const lock = useDesktopLock()
   return (
-    <div className="agent-prompt-options">
-      {choices.map((option) => (
-        <button className="btn" key={option.id} type="button" disabled={busy}
-          onClick={() => { void submit({ optionId: option.id }) }}>{clip(option.label, 120)}</button>
-      ))}
-    </div>
+    <>
+      <div className="agent-prompt-options">
+        {choices.map((option) => (
+          <button className="btn" key={option.id} type="button" disabled={busy || (option.id !== 'deny' && lock !== null)}
+            onClick={() => { void submit({ optionId: option.id }) }}>{clip(option.label, 120)}</button>
+        ))}
+      </div>
+      <DesktopLockNote note={lock} />
+    </>
   )
 }
 

@@ -200,6 +200,38 @@ describe('refusals before any dialog', () => {
   })
 })
 
+describe('control held by another instance (dc-lock-ui)', () => {
+  const elsewhere = (pushes: Instance['pushes']) => pushes.filter(event => event.type === 'desktop_control_elsewhere')
+
+  it('pushes held-elsewhere to every window when the probe reads the mutex held, and free again when it lifts', async () => {
+    const b = instance()
+    expect(b.control.elsewhere()).toBe(false)
+    b.probe.report('held')
+    expect(b.control.elsewhere()).toBe(true)
+    expect(b.control.locked()).toBe(true)
+    b.probe.report('held')
+    b.probe.report('free')
+    expect(b.control.elsewhere()).toBe(false)
+    expect(elsewhere(b.pushes)).toEqual([{ type: 'desktop_control_elsewhere', held: true }, { type: 'desktop_control_elsewhere', held: false }])
+  })
+
+  it('never pushes held-elsewhere for its own owner, nor for its own mutex the probe still reads held after Stop', async () => {
+    const a = instance()
+    const { chat } = await idleChat(a.r)
+    await a.control.set(SENDER, chat, true)
+    // This instance's own hook helper holds the mutex: its probe reads it held.
+    a.probe.report('held')
+    expect(a.control.elsewhere()).toBe(false)
+    await a.control.set(SENDER, chat, false)
+    expect(a.control.elsewhere()).toBe(false)
+    a.probe.report('free')
+    expect(elsewhere(a.pushes)).toEqual([])
+    // Another instance takes it afterwards: now it is held elsewhere.
+    a.probe.report('held')
+    expect(elsewhere(a.pushes)).toEqual([{ type: 'desktop_control_elsewhere', held: true }])
+  })
+})
+
 describe('refusals before any dialog for a chat that cannot hold control', () => {
   for (const [label, options, chatOf] of [
     ['a Claude chat', { agentFor: () => builtInAgent('claude') }, (r: Instance['r']) => r.newChat()],

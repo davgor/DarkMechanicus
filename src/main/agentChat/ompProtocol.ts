@@ -1,4 +1,4 @@
-import type { AgentChatAnswer, AgentChatEvent } from '../../shared/agents/agentChat'
+import type { AgentChatAnswer, ChatEvent } from '../../shared/agents/agentChat'
 import { fail } from '../../core/errors'
 import type { ChatItem, ThinkingLevel } from '../../shared/agents/chat'
 import { ompReadFrame, ompWriteFrame, type OmpFraming } from './ompFraming'
@@ -9,7 +9,7 @@ import type { ToolResultBlob, TurnImage } from './toolResultImages'
 import type { CommandResultEvent, ThreadClaimEvent } from './translatorEvents'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
-export type OmpEvent = Payload<AgentChatEvent>
+export type OmpEvent = Payload<ChatEvent>
 type ObjectValue = Record<string, unknown>
 type ToolItem = Extract<ChatItem, { kind: 'tool_call' }>
 type ThreadItem = Extract<ChatItem, { kind: 'thread' }>

@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ImageTargetProps } from '../attachments/useImageAttach'
 import { Icon } from '../components/Icon'
+import { DesktopLockNote } from './DesktopLockNote'
+import { useDesktopLock } from './useDesktopControlOwners'
 import './chatComposer.css'
 
 /** The keys, said once: the Send button's title and the text area's screen-reader note. */
@@ -11,6 +13,11 @@ const MAX_PANE_SHARE = 0.4
 interface ChatComposerProps {
   /** The text area's id. */
   id: string
+  /**
+   * The chat its words go to as the person's (a relay's owning chat). While desktop control is on, the composer is
+   * locked with the note unless this chat holds it (GO-time choice 3); Stop stays available.
+   */
+  chatId: string
   /** The text area's accessible name, such as `Message Magos`. */
   label: string
   placeholder: string
@@ -89,13 +96,15 @@ function outgoing(text: string, { disabled, maxLength, attachments }: ChatCompos
  * while busy. Pasting or dropping images anywhere on the card hands them to `attachments`.
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
-  const { id, label, placeholder, agent, context, queued, maxLength, disabled, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
+  const { id, chatId, label, placeholder, agent, context, queued, maxLength, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
+  const lock = useDesktopLock(chatId)
+  const disabled = props.disabled || lock !== null
   const [text, setText] = useState('')
   const area = useAutoGrow(text)
   const keysId = useId()
   // A second Enter can land before the parent re-renders with `acting`; one send at a time either way.
   const inFlight = useRef(false)
-  const message = outgoing(text, props)
+  const message = outgoing(text, { ...props, disabled })
   async function submit(): Promise<void> {
     if (message === null || acting || inFlight.current) return
     const draft = text
@@ -109,6 +118,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   return (
     <form className="chat-composer glass" {...attachments?.intake} onSubmit={(event) => { event.preventDefault(); void submit() }}>
       {error !== null && <p className="chat-composer-error" role="alert">{error}</p>}
+      <DesktopLockNote note={lock} />
       {attachments?.chips}
       <label className="sr-only" htmlFor={id}>{label}</label>
       <span className="sr-only" id={keysId}>{note === undefined ? SEND_KEYS : `${note} ${SEND_KEYS}`}</span>

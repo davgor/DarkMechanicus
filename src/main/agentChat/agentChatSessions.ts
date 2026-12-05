@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { DomainError } from '../../core/errors'
 import { inspectImageBytes } from '../../core/attachments/intake'
-import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatEvent, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
+import { GUI_PROTOCOL_KINDS, type AgentChatAnswer, type AgentChatModelChoice, type AgentChatSnapshot, type AttentionItem, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import { callsignSchema, nextServitorOrdinal, resolveCallsign, rootCallsignOf, servitorOrdinals, type Callsign } from '../../shared/agents/callsign'
 import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMechanicusCli } from '../../shared/agents/chat'
 import type { ChatModelOption } from '../../shared/agents/models'
@@ -43,7 +43,7 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   terminalOwner(ref: ChatRef): string | null
   /** Stops only that owner generation and waits for process close, tree cleanup and grant revocation. */
   stopTerminal(ref: ChatRef, generation: string): Promise<void>
-  push(event: AgentChatEvent): void
+  push(event: ChatEvent): void
   timers?: { repeat(callback: () => void, ms: number): () => void }
   now?: () => string
   startProcess?: typeof startAgentProcess

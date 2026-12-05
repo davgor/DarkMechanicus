@@ -12,6 +12,7 @@ import { AgentRolePicker } from '../agentRoles/AgentRolePicker'
 import type { AgentRole } from '../agentRoles/agentRoles'
 import type { StartingModel } from '../agents/ChatDialogs'
 import { CatalogModelChoice } from '../agents/NewChatFields'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { errorMessage } from '../api/dm'
 import { Dialog } from '../components/Dialog'
 import { runLocks, startRunBlocker, type StartRunBlocker } from './headerView'
@@ -26,8 +27,12 @@ const MAGOS_BLOCKED: Record<StartRunBlocker, string> = {
   open_transfer: 'A Linear transfer is open'
 }
 
-/** Why the Magos cannot start now: exactly when the header withholds Start run. None when it can. */
-function disabledRoles(ws: WorkspaceHandle): Partial<Record<AgentRole, string>> {
+/**
+ * Why a role cannot start now: the Magos exactly when the header withholds Start run, and both roles, with the lock
+ * note, while desktop control is on (each start issues a saving grant, D §5.6). None when it can.
+ */
+function disabledRoles(ws: WorkspaceHandle, lock: string | null): Partial<Record<AgentRole, string>> {
+  if (lock !== null) return { orchestrator: lock, planner: lock }
   const blocker = startRunBlocker({ epic: ws.data.epic, view: ws.state.view, ...runLocks(ws.data) })
   return blocker === null ? {} : { orchestrator: MAGOS_BLOCKED[blocker] }
 }
@@ -64,6 +69,7 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
   const [starting, setStarting] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const planner = usePlannerModel(ws)
+  const lock = useDesktopLock()
   async function startPlanner(): Promise<void> {
     setStarting(true)
     setProblem(null)
@@ -97,7 +103,7 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
   }
   return (
     <div className="eap-picker">
-      <AgentRolePicker onChoose={choose} disabled={disabledRoles(ws)} />
+      <AgentRolePicker onChoose={choose} disabled={disabledRoles(ws, lock)} />
       {planner.skitarii !== null && <CatalogModelChoice folder={ws.folder.path} agent={planner.skitarii} label="Lexmechanic model"
         model={planner.model} thinking={planner.thinking} onChange={planner.choose} />}
       {starting && <p role="status" className="ew-muted">Starting the Lexmechanic…</p>}

@@ -1,0 +1,13 @@
+.desktop-lock-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.desktop-lock-note .icon {
+  flex: none;
+}

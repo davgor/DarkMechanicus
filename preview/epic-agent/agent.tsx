@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
 import '../../src/renderer/src/settings/settings.css'
-import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
+import type { AgentChatSnapshot, AttentionItem, ChatEvent, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
 import codexModelsGolden from '../../src/main/agentChat/__fixtures__/codex/models.out.jsonl?raw'
@@ -1210,7 +1210,7 @@ function seedMail(mail: FakeChatMail): void {
     })
   ])
 }
-const relay = (event: AgentChatEvent): AgentChatEvent => ({ ...event, folder: FOLDER.path, chatId: ORCHESTRATOR.id })
+const relay = (event: ChatEvent): ChatEvent => ({ ...event, folder: FOLDER.path, chatId: ORCHESTRATOR.id })
 
 // ---------------------------------------------------------------------------------------------- states
 

@@ -100,6 +100,11 @@ export interface DesktopControl<S> {
   /** True while this instance owns control or another instance on the desktop does (fail closed while unknown). */
   locked(): boolean
   /**
+   * True while another instance on the desktop holds control (fail closed while the lock check is not reporting) and
+   * this one has no owner or enable under way; each change is pushed as `desktop_control_elsewhere`.
+   */
+  elsewhere(): boolean
+  /**
    * The one kill (D §6.3) of the owner, when `selects` picks its chat (default: any owner); resolves once control is
    * off, at once when nothing was selected.
    */
@@ -115,6 +120,13 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
   /** A chat whose enable is past its checks (awaiting its confirmation or acquire): any other enable is refused. */
   private pending: string | null = null
   private readonly unsubscribe: () => void
+  private readonly unwatch: () => void
+  /** The machine-wide owner `elsewhere()` watches: Windows only. */
+  private readonly machine: MachineOwner | null
+  /** This instance's owner released the mutex and the probe has not read it free since: the held is still ours. */
+  private releasing = false
+  /** The `elsewhere()` the windows were last told. */
+  private told: boolean
 
   constructor(private readonly deps: DesktopControlDeps<S>) {
     this.unsubscribe = deps.sessions.onExit(chatId => {
@@ -124,6 +136,25 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       owner.exitedAt ??= this.nowMs()
       void this.end(owner, 'omp-exited')
     })
+    // Off Windows no instance can hold control, and the machine owner is never consulted.
+    this.machine = deps.platform === 'win32' ? deps.machine : null
+    this.unwatch = this.machine?.onChange(held => {
+      if (!held) this.releasing = false
+      this.tell()
+    }) ?? (() => undefined)
+    this.told = this.elsewhere()
+  }
+
+  elsewhere(): boolean {
+    return this.current === null && this.pending === null && !this.releasing && this.machine?.held() === true
+  }
+
+  /** Pushes `elsewhere()` to every window when it changed since they were last told. */
+  private tell(): void {
+    const held = this.elsewhere()
+    if (held === this.told) return
+    this.told = held
+    this.deps.push({ type: 'desktop_control_elsewhere', held })
   }
 
   owner(): DesktopControlOwnerRecord | null {
@@ -167,6 +198,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
     const owner = this.current
     if (owner) await this.end(owner, 'quit')
     this.unsubscribe()
+    this.unwatch()
     // Release before dispose: the probe stops, and a hook still held would keep the mutex.
     await this.deps.machine?.release()
     await this.deps.machine?.dispose()
@@ -223,6 +255,7 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       owner = await this.acquire(machine, current)
     } finally {
       this.pending = null
+      this.tell()
     }
     return this.relaunch(owner)
   }
@@ -339,10 +372,17 @@ class DesktopControlOwner<S> implements DesktopControl<S> {
       } catch (error: unknown) {
         this.deps.log?.(`Desktop control could not release its owner: ${message(error)}`)
       }
-      if (this.current === owner) this.current = null
+      this.clear(owner)
       this.deps.push({ type: 'desktop_control', folder: owner.folder, chatId: owner.chatId, phase: 'off', reason, overlayClosedMs, treeExitedMs })
     })()
     return owner.ending
+  }
+
+  /** The owner is gone: the probe may still read its own mutex, which is not another window's until it reads it free. */
+  private clear(owner: Owner): void {
+    if (this.current !== owner) return
+    this.current = null
+    this.releasing = this.machine?.held() === true
   }
 
   private publish(owner: Owner): void {

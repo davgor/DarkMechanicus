@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, type RenderResult } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
-import { noteDesktopControl, useDesktopControlOwners } from './useDesktopControlOwners'
+import { settle } from '../__mocks__/settle'
+import { DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_NOTE, noteDesktopControl, useDesktopControlOwners, useDesktopLock } from './useDesktopControlOwners'
 
 afterEach(cleanup)
 
@@ -48,5 +49,42 @@ describe('useDesktopControlOwners (DM-1165 c2)', () => {
     push('chat_a', 'active')
     const second = render(<Owners api={api} />)
     expect(second.container.querySelector('output')?.textContent).toBe('chat_a')
+  })
+})
+
+function Lock({ api, chatId }: { api: FakeAgentChat; chatId?: string }): JSX.Element {
+  return <output>{useDesktopLock(chatId, api) ?? 'open'}</output>
+}
+
+describe('useDesktopLock (dc-lock-ui)', () => {
+  const lockOf = (view: RenderResult): string | null | undefined => view.container.querySelector('output')?.textContent
+
+  it('locks with the note while any chat of this window is active, sparing only the named owner chat', () => {
+    const api = new FakeAgentChat()
+    const any = render(<Lock api={api} />), owner = render(<Lock api={api} chatId="chat_a" />), other = render(<Lock api={api} chatId="chat_b" />)
+    expect([lockOf(any), lockOf(owner), lockOf(other)]).toEqual(['open', 'open', 'open'])
+    act(() => api.emit({ folder: '/repo', chatId: 'chat_a', type: 'desktop_control', phase: 'active' }))
+    expect([lockOf(any), lockOf(owner), lockOf(other)]).toEqual([DESKTOP_LOCK_NOTE, 'open', DESKTOP_LOCK_NOTE])
+    act(() => api.emit({ folder: '/repo', chatId: 'chat_a', type: 'desktop_control', phase: 'off' }))
+    expect([lockOf(any), lockOf(owner), lockOf(other)]).toEqual(['open', 'open', 'open'])
+  })
+
+  it('names another window from its push, for every chat, and unlocks when it is free', () => {
+    const api = new FakeAgentChat()
+    const any = render(<Lock api={api} />), chat = render(<Lock api={api} chatId="chat_a" />)
+    act(() => api.emit({ type: 'desktop_control_elsewhere', held: true }))
+    expect([lockOf(any), lockOf(chat)]).toEqual([DESKTOP_LOCK_ELSEWHERE_NOTE, DESKTOP_LOCK_ELSEWHERE_NOTE])
+    act(() => api.emit({ type: 'desktop_control_elsewhere', held: false }))
+    expect([lockOf(any), lockOf(chat)]).toEqual(['open', 'open'])
+  })
+
+  it('starts from main\'s answer when the window opens while another instance holds control; a later push wins', async () => {
+    const api = new FakeAgentChat()
+    api.elsewhereResult = { ok: true, data: true }
+    const view = render(<Lock api={api} />)
+    await act(settle)
+    expect(lockOf(view)).toBe(DESKTOP_LOCK_ELSEWHERE_NOTE)
+    act(() => api.emit({ type: 'desktop_control_elsewhere', held: false }))
+    expect(lockOf(view)).toBe('open')
   })
 })

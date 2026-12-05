@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DmApi } from '../../../shared/desktop/api'
 import type { PlanBundle } from '../../../shared/domain/bundle'
 import type { CheckResult, DeliveryCheckView, FollowUpProposal, SprintReportView } from '../../../shared/domain/views'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { NOW, bundle, checkpointView, condition, execution, incrementView, reportView, runView, SCORES } from '../epic/__mocks__/fixtures'
 import { allowSlowRendering } from '../epic/__mocks__/testTiming'
 import { CheckpointScreen, type CheckpointScreenProps } from './CheckpointScreen'
@@ -319,6 +321,28 @@ describe('checkpoint gate', () => {
     const approve = screen.getByRole('button', { name: 'Approve & complete epic' }) as HTMLButtonElement
     expect(approve.disabled).toBe(true)
     expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(true)
+  })
+})
+
+describe('checkpoint gate while desktop control is on (dc-lock-ui)', () => {
+  it('disables Approve, the retry grants and auto-continue with the lock note, keeps Edit draft, and lifts with control', () => {
+    const agentChat = new FakeAgentChat()
+    window.dm = { ...window.dm, agentChat }
+    const checkpoint = checkpointView({ gatesMet: true, conditions: [condition('report_submitted', true, 'ok')] })
+    renderScreen({ checkpoint })
+    const gate = screen.getByLabelText('Checkpoint gate')
+    const controls = (): HTMLInputElement[] => [
+      within(gate).getByRole('button', { name: 'Approve & advance to Sprint 3' }), within(gate).getByRole('button', { name: 'Retry DM-202' }),
+      within(gate).getByRole('checkbox')
+    ] as HTMLInputElement[]
+    expect(controls().map((control) => control.disabled)).toEqual([false, false, false])
+    act(() => agentChat.emit({ type: 'desktop_control', folder: '/repo', chatId: 'chat_a', phase: 'active' }))
+    expect(controls().map((control) => control.disabled)).toEqual([true, true, true])
+    expect(within(gate).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    expect((within(gate).getByRole('button', { name: 'Edit draft to change the gate' }) as HTMLButtonElement).disabled).toBe(false)
+    act(() => agentChat.emit({ type: 'desktop_control', folder: '/repo', chatId: 'chat_a', phase: 'off', reason: 'stop' }))
+    expect(controls().map((control) => control.disabled)).toEqual([false, false, false])
+    expect(within(gate).queryByRole('note')).toBeNull()
   })
 })
 

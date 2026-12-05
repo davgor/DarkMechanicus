@@ -1,4 +1,4 @@
-import type { AgentChatEvent, AgentChatSnapshot, AgentTodoPhase } from '../../../shared/agents/agentChat'
+import type { AgentChatEvent, AgentChatSnapshot, AgentTodoPhase, ChatEvent } from '../../../shared/agents/agentChat'
 import { applyItem } from '../agents/chatViewModel'
 import { nextTodoMemory, type TodoMemory } from './todoPanelModel'
 
@@ -130,7 +130,7 @@ function desktopControlState(state: AgentChatState, event: Extract<AgentChatEven
 }
 
 /** Durable items replace their stream, never append its text a second time. */
-export function reduceAgentChat(state: AgentChatState, event: AgentChatEvent, at = 0): AgentChatState {
+export function reduceAgentChat(state: AgentChatState, event: ChatEvent, at = 0): AgentChatState {
   switch (event.type) {
     case 'item':
       return { ...state, lastEventAt: at, items: applyItem(state.items, event.item),

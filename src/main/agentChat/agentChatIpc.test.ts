@@ -87,12 +87,13 @@ function rig(lock: VoiceLock = { locked: () => false, owner: () => null }) {
     set: vi.fn(async (sender: unknown, ref: unknown, on: boolean) => { calls.push(['setDesktopControl', ref, on, sender]); return { phase: 'starting' as const } }),
     phaseOf: vi.fn(() => 'off' as const),
     locked: () => lock.locked(),
-    owner: () => lock.owner()
+    owner: () => lock.owner(),
+    elsewhere: vi.fn(() => false)
   }
   const handlers = createAgentChatHandlers({ registry: { resolve: path => (path === REPO ? REPO : null) }, sessions, confirmTerminalStop, models, evidence, desktopControl })
   registerAgentChatIpc(guarded, handlers, event => event.sender)
   const invoke = async (channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<unknown>
-  return { calls, sessions, confirmTerminalStop, listeners, refused, invoke }
+  return { calls, sessions, confirmTerminalStop, listeners, refused, invoke, desktopControl }
 }
 
 const codeOf = (result: CommandResult<unknown>) => (result.ok ? 'ok' : result.error.code)
@@ -209,6 +210,14 @@ describe('agent chat setDesktopControl IPC', () => {
       expect(await state.invoke(channel, REQUESTS[channel])).toEqual({ ok: true, data: { ...SNAPSHOT, desktopControl: 'off' } })
     }
   })
+
+  it('answers agentChat:desktopElsewhere with whether another instance holds control, reaching nothing else (dc-lock-ui)', async () => {
+    const state = rig()
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.desktopElsewhere, undefined)).toEqual({ ok: true, data: false })
+    state.desktopControl.elsewhere.mockReturnValue(true)
+    expect(await state.invoke(AGENT_CHAT_CHANNELS.desktopElsewhere, undefined)).toEqual({ ok: true, data: true })
+    expect(state.calls).toEqual([])
+  })
 })
 
 describe('agent chat voice while desktop control is active (dc-voice-lock)', () => {
@@ -292,9 +301,12 @@ describe('agent chat IPC requests a renderer cannot shape', () => {
     expect(state.confirmTerminalStop).not.toHaveBeenCalled()
   })
 
+  // `desktopElsewhere` names no chat or folder: it takes no payload at all, refused by the shape test above.
+  const CHAT_CHANNELS = INVOKED.filter(channel => channel !== AGENT_CHAT_CHANNELS.desktopElsewhere)
+
   it('refuses a missing or malformed payload', async () => {
     const state = rig()
-    for (const channel of INVOKED) {
+    for (const channel of CHAT_CHANNELS) {
       expect(codeOf(await state.invoke(channel, undefined))).toBe('invalid_input')
       expect(codeOf(await state.invoke(channel, { ...REQUESTS[channel], chatId: '../escape' }))).toBe('invalid_input')
     }
@@ -303,7 +315,7 @@ describe('agent chat IPC requests a renderer cannot shape', () => {
 
   it('refuses a folder outside the registry before reaching the session manager', async () => {
     const state = rig()
-    for (const channel of INVOKED) expect(codeOf(await state.invoke(channel, { ...REQUESTS[channel], folder: '/elsewhere' }))).toBe('unauthorized')
+    for (const channel of CHAT_CHANNELS) expect(codeOf(await state.invoke(channel, { ...REQUESTS[channel], folder: '/elsewhere' }))).toBe('unauthorized')
     expect(state.calls).toEqual([])
   })
 
@@ -396,7 +408,7 @@ async function evidenceRig() {
     registry: { resolve: path => (path === folder ? folder : null) },
     sessions: {} as AgentChatSessions, confirmTerminalStop: async () => false, models: {} as OmpModels,
     evidence: { chats: store, chatImages, workspace: path => { expect(path).toBe(folder); return desktop } },
-    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const, locked: () => false, owner: () => null }
+    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const, locked: () => false, owner: () => null, elsewhere: () => false }
   })
   const listeners = new Map<string, Listener>()
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)

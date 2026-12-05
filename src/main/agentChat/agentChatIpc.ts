@@ -19,6 +19,7 @@ import {
   agentChatAnswerSchema,
   agentChatAttachEvidenceSchema,
   agentChatAttentionSchema,
+  agentChatDesktopElsewhereSchema,
   agentChatEventSchema,
   agentChatInterruptSchema,
   agentChatModelsSchema,
@@ -85,7 +86,7 @@ interface AgentChatHandlerDeps<S> {
    * The one desktop-control owner (`desktopControl.ts`); every snapshot carries the chat's phase, and while control is on
    * a send or an answer to any chat but the owner is refused (`dc-voice-lock`).
    */
-  desktopControl: Pick<DesktopControl<S>, 'set' | 'phaseOf' | 'locked' | 'owner'>
+  desktopControl: Pick<DesktopControl<S>, 'set' | 'phaseOf' | 'locked' | 'owner' | 'elsewhere'>
   onUnexpectedError?: (error: unknown) => void
 }
 
@@ -109,6 +110,8 @@ interface AgentChatHandlers<S> {
   setModel(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
   /** Turns desktop control on (after the native confirmation, modal to `sender`'s window) or off for one Skitarii GUI chat. */
   setDesktopControl(sender: S, input: unknown): Promise<CommandResult<DesktopControlState>>
+  /** Whether another instance holds desktop control now: a window opened late starts from it, then follows the pushes. */
+  desktopElsewhere(input: unknown): Promise<CommandResult<boolean>>
 }
 
 /** Validates a request naming one chat and resolves its tracked folder (null for a project-less chat). */
@@ -261,7 +264,11 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     attachEvidence: input => answer(deps, () => attachEvidence(input)),
     models: input => answer(deps, () => modelCatalog(deps, input)),
     setModel: input => answer(deps, () => switchModel(deps, input)),
-    setDesktopControl: (sender, input) => answer(deps, () => switchDesktopControl(deps, sender, input))
+    setDesktopControl: (sender, input) => answer(deps, () => switchDesktopControl(deps, sender, input)),
+    desktopElsewhere: input => answer(deps, () => {
+      parseInput(agentChatDesktopElsewhereSchema, input, 'desktop control request')
+      return desktopControl.elsewhere()
+    })
   }
 }
 
@@ -279,6 +286,7 @@ export function registerAgentChatIpc<S>(ipcMain: Pick<IpcMain, 'handle'>, handle
   ipcMain.handle(AGENT_CHAT_CHANNELS.models, (_event, request: unknown) => handlers.models(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setModel, (_event, request: unknown) => handlers.setModel(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setDesktopControl, (event, request: unknown) => handlers.setDesktopControl(senderOf(event), request))
+  ipcMain.handle(AGENT_CHAT_CHANNELS.desktopElsewhere, (_event, request: unknown) => handlers.desktopElsewhere(request))
 }
 
 /** Sends each validated agent chat event to every open window on `agentChat:event`; anything else is dropped. */

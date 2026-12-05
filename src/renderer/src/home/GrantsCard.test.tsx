@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GrantView } from '../../../shared/domain/views'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { folderView } from '../__mocks__/fixtures'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { ToastProvider } from '../app/toasts'
 import { GrantsCard } from './GrantsCard'
 
@@ -88,6 +89,21 @@ describe('GrantsCard listing', () => {
     renderCard()
     await settle()
     expect(within(card()).queryByRole('button', { name: 'Revoke' })).toBeNull()
+  })
+
+  it('locks Enable YOLO with the note while desktop control is on, and lifts it when control ends (dc-lock-ui)', async () => {
+    dm.responses.listGrants = [grant()]
+    dm.yoloState = { live: true, expiresAt: null, audit: [] }
+    renderCard()
+    await settle()
+    const enable = (): HTMLButtonElement => within(card()).getByRole('button', { name: 'Enable YOLO…' }) as HTMLButtonElement
+    expect(enable().disabled).toBe(false)
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'active' }))
+    expect(enable().disabled).toBe(true)
+    expect(within(card()).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'off', reason: 'stop' }))
+    expect(enable().disabled).toBe(false)
+    expect(within(card()).queryByRole('note')).toBeNull()
   })
 })
 

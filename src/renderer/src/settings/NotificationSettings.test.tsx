@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FakeDm } from '../__mocks__/fakeDm'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings as Settings } from '../../../shared/desktop/notificationSettings'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { ToastProvider } from '../app/toasts'
 import { NotificationSettings } from './NotificationSettings'
 
@@ -300,5 +301,22 @@ describe('NotificationSettings failed load (DM-1018 c3)', () => {
     expect(screen.queryByText('Loading…')).toBeNull()
     expect(screen.getByRole('alert').textContent).toBe('Could not load the notification settings. Settings file unreadable.')
     expect(button('Retry').disabled).toBe(false)
+  })
+})
+
+describe('NotificationSettings while desktop control is on (dc-lock-ui)', () => {
+  it('locks a loosening save with the note, keeps a tightening save open, and lifts with control', async () => {
+    await mount()
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'active' }))
+    fireEvent.click(box('A question needs you'))
+    expect(button('Save').disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+    fireEvent.click(button('Remove Bash'))
+    expect(button('Save').disabled).toBe(true)
+    expect(button('Revert').disabled).toBe(false)
+    expect(screen.getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    act(() => dm.agentChat.emit({ type: 'desktop_control', folder: null, chatId: 'chat_owner', phase: 'off', reason: 'stop' }))
+    expect(button('Save').disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
   })
 })

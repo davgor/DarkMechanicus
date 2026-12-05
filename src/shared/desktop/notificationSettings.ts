@@ -51,6 +51,26 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   arbitration: { enabled: true, alwaysAsk: [], autoHandleNotes: '' }
 }
 
+/**
+ * What `next` loosens compared with `current`, one line per change; empty when it loosens nothing. Main asks the person
+ * to confirm these; the settings screen locks a loosening save while desktop control is on (D §5.6).
+ */
+export function looseningChanges(current: NotificationSettings, next: NotificationSettings): string[] {
+  const changes: string[] = []
+  if (!current.arbitration.enabled && next.arbitration.enabled) {
+    changes.push('Turn on the Magos arbiter, which decides routine worker approvals without asking you.')
+  }
+  const kept = new Set(next.arbitration.alwaysAsk)
+  const removed = current.arbitration.alwaysAsk.filter((entry) => !kept.has(entry))
+  if (removed.length > 0) {
+    changes.push(`Stop always asking you about: ${removed.join(', ')}.`)
+  }
+  if (current.arbitration.autoHandleNotes !== next.arbitration.autoHandleNotes) {
+    changes.push('Change the notes that tell the Magos arbiter what it may handle on its own.')
+  }
+  return changes
+}
+
 export const SETTINGS_CHANNELS = {
   getNotifications: 'settings:getNotifications',
   setNotifications: 'settings:setNotifications',

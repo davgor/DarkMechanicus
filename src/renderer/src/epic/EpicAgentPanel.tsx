@@ -210,7 +210,7 @@ function RelayComposer({ folder, context, ownerId, ownerName, threadId, name }: 
     }
   }
   return (
-    <ChatComposer id={`eap-relay-${threadId}`} label={`Message ${name}`} placeholder={`Message ${name} (through ${ownerName})…`}
+    <ChatComposer id={`eap-relay-${threadId}`} chatId={ownerId} label={`Message ${name}`} placeholder={`Message ${name} (through ${ownerName})…`}
       note={`Your message goes through ${ownerName}, which passes it to this worker.`} agent={name} context={context} queued={0}
       maxLength={18_000} disabled={false} acting={sending} busy={false} error={problem} send={send} />
   )

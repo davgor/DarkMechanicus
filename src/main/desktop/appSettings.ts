@@ -18,6 +18,7 @@ import { parseInput } from '../../core/schemas'
 import {
   ALWAYS_ASK_LIMIT,
   DEFAULT_NOTIFICATION_SETTINGS,
+  looseningChanges,
   NOTIFICATION_EVENTS,
   notificationSettingsSchema,
   type NotificationSettings
@@ -126,23 +127,6 @@ function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' 
       return appearance
     }
   }
-}
-
-/** What `next` loosens compared with `current`, one line per change; empty when it loosens nothing. */
-function looseningChanges(current: NotificationSettings, next: NotificationSettings): string[] {
-  const changes: string[] = []
-  if (!current.arbitration.enabled && next.arbitration.enabled) {
-    changes.push('Turn on the Magos arbiter, which decides routine worker approvals without asking you.')
-  }
-  const kept = new Set(next.arbitration.alwaysAsk)
-  const removed = current.arbitration.alwaysAsk.filter((entry) => !kept.has(entry))
-  if (removed.length > 0) {
-    changes.push(`Stop always asking you about: ${removed.join(', ')}.`)
-  }
-  if (current.arbitration.autoHandleNotes !== next.arbitration.autoHandleNotes) {
-    changes.push('Change the notes that tell the Magos arbiter what it may handle on its own.')
-  }
-  return changes
 }
 
 const storedObjectSchema = z.record(z.string(), z.unknown())

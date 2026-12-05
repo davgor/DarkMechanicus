@@ -82,6 +82,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'agentChat:setModel': OPEN,
   // Stop desktop control is never locked; an enable is refused by the single owner before its dialog (D §4).
   'agentChat:setDesktopControl': OPEN,
+  // Read-only: whether another instance holds control, so a window opened late shows the lock (`dc-lock-ui`).
+  'agentChat:desktopElsewhere': OPEN,
 
   'chats:list': OPEN,
   'chats:listAll': OPEN,

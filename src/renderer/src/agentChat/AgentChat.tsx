@@ -292,7 +292,7 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
     return sent
   }
   return (
-    <ChatComposer id={`agent-message-${chatId}`} label={`Message ${agentLabel}`}
+    <ChatComposer id={`agent-message-${chatId}`} chatId={chatId} label={`Message ${agentLabel}`}
       placeholder={empty ? `Message ${agentLabel}…` : `Reply to ${agentLabel}…`} agent={agentChip ?? agentLabel} context={context ?? null}
       queued={state.queued} maxLength={20_000} disabled={disabled} acting={command.acting} busy={busy}
       error={command.error} send={sendWithImages} stop={stop} trailing={model}

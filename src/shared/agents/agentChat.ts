@@ -14,7 +14,8 @@ export const AGENT_CHAT_CHANNELS = {
   start: 'agentChat:start', send: 'agentChat:send', interrupt: 'agentChat:interrupt',
   answer: 'agentChat:answer', setSurface: 'agentChat:setSurface', snapshot: 'agentChat:snapshot', event: 'agentChat:event',
   attention: 'agentChat:attention', stageImage: 'agentChat:stageImage', attachEvidence: 'agentChat:attachEvidence',
-  models: 'agentChat:models', setModel: 'agentChat:setModel', stop: 'agentChat:stop', setDesktopControl: 'agentChat:setDesktopControl'
+  models: 'agentChat:models', setModel: 'agentChat:setModel', stop: 'agentChat:stop', setDesktopControl: 'agentChat:setDesktopControl',
+  desktopElsewhere: 'agentChat:desktopElsewhere'
 } as const
 
 /** The most images one message may carry. */
@@ -89,6 +90,8 @@ export const agentChatAttachEvidenceSchema = z.strictObject({
  * the launch, the overlay and the one native confirmation (design D §3.1).
  */
 export const agentChatSetDesktopControlSchema = z.strictObject({ ...chatRef, on: z.boolean() })
+/** `desktopElsewhere` takes no payload: it names no chat or folder. */
+export const agentChatDesktopElsewhereSchema = z.undefined()
 /** A chat's desktop control: `off`, or the owner's phase (`starting` until both signatures, `active`, `ending`). */
 const desktopControlPhaseSchema = z.enum(['off', 'starting', 'active', 'ending'])
 export type DesktopControlPhase = z.infer<typeof desktopControlPhaseSchema>
@@ -174,9 +177,16 @@ export const agentChatEventSchema = z.discriminatedUnion('type', [
   /** The chat's whole attention list, on every queue or arbitration change; `[]` once it empties or the chat exits. */
   z.strictObject({ ...chatRef, type: z.literal('attention'), items: z.array(attentionItemSchema) }),
   /** The chat's desktop control changed: each phase, and `off` with the reason once control ended. */
-  z.strictObject({ ...chatRef, type: z.literal('desktop_control'), ...desktopControlStateSchema.shape })
+  z.strictObject({ ...chatRef, type: z.literal('desktop_control'), ...desktopControlStateSchema.shape }),
+  /**
+   * Another Dark Mechanicus instance on this desktop holds desktop control (fail closed while the lock check is not
+   * reporting) and this instance has no owner: every window locks its human-only controls naming another window.
+   */
+  z.strictObject({ type: z.literal('desktop_control_elsewhere'), held: z.boolean() })
 ])
 export type AgentChatEvent = z.infer<typeof agentChatEventSchema>
+/** The events of one chat (every kind but the window-wide `desktop_control_elsewhere`). */
+export type ChatEvent = Extract<AgentChatEvent, { chatId: string }>
 export const agentChatSnapshotSchema = z.strictObject({
   items: z.array(chatItemSchema), status: statusSchema, pending: pendingPromptSchema.nullable(),
   queued: z.number().int().nonnegative(), surface: surfaceSchema, todos: z.array(z.strictObject(threadTodos)),
@@ -212,4 +222,6 @@ export interface AgentChatApi {
   setModel(request: z.infer<typeof agentChatSetModelSchema>): Promise<CommandResult<AgentChatSnapshot>>
   /** Turns the chat's desktop control on (after main's one native confirmation) or off; answers its state then. */
   setDesktopControl(request: z.infer<typeof agentChatSetDesktopControlSchema>): Promise<CommandResult<DesktopControlState>>
+  /** Whether another instance holds desktop control now (the `desktop_control_elsewhere` pushes' current value). */
+  desktopElsewhere(): Promise<CommandResult<boolean>>
 }

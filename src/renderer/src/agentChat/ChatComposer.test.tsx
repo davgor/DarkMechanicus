@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { DmApi } from '../../../shared/desktop/api'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ChatComposer } from './ChatComposer'
+import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 
 const LINE_PX = 20
 
@@ -15,7 +18,7 @@ function mount(patch: Partial<ComponentProps<typeof ChatComposer>> = {}) {
   const send = vi.fn(async (_text: string) => true)
   const stop = vi.fn()
   const props: ComponentProps<typeof ChatComposer> = {
-    id: 'composer', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
+    id: 'composer', chatId: 'chat_a', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
     maxLength: 20_000, disabled: false, acting: false, busy: false, error: null, send, stop, ...patch
   }
   const view = render(<div className="agent-chat"><ChatComposer {...props} /></div>)
@@ -201,4 +204,29 @@ it('puts image chips above the text, takes paste and drop on the card, and sends
   await act(async () => { fireEvent.keyDown(view.input, { key: 'Enter' }) })
   expect(view.send.mock.calls).toEqual([['']])
   expect(view.input.value).toBe('')
+})
+
+it('locks every chat but the owner with the note while desktop control is on, keeping Stop, and unlocks with control (dc-lock-ui)', () => {
+  const agentChat = new FakeAgentChat()
+  window.dm = { agentChat } as Pick<DmApi, 'agentChat'> as DmApi
+  try {
+    const view = mount({ busy: true })
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => agentChat.emit({ type: 'desktop_control', folder: null, chatId, phase }))
+    pushed('chat_b', 'active')
+    expect(view.input.disabled).toBe(true)
+    expect(screen.getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(view.stop).toHaveBeenCalledOnce()
+    // The owner chat's own composer stays open.
+    view.rerender({ chatId: 'chat_b', busy: false })
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+    view.rerender({ chatId: 'chat_a' })
+    expect(view.input.disabled).toBe(true)
+    pushed('chat_b', 'off')
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+  } finally {
+    window.dm = undefined as unknown as DmApi
+  }
 })
