@@ -3353,8 +3353,11 @@ describe('antigravity model and effort chip', () => {
     await r.sessions.setModel(chat, NEON_HIGH, async () => ACP_CATALOG)
     await r.sessions.stop(chat)
     await r.sessions.start(chat)
+    // The fake's frames arrive on its own stdout after `start` resolves: wait for the state the test means.
+    const resent = () => lastProcessFrames(received).filter(frame => frame.method === 'session/set_model').map(frame => frame.params)
+    await eventually(() => resent().length > 0)
     expect(lastProcessFrames(received).map(frame => frame.method)).toContain('session/resume')
-    expect(lastProcessFrames(received).filter(frame => frame.method === 'session/set_model').map(frame => frame.params)).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
+    expect(resent()).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
   })
 
   it('a stopped chat stores the choice only, which its next start applies', async () => {
@@ -3362,7 +3365,10 @@ describe('antigravity model and effort chip', () => {
     expect(await r.sessions.setModel(chat, NEON_HIGH, async () => ACP_CATALOG)).toMatchObject({ status: 'exited', model: 'gemini-4-neon', thinking: 'high' })
     expect(r.writes).toEqual([])
     await r.sessions.start(chat)
-    expect(received().filter(entry => entry.frame.method === 'session/set_model').map(entry => entry.frame.params)).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
+    // The fake's frames arrive on its own stdout after `start` resolves: wait for the state the test means.
+    const setModels = () => received().filter(entry => entry.frame.method === 'session/set_model').map(entry => entry.frame.params)
+    await eventually(() => setModels().length > 0)
+    expect(setModels()).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
   })
 
   it('refuses a model or effort the session catalog lacks and writes nothing', async () => {

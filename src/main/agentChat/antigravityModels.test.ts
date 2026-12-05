@@ -69,7 +69,10 @@ describe('the catalog and a chat that starts on its model', () => {
     await expect(checkModelChoice({ agents: { get: id => r.deps.agentFor(id) }, models: r.models }, 'antigravity', { model: option.id, thinking: 'high' })).resolves.toBeUndefined()
     const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: option.id, thinking: 'high', role: 'worker', allowSave: false, surface: 'gui' })
     await r.sessions.start(chat)
-    expect(frames(r.log).filter(row => row.frame.method === 'session/set_model').map(row => row.frame.params)).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
+    // The fake's frames arrive on its own stdout after `start` resolves: wait for the frame the test means.
+    const setModels = () => frames(r.log).filter(row => row.frame.method === 'session/set_model').map(row => row.frame.params)
+    await vi.waitFor(() => expect(setModels()).toHaveLength(1))
+    expect(setModels()).toEqual([{ sessionId: 'session-0001', modelId: 'gemini-4-neon-high' }])
   })
 
 })
