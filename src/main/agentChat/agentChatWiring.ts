@@ -212,13 +212,7 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
       if (event.kind === 'site' && event.requestedBy !== 'person') notifySite(event)
       gui.siteChanged(event)
     },
-    desktopControl: event => {
-      const ref = { folder: event.folder, chatId: event.chatId }
-      if (event.phase === 'starting') gui.desktopControlEnded({ ...ref, reason: null })
-      if (event.phase !== 'off' || event.reason === undefined || !desktopEndNeedsPerson(event.reason)) return
-      notifyDesktopEnd({ ...ref, reason: event.reason })
-      gui.desktopControlEnded({ ...ref, reason: event.reason })
-    },
+    desktopControl: event => desktopControlChanged(event, gui, notifyDesktopEnd),
     busy: () => terminals.busy() || gui.busy(),
     dispose: async () => {
       unregisterBrowser()
@@ -226,6 +220,16 @@ export function wireAgentChats<T extends TerminalOwners>({ terminalsFactory, age
       await Promise.all([terminals.dispose(), gui.dispose(), magos.dispose()])
     }
   }
+}
+
+/** A start clears the chat's end item; an end not from the person notifies once and becomes its needs-you item. */
+function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSessions, 'desktopControlEnded'>,
+  notify: (end: { folder: string | null; chatId: string; reason: string }) => void): void {
+  const ref = { folder: event.folder, chatId: event.chatId }
+  if (event.phase === 'starting') gui.desktopControlEnded({ ...ref, reason: null })
+  if (event.phase !== 'off' || event.reason === undefined || !desktopEndNeedsPerson(event.reason)) return
+  notify({ ...ref, reason: event.reason })
+  gui.desktopControlEnded({ ...ref, reason: event.reason })
 }
 
 /** What the wiring needs to raise an OS notification for an attention event. */
