@@ -409,7 +409,7 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   const { userData, platform, chatId, folder, generation, cli } = options
   const cultRole = options.cultRole === undefined ? {} : { cultRole: options.cultRole }
   if (options.kind === 'antigravity') {
-    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', mailbox: options.endpointId !== null, ...cultRole }) : null
+    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', mailbox: options.endpointId !== null, summon: mayEverSummon(options), ...cultRole }) : null
   }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {
