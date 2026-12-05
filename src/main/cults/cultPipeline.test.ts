@@ -45,7 +45,8 @@ let rig: Rig
 function setUp(): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'dm-cult-pipeline-'))
   const clock = createTestClock('2026-11-27T12:00:00.000Z')
-  const appDb = openAppDatabase(dir)
+  // A thrown-away database: its commits need not wait for the disk (the long-run test commits over 500 transitions).
+  const appDb = openAppDatabase(dir, { synchronous: 'off' })
   const mailDb = createTestDb(join(dir, 'mail.sqlite'))
   const mail = createTestCtx({ db: mailDb, clock, role: 'desktop' })
   const cults = createCultStore({ db: appDb, now: () => clock.nowIso() })
