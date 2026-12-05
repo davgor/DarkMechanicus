@@ -5,6 +5,10 @@
  * records it through the same commands an external MCP host uses (`recordAttemptMetrics`, `recordRunMetrics`). It
  * adds no authority: the grant decides what may be recorded, exactly as for `dm call`.
  *
+ * The session is the one `--session-file` or `$PI_SESSION_FILE` names, else the `self` of the chat's session manifest
+ * (`$DM_HOST_SESSIONS`, `shared/agents/hostSessions.ts`), which also lists the child chats on either host; each child's
+ * main thread works for the attempt whose claim token its first input held (`hostChildren.ts`).
+ *
  * Reading the same session again records nothing new (each delivery keeps its identity), so it can run after every
  * row or at the end of the run. A host that cannot report usage runs `--unavailable <host>`, which records each
  * usage metric as `missing` (`host_unavailable`) for the run and for every executing attempt that reported nothing,
@@ -14,7 +18,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { DomainError } from '../core/errors'
 import { attributeHostUsage, type ThreadShare } from '../core/space/hostAttribution'
-import { detectHost, type HostTranscript, readClaudeTranscript, readOmpTranscript, type TranscriptFile } from '../core/space/hostTranscripts'
+import { withChildSessions } from '../core/space/hostChildren'
+import { detectHost, type HostTranscript, readAntigravityTranscript, readClaudeTranscript, readOmpTranscript, type TranscriptFile } from '../core/space/hostTranscripts'
+import { type HostSessions, parseHostSessions } from '../shared/agents/hostSessions'
 import type { CommandApi } from '../shared/domain/api'
 import { HOST_USAGE_SUPPORT, type HostUsageSupport } from '../shared/domain/hostUsage'
 import { type MetricReport, USAGE_METRICS } from '../shared/domain/metrics'
@@ -162,25 +168,91 @@ async function reportUnavailable(api: UsageApi, mode: UsageMode, host: string, n
   }
 }
 
+/** The `HOST_USAGE_SUPPORT` entry of each session format. */
+const SUPPORT_KEY = { omp: 'omp', claude_code: 'claude', antigravity: 'antigravity' } as const
+
+/** Antigravity's session id: the folder of its transcript (`brain/<id>/.system_generated/logs/transcript.jsonl`). */
+function antigravitySessionId(path: string): string {
+  return /[\\/]brain[\\/]([^\\/]+)[\\/]/.exec(path)?.[1] ?? basename(dirname(path))
+}
+
+/** A session from its main file, whichever host wrote it; null when no host's lines are in it. */
+function readSession(path: string, now: number): HostTranscript | null {
+  const text = readText(path)
+  switch (detectHost(text)) {
+    case 'omp':
+      return ompSession(path)
+    case 'claude_code':
+      return claudeSession(path, now)
+    case 'antigravity':
+      return readAntigravityTranscript(text, [], antigravitySessionId(path))
+    default:
+      return null
+  }
+}
+
+function readManifest(path: string): HostSessions {
+  if (!existsSync(path)) {
+    throw new DomainError('not_found', 'The host sessions manifest ($DM_HOST_SESSIONS) does not exist.')
+  }
+  const manifest = parseHostSessions(readText(path))
+  if (manifest === null) {
+    throw new DomainError('invalid_input', 'The host sessions manifest ($DM_HOST_SESSIONS) is not a version 1 manifest.')
+  }
+  return manifest
+}
+
+interface ReadChild {
+  chatId: string
+  transcript: HostTranscript
+}
+
+/** The session file to read: `--session-file`, else `$PI_SESSION_FILE`, else the manifest's own; an error when there is none. */
+function ownFile(mode: UsageMode, manifest: HostSessions | null): string {
+  const file = mode.sessionFile ?? manifest?.self?.sessionFile ?? null
+  if (file !== null) return file
+  throw new DomainError(
+    'invalid_input',
+    manifest === null
+      ? 'No host session file: pass --session-file <path> (OMP sets $PI_SESSION_FILE; an OMP, Claude Code or Antigravity chat of the desktop names its sessions in $DM_HOST_SESSIONS), or --unavailable <host> when your host cannot report usage; an external host can still send real numbers with record_attempt_metrics.'
+      : "The chat's host sessions manifest names no session of its own yet: its host has not started one. Run dm usage again after the chat's first turn."
+  )
+}
+
+/** Each child chat the manifest lists, read; those without a readable file are noted, never guessed at. */
+function readChildren(manifest: HostSessions | null, own: string, now: number): { children: ReadChild[]; notes: string[] } {
+  const notes: string[] = []
+  const children: ReadChild[] = []
+  for (const child of manifest?.children ?? []) {
+    const read = child.sessionFile === null || child.sessionFile === own || !existsSync(child.sessionFile) ? null : readSession(child.sessionFile, now)
+    if (read === null) notes.push(`Child chat ${child.chatId} (${child.label}) has no readable ${child.host} session file yet: its usage is not recorded.`)
+    else children.push({ chatId: child.chatId, transcript: read })
+  }
+  return { children, notes }
+}
+
+/** The chat's own session, and each child chat's the manifest lists. */
+function sessionOf(mode: UsageMode, manifest: HostSessions | null, now: number): { transcript: HostTranscript; children: ReadChild[]; notes: string[] } {
+  const file = ownFile(mode, manifest)
+  if (!existsSync(file)) {
+    throw new DomainError('not_found', 'The host session file does not exist.')
+  }
+  const transcript = readSession(file, now)
+  if (transcript === null) {
+    throw new DomainError('invalid_input', 'The session file is neither an OMP, a Claude Code nor an Antigravity session; report its usage with record_attempt_metrics, or record it unavailable with --unavailable <host>.')
+  }
+  return { transcript, ...readChildren(manifest, file, now) }
+}
+
 /** Runs `dm usage` against a workspace opened with the caller's grant. */
 export async function reportHostUsage(api: UsageApi, mode: UsageMode, now: number): Promise<UsageReportView> {
   if (mode.unavailable !== null) {
     return reportUnavailable(api, mode, mode.unavailable, now)
   }
-  if (mode.sessionFile === null) {
-    throw new DomainError(
-      'invalid_input',
-      'No host session file: pass --session-file <path> (OMP sets $PI_SESSION_FILE), or --unavailable <host> when your host cannot report usage; an external host can still send real numbers with record_attempt_metrics.'
-    )
-  }
-  if (!existsSync(mode.sessionFile)) {
-    throw new DomainError('not_found', 'The host session file does not exist.')
-  }
-  const host = detectHost(readText(mode.sessionFile))
-  if (host === null) {
-    throw new DomainError('invalid_input', 'The session file is neither an OMP nor a Claude Code session; report its usage with record_attempt_metrics, or record it unavailable with --unavailable <host>.')
-  }
-  const transcript = host === 'omp' ? ompSession(mode.sessionFile) : claudeSession(mode.sessionFile, now)
+  const manifest = mode.hostSessions === null ? null : readManifest(mode.hostSessions)
+  const own = sessionOf(mode, manifest, now)
+  const { host } = own.transcript
+  const transcript = withChildSessions(own.transcript, own.children.map((child) => ({ chatId: child.chatId, transcript: child.transcript })))
   const run = await api.getRunMetrics({ runId: mode.runId })
   const attribution = attributeHostUsage(
     transcript,
@@ -198,10 +270,10 @@ export async function reportHostUsage(api: UsageApi, mode: UsageMode, now: numbe
     runId: mode.runId,
     host,
     sessionId: transcript.sessionId,
-    support: HOST_USAGE_SUPPORT[host === 'omp' ? 'omp' : 'claude'],
+    support: HOST_USAGE_SUPPORT[SUPPORT_KEY[host]],
     dryRun: mode.dryRun,
     threads: attribution.shares,
-    notes: attribution.notes,
+    notes: [...own.notes, ...attribution.notes],
     ...totals
   }
 }

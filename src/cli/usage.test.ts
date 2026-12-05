@@ -20,7 +20,7 @@ function api(ctx: TestCtx) {
   }
 }
 
-const unavailable = (runId: string, host: string): UsageMode => ({ kind: 'usage', runId, sessionFile: null, billing: 'unknown', dryRun: false, unavailable: host })
+const unavailable = (runId: string, host: string): UsageMode => ({ kind: 'usage', runId, sessionFile: null, hostSessions: null, billing: 'unknown', dryRun: false, unavailable: host })
 const cell = (view: RunMetricsView, attemptId: string, metric: UsageMetric) => view.attempts.find((attempt) => attempt.attemptId === attemptId)?.usage.find((item) => item.metric === metric)
 
 describe('DM-173 c4: hosts that cannot report usage', () => {

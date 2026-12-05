@@ -18,6 +18,7 @@ import {
   type DmClientDescriptor
 } from '../../../resources/skitarii/extension/dmClient'
 import { chatIdSchema, type ChatRole, type DarkMechanicusCli } from '../../shared/agents/chat'
+import { HOST_SESSIONS_FILE } from '../../shared/agents/hostSessions'
 import type { ReachTarget } from '../agents/chatReach'
 import type { AgentView } from '../../shared/desktop/api'
 import { cliInstructions, skitariiMailGuidance } from '../agents/cliInstructions'
@@ -46,6 +47,8 @@ export interface TerminalFiles {
   omp?: { sessionDir: string; config: string; extension: string; dmClient?: string }
   /** An Antigravity chat's launch descriptor, which its chat bridge (`src/mcp/chatBridge.ts`) reads; a chat of a folder only. */
   antigravity?: { dmClient: string }
+  /** The chat's session manifest (`hostSessionsPath`), for an OMP or Antigravity chat; `dm usage` finds the chat's sessions through it. */
+  hostSessions?: string
   /** The folder holding the chat's `dm` launcher (macOS); null on Windows, which has none. */
   launcherDir: string | null
 }
@@ -175,11 +178,22 @@ interface WriteOptions {
   /** A project-less chat's folders and token files (`chatReach.ts`); absent for a chat of a folder. */
   reach?: readonly ReachTarget[]
   cultRules?: string
+  /** An OMP or Antigravity launch: its files name the chat's session manifest. */
+  hostSessionsKind?: DmClientKind
 }
 
 /** Writes the chat's instructions and, on macOS, its launcher, before a start; returns where they are. */
 function isWorldLaunch(options: WriteOptions): boolean {
   return options.reach !== undefined && (options.forgeResolver === true || forgeWorldAt(options.folder) !== undefined)
+}
+
+/** The option that gives an OMP or Antigravity launch's files its session manifest. */
+export function hostSessionsKindOf(kind: AgentView['kind']): { hostSessionsKind: DmClientKind } | Record<string, never> {
+  return kind === 'omp' || kind === 'antigravity' ? { hostSessionsKind: kind } : {}
+}
+
+function withHostSessions(files: TerminalFiles, options: WriteOptions): TerminalFiles {
+  return options.hostSessionsKind === undefined ? files : { ...files, hostSessions: hostSessionsPath(options.userData, options.chatId, options.hostSessionsKind) }
 }
 
 export async function writeTerminalFiles(options: WriteOptions): Promise<TerminalFiles> {
@@ -209,7 +223,7 @@ export async function writeTerminalFiles(options: WriteOptions): Promise<Termina
     launcherDir: files.launcherDir
   })
   await writePrivateFile(files.instructions, text, 0o600)
-  return files
+  return withHostSessions(files, options)
 }
 
 /**
@@ -234,6 +248,11 @@ function dmClientDir(userData: string, chatId: string, kind: DmClientKind): stri
   if (kind === 'omp') return join(dirname(ompFilePaths(userData, chatId).config), DM_CLIENT_DESCRIPTOR_DIR)
   if (!chatIdSchema.safeParse(chatId).success) throw new Error(`${JSON.stringify(chatId)} is not a chat id.`)
   return join(userData, 'agents', 'antigravity', chatId, DM_CLIENT_DESCRIPTOR_DIR)
+}
+
+/** The chat's session manifest (`shared/agents/hostSessions.ts`): `host-sessions.json` in the chat's own OMP or Antigravity folder. */
+export function hostSessionsPath(userData: string, chatId: string, kind: DmClientKind): string {
+  return join(dirname(dmClientDir(userData, chatId, kind)), HOST_SESSIONS_FILE)
 }
 
 export function dmClientDescriptorPath(userData: string, chatId: string, generation: string, kind: DmClientKind = 'omp'): string {

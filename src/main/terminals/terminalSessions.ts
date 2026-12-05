@@ -103,7 +103,8 @@ import { ompSessionId, writeOmpFiles } from './ompSession'
 import { writeClaudeSettings } from './claudeSettingsFile'
 import type { PtyExit, PtyHost, PtyProcess } from './ptyHost'
 import { terminalLaunchSpec, type TerminalLaunchSpec } from './terminalLaunchSpec'
-import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from './terminalFiles'
+import { writeHostSessions } from '../agentChat/hostSessions'
+import { hostSessionsKindOf, launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from './terminalFiles'
 import { createTerminalScreen, type TerminalScreen } from './terminalScreen'
 import { DomainError } from '../../core/errors'
 
@@ -546,6 +547,16 @@ function killsExhausted(manager: Manager, live: Live): void {
  * file with the memory guards (`claudeSettingsFile.ts`), passed as `files.claudeSettings`.
  */
 async function writeStartFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined): Promise<TerminalFiles> {
+  const files = await writeKindFiles(context, repairCheckout, gamedev)
+  const { manager, chat, agent } = context
+  // An OMP or Antigravity terminal's session manifest (`hostSessions.ts`) names the chat's own session; it has no children.
+  if (files.hostSessions !== undefined && (agent.kind === 'omp' || agent.kind === 'antigravity')) {
+    await writeHostSessions({ userData: manager.deps.userData, home: homedir(), self: { chat, host: agent.kind }, children: [] })
+  }
+  return files
+}
+
+async function writeKindFiles(context: StartContext, repairCheckout: string | undefined, gamedev: string | undefined): Promise<TerminalFiles> {
   const { manager, chat, agent, folder, reach, newSession: fresh } = context
   const { userData, platform } = manager.deps
   const cli = manager.deps.cliFor(reach === undefined ? folder : null)
@@ -566,6 +577,7 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
     ...(chat.cardId === undefined ? {} : { cardId: chat.cardId }),
     conversation: chat.conversation,
     gamedev,
+    ...hostSessionsKindOf(agent.kind),
     ...(reach === undefined ? {} : { reach })
   })
   if (agent.kind === 'omp') {
