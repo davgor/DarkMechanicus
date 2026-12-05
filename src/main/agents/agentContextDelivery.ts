@@ -166,7 +166,7 @@ class ContextDeliveryService implements AgentContextDelivery {
       const found = receipts.recoveries.get(message.id)
       if (found?.text === message.text) return true
       // Terminal-only hosts have no attributed peer API: the exact input is explicitly marked peer data.
-      if (this.options.agentKind(chat) === 'claude' && receipts.people.has(message.text)) return true
+      if (['claude', 'antigravity'].includes(this.options.agentKind(chat)) && receipts.people.has(message.text)) return true
     }
     return false
   }
