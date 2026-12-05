@@ -32,7 +32,7 @@ function liveRig() {
     platform: process.platform, env: r.env
   })
   const evidence = { chats: r.store, chatImages: r.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } }
-  const handlers = createAgentChatHandlers({ registry: { resolve: path => path === r.repo ? path : null }, sessions: r.sessions, confirmTerminalStop: async () => false, models, evidence })
+  const handlers = createAgentChatHandlers({ registry: { resolve: path => path === r.repo ? path : null }, sessions: r.sessions, confirmTerminalStop: async () => false, models, checkModel: async () => undefined, evidence })
   return { ...r, models, handlers, runs }
 }
 

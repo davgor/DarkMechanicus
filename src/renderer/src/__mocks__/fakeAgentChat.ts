@@ -101,6 +101,11 @@ export class FakeAgentChat implements AgentChatApi {
     })
   }
 
+  /** Main answers the moved chat's snapshot; the fake answers the current one. */
+  transfer(request: Parameters<AgentChatApi['transfer']>[0]) {
+    return this.call('transfer', request, () => this.snapshotResult)
+  }
+
   attention(request: Parameters<AgentChatApi['attention']>[0]) {
     const result = this.attentionResult
     return this.call('attention', request, () => result)

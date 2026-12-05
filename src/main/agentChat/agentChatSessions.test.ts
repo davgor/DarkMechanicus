@@ -3206,8 +3206,9 @@ describe('antigravity native GUI exit, sign-out and grants', () => {
     const exit = r.pushes.filter(event => event.type === 'status' && event.status === 'failed').at(-1)
     expect(exit).toMatchObject({ detail: expect.stringContaining('fake-agent crash') })
     expect(JSON.stringify(r.pushes)).not.toContain(r.token)
-    await eventually(() => !alive(pid))
-    expect([r.revoked, r.sessions.isLive(chat)]).toEqual([['grant-1'], false])
+    // The pid dies before the cleanup barrier (stop, close, revocation, descriptor) settles: wait for the chat itself.
+    await eventually(() => !alive(pid) && !r.sessions.isLive(chat))
+    expect(r.revoked).toEqual(['grant-1'])
   })
 
   it('a start agy refuses with -32000 ends signed_out with an auth_required item, revokes the grant and pauses the run', async () => {
