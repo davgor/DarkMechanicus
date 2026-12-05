@@ -74,3 +74,23 @@ describe('buildHandoff', () => {
     expect(text).not.toContain('- ship')
   })
 })
+
+describe('buildHandoff edges', () => {
+  it('starts from the whole transcript for an unknown id, and names no-target tools by their name only', () => {
+    const items: ChatItem[] = [
+      { id: 'a', at: AT, kind: 'tool_call', name: 'Glob', input: {}, status: 'completed', resultSummary: null },
+      { id: 'b', at: AT, kind: 'user_message', text: 'hello' }
+    ]
+    const text = buildHandoff(items, { afterItemId: 'missing', fromLabel: 'Omp' })!
+    expect(text.startsWith('Handoff from Omp.\nTool Glob\nUser: hello')).toBe(true)
+  })
+
+  it('cuts changed files and to-dos that exceed the footer share, and skips malformed to-dos', () => {
+    const writes: ChatItem[] = Array.from({ length: 60 }, (_, index) => ({ id: `w${index}`, at: AT, kind: 'tool_call', name: 'Write', input: { file_path: `/repo/f${index}-${'p'.repeat(60)}.ts` }, status: 'completed', resultSummary: null }) as ChatItem)
+    const todos: ChatItem = { id: 't', at: AT, kind: 'tool_call', name: 'todo', input: { todos: [null, { status: 'pending' }, { content: 'real', status: 'in_progress' }, { content: 'skip', status: 'abandoned' }] }, status: 'completed', resultSummary: null }
+    const text = buildHandoff([...writes, { id: 'm', at: AT, kind: 'assistant_text', text: 'done' }, todos], { budgetChars: 2_000 })!
+    expect(text.length).toBeLessThanOrEqual(2_000)
+    expect(text).toContain('more lines')
+    expect(text).not.toContain('- skip')
+  })
+})
