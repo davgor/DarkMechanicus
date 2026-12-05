@@ -553,7 +553,8 @@ describe('agent chat wiring: the chat handlers share the one GUI manager', () =>
       plannerAgents: { list: () => [agent], checkAuth: refuse },
       runs: { getEpic: async () => EPIC, queueRun: async () => RUN },
       transfers: { getEpic: refuse, getTransfer: refuse },
-      kanban: { play: refuse, kickBack: refuse, branch: refuse }
+      kanban: { play: refuse, kickBack: refuse, branch: refuse },
+      voiceLock: { locked: () => false, owner: () => null }
     })
 
     const started = await handlers.startOrchestrator({ folder: state.gui.repo, epicId: EPIC.id, agent: agent.id }) as CommandResult<StartOrchestratorResult>

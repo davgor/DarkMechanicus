@@ -189,8 +189,8 @@ interface ChatHandlerDeps {
   workerCatalog?: WorkerCatalog
   /** The Skitarii and Codex catalogs a new chat's model and thinking level are checked against (`checkModelChoice`); without them neither takes a thinking level. */
   models?: Pick<ChatModels, 'catalogModels'>
-  /** Desktop control's lock: while it is on, a board message to any chat but the owner is refused (`dc-voice-lock`); without it nothing is locked. */
-  voiceLock?: VoiceLock
+  /** Desktop control's lock: while it is on, a board message to any chat but the owner is refused (`dc-voice-lock`). Required, so a dropped wiring fails typecheck. */
+  voiceLock: VoiceLock
 }
 
 /** Arguments are `unknown` because they come straight from IPC. */
@@ -622,7 +622,7 @@ function conversationRouting(deps: ChatHandlerDeps): Parameters<typeof resolveCo
 /** `dc-voice-lock`: while desktop control is on, a board message is refused, before it is stored, unless it reaches the owner chat. */
 async function assertConversationVoice(deps: ChatHandlerDeps, folder: string, target: SendConversationInput['target']): Promise<void> {
   const lock = deps.voiceLock
-  if (lock === undefined || !lock.locked()) return
+  if (!lock.locked()) return
   const resolved = await resolveConversationChat(conversationRouting(deps), folder, target)
   if (voiceRefused(lock, resolved === null ? null : { folder, id: resolved.chatId })) throw desktopControlActive()
 }

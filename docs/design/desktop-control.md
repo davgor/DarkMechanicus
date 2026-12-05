@@ -420,7 +420,11 @@ allowlist or approval broker for the agent's own desktop actions, which stay unr
      These arrive over `terminals:port`, not through `guardIpc`, so the check sits in that handler. The same
      applies to sign-in terminal input (`:251`);
    - comments and card text: `dm:command` `addComment`, `createKanbanCard` and `updateKanbanCard`
-     (`capabilities.ts:165-168`), and the person's plan edits `updatePlanDraft` and `savePlan`.
+     (`capabilities.ts:165-168`), and the person's plan edits `updatePlanDraft` and `savePlan`;
+   - other board text agents later read as the person's: `setDeliveryStandards`, `setDefinitionOfDone`, `createEpic`,
+     `createCorrections`, `rejectAttempt` and `decideSavePermission`, plus `standardizeProjectWork`, which saves a plan
+     without `savePlan`. Cult charters (`cults:create`, `cults:update`) stay open: they reach agents only through
+     `cults:start`, which is refused while locked.
 
    As built: `lockClassification.ts` names these writes. `voiceRefused` checks `agentChat:send`, `agentChat:answer`
    and `chats:sendConversationMessage` in their handlers against this instance's owner chat; another instance's

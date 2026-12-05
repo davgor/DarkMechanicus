@@ -38,7 +38,7 @@ function field(args: readonly unknown[], name: string): unknown {
   return typeof request === 'object' && request !== null ? (request as Record<string, unknown>)[name] : undefined
 }
 
-/** The approval prompt's approving options (`pendingPromptSchema`); Deny is never refused. */
+/** The approval prompt's approving options (`pendingPromptSchema`); Deny is refused only by the voice rule, so it still reaches the owner chat. */
 const APPROVING_OPTIONS: readonly unknown[] = ['allow_once', 'allow_chat']
 
 /** GO-time choice 2: an answer that approves, in any chat including the owner's own. */
@@ -138,6 +138,7 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
 
   'cults:list': OPEN,
   'cults:get': OPEN,
+  // A charter reaches agents only once the cult starts, and `cults:start` is refused while locked: editing stays open.
   'cults:create': OPEN,
   'cults:update': OPEN,
   // Removing is the person's call, like the human-only epic, ticket and card deletes.
@@ -318,10 +319,14 @@ export function confirmUnlessLocked<A extends unknown[]>(locked: () => boolean, 
 }
 
 /**
- * The `dm:command` writes that put words on the board as the person's own (`dc-voice-lock`): refused while locked, as
- * no owner chat is their target.
+ * The `dm:command` writes that put words on the board as the person's own (`dc-voice-lock`), or that agents later read
+ * as the person's (standards, Definition of Done, epics, corrections, a rejection's reason, a save decision), or that
+ * save a plan without `savePlan` (`standardizeProjectWork`): refused while locked, as no owner chat is their target.
  */
-export const VOICE_COMMANDS: readonly string[] = ['addComment', 'createKanbanCard', 'updateKanbanCard', 'updatePlanDraft', 'savePlan']
+export const VOICE_COMMANDS: readonly string[] = [
+  'addComment', 'createKanbanCard', 'updateKanbanCard', 'updatePlanDraft', 'savePlan',
+  'setDeliveryStandards', 'standardizeProjectWork', 'createEpic', 'createCorrections', 'rejectAttempt', 'decideSavePermission', 'setDefinitionOfDone'
+]
 
 /** What the voice rule reads of desktop control: the lock, and this instance's owner chat. */
 export type VoiceLock = Pick<DesktopControl<unknown>, 'locked' | 'owner'>

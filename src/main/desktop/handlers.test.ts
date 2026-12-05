@@ -611,6 +611,19 @@ describe('human-only commands and board writes in the person\'s voice while desk
     expect(world.opened).toEqual(desktopCommands.filter(name => !refusedWhileLocked(name)).map(() => '/repos/a'))
   })
 
+  it.each(['setDeliveryStandards', 'standardizeProjectWork', 'createEpic', 'createCorrections', 'rejectAttempt', 'decideSavePermission', 'setDefinitionOfDone'])(
+    'refuses %s while locked and runs it once unlocked',
+    async (name) => {
+      let locked = true
+      const world = createWorld({ tracked: ['/repos/a'], locked: () => locked })
+      const handlers = createDesktopHandlers(world.deps)
+      expect(outcomes([await handlers.command('/repos/a', name, {})])).toEqual(['desktop_control_active'])
+      expect(world.opened).toEqual([])
+      locked = false
+      expect(outcomes([await handlers.command('/repos/a', name, {})])).toEqual(['allowed'])
+    }
+  )
+
   it('refuses approveAndAdvance in instance B while instance A holds the named mutex, and runs it once the mutex is free', async () => {
     const b = heldElsewhere()
     cleanups.push(b.dispose)

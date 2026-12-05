@@ -60,7 +60,8 @@ function rig(): Rig {
     runs: { getEpic: refuse, queueRun: refuse },
     transfers: { getEpic: refuse, getTransfer: refuse },
     kanban: { play: refuse, kickBack: refuse, branch: refuse },
-    push: (event) => pushed.push(event)
+    push: (event) => pushed.push(event),
+    voiceLock: { locked: () => false, owner: () => null }
   })
   return { handlers, registry, pushed, scratchRemoved }
 }

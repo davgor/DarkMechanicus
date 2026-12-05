@@ -187,6 +187,7 @@ function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; 
       runs: queueingRuns(queued),
       transfers: TRANSFERS,
       kanban: recordingKanban(kanbanCalls),
+      voiceLock: { locked: () => false, owner: () => null },
       ...(options.windows === undefined ? {} : { push: createChatPush(() => options.windows ?? []) }),
       ...(boundThreads === undefined ? {} : { boundThreads }),
       ...(options.boundTerminal === undefined ? {} : { boundTerminal: options.boundTerminal(store) })
@@ -533,7 +534,8 @@ describe('chat IPC behind the sender guard', () => {
       plannerAgents: { list: reached, checkAuth: reached },
       runs: {} as OrchestratorRuns,
       transfers: {} as TransferReads,
-      kanban: {} as KanbanCards
+      kanban: {} as KanbanCards,
+      voiceLock: { locked: () => false, owner: () => null }
     })
     registerChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: 'http://localhost:5173' }), handlers)
     const stranger = { senderFrame: { url: 'https://example.com/', parent: null, detached: false, isDestroyed: () => false } } as unknown as IpcMainInvokeEvent

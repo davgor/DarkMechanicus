@@ -133,6 +133,7 @@ function handlersOver(
     runs,
     transfers,
     kanban,
+    voiceLock: { locked: () => false, owner: () => null },
     ...(push === undefined ? {} : { push }),
     onUnexpectedError: (error) => errors.push(error)
   })
@@ -457,6 +458,7 @@ function handlersWithBound(asked: unknown[][]): ChatHandlers {
     runs: recordingRuns(),
     transfers: recordingTransfers(),
     kanban: recordingCards(),
+    voiceLock: { locked: () => false, owner: () => null },
     boundThreads: (folder, target) => {
       asked.push([folder, target])
       return FOUND
@@ -519,6 +521,7 @@ describe('chat handlers: bound threads', () => {
       runs: recordingRuns(),
       transfers: recordingTransfers(),
       kanban: recordingCards(),
+      voiceLock: { locked: () => false, owner: () => null },
       boundThreads: () => {
         throw new Error('disk')
       },
@@ -993,7 +996,7 @@ function conversationHarness(options: ConversationHarnessOptions = {}) {
       ...(options.omitNow === true ? {} : { now: () => AT })
     },
     onUnexpectedError: (error) => errors.push(error),
-    ...(options.voiceLock === undefined ? {} : { voiceLock: options.voiceLock })
+    voiceLock: options.voiceLock ?? { locked: () => false, owner: () => null }
   })
   return { handlers, calls, comments, deliveries, errors, records: chatState.records, agentChats }
 }
