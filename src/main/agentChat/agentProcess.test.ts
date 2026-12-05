@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { compileAgentJobAssembly } from '../../../scripts/agentJobAssembly.mjs'
 import { removeScratch } from '../../test/removeScratch'
 import * as processTree from '../agents/processTree'
 import { startAgentProcess, type AgentProcess, type AgentProcessExit } from './agentProcess'
@@ -16,6 +17,7 @@ beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), 'dm-agent-process 猫-')
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(runners.splice(0).map((runner) => runner.stop()))
   removeScratch(scratch)
 })
@@ -127,16 +129,12 @@ it.runIf(process.platform === 'win32')('kills the retained job when the supervis
 })
 
 it.runIf(process.platform === 'win32')('terminates an owned suspended child if setup fails before resume', async () => {
-  const runner = run([FAKE_CLI, '--mode', 'rpc-ui'], (file, argv, options) => {
-    const encoded = argv.indexOf('-EncodedCommand') + 1
-    const script = Buffer.from(argv[encoded], 'base64').toString('utf16le')
-    const resume = 'Check(ResumeThread(child.Thread) != UInt32.MaxValue);'
-    expect(script).toContain(resume)
-    const failure = 'Console.Error.WriteLine("suspended-child:" + child.ProcessId); if (child.ProcessId != 0) throw new Exception("injected pre-resume failure");'
-    const args = [...argv]
-    args[encoded] = Buffer.from(script.replace(resume, failure), 'utf16le').toString('base64')
-    return spawn(file, args, options)
-  })
+  const source = readFileSync('src/main/agentChat/ownedAgentJob.cs', 'utf8')
+  const resume = 'Check(ResumeThread(child.Thread) != UInt32.MaxValue);'
+  expect(source).toContain(resume)
+  const failure = 'Console.Error.WriteLine("suspended-child:" + child.ProcessId); if (child.ProcessId != 0) throw new Exception("injected pre-resume failure");'
+  vi.stubGlobal('__DM_AGENT_JOB_ASSEMBLY__', compileAgentJobAssembly(source.replace(resume, failure)).toString('base64'))
+  const runner = run([FAKE_CLI, '--mode', 'rpc-ui'])
   const result = await exited(runner)
   expect(result.code).toBe(1)
   expect(result.stderr).toContain('injected pre-resume failure')
@@ -165,8 +163,10 @@ it.runIf(process.platform === 'win32')('queues metadata before immediate public 
   const stopped = runner.stop()
   expect(input.writableEnded).toBe(true)
   expect(writes).toHaveLength(2)
-  expect(writes[0].subarray(0, 4).toString()).toBe('DMJ1')
-  expect(writes[0].length).toBe(12 + writes[0].readUInt32LE(4) + writes[0].readUInt32LE(8))
+  const launch = writes[0].subarray(8 + writes[0].readUInt32LE(4))
+  expect(writes[0].subarray(0, 4).toString()).toBe('DMA1')
+  expect(launch.subarray(0, 4).toString()).toBe('DMJ1')
+  expect(launch.length).toBe(12 + launch.readUInt32LE(4) + launch.readUInt32LE(8))
   expect(writes[1].toString()).toBe('{"type":"prompt","message":"immediate"}\n')
   finish()
   await stopped

@@ -45,9 +45,10 @@ function nativeFixture(fixture: string, kind: AgentChatRigKind) {
 }
 
 /**
- * Starts the fake CLI without the Windows job supervisor: that supervisor compiles its C# with PowerShell's Add-Type
- * on every launch (about 2.5 s on a CI runner), which pushed rig tests that start several chats past their 15 s bound.
- * The supervisor itself is covered on Windows by agentProcess.test.ts and windowsAgentJob.test.ts.
+ * Starts the fake CLI without the Windows job supervisor: each supervised launch also starts a Windows PowerShell host
+ * (about 0.25 s more per launch on an idle desktop; a whole supervised launch took about 1.5 s under full CPU load),
+ * which rig tests that start several chats need not pay. The supervisor itself is covered on Windows by
+ * agentProcess.test.ts and windowsAgentJob.test.ts.
  */
 function recordingChild(spec: Parameters<typeof startAgentProcess>[0], children: AgentProcess[], writes: string[], steps: string[]): AgentProcess {
   steps.push('spawn')

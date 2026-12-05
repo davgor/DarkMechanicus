@@ -1,18 +1,21 @@
 /**
  * Vitest global setup, Windows only: one real supervised agent launch before any test file runs. Not shipped.
  *
- * Every agent launch on Windows starts the Windows PowerShell supervisor of `windowsAgentJob.ts`, which compiles its
- * C# with csc.exe. On a freshly booted CI runner the first such launch reads powershell.exe, .NET Framework and
- * csc.exe from a cold disk: it added 3.3 to 12.6 s to whichever test launched an agent first (the claude variant of
+ * Every agent launch on Windows starts the Windows PowerShell supervisor of `windowsAgentJob.ts`, which loads its
+ * prebuilt .NET assembly. On a freshly booted CI runner the first such launch reads powershell.exe and the .NET
+ * Framework from a cold disk: it added 3.3 to 12.6 s to whichever test launched an agent first (the claude variant of
  * restartResume.wiring.test.ts timed out on it), while later launches took about 0.3 s. That one-time cost belongs
  * to the machine, not to any test, so it is paid here, once, under its own bound.
  */
+import type { TestProject } from 'vitest/node'
 import { startAgentProcess, type AgentProcessExit } from '../main/agentChat/agentProcess'
 
 const BOUND_MS = 60_000
 
-export default async function setup(): Promise<void> {
+export default async function setup(project: TestProject): Promise<void> {
   if (process.platform !== 'win32') return
+  // The globals vitest gives each test worker from `define`, the supervisor's assembly among them.
+  Object.assign(globalThis, project.config.defines)
   const started = Date.now()
   const child = startAgentProcess({ file: process.execPath, args: ['-e', "console.log('ready')"] })
   const lines: string[] = []
