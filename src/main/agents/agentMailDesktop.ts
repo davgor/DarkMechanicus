@@ -326,7 +326,7 @@ class ChatMailDesk {
     const chat = await this.chatAt(folder, state.chatId, true)
     if (chat === null) return true
     if (this.watches.get(folder) !== watch) return false
-    const problem = await this.wake(delivery, chat, this.undelivered.get(`${folder}\0${chat.id}`) ?? [])
+    const problem = await this.wake(delivery, chat, this.undelivered.get(`${folder}\0${chat.id}`)!)
     if (this.watches.get(folder) !== watch) return false
     const key = `${folder}\0${chat.id}`
     if (problem === null) this.deliveryProblems.delete(key)

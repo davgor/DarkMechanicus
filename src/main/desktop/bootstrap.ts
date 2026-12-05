@@ -51,7 +51,7 @@ import { createWorkerCatalog } from '../agents/workerCatalog'
 import type { PlannerAgents } from '../agents/plannerStart'
 import { createConversationDeliveries, type ConversationDeliveries } from '../agents/conversationDeliveries'
 import { createAgentContextDelivery, type AgentContextDelivery, type BoardContextTransport } from '../agents/agentContextDelivery'
-import { deliverMailOnSurface, pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
+import { createMailTransport, pasteBoardOnSurface, resumeChatOnSurface } from '../agents/chatSurfaceStart'
 import type { ConversationReads } from '../agents/conversationTarget'
 import { createAgentMailDesktop, type AgentMailDesktop, type AgentMailDesktopDeps } from '../agents/agentMailDesktop'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, sendToWindows } from '../agents/chatIpc'
@@ -848,9 +848,8 @@ function createContextTerminals(
   const deliveries = createConversationDeliveries({
     userData, onChanged: (folder, chatId) => push({ type: 'chats_changed', folder, chatId })
   })
-  const contextDelivery = createAgentContextDelivery({
-    userData, deliveries, agentKind: (chat) => options.agents.get(chat.agent)?.kind ?? 'custom'
-  })
+  const agentKind = (chat: ChatRecord): AgentView['kind'] => options.agents.get(chat.agent)?.kind ?? 'custom'
+  const contextDelivery = createAgentContextDelivery({ userData, deliveries, agentKind })
   const { terminals, logins } = createTerminalProcesses(store, {
     ...options, beforeContextPaste: (chat, messageId, content) => contextDelivery.reserveBoardInput(chat, messageId, content)
   })
@@ -863,10 +862,7 @@ function createContextTerminals(
       terminals, agentChats: agentChats(), reserveBoardInput: (recipient, id, content) => contextDelivery.reserveBoardInput(recipient, id, content)
     }, chat, message)
   }
-  const mailTransport: MailTransport = {
-    owns: (chat) => options.agents.get(chat.agent)?.kind === 'antigravity',
-    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: agentChats(), claimPeerInput: (recipient, bodies) => contextDelivery.claimPeerInput(recipient, bodies) }, chat, messages)
-  }
+  const mailTransport: MailTransport = createMailTransport({ agentKind, agentChats, delivery: contextDelivery })
   return { terminals, logins, deliveries, contextDelivery, resumeChat, boardTransport, mailTransport }
 }
 

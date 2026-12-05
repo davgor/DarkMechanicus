@@ -10,7 +10,8 @@ import { DomainError } from '../../core/errors'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentChatSessions, StartResult } from '../agentChat/agentChatSessions'
 import type { TerminalSessions, TerminalStart } from '../terminals/terminalSessions'
-import { resumeContextChat } from './agentContextDelivery'
+import type { AgentView } from '../../shared/desktop/api'
+import { resumeContextChat, type AgentContextDelivery } from './agentContextDelivery'
 
 interface ChatStarters {
   terminals: Pick<TerminalSessions, 'start'>
@@ -121,4 +122,22 @@ export async function deliverMailOnSurface(deps: MailDeliverers, chat: ChatRecor
   if (claimed.length === 0) return MAIL_ALREADY_SENT
   await deps.agentChats.send(chat, { text: peerContextPacket(claimed, claimed[0]!.project) })
   return null
+}
+
+interface MailTransportDeps {
+  /** The agent kind of a chat's agent (`custom` when it is unknown). */
+  agentKind(chat: ChatRecord): AgentView['kind']
+  agentChats(): MailDeliverers['agentChats']
+  delivery: Pick<AgentContextDelivery, 'claimPeerInput'>
+}
+
+/** Main-owned peer mail delivery for the Antigravity chats, the one host with no mail watcher of its own. */
+export function createMailTransport(deps: MailTransportDeps): {
+  owns(chat: ChatRecord): boolean
+  deliver(chat: ChatRecord, messages: readonly PeerContextBody[]): Promise<string | null>
+} {
+  return {
+    owns: chat => deps.agentKind(chat) === 'antigravity',
+    deliver: (chat, messages) => deliverMailOnSurface({ agentChats: deps.agentChats(), claimPeerInput: (to, bodies) => deps.delivery.claimPeerInput(to, bodies) }, chat, messages)
+  }
 }

@@ -3,7 +3,8 @@ import { DomainError } from '../../core/errors'
 import type { AgentChatSnapshot } from '../../shared/agents/agentChat'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { TerminalListener, TerminalStart } from '../terminals/terminalSessions'
-import { deliverMailOnSurface, launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
+import type { AgentView } from '../../shared/desktop/api'
+import { createMailTransport, deliverMailOnSurface, launchChatOnSurface, resumeChatOnSurface, startChatOnSurface } from './chatSurfaceStart'
 
 const at = '2026-11-26T00:00:00.000Z'
 
@@ -144,5 +145,25 @@ describe('deliverMailOnSurface', () => {
     const deps = deliverers(() => Promise.resolve(snapshot('idle')), [])
     expect(await deliverMailOnSurface(deps, chat('gui'), mail)).toMatch(/already sent/)
     expect(deps.agentChats.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('createMailTransport', () => {
+  const message = { id: 'mm_1', seq: 1, body: 'first' }
+  const transport = (kind: AgentView['kind']) => {
+    const agentChats = { start: vi.fn(() => Promise.resolve(snapshot('idle'))), send: vi.fn((_ref: unknown, _input: { text: string }) => Promise.resolve()) }
+    const claimPeerInput = vi.fn((_chat: ChatRecord, messages: readonly typeof message[]) => [...messages])
+    return { agentChats, claimPeerInput, transport: createMailTransport({ agentKind: () => kind, agentChats: () => agentChats, delivery: { claimPeerInput } }) }
+  }
+
+  it.each([['antigravity', true], ['omp', false], ['claude', false], ['custom', false]] as const)('owns the mail of a %s chat: %s', (kind, owns) => {
+    expect(transport(kind).transport.owns(chat('gui'))).toBe(owns)
+  })
+
+  it('delivers through the ledger claim and the GUI manager', async () => {
+    const { transport: mailTransport, claimPeerInput, agentChats } = transport('antigravity')
+    expect(await mailTransport.deliver(chat('gui'), [message])).toBeNull()
+    expect(claimPeerInput).toHaveBeenCalledWith(chat('gui'), [message])
+    expect(agentChats.send.mock.calls[0]![1].text).toContain('"id": "mm_1"')
   })
 })
