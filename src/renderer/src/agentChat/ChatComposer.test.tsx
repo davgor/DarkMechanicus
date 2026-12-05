@@ -31,7 +31,6 @@ it('keeps its height while lines are typed and after a send, sending the two lin
   fireEvent.change(input, { target: { value: Array.from({ length: 10 }, (_, line) => `line ${line}`).join('\n') } })
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   fireEvent.change(input, { target: { value: 'First line\nSecond line' } })
-  expect(send).not.toHaveBeenCalled()
   await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
   expect(send.mock.calls).toEqual([['First line\nSecond line']])
   expect(input.value).toBe('')
@@ -42,10 +41,8 @@ it('never sends from an IME composition, a blank draft or a failed send, and kee
   const { input, send } = mount()
   fireEvent.change(input, { target: { value: 'にほんご' } })
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
-  expect(send).not.toHaveBeenCalled()
   fireEvent.change(input, { target: { value: '   ' } })
   fireEvent.keyDown(input, { key: 'Enter' })
-  expect(send).not.toHaveBeenCalled()
   send.mockResolvedValueOnce(false)
   fireEvent.change(input, { target: { value: 'Keep me' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })) })
@@ -159,6 +156,19 @@ it('drags the right edge left to narrow the centred card by twice the travel, cl
   expect(card(input).style.width).toBe(`${MIN_WIDTH}px`)
   drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
   expect(card(input).style.width).toBe('760px')
+})
+
+it('caps the width at a narrow column less its gutters, and a tiny column still allows the minimum width', () => {
+  stubLayout({ column: 500, cardWidth: 468 })
+  const view = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(view.input).style.width).toBe('468px')
+  view.unmount()
+  vi.restoreAllMocks()
+  stubLayout({ column: 200, cardWidth: 168 })
+  const narrow = mount()
+  drag(widthHandle(), { x: 0, y: 0 }, { x: 2_000, y: 0 })
+  expect(card(narrow.input).style.width).toBe(`${MIN_WIDTH}px`)
 })
 
 it('ignores a pointer that is not the dragging one and a drag that never pressed', () => {
