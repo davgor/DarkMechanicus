@@ -131,7 +131,9 @@ describe('machineOwner startup and probe exit', () => {
     probe.report('free')
     expect(owner.held()).toBe(true)
   })
+})
 
+describe('machineOwner firstReport', () => {
   it('settles firstReport on the first line, and only then', async () => {
     const probe = fakeProbe()
     const owner = ownerWith(probe)
@@ -159,6 +161,13 @@ describe('machineOwner startup and probe exit', () => {
     expect(settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect([settled, silent.held()]).toEqual([true, true])
+  })
+
+  it('settles firstReport on dispose before any line', async () => {
+    const owner = ownerWith(fakeProbe())
+    await owner.dispose()
+    await owner.firstReport()
+    expect(owner.held()).toBe(true)
   })
 })
 

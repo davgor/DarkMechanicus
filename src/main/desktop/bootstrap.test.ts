@@ -549,6 +549,22 @@ it.runIf(process.platform === 'win32')('while another window holds desktop contr
   expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
 })
 
+it.runIf(process.platform === 'win32')('settles the desktop lock only once the mutex probe first reports, reading free after it and locked before it', async () => {
+  let report!: () => void
+  desktop.machineFirstReport.mockReturnValue(new Promise<void>((resolve) => { report = resolve }))
+  desktop.machineHeld.mockReturnValue(true)
+  const f = await bridgeFixture()
+  let settled = false
+  void f.bridge.lockSettled().then(() => { settled = true })
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve()
+  expect([settled, f.bridge.locked()]).toEqual([false, true])
+
+  desktop.machineHeld.mockReturnValue(false)
+  report()
+  await f.bridge.lockSettled()
+  expect([settled, f.bridge.locked()]).toEqual([true, false])
+})
+
 it('selects the source checkout only via the native picker, then reports when the persisted location disappears', async () => {
   const f = await bridgeFixture()
   const checkout = join(f.root, 'source-code')

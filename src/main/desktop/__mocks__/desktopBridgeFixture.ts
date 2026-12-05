@@ -45,7 +45,9 @@ const desktop = vi.hoisted(() => ({
   createWindow: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected window') }),
   fromPartition: vi.fn<(partition: string) => object>(() => { throw new Error('Unexpected session partition') }),
   /** Whether another Dark Mechanicus window holds desktop control, as this bridge's mutex probe reads it (Windows). */
-  machineHeld: vi.fn<() => boolean>(() => false)
+  machineHeld: vi.fn<() => boolean>(() => false),
+  /** When this bridge's mutex probe first reports (at once unless a scenario holds it back). */
+  machineFirstReport: vi.fn<() => Promise<void>>(async () => {})
 }))
 
 /** What the desktop logged, by level and in order: a recording fake, so scenarios assert on the logged lines themselves. */
@@ -140,7 +142,7 @@ vi.mock('../../desktopControl/machineOwner', async (original) => {
     release: async () => {},
     held: () => desktop.machineHeld(),
     probeFailing: () => false,
-    firstReport: async () => {},
+    firstReport: () => desktop.machineFirstReport(),
     holder: async () => desktop.machineHeld() ? { owner: null, note: actual.ANOTHER_WINDOW } : null,
     onChange: () => () => {},
     dispose: async () => {}
@@ -261,6 +263,7 @@ export interface BridgeFixture {
     close(): Promise<void>
     github: Pick<GithubSession, 'getAccount' | 'getToken'> & { client: GithubClient }
     locked(): boolean
+    lockSettled(): Promise<void>
   }
   finish(): Promise<void>
   invoke<T>(channel: string, ...args: unknown[]): Promise<T>

@@ -68,6 +68,11 @@ function createMainWindow(): BrowserWindow {
   return mainWindow
 }
 
+/** Opens the first window once the desktop lock rests on the probe's first check, so no lock reader sees the unchecked moment. */
+function openMainWindowOnceLockSettles(lockSettled: Promise<void>): void {
+  void lockSettled.then(() => createMainWindow())
+}
+
 function registerAppVersionHandler(ipc: Pick<IpcMain, 'handle'>): void {
   ipc.handle('app:getVersion', () => app.getVersion())
 }
@@ -129,7 +134,7 @@ function startDesktop(): void {
     removeWindowMenuBar(process.platform, () => {
       Menu.setApplicationMenu(null)
     })
-    createMainWindow()
+    openMainWindowOnceLockSettles(bridge.lockSettled())
 
     app.on('activate', () => {
       onActivateCreateWindow(BrowserWindow.getAllWindows().length, createMainWindow)
