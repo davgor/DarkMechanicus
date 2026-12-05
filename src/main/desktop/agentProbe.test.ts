@@ -54,12 +54,13 @@ const VERSION_OUTPUT: Record<BuiltInAgentKind, string> = {
   codex: 'codex-cli 0.46.0\n',
   cursor: '2025.09.18-7ae6800\n',
   autonomous: 'Autonomous 0.79.0 · darwin-arm64 · OMP 18.11.2\n',
-  omp: 'omp/18.16.0\n'
+  omp: 'omp/18.16.0\n',
+  antigravity: '1.5.24\n'
 }
 
-const KINDS: BuiltInAgentKind[] = ['claude', 'codex', 'cursor', 'autonomous', 'omp']
+const KINDS: BuiltInAgentKind[] = ['claude', 'codex', 'cursor', 'autonomous', 'omp', 'antigravity']
 
-const CLI_NAMES: Record<BuiltInAgentKind, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', autonomous: 'Autonomous', omp: 'Skitarii' }
+const CLI_NAMES: Record<BuiltInAgentKind, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', autonomous: 'Autonomous', omp: 'Skitarii', antigravity: 'Antigravity' }
 
 const IDENTIFIED: [BuiltInAgentKind, string, string | null][] = [
   ['claude', '2.1.281 (Claude Code)\n', '2.1.281'],
@@ -72,6 +73,7 @@ const IDENTIFIED: [BuiltInAgentKind, string, string | null][] = [
   ['autonomous', 'Autonomous 0.79.0 · darwin-arm64 · OMP 18.11.2\n', '0.79.0'],
   ['autonomous', 'Autonomous 0.77.0 · darwin-arm64 · OMP 18.11.2\n', '0.77.0'],
   ['omp', 'omp/18.16.0\n', '18.16.0'],
+  ['antigravity', '1.5.24\n', '1.5.24'],
   ['omp', 'Warning: stale cache\r\nomp/18.16.0\r\n', '18.16.0'],
   ['omp', 'omp/18.17.0-canary.1\n', '18.17.0-canary.1']
 ]

@@ -51,7 +51,7 @@ describe('App add-agent pane', () => {
     await settle()
     expect(onFolderHome()).toBe(false)
     expect(workspace().getByRole('heading', { level: 1, name: 'Add an agent' })).toBeTruthy()
-    expect(workspace().getAllByRole('article').map((article: HTMLElement) => article.getAttribute('aria-label'))).toEqual(['Skitarii', 'Claude Code', 'Codex', 'Cursor', 'Autonomous', 'Custom CLI'])
+    expect(workspace().getAllByRole('article').map((article: HTMLElement) => article.getAttribute('aria-label'))).toEqual(['Skitarii', 'Claude Code', 'Codex', 'Cursor', 'Autonomous', 'Antigravity', 'Custom CLI'])
   })
 
   it('goes back to the folder when the folder is chosen in the sidebar', async () => {

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { AGENT_DEFINITIONS, AGENT_KINDS, agentIdSchema, expectedExecutableNames } from './agentKinds'
 
 describe('agent kind definitions', () => {
-  it('is a closed set of claude, codex, cursor, autonomous and omp', () => {
-    expect([...AGENT_KINDS]).toEqual(['claude', 'codex', 'cursor', 'autonomous', 'omp'])
+  it('is a closed set of claude, codex, cursor, autonomous, omp and antigravity', () => {
+    expect([...AGENT_KINDS]).toEqual(['claude', 'codex', 'cursor', 'autonomous', 'omp', 'antigravity'])
     expect(Object.keys(AGENT_DEFINITIONS).sort()).toEqual([...AGENT_KINDS].sort())
   })
 

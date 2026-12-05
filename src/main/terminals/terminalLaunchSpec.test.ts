@@ -40,6 +40,7 @@ const MAC = {
     autonomous: '/Users/me/.local/bin/a8s',
     codex: '/opt/homebrew/bin/codex',
     cursor: '/Users/me/.local/bin/agent',
+    antigravity: '/Users/me/.local/bin/agy',
     custom: '/Users/me/bin/my agent'
   } satisfies Record<Kind, string>
 }
@@ -54,6 +55,7 @@ const WIN = {
     autonomous: 'C:\\Users\\me\\.local\\bin\\a8s.exe',
     codex: 'C:\\Tools\\codex.exe',
     cursor: 'C:\\Tools\\agent.exe',
+    antigravity: 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe',
     custom: 'C:\\Tools\\my agent.exe'
   } satisfies Record<Kind, string>
 }
@@ -104,6 +106,7 @@ function expectedArgs(kind: Kind, state: 'new' | 'resumed', at: { folder: string
     },
     codex: { new: ['-C', at.folder, ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku'], resumed: ['resume', ...CODEX_CONTAINMENT_ARGS, '--no-daemon', '-m', 'haiku', STORED_ID] },
     cursor: { new: ['-m', 'haiku'], resumed: ['--resume', STORED_ID, '-m', 'haiku'] },
+    antigravity: { new: [], resumed: [] },
     custom: {
       new: ['--cwd', at.folder, '--prompt-file', at.instructions, '--verbose'],
       resumed: ['--cwd', at.folder, '--prompt-file', at.instructions, '--verbose']

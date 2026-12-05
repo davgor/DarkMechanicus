@@ -86,11 +86,11 @@ describe('AgentChoice', () => {
   })
 
   it('lists nothing as unavailable when every built-in is connected and ready', () => {
-    const kinds = ['claude', 'codex', 'cursor', 'autonomous', 'omp'] as const
+    const kinds = ['claude', 'codex', 'cursor', 'autonomous', 'omp', 'antigravity'] as const
     choice({ agents: kinds.map((kind) => agentView({ kind })), statuses: Object.fromEntries(kinds.map((kind) => [kind, signedIn])) })
 
     expect(screen.queryByText('Not available')).toBeNull()
-    expect(screen.getAllByRole('radio')).toHaveLength(5)
+    expect(screen.getAllByRole('radio')).toHaveLength(6)
   })
 })
 

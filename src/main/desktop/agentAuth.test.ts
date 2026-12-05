@@ -5,7 +5,7 @@ import { DomainError } from '../../core/errors'
 import type { AgentAuthStatus, AgentView, BuiltInAgentKind } from '../../shared/desktop/api'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { DOCTOR_NO_PROFILE, DOCTOR_SIGNED_OUT } from './__mocks__/autonomousDoctor'
-import { createAgentAuthHandlers, getAgentAuthStatus } from './agentAuth'
+import { createAgentAuthHandlers, getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
 import type { FileCheck, ProbeLaunch, ProcessOutcome } from './agentProbe'
 
 /**
@@ -43,6 +43,9 @@ const CURSOR_SIGNED_IN = '✓ Logged in as dev@example.com\n'
 const CURSOR_SIGNED_OUT = '✗ Not logged in\nRun `agent login` to authenticate.\n'
 const CURSOR_NOT_AUTHENTICATED = 'Not authenticated\n'
 const CURSOR_ERROR = 'Error: could not reach api2.cursor.sh\n'
+const AGY_SIGNED_IN = 'gemini-flash\tGemini Flash\ngemini-pro\tGemini Pro\n'
+const AGY_SIGNED_OUT = 'Error: authentication required. Run `agy acp --login` to sign in.\n'
+const AGY_NO_MODELS = 'agy 1.5.24\n'
 /**
  * Autonomous `a8s doctor`: the signed-in lines are the report's recording (docs/reports/autonomous-acp.md),
  * with the email replaced. The signed-out outputs are recorded too (`autonomousDoctor.ts`, DM-307): an
@@ -246,7 +249,8 @@ const POSIX_PATHS: Record<BuiltInAgentKind, string> = {
   codex: '/usr/local/bin/codex',
   cursor: '/home/me/.local/bin/agent',
   autonomous: '/home/me/.local/bin/a8s',
-  omp: '/home/me/.local/bin/omp'
+  omp: '/home/me/.local/bin/omp',
+  antigravity: '/home/me/.local/bin/agy'
 }
 
 interface Run {
@@ -295,6 +299,8 @@ describe('status maps each CLI output to signed_in, signed_out or unknown', () =
     ['autonomous', 0, A8S_SIGNED_IN, 'signed_in'],
     ['autonomous', DOCTOR_SIGNED_OUT.exitCode, DOCTOR_SIGNED_OUT.output, 'signed_out'],
     ['autonomous', DOCTOR_NO_PROFILE.exitCode, DOCTOR_NO_PROFILE.output, 'signed_out'],
+    ['antigravity', 0, AGY_SIGNED_IN, 'signed_in'],
+    ['antigravity', 1, AGY_SIGNED_OUT, 'signed_out'],
   ] as const)('%s exit %i with a recorded output is %s', async (kind, exitCode, output, state) => {
     expect((await statusOf(kind, exited(exitCode, output))).state).toBe(state)
   })
@@ -310,7 +316,9 @@ describe('status maps each CLI output to signed_in, signed_out or unknown', () =
     ['cursor', 0, 'agent 2026.01.01-abcdef0\n'],
     ['autonomous', 0, A8S_OKTA_ONLY],
     ['autonomous', 1, A8S_ROUTE_FAILED],
-    ['autonomous', 0, 'Autonomous 0.79.0 · darwin-arm64 · OMP 18.11.2\n']
+    ['autonomous', 0, 'Autonomous 0.79.0 · darwin-arm64 · OMP 18.11.2\n'],
+    ['antigravity', 0, AGY_NO_MODELS],
+    ['antigravity', 1, 'Error: could not reach the model service\n'],
   ] as const)('%s exit %i with an error or unrecognised output is unknown, with a reason', async (kind, exitCode, output) => {
     const status = await statusOf(kind, exited(exitCode, output))
 
@@ -341,6 +349,7 @@ describe('status for OMP reads the account lists of `omp usage --json`', () => {
     ['signed out with a text message and exit 1', 1, 'No credentials found. Run `omp` and use /login to add accounts.\n', 'unknown'],
     ['a signed-out JSON document with exit 1', 1, OMP_SIGNED_OUT, 'unknown'],
     ['not JSON', 0, 'not json at all\n', 'unknown'],
+    ['braces that are not JSON', 0, '{ not json }\n', 'unknown'],
     ['a models list is not a sign-in answer', 0, '{"models":[]}\n', 'unknown'],
     ['only a disabled credential', 0, '{"reports":[],"accountsWithoutUsage":[],"disabledCredentials":[{"provider":"anthropic"}],"capacity":{}}\n', 'unknown']
   ] as const)('%s', async (_label, exitCode, output, state) => {
@@ -355,6 +364,20 @@ describe('status for OMP reads the account lists of `omp usage --json`', () => {
   it('tells an answer it does not recognise from a status command that failed, by exit code', async () => {
     expect((await statusOf('omp', exited(0, 'not json at all\n'))).reason).toBe('Skitarii answered in a way this app does not recognise.')
     expect((await statusOf('omp', exited(3, 'not json at all\n'))).reason).toBe("Skitarii's status command reported an error (exit code 3).")
+  })
+})
+
+describe('status for the agent currently connected', () => {
+  it('reports unknown with the lookup error when its executable cannot be found', async () => {
+    const deps = statusWorld(exited(0, AGY_SIGNED_IN)).deps
+    const status = await getCurrentAgentAuthStatus(builtInAgent('antigravity'), () => Promise.reject(new Error('no executable')), deps)
+    expect(status).toEqual({ state: 'unknown', reason: 'no executable' })
+  })
+
+  it('checks the executable the lookup returns', async () => {
+    const deps = statusWorld(exited(0, AGY_SIGNED_IN)).deps
+    const status = await getCurrentAgentAuthStatus(builtInAgent('antigravity'), () => Promise.resolve(POSIX_PATHS.antigravity), deps)
+    expect(status.state).toBe('signed_in')
   })
 })
 
@@ -407,6 +430,7 @@ describe('status runs only the CLI own status command, with a timeout', () => {
     ['claude', ['auth', 'status']],
     ['codex', ['login', 'status']],
     ['cursor', ['status']],
+    ['antigravity', ['models']],
     ['autonomous', ['doctor']]
   ] as const)('%s runs %j on its registered executable', async (kind, args) => {
     const { run, deps } = statusWorld(exited(0, ''))

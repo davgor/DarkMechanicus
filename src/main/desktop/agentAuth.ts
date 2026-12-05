@@ -51,7 +51,8 @@ const STATUS_TIMEOUT_MS: Readonly<Record<BuiltInAgentKind, number>> = {
   codex: 10_000,
   cursor: 10_000,
   autonomous: 30_000,
-  omp: 10_000
+  omp: 10_000,
+  antigravity: 10_000
 }
 
 /** Constant arguments only: on Windows they go through the shared shim launcher's command line, so no user text ever goes here. */
@@ -60,7 +61,8 @@ const STATUS_ARGS: Readonly<Record<BuiltInAgentKind, readonly string[]>> = {
   codex: ['login', 'status'],
   cursor: ['status'],
   autonomous: ['doctor'],
-  omp: ['usage', '--json'] // account lists tell signed in from signed out, see the classifier
+  omp: ['usage', '--json'], // account lists tell signed in from signed out, see the classifier
+  antigravity: ['models']
 }
 
 /** Each CLI's own login command: no key, token, email, or password option. Run in the sign-in terminal. */
@@ -69,7 +71,8 @@ export const LOGIN_ARGS: Readonly<Record<BuiltInAgentKind, readonly string[]>> =
   codex: ['login'],
   cursor: ['login'],
   autonomous: ['init'],
-  omp: ['login'] // no provider: OMP picks one in the terminal (docs/reports/omp-cli.md section 5)
+  omp: ['login'], // no provider: OMP picks one in the terminal (docs/reports/omp-cli.md section 5)
+  antigravity: ['acp', '--login']
 }
 
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, 'g')
@@ -168,12 +171,24 @@ function classifyOmp(exitCode: number, text: string): Verdict {
   return disabledCredentials.length === 0 ? 'signed_out' : null
 }
 
+/** `agy models` prints one `slug<TAB>label` row per model when signed in; a refusal names the missing sign-in. */
+const AGY_SIGNED_OUT = /\b(?:authentication|login|sign[ -]?in) (?:is )?required\b|\bnot (?:signed|logged) in\b/i
+
+function classifyAntigravity(exitCode: number, text: string): Verdict {
+  if (AGY_SIGNED_OUT.test(text)) {
+    return 'signed_out'
+  }
+  const hasModelRow = text.split(/\r?\n/).some((line) => /^\S+\t\S/.test(line))
+  return exitCode === 0 && hasModelRow ? 'signed_in' : null
+}
+
 const CLASSIFIERS: Readonly<Record<BuiltInAgentKind, Classifier>> = {
   claude: classifyClaude,
   codex: classifyCodex,
   cursor: classifyCursor,
   autonomous: classifyAutonomous,
-  omp: classifyOmp
+  omp: classifyOmp,
+  antigravity: classifyAntigravity
 }
 
 function unknown(reason: string): AgentAuthStatus {

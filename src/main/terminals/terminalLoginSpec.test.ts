@@ -27,7 +27,8 @@ const MAC_PATHS: Record<BuiltInAgentKind, string> = {
   codex: '/opt/homebrew/bin/codex',
   cursor: '/Users/me/.local/bin/agent',
   autonomous: '/Users/me/.local/bin/a8s',
-  omp: '/Users/me/.local/bin/omp'
+  omp: '/Users/me/.local/bin/omp',
+  antigravity: '/Users/me/.local/bin/agy'
 }
 
 function macInput(kind: BuiltInAgentKind): TerminalLoginInput {
@@ -38,9 +39,17 @@ const NATIVE_SHIM = 'endLocal & "%dp0%\\node_modules\\@anthropic-ai\\claude-code
 
 describe('terminalLoginSpec', () => {
   it('names each kind its own login command, with no key, token, email or password option', () => {
-    expect(LOGIN_ARGS).toEqual({ claude: ['auth', 'login'], codex: ['login'], cursor: ['login'], autonomous: ['init'], omp: ['login'] })
+    expect(LOGIN_ARGS).toEqual({
+      claude: ['auth', 'login'],
+      codex: ['login'],
+      cursor: ['login'],
+      autonomous: ['init'],
+      omp: ['login'],
+      antigravity: ['acp', '--login']
+    })
     for (const args of Object.values(LOGIN_ARGS)) {
-      expect(args.every((arg) => /^[a-z]+$/.test(arg))).toBe(true)
+      expect(args.every((arg) => /^--?[a-z]+$/.test(arg) || /^[a-z]+$/.test(arg))).toBe(true)
+      expect(args.some((arg) => /key|token|email|password/i.test(arg))).toBe(false)
     }
   })
 
