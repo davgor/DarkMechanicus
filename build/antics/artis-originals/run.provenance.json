@@ -1,0 +1,146 @@
+[
+  {
+    "id": "01a24977-12e9-7fb2-9575-97e512e4f56e/exec-3f170f4b-0a26-4d27-aa90-c0cc36d0b9c1.png",
+    "sessionId": "01a24977-12e9-7fb2-9575-97e512e4f56e",
+    "sourceFile": "exec-3f170f4b-0a26-4d27-aa90-c0cc36d0b9c1.png",
+    "sourceSha256": "c9da33cb3a63df662cc71acc55befa83adabc48cd75478ddb95a8016c8c48dad",
+    "outFile": "build\\antics\\artis-originals\\run-1.png",
+    "outSha256": "c9da33cb3a63df662cc71acc55befa83adabc48cd75478ddb95a8016c8c48dad",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "--codex",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create a production-ready Antics animation sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. One character design, consistent proportions, colors, silhouette and details in every cell. Exact 3 columns × 2 rows, six equal 512×512 transparent cells on a 1536×1024 canvas, row-major. Entire character inside each cell with at least 40 px transparent margins; no grid, no panel borders, no text or labels, no background, no ground shadow. Cute painterly cel shading, bold dark-brown outlines, deep amethyst violet hood and robe with ivory step trim/brass piping, gunmetal face with one violet lens and small projector; brass paired sculptor mechadendrites, one calliper one loop; leather tool belt, brass soles. Keep bright glowing faceted wireframe sphere clearly at chest center in every pose, held between both hands. True alpha, transparent cell corners. No extra characters or props. Action run, facing right in three-quarter profile. Six distinct energetic run-cycle poses with alternating legs, clear strides, elbows pumping; one airborne pose is fine. Cyclical, same scale, feet near shared baseline. Keep all pose changes confined to the named action; exact silhouette identity from the provided master is mandatory.",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/run.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],transparent_background:true,prompt:\"Use case: identity-preserve. Create a production-ready Antics RUN animation sprite sheet using the attached approved Artis identity master as the mandatory character reference. Output exactly 1536x1024 pixels, RGBA true transparent background. Exact 3 columns x 2 rows of equal 512x512 cells, six poses in row-major animation order. No visible grid, borders, text, labels, background, ground shadow or other props. Each character INCLUDING tools and glow stays inside local cell x=40..472,y=40..472, with fully transparent 40-pixel margins and transparent corners. Use matching character scale around 410px tall in every cell, feet near local y=465, shared baseline with modest run bounce. One character instance per cell.\\nIDENTITY LOCK: precisely preserve the reference's cute oversized hood/body proportions, silhouette design and all costume details. Deep amethyst violet hood and robe, ivory stepped trim with brass piping, bold dark-brown outlines, painterly cel shading, gunmetal masked face with ONE large luminous violet eye lens and the small violet forehead projector, brass paired articulated sculptor mechadendrites (one calliper, one loop), leather tool belt and its sculptor tools, small boots with brass soles. Do not redesign, simplify away details, add eyes, add limbs, or change the hood shape. Same design and lighting across all six cells.\\nACTION: running toward the RIGHT in consistent three-quarter profile, character face and torso turned right while enough face remains visible to recognize the violet lens. Six DISTINCT cyclic run phases. Frame 1 right leg forward reaching, left leg back. Frame 2 right foot planted with compressed stance, left knee moving forward. Frame 3 left knee raised forward passing, right heel lifted behind. Frame 4 left leg forward reaching, right leg back. Frame 5 left foot planted compressed, right knee moves forward. Frame 6 right knee raised forward passing, left heel lifted behind, flowing back to frame 1. Clear alternating strides and energetic forward lean, natural robe hem movement exposing the legs, slight mechadendrite follow-through. Both hands MUST cradle the same bright glowing faceted violet wireframe sphere clearly at chest center in EVERY frame. Elbows pump subtly with run bounce while both hands stay on opposite sides of this sphere; do not turn the run into empty-handed arm swings. Keep all pose changes confined to running. No scene, motion streaks or decorations. Render a single finished transparent sprite-sheet PNG.\"});\ngeneratedImage(result);\ntext(result.output_hint || \"\");\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24977-12e9-7fb2-9575-97e512e4f56e\\\\exec-3f170f4b-0a26-4d27-aa90-c0cc36d0b9c1.png\"],transparent_background:true,prompt:\"Edit this six-frame sprite sheet to fix transparency and padding. REMOVE ALL of the brown/purple background completely to true alpha=0. No colored backdrop, no gradient, no aura behind the characters, no checkerboard painted into image. Retain opaque character artwork and small sphere glow only. Preserve all six character poses, the exact character identity, details, colors, right-facing direction, wireframe spheres held between hands, painterly shading, and 3-column 2-row arrangement. Exact output size 1536x1024, each cell 512x512. Uniformly slightly shrink each complete character including appendages and glow so it fits entirely in each cell's x=48..464 and y=48..464. Baseline y=464 in each row. Do not clip or remove any character parts. Transparent margins at least 40 pixels on every side of EVERY cell, including upper row top and lower row top. Deliver RGBA PNG with genuine transparent background, corners and cell gutters. This is an isolated game sprite sheet asset, no scene or background.\"});generatedImage(result);text(result.output_hint||\"\");\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:47:49.966Z",
+    "finishedAt": "2026-12-06T03:49:51.095Z",
+    "durationMs": 121129,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 163130,
+          "cached_input_tokens": 132352,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1452,
+          "reasoning_output_tokens": 45
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24977-12e9-7fb2-9575-97e512e4f56e/exec-7185e56a-7720-46a4-807b-040ff317702f.png",
+    "sessionId": "01a24977-12e9-7fb2-9575-97e512e4f56e",
+    "sourceFile": "exec-7185e56a-7720-46a4-807b-040ff317702f.png",
+    "sourceSha256": "0e6f3ba13de9697e6e85163a87c074659b84b109831227f96614bf52fb7989c9",
+    "outFile": "build\\antics\\artis-originals\\run-2.png",
+    "outSha256": "0e6f3ba13de9697e6e85163a87c074659b84b109831227f96614bf52fb7989c9",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "--codex",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create a production-ready Antics animation sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. One character design, consistent proportions, colors, silhouette and details in every cell. Exact 3 columns × 2 rows, six equal 512×512 transparent cells on a 1536×1024 canvas, row-major. Entire character inside each cell with at least 40 px transparent margins; no grid, no panel borders, no text or labels, no background, no ground shadow. Cute painterly cel shading, bold dark-brown outlines, deep amethyst violet hood and robe with ivory step trim/brass piping, gunmetal face with one violet lens and small projector; brass paired sculptor mechadendrites, one calliper one loop; leather tool belt, brass soles. Keep bright glowing faceted wireframe sphere clearly at chest center in every pose, held between both hands. True alpha, transparent cell corners. No extra characters or props. Action run, facing right in three-quarter profile. Six distinct energetic run-cycle poses with alternating legs, clear strides, elbows pumping; one airborne pose is fine. Cyclical, same scale, feet near shared baseline. Keep all pose changes confined to the named action; exact silhouette identity from the provided master is mandatory.",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/run.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],transparent_background:true,prompt:\"Use case: identity-preserve. Create a production-ready Antics RUN animation sprite sheet using the attached approved Artis identity master as the mandatory character reference. Output exactly 1536x1024 pixels, RGBA true transparent background. Exact 3 columns x 2 rows of equal 512x512 cells, six poses in row-major animation order. No visible grid, borders, text, labels, background, ground shadow or other props. Each character INCLUDING tools and glow stays inside local cell x=40..472,y=40..472, with fully transparent 40-pixel margins and transparent corners. Use matching character scale around 410px tall in every cell, feet near local y=465, shared baseline with modest run bounce. One character instance per cell.\\nIDENTITY LOCK: precisely preserve the reference's cute oversized hood/body proportions, silhouette design and all costume details. Deep amethyst violet hood and robe, ivory stepped trim with brass piping, bold dark-brown outlines, painterly cel shading, gunmetal masked face with ONE large luminous violet eye lens and the small violet forehead projector, brass paired articulated sculptor mechadendrites (one calliper, one loop), leather tool belt and its sculptor tools, small boots with brass soles. Do not redesign, simplify away details, add eyes, add limbs, or change the hood shape. Same design and lighting across all six cells.\\nACTION: running toward the RIGHT in consistent three-quarter profile, character face and torso turned right while enough face remains visible to recognize the violet lens. Six DISTINCT cyclic run phases. Frame 1 right leg forward reaching, left leg back. Frame 2 right foot planted with compressed stance, left knee moving forward. Frame 3 left knee raised forward passing, right heel lifted behind. Frame 4 left leg forward reaching, right leg back. Frame 5 left foot planted compressed, right knee moves forward. Frame 6 right knee raised forward passing, left heel lifted behind, flowing back to frame 1. Clear alternating strides and energetic forward lean, natural robe hem movement exposing the legs, slight mechadendrite follow-through. Both hands MUST cradle the same bright glowing faceted violet wireframe sphere clearly at chest center in EVERY frame. Elbows pump subtly with run bounce while both hands stay on opposite sides of this sphere; do not turn the run into empty-handed arm swings. Keep all pose changes confined to running. No scene, motion streaks or decorations. Render a single finished transparent sprite-sheet PNG.\"});\ngeneratedImage(result);\ntext(result.output_hint || \"\");\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24977-12e9-7fb2-9575-97e512e4f56e\\\\exec-3f170f4b-0a26-4d27-aa90-c0cc36d0b9c1.png\"],transparent_background:true,prompt:\"Edit this six-frame sprite sheet to fix transparency and padding. REMOVE ALL of the brown/purple background completely to true alpha=0. No colored backdrop, no gradient, no aura behind the characters, no checkerboard painted into image. Retain opaque character artwork and small sphere glow only. Preserve all six character poses, the exact character identity, details, colors, right-facing direction, wireframe spheres held between hands, painterly shading, and 3-column 2-row arrangement. Exact output size 1536x1024, each cell 512x512. Uniformly slightly shrink each complete character including appendages and glow so it fits entirely in each cell's x=48..464 and y=48..464. Baseline y=464 in each row. Do not clip or remove any character parts. Transparent margins at least 40 pixels on every side of EVERY cell, including upper row top and lower row top. Deliver RGBA PNG with genuine transparent background, corners and cell gutters. This is an isolated game sprite sheet asset, no scene or background.\"});generatedImage(result);text(result.output_hint||\"\");\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:47:49.966Z",
+    "finishedAt": "2026-12-06T03:49:51.095Z",
+    "durationMs": 121129,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 163130,
+          "cached_input_tokens": 132352,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1452,
+          "reasoning_output_tokens": 45
+        }
+      }
+    ]
+  }
+]

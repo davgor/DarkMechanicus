@@ -62,6 +62,7 @@ const MOTIONS = ['idle', 'walk', 'run', 'jump', 'climb', 'stumble']
 export const ROLE_ACTIONS = {
   magos: [...MOTIONS, 'herd'],
   lexmechanic: [...MOTIONS, 'herd'],
+  artis: [...MOTIONS, 'herd'],
   acolyte: [...MOTIONS, 'drill', 'type', 'salute', 'wave'],
   inquisitor: [...MOTIONS, 'type', 'inspect', 'wave'],
   servitor: [...MOTIONS, 'type', 'carry', 'wave'],
@@ -417,7 +418,7 @@ export function checkSceneDir(dir, { theme = paneTheme(), originals, root } = {}
 }
 
 /** Every role's atlas folder under the renderer's assets (src/renderer/src/antics/anticsArt.ts ROLE_FOLDERS). */
-const ROLE_ATLAS_FOLDERS = ['mascot', 'antics/magos', 'antics/lexmechanic', 'antics/inquisitor', 'antics/servitor', 'antics/techmarine']
+const ROLE_ATLAS_FOLDERS = ['mascot', 'antics/magos', 'antics/lexmechanic', 'antics/artis', 'antics/inquisitor', 'antics/servitor', 'antics/techmarine']
 
 /**
  * Every actor sheet a role's atlas.json names, as repository paths: the manifest's display-size sheets and the

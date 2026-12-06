@@ -1,0 +1,146 @@
+[
+  {
+    "id": "01a24977-12e2-7d41-affc-cc3c96562079/exec-7dc2a496-3e83-409e-8fde-3b5bd6a8b4fc.png",
+    "sessionId": "01a24977-12e2-7d41-affc-cc3c96562079",
+    "sourceFile": "exec-7dc2a496-3e83-409e-8fde-3b5bd6a8b4fc.png",
+    "sourceSha256": "f56654046f108235199e18b0ad456f1b3021c8edf699b90d29ac2b6c23fe5655",
+    "outFile": "build\\antics\\artis-originals\\walk-1.png",
+    "outSha256": "f56654046f108235199e18b0ad456f1b3021c8edf699b90d29ac2b6c23fe5655",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "--codex",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create a production-ready Antics animation sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. One character design, consistent proportions, colors, silhouette and details in every cell. Exact 3 columns × 2 rows, six equal 512×512 transparent cells on a 1536×1024 canvas, row-major. Entire character inside each cell with at least 40 px transparent margins; no grid, no panel borders, no text or labels, no background, no ground shadow. Cute painterly cel shading, bold dark-brown outlines, deep amethyst violet hood and robe with ivory step trim/brass piping, gunmetal face with one violet lens and small projector; brass paired sculptor mechadendrites, one calliper one loop; leather tool belt, brass soles. Keep bright glowing faceted wireframe sphere clearly at chest center in every pose, held between both hands. True alpha, transparent cell corners. No extra characters or props. Action walk, facing right in three-quarter profile. Six clear successive walk-cycle poses with alternating left/right leg contacts, passing feet and matching body weight shifts; smooth cyclical loop. Keep feet on a shared baseline and same overall scale. Keep all pose changes confined to the named action; exact silhouette identity from the provided master is mandatory.",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/walk.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:/Users/davgo/Documents/GitHub/DM-artis-win-1206/build/antics/artis-master.png\"],transparent_background:true,prompt:\"Use case: identity-preserve. Create a production-ready Antics game animation sprite sheet based on Image 1, the approved identity master of Artis. Output exact 1536 x 1024 pixels, true RGBA transparent background. EXACTLY 3 columns by 2 rows, six equal 512 x 512 cells, row-major, with no visible grid, borders, text or labels. In each cell show the SAME full-body Artis sculptor tech-priest walking in place toward screen RIGHT, fixed three-quarter right-facing profile, same character scale and camera angle across all six frames. Preserve the master's exact identity, proportions and characteristic silhouette adapted only to walking and the requested view: oversized deep amethyst violet hood, ivory geometric step trim with brass piping, violet robe and wide sleeves, gunmetal face with one large violet lens and a small forehead projector, dark respirator grille and tubing, paired brass articulated sculptor mechadendrites (exactly one calliper and one loop), leather tool belt with the same hanging sculpting tools and pouch, small boots with brass soles. Cute painterly cel shading and bold dark-brown outlines, same colors/materials/details as reference. Bright glowing violet faceted wireframe sphere at CHEST CENTER held between BOTH hands in EVERY frame; maintain identical sphere size and clarity. The upper body, hands, sphere and tool arm identities stay steady, with only small matching walk-induced bobs, shifts and secondary sway. Distinct correct sequential six-frame WALK cycle: cell 1 left foot forward heel contact, right foot trailing toe contact; cell 2 left foot supports weight, right foot passing underneath lifted; cell 3 left foot trailing supporting, right foot reaching forward; cell 4 right foot forward heel contact, left trailing toe contact; cell 5 right foot supports weight, left foot passing underneath lifted; cell 6 right foot trailing supporting, left reaching forward, leading smoothly into cell 1. Make the alternating leg contacts and passing feet visibly readable beneath the robe, with corresponding subtle robe sway and body weight shifts. No duplicate frames. Do not mirror the whole character between frames. Shared ground baseline at local y=464 in EVERY cell, supporting foot bottoms aligned to that baseline; airborne feet may rise. Center each sprite in its cell at local x=256. Entire character including hood, both mechadendrites, boots and sphere glow contained within local x=40..471 and y=40..471, leaving at least 40 pixels fully transparent on all four sides of each cell. Approximate character height 414 pixels, preserving short cute master proportions, no cropping. Row 1 centers x=256,768,1280 and baseline y=464; row 2 same x centers and baseline y=976. These are layout instructions only, do not draw numbers or guides. No background whatsoever, no floor, no ground shadow, no checkerboard drawn into image, no extra props, no extra characters besides the six instances required by the animation. Maintain exact Artis design identity, one calliper and one loop in every cell. Return one finished sprite sheet.\"}); store(\"artisResult\",result); generatedImage(result);\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:/Users/davgo/.codex/generated_images/01a24977-12e2-7d41-affc-cc3c96562079/exec-e7121e38-b396-43a6-be98-2341e30a9df3.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to correct TRANSPARENCY and CELL PADDING only, retaining the six Artis walking poses, character appearance, details, violet chest sphere between both hands, and 3 columns x 2 rows layout. Exact output canvas 1536x1024 PNG with TRUE TRANSPARENT ALPHA. Completely REMOVE the entire dark brown/purple background and all background haze, lighting, glows and shadows outside the characters. All empty space must be alpha=0, including all corners of every 512x512 cell. This is a transparent game sprite sheet, not an illustration on a dark background. In each equal 512x512 cell, uniformly REDUCE the full character so the entire sprite is at most 412 pixels tall and at most 412 pixels wide, and place it horizontally centered, supporting foot at cell-local y=462. Hood top must be at or below local y=50, never closer to the top edge; every visible pixel must stay within local x=40..471 and y=40..471. Keep feet on exactly the same local baseline y=462 in both rows. Preserve all six distinct walking poses and exact original character identity. Do not redraw or add props. No text, no grid, no checkerboard texture, no background color, no ground shadows. Fully transparent actual RGBA alpha background.\"}); store(\"artisResult2\",result); generatedImage(result);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:47:49.956Z",
+    "finishedAt": "2026-12-06T03:50:00.868Z",
+    "durationMs": 130912,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 176529,
+          "cached_input_tokens": 144128,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1769,
+          "reasoning_output_tokens": 57
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24977-12e2-7d41-affc-cc3c96562079/exec-e7121e38-b396-43a6-be98-2341e30a9df3.png",
+    "sessionId": "01a24977-12e2-7d41-affc-cc3c96562079",
+    "sourceFile": "exec-e7121e38-b396-43a6-be98-2341e30a9df3.png",
+    "sourceSha256": "94908bb121477151281ecdb74b0716e4cbf1f65746de1f99846e5c2a1fb9fceb",
+    "outFile": "build\\antics\\artis-originals\\walk-2.png",
+    "outSha256": "94908bb121477151281ecdb74b0716e4cbf1f65746de1f99846e5c2a1fb9fceb",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "--codex",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create a production-ready Antics animation sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. One character design, consistent proportions, colors, silhouette and details in every cell. Exact 3 columns × 2 rows, six equal 512×512 transparent cells on a 1536×1024 canvas, row-major. Entire character inside each cell with at least 40 px transparent margins; no grid, no panel borders, no text or labels, no background, no ground shadow. Cute painterly cel shading, bold dark-brown outlines, deep amethyst violet hood and robe with ivory step trim/brass piping, gunmetal face with one violet lens and small projector; brass paired sculptor mechadendrites, one calliper one loop; leather tool belt, brass soles. Keep bright glowing faceted wireframe sphere clearly at chest center in every pose, held between both hands. True alpha, transparent cell corners. No extra characters or props. Action walk, facing right in three-quarter profile. Six clear successive walk-cycle poses with alternating left/right leg contacts, passing feet and matching body weight shifts; smooth cyclical loop. Keep feet on a shared baseline and same overall scale. Keep all pose changes confined to the named action; exact silhouette identity from the provided master is mandatory.",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/walk.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:/Users/davgo/Documents/GitHub/DM-artis-win-1206/build/antics/artis-master.png\"],transparent_background:true,prompt:\"Use case: identity-preserve. Create a production-ready Antics game animation sprite sheet based on Image 1, the approved identity master of Artis. Output exact 1536 x 1024 pixels, true RGBA transparent background. EXACTLY 3 columns by 2 rows, six equal 512 x 512 cells, row-major, with no visible grid, borders, text or labels. In each cell show the SAME full-body Artis sculptor tech-priest walking in place toward screen RIGHT, fixed three-quarter right-facing profile, same character scale and camera angle across all six frames. Preserve the master's exact identity, proportions and characteristic silhouette adapted only to walking and the requested view: oversized deep amethyst violet hood, ivory geometric step trim with brass piping, violet robe and wide sleeves, gunmetal face with one large violet lens and a small forehead projector, dark respirator grille and tubing, paired brass articulated sculptor mechadendrites (exactly one calliper and one loop), leather tool belt with the same hanging sculpting tools and pouch, small boots with brass soles. Cute painterly cel shading and bold dark-brown outlines, same colors/materials/details as reference. Bright glowing violet faceted wireframe sphere at CHEST CENTER held between BOTH hands in EVERY frame; maintain identical sphere size and clarity. The upper body, hands, sphere and tool arm identities stay steady, with only small matching walk-induced bobs, shifts and secondary sway. Distinct correct sequential six-frame WALK cycle: cell 1 left foot forward heel contact, right foot trailing toe contact; cell 2 left foot supports weight, right foot passing underneath lifted; cell 3 left foot trailing supporting, right foot reaching forward; cell 4 right foot forward heel contact, left trailing toe contact; cell 5 right foot supports weight, left foot passing underneath lifted; cell 6 right foot trailing supporting, left reaching forward, leading smoothly into cell 1. Make the alternating leg contacts and passing feet visibly readable beneath the robe, with corresponding subtle robe sway and body weight shifts. No duplicate frames. Do not mirror the whole character between frames. Shared ground baseline at local y=464 in EVERY cell, supporting foot bottoms aligned to that baseline; airborne feet may rise. Center each sprite in its cell at local x=256. Entire character including hood, both mechadendrites, boots and sphere glow contained within local x=40..471 and y=40..471, leaving at least 40 pixels fully transparent on all four sides of each cell. Approximate character height 414 pixels, preserving short cute master proportions, no cropping. Row 1 centers x=256,768,1280 and baseline y=464; row 2 same x centers and baseline y=976. These are layout instructions only, do not draw numbers or guides. No background whatsoever, no floor, no ground shadow, no checkerboard drawn into image, no extra props, no extra characters besides the six instances required by the animation. Maintain exact Artis design identity, one calliper and one loop in every cell. Return one finished sprite sheet.\"}); store(\"artisResult\",result); generatedImage(result);\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:/Users/davgo/.codex/generated_images/01a24977-12e2-7d41-affc-cc3c96562079/exec-e7121e38-b396-43a6-be98-2341e30a9df3.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to correct TRANSPARENCY and CELL PADDING only, retaining the six Artis walking poses, character appearance, details, violet chest sphere between both hands, and 3 columns x 2 rows layout. Exact output canvas 1536x1024 PNG with TRUE TRANSPARENT ALPHA. Completely REMOVE the entire dark brown/purple background and all background haze, lighting, glows and shadows outside the characters. All empty space must be alpha=0, including all corners of every 512x512 cell. This is a transparent game sprite sheet, not an illustration on a dark background. In each equal 512x512 cell, uniformly REDUCE the full character so the entire sprite is at most 412 pixels tall and at most 412 pixels wide, and place it horizontally centered, supporting foot at cell-local y=462. Hood top must be at or below local y=50, never closer to the top edge; every visible pixel must stay within local x=40..471 and y=40..471. Keep feet on exactly the same local baseline y=462 in both rows. Preserve all six distinct walking poses and exact original character identity. Do not redraw or add props. No text, no grid, no checkerboard texture, no background color, no ground shadows. Fully transparent actual RGBA alpha background.\"}); store(\"artisResult2\",result); generatedImage(result);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:47:49.956Z",
+    "finishedAt": "2026-12-06T03:50:00.868Z",
+    "durationMs": 130912,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 176529,
+          "cached_input_tokens": 144128,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1769,
+          "reasoning_output_tokens": 57
+        }
+      }
+    ]
+  }
+]

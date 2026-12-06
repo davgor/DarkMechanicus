@@ -23,8 +23,8 @@ const ART: ReadonlyMap<string, string> = new Map(Object.entries(PNG_URLS).map(([
 
 /** Each role's atlas folder under `assets/`. */
 const ROLE_FOLDERS: Readonly<Record<AnticsRole, string>> = {
-  acolyte: 'mascot', magos: 'antics/magos', lexmechanic: 'antics/lexmechanic', inquisitor: 'antics/inquisitor',
-  servitor: 'antics/servitor', techmarine: 'antics/techmarine'
+  acolyte: 'mascot', magos: 'antics/magos', lexmechanic: 'antics/lexmechanic', artis: 'antics/artis',
+  inquisitor: 'antics/inquisitor', servitor: 'antics/servitor', techmarine: 'antics/techmarine'
 }
 
 /** CSS pixels one 512 px atlas cell spans at a stage unit of 1 px, as the mascot's (docs/antics/art-originals.md). */

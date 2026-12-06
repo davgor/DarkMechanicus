@@ -14,7 +14,7 @@ const personaFolders = Object.keys(import.meta.glob('/src/renderer/src/assets/an
   .map((key) => ({ role: key.split('/').at(-2)!, dir: join(ROOT, dirname(key)) }))
 
 /** Every role and action of DM-1080's types.ts; the Record types make the compiler hold these lists to the unions. */
-const ROLES: Record<AnticsRole, true> = { magos: true, lexmechanic: true, acolyte: true, inquisitor: true, servitor: true, techmarine: true }
+const ROLES: Record<AnticsRole, true> = { magos: true, lexmechanic: true, artis: true, acolyte: true, inquisitor: true, servitor: true, techmarine: true }
 const ACTIONS: Record<AnticsAction, true> = {
   idle: true, walk: true, run: true, jump: true, climb: true, stumble: true,
   type: true, inspect: true, carry: true, drill: true, repair: true, wave: true, herd: true, salute: true
@@ -29,6 +29,10 @@ describe('the Antics action table', () => {
   it('gives every action at least one role that draws it', () => {
     const drawn = new Set(Object.values(ROLE_ACTIONS).flat())
     expect(Object.keys(ACTIONS).filter((action) => !drawn.has(action as AnticsAction))).toEqual([])
+  })
+
+  it('requires the seven Artis lead actions', () => {
+    expect(ROLE_ACTIONS.artis).toEqual(['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'herd'])
   })
 
   it('requires the nine Techmarine actions', () => {
