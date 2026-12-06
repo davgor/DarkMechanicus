@@ -77,6 +77,7 @@ function projectView(core: WorkspaceCore): ProjectView {
   const assignedDeliveryRequirements = activeContextNotices(core.ctx())
   return {
     ...(assignedDeliveryRequirements.length && { assignedDeliveryRequirements }),
+    deliveryStandardsRevision: deliveryStandards?.revision ?? 0,
     ...(deliveryStandards && { deliveryStandards }),
     projectId: project.projectId,
     name: project.name,

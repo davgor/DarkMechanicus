@@ -106,6 +106,8 @@ export interface RepositoryView {
 
 export interface ProjectView {
   assignedDeliveryRequirements?: string[]
+  /** Guard for setDeliveryStandards: zero until this project has saved standards. */
+  deliveryStandardsRevision: number
   deliveryStandards?: StoredDeliveryPolicy
   projectId: string
   name: string

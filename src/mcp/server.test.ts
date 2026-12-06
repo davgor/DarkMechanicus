@@ -259,6 +259,7 @@ function kindOf(annotations: ToolAnnotations | undefined): Kind {
 }
 
 const PROJECT: ProjectView = {
+  deliveryStandardsRevision: 0,
   projectId: sampleId('project'),
   name: 'Demo',
   keyPrefix: 'DM',

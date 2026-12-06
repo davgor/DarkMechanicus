@@ -735,6 +735,28 @@ async function dm(harness: Harness, token: string | undefined, argv: string[], s
   return recorded
 }
 
+it('opens the named epic draft through the documented CLI spelling without bypassing its input or grant', async () => {
+  const harness = createHarness()
+  try {
+    const desktop = harness.open('desktop')
+    await desktop.initializeRepository({})
+    const { id: epicId } = await desktop.createEpic({ title: 'Restore saved plan' })
+    const { token } = await desktop.issueGrant({ role: 'planner', label: 'Draft editor' })
+    const args = JSON.stringify({ epicId })
+    const missing = await dm(harness, token, ['call', 'open_plan_draft', '{}'])
+    expect(missing.exits).toEqual([1])
+    expect(payload(missing)).toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringContaining('epicId') } })
+    const denied = await dm(harness, undefined, ['call', 'open_plan_draft', args])
+    expect(payload(denied)).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+    for (const spelling of ['open_plan_draft', 'open_draft', 'openDraft']) {
+      const opened = await dm(harness, token, ['call', spelling, args])
+      expect(payload(opened)).toMatchObject({ ok: true, data: { epicId, view: 'draft' } })
+    }
+  } finally {
+    harness.cleanup()
+  }
+})
+
 describe('dm discovers agent mail', () => {
   it('lists all seven commands under mail.use and describes each strict input', async () => {
     const listed = recorder(['--list'])

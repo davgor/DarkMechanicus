@@ -459,6 +459,7 @@ export function incrementView(patch: Partial<SprintIncrementView> = {}): SprintI
 /** The project a repository tracks, with the two checks of its Definition of Done by default. */
 export function projectView(patch: Partial<ProjectView> = {}): ProjectView {
   return {
+    deliveryStandardsRevision: patch.deliveryStandards?.revision ?? 0,
     projectId: 'pj_1',
     name: 'DarkMechanicus',
     keyPrefix: 'DM',
