@@ -28,6 +28,11 @@ anything. Output is `{"ok":true,"data":…}` or `{"ok":false,"error":{"code","me
 `0` for success, `1` when the command failed, `2` for a usage mistake. Everything else goes to
 stderr, so the output pipes into `jq` cleanly.
 
+For standards setup, call `get_project {}`. Its `deliveryStandardsRevision` is the `expectedRevision`
+for a guarded save. Zero means the project has no saved standards; `deliveryStandards` is absent
+in that case. No epic is required. To open an epic draft, `open_plan_draft`, `open_draft`, and
+`openDraft` take the same `epicId` and require the same `draft.edit` capability.
+
 **On Windows, run `dm` commands from Git Bash, not PowerShell or `cmd`.** In particular, the packaged
 `DarkMechanicus.exe` with `ELECTRON_RUN_AS_NODE=1` can execute a command without returning stdout in
 Windows PowerShell 5.1. No output does **not** mean the command failed: a claim may already have succeeded.

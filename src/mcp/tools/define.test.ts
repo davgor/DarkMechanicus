@@ -9,6 +9,7 @@ import { createCannedApi, createStubApi } from '../../test/stubApi'
 import { defineArglessTool, defineTool, grantTools, registerTools, type ToolSpec } from './define'
 
 const PROJECT: ProjectView = {
+  deliveryStandardsRevision: 0,
   projectId: 'pj_00000000000000000000000001',
   name: 'Demo',
   keyPrefix: 'DM',

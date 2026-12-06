@@ -77,6 +77,7 @@ describe('discovery tools map to the command layer', () => {
 describe('list_projects', () => {
   it('lists the single project this session serves', async () => {
     const project: ProjectView = {
+      deliveryStandardsRevision: 0,
       projectId: sampleId('project'),
       name: 'Demo',
       keyPrefix: 'DM',

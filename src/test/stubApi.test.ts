@@ -3,6 +3,7 @@ import type { ProjectView } from '../shared/domain/views'
 import { COMMAND_NAMES, createCannedApi, createStubApi } from './stubApi'
 
 const PROJECT: ProjectView = {
+  deliveryStandardsRevision: 0,
   projectId: 'pj_00000000000000000000000001',
   name: 'Demo',
   keyPrefix: 'DM',

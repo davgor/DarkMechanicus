@@ -15,8 +15,10 @@ afterEach(() => h.cleanup())
 it('keeps the selected policy and version in exactly the active ticket backend through a round trip', async () => {
   const w = h.open('desktop', { mode: 'db', transport: 'desktop' })
   await w.initializeRepository({ name: 'Scoped policy' })
-  expect((await w.getProject()).deliveryStandards).toBeUndefined()
-  const input = { expectedRevision: 0, policy: { ...baselineDeliveryPolicy, setupDecision: 'defaults' as const } }
+  const initial = await w.getProject()
+  expect(initial.deliveryStandards).toBeUndefined()
+  expect(initial.deliveryStandardsRevision).toBe(0)
+  const input = { expectedRevision: initial.deliveryStandardsRevision, policy: { ...baselineDeliveryPolicy, setupDecision: 'defaults' as const } }
   const accepted = await w.setDeliveryStandards(input)
   const dbMarker = join(dbProjectDir(h.root, h.homeDir), 'project.json')
   expect(readFileSync(dbMarker, 'utf8')).not.toContain('deliveryStandards')
@@ -27,13 +29,15 @@ it('keeps the selected policy and version in exactly the active ticket backend t
   expect(JSON.parse(readFileSync(join(h.root, '.darkmechanicus/project.json'), 'utf8')).deliveryStandards).toEqual(accepted)
   await expect(w.setDeliveryStandards(input)).rejects.toThrow('Reload')
   const policy = { ...baselineDeliveryPolicy, kanbanCloseout: { ...baselineDeliveryPolicy.kanbanCloseout, push: false } }
-  const updated = await w.setDeliveryStandards({ expectedRevision: accepted.revision, policy })
+  const current = await w.getProject()
+  expect(current.deliveryStandardsRevision).toBe(accepted.revision)
+  const updated = await w.setDeliveryStandards({ expectedRevision: current.deliveryStandardsRevision, policy })
   expect(updated.revision).toBe(2)
   expect(updated.policy.epicCloseout.push).toBe(true)
   await w.switchStorageMode({ mode: 'db', confirmed: true })
   expect(JSON.parse(readFileSync(join(h.root, SQLITE_STANDARDS_FILE), 'utf8')).standards).toEqual(updated)
   w.close()
-  expect((await h.open('desktop').getProject()).deliveryStandards).toEqual(updated)
+  expect(await h.open('desktop').getProject()).toMatchObject({ deliveryStandardsRevision: updated.revision, deliveryStandards: updated })
   expect(readFileSync(dbMarker, 'utf8')).not.toContain('deliveryStandards')
 })
 

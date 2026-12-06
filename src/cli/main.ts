@@ -69,7 +69,7 @@ const BY_NAME: ReadonlyMap<string, CommandName> = new Map(
     [name, name],
     [snakeCase(name), name]
   ])
-)
+).set('open_plan_draft', 'openDraft')
 
 /** The command `name` asks for in either spelling, or null when it names none. */
 export function resolveCommand(name: string): CommandName | null {
