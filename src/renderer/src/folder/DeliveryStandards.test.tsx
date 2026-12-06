@@ -70,6 +70,17 @@ it('edits only the expanded member and prepares a chat for the other member', as
   expect(h.records.has(world.path)).toBe(false)
 })
 
+it('prepares edits to a saved policy at its own revision without accepting defaults or applying them to tickets', async () => {
+  const h = harness()
+  h.records.set(second.path, { revision: 7, policy: baselineDeliveryPolicy })
+  h.show(second)
+  fireEvent.click(await screen.findByRole('button', { name: 'Prepare with agent' }))
+  expect(h.launch).toHaveBeenCalledWith(second, expect.stringContaining('starting from revision 7'))
+  expect(h.launch).toHaveBeenCalledWith(second, expect.stringContaining('Read the saved prompts from get_project'))
+  expect(h.launch).not.toHaveBeenCalledWith(second, expect.stringContaining('explicitly approved including in-progress work'))
+  expect(h.command.mock.calls.map(([, command]) => command)).toEqual(['getProject'])
+})
+
 it('surfaces a failed read before offering setup and recovers on explicit reload', async () => {
   const h = harness()
   h.command.mockRejectedValueOnce(new Error('Store unavailable'))
