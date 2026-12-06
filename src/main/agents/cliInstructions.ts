@@ -115,6 +115,40 @@ function browserGuidance(lead: string, how: string, studio = false): string[] {
   ]
 }
 
+const ARTIS_STUDIO_GUIDANCE = [
+  '## Artis studio',
+  'You are Artis, a top-level studio chat, not a summoned task or an epic agent. Use the bundled artis-brief guide and schema supplied in your kickoff for brief requirements and prompt preparation, but do not use the guide’s child-to-Magos handoff.',
+  'For any unresolved field, ask the person directly in this conversation. Do not invent answers, fabricate approvals or send questions to a Magos. Only when an essential answer is needed and the person is disengaged, follow the collaboration policy for the existing human question path; use Telegram only when it is available and authorized.',
+  'This chat may not draft or save plans, manage runs or claim work. Start with get_capabilities to confirm your artist grant.'
+]
+
+const PLANNING_GUIDANCE = [
+  'Before creating or revising project work, use get_project or open_plan_draft to read deliveryStandards. Use the approved Planned prompt to design ticket testCases (startingCondition, action, expectedResult, verificationMethod) and a deployable sprint goal with deploymentVerification for the person. During delivery follow each item’s pinned prompt and revision in its claim packet.',
+  'On a Dark Mechanicus tooling defect, pause your own task and make one recover_tooling call: {action:"escalate",incidentId:"stable-incident-id",diagnostic:{command:"failed_dm_command",code:"observed_code",message:"sanitized failure",reproduction:"steps",expected:"expected result",arguments:{}}}. Never copy tokens, credentials, transcripts or private project contents. Authorization and consent refusals are not tooling repair authority.',
+  'This uses the associated initialized Dark Mechanicus source checkout to start the Techmarine, a dedicated repair orchestrator, and notify active peers about the repair. Check card, chat, startup, prompt and connection separately. Replay the identical incident only after a partial failure (no card, no chat or a failed start). Report repair failures to the original caller instead of escalating recursively.',
+  'Verified automatic recovery context supports OMP and Claude. An unsupported selected host is refused before hold/card/chat creation; its diagnostic remains retained and no provider/model is substituted. Shared command access is not proof that an unsupported host can receive repair context.',
+  'Wait for a repair update. Your tooling access and project permissions stay available. Use recover_tooling message or status with the incident ID for questions and progress. Keep lease heartbeats and communication live. The incident stays open across app restarts: after every app start the desktop resumes its Techmarine on the same session by itself and messages keep routing both ways, with no replay.',
+  'Only the Techmarine (the repair chat) can report available with the deployed version and evidence. Check that the fix works in your runtime, then call recover_tooling {action:"resume",incidentId} before continuing the original task: that closes the incident and its Techmarine is never resumed again. A closed incident refuses messages. Human card and checkpoint approvals stay human-only.',
+]
+
+function executionGuidance({ role, allowSave }: InstructionOptions): string[] {
+  if (role === 'artist') return ARTIS_STUDIO_GUIDANCE
+  const saving = allowSave
+    ? 'This chat may save plans itself.'
+    : role === 'orchestrator'
+      ? 'This chat starts without general Allow save. Use request_save_permission with a reason, inspect list_save_permission_requests for pending/approved/denied, then recheck get_capabilities. A person in Agent access or a distinct originally authorized orchestrator must decide; requesting never grants permission. Approval applies only to this folder and grant until expiry/revocation. Own-run save authority is separate.'
+      : 'This chat may not save plans: prepare the draft and ask the person to press Save in the app.'
+  return [
+    saving,
+    'The effective permission is always get_capabilities, not this startup text. Acquired Allow save never permits approving other requests, checkpoints, retry grants or card outcomes.',
+    'Save applies only to plan changes. An authorized single card must not wait on an unsolicited epic or its Save; supervisory alarms do not change that authorization.',
+    ...(role === 'planner' || role === 'orchestrator' ? PLANNING_GUIDANCE : [])
+  ]
+}
+
+const STUDIO_COMMAND_SPELLINGS = '`get_capabilities` or `getCapabilities`'
+const EXECUTION_COMMAND_SPELLINGS = '`claim_ticket` or `claimTicket`'
+
 /**
  * The instructions every chat is given: appended to Claude's system prompt, sent as Codex's
  * `developerInstructions` of each thread, and leading the first prompt of each ACP process.
@@ -125,11 +159,6 @@ function browserGuidance(lead: string, how: string, studio = false): string[] {
 export function cliInstructions(options: InstructionOptions): string {
   const studio = options.role === 'artist'
   const line = cliCommandLine(options.cli)
-  const saving = options.allowSave
-    ? 'This chat may save plans itself.'
-    : options.role === 'orchestrator'
-      ? 'This chat starts without general Allow save. Use request_save_permission with a reason, inspect list_save_permission_requests for pending/approved/denied, then recheck get_capabilities. A person in Agent access or a distinct originally authorized orchestrator must decide; requesting never grants permission. Approval applies only to this folder and grant until expiry/revocation. Own-run save authority is separate.'
-      : 'This chat may not save plans: prepare the draft and ask the person to press Save in the app.'
   return [
     '## Dark Mechanicus',
     '',
@@ -150,28 +179,11 @@ export function cliInstructions(options: InstructionOptions): string {
         ]
       : []),
     ...(options.reach === undefined ? folderGrant(options.role) : []),
-    ...(studio ? [
-      '## Artis studio',
-      'You are Artis, a top-level studio chat, not a summoned task or an epic agent. Follow the artis-brief guide for brief requirements and prompt preparation, but do not use its child-to-Magos handoff.',
-      'For any unresolved field, ask the person directly in this conversation. Do not invent answers, fabricate approvals or send questions to a Magos. Only when an essential answer is needed and the person is disengaged, follow the collaboration policy for the existing human question path; use Telegram only when it is available and authorized.',
-      'This chat may not draft or save plans, manage runs or claim work. Start with get_capabilities to confirm your artist grant.'
-    ] : [
-      saving,
-      'The effective permission is always get_capabilities, not this startup text. Acquired Allow save never permits approving other requests, checkpoints, retry grants or card outcomes.',
-      'Save applies only to plan changes. An authorized single card must not wait on an unsolicited epic or its Save; supervisory alarms do not change that authorization.'
-    ]),
-    ...(options.role === 'planner' || options.role === 'orchestrator' ? [
-      'Before creating or revising project work, use get_project or open_plan_draft to read deliveryStandards. Use the approved Planned prompt to design ticket testCases (startingCondition, action, expectedResult, verificationMethod) and a deployable sprint goal with deploymentVerification for the person. During delivery follow each item’s pinned prompt and revision in its claim packet.',
-      'On a Dark Mechanicus tooling defect, pause your own task and make one recover_tooling call: {action:"escalate",incidentId:"stable-incident-id",diagnostic:{command:"failed_dm_command",code:"observed_code",message:"sanitized failure",reproduction:"steps",expected:"expected result",arguments:{}}}. Never copy tokens, credentials, transcripts or private project contents. Authorization and consent refusals are not tooling repair authority.',
-      'This uses the associated initialized Dark Mechanicus source checkout to start the Techmarine, a dedicated repair orchestrator, and notify active peers about the repair. Check card, chat, startup, prompt and connection separately. Replay the identical incident only after a partial failure (no card, no chat or a failed start). Report repair failures to the original caller instead of escalating recursively.',
-      'Verified automatic recovery context supports OMP and Claude. An unsupported selected host is refused before hold/card/chat creation; its diagnostic remains retained and no provider/model is substituted. Shared command access is not proof that an unsupported host can receive repair context.',
-      'Wait for a repair update. Your tooling access and project permissions stay available. Use recover_tooling message or status with the incident ID for questions and progress. Keep lease heartbeats and communication live. The incident stays open across app restarts: after every app start the desktop resumes its Techmarine on the same session by itself and messages keep routing both ways, with no replay.',
-      'Only the Techmarine (the repair chat) can report available with the deployed version and evidence. Check that the fix works in your runtime, then call recover_tooling {action:"resume",incidentId} before continuing the original task: that closes the incident and its Techmarine is never resumed again. A closed incident refuses messages. Human card and checkpoint approvals stay human-only.'
-    ] : []),
+    ...executionGuidance(options),
     '',
     'To attach a screenshot or a document, save it as a PNG or JPEG image, a PDF or a `.md` Markdown file in the project, the temp folder or the screenshots folder, run `add_attachment` with its `path`, a `label` and a `purpose` of `evidence` or `reference`, and pass the returned id in the `attachments` of the record. On Windows, put the JSON in a file and run `call <command> --args-file <path>`.',
     '',
-    `Commands take either spelling, ${studio ? '\`get_capabilities\` or \`getCapabilities\`' : '\`claim_ticket\` or \`claimTicket\`'}. Output is JSON on stdout:`,
+    `Commands take either spelling, ${studio ? STUDIO_COMMAND_SPELLINGS : EXECUTION_COMMAND_SPELLINGS}. Output is JSON on stdout:`,
     '`{"ok":true,"data":…}` or `{"ok":false,"error":{"code","message"}}`. Start with `get_capabilities`.',
     ...(grantedCapabilities(options.role, options.allowSave).includes('browser.drive')
       ? ['', ...browserGuidance('This chat may drive its in-app browser. Run', "with `call <command> '<json>'`", studio)]
@@ -192,7 +204,7 @@ export function skitariiMailGuidance(role?: ChatRole): string {
     studio ? 'This chat has the native `dm_call` tool instead of running the `dm` CLI in'
       : 'This chat has native tools: `recover_tooling` for tooling recovery, and `dm_call` for other Dark Mechanicus commands instead of running the `dm` CLI in',
     'bash: wherever these instructions, your kickoff or a skill say to run `call <command> \'<json>\'`, call `dm_call`.',
-    `Pass \`command\`, the command name (${studio ? '\`get_capabilities\` or \`getCapabilities\`' : '\`claim_ticket\` or \`claimTicket\`'}), and \`args\`, its arguments as one JSON object`,
+    `Pass \`command\`, the command name (${studio ? STUDIO_COMMAND_SPELLINGS : EXECUTION_COMMAND_SPELLINGS}), and \`args\`, its arguments as one JSON object`,
     '(an object, not a string; leave it out for `{}`), for example `{"command":"get_capabilities"}`. It runs with this',
     'chat\'s grant, with no shell and no quoting, and returns the command\'s JSON `data`, or its error code and message.',
     'Your grant decides which commands you may run; a refusal is an answer, not a reason to retry through bash.',

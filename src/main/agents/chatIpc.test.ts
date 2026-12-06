@@ -1,5 +1,8 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { readFileSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../shared/agents/chat'
@@ -39,6 +42,7 @@ import type { OrchestratorRuns } from './orchestratorStart'
 import type { TransferReads } from './transferStart'
 import type { KanbanCards } from '../kanban/startKanbanCard'
 import type { TerminalSessions } from '../terminals/terminalSessions'
+import { skitariiExtensionPath } from '../terminals/ompSkitariiExtension'
 
 type Listener = Parameters<IpcMain['handle']>[1]
 
@@ -142,7 +146,14 @@ function queueingRuns(queued: string[]): OrchestratorRuns {
  * The real handlers and chat records behind fake IPC, with an in-memory store and the bindings old chats stored in `fs`.
  * New chats are terminal chats, as these tests start terminals, unless `gui` keeps the surface the records give the agent.
  */
-function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; boundTerminal?: (store: ChatStore) => BoundTerminalLookup; gui?: boolean } = {}): IpcRig {
+function ipcRig(options: {
+  bindings?: boolean
+  windows?: readonly ChatWindow[]
+  boundTerminal?: (store: ChatStore) => BoundTerminalLookup
+  gui?: boolean
+  folder?: string
+  resources?: Pick<Parameters<typeof createChatHandlers>[0], 'skitariiExtension'>
+} = {}): IpcRig {
   const ipc = createFakeIpcMain()
   const fs = memoryChatFs()
   const store = memoryChatStore(fs)
@@ -154,10 +165,11 @@ function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; 
   const agentChats = recordingAgentChats()
   const records = createChatRecords({ store, agentFor: connectedAgents(), ...(activity === undefined ? {} : { activity }) })
   const boundThreads = activity === undefined ? undefined : (folder: string, target: Parameters<typeof listBoundThreads>[2]) => listBoundThreads(activity, folder, target)
+  const folder = options.folder ?? REPO
   registerChatIpc(
     ipc,
     createChatHandlers({
-      registry: { resolve: (path) => (path === REPO ? REPO : null), list: () => [] },
+      registry: { resolve: (path) => (path === folder ? folder : null), list: () => [] },
       agents: { get: connectedAgents() },
       chats: options.gui === true ? records : onTerminalSurface(records, store),
       terminals: recordingTerminals(terminalStarts, terminalPastes),
@@ -166,6 +178,7 @@ function ipcRig(options: { bindings?: boolean; windows?: readonly ChatWindow[]; 
       runs: queueingRuns(queued),
       transfers: TRANSFERS,
       kanban: recordingKanban(kanbanCalls),
+      ...options.resources,
       ...(options.windows === undefined ? {} : { push: createChatPush(() => options.windows ?? []) }),
       ...(boundThreads === undefined ? {} : { boundThreads }),
       ...(options.boundTerminal === undefined ? {} : { boundTerminal: options.boundTerminal(store) })
@@ -460,20 +473,54 @@ describe('chat IPC behind the sender guard', () => {
   })
 })
 
-it('starts a top-level Artis in a tracked folder with its own kickoff and no execution binding', async () => {
-  const state = ipcRig({ gui: true })
-  const result = data(await state.invoke<CommandResult<{ chat: ChatRecord | null; problem: string | null }>>(
-    'chats:startArtis', { folder: REPO, agent: 'claude', brief: 'Make a lantern.' }
-  ))
-  expect(result.problem).toBeNull()
-  expect(state.store.listChats(REPO)).toEqual([expect.objectContaining({
-    id: result.chat?.id, role: 'artist', allowSave: false, title: 'Artis', surface: 'gui'
-  })])
-  expect(result.chat).not.toHaveProperty('runId')
-  expect(result.chat).not.toHaveProperty('epicId')
-  expect(state.agentChats.calls).toEqual([['start', result.chat, {
-    firstMessage: expect.stringMatching(/artis-brief[\s\S]*Make a lantern\./)
-  }]])
+it.each([
+  { packaged: true, gui: true, brief: 'Make a lantern.' },
+  { packaged: false, gui: false, brief: undefined }
+])('starts Artis from an ordinary project with the guide and schema (packaged: $packaged, GUI: $gui)', async ({ packaged, gui, brief }) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dm-artis-studio-')))
+  try {
+    const resourcesPath = join(root, 'installed app', 'resources')
+    const appPath = packaged ? join(resourcesPath, 'app.asar') : join(root, 'app source')
+    const skitariiExtension = skitariiExtensionPath({ packaged, appPath, resourcesPath })
+    const installedBrief = join(skitariiExtension, 'skills', 'artis-brief')
+    await mkdir(dirname(installedBrief), { recursive: true })
+    await cp(fileURLToPath(new URL('../../../resources/skitarii/extension/skills/artis-brief', import.meta.url)), installedBrief, { recursive: true })
+    const folder = join(root, 'ordinary project')
+    await mkdir(folder)
+
+    const state = ipcRig({ gui, folder, resources: { skitariiExtension } })
+    const result = data(await state.invoke<CommandResult<{ chat: ChatRecord | null; problem: string | null }>>(
+      'chats:startArtis', { folder, agent: 'claude', brief }
+    ))
+    expect(result.problem).toBeNull()
+    expect(state.store.listChats(folder)).toEqual([expect.objectContaining({
+      id: result.chat?.id, folder, role: 'artist', allowSave: false, title: 'Artis', surface: gui ? 'gui' : 'terminal'
+    })])
+    expect(result.chat).not.toHaveProperty('runId')
+    expect(result.chat).not.toHaveProperty('epicId')
+    const guiOptions = state.agentChats.calls[0]?.[2] as Parameters<RecordingAgentChats['start']>[1]
+    const kickoff = gui ? guiOptions?.firstMessage : state.terminalStarts[0]?.kickoff
+    expect(kickoff).toContain('ask the person here')
+    expect(kickoff).toContain(readFileSync(join(installedBrief, 'SKILL.md'), 'utf8').trim().replaceAll('\r\n', '\n'))
+    expect(kickoff).toContain(readFileSync(join(installedBrief, 'brief.schema.json'), 'utf8').trim().replaceAll('\r\n', '\n'))
+    if (brief === undefined) expect(kickoff).not.toContain('Brief from the person:')
+    else expect(kickoff).toContain(`Brief from the person:\n${brief}`)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('does not launch a studio with missing installed brief resources', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dm-artis-missing-'))
+  try {
+    const state = ipcRig({ gui: true, resources: { skitariiExtension: root } })
+    const result = await state.invoke('chats:startArtis', { folder: REPO, agent: 'claude' })
+    expect(result).toMatchObject({ ok: false })
+    expect(state.store.listChats(REPO)).toEqual([])
+    expect(state.agentChats.calls).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it('rejects execution-only fields in the studio request without creating a chat', async () => {

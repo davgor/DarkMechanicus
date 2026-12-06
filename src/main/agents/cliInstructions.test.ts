@@ -27,6 +27,18 @@ describe('cliCommandLine', () => {
   })
 })
 
+it('tells an artist to ask the person without teaching execution workflows or exposing the grant', () => {
+  const guidance = cliInstructions({ cli: CLI, role: 'artist', allowSave: false })
+  expect(guidance).toContain('**artist** grant')
+  expect(guidance).toContain('bundled artis-brief guide and schema supplied in your kickoff')
+  expect(guidance).toContain('ask the person directly in this conversation')
+  expect(guidance).toContain('disengaged')
+  expect(guidance).toContain('may not draft or save plans, manage runs or claim work')
+  for (const unneeded of ['press Save', 'claim_ticket', 'submit_attempt', 'dmg_secret']) {
+    expect(guidance).not.toContain(unneeded)
+  }
+})
+
 describe('cliInstructions', () => {
   const text = cliInstructions({ cli: CLI, role: 'orchestrator', allowSave: true })
 
@@ -65,18 +77,6 @@ describe('cliInstructions', () => {
 
   it('names the role it was issued', () => {
     expect(cliInstructions({ cli: CLI, role: 'worker', allowSave: false })).toContain('**worker**')
-  })
-
-  it('tells an artist to ask the person without teaching execution workflows or exposing the grant', () => {
-    const guidance = cliInstructions({ cli: CLI, role: 'artist', allowSave: false })
-    expect(guidance).toContain('**artist** grant')
-    expect(guidance).toContain('artis-brief')
-    expect(guidance).toContain('ask the person directly in this conversation')
-    expect(guidance).toContain('disengaged')
-    expect(guidance).toContain('may not draft or save plans, manage runs or claim work')
-    for (const unneeded of ['press Save', 'claim_ticket', 'submit_attempt', 'dmg_secret']) {
-      expect(guidance).not.toContain(unneeded)
-    }
   })
 
   it.each(['orchestrator', 'worker'] as const)('does not make an authorized single card wait on an unsolicited epic Save for %s', (role) => {

@@ -12,6 +12,8 @@
  * delete) and created by `create` with a null folder and no role or Allow save: it is an orchestrator that may save,
  * as the person decided project-less chats are. Every other request needs a tracked folder.
  */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { boardContextText, type BoardContextBody } from '../../../resources/skitarii/extension/contextDelivery'
 import { DomainError, toErrorShape } from '../../core/errors'
@@ -174,6 +176,8 @@ interface ChatHandlerDeps {
   terminals: Pick<TerminalSessions, 'start' | 'paste'>
   /** The one GUI session manager (`wireAgentChats`): GUI chats start and take board messages here, and live reads ask it. */
   agentChats: Pick<AgentChatSessions, 'start' | 'send' | 'isLive'>
+  /** The trusted Skitarii package, beside app.asar when installed. Never a path supplied by the renderer. */
+  skitariiExtension?: string
   /** The connected agents with their sign-in state, which Start planner picks its agent from. */
   plannerAgents: PlannerAgents
   /** The desktop's run commands, for starting an orchestrator. */
@@ -325,11 +329,37 @@ async function startPlanner(deps: ChatHandlerDeps, input: unknown): Promise<Star
   return started
 }
 
+async function artisKickoff(skitariiExtension: string | undefined, brief: string | undefined): Promise<string> {
+  if (skitariiExtension === undefined) {
+    throw new DomainError('operation_unavailable', 'Artis studio resources are not configured.')
+  }
+  // Send the bundled content, not paths: a host runs in the person's project and may not be able to read app resources.
+  const briefDir = join(skitariiExtension, 'skills', 'artis-brief')
+  const [guide, schema] = await Promise.all([
+    readFile(join(briefDir, 'SKILL.md'), 'utf8'),
+    readFile(join(briefDir, 'brief.schema.json'), 'utf8')
+  ])
+  return [
+    'Open the Artis studio. The bundled artis-brief guide and its JSON Schema are included below; use these copies.',
+    'Use the brief workflow, not the summoned agent’s Magos handoff: ask the person here for any missing decisions and share the prompts with them.',
+    '',
+    'artis-brief guide (SKILL.md):',
+    guide.trim().replaceAll('\r\n', '\n'),
+    '',
+    'brief.schema.json:',
+    '```json',
+    schema.trim().replaceAll('\r\n', '\n'),
+    '```',
+    ...(brief === undefined ? [] : ['', 'Brief from the person:', brief])
+  ].join('\n')
+}
+
 async function startArtis(deps: ChatHandlerDeps, input: unknown): Promise<StartArtisResult> {
   const request = parseInput(startArtisSchema, input, 'Artis studio request')
   connectedAgent(deps.agents, request.agent)
   const folder = chatFolder(deps, request.folder)
   await checkModelChoice(deps, request.agent, request)
+  const kickoff = await artisKickoff(deps.skitariiExtension, request.brief)
   const chat = await deps.chats.createChat({
     folder,
     agent: request.agent,
@@ -339,11 +369,6 @@ async function startArtis(deps: ChatHandlerDeps, input: unknown): Promise<StartA
     allowSave: false,
     title: 'Artis'
   })
-  const kickoff = [
-    'Open the Artis studio. Follow the artis-brief guide (resources/skitarii/extension/skills/artis-brief/SKILL.md in Dark Mechanicus).',
-    'Use the brief workflow, not the summoned agent’s Magos handoff: ask the person here for any missing decisions.',
-    ...(request.brief === undefined ? [] : ['', 'Brief from the person:', request.brief])
-  ].join('\n')
   const problem = await startChatOnSurface({
     terminals: deps.terminals,
     agentChats: deps.agentChats,

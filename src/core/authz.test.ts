@@ -215,6 +215,10 @@ describe('capability vocabulary', () => {
   })
 })
 
+it('does not add authority to the artist role when plan saving is requested', () => {
+  expect(sorted(capabilitiesForRole('artist', { allowSave: true }))).toEqual(sorted(ARTIST))
+})
+
 describe('capabilitiesForRole exact sets', () => {
   it.each([
     ['worker', WORKER],
@@ -226,10 +230,6 @@ describe('capabilitiesForRole exact sets', () => {
     ['reader', READER]
   ] as const)('gives the %s role exactly its capabilities', (role, expected) => {
     expect(sorted(capabilitiesForRole(role))).toEqual(sorted(expected))
-  })
-
-  it('does not add authority to the artist role when plan saving is requested', () => {
-    expect(sorted(capabilitiesForRole('artist', { allowSave: true }))).toEqual(sorted(ARTIST))
   })
 
   it.each(ALL_ROLES)('gives the %s role only known, distinct capabilities', (role) => {
