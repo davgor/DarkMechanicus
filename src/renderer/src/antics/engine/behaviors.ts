@@ -18,7 +18,8 @@ const LEAD_ROLES: Partial<Record<AnticsRole, true>> = { magos: true, lexmechanic
 /** The station actions a role works at, best first; a role falls back to a later action when no station offers one. */
 const WORK_ACTIONS: Record<AnticsRole, StationAction[]> = {
   acolyte: ['type'], inquisitor: ['inspect', 'type'], servitor: ['carry', 'type'], techmarine: ['repair', 'type'],
-  magos: ['type'], lexmechanic: ['type']
+  magos: ['type'], lexmechanic: ['type'],
+  artis: []
 }
 /** The lead herds only while it is about its own business. */
 const HERDING_STATES: Partial<Record<DooderState, true>> = { working: true, idle: true, repairing: true }

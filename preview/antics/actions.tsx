@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/styles.css'
+import '../../src/renderer/src/agentRoles/agentRoles.css'
+import { AgentRoleCardView } from '../../src/renderer/src/agentRoles/AgentRoleCard'
+import { ArtisArt } from '../../src/renderer/src/agentRoles/ArtisArt'
 import '../mascot/preview.css'
 import './antics.css'
 import mascotAtlas from '../../src/renderer/src/assets/mascot/atlas.json'
@@ -139,6 +142,30 @@ function ActionRow({ folder, action, time }: { folder: Folder; action: string; t
   </div>
 }
 
+function ArtisCardPreview(): JSX.Element {
+  return (
+    <section className="antics-role-card-preview" aria-labelledby="artis-card-preview-title">
+      <h2 id="artis-card-preview-title">Artis role card component preview</h2>
+      <p>Component preview only. This is not a live picker and does not launch an Artis chat.</p>
+      <div role="radiogroup" aria-label="Artis role card component preview">
+        <AgentRoleCardView
+          dataRole="artis-preview"
+          name="Artis"
+          roleLine="Modelling lead"
+          facts={['Artis is the modelling-lead persona.', 'Component preview only.', 'No chat is launched here.']}
+          illustration={<ArtisArt />}
+          checked={false}
+          focusable={false}
+          disabledReason="This component preview is not a live picker and does not launch an Artis chat."
+          motion={false}
+          radioRef={() => undefined}
+          onClick={() => undefined}
+        />
+      </div>
+    </section>
+  )
+}
+
 function Actions(): JSX.Element {
   const time = useClock()
   const shown = folders.filter((folder) => ROLE === null || folder.role === ROLE)
@@ -146,6 +173,7 @@ function Actions(): JSX.Element {
     <h1>Antics atlases</h1>
     <p>Each role&apos;s row of the action table (docs/antics/art-bible.md). Tiles: light, dark, backdrop; then the six frames
       with their foot-anchor lines. Filter with <code>?role=</code> and <code>?actions=</code>.</p>
+    {ROLE === 'artis' ? <ArtisCardPreview /> : null}
     {shown.map((folder) => {
       const row = ROLE_ROWS.find(([role]) => role === folder.role)![1]
       const actions = ACTION_FILTER === null ? row : ACTION_FILTER.filter((action) => row.includes(action))

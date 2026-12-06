@@ -233,6 +233,14 @@ describe('working: floor stations first', () => {
     expect(claimOf(antics, 'i1')).toBe('cog-b')
   })
 })
+describe('working: roles without station actions', () => {
+  it('keeps Artis off the workstations', () => {
+    const antics = scene({ id: 'artis', role: 'artis', state: 'working', doorId: 'door-left' })
+    steps(antics, 600)
+    expect(mindOf(antics, 'artis')?.stationId).toBeNull()
+    expect(playing(antics, 'artis', 'type')).toBe(false)
+  })
+})
 
 describe('waiting', () => {
   it('walks a waiting Inquisitor to stand beside the lead, facing it and playing wave', () => {

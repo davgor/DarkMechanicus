@@ -63,6 +63,7 @@
   /* Artis: the modelling lead's role colour, the lit violet of the wireframe glow in build/antics/artis-master.png.
      roleColours.test.ts holds it at 4.5:1 on --panel and on every glass tint over the brightest backdrop glow. */
   --role-artis: #dc78ec;
+  --role-artis-highlight: color-mix(in srgb, var(--role-artis) 65%, var(--ink-display));
 
   /* Antics speech bubble (DM-1085): an opaque warm gunmetal a shade browner than --panel-3, so a bubble reads as the
      scene's, not a menu. --ink on it is 12.22:1; it is the bubble fill in the Antics contrast set (check-atlas --contrast-set). */

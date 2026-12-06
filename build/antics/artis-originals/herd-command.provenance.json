@@ -1,0 +1,27 @@
+{
+  "action": "herd",
+  "approvedMaster": {
+    "path": "build/antics/artis-master.png",
+    "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+  },
+  "selected": {
+    "sourceFile": "artis-herd-command-1.png",
+    "sourceSha256": "2ef688b0f6cd4532a36146632f720af2aadfc7b65638c6e7d96f83b423c35dae",
+    "atlasFile": "src/renderer/src/assets/antics/artis/herd.png",
+    "atlasSha256": "2ef688b0f6cd4532a36146632f720af2aadfc7b65638c6e7d96f83b423c35dae",
+    "dimensions": "1536x1024",
+    "c2pa": true,
+    "sessionId": "01a24998-5cb9-7383-87ab-69c36c61f95a",
+    "generator": "Codex CLI 0.166.0",
+    "durationMs": 142956
+  },
+  "rejectedTrials": [
+    {
+      "reason": "Opaque background; rejected against the transparent-sheet contract."
+    },
+    {
+      "reason": "Failed correction: retained opaque background and did not meet the required 40 px margin."
+    }
+  ],
+  "verification": "node scripts/antics/check-atlas.mjs src/renderer/src/assets/antics/artis --role artis"
+}

@@ -181,7 +181,7 @@
 .role-art .ra-artis-glow { fill: var(--role-artis); }
 .role-art .ra-artis-bright { fill: var(--ink-display); }
 .role-art .ra-stop-artis { stop-color: var(--role-artis); }
-.role-art .ra-stop-artis-lit { stop-color: var(--ring); }
+.role-art .ra-stop-artis-lit { stop-color: var(--role-artis-highlight); }
 .role-art .ra-stroke-artis { stroke: var(--role-artis); }
 .role-art .ra-stroke-artis-bright { stroke: var(--ink-display); }
 .role-art .ra-stop-crimson { stop-color: var(--primary); }

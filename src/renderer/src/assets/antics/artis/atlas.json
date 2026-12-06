@@ -496,7 +496,7 @@
       "facing": "right; mirror horizontally for left-facing playback",
       "footAnchor": {
         "x": 256,
-        "y": 446
+        "y": 463
       },
       "frames": [
         {
@@ -507,7 +507,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 447
+            "y": 463
           }
         },
         {
@@ -518,7 +518,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 447
+            "y": 463
           }
         },
         {
@@ -529,7 +529,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 447
+            "y": 464
           }
         },
         {
@@ -540,7 +540,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 444
+            "y": 463
           }
         },
         {
@@ -551,7 +551,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 444
+            "y": 463
           }
         },
         {
@@ -562,7 +562,7 @@
           "height": 512,
           "footAnchor": {
             "x": 256,
-            "y": 445
+            "y": 462
           }
         }
       ],
