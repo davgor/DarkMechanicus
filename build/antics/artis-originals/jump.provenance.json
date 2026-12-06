@@ -1,0 +1,148 @@
+[
+  {
+    "id": "01a24980-b18d-7c42-9434-3611d5538b93/exec-3f02c781-e971-4595-8caa-0c26fc7cd8f8.png",
+    "sessionId": "01a24980-b18d-7c42-9434-3611d5538b93",
+    "sourceFile": "exec-3f02c781-e971-4595-8caa-0c26fc7cd8f8.png",
+    "sourceSha256": "558b14e24a87ea1eba79b88044655af10da813f748c515ade50f71eb9c675981",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-jump-1.png",
+    "outSha256": "558b14e24a87ea1eba79b88044655af10da813f748c515ade50f71eb9c675981",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis jump action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/jump.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],transparent_background:true,prompt:\"Create an original production-ready Antics game sprite sheet using the attached approved Artis identity master as the exact character identity reference. Output exactly 1536x1024 pixels, transparent RGBA, 3 columns x 2 rows of six equal 512x512 cells. Invisible pixel-aligned cell boundaries at x=512,1024 and y=512. No drawn grid. Each complete character including ALL glow and tool tips fits within its cell's local x=40..471, y=40..471, leaving at least 40 pixels genuinely transparent on all four sides. Center each pose at local x=256, use identical character scale and aligned lowest foot baseline local y=466 in all six cells, registered animation sprites. Full body and all props visible. Six DISTINCT coherent jump action poses ordered left to right, top to bottom: 1 anticipation crouch, knees bent, robe compressed; 2 takeoff legs extending and toes pointed; 3 rising jump with both knees bent and feet tucked; 4 jump apex with tucked legs slightly spread and flowing robe; 5 descent with legs reaching down and robe lifted subtly; 6 soft landing crouch with torso settling. Express jump phases via limb articulation, robe motion and posture while maintaining consistent scale and foot registration. Preserve master silhouette and exact identity: cute squat sculptor tech-priest with very large deep amethyst violet hood, ivory stepped geometric hood and robe trim, brass piping, gunmetal enclosed faceplate with ONE large violet optical lens and smaller violet brow projector, ribbed black breathing hoses, little boots, belt pouch and sculpting tools. Exactly TWO raised jointed brass sculpting mechadendrites framing the body, left caliper and right loop sculpting tool matching the reference, present in every pose. Both gloved hands cradle the same glowing faceted purple wireframe sphere at chest height in every cell. Master's charming proportions, hood shape, brass hardware, face arrangement, costume and tool identity must remain stable across all six poses. Crisp cute painterly cel shading with bold dark brown outlines, detailed brass highlights and violet lens glow, polished clear game sprite edges. The character is the only subject, repeated exactly six times. Actual transparent alpha background, fully transparent corners and cell margins; no black/white/colored backdrop, no checkerboard, no ground shadows, no scenery, no text, no labels, no borders, no marks, no unrelated props, no motion lines, no extra limbs. Match the reference's three-quarter forward viewing direction across all six poses.\"});\ngeneratedImage(result);\ntext(result.output_hint ?? \"\");\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-b18d-7c42-9434-3611d5538b93\\\\exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to meet production layout requirements. Remove the ENTIRE dark colored background and ALL broad ambient glow behind the characters. Output genuine transparent RGBA alpha=0 everywhere outside the six character cutouts; absolutely no opaque background, no checkerboard rendered into the picture. Keep the exact six Artis designs and distinct jump poses from the input. Exact canvas 1536x1024, 3 columns by 2 rows, cells exactly 512x512, boundaries x=512,1024 y=512. Resize all six uniformly slightly smaller, and reposition each within its own cell so every single visible pixel including tool tips, hood, boots and tightly confined sphere glow is inside local x=48..463 and y=48..463. Align lowest boot pixel to local y=463 for every pose. Leave at least 48px fully transparent empty space on all four sides of EVERY individual cell. No overlapping neighboring cells. Preserve detailed violet hood and robe, ivory stepped trim, brass jointed sculpting arms and tools, single violet face lens and brow projector, hands and glowing faceted wireframe sphere. Keep crisp dark brown outline cutout edges and painterly cel shading. Only six full body character cutouts on literal transparent alpha, no text or border. Transparency and exact 512-pixel grid with clear margins are mandatory.\"});\ngeneratedImage(result);\n});\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-b18d-7c42-9434-3611d5538b93\\\\exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to meet production layout requirements. Remove the ENTIRE dark colored background and ALL broad ambient glow behind the characters. Output genuine transparent RGBA alpha=0 everywhere outside the six character cutouts; absolutely no opaque background, no checkerboard rendered into the picture. Keep the exact six Artis designs and distinct jump poses from the input. Exact canvas 1536x1024, 3 columns by 2 rows, cells exactly 512x512, boundaries x=512,1024 y=512. Resize all six uniformly slightly smaller, and reposition each within its own cell so every single visible pixel including tool tips, hood, boots and tightly confined sphere glow is inside local x=48..463 and y=48..463. Align lowest boot pixel to local y=463 for every pose. Leave at least 48px fully transparent empty space on all four sides of EVERY individual cell. No overlapping neighboring cells. Preserve detailed violet hood and robe, ivory stepped trim, brass jointed sculpting arms and tools, single violet face lens and brow projector, hands and glowing faceted wireframe sphere. Keep crisp dark brown outline cutout edges and painterly cel shading. Only six full body character cutouts on literal transparent alpha, no text or border. Transparency and exact 512-pixel grid with clear margins are mandatory.\"});\ngeneratedImage(result);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:58:20.396Z",
+    "finishedAt": "2026-12-06T04:00:31.577Z",
+    "durationMs": 131181,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 193846,
+          "cached_input_tokens": 175744,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1900,
+          "reasoning_output_tokens": 74
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24980-b18d-7c42-9434-3611d5538b93/exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png",
+    "sessionId": "01a24980-b18d-7c42-9434-3611d5538b93",
+    "sourceFile": "exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png",
+    "sourceSha256": "72e911856fc7cf266f656ddce7b0b13995276d0686d27610d82a342be4f0895d",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-jump-2.png",
+    "outSha256": "72e911856fc7cf266f656ddce7b0b13995276d0686d27610d82a342be4f0895d",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis jump action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/jump.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],transparent_background:true,prompt:\"Create an original production-ready Antics game sprite sheet using the attached approved Artis identity master as the exact character identity reference. Output exactly 1536x1024 pixels, transparent RGBA, 3 columns x 2 rows of six equal 512x512 cells. Invisible pixel-aligned cell boundaries at x=512,1024 and y=512. No drawn grid. Each complete character including ALL glow and tool tips fits within its cell's local x=40..471, y=40..471, leaving at least 40 pixels genuinely transparent on all four sides. Center each pose at local x=256, use identical character scale and aligned lowest foot baseline local y=466 in all six cells, registered animation sprites. Full body and all props visible. Six DISTINCT coherent jump action poses ordered left to right, top to bottom: 1 anticipation crouch, knees bent, robe compressed; 2 takeoff legs extending and toes pointed; 3 rising jump with both knees bent and feet tucked; 4 jump apex with tucked legs slightly spread and flowing robe; 5 descent with legs reaching down and robe lifted subtly; 6 soft landing crouch with torso settling. Express jump phases via limb articulation, robe motion and posture while maintaining consistent scale and foot registration. Preserve master silhouette and exact identity: cute squat sculptor tech-priest with very large deep amethyst violet hood, ivory stepped geometric hood and robe trim, brass piping, gunmetal enclosed faceplate with ONE large violet optical lens and smaller violet brow projector, ribbed black breathing hoses, little boots, belt pouch and sculpting tools. Exactly TWO raised jointed brass sculpting mechadendrites framing the body, left caliper and right loop sculpting tool matching the reference, present in every pose. Both gloved hands cradle the same glowing faceted purple wireframe sphere at chest height in every cell. Master's charming proportions, hood shape, brass hardware, face arrangement, costume and tool identity must remain stable across all six poses. Crisp cute painterly cel shading with bold dark brown outlines, detailed brass highlights and violet lens glow, polished clear game sprite edges. The character is the only subject, repeated exactly six times. Actual transparent alpha background, fully transparent corners and cell margins; no black/white/colored backdrop, no checkerboard, no ground shadows, no scenery, no text, no labels, no borders, no marks, no unrelated props, no motion lines, no extra limbs. Match the reference's three-quarter forward viewing direction across all six poses.\"});\ngeneratedImage(result);\ntext(result.output_hint ?? \"\");\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-b18d-7c42-9434-3611d5538b93\\\\exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to meet production layout requirements. Remove the ENTIRE dark colored background and ALL broad ambient glow behind the characters. Output genuine transparent RGBA alpha=0 everywhere outside the six character cutouts; absolutely no opaque background, no checkerboard rendered into the picture. Keep the exact six Artis designs and distinct jump poses from the input. Exact canvas 1536x1024, 3 columns by 2 rows, cells exactly 512x512, boundaries x=512,1024 y=512. Resize all six uniformly slightly smaller, and reposition each within its own cell so every single visible pixel including tool tips, hood, boots and tightly confined sphere glow is inside local x=48..463 and y=48..463. Align lowest boot pixel to local y=463 for every pose. Leave at least 48px fully transparent empty space on all four sides of EVERY individual cell. No overlapping neighboring cells. Preserve detailed violet hood and robe, ivory stepped trim, brass jointed sculpting arms and tools, single violet face lens and brow projector, hands and glowing faceted wireframe sphere. Keep crisp dark brown outline cutout edges and painterly cel shading. Only six full body character cutouts on literal transparent alpha, no text or border. Transparency and exact 512-pixel grid with clear margins are mandatory.\"});\ngeneratedImage(result);\n});\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst result=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-b18d-7c42-9434-3611d5538b93\\\\exec-dd84f25b-58af-4adf-93da-4f23c268fbdc.png\"],transparent_background:true,prompt:\"Edit this sprite sheet to meet production layout requirements. Remove the ENTIRE dark colored background and ALL broad ambient glow behind the characters. Output genuine transparent RGBA alpha=0 everywhere outside the six character cutouts; absolutely no opaque background, no checkerboard rendered into the picture. Keep the exact six Artis designs and distinct jump poses from the input. Exact canvas 1536x1024, 3 columns by 2 rows, cells exactly 512x512, boundaries x=512,1024 y=512. Resize all six uniformly slightly smaller, and reposition each within its own cell so every single visible pixel including tool tips, hood, boots and tightly confined sphere glow is inside local x=48..463 and y=48..463. Align lowest boot pixel to local y=463 for every pose. Leave at least 48px fully transparent empty space on all four sides of EVERY individual cell. No overlapping neighboring cells. Preserve detailed violet hood and robe, ivory stepped trim, brass jointed sculpting arms and tools, single violet face lens and brow projector, hands and glowing faceted wireframe sphere. Keep crisp dark brown outline cutout edges and painterly cel shading. Only six full body character cutouts on literal transparent alpha, no text or border. Transparency and exact 512-pixel grid with clear margins are mandatory.\"});\ngeneratedImage(result);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:58:20.396Z",
+    "finishedAt": "2026-12-06T04:00:31.577Z",
+    "durationMs": 131181,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 193846,
+          "cached_input_tokens": 175744,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1900,
+          "reasoning_output_tokens": 74
+        }
+      }
+    ]
+  }
+]

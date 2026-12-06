@@ -1,0 +1,146 @@
+[
+  {
+    "id": "01a24980-cb5a-76e2-8864-9ec85b53ddd2/exec-29cfccef-1e2d-4dd4-8dda-c924c0482eb5.png",
+    "sessionId": "01a24980-cb5a-76e2-8864-9ec85b53ddd2",
+    "sourceFile": "exec-29cfccef-1e2d-4dd4-8dda-c924c0482eb5.png",
+    "sourceSha256": "4e51200aa1c4d6c1d24b5e3ca0a7e35f3d10ca2bb0b7c1bfa406b220154692e4",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-climb-1.png",
+    "outSha256": "4e51200aa1c4d6c1d24b5e3ca0a7e35f3d10ca2bb0b7c1bfa406b220154692e4",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis climb action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/climb.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\nreferenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],\ntransparent_background:true,\nprompt:\"Create a production-ready Antics character animation sprite sheet. Use the provided approved identity master as the identity reference for the SAME Artis sculptor tech-priest, never redesign the character. Exact output canvas 1536x1024 pixels, transparent RGBA. Layout: exactly 3 columns x 2 rows of equal 512x512 cells, no visible grid. Cell origins (0,0), (512,0), (1024,0), (0,512), (512,512), (1024,512). Each sprite wholly inside its cell with minimum 40px genuinely empty transparent padding on ALL sides, including tools and glow. Aim for art inside local x=56..456 and y=48..464, consistent character scale and lowest planted boot baseline local y=464. Six distinct sequential CLIMB action poses, reading left to right then top to bottom, full body and props visible. Character climbs an invisible vertical surface with alternating raised knees, reaching arms, weight shifts and articulated mechadendrites; no surface or ladder drawn. Poses: 1 left reach upward with right knee lifted; 2 left arm pulls, right boot presses down and left knee starts lifting; 3 right reach upward with left knee lifted; 4 right arm pulls with left boot pressing down; 5 compact upward climbing tuck, elbows bent and alternating mechanical arms raised; 6 extended climbing recovery into next left reach. Make climbing readable while preserving the reference's iconic broad hood silhouette and front/three-quarter visible face, no back views. Preserve deep amethyst violet hood and robe, ivory geometric stepped trim, brass piping, gunmetal respirator faceplate with ONE large violet lens and separate smaller brow projector, belt and sculpting tools, short boots, paired raised jointed brass sculpting mechadendrites with the reference tool tips. Both mechadendrites remain visible framing a glowing faceted violet wireframe sphere at chest height in every frame; sphere can hover as hands reach. Preserve cute proportions and same robe construction, accessories, material colors and lighting across all six. Crisp cute painterly cel-shading, bold dark brown outlines, legible clean edges, detailed polished game sprite finish matching the reference. Exactly one instance of the character per cell. Real transparent alpha background and transparent corners, no black or white background, no checkerboard drawn, no cell borders, no labels, no text, no ground shadow, no scenery, no unrelated props, no motion marks or stray pixels. Keep the entire glow contained within each character's safe padded area.\"\n}); \ngeneratedImage(result);\ntext({output_hint:result.output_hint});\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst r=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-cb5a-76e2-8864-9ec85b53ddd2\\\\exec-f94a3633-adab-4f1b-951f-2943e8656100.png\"],transparent_background:true,prompt:\"Edit this Artis six-frame sprite sheet to correct its background and padding. Remove ALL brown, black, purple atmospheric backdrop and ALL ambient glows outside the character silhouettes. Output actual transparent RGBA pixels, alpha=0 across the entire empty background, corners, and between sprites. No solid background, no checkerboard pattern. Keep the six full character sprites and their held wireframe spheres, preserve the illustration details and identity exactly. Exact canvas 1536x1024, 3 columns x 2 rows with 512x512 cells. Fit each entire sprite including all tools and light inside local rectangle x=48..464,y=48..464, transparent padding at least 40 pixels on all sides of every cell. Each cell's lowest boot at local y=464. Six distinct coherent climb poses. Improve alternating climbing limb actions: frame 1 left reach/right knee up, frame 2 left pull, frame 3 right reach/left knee up, frame 4 right pull, frame 5 climbing tuck, frame 6 recovery left reach. All remain front/three-quarter view with face lens visible. No new props, text, marks, shadows or scenery. Most critical correction is GENUINE TRANSPARENCY of the empty canvas.\"});generatedImage(r);text(r.output_hint);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:58:27.061Z",
+    "finishedAt": "2026-12-06T04:00:28.221Z",
+    "durationMs": 121160,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 162590,
+          "cached_input_tokens": 148736,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1501,
+          "reasoning_output_tokens": 38
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24980-cb5a-76e2-8864-9ec85b53ddd2/exec-f94a3633-adab-4f1b-951f-2943e8656100.png",
+    "sessionId": "01a24980-cb5a-76e2-8864-9ec85b53ddd2",
+    "sourceFile": "exec-f94a3633-adab-4f1b-951f-2943e8656100.png",
+    "sourceSha256": "a5c69f420c2a2162074540297a85c4aecd8fb22de505ce38d9c1e35a90f3acd3",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-climb-2.png",
+    "outSha256": "a5c69f420c2a2162074540297a85c4aecd8fb22de505ce38d9c1e35a90f3acd3",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis climb action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/climb.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\nreferenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\Documents\\\\GitHub\\\\DM-artis-win-1206\\\\build\\\\antics\\\\artis-master.png\"],\ntransparent_background:true,\nprompt:\"Create a production-ready Antics character animation sprite sheet. Use the provided approved identity master as the identity reference for the SAME Artis sculptor tech-priest, never redesign the character. Exact output canvas 1536x1024 pixels, transparent RGBA. Layout: exactly 3 columns x 2 rows of equal 512x512 cells, no visible grid. Cell origins (0,0), (512,0), (1024,0), (0,512), (512,512), (1024,512). Each sprite wholly inside its cell with minimum 40px genuinely empty transparent padding on ALL sides, including tools and glow. Aim for art inside local x=56..456 and y=48..464, consistent character scale and lowest planted boot baseline local y=464. Six distinct sequential CLIMB action poses, reading left to right then top to bottom, full body and props visible. Character climbs an invisible vertical surface with alternating raised knees, reaching arms, weight shifts and articulated mechadendrites; no surface or ladder drawn. Poses: 1 left reach upward with right knee lifted; 2 left arm pulls, right boot presses down and left knee starts lifting; 3 right reach upward with left knee lifted; 4 right arm pulls with left boot pressing down; 5 compact upward climbing tuck, elbows bent and alternating mechanical arms raised; 6 extended climbing recovery into next left reach. Make climbing readable while preserving the reference's iconic broad hood silhouette and front/three-quarter visible face, no back views. Preserve deep amethyst violet hood and robe, ivory geometric stepped trim, brass piping, gunmetal respirator faceplate with ONE large violet lens and separate smaller brow projector, belt and sculpting tools, short boots, paired raised jointed brass sculpting mechadendrites with the reference tool tips. Both mechadendrites remain visible framing a glowing faceted violet wireframe sphere at chest height in every frame; sphere can hover as hands reach. Preserve cute proportions and same robe construction, accessories, material colors and lighting across all six. Crisp cute painterly cel-shading, bold dark brown outlines, legible clean edges, detailed polished game sprite finish matching the reference. Exactly one instance of the character per cell. Real transparent alpha background and transparent corners, no black or white background, no checkerboard drawn, no cell borders, no labels, no text, no ground shadow, no scenery, no unrelated props, no motion marks or stray pixels. Keep the entire glow contained within each character's safe padded area.\"\n}); \ngeneratedImage(result);\ntext({output_hint:result.output_hint});\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 500}\nconst r=await tools.image_gen__imagegen({referenced_image_paths:[\"C:\\\\Users\\\\davgo\\\\.codex\\\\generated_images\\\\01a24980-cb5a-76e2-8864-9ec85b53ddd2\\\\exec-f94a3633-adab-4f1b-951f-2943e8656100.png\"],transparent_background:true,prompt:\"Edit this Artis six-frame sprite sheet to correct its background and padding. Remove ALL brown, black, purple atmospheric backdrop and ALL ambient glows outside the character silhouettes. Output actual transparent RGBA pixels, alpha=0 across the entire empty background, corners, and between sprites. No solid background, no checkerboard pattern. Keep the six full character sprites and their held wireframe spheres, preserve the illustration details and identity exactly. Exact canvas 1536x1024, 3 columns x 2 rows with 512x512 cells. Fit each entire sprite including all tools and light inside local rectangle x=48..464,y=48..464, transparent padding at least 40 pixels on all sides of every cell. Each cell's lowest boot at local y=464. Six distinct coherent climb poses. Improve alternating climbing limb actions: frame 1 left reach/right knee up, frame 2 left pull, frame 3 right reach/left knee up, frame 4 right pull, frame 5 climbing tuck, frame 6 recovery left reach. All remain front/three-quarter view with face lens visible. No new props, text, marks, shadows or scenery. Most critical correction is GENUINE TRANSPARENCY of the empty canvas.\"});generatedImage(r);text(r.output_hint);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T03:58:27.061Z",
+    "finishedAt": "2026-12-06T04:00:28.221Z",
+    "durationMs": 121160,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 162590,
+          "cached_input_tokens": 148736,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1501,
+          "reasoning_output_tokens": 38
+        }
+      }
+    ]
+  }
+]

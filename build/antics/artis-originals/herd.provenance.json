@@ -1,0 +1,146 @@
+[
+  {
+    "id": "01a24983-083a-7403-93b4-7ed1d231ab47/exec-829a12ba-14ae-4a20-b33a-0fc1c72ca240.png",
+    "sessionId": "01a24983-083a-7403-93b4-7ed1d231ab47",
+    "sourceFile": "exec-829a12ba-14ae-4a20-b33a-0fc1c72ca240.png",
+    "sourceSha256": "54daef1211efa5123bc3f5449976d8a17ddfc46d9422757428b117cf66b30ee0",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-herd-1.png",
+    "outSha256": "54daef1211efa5123bc3f5449976d8a17ddfc46d9422757428b117cf66b30ee0",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis herd action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/herd.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\ntransparent_background:true,\nreferenced_image_paths:[\"C:/Users/davgo/Documents/GitHub/DM-artis-win-1206/build/antics/artis-master.png\"],\nprompt:\"Use case: stylized-concept. Create one original production-ready Antics game sprite sheet using the supplied image as the approved character identity reference. EXACT output canvas 1536x1024 pixels, transparent RGBA, 3 columns by 2 rows of six equal 512x512 cells. Invisible pixel-aligned cell boundaries x=0,512,1024,1536 and y=0,512,1024. Each cell contains exactly one complete Artis, same identity and proportions as reference, consistent scale about 420px total height, feet baseline at local y=466. All visible pixels including glow and tools must stay inside local x=40..471 and y=40..471, with at least 40px fully transparent margins on all four sides of each cell. Center each sprite at local x=256. Full body, hood, boots and both tool appendages entirely visible. No borders or dividing lines. Real transparent alpha everywhere outside silhouettes, including corners; no black or white background and no baked checkerboard.\\nIDENTITY LOCK: same cute sculptor tech-priest from reference, oversized rounded deep amethyst violet hood, ivory stepped architectural trim edged in brass, matching violet robe and ivory stepped hem and cuffs, dark brown bold outline, gunmetal asymmetrical faceplate with ONE large luminous violet eye lens and one smaller violet brow projector, dark ribbed hoses, brass belt buckle, the same small hanging sculpting tools and side pouch, short brass-rimmed boots, two organic gloved hands. EXACTLY TWO raised articulated brass sculpting mechadendrites, one on each side, same caliper tip and wire-loop sculpting tip from reference, framing a glowing faceted violet wireframe sphere at chest height. Preserve the master's recognizable overall hood/robe/raised-arm silhouette in every pose. Crisp cute painterly cel shading, rich material highlights, coherent light direction, clean game-ready edges, matching reference finish.\\nSix distinct coherent action poses in reading order, with consistent overall scale and baseline: top-left attentive idle cupping the chest-level sphere, top-middle short leftward walking step with slight body lean and sphere safely held, top-right short rightward walking step with opposite foot advanced and sphere held; bottom-left concentrating sculpt pose with head inclined and caliper tool delicately approaching sphere, bottom-middle inspecting the sphere with slight head tilt and loop tool poised near its surface, bottom-right proud presenting pose with hands opening slightly around the chest-height sphere and both mechadendrites raised. Maintain mostly front/three-quarter view so face and both tools remain legible in all six. Make the poses meaningfully different through arms, joint angles, head tilts and feet while retaining identical character design and physical scale. Only the character and its attached established tools and sphere. No extra characters, scenery, props, shadows on ground, text, labels, marks, signatures, watermarks or decorative particles.\"\n});store(\"artis_result\",result);generatedImage(result);\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst r=await tools.image_gen__imagegen({transparent_background:true,referenced_image_paths:[\"C:/Users/davgo/.codex/generated_images/01a24983-083a-7403-93b4-7ed1d231ab47/exec-beab38d3-b90c-43fc-86bd-ffbb91fd652a.png\"],prompt:\"Edit this sprite sheet. Keep the same six Artis characters and poses, design and detail. REQUIRED correction: REMOVE THE ENTIRE BROWN BACKGROUND and all ambient haze completely, output genuine transparent RGBA alpha=0 outside the characters. No backdrop color, no texture, no gradient, no checkerboard baked into image. The empty space must be actual transparent pixels. Keep only six character cutouts and their held wireframe spheres. Keep canvas EXACT 1536x1024 with three columns and two rows of 512x512 invisible cells. Shrink each character slightly to about 410px tall, reposition each entirely within its own cell local bounding box x=44..467 and y=52..467, feet baseline local y=467. At least 40px entirely transparent margin on EACH side of EVERY cell. Preserve full sharp character details, no cutoffs, no cell borders, no text, no shadows or glow spilling into empty margins. Correct the bottom-right sculpting attachment to match the same brass calipers on the other sprites rather than a claw. Deliver the transparent production sprite sheet.\"});store(\"artis_final\",r);generatedImage(r);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T04:00:53.647Z",
+    "finishedAt": "2026-12-06T04:03:01.698Z",
+    "durationMs": 128051,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 171606,
+          "cached_input_tokens": 151808,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1653,
+          "reasoning_output_tokens": 109
+        }
+      }
+    ]
+  },
+  {
+    "id": "01a24983-083a-7403-93b4-7ed1d231ab47/exec-beab38d3-b90c-43fc-86bd-ffbb91fd652a.png",
+    "sessionId": "01a24983-083a-7403-93b4-7ed1d231ab47",
+    "sourceFile": "exec-beab38d3-b90c-43fc-86bd-ffbb91fd652a.png",
+    "sourceSha256": "6a0c94398368f92686d64d2e9c5aaa1346f0884ffef1a0d25ea8235d0de5fa85",
+    "outFile": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-originals\\artis-herd-2.png",
+    "outSha256": "6a0c94398368f92686d64d2e9c5aaa1346f0884ffef1a0d25ea8235d0de5fa85",
+    "width": 1536,
+    "height": 1024,
+    "c2pa": true,
+    "codexVersion": "codex-cli 0.166.0",
+    "codexPath": "C:\\Users\\davgo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+    "codexRoute": "PATH",
+    "argv": [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "mcp_servers={\"node_repl\"={enabled=false},\"blender\"={enabled=false},\"unityMCP\"={enabled=false},\"comfy-mcp\"={enabled=false},\"rea\"={enabled=false}}",
+      "-c",
+      "plugins={\"codex-app-tools@openai-bundled\"={enabled=false},\"browser@openai-bundled\"={enabled=false},\"unified-computer-use@openai-bundled\"={enabled=false},\"visualize@openai-bundled\"={enabled=false},\"documents@openai-primary-runtime\"={enabled=false},\"pdf@openai-primary-runtime\"={enabled=false},\"spreadsheets@openai-primary-runtime\"={enabled=false},\"presentations@openai-primary-runtime\"={enabled=false},\"template-creator@openai-primary-runtime\"={enabled=false},\"computer-use@openai-bundled\"={enabled=false},\"chrome@openai-bundled\"={enabled=false}}",
+      "-c",
+      "notify=[]",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "apps",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "in_app_browser",
+      "-",
+      "--image",
+      "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png"
+    ],
+    "prompt": "Create an original production-ready Antics sprite sheet of the SAME Artis sculptor tech-priest shown in the attached approved identity master. The character is the only subject. 3 columns by 2 rows, six separate equal 512x512 transparent cells in a 1536x1024 canvas, pixel-aligned boundaries. Every pose wholly within its own cell with at least 40px transparent margins; no cell borders, text, labels, background or ground shadow. Crisp cute painterly cel-shading, bold dark brown outlines, deep amethyst violet hood and robe with ivory step trim, brass piping, gunmetal faceplate with one violet lens and brow projector, paired raised jointed brass sculpting mechadendrites framing a glowing faceted wireframe sphere at chest height. Preserve the approved identity master silhouette. Show six distinct coherent Artis herd action poses, consistent scale, feet baseline, full body and props visible, genuine transparent alpha, corners fully transparent. No unrelated props, scenery, marks or text.\n",
+    "promptFile": "C:/Users/davgo/AppData/Local/Temp/dm1206-artis/herd.txt",
+    "imageGenCalls": [
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst result = await tools.image_gen__imagegen({\ntransparent_background:true,\nreferenced_image_paths:[\"C:/Users/davgo/Documents/GitHub/DM-artis-win-1206/build/antics/artis-master.png\"],\nprompt:\"Use case: stylized-concept. Create one original production-ready Antics game sprite sheet using the supplied image as the approved character identity reference. EXACT output canvas 1536x1024 pixels, transparent RGBA, 3 columns by 2 rows of six equal 512x512 cells. Invisible pixel-aligned cell boundaries x=0,512,1024,1536 and y=0,512,1024. Each cell contains exactly one complete Artis, same identity and proportions as reference, consistent scale about 420px total height, feet baseline at local y=466. All visible pixels including glow and tools must stay inside local x=40..471 and y=40..471, with at least 40px fully transparent margins on all four sides of each cell. Center each sprite at local x=256. Full body, hood, boots and both tool appendages entirely visible. No borders or dividing lines. Real transparent alpha everywhere outside silhouettes, including corners; no black or white background and no baked checkerboard.\\nIDENTITY LOCK: same cute sculptor tech-priest from reference, oversized rounded deep amethyst violet hood, ivory stepped architectural trim edged in brass, matching violet robe and ivory stepped hem and cuffs, dark brown bold outline, gunmetal asymmetrical faceplate with ONE large luminous violet eye lens and one smaller violet brow projector, dark ribbed hoses, brass belt buckle, the same small hanging sculpting tools and side pouch, short brass-rimmed boots, two organic gloved hands. EXACTLY TWO raised articulated brass sculpting mechadendrites, one on each side, same caliper tip and wire-loop sculpting tip from reference, framing a glowing faceted violet wireframe sphere at chest height. Preserve the master's recognizable overall hood/robe/raised-arm silhouette in every pose. Crisp cute painterly cel shading, rich material highlights, coherent light direction, clean game-ready edges, matching reference finish.\\nSix distinct coherent action poses in reading order, with consistent overall scale and baseline: top-left attentive idle cupping the chest-level sphere, top-middle short leftward walking step with slight body lean and sphere safely held, top-right short rightward walking step with opposite foot advanced and sphere held; bottom-left concentrating sculpt pose with head inclined and caliper tool delicately approaching sphere, bottom-middle inspecting the sphere with slight head tilt and loop tool poised near its surface, bottom-right proud presenting pose with hands opening slightly around the chest-height sphere and both mechadendrites raised. Maintain mostly front/three-quarter view so face and both tools remain legible in all six. Make the poses meaningfully different through arms, joint angles, head tilts and feet while retaining identical character design and physical scale. Only the character and its attached established tools and sphere. No extra characters, scenery, props, shadows on ground, text, labels, marks, signatures, watermarks or decorative particles.\"\n});store(\"artis_result\",result);generatedImage(result);\n",
+      "// @exec: {\"yield_time_ms\": 120000, \"max_output_tokens\": 1000}\nconst r=await tools.image_gen__imagegen({transparent_background:true,referenced_image_paths:[\"C:/Users/davgo/.codex/generated_images/01a24983-083a-7403-93b4-7ed1d231ab47/exec-beab38d3-b90c-43fc-86bd-ffbb91fd652a.png\"],prompt:\"Edit this sprite sheet. Keep the same six Artis characters and poses, design and detail. REQUIRED correction: REMOVE THE ENTIRE BROWN BACKGROUND and all ambient haze completely, output genuine transparent RGBA alpha=0 outside the characters. No backdrop color, no texture, no gradient, no checkerboard baked into image. The empty space must be actual transparent pixels. Keep only six character cutouts and their held wireframe spheres. Keep canvas EXACT 1536x1024 with three columns and two rows of 512x512 invisible cells. Shrink each character slightly to about 410px tall, reposition each entirely within its own cell local bounding box x=44..467 and y=52..467, feet baseline local y=467. At least 40px entirely transparent margin on EACH side of EVERY cell. Preserve full sharp character details, no cutoffs, no cell borders, no text, no shadows or glow spilling into empty margins. Correct the bottom-right sculpting attachment to match the same brass calipers on the other sprites rather than a claw. Deliver the transparent production sprite sheet.\"});store(\"artis_final\",r);generatedImage(r);\n"
+    ],
+    "references": [
+      {
+        "file": "C:\\Users\\davgo\\Documents\\GitHub\\DM-artis-win-1206\\build\\antics\\artis-master.png",
+        "sha256": "4f5874900f05825aeaf22e7d8babef60a4abe55cce201383c3fab5c6990ea172"
+      }
+    ],
+    "startedAt": "2026-12-06T04:00:53.647Z",
+    "finishedAt": "2026-12-06T04:03:01.698Z",
+    "durationMs": 128051,
+    "usage": [
+      {
+        "usage": {
+          "input_tokens": 171606,
+          "cached_input_tokens": 151808,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1653,
+          "reasoning_output_tokens": 109
+        }
+      }
+    ]
+  }
+]

@@ -34,6 +34,7 @@ interface Atlas { cell: { width: number; height: number }; actions: Record<strin
 const ROLE_ROWS: Array<[string, string[]]> = [
   ['magos', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'herd']],
   ['lexmechanic', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'herd']],
+  ['artis', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'herd']],
   ['acolyte', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'drill', 'type', 'salute', 'wave']],
   ['inquisitor', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'type', 'inspect', 'wave']],
   ['servitor', ['idle', 'walk', 'run', 'jump', 'climb', 'stumble', 'type', 'carry', 'wave']],
