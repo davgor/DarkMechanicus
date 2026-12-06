@@ -236,7 +236,7 @@ it('retains fresh standards after the provider trims a compacted tool exchange',
   const wireGuidance = { role: 'user', content: [{ type: 'text', text: guidance.content }] }
   const messages = reply!.messages.map(message => message === guidance ? wireGuidance : message)
   const handlers = new Map<string, Parameters<OmpApi['on']>[1]>()
-  attach({ on: (event, handler) => handlers.set(event, handler) }, null)
+  attach({ on: (event, handler) => handlers.set(event, handler), setActiveTools: async () => {} }, null)
   const hook = handlers.get('before_provider_request')!
   expect(hook({ payload: { messages } }, {} as Parameters<typeof hook>[1])).toEqual({ messages: [summary, result, wireGuidance] })
 })

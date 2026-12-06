@@ -171,6 +171,17 @@ describe('SKILLS_VERSION', () => {
   })
 })
 
+describe('Artis task routing', () => {
+  it('routes modelling work through the Magos and asks planners for reviewable renders', () => {
+    const dispatch = markdownSection(skill('orchestrator').body, 'Preflight and worker questions')
+    expect(dispatch).toContain('In OMP, dispatch tickets whose capability `skills` include `3d-art` to the `skitarii-artis` task agent')
+    expect(dispatch).toContain('`## Questions for the Magos`, answer from the saved plan and your own authority')
+    expect(dispatch).toContain('Resume or re-spawn Artis with the answers')
+    expect(dispatch).toContain('Artis is Skitarii-only; on other hosts use an ordinary worker')
+    expect(skill('planner').body).toContain('Tag 3D modelling tickets with `3d-art` and require front, three-quarter and side render evidence')
+  })
+})
+
 describe('the sprint-delivery guidance', () => {
   it('moved past 1.17.0 when the guides started covering structured sprint delivery (`orchestrator.sprint-delivery`)', () => {
     const [major = 0, minor = 0] = SKILLS_VERSION.split('.').map(Number)

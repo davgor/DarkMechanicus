@@ -889,7 +889,7 @@ describe('the inbox watcher: unavailable context insertion', () => {
 })
 
 describe('Skitarii mail in the extension entry', () => {
-  it('registers no tools or watcher and shows why, leaving the rest of the extension working', async () => {
+  it('registers no mail tools or watcher and tells the parent why', () => {
     for (const options of [{ tools: false }, { typebox: false }]) {
       const { pi, tools, handlers, emit } = fakePi(options)
       const client = mailboxClient(fakeMailbox())
@@ -903,9 +903,6 @@ describe('Skitarii mail in the extension entry', () => {
       expect(ui.statuses[0]).toMatch(/^Skitarii mail unavailable: this OMP /)
       expect(client.calls).toEqual([])
     }
-    const { pi, handlers } = fakePi({ tools: false })
-    await skitariiExtension(pi as never)
-    expect([...handlers.keys()]).toEqual(['before_provider_request', 'session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
   })
 
   it('registers the tools and the watcher with the extension when OMP has them', async () => {

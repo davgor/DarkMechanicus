@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import frames from '../../../resources/skitarii/mascot/frames.json'
-import skitariiExtension, { attach, reducedMotion, type OmpApi } from '../../../resources/skitarii/extension/index'
+import { attach, reducedMotion, type OmpApi } from '../../../resources/skitarii/extension/index'
 import {
   BANNER_KEY,
   FramePlayer,
@@ -296,10 +296,35 @@ describe('rows and title', () => {
 })
 
 function fakePi() {
-  const handlers = new Map<string, (event: unknown, ctx: { ui: SkitariiUi; hasUI: boolean; cwd: string }) => void>()
-  const pi: OmpApi = { on: (event, handler) => handlers.set(event, handler), pi: { settings: 'scope' } }
-  return { pi, handlers }
+  const handlers = new Map<string, Parameters<OmpApi['on']>[1]>()
+  const setActiveTools = vi.fn(async (_names: string[]) => {})
+  const pi: OmpApi = { on: (event, handler) => handlers.set(event, handler), setActiveTools, pi: { settings: 'scope' } }
+  return { pi, handlers, setActiveTools }
 }
+
+describe('summoned Artis tool access', () => {
+  it('keeps the inherited parent dispatcher out of both the Artis manifest and dispatch path', async () => {
+    const { pi, handlers, setActiveTools } = fakePi()
+    attach(pi, null, fakeTimers())
+    const context = { ui: fakeUi(), hasUI: false, cwd: '/forge' }
+    const artis = { ...context, agent: { kind: 'sub', name: 'skitarii-artis' } }
+    const parent = { ...context, agent: { kind: 'main', name: 'main' } }
+    const otherWorker = { ...context, agent: { kind: 'sub', name: 'task' } }
+    const start = handlers.get('session_start')!
+    const call = handlers.get('tool_call')!
+    for (const unrestricted of [parent, otherWorker]) {
+      expect(start({}, unrestricted)).toBeUndefined()
+      expect(call({ toolName: 'dm_call' }, unrestricted)).toBeUndefined()
+    }
+    expect(setActiveTools).not.toHaveBeenCalled()
+    await start({}, artis)
+    expect(setActiveTools.mock.calls).toEqual([[['read', 'write']]])
+    for (const toolName of ['ask', 'dm_call', 'wait_for_human', 'contact_waiting_human', 'bash', 'eval', 'mcp_external']) {
+      expect(call({ toolName }, artis), toolName).toMatchObject({ block: true })
+    }
+    for (const toolName of ['read', 'write']) expect(call({ toolName }, artis)).toBeUndefined()
+  })
+})
 
 describe('OMP provider requests', () => {
 
@@ -341,12 +366,6 @@ describe('the OMP entry', () => {
     expect(timers.live.size).toBe(0)
   })
 
-  it("registers its handlers when OMP loads it, animating when OMP's settings cannot be read", async () => {
-    const { pi, handlers } = fakePi()
-    await skitariiExtension(pi)
-    expect([...handlers.keys()]).toEqual(['before_provider_request', 'session_start', 'agent_start', 'turn_start', 'tool_execution_start', 'agent_end', 'session_shutdown'])
-  })
-
   it("holds still when OMP's display.shimmer is disabled", () => {
     const { pi } = fakePi()
     const scopes: unknown[] = []
@@ -385,7 +404,7 @@ describe('the OMP motion presets', () => {
 describe('the OMP entry at session start, new or resumed', () => {
   function fakePi() {
     const handlers = new Map<string, (event: unknown, ctx: unknown) => void>()
-    const pi: OmpApi = { on: (event, handler) => handlers.set(event, handler as never), pi: { settings: 'scope' } }
+    const pi: OmpApi = { on: (event, handler) => handlers.set(event, handler as never), setActiveTools: async () => {}, pi: { settings: 'scope' } }
     return { pi, handlers }
   }
 

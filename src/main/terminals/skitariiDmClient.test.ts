@@ -400,7 +400,10 @@ describe('the DM client child: stopping it', () => {
   it('kills every running child when the session shuts down, and resolves once they have exited', async () => {
     const deps = realDeps()
     const handlers = new Map<string, () => void>()
-    const pi: OmpApi = { on: (event, handler) => handlers.set(event, () => handler({}, { ui: {} as never, hasUI: false, cwd: folder })) }
+    const pi: OmpApi = {
+      on: (event, handler) => handlers.set(event, () => handler({}, { ui: {} as never, hasUI: false, cwd: folder })),
+      setActiveTools: async () => {}
+    }
     const client = attachDmClient(pi, createDmClient(deps))
     const calls = [client.call('read', { mode: 'hang' } as never), client.call('status', { mode: 'hang' } as never)]
     await vi.waitFor(() => expect(deps.children.filter((child) => child.pid !== undefined)).toHaveLength(2))

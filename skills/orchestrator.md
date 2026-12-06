@@ -26,6 +26,8 @@ Follow `skills/collaboration.md`. Plan through planner/graph-planner guides with
 
 Before claims, verify actual worker-shell/child tooling via setup and claim-prerequisites, not parent-terminal success. Install missing dev tools yourself per setup; never elevated or unverifiable. Preserve offline dependencies and isolated fixtures/owned cleanup. For dissent, follow worker-questions.
 
+In OMP, dispatch tickets whose capability `skills` include `3d-art` to the `skitarii-artis` task agent. When it returns `## Questions for the Magos`, answer from the saved plan and your own authority; escalate to the person only under the collaboration policy. Resume or re-spawn Artis with the answers. Artis must not contact the person directly. Artis is Skitarii-only; on other hosts use an ordinary worker.
+
 ## Coordinating checks and diagnosis
 
 For host-heavy checks, follow planner's “Heavy-check scheduling”: mail known overlapping owners, agree scope/deadline/release, and bound conflict escalation. Silence grants no slot; this is not a global lock. Never kill another owner's job.

@@ -24,6 +24,7 @@ interface OmpContext extends MailContext {
   ui: SkitariiUi & MailContext['ui']
   hasUI: boolean
   cwd: string
+  agent?: { kind?: string; name?: string }
   /** OMP's read-only session manager; `getEntries()` is the entries loaded so far (`session-manager.ts`). */
   sessionManager?: NonNullable<MailContext['sessionManager']> & { getEntries: () => readonly { type?: string; message?: { role?: string } }[] }
 }
@@ -32,6 +33,7 @@ type Handler = (event: unknown, ctx: OmpContext) => unknown
 
 export interface OmpApi extends MailApi {
   on: (event: string, handler: Handler) => void
+  setActiveTools: (names: string[]) => Promise<void>
   /** OMP's package exports; `settings` is the scope its setting handles read. */
   pi?: { settings?: unknown }
 }
@@ -104,14 +106,32 @@ function resumeFromCompaction(event: unknown): unknown {
   }
 }
 
+const ARTIS_TOOLS = ['read', 'write']
+
+function isSummonedArtis(ctx: OmpContext): boolean {
+  return ctx.agent?.kind === 'sub' && ctx.agent.name === 'skitarii-artis'
+}
+
 /** Registers the extension's handlers; `lookup` and `timers` are OMP's and the process's own unless a test gives them. */
 export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCESS_TIMERS): Skitarii {
+  // OMP frontmatter restricts built-ins, not inherited extension/MCP tools. Do not expose
+  // the parent's DM dispatcher or a tool that can execute commands with the parent's grant.
+  pi.on('tool_call', (event, ctx) => {
+    if (!isSummonedArtis(ctx)) return
+    const { toolName } = event as { toolName: string }
+    if (!ARTIS_TOOLS.includes(toolName)) {
+      return { block: true, reason: 'Summoned Artis must return questions to the Magos.' }
+    }
+  })
   const skitarii = new Skitarii(frames as MascotFrames, { timers, reducedMotion: reducedMotion(pi, lookup) })
   const withUi = (run: (ctx: OmpContext) => void): Handler => (_event, ctx) => {
     if (ctx.hasUI) run(ctx)
   }
   pi.on('before_provider_request', resumeFromCompaction)
-  pi.on('session_start', withUi((ctx) => skitarii.start(ctx.ui, ctx.cwd, isResumed(ctx))))
+  pi.on('session_start', (_event, ctx) => {
+    if (isSummonedArtis(ctx)) return pi.setActiveTools(ARTIS_TOOLS)
+    if (ctx.hasUI) skitarii.start(ctx.ui, ctx.cwd, isResumed(ctx))
+  })
   pi.on('agent_start', withUi((ctx) => skitarii.workStarted(ctx.ui)))
   pi.on('turn_start', withUi((ctx) => skitarii.turnStarted(ctx.ui)))
   pi.on('tool_execution_start', withUi((ctx) => skitarii.toolStarted(ctx.ui)))

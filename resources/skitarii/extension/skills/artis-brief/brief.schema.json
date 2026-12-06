@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Artis model brief",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "subject",
+    "intendedUse",
+    "style",
+    "references",
+    "scale",
+    "triangleBudget",
+    "materialNotes",
+    "colourNotes",
+    "requiredViews",
+    "deliverableFormat",
+    "licenceConstraints"
+  ],
+  "properties": {
+    "subject": {
+      "type": "string",
+      "minLength": 1
+    },
+    "intendedUse": {
+      "type": "string",
+      "minLength": 1
+    },
+    "style": {
+      "type": "string",
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "scale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "widthM",
+        "heightM",
+        "depthM"
+      ],
+      "properties": {
+        "widthM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "heightM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "depthM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "triangleBudget": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "materialNotes": {
+      "type": "string",
+      "minLength": 1
+    },
+    "colourNotes": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requiredViews": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "deliverableFormat": {
+      "type": "string",
+      "minLength": 1
+    },
+    "licenceConstraints": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
