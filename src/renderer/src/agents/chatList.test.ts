@@ -71,6 +71,6 @@ describe('chatMeta', () => {
 
 describe('ROLE_LABELS', () => {
   it('labels every role a chat can run as', () => {
-    expect(ROLE_LABELS).toEqual({ planner: 'Planner', orchestrator: 'Orchestrator', worker: 'Worker', reviewer: 'Reviewer' })
+    expect(ROLE_LABELS).toEqual({ planner: 'Planner', orchestrator: 'Orchestrator', worker: 'Worker', reviewer: 'Reviewer', artist: 'Artis' })
   })
 })

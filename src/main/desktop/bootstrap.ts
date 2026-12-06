@@ -986,6 +986,7 @@ function startChats(ipc: Pick<IpcMain, 'handle'>, services: ChatServices): void 
     chats,
     terminals,
     agentChats,
+    skitariiExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
     plannerAgents: plannerAgents(agents),
     workerCatalog: createWorkerCatalog({ userData: app.getPath('userData'), models: ompModels, agentFor: id => agents.get(id) }),
     // New chats' Skitarii models are checked against the same catalog (and cache) as agentChat:models.

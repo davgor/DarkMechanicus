@@ -128,6 +128,15 @@ function createDeletions(deps: ChatRecordsDeps): (chat: ChatRecord) => Promise<v
   }
 }
 
+function needsGeneratedTitle(request: NewChatRequest): boolean {
+  return request.title === undefined &&
+    request.firstPrompt !== undefined &&
+    request.runId === undefined &&
+    request.transferEpicId === undefined &&
+    request.cardId === undefined &&
+    request.conversation === undefined
+}
+
 /** What the store creates for a request: the defaults filled in, and a pending title for a chat named from its first prompt. */
 function newChat(request: NewChatRequest): NewChat {
   const input = {
@@ -136,14 +145,7 @@ function newChat(request: NewChatRequest): NewChat {
     allowSave: request.role === 'artist' ? false : (request.allowSave ?? true),
     ...(request.firstPrompt === undefined ? {} : { firstPromptDelivery: 'pending' as const })
   }
-  const naming =
-    request.title === undefined &&
-    request.firstPrompt !== undefined &&
-    request.runId === undefined &&
-    request.transferEpicId === undefined &&
-    request.cardId === undefined &&
-    request.conversation === undefined
-  return naming ? { ...input, title: 'Naming chat…', titleStatus: 'pending' } : input
+  return needsGeneratedTitle(request) ? { ...input, title: 'Naming chat…', titleStatus: 'pending' } : input
 }
 
 export interface LocalChatRecords extends ChatRecords {
