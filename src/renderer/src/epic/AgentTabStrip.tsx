@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { RunView } from '../../../shared/domain/views'
 import { useAgentChat } from '../agentChat/useAgentChat'
+import { ArtisArt } from '../agentRoles/ArtisArt'
 import { LexmechanicArt } from '../agentRoles/LexmechanicArt'
 import { MagosArt } from '../agentRoles/MagosArt'
 import { TechmarineArt } from '../agentRoles/TechmarineArt'
@@ -58,15 +59,12 @@ function useSignals(): [ReadonlyMap<string, AgentTabSignals>, Report] {
   return [signals, report]
 }
 
+const TAB_ART = { Magos: MagosArt, Lexmechanic: LexmechanicArt, Techmarine: TechmarineArt, Artis: ArtisArt }
+
 /** The role's art at tab size, or the generic agent glyph for a chat without a root callsign; decorative. */
 function TabIcon({ callsign }: { callsign: AgentTab['callsign'] }): JSX.Element {
-  return (
-    <span className="ats-icon" aria-hidden="true">
-      {callsign === 'Magos' ? <MagosArt size={16} />
-        : callsign === 'Lexmechanic' ? <LexmechanicArt size={16} />
-          : callsign === 'Techmarine' ? <TechmarineArt size={16} /> : <Icon name="agent" />}
-    </span>
-  )
+  const Art = callsign === null ? null : TAB_ART[callsign]
+  return <span className="ats-icon" aria-hidden="true">{Art === null ? <Icon name="agent" /> : <Art size={16} />}</span>
 }
 
 /** The tab's accessible name: its callsign, then what its indicators show. */

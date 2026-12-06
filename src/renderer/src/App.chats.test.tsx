@@ -170,6 +170,33 @@ describe('App new chat roles', () => {
     expect(h.dm.chats.callsOf('create')).toEqual([[{ folder: '/a', agent: 'claude', model: null, role: 'planner', allowSave: true, firstPrompt: FIRST_PROMPT }]])
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+
+  it('starts and opens an Artis studio from the keyboard without creating an ordinary chat', async () => {
+    connectClaude()
+    await clickNewChat()
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Magos' }), { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Lexmechanic' }), { key: 'ArrowRight' })
+    const artis = screen.getByRole('radio', { name: 'Artis', checked: true })
+    expect(artis).toBe(document.activeElement)
+    fireEvent.keyDown(artis, { key: 'Enter' })
+    await submitFirstPrompt('Sculpt a small brass lantern.')
+    expect(h.dm.chats.callsOf('create')).toEqual([])
+    expect(h.dm.chats.callsOf('startArtis')).toEqual([[{ folder: '/a', agent: 'claude', brief: 'Sculpt a small brass lantern.' }]])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(workspace().getByRole('heading', { name: 'Artis' })).toBeTruthy()
+  })
+
+  it('keeps the Artis brief and selected role when studio startup is refused', async () => {
+    connectClaude()
+    h.dm.chats.failures.startArtis = { code: 'no_agent', message: 'Connect an agent for this studio.' }
+    await clickNewChat()
+    fireEvent.click(screen.getByRole('radio', { name: 'Artis' }))
+    await submitFirstPrompt(FIRST_PROMPT)
+    const dialog = within(screen.getByRole('dialog', { name: 'Start a new chat' }))
+    expect(dialog.getByRole('radio', { name: 'Artis', checked: true })).toBeTruthy()
+    expect((dialog.getByRole('textbox', { name: 'First prompt' }) as HTMLTextAreaElement).value).toBe(FIRST_PROMPT)
+    expect(screen.getByText('Connect an agent for this studio.')).toBeTruthy()
+  })
 })
 
 describe('App new chat: a Skitarii model and effort', () => {

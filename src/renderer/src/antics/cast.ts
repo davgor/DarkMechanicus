@@ -1,14 +1,13 @@
 /**
- * A chat's Antics lead and seed. The lead comes from the chat's record (`rootCallsignOf`): the Magos of an
- * orchestrator run chat, the Lexmechanic of a planner chat, the Techmarine of a tooling repair chat; any other chat has
- * none. The rest of the cast comes from the chat's live agent state (`useAnticsCast`).
+ * A chat's Antics lead and seed. Only the chat record grants a lead (`rootCallsignOf`). The rest of the cast
+ * comes from the chat's live agent state (`useAnticsCast`).
  */
 import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { DooderSpec } from './engine/behaviors'
 import type { AnticsRole } from './engine/types'
 
-const LEADS: Readonly<Record<string, AnticsRole>> = { Magos: 'magos', Lexmechanic: 'lexmechanic', Techmarine: 'techmarine' }
+const LEADS: Readonly<Record<string, AnticsRole>> = { Magos: 'magos', Lexmechanic: 'lexmechanic', Techmarine: 'techmarine', Artis: 'artis' }
 
 /** A Techmarine lead's repair: `fixed` once the repair's fix is available. */
 export type LeadRepair = 'repairing' | 'fixed'

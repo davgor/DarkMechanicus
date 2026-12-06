@@ -243,12 +243,12 @@ function noRunBackend(patch: Parameters<typeof scenario>[0] = {}): FakeBackend {
 }
 
 describe('EpicAgentPanel: starting an agent on an empty epic', () => {
-  it('shows the Magos and Lexmechanic cards in place of a Start planner button', async () => {
+  it('shows the three role cards in place of a Start planner button', async () => {
     openAgent(noRunBackend(), [])
     const stage = await agentStage()
     const group = within(stage).getByRole('radiogroup', { name: 'Agent role' })
     expect(within(group).getAllByRole('radio').map((radio) => radio.textContent))
-      .toEqual(['MagosOrchestrator', 'LexmechanicPlanner'])
+      .toEqual(['MagosOrchestrator', 'LexmechanicPlanner', 'ArtisModelling lead'])
     expect(within(stage).queryByRole('button', { name: 'Start planner' })).toBe(null)
     expect(within(stage).getByRole('radio', { name: 'Magos' }).getAttribute('aria-disabled')).toBe(null)
   })
@@ -337,7 +337,7 @@ describe('AgentPickerDialog', () => {
     const closed = { count: 0 }
     render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
     const dialog = screen.getByRole('dialog', { name: 'Start an agent' })
-    expect(within(dialog).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['MagosOrchestrator', 'LexmechanicPlanner'])
+    expect(within(dialog).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['MagosOrchestrator', 'LexmechanicPlanner', 'ArtisModelling lead'])
     expect(within(roleCard(dialog, 'Magos')).getByText('A run is active; its Magos is in the list')).toBeTruthy()
     fireEvent.keyDown(within(dialog).getByRole('radio', { name: 'Lexmechanic' }), { key: 'Escape' })
     expect(closed.count).toBe(1)
@@ -374,6 +374,21 @@ describe('AgentPickerDialog', () => {
     expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1' }]])
     expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
   })
+
+  it('starts a studio for the epic and selects its Artis chat rather than opening Start run', async () => {
+    const backend = noRunBackend()
+    const { ws, opened, dispatched } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
+    const { agent, status } = readyAgent('claude')
+    Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { claude: status } }) })
+    const closed = { count: 0 }
+    render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Magos' }), { key: 'End' })
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Artis', checked: true }), { key: 'Enter' })
+    await waitFor(() => expect(closed.count).toBe(1))
+    expect((backend.chats as FakeChats).callsOf('startArtis')).toEqual([[{ folder: FOLDER, epicId: 'ep_1', agent: 'claude' }]])
+    expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
+    expect(opened.count).toBe(0)
+  })
 })
 
 describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
@@ -386,7 +401,7 @@ describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
     render(<AgentPickerDialog ws={ws} onClose={() => undefined} />)
     const dialog = within(screen.getByRole('dialog'))
     await waitFor(() => expect(backend.agentChat.callsOf('models')).toEqual([[{ folder: FOLDER, agentId: 'omp' }]]))
-    expect(dialog.getByRole('group', { name: 'Lexmechanic model' })).toBeTruthy()
+    expect(dialog.getByRole('group', { name: 'Lexmechanic and Artis model' })).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: 'Model: Default' }))
     const menu = within(dialog.getByRole('menu', { name: 'Model and effort' }))
     fireEvent.click(menu.getAllByRole('menuitemradio').find((entry) => entry.querySelector('.model-picker-name')?.textContent === 'Opus 5.5')!)

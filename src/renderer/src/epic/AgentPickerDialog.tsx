@@ -1,8 +1,6 @@
 /**
- * Starting one of the epic's agents by role. The Lexmechanic starts the epic's planner chat and selects it; the Magos
- * opens the Start run dialog, so a run keeps its own agent, model, instructions and policy and is never started here.
- * When main will start the Lexmechanic on a Skitarii agent (`pickChatAgent`), its model and effort are chosen here
- * from that agent's OMP catalog first.
+ * The Lexmechanic plans with the epic, Artis opens a studio associated with it, and the Magos opens Start run.
+ * The connected agent picked for the Lexmechanic and Artis shares one catalog model and effort choice.
  */
 import './epicAgentPanel.css'
 import { useState, type ReactNode } from 'react'
@@ -32,43 +30,47 @@ function disabledRoles(ws: WorkspaceHandle): Partial<Record<AgentRole, string>> 
   return blocker === null ? {} : { orchestrator: MAGOS_BLOCKED[blocker] }
 }
 
-interface PlannerModel {
-  /** The Skitarii agent main will start the Lexmechanic on (`pickChatAgent`); null for any other agent, which takes no model here. */
+interface PickerModel {
+  agent: AgentId | null
   skitarii: AgentId | null
   model: string | null
   thinking: StartingModel['thinking']
   choose(model: string | null, thinking: StartingModel['thinking']): void
-  /** What `startPlanner` carries: the model and effort when one was chosen for the Skitarii agent; nothing for Default. */
   request: { model?: string; thinking?: NonNullable<StartingModel['thinking']> }
 }
 
-/** The Lexmechanic's model and effort, chosen for the agent main will pick; forgotten when that agent changes. */
-function usePlannerModel(ws: WorkspaceHandle): PlannerModel {
+/** The model and effort are forgotten when the picked agent changes. */
+function usePickerModel(ws: WorkspaceHandle): PickerModel {
   const { agents, statuses } = ws.orchestration
   const picked = pickChatAgent(agents, statuses)?.agentId ?? null
   const skitarii = agents.find((agent) => agent.id === picked && agent.kind === 'omp')?.id ?? null
   const [chosen, setChosen] = useState<StartingModel & { agent: AgentId | null }>({ agent: null, model: null, thinking: null })
   const { model, thinking } = chosen.agent !== null && chosen.agent === skitarii ? chosen : { model: null, thinking: null }
   return {
-    skitarii, model, thinking,
+    agent: picked, skitarii, model, thinking,
     choose: (next, level) => setChosen({ agent: skitarii, model: next, thinking: level }),
     request: { ...(model === null ? {} : { model }), ...(thinking === null ? {} : { thinking }) }
   }
 }
 
-/**
- * The Magos and Lexmechanic cards for this epic. `onStarted` fires once the choice took: the planner chat is selected,
- * or the Start run dialog is open. A refusal (a `no_agent` sign-in prompt) stays shown here instead.
- */
+/** Starts the selected role; a refusal stays visible on the picker. */
 export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStarted?(): void }): JSX.Element {
-  const [starting, setStarting] = useState(false)
+  const [starting, setStarting] = useState<'planner' | 'artist' | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const planner = usePlannerModel(ws)
-  async function startPlanner(): Promise<void> {
-    setStarting(true)
+  const picked = usePickerModel(ws)
+  async function start(role: 'planner' | 'artist'): Promise<void> {
+    const studioAgent = role === 'artist' ? picked.agent : null
+    if (role === 'artist' && studioAgent === null) {
+      setProblem('Connect and sign in to an agent before starting Artis.')
+      return
+    }
+    setStarting(role)
     setProblem(null)
     try {
-      const result = await window.dm.chats.startPlanner({ folder: ws.folder.path, epicId: ws.epicId, ...planner.request })
+      const request = { folder: ws.folder.path, epicId: ws.epicId, ...picked.request }
+      const result = studioAgent === null
+        ? await window.dm.chats.startPlanner(request)
+        : await window.dm.chats.startArtis({ ...request, agent: studioAgent })
       if (!result.ok) {
         // A `no_agent` refusal carries main's sign-in prompt text.
         setProblem(result.error.message)
@@ -83,13 +85,13 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
     } catch (error) {
       setProblem(errorMessage(error))
     } finally {
-      setStarting(false)
+      setStarting(null)
     }
   }
   const choose = (role: AgentRole): void => {
-    if (starting) return
-    if (role === 'planner') {
-      void startPlanner()
+    if (starting !== null) return
+    if (role !== 'orchestrator') {
+      void start(role)
       return
     }
     ws.openStartRun()
@@ -98,9 +100,9 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
   return (
     <div className="eap-picker">
       <AgentRolePicker onChoose={choose} disabled={disabledRoles(ws)} />
-      {planner.skitarii !== null && <CatalogModelChoice folder={ws.folder.path} agent={planner.skitarii} label="Lexmechanic model"
-        model={planner.model} thinking={planner.thinking} onChange={planner.choose} />}
-      {starting && <p role="status" className="ew-muted">Starting the Lexmechanic…</p>}
+      {picked.skitarii !== null && <CatalogModelChoice folder={ws.folder.path} agent={picked.skitarii} label="Lexmechanic and Artis model"
+        model={picked.model} thinking={picked.thinking} onChange={picked.choose} />}
+      {starting !== null && <p role="status" className="ew-muted">Starting {starting === 'artist' ? 'Artis' : 'the Lexmechanic'}…</p>}
       {problem !== null && <p role="alert" className="ew-notice-error">{problem}</p>}
     </div>
   )
@@ -112,7 +114,7 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
  */
 export function AgentPickerDialog({ ws, onClose, children }: { ws: WorkspaceHandle; onClose(): void; children?: ReactNode }): JSX.Element {
   return (
-    <Dialog title="Start an agent" description="The Lexmechanic plans this epic with you; the Magos runs it." onClose={onClose}>
+    <Dialog title="Start an agent" description="The Magos runs the epic, the Lexmechanic plans it, and Artis opens a modelling studio." onClose={onClose}>
       <EpicRolePicker ws={ws} onStarted={onClose} />
       {children}
     </Dialog>

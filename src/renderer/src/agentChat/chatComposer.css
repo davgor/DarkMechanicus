@@ -80,6 +80,11 @@
   white-space: nowrap;
 }
 
+.chat-composer-chip[data-role="artist"] {
+  border-color: var(--role-artis);
+  color: var(--role-artis);
+}
+
 .chat-composer-spacer {
   flex: 1;
 }

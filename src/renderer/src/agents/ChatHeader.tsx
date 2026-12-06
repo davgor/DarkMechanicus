@@ -4,6 +4,7 @@ import { canSavePlans } from '../../../shared/agents/chat'
 import { GUI_PROTOCOL_KINDS } from '../../../shared/agents/agentChat'
 import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { AgentView } from '../../../shared/desktop/api'
+import { ArtisArt } from '../agentRoles/ArtisArt'
 import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { ROLE_LABELS } from './chatList'
 
@@ -28,10 +29,12 @@ const saveText = (chat: ChatRecord): string => (chat.allowSave && canSavePlans(c
 const canSwitchToGui = (chat: ChatRecord, agentKind: AgentView['kind'] | undefined): boolean =>
   chat.forgeSetup === undefined && chat.forgeResolver === undefined && GUI_PROTOCOL_KINDS.some(kind => kind === agentKind)
 
-/** The role chip: the Techmarine, with its icon, for a tooling repair chat; else the chat role's label. */
+/** Studio and repair chats carry their record-backed callsign and portrait instead of a generic role label. */
 function RoleChip({ chat }: { chat: ChatRecord }): JSX.Element {
-  if (rootCallsignOf(chat)?.role !== 'Techmarine') return <span className="chat-chip">{ROLE_LABELS[chat.role]}</span>
-  return <span className="chat-chip" data-role="Techmarine"><TechmarineArt size={16} />Techmarine</span>
+  const role = rootCallsignOf(chat)?.role
+  if (role === 'Artis') return <span className="chat-chip" data-role={role}><ArtisArt size={16} />{role}</span>
+  if (role === 'Techmarine') return <span className="chat-chip" data-role={role}><TechmarineArt size={16} />{role}</span>
+  return <span className="chat-chip">{ROLE_LABELS[chat.role]}</span>
 }
 
 /**

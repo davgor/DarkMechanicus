@@ -258,7 +258,7 @@ function CentrePane({ ws, place, chat, threadId, nodes, items, epic, shareImages
     return <ThreadView ws={ws} place={place} owner={chat} ownerName={name} threadId={threadId} name={named(threadId) ?? 'Subagent'} items={items} />
   }
   if (chat.surface === 'gui') {
-    return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} agentLabel={name}
+    return <AgentChat folder={place.folder} folderKey={place.folderKey} chatId={chat.id} chat={chat} agentLabel={name}
       agentChip={`${name} · ${agentName(chat.agent, ws.orchestration.agents)}`} context={ws.data.epic.title} epic={epic}
       skitarii={ws.orchestration.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'} browser={window.dm.browser}
       shareImages={shareImages} backdrop={false} />

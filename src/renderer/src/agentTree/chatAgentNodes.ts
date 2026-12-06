@@ -6,7 +6,7 @@ type ThreadItem = Extract<ChatItem, { kind: 'thread' }>
 
 export interface ChatRootInput {
   id: string
-  /** The chat record; only it can name the root (Techmarine for a tooling repair chat, Magos for a Start-run orchestrator, Lexmechanic for a planner). */
+  /** Only the persisted chat record can grant the root's callsign. */
   chat: Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>
   /** Shown when the record grants no callsign, for example the agent's label. */
   fallbackName: string

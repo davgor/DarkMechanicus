@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { ChatRecord } from '../../../shared/agents/chat'
-import type { CreateChatRequest, SummonChatRequest } from '../../../shared/agents/chatApi'
+import type { CreateChatRequest, StartArtisRequest, SummonChatRequest } from '../../../shared/agents/chatApi'
 import { useLatest } from '../app/useLatest'
 import { unwrapChat } from './chatCalls'
 
@@ -88,6 +88,8 @@ export interface ChatsModel {
   reload(path: string): Promise<void>
   /** Resolves with the new chat, or null after reporting why it could not be created. */
   create(request: CreateChatRequest | SummonChatRequest): Promise<ChatRecord | null>
+  /** Starts a folder studio, or reports the refusal and leaves the first-prompt form open. */
+  startArtis(request: StartArtisRequest): Promise<ChatRecord | null>
   /** Resolves true once the title is changed, false after reporting why it was not. */
   rename(chat: ChatRecord, title: string): Promise<boolean>
   /** Resolves true once the chat is gone, false after reporting why it is not. */
@@ -130,6 +132,17 @@ export function useChats(options: { paths: readonly string[]; onError(error: unk
         if (chat.folder !== null) {
           await reload(chat.folder)
         }
+        return chat
+      } catch (error) {
+        report.current(error)
+        return null
+      }
+    },
+    startArtis: async (request) => {
+      try {
+        const { chat, problem } = await unwrapChat(window.dm.chats.startArtis(request))
+        if (chat !== null) await reload(request.folder)
+        if (problem !== null) throw new Error(problem)
         return chat
       } catch (error) {
         report.current(error)

@@ -118,6 +118,8 @@ export interface StartPlannerResult {
 /** Opens an Artis studio in one tracked folder; its role, title and instructions are decided in main. */
 export interface StartArtisRequest {
   folder: string
+  /** Associates the studio with this folder's epic for display; it does not grant run or planning authority. */
+  epicId?: string
   agent: AgentId
   model?: string | null
   thinking?: ThinkingLevel | null

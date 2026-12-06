@@ -166,7 +166,7 @@ function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, termi
     const cli = agentName(chat.agent, shell.agents.agents)
     const callsign = rootCallsignOf(chat)?.role
     const skitarii = shell.agents.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'
-    return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} agentLabel={cli} agentChip={callsign === undefined ? cli : `${callsign} · ${cli}`}
+    return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} agentLabel={callsign === 'Artis' ? callsign : cli} agentChip={callsign === undefined ? cli : `${callsign} · ${cli}`}
       context={folderName} scheduler={scheduler} rail="toggle" chat={chat} revealThreadId={threadId} onRevealed={onRevealed} skitarii={skitarii}
       browser={window.dm.browser} />
   }
@@ -544,13 +544,16 @@ function FirstPromptHost({ shell, request, onClose }: { shell: ShellModel; reque
       roles={folder !== null}
       {...(catalog === undefined ? {} : { catalog })}
       onClose={onClose}
-      onSubmit={async (prompt, role = 'orchestrator', chosen = { model: null, thinking: null }) =>
-        (folder === null
-          ? await actions.summonChat(agent, prompt)
-          : await actions.createChat(folder, {
-            agent, model: chosen.model, ...(chosen.thinking === null ? {} : { thinking: chosen.thinking }), role, allowSave: true, firstPrompt: prompt
-          })) !== null
-      }
+      onSubmit={async (prompt, role = 'orchestrator', chosen = { model: null, thinking: null }) => {
+        if (folder === null) return (await actions.summonChat(agent, prompt)) !== null
+        const model = { model: chosen.model, ...(chosen.thinking === null ? {} : { thinking: chosen.thinking }) }
+        if (role === 'artist') {
+          const chat = await shell.chats.startArtis({ folder: folder.path, agent, brief: prompt, ...(chosen.model === null ? {} : model) })
+          if (chat !== null) actions.openChat(chat)
+          return chat !== null
+        }
+        return (await actions.createChat(folder, { agent, ...model, role, allowSave: true, firstPrompt: prompt })) !== null
+      }}
     />
   )
 }

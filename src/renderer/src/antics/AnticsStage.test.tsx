@@ -628,6 +628,13 @@ describe('the observation surface', () => {
     expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(0)
   })
 
+  it('admits and draws the Artis lead with its own sprite atlas', () => {
+    const { stage } = mount([leadOf({ role: 'artist' })!], 42)
+    run(0, 500)
+    const actor = stage.querySelector<HTMLElement>('.antics-actor[data-id="lead"][data-role="artis"]')
+    expect(actor?.style.backgroundImage ?? '').toMatch(/\/artis\/[^/]+\.png/)
+  })
+
   it('reports a Techmarine lead repairing, then fixed, and no lead for a worker chat', () => {
     const techmarine = { role: 'orchestrator' as const, repairIncidentId: 'ti_1' }
     const repairing = mount([leadOf(techmarine)!, ...HORDE]).stage
@@ -673,6 +680,7 @@ describe('the chat’s lead and seed', () => {
   it('leads with the chat record’s root role, the Techmarine first; other chats have none', () => {
     expect(leadOf({ role: 'orchestrator', runId: 'rn_1' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
     expect(leadOf({ role: 'planner' })).toMatchObject({ role: 'lexmechanic', lead: true })
+    expect(leadOf({ role: 'artist' })).toEqual({ id: 'lead', role: 'artis', state: 'working', lead: true })
     expect(leadOf({ role: 'orchestrator', repairIncidentId: 'ti_1' })).toMatchObject({ role: 'techmarine', state: 'repairing' })
     expect(leadOf({ role: 'reviewer' })).toBeNull()
   })

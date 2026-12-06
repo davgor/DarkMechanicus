@@ -29,7 +29,7 @@ const STEPS: Record<string, (index: number, count: number) => number> = {
 const CHOOSE_KEYS: Record<string, true> = { Enter: true, ' ': true }
 
 /**
- * The role picker an agent chat starts from: a radiogroup of the Magos and Lexmechanic cards. Arrow keys move the
+ * The role picker an agent chat starts from. Arrow keys move the
  * checked card, Enter or Space (or a click) chooses it; a disabled card shows its reason and never chooses.
  */
 export function AgentRolePicker({ onChoose, onSelect, disabled = {}, initial, label = 'Agent role' }: AgentRolePickerProps): JSX.Element {

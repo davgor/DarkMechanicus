@@ -198,7 +198,7 @@ function ChatView({
           <TurnActivityLine state={state} stop={stop} acting={command.acting} />
           <PromptSlot folder={folder} chatId={chatId} pending={state.pending} answer={controls.answer} browser={browser} />
           <TodoCard chatId={chatId} state={state} />
-          {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} context={context} state={state}
+          {stop && <Composer chatId={chatId} folderKey={folderKey} agentLabel={agentLabel} agentChip={agentChip} role={chat.role} context={context} state={state}
             command={command} images={images} send={send} stop={stop}
             model={skitarii ? <ModelPicker state={state} load={models} choose={setModel} /> : null} />}
         </div>
@@ -261,11 +261,12 @@ function PromptSlot({ folder, chatId, pending, answer, browser }: {
  * The chat's shared composer: Message the agent while the transcript is empty, Reply to it once there is one. Staged
  * images go with the text by id and leave the composer only once the send was taken.
  */
-function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, command, images, send, stop, model }: {
+function Composer({ chatId, folderKey, agentLabel, agentChip, role, context, state, command, images, send, stop, model }: {
   chatId: string
   folderKey: string | null
   agentLabel: string
   agentChip: string | undefined
+  role: RailChat['role']
   context: string | null | undefined
   state: ChatState
   command: ChatCommand
@@ -287,6 +288,7 @@ function Composer({ chatId, folderKey, agentLabel, agentChip, context, state, co
   return (
     <ChatComposer id={`agent-message-${chatId}`} label={`Message ${agentLabel}`}
       placeholder={empty ? `Message ${agentLabel}…` : `Reply to ${agentLabel}…`} agent={agentChip ?? agentLabel} context={context ?? null}
+      agentRole={role}
       queued={state.queued} maxLength={20_000} disabled={disabled} acting={command.acting} busy={busy}
       error={command.error} send={sendWithImages} stop={stop} trailing={model}
       leading={<ChatImageAttachButton pickerProps={images.pickerProps} disabled={disabled} />}

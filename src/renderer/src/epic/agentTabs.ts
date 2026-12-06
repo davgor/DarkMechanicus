@@ -63,7 +63,7 @@ export interface AgentTab {
   chatId: string
   name: string
   /** The role art the tab shows; null for a chat without a root callsign. */
-  callsign: 'Magos' | 'Lexmechanic' | 'Techmarine' | null
+  callsign: 'Magos' | 'Lexmechanic' | 'Techmarine' | 'Artis' | null
   /** The run's Magos: always a tab and never closed from the strip. */
   magos: boolean
   live: boolean
@@ -164,7 +164,7 @@ function chatTabs(input: AgentTabsInput, repairIds: ReadonlySet<string>): AgentT
     return {
       chatId: chat.id,
       name: names.get(chat.id) ?? chat.title,
-      callsign: role === 'Magos' || role === 'Lexmechanic' || role === 'Techmarine' ? role : null,
+      callsign: role === 'Magos' || role === 'Lexmechanic' || role === 'Techmarine' || role === 'Artis' ? role : null,
       magos,
       live,
       busy,

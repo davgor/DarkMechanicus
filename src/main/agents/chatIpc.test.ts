@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { DomainError } from '../../core/errors'
 import type { ChatRecord } from '../../shared/agents/chat'
 import {
   CHAT_EVENT_CHANNEL,
@@ -153,6 +154,7 @@ function ipcRig(options: {
   gui?: boolean
   folder?: string
   resources?: Pick<Parameters<typeof createChatHandlers>[0], 'skitariiExtension'>
+  getEpic?: OrchestratorRuns['getEpic']
 } = {}): IpcRig {
   const ipc = createFakeIpcMain()
   const fs = memoryChatFs()
@@ -175,7 +177,7 @@ function ipcRig(options: {
       terminals: recordingTerminals(terminalStarts, terminalPastes),
       agentChats,
       plannerAgents: { list: () => [builtInAgent('claude')], checkAuth: async () => ({ state: 'signed_in', reason: 'Signed in.' }) },
-      runs: queueingRuns(queued),
+      runs: { ...queueingRuns(queued), ...(options.getEpic === undefined ? {} : { getEpic: options.getEpic }) },
       transfers: TRANSFERS,
       kanban: recordingKanban(kanbanCalls),
       ...options.resources,
@@ -474,9 +476,9 @@ describe('chat IPC behind the sender guard', () => {
 })
 
 it.each([
-  { packaged: true, gui: true, brief: 'Make a lantern.' },
-  { packaged: false, gui: false, brief: undefined }
-])('starts Artis from an ordinary project with the guide and schema (packaged: $packaged, GUI: $gui)', async ({ packaged, gui, brief }) => {
+  { packaged: true, gui: true, brief: 'Make a lantern.', epicId: EPIC_ID },
+  { packaged: false, gui: false, brief: undefined, epicId: undefined }
+])('starts Artis with the guide and schema (packaged: $packaged, GUI: $gui, epic: $epicId)', async ({ packaged, gui, brief, epicId }) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dm-artis-studio-')))
   try {
     const resourcesPath = join(root, 'installed app', 'resources')
@@ -488,16 +490,21 @@ it.each([
     const folder = join(root, 'ordinary project')
     await mkdir(folder)
 
-    const state = ipcRig({ gui, folder, resources: { skitariiExtension } })
+    const state = ipcRig({ gui, folder, resources: { skitariiExtension }, getEpic: async (path, id) => {
+      if (path === folder && id === EPIC_ID) return EPIC
+      throw new DomainError('not_found', 'Epic not found.')
+    } })
     const result = data(await state.invoke<CommandResult<{ chat: ChatRecord | null; problem: string | null }>>(
-      'chats:startArtis', { folder, agent: 'claude', brief }
+      'chats:startArtis', { folder, agent: 'claude', brief, epicId }
     ))
     expect(result.problem).toBeNull()
     expect(state.store.listChats(folder)).toEqual([expect.objectContaining({
       id: result.chat?.id, folder, role: 'artist', allowSave: false, title: 'Artis', surface: gui ? 'gui' : 'terminal'
     })])
     expect(result.chat).not.toHaveProperty('runId')
-    expect(result.chat).not.toHaveProperty('epicId')
+    if (epicId === undefined) expect(result.chat).not.toHaveProperty('epicId')
+    else expect(result.chat).toHaveProperty('epicId', epicId)
+    expect(state.queued).toEqual([])
     const guiOptions = state.agentChats.calls[0]?.[2] as Parameters<RecordingAgentChats['start']>[1]
     const kickoff = gui ? guiOptions?.firstMessage : state.terminalStarts[0]?.kickoff
     expect(kickoff).toContain('ask the person here')
@@ -525,9 +532,19 @@ it('does not launch a studio with missing installed brief resources', async () =
 
 it('rejects execution-only fields in the studio request without creating a chat', async () => {
   const state = ipcRig({ gui: true })
-  const denied = await state.invoke('chats:startArtis', { folder: REPO, agent: 'claude', allowSave: true, epicId: EPIC_ID })
+  const denied = await state.invoke('chats:startArtis', { folder: REPO, agent: 'claude', epicId: EPIC_ID, allowSave: true, runId: RUN_ID })
   expect(denied).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
   expect(state.store.listChats(REPO)).toEqual([])
+})
+
+it.each([['tk_1', 'invalid_input'], ['ep_0000000000000000000000000a', 'not_found']])('refuses studio epic %s before creating a chat', async (epicId, code) => {
+  const state = ipcRig({ gui: true, getEpic: async (folder, id) => {
+    if (folder === REPO && id === EPIC_ID) return EPIC
+    throw new DomainError('not_found', 'Epic not found in this folder.')
+  } })
+  expect(await state.invoke('chats:startArtis', { folder: REPO, agent: 'claude', epicId })).toMatchObject({ ok: false, error: { code } })
+  expect(state.store.listChats(REPO)).toEqual([])
+  expect(state.agentChats.calls).toEqual([])
 })
 
 describe('chat IPC: start planner', () => {

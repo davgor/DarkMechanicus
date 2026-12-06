@@ -1,6 +1,7 @@
-import { useId, type ReactNode } from 'react'
+import { useId } from 'react'
 import { classNames } from '../components/classNames'
 import type { AgentRoleInfo } from './agentRoles'
+import { ArtisArt } from './ArtisArt'
 import { LexmechanicArt } from './LexmechanicArt'
 import { MagosArt } from './MagosArt'
 
@@ -16,36 +17,21 @@ interface AgentRoleCardProps {
   radioRef(element: HTMLDivElement | null): void
   onClick(): void
 }
-interface AgentRoleCardViewProps {
-  illustration: ReactNode
-  dataRole?: string
-  name: string
-  roleLine: string
-  facts: readonly string[]
-  checked: boolean
-  /** In the tab order: the checked card, or the first one while none is. */
-  focusable: boolean
-  /** Why this card is not selectable; the card shows it and disables interaction. */
-  disabledReason?: string
-  /** The hover lift; off when the person prefers reduced motion. */
-  motion: boolean
-  radioRef(element: HTMLDivElement | null): void
-  onClick(): void
-}
+const ART = { orchestrator: MagosArt, planner: LexmechanicArt, artist: ArtisArt }
 
-/** The role-independent card presentation shared by production role cards and labelled component previews. */
-export function AgentRoleCardView(props: AgentRoleCardViewProps): JSX.Element {
-  const { illustration, dataRole, name, roleLine, facts, checked, focusable, disabledReason, motion, radioRef, onClick } = props
+export function AgentRoleCard({ info, checked, focusable, disabledReason, motion, radioRef, onClick }: AgentRoleCardProps): JSX.Element {
+  const { role, name, roleLine, facts } = info
+  const Illustration = ART[role]
   const id = useId()
   const disabled = disabledReason !== undefined
   const described = [`${id}-role`, `${id}-facts`, disabled && `${id}-reason`].filter(Boolean).join(' ')
   return (
     <div
       className={classNames('arc glass', checked && 'arc-checked', disabled && 'arc-disabled', motion && 'arc-motion')}
-      data-role={dataRole}
+      data-role={role}
       onClick={disabled ? undefined : onClick}
     >
-      <div className="arc-art">{illustration}</div>
+      <div className="arc-art"><Illustration /></div>
       <div
         ref={radioRef}
         role="radio"
@@ -64,20 +50,5 @@ export function AgentRoleCardView(props: AgentRoleCardViewProps): JSX.Element {
       </ul>
       {disabled ? <p className="arc-reason" id={`${id}-reason`}>{disabledReason}</p> : null}
     </div>
-  )
-}
-
-/** Production picker adapter: grants remain limited to AgentRoleInfo while its visuals use the generic card view. */
-export function AgentRoleCard(props: AgentRoleCardProps): JSX.Element {
-  const { info, ...card } = props
-  return (
-    <AgentRoleCardView
-      {...card}
-      dataRole={info.role}
-      name={info.name}
-      roleLine={info.roleLine}
-      facts={info.facts}
-      illustration={info.role === 'orchestrator' ? <MagosArt /> : <LexmechanicArt />}
-    />
   )
 }

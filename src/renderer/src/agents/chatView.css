@@ -122,7 +122,15 @@
   font-weight: 600;
 }
 
-.chat-chip[data-role="Techmarine"] .role-art {
+.chat-chip[data-role="Artis"] {
+  gap: 5px;
+  padding-left: 4px;
+  border-color: var(--role-artis);
+  color: var(--role-artis);
+  font-weight: 600;
+}
+
+.chat-chip .role-art {
   width: 16px;
   height: 16px;
 }

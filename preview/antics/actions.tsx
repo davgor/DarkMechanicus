@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/styles.css'
 import '../../src/renderer/src/agentRoles/agentRoles.css'
-import { AgentRoleCardView } from '../../src/renderer/src/agentRoles/AgentRoleCard'
-import { ArtisArt } from '../../src/renderer/src/agentRoles/ArtisArt'
+import { AgentRoleCard } from '../../src/renderer/src/agentRoles/AgentRoleCard'
+import { AGENT_ROLES } from '../../src/renderer/src/agentRoles/agentRoles'
 import '../mascot/preview.css'
 import './antics.css'
 import mascotAtlas from '../../src/renderer/src/assets/mascot/atlas.json'
@@ -142,18 +142,16 @@ function ActionRow({ folder, action, time }: { folder: Folder; action: string; t
   </div>
 }
 
+const ARTIS_CARD = AGENT_ROLES.find((info) => info.role === 'artist')!
+
 function ArtisCardPreview(): JSX.Element {
   return (
     <section className="antics-role-card-preview" aria-labelledby="artis-card-preview-title">
       <h2 id="artis-card-preview-title">Artis role card component preview</h2>
       <p>Component preview only. This is not a live picker and does not launch an Artis chat.</p>
       <div role="radiogroup" aria-label="Artis role card component preview">
-        <AgentRoleCardView
-          dataRole="artis-preview"
-          name="Artis"
-          roleLine="Modelling lead"
-          facts={['Artis is the modelling-lead persona.', 'Component preview only.', 'No chat is launched here.']}
-          illustration={<ArtisArt />}
+        <AgentRoleCard
+          info={ARTIS_CARD}
           checked={false}
           focusable={false}
           disabledReason="This component preview is not a live picker and does not launch an Artis chat."

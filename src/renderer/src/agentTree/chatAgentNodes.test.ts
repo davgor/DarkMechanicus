@@ -56,6 +56,15 @@ describe('chatAgentNodes naming', () => {
     expect(nodes[0]).toMatchObject({ secondary: 'Epic run', status: 'running', startedAt: 1000, ticket: null })
   })
 
+  it('shows the studio record as an Artis root and never gives that root identity to a thread', () => {
+    const studio = { ...root, chat: { role: 'artist' as const }, fallbackName: 'Brass lantern' }
+    expect(derive([thread('t1', 'Artis', callsign('Artis', null))], { root: studio })
+      .map(({ parentId, name, chip }) => ({ parentId, name, chip }))).toEqual([
+      { parentId: null, name: 'Artis', chip: 'Artis' },
+      { parentId: studio.id, name: 'Servitor-1', chip: 'Servitor' }
+    ])
+  })
+
   it('shows a stamped verified callsign over a conflicting label, with the saved title', () => {
     const [, node] = derive([
       thread('t1', 'Acolyte:DM-9 x', callsign('Acolyte', 'DM-3', { purpose: 'x', ticketVerified: true }))

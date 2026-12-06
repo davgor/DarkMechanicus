@@ -221,6 +221,7 @@ export class FakeChats implements ChatsApi {
       const chat = chatRecord({
         id: `chat_new_${this.created}`,
         folder: request.folder,
+        ...(request.epicId === undefined ? {} : { epicId: request.epicId }),
         agent: request.agent,
         role: 'artist',
         model: request.model ?? null,

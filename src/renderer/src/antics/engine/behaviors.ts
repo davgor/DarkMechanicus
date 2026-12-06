@@ -14,7 +14,7 @@ import { createWorld, fling, perform, placeActor, random, routeTo, step, STEP_MS
 type DooderState = 'arrive' | 'working' | 'waiting' | 'failed' | 'idle' | 'leave' | 'repairing' | 'fixed'
 
 /** Roles that may lead a scene. Worker and reviewer chats have no lead, so nobody herds there. */
-const LEAD_ROLES: Partial<Record<AnticsRole, true>> = { magos: true, lexmechanic: true, techmarine: true }
+const LEAD_ROLES: Partial<Record<AnticsRole, true>> = { magos: true, lexmechanic: true, artis: true, techmarine: true }
 /** The station actions a role works at, best first; a role falls back to a later action when no station offers one. */
 const WORK_ACTIONS: Record<AnticsRole, StationAction[]> = {
   acolyte: ['type'], inquisitor: ['inspect', 'type'], servitor: ['carry', 'type'], techmarine: ['repair', 'type'],

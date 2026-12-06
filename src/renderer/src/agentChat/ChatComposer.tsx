@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import type { ChatRole } from '../../../shared/agents/chat'
 import type { ImageTargetProps } from '../attachments/useImageAttach'
 import { Icon } from '../components/Icon'
 import './chatComposer.css'
@@ -16,6 +17,7 @@ interface ChatComposerProps {
   placeholder: string
   /** The agent chip: its label with its role or callsign, such as `Magos · Skitarii`. */
   agent: string
+  agentRole?: ChatRole
   /** The context chip (the epic or the folder); none when null. */
   context: string | null
   /** Turns waiting behind the running one; a chip shows them when there are any. */
@@ -89,7 +91,7 @@ function outgoing(text: string, { disabled, maxLength, attachments }: ChatCompos
  * while busy. Pasting or dropping images anywhere on the card hands them to `attachments`.
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
-  const { id, label, placeholder, agent, context, queued, maxLength, disabled, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
+  const { id, label, placeholder, agent, agentRole, context, queued, maxLength, disabled, acting, busy, error, note, send, stop, leading, trailing, attachments } = props
   const [text, setText] = useState('')
   const area = useAutoGrow(text)
   const keysId = useId()
@@ -121,7 +123,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         }} />
       <div className="chat-composer-row">
         {leading}
-        <span className="chat-composer-chip" aria-label={`Agent: ${agent}`}>{agent}</span>
+        <span className="chat-composer-chip" data-role={agentRole} aria-label={`Agent: ${agent}`}>{agent}</span>
         {context !== null && <span className="chat-composer-chip" aria-label={`Context: ${context}`}>{context}</span>}
         {queued > 0 && <span className="chat-composer-chip" aria-label="Queued messages">{queued} queued</span>}
         <span className="chat-composer-spacer" />

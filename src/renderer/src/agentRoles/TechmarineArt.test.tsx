@@ -46,7 +46,7 @@ describe('TechmarineArt', () => {
 
   it('stays out of the New chat role picker: a Techmarine only comes from recover_tooling', () => {
     render(<AgentRolePicker onChoose={() => undefined} />)
-    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['MagosOrchestrator', 'LexmechanicPlanner'])
+    expect(screen.queryByRole('radio', { name: 'Techmarine' })).toBeNull()
     expect(document.querySelector('.ra-stroke-techmarine')).toBeNull()
   })
 })

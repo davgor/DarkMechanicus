@@ -1,18 +1,39 @@
-/* The agent role picker: a radiogroup of glass role cards (Magos, Lexmechanic), each with its original illustration. */
+/* The agent role picker: a radiogroup of glass cards, each with its own role art. */
 
 .arp {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 20px;
   width: 100%;
   max-width: 760px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .arp {
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
   }
+
+  .arp .arc {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 4px 12px;
+    padding: 10px 12px;
+  }
+
+  .arp .arc-art {
+    grid-row: 1 / span 3;
+    width: 80px;
+    height: 80px;
+  }
+
+  .arp .arc-radio { align-items: start; padding-inline: 0; }
+  .arp .arc-facts { gap: 2px; }
+  .arp .arc-reason { grid-column: 2; }
 }
+
+.arc[data-role="artist"] .arc-role { color: var(--role-artis); }
+.arc[data-role="artist"] .arc-facts li::before { background: var(--role-artis); }
 
 .arc {
   display: flex;
@@ -69,7 +90,7 @@
   }
 }
 
-/* The art reads from 96 to 160 px: full size wherever two cards fit side by side, smaller only in narrow panes. */
+/* Full size in wide pickers; smaller portraits leave more room for the facts in narrow panes. */
 .arc-art {
   width: 160px;
   height: 160px;
@@ -82,12 +103,6 @@
   }
 }
 
-@media (max-width: 640px) {
-  .arc-art {
-    width: 96px;
-    height: 96px;
-  }
-}
 
 .role-art {
   display: block;

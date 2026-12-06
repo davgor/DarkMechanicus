@@ -1,12 +1,12 @@
 import type { ChatRole } from '../../../shared/agents/chat'
 
-/** The two roles a person starts an agent chat as: the Magos runs the epic, the Lexmechanic plans it. */
-export type AgentRole = Extract<ChatRole, 'orchestrator' | 'planner'>
+/** The roles a person can choose when starting a chat in a tracked folder. */
+export type AgentRole = Extract<ChatRole, 'orchestrator' | 'planner' | 'artist'>
 
 export interface AgentRoleInfo {
   role: AgentRole
   /** The root callsign the agent tree shows for this role (`rootCallsignOf` in shared/agents/callsign.ts). */
-  name: 'Magos' | 'Lexmechanic'
+  name: 'Magos' | 'Lexmechanic' | 'Artis'
   roleLine: string
   facts: readonly string[]
 }
@@ -28,5 +28,11 @@ export const AGENT_ROLES: readonly AgentRoleInfo[] = [
     name: 'Lexmechanic',
     roleLine: 'Planner',
     facts: ['Plans with you: questions, tickets, sprints', 'Saves plans when allowed', 'Never runs work']
+  },
+  {
+    role: 'artist',
+    name: 'Artis',
+    roleLine: 'Modelling lead',
+    facts: ['Turns your brief into concept art', 'Builds and checks 3D models in Blender', 'Asks before setting up Blender']
   }
 ]

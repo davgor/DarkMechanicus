@@ -814,7 +814,7 @@ textarea.input {
 
 /* New chat's role cards: a wider dialog so the facts wrap less, and smaller art, so Start shows without scrolling. */
 .dialog:has(.first-prompt-roles) {
-  width: min(720px, 100%);
+  width: min(816px, 100%);
 }
 
 .first-prompt-roles .arc-art {

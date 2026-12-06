@@ -124,6 +124,7 @@ const epicIdSchema = stableId.regex(/^ep_/)
 const startPlannerSchema = z.strictObject({ folder: folderSchema, epicId: epicIdSchema, model: modelSchema.nullable().optional(), thinking: thinkingSchema })
 const startArtisSchema = z.strictObject({
   folder: folderSchema,
+  epicId: epicIdSchema.optional(),
   agent: agentIdSchema,
   model: modelSchema.nullable().optional(),
   thinking: thinkingSchema,
@@ -358,11 +359,13 @@ async function startArtis(deps: ChatHandlerDeps, input: unknown): Promise<StartA
   const request = parseInput(startArtisSchema, input, 'Artis studio request')
   connectedAgent(deps.agents, request.agent)
   const folder = chatFolder(deps, request.folder)
+  const epic = request.epicId === undefined ? undefined : await deps.runs.getEpic(folder, request.epicId)
   await checkModelChoice(deps, request.agent, request)
   const kickoff = await artisKickoff(deps.skitariiExtension, request.brief)
   const chat = await deps.chats.createChat({
     folder,
     agent: request.agent,
+    ...(epic === undefined ? {} : { epicId: epic.id }),
     model: request.model ?? null,
     ...(request.thinking == null ? {} : { thinking: request.thinking }),
     role: 'artist',

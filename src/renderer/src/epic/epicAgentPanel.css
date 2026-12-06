@@ -29,7 +29,7 @@
   margin: 0;
 }
 
-/* The epic's role cards: as wide as the picker allows; a dialog holding them widens to fit both side by side. */
+/* Widen the epic's picker dialog so all three role cards fit side by side. */
 .eap-picker {
   display: flex;
   flex-direction: column;

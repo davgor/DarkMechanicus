@@ -27,14 +27,17 @@ function prefersReducedMotion(reduce: boolean): void {
 }
 
 describe('AgentRolePicker: cards', () => {
-  it('renders a radiogroup of the Magos and Lexmechanic cards with their role lines, facts and labelled art', () => {
+  it('renders Magos, Lexmechanic and Artis in order with their role lines, facts and labelled art', () => {
     render(<AgentRolePicker onChoose={() => undefined} />)
     const group = screen.getByRole('radiogroup', { name: 'Agent role' })
-    expect(within(group).getAllByRole('radio').map((element) => element.textContent)).toEqual(['MagosOrchestrator', 'LexmechanicPlanner'])
+    expect(within(group).getAllByRole('radio').map((element) => element.textContent)).toEqual([
+      'MagosOrchestrator', 'LexmechanicPlanner', 'ArtisModelling lead'
+    ])
     expect(radio('Magos').getAttribute('aria-describedby')).toBeTruthy()
     expect(within(card('Magos')).getByRole('img', { name: 'Magos: a hooded tech-priest with a cog halo' })).toBeTruthy()
     expect(within(card('Lexmechanic')).getByRole('img', { name: 'Lexmechanic: a scribe-priest with a data-slate, scrolls and a quill-servo arm' }))
       .toBeTruthy()
+    expect(within(card('Artis')).getByRole('img', { name: /^Artis: .*wireframe sphere/ })).toBeTruthy()
     expect(within(card('Magos')).getByText('Delivers each sprint to main')).toBeTruthy()
     expect(within(card('Lexmechanic')).getByText('Never runs work')).toBeTruthy()
     expect(within(card('Lexmechanic')).getAllByRole('listitem')).toHaveLength(3)
@@ -70,13 +73,15 @@ describe('AgentRolePicker: keyboard and choosing', () => {
     expect(document.activeElement).toBe(radio('Lexmechanic'))
     expect([radio('Magos').tabIndex, radio('Lexmechanic').tabIndex]).toEqual([-1, 0])
     fireEvent.keyDown(radio('Lexmechanic'), { key: 'ArrowDown' })
-    expect(radio('Magos').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Artis', checked: true })).toBe(document.activeElement)
+    fireEvent.keyDown(radio('Artis'), { key: 'ArrowRight' })
+    expect(screen.getByRole('radio', { name: 'Magos', checked: true })).toBe(document.activeElement)
     fireEvent.keyDown(radio('Magos'), { key: 'ArrowLeft' })
-    expect(radio('Lexmechanic').getAttribute('aria-checked')).toBe('true')
-    fireEvent.keyDown(radio('Lexmechanic'), { key: 'Home' })
+    expect(screen.getByRole('radio', { name: 'Artis', checked: true })).toBe(document.activeElement)
+    fireEvent.keyDown(radio('Artis'), { key: 'Home' })
     expect(document.activeElement).toBe(radio('Magos'))
     fireEvent.keyDown(radio('Magos'), { key: 'End' })
-    expect(document.activeElement).toBe(radio('Lexmechanic'))
+    expect(document.activeElement).toBe(radio('Artis'))
   })
 
   it('chooses the second card with ArrowRight then Enter: onChoose receives planner', () => {
@@ -111,6 +116,8 @@ describe('AgentRolePicker: disabled roles and motion', () => {
     fireEvent.click(card('Magos'))
     fireEvent.click(radio('Magos'))
     fireEvent.keyDown(radio('Lexmechanic'), { key: 'ArrowLeft' })
+    expect(screen.getByRole('radio', { name: 'Artis', checked: true })).toBe(document.activeElement)
+    fireEvent.keyDown(radio('Artis'), { key: 'ArrowRight' })
     expect(radio('Magos').getAttribute('aria-checked')).toBe('false')
     expect(onChoose).not.toHaveBeenCalledWith('orchestrator')
     fireEvent.keyDown(radio('Lexmechanic'), { key: 'Enter' })

@@ -23,7 +23,7 @@ interface FirstPromptDialogProps {
    */
   onSubmit(prompt: string, role?: AgentRole, model?: StartingModel): Promise<boolean>
   onClose(): void
-  /** Asks for the role above the prompt: Magos (orchestrator, today's default) or Lexmechanic (planner). */
+  /** Asks for a role above the prompt; Magos is the default. */
   roles?: boolean
   /** A Skitarii agent's chat in a folder (with `roles`): its model and effort are chosen from its OMP catalog (`CatalogModelChoice`). */
   catalog?: { folder: string; agent: AgentId }
@@ -54,7 +54,9 @@ export function FirstPromptDialog({ onSubmit, onClose, roles = false, catalog }:
   return (
     <Dialog
       title="Start a new chat"
-      description="What would you like the agent to do? Your full prompt is sent once; the agent names the chat from its intent."
+      description={roles && role === 'artist'
+        ? 'Describe what you want to make. Artis uses your full prompt as its studio brief.'
+        : 'What would you like the agent to do? Your full prompt is sent once; the agent names the chat from its intent.'}
       onClose={close}
       actions={
         <>

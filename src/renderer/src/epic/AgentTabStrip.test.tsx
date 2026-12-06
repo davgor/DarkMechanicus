@@ -84,6 +84,19 @@ const railRow = (stage: HTMLElement, name: string | RegExp): Promise<HTMLElement
   within(within(stage).getByRole('complementary', { name: 'Epic agents' })).findByRole('treeitem', { name })
 
 describe('AgentTabStrip: selection', () => {
+  it('selects the persisted studio tab and shows the Artis portrait on its tree root', async () => {
+    const studio = { ...planner, id: 'studio', role: 'artist' as const, title: 'Brass lantern' }
+    open(backendWith({ chat_orch: 'idle', studio: 'idle' }), [magos, studio])
+    const stage = await agentStage()
+    const tab = await within(strip(stage)).findByRole('tab', { name: /^Artis/ })
+    fireEvent.click(tab)
+    const root = await railRow(stage, 'Artis')
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(root.getAttribute('aria-selected')).toBe('true')
+    expect(within(root).getByRole('img', { name: /^Artis: .*wireframe sphere/ })).toBeTruthy()
+    expect(within(stage).getByRole('region', { name: 'Artis chat' })).toBeTruthy()
+  })
+
   it('selects a clicked tab, cycles with Ctrl+Tab, and keeps the rail’s selection in step', async () => {
     open(backendWith({ chat_orch: 'idle', chat_plan: 'idle' }), [magos, planner])
     const stage = await agentStage()

@@ -81,6 +81,15 @@ describe('agentTabs', () => {
       { chatId: repair.id, callsign: 'Techmarine' }
     ])
   })
+
+  it('marks the persisted studio role as Artis, not an ordinary tab named Artis', () => {
+    const studio = chatRecord({ id: 'studio', role: 'artist', title: 'Brass lantern' })
+    const ordinary = chatRecord({ id: 'ordinary', role: 'orchestrator', title: 'Artis' })
+    const tabs = agentTabs(input({
+      run: null, chats: [studio, ordinary], selectedId: studio.id, signals: new Map([[ordinary.id, live()]])
+    }))
+    expect(tabs.map(({ chatId, callsign }) => [chatId, callsign])).toEqual([['ordinary', null], ['studio', 'Artis']])
+  })
 })
 
 describe('agentTabs: reopening and moving between tabs', () => {

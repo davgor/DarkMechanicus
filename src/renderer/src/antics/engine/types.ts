@@ -5,7 +5,7 @@
  */
 import type { MotionFacing } from '../../mascot/motion'
 
-/** The chibi dooders. Acolytes (workers) are the existing mascot; the lead is the Magos or the Lexmechanic. */
+/** The chibi dooders; the persisted chat role determines which character leads. */
 export type AnticsRole = 'magos' | 'lexmechanic' | 'artis' | 'acolyte' | 'inquisitor' | 'servitor' | 'techmarine'
 
 /** The six motions every dooder's atlas set has (the mascot's `MotionAction`). */
