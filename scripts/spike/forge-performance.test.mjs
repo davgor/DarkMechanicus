@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
 import { resolveLayout } from '../../src/core/repo/layout'
@@ -8,7 +8,7 @@ import { parseRecord, snapshotRecord } from '../../src/core/repo/portable'
 import { openWorkspace } from '../../src/core/workspace'
 import { createGitAdapter } from '../../src/core/repo/git'
 import { IMPORTER_VERSION, trackedChanges } from '../../src/core/repo/gitChanges'
-import { revampFixture, seedProject, withFixture } from './forge-performance-fixture'
+import { commitRevampFixture, seedProject, withFixture } from './forge-performance-fixture'
 import { cpuSink, holdSummary, latencyStats, outcomeCounts } from './forge-performance-sinks'
 import { TEST_STORAGE } from '../../src/test/workspaceHarness'
 
@@ -143,8 +143,12 @@ it.each([
   ['committed', {}, { head: expect.stringMatching(/^[0-9a-f]{40}$/), branch: 'main', paths: [] }, { kind: 'targeted', epics: new Set() }]
 ])('scopes reconciles for a %s revamp fixture', (mode, env, expectedStatus, expectedChanges) => {
   withFixture((root) => {
-    const project = revampFixture(join(root, mode), 3, env)
-    const status = createGitAdapter(project.root).statusPaths()
+    execFileSync('git', ['-C', root, 'init', '-q', '-b', 'main'])
+    const records = join(root, '.darkmechanicus')
+    mkdirSync(records)
+    writeFileSync(join(records, 'fixture.txt'), mode)
+    commitRevampFixture(root, env)
+    const status = createGitAdapter(root).statusPaths()
     expect(status).toMatchObject({ ok: true, ...expectedStatus })
     const marker = { baseCommit: status.head, importerVersion: IMPORTER_VERSION, dirtyPaths: [] }
     expect(trackedChanges({ marker, status, recordedBranch: 'main', isAncestor: true, diff: null })).toMatchObject(expectedChanges)

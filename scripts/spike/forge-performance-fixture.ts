@@ -140,9 +140,13 @@ function requireFlushed(outcome: ReturnType<typeof flush>): void {
  */
 export function revampFixture(root: string, tickets: number, env: NodeJS.ProcessEnv = process.env): ProfileProject {
   const project = seedProject(root, tickets)
-  if (env['DM_REVAMP_COMMIT_FIXTURE'] === '0') return project
-  execFileSync('git', ['-C', project.root, 'add', '-A'], { stdio: 'ignore' })
-  execFileSync('git', ['-C', project.root, '-c', 'user.name=Profiler', '-c', 'user.email=profiler@example.invalid',
-    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture'])
+  commitRevampFixture(project.root, env)
   return project
+}
+
+export function commitRevampFixture(root: string, env: NodeJS.ProcessEnv): void {
+  if (env['DM_REVAMP_COMMIT_FIXTURE'] === '0') return
+  execFileSync('git', ['-C', root, 'add', '-A'], { stdio: 'ignore' })
+  execFileSync('git', ['-C', root, '-c', 'user.name=Profiler', '-c', 'user.email=profiler@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture'])
 }
