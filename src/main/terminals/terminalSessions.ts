@@ -100,6 +100,8 @@ import { claudeSessionExists } from './claudeSession'
 import { ompAgentDir } from '../desktop/ompTheme'
 import { installSkitariiTheme } from './ompSkitariiTheme'
 import { ompSessionId, writeOmpFiles } from './ompSession'
+import { writeArtisMcpOverlay } from './artisMcpSetup'
+import type { ArtisMcpSecretStore } from './ompMcpServers'
 import { writeClaudeSettings } from './claudeSettingsFile'
 import type { PtyExit, PtyHost, PtyProcess } from './ptyHost'
 import { terminalLaunchSpec, type TerminalLaunchSpec } from './terminalLaunchSpec'
@@ -301,6 +303,7 @@ export interface TerminalSessionsDeps {
   userData: string
   /** The Skitarii OMP extension's package directory (`skitariiExtensionPath`), loaded by every OMP chat with `-e`. */
   ompExtension: string
+  artisMcpSecrets?: ArtisMcpSecretStore
   platform: NodeJS.Platform
   /** main's `process.env`. */
   env: Readonly<Record<string, string | undefined>>
@@ -566,7 +569,8 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
   if (agent.kind === 'omp') {
     // OMP's folder is where its themes are read (`ompSkitariiTheme.ts`); the home is main's env on macOS, where os.homedir() reads it too.
     await installSkitariiTheme(ompAgentDir(manager.deps.env, platform === 'win32' ? undefined : manager.deps.env['HOME']))
-    return { ...files, omp: { ...(await writeOmpFiles(userData, chat.id, { fresh, role: chat.role })), extension: manager.deps.ompExtension } }
+    const mcpFiles = await writeArtisMcpOverlay({ userData, chatId: chat.id, folder, role: chat.role, secrets: manager.deps.artisMcpSecrets ?? { resolve: () => null }, platform })
+    return { ...files, omp: { ...(await writeOmpFiles(userData, chat.id, { fresh, role: chat.role })), extension: manager.deps.ompExtension, ...(mcpFiles ? { mcpExtension: mcpFiles.packagePath } : {}) } }
   }
   if (agent.kind !== 'claude') {
     return files
@@ -1692,6 +1696,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
   const manager: Manager = {
     deps: {
       ...rest,
+      artisMcpSecrets: deps.artisMcpSecrets ?? { resolve: () => null },
       killTree: deps.killTree ?? ((tree) => killPtyTree(tree)),
       agentChatLive: deps.agentChatLive ?? (() => false),
       keepAwake: deps.keepAwake ?? (() => () => {}),

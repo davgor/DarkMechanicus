@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,6 +10,7 @@ import { ompSessionId } from '../terminals/ompSession'
 import { instructionsTextFor, terminalLaunchSpec, windowsAgentProgram } from '../terminals/terminalLaunchSpec'
 import { terminalInstructions } from '../terminals/terminalFiles'
 import { agentChatLaunch, type AgentChatLaunchInput } from './agentChatLaunch'
+import { writeArtisMcpOverlay, writeArtisMcpSetup } from '../terminals/artisMcpSetup'
 
 const SESSION = '0b6f6c1e-3c58-4f8e-9a0b-3d2f4b7c9e11'
 const FRESH = '7d1c2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f'
@@ -88,6 +89,35 @@ describe('agentChatLaunch', () => {
     const spec = agentChatLaunch(inputFor('omp', platform))
     expect(spec.args[spec.args.indexOf('-e') + 1]).toBe(join(root, 'resources', 'skitarii', 'extension'))
     expect(spec.args.join(' ')).not.toContain('index.ts')
+  })
+  it('passes an app-owned enabled Artis setup to both native launch paths without writing the workspace', async () => {
+    const input = inputFor('omp')
+    input.chat.role = 'artist'
+    mkdirSync(input.folder, { recursive: true })
+    const userData = join(root, 'private app data')
+    await writeArtisMcpSetup(userData, input.folder, {
+      blender: { transport: 'stdio', command: join(root, 'fixture Blender MCP.exe'), args: ['server.py'] }
+    })
+    const mcp = await writeArtisMcpOverlay({ userData, chatId: input.chat.id, folder: input.folder, role: input.chat.role, secrets: { resolve: () => null }, platform: input.platform })
+    expect(mcp).not.toBeNull()
+    const extension = mcp!.packagePath
+    input.paths.omp!.mcpExtension = extension
+    expect(existsSync(join(input.folder, '.mcp.json'))).toBe(false)
+    const gui = agentChatLaunch(input)
+    const guiExtensions = gui.args.flatMap((value, index) => value === '-e' ? [gui.args[index + 1]] : [])
+    expect(guiExtensions).toEqual([input.paths.omp!.extension, extension])
+    const terminal = terminalLaunchSpec({ ...input, cli: input.grant, files: input.paths })
+    if (terminal.args !== undefined) {
+      const extensions = terminal.args.flatMap((value, index) => value === '-e' ? [terminal.args![index + 1]] : [])
+      expect(extensions).toEqual([input.paths.omp!.extension, extension])
+    } else {
+      expect(terminal.commandLine).toContain(`-e "${extension}"`)
+      expect(terminal.commandLine).toContain(`-e ${input.paths.omp!.extension}`)
+    }
+    expect(gui.cwd).toBe(input.folder)
+    expect(terminal.cwd).toBe(input.folder)
+    expect(gui.args).not.toContain('fixture-http-secret')
+    expect(terminal.args?.join(' ') ?? terminal.commandLine).not.toContain('fixture-http-secret')
   })
 })
 

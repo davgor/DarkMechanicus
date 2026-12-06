@@ -131,6 +131,7 @@ interface KindContext {
   ompSessionDir: string | undefined
   ompConfig: string | undefined
   ompExtension: string | undefined
+  ompMcpExtension: string | undefined
   model: string | null
   /** A Skitarii chat's schema-checked thinking level (`--thinking`); null or undefined leaves OMP its default. */
   thinking: ChatRecord['thinking']
@@ -273,6 +274,7 @@ function ompLaunch(context: KindContext): KindLaunch {
       context.instructionsPath,
       ...(context.ompConfig === undefined ? [] : ['--config', context.ompConfig]),
       ...(context.ompExtension === undefined ? [] : ['-e', context.ompExtension]),
+      ...(context.ompMcpExtension === undefined ? [] : ['-e', context.ompMcpExtension]),
       ...(context.ompSessionDir === undefined ? [] : ['--session-dir', context.ompSessionDir]),
       ...(context.model === null ? [] : ['--model', context.model]),
       ...(context.thinking ? ['--thinking', context.thinking] : []),
@@ -469,6 +471,7 @@ export function terminalLaunchSpec(input: TerminalLaunchInput): TerminalLaunchSp
     ompSessionDir: files.omp?.sessionDir,
     ompConfig: files.omp?.config,
     ompExtension: files.omp?.extension,
+    ompMcpExtension: files.omp?.mcpExtension,
     model,
     thinking: chat.thinking,
     sessionId,

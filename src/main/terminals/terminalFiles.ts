@@ -43,7 +43,7 @@ export interface TerminalFiles {
    * OMP's per-chat session folder and config overlay (`ompSession.ts`), for an OMP chat, the Skitarii extension
    * it is launched with (`ompSkitariiExtension.ts`), and the launch's mail client descriptor when it has a mailbox.
    */
-  omp?: { sessionDir: string; config: string; extension: string; dmClient?: string }
+  omp?: { sessionDir: string; config: string; extension: string; mcpExtension?: string; dmClient?: string }
   /** The folder holding the chat's `dm` launcher (macOS); null on Windows, which has none. */
   launcherDir: string | null
 }

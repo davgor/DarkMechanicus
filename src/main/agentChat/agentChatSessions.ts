@@ -18,6 +18,7 @@ import type { SitePromptEvent } from '../browser/browserHost'
 import { claudeSessionExists } from '../terminals/claudeSession'
 import { writeClaudeSettings } from '../terminals/claudeSettingsFile'
 import { readCultRules } from '../cults/cultRules'
+import { writeArtisMcpOverlay } from '../terminals/artisMcpSetup'
 import { ompSessionId, writeOmpFiles } from '../terminals/ompSession'
 import { launchHasMailbox, removeDmClientDescriptor, writeLaunchDmClient, writeTerminalFiles, type TerminalFiles } from '../terminals/terminalFiles'
 import type { TerminalSessionsDeps } from '../terminals/terminalSessions'
@@ -34,7 +35,7 @@ import type { ToolResultBlob, TurnImage } from './toolResultImages'
 export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
   'agentFor' | 'folders' | 'checkAuth' | 'cliFor' | 'gamedevFor' | 'runs' | 'issueChatCli' | 'issueReachCli' |
   'reachFolders' | 'revokeChatGrant' | 'renewChatGrant' | 'keepAwake' | 'userData' |
-  'ompExtension' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
+  'ompExtension' | 'artisMcpSecrets' | 'platform' | 'env' | 'newSessionId' | 'bindChatGrant' | 'onChatChanged' | 'assertRecoveryLaunch'> {
   store: Pick<ChatStore, 'getChat' | 'updateChat' | 'appendItems' | 'readTranscript'>
   terminalLive(ref: ChatRef): boolean
   /** The live terminal owner's generation; null when no PTY runs. */
@@ -878,7 +879,8 @@ class SessionManager {
     if (entry.protocol === 'claude') return { ...paths, claudeSettings: await this.step(entry, writeClaudeSettings({
       userData: deps.userData, chatId: chat.id, platform: deps.platform, folder, cli, repairCheckout, home: homedir(), tmp: tmpdir(),
       ...(reach === undefined ? {} : { projectless: true as const }) })) }
-    return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension } }
+    const mcpFiles = await this.step(entry, writeArtisMcpOverlay({ userData: deps.userData, chatId: chat.id, folder, role: chat.role, secrets: deps.artisMcpSecrets ?? { resolve: () => null }, platform: deps.platform }))
+    return { ...paths, omp: { ...await this.step(entry, writeOmpFiles(deps.userData, chat.id, { fresh: false, role: chat.role })), extension: deps.ompExtension, ...(mcpFiles ? { mcpExtension: mcpFiles.packagePath } : {}) } }
   }
   private async issue(entry: Entry, agent: AgentView, cwd: string, reach: ReachTarget[] | undefined) {
     const { chat } = entry, { deps } = this

@@ -77,7 +77,9 @@ function ompArgs(paths: TerminalFiles, cwd: string, chat: Pick<ChatRecord, 'mode
   return [
     '--mode', 'rpc-ui', '--cwd', cwd, '--append-system-prompt', paths.instructions,
     ...(paths.omp === undefined ? [] : [
-      '--config', paths.omp.config, '-e', paths.omp.extension, '--session-dir', paths.omp.sessionDir
+      '--config', paths.omp.config, '-e', paths.omp.extension,
+      ...(paths.omp.mcpExtension === undefined ? [] : ['-e', paths.omp.mcpExtension]),
+      '--session-dir', paths.omp.sessionDir
     ]),
     ...modelArgs(chat.model), ...(chat.thinking ? ['--thinking', chat.thinking] : []),
     ...(sessionId === null ? [] : ['--resume', sessionId])

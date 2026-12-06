@@ -88,6 +88,7 @@ import { createNodePtyHost, type PtyHost } from '../terminals/ptyHost'
 import { createTerminalHandlers, registerTerminalIpc } from '../terminals/terminalHandlers'
 import { removeOmpFolder } from '../terminals/ompSession'
 import { skitariiExtensionPath } from '../terminals/ompSkitariiExtension'
+import { createArtisMcpSecretStore } from '../terminals/artisMcpSecretStore'
 import { createTerminalSessions, type TerminalSessions, type TerminalSessionsDeps } from '../terminals/terminalSessions'
 import { createAgentChatSessions, type AgentChatSessions, type AgentChatSessionsDeps } from '../agentChat/agentChatSessions'
 import { createAgentChatHandlers, createAgentChatPush, registerAgentChatIpc } from '../agentChat/agentChatIpc'
@@ -457,6 +458,7 @@ function createTerminalProcesses(store: ChatStore, deps: TerminalDeps): Pick<Cha
     agentChatLive: deps.agentChatLive,
     userData: app.getPath('userData'),
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
+    artisMcpSecrets: createArtisMcpSecretStore(join(app.getPath('userData'), 'artis', 'mcp-secrets.json'), safeStorage),
     onError: (error) => {
       logger.error('Chat terminal failed:', error)
     }
@@ -737,6 +739,7 @@ function createGuiChats(
     keepAwake: () => awake.hold(),
     userData: app.getPath('userData'),
     ompExtension: skitariiExtensionPath({ packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }),
+    artisMcpSecrets: createArtisMcpSecretStore(join(app.getPath('userData'), 'artis', 'mcp-secrets.json'), safeStorage),
     platform: process.platform,
     env: process.env,
     push: createAgentChatPush(() => BrowserWindow.getAllWindows())
