@@ -85,20 +85,14 @@ describe('agentChatLaunch', () => {
       if (platform === 'darwin') expect(spec.env['PATH']).toBe(input.paths.launcherDir)
     })
 
-  it.each(['win32', 'darwin'] as const)('loads the Skitarii extension as a package directory with -e on %s, never its index.ts', platform => {
-    const spec = agentChatLaunch(inputFor('omp', platform))
-    expect(spec.args[spec.args.indexOf('-e') + 1]).toBe(join(root, 'resources', 'skitarii', 'extension'))
-    expect(spec.args.join(' ')).not.toContain('index.ts')
-  })
-  it('passes an app-owned enabled Artis setup to both native launch paths without writing the workspace', async () => {
+  it('loads the private Artis package alongside Skitarii in RPC mode without exposing the server command', async () => {
     const input = inputFor('omp')
     input.chat.role = 'artist'
     mkdirSync(input.folder, { recursive: true })
     const userData = join(root, 'private app data')
-    await writeArtisMcpSetup(userData, input.folder, {
-      blender: { transport: 'stdio', command: join(root, 'fixture Blender MCP.exe'), args: ['server.py'] }
-    })
-    const mcp = await writeArtisMcpOverlay({ userData, chatId: input.chat.id, folder: input.folder, role: input.chat.role, secrets: { resolve: () => null }, platform: input.platform })
+    const command = join(root, 'fixture Blender MCP.exe')
+    await writeArtisMcpSetup(userData, input.folder, { blender: { transport: 'stdio', command, args: ['server.py'] } })
+    const mcp = await writeArtisMcpOverlay({ userData, chatId: input.chat.id, folder: input.folder, role: input.chat.role, secrets: { resolve: () => null }, platform: process.platform })
     expect(mcp).not.toBeNull()
     const extension = mcp!.packagePath
     input.paths.omp!.mcpExtension = extension
@@ -106,18 +100,12 @@ describe('agentChatLaunch', () => {
     const gui = agentChatLaunch(input)
     const guiExtensions = gui.args.flatMap((value, index) => value === '-e' ? [gui.args[index + 1]] : [])
     expect(guiExtensions).toEqual([input.paths.omp!.extension, extension])
-    const terminal = terminalLaunchSpec({ ...input, cli: input.grant, files: input.paths })
-    if (terminal.args !== undefined) {
-      const extensions = terminal.args.flatMap((value, index) => value === '-e' ? [terminal.args![index + 1]] : [])
-      expect(extensions).toEqual([input.paths.omp!.extension, extension])
-    } else {
-      expect(terminal.commandLine).toContain(`-e "${extension}"`)
-      expect(terminal.commandLine).toContain(`-e ${input.paths.omp!.extension}`)
-    }
+    expect(JSON.parse(readFileSync(join(guiExtensions[1]!, '.mcp.json'), 'utf8'))).toEqual({
+      mcpServers: { blender: { type: 'stdio', command, args: ['server.py'] } }
+    })
     expect(gui.cwd).toBe(input.folder)
-    expect(terminal.cwd).toBe(input.folder)
-    expect(gui.args).not.toContain('fixture-http-secret')
-    expect(terminal.args?.join(' ') ?? terminal.commandLine).not.toContain('fixture-http-secret')
+    expect(gui.args.slice(0, 2)).toEqual(['--mode', 'rpc-ui'])
+    expect(gui.args).not.toContain(command)
   })
 })
 

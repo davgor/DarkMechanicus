@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { ArtisMcpSecretRef, ArtisMcpSecretStore } from './ompMcpServers'
 import { writePrivateFile } from './privateFile'
 
-export interface ArtisMcpCrypto {
+interface ArtisMcpCrypto {
   isEncryptionAvailable(): boolean
   encryptString(value: string): Buffer
   decryptString(data: Buffer): string

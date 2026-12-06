@@ -10,6 +10,24 @@ let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'artis-mcp-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
+function systemRootFixture(): string {
+  const entry = Object.entries(process.env).find(([key]) => key.toUpperCase() === 'SYSTEMROOT')
+  if (!entry?.[1]) throw new Error('The Windows ACL fixture requires a system root.')
+  return entry[1]
+}
+
+async function withSystemRoot(rootValue: string | undefined, run: () => Promise<void>): Promise<void> {
+  // Node's native Windows environment is case-insensitive; use a case-sensitive snapshot like a test worker's.
+  const previous = process.env
+  process.env = Object.fromEntries(Object.entries(previous).filter(([key]) => key.toUpperCase() !== 'SYSTEMROOT'))
+  try {
+    if (rootValue !== undefined) process.env.SYSTEMROOT = rootValue
+    await run()
+  } finally {
+    process.env = previous
+  }
+}
+
 describe('writeOmpMcpServers', () => {
   it('writes stdio and HTTP server entries to a per-chat package and replaces secrets only in that private manifest', async () => {
     const secret = 'fixture-http-secret'
@@ -30,17 +48,42 @@ describe('writeOmpMcpServers', () => {
     expect(readFileSync(join(root, 'agents', 'omp', CHAT, 'mcp', 'package.json'), 'utf8')).toContain('./index.ts')
     expect(readFileSync(join(root, 'agents', 'omp', CHAT, 'mcp', 'index.ts'), 'utf8')).toContain('export default')
     expect(readFileSync(join(root, 'agents', 'omp', CHAT, 'mcp', 'package.json'), 'utf8')).not.toContain(secret)
-    if (process.platform === 'win32') {
-      const owner = /"[^"]+","(S-1-[0-9-]+)"/.exec(execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))?.[1]
-      const acl = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        '$paths=@($env:ARTIS_MCP_TEST_DIRECTORY,$env:ARTIS_MCP_TEST_FILE); $rows=foreach($path in $paths) { $acl=Get-Acl -LiteralPath $path; $sids=@($acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) | % { $_.IdentityReference.Value } | Sort-Object -Unique); "{0}|{1}" -f $acl.AreAccessRulesProtected,($sids -join ",") }; $rows -join ";"'],
+  })
+})
+
+describe('Windows MCP directory protection', () => {
+  it.runIf(process.platform === 'win32')('protects the package and inherited manifest when only uppercase SYSTEMROOT is available', async () => {
+    const systemRoot = systemRootFixture()
+    const system32 = join(systemRoot, 'System32')
+    await withSystemRoot(systemRoot, async () => {
+      const file = await writeOmpMcpServers({ userData: root, chatId: CHAT, platform: 'win32',
+        servers: { local: { transport: 'stdio', command: process.execPath, args: [], env: { TOKEN: { secretRef: 'local-token' as ArtisMcpSecretRef } } } },
+        secrets: { resolve: () => 'synthetic-private-value' } })
+      expect(JSON.parse(readFileSync(file!.manifestPath, 'utf8')).mcpServers.local.env.TOKEN).toBe('synthetic-private-value')
+      const owner = /"[^"]+","(S-1-[0-9-]+)"/.exec(execFileSync(join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))?.[1]
+      const acl = execFileSync(join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
+        '$paths=@($env:ARTIS_MCP_TEST_DIRECTORY,$env:ARTIS_MCP_TEST_FILE); $rows=foreach($path in $paths) { $acl=[System.IO.File]::GetAccessControl($path); $sids=@($acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]).IdentityReference.Value); [Array]::Sort($sids); "{0}|{1}|{2}" -f $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value,$acl.AreAccessRulesProtected,($sids -join ",") }; $rows -join ";"'],
       { encoding: 'utf8', windowsHide: true, env: { ...process.env, ARTIS_MCP_TEST_DIRECTORY: file!.directory, ARTIS_MCP_TEST_FILE: file!.manifestPath } }).trim()
       expect(owner).toBeTruthy()
       const principals = [owner, 'S-1-5-18', 'S-1-5-32-544'].sort().join(',')
-      expect(acl).toBe(`True|${principals};False|${principals}`)
-    }
+      const [directory, manifest] = acl.split(';')
+      expect(directory).toBe(`${owner}|True|${principals}`)
+      expect(manifest?.split('|').slice(1)).toEqual(['False', principals])
+    })
   })
 
+  it.each([undefined, 'Windows', 'C:Windows', '\\Windows', '\\\\host\\share'])('fails closed for SystemRoot %s before publishing files', async value => {
+    await withSystemRoot(value, async () => {
+      await expect(writeOmpMcpServers({ userData: root, chatId: CHAT, platform: 'win32',
+        servers: { local: { transport: 'stdio', command: process.execPath, args: [] } }, secrets: { resolve: () => null } })).rejects.toThrow(/absolute local Windows SystemRoot/)
+      const directory = join(root, 'agents', 'omp', CHAT, 'mcp')
+      expect(existsSync(join(directory, '.mcp.json'))).toBe(false)
+      expect(existsSync(join(directory, 'package.json'))).toBe(false)
+    })
+  })
+})
+
+describe('MCP package lifecycle', () => {
   it('revokes an already enabled overlay on disable, without removing sibling chat files', async () => {
     const options = { userData: root, chatId: CHAT, platform: process.platform, secrets: { resolve: () => null } }
     const enabled = await writeOmpMcpServers({ ...options, servers: { local: { transport: 'stdio', command: process.execPath, args: [] } } })
@@ -68,13 +111,15 @@ describe('writeOmpMcpServers', () => {
   it.runIf(process.platform === 'win32')('refuses an unrelated explicit grant before rendering a secret file', async () => {
     const directory = join(root, 'agents', 'omp', CHAT, 'mcp')
     mkdirSync(directory, { recursive: true })
-    execFileSync('icacls.exe', [directory, '/grant', '*S-1-1-0:(OI)(CI)R'])
+    execFileSync(join(systemRootFixture(), 'System32', 'icacls.exe'), [directory, '/grant', '*S-1-1-0:(OI)(CI)R'])
     await expect(writeOmpMcpServers({ userData: root, chatId: CHAT, platform: process.platform,
       servers: { local: { transport: 'http', url: 'https://example.invalid', headers: { Authorization: { secretRef: 'fixture' as ArtisMcpSecretRef } } } },
-      secrets: { resolve: () => 'fixture' } })).rejects.toThrow()
+      secrets: { resolve: () => 'fixture' } })).rejects.toThrow(/Unexpected MCP directory access rule/)
     expect(existsSync(join(directory, '.mcp.json'))).toBe(false)
   })
+})
 
+describe('MCP server descriptors', () => {
   it('renders stdio references only in the private manifest and rejects a missing or inline environment secret', async () => {
     const options = { userData: root, chatId: CHAT, platform: process.platform }
     const base = { transport: 'stdio' as const, command: process.execPath, args: [] }

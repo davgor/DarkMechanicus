@@ -681,16 +681,16 @@ describe('terminalLaunchSpec: OMP and the Skitarii extension', () => {
     }
   })
 
-  it('passes the extension as a package directory with -e, never its index.ts entry file', () => {
-    for (const platform of ['darwin', 'win32'] as const) {
-      const own = platform === 'win32' ? WIN_OMP : MAC_OMP
-      const spec = terminalLaunchSpec(ompInput(platform, 'resumed'))
-      const line = spec.args === undefined ? spec.commandLine : spec.args.join(' ')
-
-      expect(own.extension).toMatch(/skitarii[\\/]extension$/)
-      expect(line).toContain(platform === 'win32' ? windowsCommandLine(['-e', own.extension]) : `-e ${own.extension} `)
-      expect(line).not.toContain('index.ts')
-    }
+  it.each(['darwin', 'win32'] as const)('keeps both packages as separate -e arguments in an artist terminal on %s', platform => {
+    const input = ompInput(platform, 'new')
+    const own = input.files.omp!
+    const packagePath = platform === 'win32' ? 'C:\\Private App Data\\Artis Tools' : '/private/app data/Artis Tools'
+    const launch = terminalLaunchSpec({ ...input, chat: { ...input.chat, role: 'artist' },
+      files: { ...input.files, omp: { ...own, mcpExtension: packagePath } } })
+    const args = ['--cwd', input.folder, '--append-system-prompt', input.files.instructions, '--config', own.config,
+      '-e', own.extension, '-e', packagePath, '--session-dir', own.sessionDir, '--model', 'haiku', KICKOFF]
+    if (platform === 'win32') expect(launch.commandLine).toBe(windowsCommandLine(args))
+    else expect(launch.args).toEqual(args)
   })
 })
 

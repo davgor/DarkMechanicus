@@ -569,7 +569,7 @@ async function writeStartFiles(context: StartContext, repairCheckout: string | u
   if (agent.kind === 'omp') {
     // OMP's folder is where its themes are read (`ompSkitariiTheme.ts`); the home is main's env on macOS, where os.homedir() reads it too.
     await installSkitariiTheme(ompAgentDir(manager.deps.env, platform === 'win32' ? undefined : manager.deps.env['HOME']))
-    const mcpFiles = await writeArtisMcpOverlay({ userData, chatId: chat.id, folder, role: chat.role, secrets: manager.deps.artisMcpSecrets ?? { resolve: () => null }, platform })
+    const mcpFiles = await writeArtisMcpOverlay({ userData, chatId: chat.id, folder, role: chat.role, secrets: manager.deps.artisMcpSecrets, platform })
     return { ...files, omp: { ...(await writeOmpFiles(userData, chat.id, { fresh, role: chat.role })), extension: manager.deps.ompExtension, ...(mcpFiles ? { mcpExtension: mcpFiles.packagePath } : {}) } }
   }
   if (agent.kind !== 'claude') {
