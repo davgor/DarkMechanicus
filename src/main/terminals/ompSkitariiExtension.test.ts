@@ -20,8 +20,9 @@ describe('skitariiExtensionPath', () => {
 
   it('ships a package manifest whose omp.extensions entries exist, plus the agents and skills folders OMP scans', () => {
     const dir = skitariiExtensionPath({ packaged: false, appPath: process.cwd(), resourcesPath: '' })
-    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { private?: boolean; omp?: { extensions?: string[] } }
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name?: string; private?: boolean; omp?: { extensions?: string[] } }
 
+    expect(manifest.name).toBe('skitarii-extension')
     expect(manifest.private).toBe(true)
     expect(manifest.omp?.extensions).toEqual(['./index.ts'])
     for (const entry of manifest.omp?.extensions ?? []) expect(existsSync(join(dir, entry))).toBe(true)
