@@ -28,7 +28,7 @@ import { transferKickoff } from '../../mcp/transferKickoff'
 import { AT, builtInAgent, connectedAgents, memoryChatFs, memoryChatStore, REPO, storeItems, type MemoryChatFs } from './__mocks__/chatFixtures'
 import { onTerminalSurface, recordingAgentChats, type RecordingAgentChats } from './__mocks__/agentChatDoubles'
 import { ATTEMPT_A, ATTEMPT_B, RUN_ID, THREAD_A } from './__mocks__/orchestratorChat'
-import { createActivityBindings, type ActivityBinding } from './activityBindings'
+import { createActivityBindings, type ActivityBinding, type ActivityBindings } from './activityBindings'
 import { createChatHandlers } from './chatHandlers'
 import { createChatMailPush, createChatPush, registerChatIpc, registerChatMailIpc, type ChatWindow } from './chatIpc'
 import { createAgentMailDesktop } from './agentMailDesktop'
@@ -153,7 +153,7 @@ interface IpcRigOptions {
   getEpic?: OrchestratorRuns['getEpic']
 }
 
-function ipcHooks({ windows, boundTerminal }: IpcRigOptions, store: ChatStore, activity: ActivityBinding | undefined) {
+function ipcHooks({ windows, boundTerminal }: IpcRigOptions, store: ChatStore, activity: ActivityBindings | undefined) {
   return {
     ...(windows === undefined ? {} : { push: createChatPush(() => windows) }),
     ...(activity === undefined ? {} : { boundThreads: (folder: string, target: Parameters<typeof listBoundThreads>[2]) => listBoundThreads(activity, folder, target) }),
