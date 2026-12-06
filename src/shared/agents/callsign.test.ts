@@ -8,6 +8,7 @@ import type { ChatRole } from './chat'
 
 it.each([
   ['Magos', null, null, 'Magos'], ['Lexmechanic', null, null, 'Lexmechanic'], ['Techmarine', null, null, 'Techmarine'],
+  ['Artis', null, null, 'Artis'],
   ['Acolyte', 'DM-770', null, 'Acolyte:DM-770'], ['Inquisitor', 'DM-770', null, 'Inquisitor:DM-770'],
   ['Servitor', 'DM-770', null, 'Servitor:DM-770'], ['Servitor', null, 2, 'Servitor-2']
 ] as const)('formats %s callsigns', (role, ticketKey, ordinal, expected) => {
@@ -39,6 +40,7 @@ it.each(['1', '9999', '0000'])('parses Servitor-%s without trusting its ordinal'
 
 it.each([
   'Magos', 'Magos:DM-1 x', 'Magos investigate', 'Lexmechanic', 'Lexmechanic:DM-1 x',
+  'Artis', 'Artis:DM-1 x',
   'lexmechanic', 'acolyte:DM-1', 'inquisitor:DM-1', 'servitor:DM-1', 'servitor-1',
   'prefix Acolyte:DM-1', '[Acolyte:DM-1]', 'Acolyte:DM-1suffix', 'Acolyte:DM-1:extra',
   'Acolyte:DM-1[Magos]', 'Servitor-10000', 'Servitor--1', 'Servitor-1suffix', '', 'x'.repeat(500)
@@ -76,6 +78,13 @@ const threadInput = {
   boundTicketKey: null,
   servitorOrdinal: 7
 }
+
+it('derives Artis from the stored role and not from a chat or thread label', () => {
+  const namedWorker = { role: 'worker' as const, label: 'Artis' }
+  expect(rootCallsignOf(namedWorker)).toBeNull()
+  expect(rootCallsignOf({ role: 'artist' })?.role).toBe('Artis')
+  expect(resolveCallsign({ ...threadInput, chat: { role: 'artist' }, label: 'Artis' })?.role).toBe('Servitor')
+})
 
 it.each(['Acolyte', 'Inquisitor', 'Servitor'] as const)('binds the recorded ticket over the %s label key', (role) => {
   const resolved = resolveCallsign({ ...threadInput, label: `${role}:DM-1 investigate`, boundTicketKey: 'DM-810' })

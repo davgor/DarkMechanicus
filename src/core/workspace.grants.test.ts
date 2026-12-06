@@ -2,10 +2,13 @@
  * How a `dm` CLI session comes by a role. The point of the design: the role is never what the
  * process said about itself, it is what a person granted.
  */
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHarness, type Harness } from '../test/workspaceHarness'
 import { bindAgentMailEndpoint, provisionAgentMailEndpoint } from './services/agentMail'
 import type { CommandName } from '../shared/domain/api'
+import type { GrantableRole } from '../shared/domain/views'
 import { COMMAND_CAPABILITIES } from './commands/capabilities'
 import { COMMANDS } from './commands/index'
 import type { Workspace } from './workspace'
@@ -31,7 +34,7 @@ async function withDesktop(): Promise<Workspace> {
 
 async function tokenFor(
   desktop: Workspace,
-  role: 'planner' | 'orchestrator' | 'worker' | 'reviewer' | 'reader',
+  role: GrantableRole,
   extra: { allowSave?: boolean; minutes?: number } = {}
 ): Promise<string> {
   return (await desktop.issueGrant({ role, label: 'dm CLI', ...extra })).token
@@ -69,6 +72,19 @@ describe('a CLI session with a grant', () => {
     expect(capabilities.role).toBe('orchestrator')
     expect(capabilities.capabilities).toContain('epic.create')
     await expect(cli.createEpic({ title: 'Granted work' })).resolves.toMatchObject({ title: 'Granted work' })
+  })
+
+  it('lets an Artis CLI grant attach a studio comment without an attempt or plan authority', async () => {
+    const desktop = await withDesktop()
+    const epic = await desktop.createEpic({ title: 'Lantern project' })
+    const cli = harness.open('reader', { transport: 'cli', grantToken: await tokenFor(desktop, 'artist', { allowSave: true }) })
+    const path = join(harness.root, 'reference.md')
+    writeFileSync(path, '# Lantern reference\n', 'utf8')
+    const attachment = await cli.addAttachment({ path, label: 'Lantern', purpose: 'reference' })
+    const comment = await cli.addComment({ epicId: epic.id, body: 'Reference for the studio brief.', attachments: [attachment.id] })
+    expect(comment.author.role).toBe('artist')
+    expect(comment.attachments?.map(ref => ref.id)).toEqual([attachment.id])
+    await expect(cli.createEpic({ title: 'No plan authority' })).rejects.toMatchObject({ code: 'unauthorized' })
   })
 
   it('saves plans only when the grant says so', async () => {

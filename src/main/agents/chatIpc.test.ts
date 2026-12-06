@@ -57,6 +57,7 @@ const CHAT_CHANNELS = [
   'chats:read',
   'chats:rename',
   'chats:sendConversationMessage',
+  'chats:startArtis',
   'chats:startKanbanCard',
   'chats:startOrchestrator',
   'chats:startPlanner',
@@ -457,6 +458,29 @@ describe('chat IPC behind the sender guard', () => {
     expect([...listeners.keys()].sort()).toEqual(CHAT_CHANNELS)
     expect(answers.map((answer) => (answer as CommandResult<unknown>).ok === false && (answer as { error: { code: string } }).error.code)).toEqual(Array(CHAT_CHANNELS.length).fill('unauthorized'))
   })
+})
+
+it('starts a top-level Artis in a tracked folder with its own kickoff and no execution binding', async () => {
+  const state = ipcRig({ gui: true })
+  const result = data(await state.invoke<CommandResult<{ chat: ChatRecord | null; problem: string | null }>>(
+    'chats:startArtis', { folder: REPO, agent: 'claude', brief: 'Make a lantern.' }
+  ))
+  expect(result.problem).toBeNull()
+  expect(state.store.listChats(REPO)).toEqual([expect.objectContaining({
+    id: result.chat?.id, role: 'artist', allowSave: false, title: 'Artis', surface: 'gui'
+  })])
+  expect(result.chat).not.toHaveProperty('runId')
+  expect(result.chat).not.toHaveProperty('epicId')
+  expect(state.agentChats.calls).toEqual([['start', result.chat, {
+    firstMessage: expect.stringMatching(/artis-brief[\s\S]*Make a lantern\./)
+  }]])
+})
+
+it('rejects execution-only fields in the studio request without creating a chat', async () => {
+  const state = ipcRig({ gui: true })
+  const denied = await state.invoke('chats:startArtis', { folder: REPO, agent: 'claude', allowSave: true, epicId: EPIC_ID })
+  expect(denied).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  expect(state.store.listChats(REPO)).toEqual([])
 })
 
 describe('chat IPC: start planner', () => {

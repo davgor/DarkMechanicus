@@ -115,6 +115,20 @@ export interface StartPlannerResult {
   problem: string | null
 }
 
+/** Opens an Artis studio in one tracked folder; its role, title and instructions are decided in main. */
+export interface StartArtisRequest {
+  folder: string
+  agent: AgentId
+  model?: string | null
+  thinking?: ThinkingLevel | null
+  brief?: string
+}
+
+export interface StartArtisResult {
+  chat: ChatRecord | null
+  problem: string | null
+}
+
 /** Plays a Kanban card and starts a connected agent as its orchestrator; the role, Allow save, the chat title and the kickoff are decided in main. */
 export interface StartKanbanCardRequest {
   folder: string
@@ -394,6 +408,8 @@ export interface ChatsApi {
    * when no agent is signed in (`no_agent`).
    */
   startPlanner(request: StartPlannerRequest): Promise<CommandResult<StartPlannerResult>>
+  /** Starts a top-level Artis studio chat with no epic, run or Allow save binding. */
+  startArtis(request: StartArtisRequest): Promise<CommandResult<StartArtisResult>>
   /**
    * Plays the Kanban card, creates an orchestrator chat for it with Allow save off, records the card's id on
    * the chat and starts its terminal with the card kickoff. A card that cannot be played is an error and nothing

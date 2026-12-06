@@ -164,7 +164,9 @@ const AGENT_ONLY = [
 
 const READER: Capability[] = ['read']
 
-const AGENT_ROLES: SessionRole[] = ['planner', 'orchestrator', 'worker', 'reviewer', 'reader']
+const ARTIST: Capability[] = ['read', 'chat.name', 'human.ask', 'comment.write', 'attachment.write', 'mail.use', 'browser.drive']
+
+const AGENT_ROLES: SessionRole[] = ['planner', 'orchestrator', 'worker', 'reviewer', 'artist', 'reader']
 const ALL_ROLES: SessionRole[] = ['desktop', ...AGENT_ROLES]
 /** Every role but `reader`, which observes and writes nothing, not even a comment. */
 const WRITING_ROLES: SessionRole[] = ALL_ROLES.filter((role) => role !== 'reader')
@@ -217,12 +219,17 @@ describe('capabilitiesForRole exact sets', () => {
   it.each([
     ['worker', WORKER],
     ['reviewer', REVIEWER],
+    ['artist', ARTIST],
     ['planner', PLANNER],
     ['orchestrator', ORCHESTRATOR],
     ['desktop', DESKTOP],
     ['reader', READER]
   ] as const)('gives the %s role exactly its capabilities', (role, expected) => {
     expect(sorted(capabilitiesForRole(role))).toEqual(sorted(expected))
+  })
+
+  it('does not add authority to the artist role when plan saving is requested', () => {
+    expect(sorted(capabilitiesForRole('artist', { allowSave: true }))).toEqual(sorted(ARTIST))
   })
 
   it.each(ALL_ROLES)('gives the %s role only known, distinct capabilities', (role) => {
@@ -272,12 +279,13 @@ describe('capabilitiesForRole exact sets', () => {
 })
 
 describe('mailbox capabilities', () => {
-  it('gives a mailbox capability to exactly the four hosted roles, and its management to the desktop alone', () => {
+  it('gives a mailbox capability to hosted roles, and its management to the desktop alone', () => {
     expect(ALL_ROLES.filter((role) => capabilitiesForRole(role, { allowSave: true }).includes('mail.use'))).toEqual([
       'planner',
       'orchestrator',
       'worker',
-      'reviewer'
+      'reviewer',
+      'artist'
     ])
     expect(ALL_ROLES.filter((role) => capabilitiesForRole(role, { allowSave: true }).includes('mail.manage'))).toEqual(['desktop'])
   })
@@ -291,9 +299,9 @@ describe('mailbox capabilities', () => {
 })
 
 describe('driving the in-app browser', () => {
-  it('gives browser.drive to the orchestrator and the worker alone, never the desktop, and never as human-only', () => {
+  it('gives browser.drive to the orchestrator, worker and artist, never the desktop, and never as human-only', () => {
     for (const options of [{}, { allowSave: true }, { allowSave: false }]) {
-      expect(ALL_ROLES.filter((role) => capabilitiesForRole(role, options).includes('browser.drive'))).toEqual(['orchestrator', 'worker'])
+      expect(ALL_ROLES.filter((role) => capabilitiesForRole(role, options).includes('browser.drive'))).toEqual(['orchestrator', 'worker', 'artist'])
     }
     expect(HUMAN_ONLY_CAPABILITIES).not.toContain('browser.drive')
   })

@@ -75,7 +75,9 @@ const hostileBody = ${JSON.stringify(HOSTILE_BODY)}
 const meta = { id: 'mm_1', seq: 1, from: { endpointId: 'me_peer', name: hostileName, deleted: false }, inReplyTo: null, bodyBytes: 10, acceptedAt: '2026-11-15T10:00:00.000Z', acknowledgedAt: null, expiresAt: null }
 const answers = {
   get_agent_identity: { endpointId: 'me_self', name: 'Self', role: 'worker', boundAt: '2026-11-15T09:00:00.000Z' },
-  list_agent_peers: { peers: [{ endpointId: 'me_peer', name: hostileName, epicId: 'ep_e', role: 'planner' }], nextAfterId: 'me_peer', hasMore: false },
+  list_agent_peers: input.role === 'artist'
+    ? { peers: [{ endpointId: 'me_studio', name: 'Asset Studio', epicId: null, role: 'artist' }], nextAfterId: null, hasMore: false }
+    : { peers: [{ endpointId: 'me_peer', name: hostileName, epicId: 'ep_e', role: 'planner' }], nextAfterId: 'me_peer', hasMore: false },
   send_agent_message: { messageId: 'mm_9', to: input.to, clientMessageId: input.clientMessageId, inReplyTo: input.inReplyTo ?? null, acceptedAt: '2026-11-15T10:01:00.000Z', duplicate: false },
   read_agent_inbox: input.throughSeq === 0
     ? { messages: [], snapshotHighWater: 0, nextCursor: input.afterSeq ?? 0, hasMore: false }
@@ -501,6 +503,16 @@ describe('Skitarii mail tools: peer filters', () => {
     expect((await tools.get('dm_agent_peers')!.execute('c', { role: 'captain' })).isError).toBe(true)
     expect((await tools.get('dm_agent_peers')!.execute('c', { epicId: 'ep e' })).isError).toBe(true)
     expect(fixtureCalls()).toHaveLength(1)
+  })
+
+  it('allows the editor tools to find an Artis peer by its recorded role', async () => {
+    const tools = toolsOver(createDmClient(realDeps()))
+    const peers = await tools.get('dm_agent_peers')!.execute('c', { role: 'artist' })
+    expect(dataOf(peers)).toEqual({
+      peers: [{ endpointId: 'me_studio', name: 'Asset Studio', epicId: null, role: 'artist' }],
+      nextAfterId: null,
+      hasMore: false
+    })
   })
 })
 

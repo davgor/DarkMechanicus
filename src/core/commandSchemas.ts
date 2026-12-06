@@ -15,7 +15,7 @@ import { KNOWLEDGE_EVENTS, type KnowledgeEvent } from './knowledge/events'
 import { repositoryName } from './repo/portable'
 import { STORAGE_MODES } from './repo/storageMode'
 import { AGENT_MAIL_LIMITS } from './services/agentMailStore'
-import { MAX_GRANT_MINUTES, MIN_GRANT_MINUTES } from './services/grants'
+import { GRANTABLE_ROLES, MAX_GRANT_MINUTES, MIN_GRANT_MINUTES } from './services/grants'
 import {
   ADOPTION_REASON_MIN,
   attachmentPurpose,
@@ -292,7 +292,7 @@ export const COMMAND_SCHEMAS = {
     layout: z.enum(['single', 'multi_repo']).optional()
   }),
   issueGrant: z.strictObject({
-    role: z.enum(['planner', 'orchestrator', 'worker', 'reviewer', 'reader']),
+    role: z.enum(GRANTABLE_ROLES),
     label: z.string().min(1).max(LIMITS.grantLabel),
     minutes: z.number().int().min(MIN_GRANT_MINUTES).max(MAX_GRANT_MINUTES).optional(),
     allowSave: z.boolean().optional(),

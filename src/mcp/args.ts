@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { CHAT_ROLES, type ChatRole } from '../shared/agents/chat'
 import type { SessionRole } from '../shared/domain/views'
 
 /** Launch options of the headless MCP process. Roles come from these flags, never from tool input. */
@@ -20,15 +21,14 @@ export const MCP_USAGE = [
   '',
   'Options:',
   '  --repo <path>   Repository root to coordinate (default: $DARKMECHANICUS_REPO, else the current directory)',
-  '  --role <role>   planner, orchestrator (default), worker, or reviewer',
+  '  --role <role>   planner, orchestrator (default), worker, reviewer, or artist',
   '  --allow-save    Let a planner save plans (orchestrators may save by default)',
   '  --no-allow-save Start without general save permission; an orchestrator can request it later',
   '  --label <text>  Name shown for this session in the desktop app (default: "<role> via MCP")',
   '  --help          Show this help'
 ].join('\n')
 
-const AGENT_ROLES: readonly SessionRole[] = ['planner', 'orchestrator', 'worker', 'reviewer']
-const DEFAULT_ROLE: SessionRole = 'orchestrator'
+const DEFAULT_ROLE: ChatRole = 'orchestrator'
 const REPO_ENV = 'DARKMECHANICUS_REPO'
 
 interface RawFlags {
@@ -107,16 +107,16 @@ function readFlags(argv: readonly string[]): RawFlags {
   return flags
 }
 
-function resolveRole(value: string | undefined): SessionRole {
+function resolveRole(value: string | undefined): ChatRole {
   if (value === undefined) {
     return DEFAULT_ROLE
   }
   if (value === 'desktop') {
     throw usageError('The desktop role is reserved for the Dark Mechanicus app and cannot be used over MCP.')
   }
-  const role = AGENT_ROLES.find((candidate) => candidate === value)
+  const role = CHAT_ROLES.find((candidate) => candidate === value)
   if (role === undefined) {
-    throw usageError(`Unknown role "${value}". Use one of: ${AGENT_ROLES.join(', ')}.`)
+    throw usageError(`Unknown role "${value}". Use one of: ${CHAT_ROLES.join(', ')}.`)
   }
   return role
 }

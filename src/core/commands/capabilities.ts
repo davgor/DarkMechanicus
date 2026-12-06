@@ -33,7 +33,7 @@ export const COMMAND_CAPABILITIES: Readonly<Record<CommandName, Capability>> = {
   browserType: 'browser.drive',
   browserPress: 'browser.drive',
   browserRead: 'browser.drive',
-  // Also requires `attachment.write`, which every holder of `browser.drive` (worker, orchestrator) has.
+  // Also requires `attachment.write`, which every holder of `browser.drive` has.
   browserScreenshot: 'browser.drive',
   // Necessary, not sufficient: main also requires the caller's live bound grant to be a live member of a cult run.
   cultStatus: 'cult.act',

@@ -31,7 +31,7 @@ import type {
   ReadAgentInboxInput,
   SendAgentMessageInput
 } from '../../shared/domain/agentMail'
-import type { ChatRole } from '../../shared/agents/chat'
+import { CHAT_ROLES, type ChatRole } from '../../shared/agents/chat'
 import type { CommandName } from '../../shared/domain/api'
 import type { GrantableRole, SessionRole } from '../../shared/domain/views'
 import { type Capability, requireCapability, type SessionContext } from '../authz'
@@ -67,7 +67,7 @@ import {
 import { assertGrantUsable } from './grants'
 
 /** The hosted roles whose grants a mailbox can be bound to. A reader observes; it has no mailbox. */
-const MAILBOX_ROLES: readonly GrantableRole[] = ['planner', 'orchestrator', 'worker', 'reviewer']
+const MAILBOX_ROLES: readonly GrantableRole[] = CHAT_ROLES
 
 /** The commands a restricted mailbox-poll session may run; anything else is refused before it is dispatched. */
 export const MAIL_POLL_COMMANDS: readonly CommandName[] = ['getAgentMailStatus', 'getAgentIdentity']
