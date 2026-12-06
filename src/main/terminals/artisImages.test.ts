@@ -28,10 +28,12 @@ afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
 async function drafts(cwds = new Set<string>()) {
   return generateArtisConcepts(root, asset, prompts, {
-    prepare: async () => async ({ cwd, output, index }) => {
-      cwds.add(cwd)
-      await writeFile(output, fixture(index + 1))
-      return { engine: 'fixture', seed: 42 + index }
+    generator: {
+      prepare: async () => async ({ cwd, output, index }) => {
+        cwds.add(cwd)
+        await writeFile(output, fixture(index + 1))
+        return { engine: 'fixture', seed: 42 + index }
+      }
     }
   })
 }
@@ -75,6 +77,9 @@ describe('Artis concept and reviewed turnaround handoff', () => {
       expect(output.referenceSha256).toBe(review.selected.sha256)
     }
   })
+})
+
+describe('Artis handoff refusal', () => {
 
   it('rejects missing and duplicate views, and a changed or failed visual review, without publishing turnaround files', async () => {
     const review = await reviewBundle()
@@ -100,7 +105,7 @@ describe('Artis concept and reviewed turnaround handoff', () => {
   })
 
   it('refuses path traversal and a redirected staging tree', async () => {
-    await expect(generateArtisConcepts(root, '../escaped', prompts, { prepare: async () => { throw Error('must not launch') } })).rejects.toThrow(/asset name/i)
+    await expect(generateArtisConcepts(root, '../escaped', prompts, { generator: { prepare: async () => { throw Error('must not launch') } } })).rejects.toThrow(/asset name/i)
     await symlink(root, join(root, 'ArtStaging'), 'junction')
     await expect(drafts()).rejects.toThrow(/not a real directory/i)
   })

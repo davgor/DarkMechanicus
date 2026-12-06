@@ -35,6 +35,7 @@ type Handler = (event: unknown, ctx: OmpContext) => unknown
 export interface OmpApi extends MailApi {
   registerTool?: (tool: MailToolDefinition | ArtisToolDefinition) => void
   on: (event: string, handler: Handler) => void
+  getActiveTools?: () => string[]
   setActiveTools: (names: string[]) => Promise<void>
   /** OMP's package exports; `settings` is the scope its setting handles read. */
   pi?: { settings?: unknown }
@@ -113,14 +114,17 @@ function isSummonedArtis(ctx: OmpContext): boolean {
 }
 
 /** Registers the extension's handlers; `lookup` and `timers` are OMP's and the process's own unless a test gives them. */
-export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCESS_TIMERS): Skitarii {
-  const artisTools = attachArtisImageTools(pi) ? ['read', 'write', ...ARTIS_IMAGE_TOOLS] : ['read', 'write']
+export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCESS_TIMERS, confirmStudio?: () => Promise<boolean>): Skitarii {
+  const artisTools = ['read', 'write']
+  let studio = false
+  let imageToolsRegistered = false
+  const reviewerFor = (ctx: OmpContext) => isSummonedArtis(ctx) ? 'magos' : ctx.agent?.kind === 'main' && studio ? 'person' : undefined
   // OMP frontmatter restricts built-ins, not inherited extension/MCP tools. Do not expose
   // the parent's DM dispatcher or a tool that can execute commands with the parent's grant.
   pi.on('tool_call', (event, ctx) => {
     if (!isSummonedArtis(ctx)) return
     const { toolName } = event as { toolName: string }
-    if (!artisTools.includes(toolName)) {
+    if (!artisTools.includes(toolName) && !(imageToolsRegistered && ARTIS_IMAGE_TOOLS.some(name => name === toolName))) {
       return { block: true, reason: 'Summoned Artis must return questions to the Magos.' }
     }
   })
@@ -130,8 +134,18 @@ export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCE
   }
   pi.on('before_provider_request', resumeFromCompaction)
   pi.on('session_start', (_event, ctx) => {
-    if (isSummonedArtis(ctx)) return pi.setActiveTools(artisTools)
+    if (isSummonedArtis(ctx)) {
+      imageToolsRegistered ||= attachArtisImageTools(pi, reviewerFor)
+      return pi.setActiveTools(imageToolsRegistered ? [...artisTools, ...ARTIS_IMAGE_TOOLS] : artisTools)
+    }
     if (ctx.hasUI) skitarii.start(ctx.ui, ctx.cwd, isResumed(ctx))
+    if (ctx.agent?.kind !== 'main' || !confirmStudio || !pi.getActiveTools) return
+    return confirmStudio().then(async (confirmed) => {
+      studio = confirmed
+      if (!studio) return
+      imageToolsRegistered ||= attachArtisImageTools(pi, reviewerFor)
+      if (imageToolsRegistered) await pi.setActiveTools([...new Set([...pi.getActiveTools!(), ...ARTIS_IMAGE_TOOLS])])
+    })
   })
   pi.on('agent_start', withUi((ctx) => skitarii.workStarted(ctx.ui)))
   pi.on('turn_start', withUi((ctx) => skitarii.turnStarted(ctx.ui)))
@@ -156,10 +170,19 @@ export async function cultMembership(deps: Pick<DmClientDeps, 'env' | 'readFile'
   return role === undefined || gate === null ? undefined : { role, gate }
 }
 
+function studioConfirmation(deps: DmClientDeps, client: DmClient) {
+  if (!deps.env[DM_CLIENT_DESCRIPTOR_ENV] || !deps.env.DM_SESSION_TOKEN) return undefined
+  // The desktop's live grant, not the model, prompt or chat label, identifies a top-level studio.
+  return async () => {
+    const result = await client.run('get_capabilities', {}, undefined, { lifetimeMs: 5_000 })
+    return result.ok && (result.data as { role?: unknown } | null)?.role === 'artist'
+  }
+}
+
 export default async function skitariiExtension(pi: OmpApi): Promise<void> {
-  attach(pi, await ompLookup())
   const deps = nodeDmClientDeps()
   const client = createDmClient(deps)
+  attach(pi, await ompLookup(), PROCESS_TIMERS, studioConfirmation(deps, client))
   const world = await worldMailClients(deps)
   const cult = world === null ? await cultMembership(deps) : undefined
   // The watcher stops before the client cancels its children, so a cancelled poll is dropped, not shown as a failure.

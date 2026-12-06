@@ -324,32 +324,58 @@ describe('summoned Artis tool access', () => {
     }
     for (const toolName of ['read', 'write']) expect(call({ toolName }, artis)).toBeUndefined()
   })
+})
 
-  it('activates the two scoped image operations in Artis and denies delegated calls from other workers', async () => {
-    const { pi, handlers, setActiveTools } = fakePi()
-    const registered: Parameters<NonNullable<OmpApi['registerTool']>>[0][] = []
-    pi.registerTool = (tool) => { registered.push(tool) }
-    pi.typebox = { Type: {
-      Object: (properties) => ({ properties }),
-      String: (options) => ({ type: 'string', ...options }),
-      Integer: (options) => ({ type: 'integer', ...options }),
-      Boolean: (options) => ({ type: 'boolean', ...options }),
-      Array: (items, options) => ({ type: 'array', items, ...options }),
-      Optional: (schema) => schema
-    } }
-    attach(pi, null, fakeTimers())
-    const artis = { ui: fakeUi(), hasUI: false, cwd: '/forge', agent: { kind: 'sub', name: 'skitarii-artis' } }
-    await handlers.get('session_start')!({}, artis)
-    expect(setActiveTools.mock.calls).toEqual([[['read', 'write', 'artis_generate_concepts', 'artis_import_turnaround']]])
-    const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
-    const other = { ...artis, agent: { kind: 'sub', name: 'other-worker' } }
-    await expect(importer.execute('tool', { asset: 'lantern' }, undefined, undefined, other)).resolves.toMatchObject({
+function imageHost(confirmStudio: () => Promise<boolean>) {
+  const { pi, handlers, setActiveTools } = fakePi()
+  const registered: Parameters<NonNullable<OmpApi['registerTool']>>[0][] = []
+  pi.registerTool = tool => { registered.push(tool) }
+  pi.getActiveTools = () => ['read', 'ask']
+  pi.typebox = { Type: {
+    Object: properties => ({ properties }),
+    String: options => ({ type: 'string', ...options }),
+    Integer: options => ({ type: 'integer', ...options }),
+    Boolean: options => ({ type: 'boolean', ...options }),
+    Array: (items, options) => ({ type: 'array', items, ...options }),
+    Optional: schema => schema
+  } }
+  attach(pi, null, fakeTimers(), confirmStudio)
+  return { registered, start: handlers.get('session_start')!, setActiveTools }
+}
+
+const IMAGE_CONTEXT = { ui: fakeUi(), hasUI: false, cwd: '/forge' }
+const ORDINARY_OMP = { ...IMAGE_CONTEXT, agent: { kind: 'main', name: 'main' } }
+const OTHER_TASK = { ...IMAGE_CONTEXT, agent: { kind: 'sub', name: 'task' } }
+const ARTIS_TASK = { ...IMAGE_CONTEXT, agent: { kind: 'sub', name: 'skitarii-artis' } }
+
+it('registers and activates image tools for the Artis child, not the ordinary host or its other tasks', async () => {
+  const { registered, start, setActiveTools } = imageHost(async () => false)
+  await start({}, ORDINARY_OMP)
+  await start({}, OTHER_TASK)
+  expect(registered).toHaveLength(0)
+  expect(setActiveTools).not.toHaveBeenCalled()
+  await start({}, ARTIS_TASK)
+  expect(setActiveTools).toHaveBeenCalledWith(['read', 'write', 'artis_generate_concepts', 'artis_import_turnaround'])
+  const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
+  for (const caller of [ORDINARY_OMP, OTHER_TASK, IMAGE_CONTEXT]) {
+    await expect(importer.execute('tool', { asset: 'lantern' }, undefined, undefined, caller)).resolves.toMatchObject({
       isError: true, content: [{ text: expect.stringContaining('delegated Artis task') }]
     })
-    await expect(importer.execute('tool', { asset: '../not-staging' }, undefined, undefined, artis)).resolves.toMatchObject({
-      isError: true, content: [{ text: expect.stringContaining('Invalid Artis asset name') }]
-    })
-    expect(handlers.get('tool_call')!({ toolName: 'bash' }, artis)).toMatchObject({ block: true })
+  }
+  await expect(importer.execute('tool', { asset: '../not-staging' }, undefined, undefined, ARTIS_TASK)).resolves.toMatchObject({
+    isError: true, content: [{ text: expect.stringContaining('Invalid Artis asset name') }]
+  })
+})
+
+it('adds image tools to the confirmed studio without removing the person-facing question tool', async () => {
+  const { registered, start, setActiveTools } = imageHost(async () => true)
+  await start({}, OTHER_TASK)
+  expect(registered).toHaveLength(0)
+  await start({}, ORDINARY_OMP)
+  expect(setActiveTools).toHaveBeenCalledWith(['read', 'ask', 'artis_generate_concepts', 'artis_import_turnaround'])
+  const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
+  await expect(importer.execute('tool', { asset: '../not-staging' }, undefined, undefined, ORDINARY_OMP)).resolves.toMatchObject({
+    isError: true, content: [{ text: expect.stringContaining('Invalid Artis asset name') }]
   })
 })
 

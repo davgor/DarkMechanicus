@@ -11,7 +11,7 @@ const PNG = Buffer.from('89504e470d0a1a0a', 'hex')
 const IEND = Buffer.from('0000000049454e44ae426082', 'hex')
 const MAX_INPUT = 10 * 1024 * 1024
 
-export type ReviewingParty = 'person' | 'magos'
+type ReviewingParty = 'person' | 'magos'
 export interface ArtisDraftGenerator {
   prepare(signal?: AbortSignal): Promise<(input: {
     cwd: string; promptFile: string; output: string; index: number
@@ -46,14 +46,19 @@ async function localFile(file: string) {
   return readFile(file)
 }
 
-function pngInfo(bytes: Buffer) {
+function pngDimensions(bytes: Buffer) {
   if (bytes.length < 45 || !bytes.subarray(0, 8).equals(PNG) || bytes.readUInt32BE(8) !== 13 ||
     bytes.toString('ascii', 12, 16) !== 'IHDR' || !bytes.subarray(-12).equals(IEND)) {
     throw new Error('Expected a complete PNG image')
   }
   const width = bytes.readUInt32BE(16)
   const height = bytes.readUInt32BE(20)
-  if (width < 1 || height < 1 || width > 8000 || height > 8000) throw new Error('Invalid PNG dimensions')
+  if (Math.min(width, height) < 1 || Math.max(width, height) > 8000) throw new Error('Invalid PNG dimensions')
+  return { width, height }
+}
+
+function pngInfo(bytes: Buffer) {
+  const dimensions = pngDimensions(bytes)
   let hasImageData = false
   let c2pa = false
   for (let offset = 8; offset < bytes.length;) {
@@ -67,7 +72,7 @@ function pngInfo(bytes: Buffer) {
     offset = end
   }
   if (!hasImageData) throw new Error('PNG has no image data')
-  return { width, height, bytes: bytes.length, c2pa, sha256: digest(bytes) }
+  return { ...dimensions, bytes: bytes.length, c2pa, sha256: digest(bytes) }
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -131,8 +136,8 @@ async function history(dir: string) {
   return saved.runs.map(object)
 }
 
-async function publish<T extends { runId: string }>(dir: string, kind: 'concepts' | 'turnaround', pending: Map<string, Buffer>, runs: unknown[], run: T): Promise<T> {
-  const target = await localDirectory(join(dir, kind), true)
+async function publish<T extends { runId: string; origin: 'generated' | 'supplied' }>(dir: string, pending: Map<string, Buffer>, runs: unknown[], run: T): Promise<T> {
+  const target = await localDirectory(join(dir, run.origin === 'generated' ? 'concepts' : 'turnaround'), true)
   const pendingDir = await mkdtemp(join(target, '.pending-'))
   const dest = join(target, run.runId)
   const journal = join(dir, `.provenance-${run.runId}.json`)
@@ -151,7 +156,9 @@ async function publish<T extends { runId: string }>(dir: string, kind: 'concepts
   return run
 }
 
-export async function generateArtisConcepts(cwd: string, asset: string, prompts: string[], generator: ArtisDraftGenerator, signal?: AbortSignal) {
+export async function generateArtisConcepts(
+  cwd: string, asset: string, prompts: string[], { generator, signal }: { generator: ArtisDraftGenerator; signal?: AbortSignal }
+) {
   if (prompts.length !== 3 || prompts.some(prompt => !prompt.trim() || prompt.length > 4000 || prompt.includes('\0'))) {
     throw new Error('Provide three concept prompts of 1–4000 characters each')
   }
@@ -179,7 +186,7 @@ export async function generateArtisConcepts(cwd: string, asset: string, prompts:
         pending.set(name, bytes)
         outputs.push({ runId, file: `concepts/${runId}/${name}`, ...info, prompt, promptSha256: digest(prompt), generator: generatorInfo })
       }
-      return await publish(dir, 'concepts', pending, runs, { runId, origin: 'generated' as const, time: new Date().toISOString(), outputs })
+      return await publish(dir, pending, runs, { runId, origin: 'generated' as const, time: new Date().toISOString(), outputs })
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
@@ -216,7 +223,7 @@ export async function importArtisTurnaround(cwd: string, asset: string, party: R
       pending.set(name, bytes)
       outputs.push({ view, file: `turnaround/${runId}/${name}`, sourceFile: `supplied/${name}`, ...info, referenceSha256: selected.sha256 })
     }
-    return publish(dir, 'turnaround', pending, runs, {
+    return publish(dir, pending, runs, {
       runId, origin: 'supplied' as const, time: new Date().toISOString(),
       selected, reviewer, source, reviewSha256: digest(reviewBytes), views, outputs
     })
