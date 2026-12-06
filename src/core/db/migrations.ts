@@ -3,13 +3,15 @@ import { redactedJson } from '../storedSecrets'
 import type { Db } from './database'
 
 /** Highest schema version this build understands. Newer databases are refused, never downgraded. */
-export const SCHEMA_VERSION = 42
+export const SCHEMA_VERSION = 43
 
 export interface Migration {
   version: number
   sql: string
   /** Rewrites rows after `sql` ran, in the same transaction, where SQL alone cannot express the change. */
   data?: (db: Db) => void
+  /** A table rebuild with inbound references requires SQLite's foreign-key checks to be deferred until the rebuild is complete. */
+  rebuildsReferencedTables?: boolean
 }
 
 const V1 = `
@@ -1384,6 +1386,82 @@ CREATE INDEX attachments_owner ON attachments(owner_kind, owner_id);
 `
 // ─── End DM-1137 ───
 
+/** V43 preserves existing identities and admits the restricted Artis role. */
+const V43 = `
+CREATE TABLE sessions_v43 (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('desktop','planner','orchestrator','worker','reviewer','artist','reader')),
+  label TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL,
+  transport TEXT NOT NULL,
+  pid INTEGER,
+  grant_id TEXT,
+  started_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  ended_at TEXT,
+  launch_capabilities_json TEXT NOT NULL DEFAULT '[]'
+);
+INSERT INTO sessions_v43 SELECT id, role, label, capabilities_json, transport, pid, grant_id, started_at,
+  last_seen_at, ended_at, launch_capabilities_json FROM sessions;
+DROP TABLE sessions;
+ALTER TABLE sessions_v43 RENAME TO sessions;
+
+CREATE TABLE grants_v43 (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('planner','orchestrator','worker','reviewer','artist','reader')),
+  allow_save INTEGER NOT NULL DEFAULT 0,
+  label TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  machine_id TEXT NOT NULL,
+  issued_by_session TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  last_used_at TEXT,
+  run_save INTEGER NOT NULL DEFAULT 1 CHECK (run_save IN (0, 1))
+);
+INSERT INTO grants_v43 SELECT id, role, allow_save, label, token_hash, machine_id, issued_by_session,
+  created_at, expires_at, revoked_at, last_used_at, run_save FROM grants;
+DROP TABLE grants;
+ALTER TABLE grants_v43 RENAME TO grants;
+CREATE INDEX grants_active ON grants(revoked_at, expires_at);
+
+CREATE TABLE comments_v43 (
+  id TEXT PRIMARY KEY,
+  epic_id TEXT NOT NULL REFERENCES epics(id),
+  ticket_id TEXT,
+  body TEXT NOT NULL,
+  author_role TEXT NOT NULL CHECK (author_role IN ('desktop','planner','orchestrator','worker','reviewer','artist')),
+  author_label TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+INSERT INTO comments_v43 SELECT id, epic_id, ticket_id, body, author_role, author_label, created_at FROM comments;
+DROP TABLE comments;
+ALTER TABLE comments_v43 RENAME TO comments;
+CREATE INDEX comments_epic_ticket ON comments(epic_id, ticket_id, created_at);
+
+CREATE TABLE agent_mail_endpoints_v43 (
+  id TEXT PRIMARY KEY,
+  machine_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('open','suspended','deleting','deleted')),
+  last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
+  human_seen_seq INTEGER NOT NULL DEFAULT 0 CHECK (human_seen_seq >= 0 AND human_seen_seq <= last_seq),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleting_at TEXT,
+  deleted_at TEXT,
+  epic_id TEXT,
+  chat_role TEXT CHECK (chat_role IN ('planner','orchestrator','worker','reviewer','artist')),
+  UNIQUE (machine_id, chat_id)
+);
+INSERT INTO agent_mail_endpoints_v43 SELECT id, machine_id, chat_id, name, state, last_seq, human_seen_seq,
+  created_at, updated_at, deleting_at, deleted_at, epic_id, chat_role FROM agent_mail_endpoints;
+DROP TABLE agent_mail_endpoints;
+ALTER TABLE agent_mail_endpoints_v43 RENAME TO agent_mail_endpoints;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
@@ -1439,7 +1517,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 39, sql: V39 },
   { version: 40, sql: V40 },
   { version: 41, sql: V41 },
-  { version: 42, sql: V42 }
+  { version: 42, sql: V42 },
+  { version: 43, sql: V43, rebuildsReferencedTables: true }
 ]
 
 export function readSchemaVersion(db: Db): number {
@@ -1453,9 +1532,22 @@ export function readSchemaVersion(db: Db): number {
  */
 export function migrate(db: Db, migrations: Migration[] = MIGRATIONS): { from: number; to: number } {
   const target = migrations.reduce((max, migration) => Math.max(max, migration.version), 0)
-  if (readSchemaVersion(db) === target) {
+  const observed = readSchemaVersion(db)
+  if (observed === target) {
     return { from: target, to: target }
   }
+  // Disabling outside the transaction avoids implicit ON DELETE actions while replacing parent tables.
+  const rebuild = migrations.some(migration => migration.version > observed && migration.rebuildsReferencedTables)
+  const disableKeys = rebuild && db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys === 1
+  if (disableKeys) db.exec('PRAGMA foreign_keys = OFF')
+  try {
+    return migrateLocked(db, migrations, target)
+  } finally {
+    if (disableKeys) db.exec('PRAGMA foreign_keys = ON')
+  }
+}
+
+function migrateLocked(db: Db, migrations: Migration[], target: number): { from: number; to: number } {
   return db.tx(() => {
     const from = readSchemaVersion(db)
     if (from > target) {
@@ -1465,11 +1557,16 @@ export function migrate(db: Db, migrations: Migration[] = MIGRATIONS): { from: n
         { found: from, supported: target }
       )
     }
+    let rebuilt = false
     for (const migration of migrations) {
       if (migration.version > from) {
         db.exec(migration.sql)
         migration.data?.(db)
+        if (migration.rebuildsReferencedTables) rebuilt = true
       }
+    }
+    if (rebuilt && db.get('PRAGMA foreign_key_check') !== undefined) {
+      fail('incompatible_schema', 'The schema upgrade found broken database references and was rolled back.')
     }
     if (target !== from) {
       db.exec(`PRAGMA user_version = ${target}`)

@@ -104,7 +104,7 @@ function conversationGuidance(conversation: ConversationTarget): string {
 /** The guidance for what the chat is for: Skitarii mail, the run it orchestrates, the epic it transfers, the card it carries, its cult rules. */
 function taskGuidance(options: InstructionOptions): string[] {
   return [
-    ...(options.skitariiMail === true ? [skitariiMailGuidance()] : []),
+    ...(options.skitariiMail === true ? [skitariiMailGuidance(options.role)] : []),
     ...(options.skitariiMail === true && options.forgeWorld === true ? ['## Forge World mail\n\nThis chat has one local mailbox per available member project. Native dm_agent_identity and dm_agent_peers list them with project names. Set the project argument on dm_message_send, dm_inbox_read, dm_inbox_ack and dm_call to select that member. Inbox sequence cursors and message ids belong to their project; retain the project when replying or acknowledging. A project selector never adds a grant. Read get_project for the chosen member before planning or delivering work.'] : []),
     ...(options.orchestratesRun ? [orchestratorGuidance()] : []),
     ...(options.transferEpicId === undefined ? [] : [transferGuidance(options.transferEpicId)]),

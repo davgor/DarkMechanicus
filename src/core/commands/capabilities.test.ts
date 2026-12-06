@@ -275,6 +275,7 @@ const SESSIONS: Session[] = [
   { role: 'orchestrator', allowSave: true },
   { role: 'worker', allowSave: true },
   { role: 'reviewer', allowSave: false },
+  { role: 'artist', allowSave: true },
   // The authority every ungranted `dm` invocation runs with, so it belongs in the matrix too.
   { role: 'reader', allowSave: true }
 ]

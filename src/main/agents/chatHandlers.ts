@@ -24,6 +24,7 @@ import type {
   ConversationStateResult,
   KickBackKanbanCardResult,
   SendConversationResult,
+  StartArtisResult,
   StartKanbanCardResult,
   StartOrchestratorResult,
   StartPlannerResult,
@@ -119,6 +120,13 @@ const kickBackKanbanCardSchema = z.strictObject({ folder: folderSchema, cardId: 
 const renameSchema = z.strictObject({ ...refShape, title: z.string().trim().min(1).max(LIMITS.title) })
 const epicIdSchema = stableId.regex(/^ep_/)
 const startPlannerSchema = z.strictObject({ folder: folderSchema, epicId: epicIdSchema, model: modelSchema.nullable().optional(), thinking: thinkingSchema })
+const startArtisSchema = z.strictObject({
+  folder: folderSchema,
+  agent: agentIdSchema,
+  model: modelSchema.nullable().optional(),
+  thinking: thinkingSchema,
+  brief: firstPromptSchema
+})
 const ticketIdSchema = stableId.regex(/^tk_/)
 const conversationTargetSchema = z.union([
   z.strictObject({ epicId: epicIdSchema, ticketId: ticketIdSchema.optional() }),
@@ -199,6 +207,7 @@ export interface ChatHandlers {
   startOrchestrator(request: unknown): Promise<CommandResult<StartOrchestratorResult>>
   startTransferChat(request: unknown): Promise<CommandResult<StartTransferChatResult>>
   startPlanner(request: unknown): Promise<CommandResult<StartPlannerResult>>
+  startArtis(request: unknown): Promise<CommandResult<StartArtisResult>>
   startKanbanCard(request: unknown): Promise<CommandResult<StartKanbanCardResult>>
   kickBackKanbanCard(request: unknown): Promise<CommandResult<KickBackKanbanCardResult>>
   sendConversationMessage(request: unknown): Promise<CommandResult<SendConversationResult>>
@@ -314,6 +323,42 @@ async function startPlanner(deps: ChatHandlerDeps, input: unknown): Promise<Star
     chatsChanged(deps, { folder: started.chat.folder, id: started.chat.id })
   }
   return started
+}
+
+async function startArtis(deps: ChatHandlerDeps, input: unknown): Promise<StartArtisResult> {
+  const request = parseInput(startArtisSchema, input, 'Artis studio request')
+  connectedAgent(deps.agents, request.agent)
+  const folder = chatFolder(deps, request.folder)
+  await checkModelChoice(deps, request.agent, request)
+  const chat = await deps.chats.createChat({
+    folder,
+    agent: request.agent,
+    model: request.model ?? null,
+    ...(request.thinking == null ? {} : { thinking: request.thinking }),
+    role: 'artist',
+    allowSave: false,
+    title: 'Artis'
+  })
+  const kickoff = [
+    'Open the Artis studio. Follow the artis-brief guide (resources/skitarii/extension/skills/artis-brief/SKILL.md in Dark Mechanicus).',
+    'Use the brief workflow, not the summoned agent’s Magos handoff: ask the person here for any missing decisions.',
+    ...(request.brief === undefined ? [] : ['', 'Brief from the person:', request.brief])
+  ].join('\n')
+  const problem = await startChatOnSurface({
+    terminals: deps.terminals,
+    agentChats: deps.agentChats,
+    ...(deps.onUnexpectedError === undefined ? {} : { onError: deps.onUnexpectedError })
+  }, chat, kickoff)
+  if (problem !== null) {
+    try {
+      await deps.chats.deleteChat(chat)
+      return { chat: null, problem }
+    } catch (error) {
+      reportUnexpected(deps, error)
+    }
+  }
+  chatsChanged(deps, chat)
+  return { chat, problem }
 }
 
 /** Validates the request, the agent and the folder before the card is played; see `startKanbanCard` for what happens after. */
@@ -710,6 +755,7 @@ export function createChatHandlers(options: ChatHandlerOptions): ChatHandlers {
     startOrchestrator: (input) => answer(deps, () => startOrchestrator(deps, input)),
     startTransferChat: (input) => answer(deps, () => startTransfer(deps, input)),
     startPlanner: (input) => answer(deps, () => startPlanner(deps, input)),
+    startArtis: (input) => answer(deps, () => startArtis(deps, input)),
     startKanbanCard: (input) => answer(deps, () => startCard(deps, input)),
     kickBackKanbanCard: (input) => answer(deps, () => kickBackCard(deps, input)),
     sendConversationMessage: (input) => answer(deps, () => sendConversationMessage(deps, input)),

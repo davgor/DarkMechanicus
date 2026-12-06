@@ -709,6 +709,14 @@ describe('buildCommentRecord', () => {
     })
   })
 
+  it('exports and reopens a comment with an Artis author', () => {
+    const db = createTestDb()
+    insertEpic(db, { id: EPIC })
+    insertComment(db, { id: COMMENT_ID, epicId: EPIC, role: 'artist', label: 'Artis' })
+    const bytes = JSON.stringify(buildCommentRecord(db, COMMENT_ID))
+    expect(commentRecord.parse(JSON.parse(bytes)).author).toEqual({ role: 'artist', label: 'Artis' })
+  })
+
   it('reads a comment row in record shape without validating it', () => {
     const db = createTestDb()
     insertEpic(db, { id: EPIC })

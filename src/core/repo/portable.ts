@@ -6,6 +6,7 @@
 import { appliedStandards, encodeStandards, readStandards } from '../services/workStandards'
 import { storedDeliveryPolicy } from '../deliveryPolicySchema'
 import { z } from 'zod'
+import { CHAT_ROLES } from '../../shared/agents/chat'
 import { REASONING_EFFORTS, TICKET_PRIORITIES, TICKET_SIZES } from '../../shared/domain/bundle'
 import { KANBAN_EDITABLE_FIELDS } from '../../shared/domain/kanban'
 import { TIER_VERDICTS } from '../../shared/domain/retro'
@@ -607,7 +608,7 @@ const RUN_UNIQUENESS: { what: string; path: string; keys: (record: RunHistorySha
   }
 ]
 
-const SESSION_ROLES = ['desktop', 'planner', 'orchestrator', 'worker', 'reviewer'] as const satisfies readonly SessionRole[]
+const SESSION_ROLES = ['desktop', ...CHAT_ROLES] as const satisfies readonly SessionRole[]
 
 /**
  * One immutable file per comment (`epics/<epicId>/comments/<commentId>.json`), so concurrent writers

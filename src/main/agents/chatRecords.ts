@@ -133,7 +133,7 @@ function newChat(request: NewChatRequest): NewChat {
   const input = {
     ...request,
     model: request.model ?? null,
-    allowSave: request.allowSave ?? true,
+    allowSave: request.role === 'artist' ? false : (request.allowSave ?? true),
     ...(request.firstPrompt === undefined ? {} : { firstPromptDelivery: 'pending' as const })
   }
   const naming =

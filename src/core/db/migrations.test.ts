@@ -2022,7 +2022,6 @@ describe('schema v42 document attachments', () => {
     expect(before).toHaveLength(2)
 
     expect(migrate(db)).toEqual({ from: 41, to: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(42)
     expect(db.all(`SELECT ${columns} FROM attachments ORDER BY id`)).toEqual(before)
     expect(objectNames(db, 'index')).toContain('attachments_owner')
     expect(schemaOf(db)).toEqual(schemaOf(migratedDb()))
@@ -2049,5 +2048,36 @@ describe('schema v42 document attachments', () => {
     expect(refused({ id: 'im6', mime: 'image/png', width: 0, height: 4 })).toThrow(/CHECK constraint failed/)
     expect(db.all('SELECT id FROM attachments')).toEqual([])
   })
+})
+
+it('upgrades a v42 database without losing grants, session references or mail bindings', () => {
+  const db = freshDb()
+  migrate(db, MIGRATIONS.filter(({ version }) => version <= 42))
+  db.exec(`
+    INSERT INTO grants (id, role, label, token_hash, machine_id, created_at, expires_at, run_save)
+      VALUES ('old', 'worker', 'Previous worker', 'hash', 'machine', 'created', 'expires', 0);
+    INSERT INTO sessions (id, role, label, capabilities_json, transport, started_at, last_seen_at, grant_id)
+      VALUES ('session', 'worker', 'Previous worker', '[]', 'cli', 'created', 'created', 'old');
+    INSERT INTO save_permission_requests (id, session_id, grant_id, machine_id, requester_label, reason, status, requested_at)
+      VALUES ('request', 'session', 'old', 'machine', 'Previous worker', 'test', 'pending', 'created');
+    INSERT INTO agent_mail_endpoints (id, machine_id, chat_id, name, state, created_at, updated_at, chat_role)
+      VALUES ('mailbox', 'machine', 'chat1', 'Previous worker', 'open', 'created', 'created', 'worker');
+    INSERT INTO agent_mail_bindings (grant_id, endpoint_id, machine_id, canonical_folder, bound_at)
+      VALUES ('old', 'mailbox', 'machine', 'repo', 'created');
+  `)
+  expect(migrate(db)).toEqual({ from: 42, to: SCHEMA_VERSION })
+  expect(db.get(`SELECT grants.role, grants.run_save, sessions.transport
+    FROM save_permission_requests AS request JOIN grants ON grants.id = request.grant_id
+    JOIN sessions ON sessions.id = request.session_id`)).toEqual({ role: 'worker', run_save: 0, transport: 'cli' })
+  expect(db.get(`SELECT chat_role FROM agent_mail_bindings JOIN agent_mail_endpoints
+    ON agent_mail_endpoints.id = endpoint_id WHERE grant_id = 'old'`)).toEqual({ chat_role: 'worker' })
+  db.exec(`
+    UPDATE grants SET role = 'artist' WHERE id = 'old';
+    UPDATE sessions SET role = 'artist' WHERE id = 'session';
+    UPDATE agent_mail_endpoints SET chat_role = 'artist' WHERE id = 'mailbox';
+  `)
+  expect(db.get(`SELECT role FROM grants WHERE id = 'old'`)).toEqual({ role: 'artist' })
+  expect(() => db.exec(`UPDATE agent_mail_endpoints SET chat_role = 'desktop'`)).toThrow(/CHECK constraint failed/)
+  expect(() => db.exec(`DELETE FROM grants WHERE id = 'old'`)).toThrow(/FOREIGN KEY constraint failed/)
 })
 // ─── End DM-1137 ───

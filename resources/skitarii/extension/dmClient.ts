@@ -84,12 +84,12 @@ interface DmMailWindow {
 export interface DmMailIdentity {
   endpointId: string
   name: string
-  role: 'desktop' | 'planner' | 'orchestrator' | 'worker' | 'reviewer' | 'reader'
+  role: 'desktop' | DmChatRole | 'reader'
   boundAt: string
 }
 
 /** A chat's Dark Mechanicus roles, as the desktop records them for a peer. */
-export const DM_CHAT_ROLES = ['planner', 'orchestrator', 'worker', 'reviewer'] as const
+export const DM_CHAT_ROLES = ['planner', 'orchestrator', 'worker', 'reviewer', 'artist'] as const
 type DmChatRole = (typeof DM_CHAT_ROLES)[number]
 
 export interface DmMailPeersPage {

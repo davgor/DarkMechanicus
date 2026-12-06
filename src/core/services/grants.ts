@@ -18,6 +18,7 @@
  * than indistinguishable from ordinary use.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { CHAT_ROLES } from '../../shared/agents/chat'
 import type { GrantableRole, GrantView } from '../../shared/domain/views'
 import { type Capability, capabilitiesForRole, HUMAN_ONLY_CAPABILITIES, requireCapability } from '../authz'
 import type { Clock } from '../clock'
@@ -27,7 +28,7 @@ import { bool } from '../db/database'
 import { fail } from '../errors'
 
 /** Roles a person may delegate. `desktop` is never one of them: it is the person's own seat. */
-export const GRANTABLE_ROLES: readonly GrantableRole[] = ['planner', 'orchestrator', 'worker', 'reviewer', 'reader']
+export const GRANTABLE_ROLES = [...CHAT_ROLES, 'reader'] as const satisfies readonly GrantableRole[]
 
 export const MIN_GRANT_MINUTES = 5
 export const MAX_GRANT_MINUTES = 7 * 24 * 60

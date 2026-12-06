@@ -227,8 +227,8 @@ describe('chatRecordSchema', () => {
     expect(chatRecordSchema.safeParse({ ...record, role: 'janitor' }).success).toBe(false)
   })
 
-  it('accepts all four Dark Mechanicus roles, and only planner and orchestrator may save plans', () => {
-    expect(CHAT_ROLES).toEqual(['planner', 'orchestrator', 'worker', 'reviewer'])
+  it('accepts every stored chat role, and only planner and orchestrator may save plans', () => {
+    expect(CHAT_ROLES).toEqual(['planner', 'orchestrator', 'worker', 'reviewer', 'artist'])
     for (const role of CHAT_ROLES) {
       expect(chatRecordSchema.safeParse({ ...record, role }).success).toBe(true)
     }

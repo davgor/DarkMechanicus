@@ -252,7 +252,8 @@ const ROLE_CAPABILITIES: Record<SessionRole, Capability[]> = {
     // A cult's acolytes hold worker grants.
     'cult.act'
   ],
-  reviewer: ['read', 'chat.name', 'human.ask', 'attempt.review', 'comment.write', 'attachment.write', 'metrics.report_run', 'mail.use']
+  reviewer: ['read', 'chat.name', 'human.ask', 'attempt.review', 'comment.write', 'attachment.write', 'metrics.report_run', 'mail.use'],
+  artist: ['read', 'chat.name', 'human.ask', 'comment.write', 'attachment.write', 'mail.use', 'browser.drive']
 }
 
 interface RoleOptions {

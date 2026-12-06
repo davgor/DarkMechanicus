@@ -41,6 +41,8 @@ import type {
   KickBackKanbanCardResult,
   SendConversationRequest,
   SendConversationResult,
+  StartArtisRequest,
+  StartArtisResult,
   StartKanbanCardRequest,
   StartKanbanCardResult,
   StartOrchestratorRequest,
@@ -68,6 +70,7 @@ type Method =
   | 'startOrchestrator'
   | 'startTransferChat'
   | 'startPlanner'
+  | 'startArtis'
   | 'startKanbanCard'
   | 'kickBackKanbanCard'
   | 'sendConversationMessage'
@@ -209,6 +212,27 @@ export class FakeChats implements ChatsApi {
       this.chats.push(chat)
       this.changed(chat)
       return { ok: true, data: chat }
+    })
+  }
+
+  startArtis(request: StartArtisRequest): Promise<CommandResult<StartArtisResult>> {
+    return this.call<StartArtisResult>('startArtis', [request], () => {
+      this.created += 1
+      const chat = chatRecord({
+        id: `chat_new_${this.created}`,
+        folder: request.folder,
+        agent: request.agent,
+        role: 'artist',
+        model: request.model ?? null,
+        ...(request.thinking == null ? {} : { thinking: request.thinking }),
+        allowSave: false,
+        title: 'Artis',
+        createdAt: this.tick(),
+        updatedAt: this.tick()
+      })
+      this.chats.push(chat)
+      this.changed(chat)
+      return { ok: true, data: { chat, problem: null } }
     })
   }
 

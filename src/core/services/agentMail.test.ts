@@ -209,6 +209,17 @@ describe('trusted epic and role of peers: only main sets them', () => {
     expect(listAgentPeers(magos.ctx, { epicId: E, role: 'planner' }).peers).toEqual([])
   })
 
+  it('filters Artis peers by their trusted record rather than their name', () => {
+    const { desktop, magos, planner } = epicWorld()
+    const artist = boundChat(desktop, 'artis-studio', 'artist')
+    provisionAgentMailEndpoint(desktop, { chatId: 'artis-studio', name: 'Studio', chatRole: 'artist' })
+    renameAgentMailEndpoint(desktop, { endpointId: planner.endpoint.id, name: 'Artis' })
+    expect(listAgentPeers(magos.ctx, { role: 'artist' }).peers).toEqual([
+      { endpointId: artist.endpoint.id, name: 'Studio', epicId: null, role: 'artist' }
+    ])
+    expect(getAgentIdentity(artist.ctx).role).toBe('artist')
+  })
+
   it('the caller cannot set them: only the desktop provisions or renames, and a grant role never becomes the chat role', () => {
     const { desktop, magos, planner } = epicWorld()
     expect(domainErrorOf(() => provisionAgentMailEndpoint(magos.ctx, { chatId: 'magos', name: 'x', epicId: F, chatRole: 'planner' })).code).toBe('unauthorized')
@@ -228,7 +239,7 @@ describe('trusted epic and role of peers: only main sets them', () => {
 describe('every hosted role', () => {
   it('serves every hosted role its own mailbox', () => {
     const desktop = desktopCtx()
-    for (const role of ['planner', 'orchestrator', 'worker', 'reviewer'] as const) {
+    for (const role of ['planner', 'orchestrator', 'worker', 'reviewer', 'artist'] as const) {
       const chat = boundChat(desktop, `chat-${role}`, role)
       expect(getAgentIdentity(chat.ctx)).toMatchObject({ endpointId: chat.endpoint.id, role })
     }

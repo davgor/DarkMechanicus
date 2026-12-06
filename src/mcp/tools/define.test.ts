@@ -230,8 +230,8 @@ function grantedServerOf(role: SessionRole, specs: ToolSpec[]): (api: CommandApi
 }
 
 describe('registerTools for a granted session', () => {
-  it('registers only the tools whose command the role may call', async () => {
-    await withRig(grantedServerOf('reviewer', [getProject, createDemo, searchDemo]), createStubApi(), async (rig) => {
+  it.each(['reviewer', 'artist'] as const)('registers only the tools a %s may call', async (role) => {
+    await withRig(grantedServerOf(role, [getProject, createDemo, searchDemo]), createStubApi(), async (rig) => {
       const { tools } = await rig.client.listTools()
       expect(tools.map((tool) => tool.name)).toEqual(['demo_get_project', 'demo_search'])
     })
@@ -244,16 +244,16 @@ describe('registerTools for a granted session', () => {
     })
   })
 
-  it('answers a withheld tool with unauthorized and never runs it', async () => {
+  it.each(['reviewer', 'artist'] as const)('answers a withheld tool for a %s with unauthorized without running it', async (role) => {
     const api = createCannedApi({ createEpic: { id: 'ep_1' } })
-    await withRig(grantedServerOf('reviewer', [getProject, createDemo]), api, async (rig) => {
+    await withRig(grantedServerOf(role, [getProject, createDemo]), api, async (rig) => {
       const outcome = await callTool(rig, 'demo_create', { title: 'x' })
       expect(outcome.payload).toEqual({
         ok: false,
         error: {
           code: 'unauthorized',
-          message: 'This reviewer session is not permitted to perform "epic.create".',
-          details: { role: 'reviewer', capability: 'epic.create', tool: 'demo_create' }
+          message: `This ${role} session is not permitted to perform "epic.create".`,
+          details: { role, capability: 'epic.create', tool: 'demo_create' }
         }
       })
       expect(api.calls).toEqual([])

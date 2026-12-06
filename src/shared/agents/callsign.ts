@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ChatRole } from './chat'
 
-const CALLSIGN_ROLES = ['Magos', 'Lexmechanic', 'Techmarine', 'Acolyte', 'Inquisitor', 'Servitor'] as const
+const CALLSIGN_ROLES = ['Magos', 'Lexmechanic', 'Techmarine', 'Artis', 'Acolyte', 'Inquisitor', 'Servitor'] as const
 export const callsignSchema = z.strictObject({
   role: z.enum(CALLSIGN_ROLES),
   ticketKey: z.string().regex(/^[A-Za-z0-9]{1,12}-\d{1,9}$/).nullable(),
@@ -14,7 +14,7 @@ export type Callsign = z.infer<typeof callsignSchema>
 type CallsignChat = { role: ChatRole; runId?: string; repairIncidentId?: string }
 
 /** The roles only a chat record grants: a model label never names one. */
-const isRootRole = (role: Callsign['role']): boolean => role === 'Magos' || role === 'Lexmechanic' || role === 'Techmarine'
+const isRootRole = (role: Callsign['role']): boolean => role === 'Magos' || role === 'Lexmechanic' || role === 'Techmarine' || role === 'Artis'
 type ParsedCallsignLabel = {
   role: 'Acolyte' | 'Inquisitor' | 'Servitor'
   ticketKey: string | null
@@ -50,7 +50,7 @@ export function rootCallsignOf(chat: CallsignChat): Callsign | null {
     ? 'Techmarine'
     : chat.role === 'orchestrator' && chat.runId
       ? 'Magos'
-      : chat.role === 'planner' ? 'Lexmechanic' : null
+      : chat.role === 'planner' ? 'Lexmechanic' : chat.role === 'artist' ? 'Artis' : null
   return role === null ? null : { role, ticketKey: null, ordinal: null, purpose: null, ticketVerified: false }
 }
 

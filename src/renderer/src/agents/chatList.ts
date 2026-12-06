@@ -7,7 +7,8 @@ export const ROLE_LABELS: Readonly<Record<ChatRole, string>> = {
   planner: 'Planner',
   orchestrator: 'Orchestrator',
   worker: 'Worker',
-  reviewer: 'Reviewer'
+  reviewer: 'Reviewer',
+  artist: 'Artis'
 }
 
 /** A folder's chats, the one that changed last first. */

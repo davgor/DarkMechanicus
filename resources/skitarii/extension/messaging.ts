@@ -245,7 +245,7 @@ function peersTool({ type, id, limit, scope, run }: ToolKit): MailToolDefinition
       afterId: type.Optional(id('The nextAfterId of the previous page.')),
       limit,
       epicId: type.Optional(id('Only peers whose chat is bound to this epic.')),
-      role: type.Optional(type.String({ description: 'Only peers whose chat runs as this role: planner, orchestrator, worker or reviewer.', pattern: `^(${DM_CHAT_ROLES.join('|')})$` })),
+      role: type.Optional(type.String({ description: `Only peers whose chat runs as this role: ${DM_CHAT_ROLES.join(', ')}.`, pattern: `^(${DM_CHAT_ROLES.join('|')})$` })),
       ...scope
     }, { additionalProperties: false }),
     ...READS,

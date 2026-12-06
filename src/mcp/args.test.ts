@@ -79,7 +79,7 @@ describe('parseMcpArgs repository', () => {
 
 describe('parseMcpArgs roles and switches', () => {
   it('accepts every agent role in both spellings', () => {
-    for (const role of ['planner', 'orchestrator', 'worker', 'reviewer'] as const) {
+    for (const role of ['planner', 'orchestrator', 'worker', 'reviewer', 'artist'] as const) {
       expect(parse(['--role', role]).role).toBe(role)
       expect(parse([`--role=${role}`]).role).toBe(role)
     }
@@ -91,7 +91,7 @@ describe('parseMcpArgs roles and switches', () => {
 
   it('rejects unknown roles and lists the valid ones', () => {
     expect(() => parse(['--role', 'admin'])).toThrow(
-      /Unknown role "admin"\. Use one of: planner, orchestrator, worker, reviewer\./
+      /Unknown role "admin"\. Use one of: planner, orchestrator, worker, reviewer, artist\./
     )
   })
 
@@ -100,6 +100,7 @@ describe('parseMcpArgs roles and switches', () => {
     expect(parse([]).allowSave).toBe(true)
     expect(parse(['--role', 'planner']).allowSave).toBe(false)
     expect(parse(['--role', 'worker']).allowSave).toBe(false)
+    expect(parse(['--role', 'artist']).allowSave).toBe(false)
     expect(parse(['--no-allow-save']).allowSave).toBe(false)
   })
 

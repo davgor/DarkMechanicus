@@ -67,6 +67,7 @@ const chats: ChatsApi = {
   startOrchestrator: (request) => ipcRenderer.invoke('chats:startOrchestrator', request),
   startTransferChat: (request) => ipcRenderer.invoke('chats:startTransferChat', request),
   startPlanner: (request) => ipcRenderer.invoke('chats:startPlanner', request),
+  startArtis: (request) => ipcRenderer.invoke('chats:startArtis', request),
   startKanbanCard: (request) => ipcRenderer.invoke('chats:startKanbanCard', request),
   kickBackKanbanCard: (request) => ipcRenderer.invoke('chats:kickBackKanbanCard', request),
   sendConversationMessage: (request) => ipcRenderer.invoke('chats:sendConversationMessage', request),

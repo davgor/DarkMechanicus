@@ -2,6 +2,7 @@
  * Read models returned by the command layer to both the desktop renderer and MCP clients.
  * Plain JSON-serializable data only.
  */
+import type { ChatRole } from '../agents/chat'
 import type { StoredDeliveryPolicy } from './deliveryPolicy'
 import type {
   CapabilityProfile,
@@ -36,7 +37,7 @@ import type {
  * `reader` observes and nothing else. It is what a `dm` CLI invocation runs as until a person
  * grants it a role, so reading the plan needs no ceremony while changing anything needs a grant.
  */
-export type SessionRole = 'desktop' | 'planner' | 'orchestrator' | 'worker' | 'reviewer' | 'reader'
+export type SessionRole = 'desktop' | ChatRole | 'reader'
 
 export interface CapabilitiesView {
   humanQuestions?: { available: boolean; guidance: string }

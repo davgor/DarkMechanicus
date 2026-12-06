@@ -21,8 +21,8 @@ import { z } from 'zod'
 import { agentIdSchema } from '../desktop/agentKinds'
 import { callsignSchema } from './callsign'
 
-/** Dark Mechanicus roles a chat can run as: the four roles the app's MCP server serves. */
-export const CHAT_ROLES = ['planner', 'orchestrator', 'worker', 'reviewer'] as const
+/** Dark Mechanicus roles a chat can run as. */
+export const CHAT_ROLES = ['planner', 'orchestrator', 'worker', 'reviewer', 'artist'] as const
 
 export type ChatRole = (typeof CHAT_ROLES)[number]
 

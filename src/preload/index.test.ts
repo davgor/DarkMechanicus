@@ -238,6 +238,17 @@ describe('preload bridge', () => {
     expect(bridge.calls).toEqual([['chats:startPlanner', request]])
     expect(registered.has('chats:startPlanner')).toBe(true)
   })
+
+  it('starts an Artis studio through its guarded channel', async () => {
+    const dm = bridge.exposed.get('dm') as { chats: Record<string, Listener> }
+    const request = { folder: '/repo', agent: 'omp', brief: 'Make a lantern.' }
+
+    bridge.calls.length = 0
+    await dm.chats.startArtis(request)
+
+    expect(bridge.calls).toEqual([['chats:startArtis', request]])
+    expect(registered.has('chats:startArtis')).toBe(true)
+  })
 })
 
 describe('preload bridge forge', () => {
