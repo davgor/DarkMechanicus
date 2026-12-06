@@ -3,10 +3,13 @@ import { generateArtisConcepts, importArtisTurnaround } from './artisImages'
 import type { OmpApi, OmpContext } from './index'
 import { mailSupport, type MailToolDefinition, type ToolResult } from './messaging'
 
+type ReviewingParty = Parameters<typeof importArtisTurnaround>[2]
+
 export const ARTIS_IMAGE_TOOLS = ['artis_generate_concepts', 'artis_import_turnaround'] as const
 export type ArtisToolDefinition = Omit<MailToolDefinition, 'name' | 'execute'> & {
   name: typeof ARTIS_IMAGE_TOOLS[number]
-  execute: (id: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown, ctx?: OmpContext) => Promise<ToolResult>
+  defaultInactive: true
+  execute: (id: string, params: unknown, ...context: [signal?: AbortSignal, onUpdate?: unknown, ctx?: OmpContext]) => Promise<ToolResult>
 }
 
 async function respond(work: () => Promise<unknown>): Promise<ToolResult> {
@@ -17,25 +20,25 @@ async function respond(work: () => Promise<unknown>): Promise<ToolResult> {
   }
 }
 
-export function attachArtisImageTools(pi: OmpApi): boolean {
+export function attachArtisImageTools(pi: OmpApi, reviewerFor: (ctx: OmpContext) => ReviewingParty | undefined): boolean {
   const support = mailSupport(pi)
   if (!support.ok || !pi.registerTool) return false
   const type = support.type
   const asset = type.String({ description: 'Asset name under ArtStaging (not a path)', maxLength: 64 })
   const tool = (definition: Pick<ArtisToolDefinition, 'name' | 'label' | 'description' | 'parameters'>, work: (
-    cwd: string, params: { asset: string; prompts?: unknown }, role: 'magos' | 'person', signal?: AbortSignal
+    cwd: string, params: { asset: string; prompts?: unknown }, role: ReviewingParty, signal?: AbortSignal
   ) => Promise<unknown>) => pi.registerTool!({
     ...definition,
     approval: 'write',
     loadMode: 'essential',
-    execute: (_id, value, signal, _update, ctx) => respond(async () => {
-      if (!ctx?.cwd || (ctx.agent?.kind === 'sub' && ctx.agent.name !== 'skitarii-artis')) {
-        throw new Error('Artis image tools require the studio session or the delegated Artis task')
-      }
+    defaultInactive: true,
+    execute: (_id, value, ...[signal, _update, ctx]) => respond(async () => {
+      const role = ctx && reviewerFor(ctx)
+      if (!ctx?.cwd || !role) throw new Error('Artis image tools require the studio session or the delegated Artis task')
       const params = value as { asset?: unknown; prompts?: unknown } | null
       if (typeof params?.asset !== 'string') throw new Error('An Artis asset name is required')
       signal?.throwIfAborted()
-      return work(ctx.cwd, { ...params, asset: params.asset }, ctx.agent?.kind === 'sub' ? 'magos' : 'person', signal)
+      return work(ctx.cwd, { ...params, asset: params.asset }, role, signal)
     })
   } satisfies ArtisToolDefinition)
   tool({
@@ -44,7 +47,7 @@ export function attachArtisImageTools(pi: OmpApi): boolean {
     parameters: type.Object({ asset, prompts: type.Array(type.String({ minLength: 1, maxLength: 4000 }), { minItems: 3, maxItems: 3 }) }, { additionalProperties: false })
   }, (cwd, { asset, prompts }, _role, signal) => {
     if (!Array.isArray(prompts) || !prompts.every(prompt => typeof prompt === 'string')) throw new Error('Provide three concept prompts')
-    return generateArtisConcepts(cwd, asset, prompts, windowsCuda, signal)
+    return generateArtisConcepts(cwd, asset, prompts, { generator: windowsCuda, signal })
   })
   tool({
     name: 'artis_import_turnaround', label: 'Import reviewed Artis turnaround',
