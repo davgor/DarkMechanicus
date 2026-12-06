@@ -46,7 +46,7 @@ describe('bundled Skitarii extension content', () => {
       for (const name of autoload as string[]) expect(skillNames, agent.name).toContain(name)
     }
     const artis = agents.find(({ name }) => name === 'skitarii-artis')
-    expect(artis?.['autoload-skills']).toContain('artis-brief')
+    expect(artis?.['autoload-skills']).toEqual(expect.arrayContaining(['artis-brief', 'artis-concepts']))
     expect(artis?.tools).toEqual(expect.arrayContaining(['read', 'write']))
     for (const tool of ['ask', 'ask_human', 'wait_for_human', 'contact_waiting_human', 'dm_call', 'bash', 'eval']) {
       expect(artis?.tools).not.toContain(tool)

@@ -324,6 +324,33 @@ describe('summoned Artis tool access', () => {
     }
     for (const toolName of ['read', 'write']) expect(call({ toolName }, artis)).toBeUndefined()
   })
+
+  it('activates the two scoped image operations in Artis and denies delegated calls from other workers', async () => {
+    const { pi, handlers, setActiveTools } = fakePi()
+    const registered: Parameters<NonNullable<OmpApi['registerTool']>>[0][] = []
+    pi.registerTool = (tool) => { registered.push(tool) }
+    pi.typebox = { Type: {
+      Object: (properties) => ({ properties }),
+      String: (options) => ({ type: 'string', ...options }),
+      Integer: (options) => ({ type: 'integer', ...options }),
+      Boolean: (options) => ({ type: 'boolean', ...options }),
+      Array: (items, options) => ({ type: 'array', items, ...options }),
+      Optional: (schema) => schema
+    } }
+    attach(pi, null, fakeTimers())
+    const artis = { ui: fakeUi(), hasUI: false, cwd: '/forge', agent: { kind: 'sub', name: 'skitarii-artis' } }
+    await handlers.get('session_start')!({}, artis)
+    expect(setActiveTools.mock.calls).toEqual([[['read', 'write', 'artis_generate_concepts', 'artis_import_turnaround']]])
+    const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
+    const other = { ...artis, agent: { kind: 'sub', name: 'other-worker' } }
+    await expect(importer.execute('tool', { asset: 'lantern' }, undefined, undefined, other)).resolves.toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining('delegated Artis task') }]
+    })
+    await expect(importer.execute('tool', { asset: '../not-staging' }, undefined, undefined, artis)).resolves.toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining('Invalid Artis asset name') }]
+    })
+    expect(handlers.get('tool_call')!({ toolName: 'bash' }, artis)).toMatchObject({ block: true })
+  })
 })
 
 describe('OMP provider requests', () => {

@@ -11,16 +11,17 @@ import { attachProjectStandards } from './projectStandards'
 import { createDmClient, DM_CLIENT_DESCRIPTOR_ENV, nodeDmClientDeps, type DmClient, type DmClientDeps } from './dmClient'
 import { cultRoleOf } from './cultTools'
 import { cultWakeGate } from './cultWake'
-import { attachMessaging, type CultMembership, type MailApi, type MailContext } from './messaging'
+import { attachMessaging, type CultMembership, type MailApi, type MailContext, type MailToolDefinition } from './messaging'
 import { worldMailClients } from './worldDmClient'
 import { attachWorldMessaging } from './worldMessaging'
 import { Skitarii, type MascotFrames, type SkitariiUi, type Timers } from './skitarii'
 import { attachHumanWait } from './humanWait'
 import { attachCultControl } from './cultControl'
 import { attachCultStatus, cultStatusWriter } from './cultStatus'
+import { ARTIS_IMAGE_TOOLS, attachArtisImageTools, type ArtisToolDefinition } from './artisTools'
 
 /** The slice of OMP's `ExtensionAPI` this extension uses (`packages/coding-agent/src/extensibility/extensions/types.ts`). */
-interface OmpContext extends MailContext {
+export interface OmpContext extends MailContext {
   ui: SkitariiUi & MailContext['ui']
   hasUI: boolean
   cwd: string
@@ -32,6 +33,7 @@ interface OmpContext extends MailContext {
 type Handler = (event: unknown, ctx: OmpContext) => unknown
 
 export interface OmpApi extends MailApi {
+  registerTool?: (tool: MailToolDefinition | ArtisToolDefinition) => void
   on: (event: string, handler: Handler) => void
   setActiveTools: (names: string[]) => Promise<void>
   /** OMP's package exports; `settings` is the scope its setting handles read. */
@@ -106,20 +108,19 @@ function resumeFromCompaction(event: unknown): unknown {
   }
 }
 
-const ARTIS_TOOLS = ['read', 'write']
-
 function isSummonedArtis(ctx: OmpContext): boolean {
   return ctx.agent?.kind === 'sub' && ctx.agent.name === 'skitarii-artis'
 }
 
 /** Registers the extension's handlers; `lookup` and `timers` are OMP's and the process's own unless a test gives them. */
 export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCESS_TIMERS): Skitarii {
+  const artisTools = attachArtisImageTools(pi) ? ['read', 'write', ...ARTIS_IMAGE_TOOLS] : ['read', 'write']
   // OMP frontmatter restricts built-ins, not inherited extension/MCP tools. Do not expose
   // the parent's DM dispatcher or a tool that can execute commands with the parent's grant.
   pi.on('tool_call', (event, ctx) => {
     if (!isSummonedArtis(ctx)) return
     const { toolName } = event as { toolName: string }
-    if (!ARTIS_TOOLS.includes(toolName)) {
+    if (!artisTools.includes(toolName)) {
       return { block: true, reason: 'Summoned Artis must return questions to the Magos.' }
     }
   })
@@ -129,7 +130,7 @@ export function attach(pi: OmpApi, lookup: Lookup | null, timers: Timers = PROCE
   }
   pi.on('before_provider_request', resumeFromCompaction)
   pi.on('session_start', (_event, ctx) => {
-    if (isSummonedArtis(ctx)) return pi.setActiveTools(ARTIS_TOOLS)
+    if (isSummonedArtis(ctx)) return pi.setActiveTools(artisTools)
     if (ctx.hasUI) skitarii.start(ctx.ui, ctx.cwd, isResumed(ctx))
   })
   pi.on('agent_start', withUi((ctx) => skitarii.workStarted(ctx.ui)))
