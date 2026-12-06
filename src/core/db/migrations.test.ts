@@ -65,6 +65,30 @@ describe('migrate on a fresh database', () => {
   })
 })
 
+it('rolls back a table rebuild that would strand a child reference', () => {
+  const db = freshDb()
+  const base = { version: 1, sql: `
+    CREATE TABLE parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE child (parent_id INTEGER NOT NULL REFERENCES parent(id));
+    INSERT INTO parent VALUES (1);
+    INSERT INTO child VALUES (1);
+  ` }
+  migrate(db, [base])
+
+  const rebuild = { version: 2, rebuildsReferencedTables: true, sql: `
+    CREATE TABLE replacement (id INTEGER PRIMARY KEY, label TEXT);
+    INSERT INTO replacement VALUES (2, 'Not the referenced row');
+    DROP TABLE parent;
+    ALTER TABLE replacement RENAME TO parent;
+  ` }
+  const failure = thrownBy(() => migrate(db, [base, rebuild]))
+
+  expect(failure).toMatchObject({ code: 'incompatible_schema', message: expect.stringContaining('broken database references') })
+  expect(readSchemaVersion(db)).toBe(1)
+  expect(db.all('SELECT * FROM parent JOIN child ON child.parent_id = parent.id')).toEqual([{ id: 1, parent_id: 1 }])
+  expect(() => db.exec('DELETE FROM parent WHERE id = 1')).toThrow(/FOREIGN KEY constraint failed/)
+})
+
 it('retires legacy holds, restores the prior run state and credits an open lease once', () => {
   const db = freshDb()
   migrate(db, MIGRATIONS.filter(migration => migration.version < 29))
@@ -2076,7 +2100,11 @@ it('upgrades a v42 database without losing grants, session references or mail bi
     UPDATE sessions SET role = 'artist' WHERE id = 'session';
     UPDATE agent_mail_endpoints SET chat_role = 'artist' WHERE id = 'mailbox';
   `)
-  expect(db.get(`SELECT role FROM grants WHERE id = 'old'`)).toEqual({ role: 'artist' })
+  expect(db.get(`SELECT grants.role AS grant_role, sessions.role AS session_role, agent_mail_endpoints.chat_role
+    FROM grants JOIN sessions ON sessions.grant_id = grants.id
+    JOIN agent_mail_bindings ON agent_mail_bindings.grant_id = grants.id
+    JOIN agent_mail_endpoints ON agent_mail_endpoints.id = agent_mail_bindings.endpoint_id
+    WHERE grants.id = 'old'`)).toEqual({ grant_role: 'artist', session_role: 'artist', chat_role: 'artist' })
   expect(() => db.exec(`UPDATE agent_mail_endpoints SET chat_role = 'desktop'`)).toThrow(/CHECK constraint failed/)
   expect(() => db.exec(`DELETE FROM grants WHERE id = 'old'`)).toThrow(/FOREIGN KEY constraint failed/)
 })

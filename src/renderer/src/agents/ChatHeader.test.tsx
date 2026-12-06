@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { chatRecord } from '../__mocks__/fixtures'
 import { ChatHeader } from './ChatHeader'
@@ -61,6 +61,13 @@ describe('ChatHeader GUI switch', () => {
 describe('ChatHeader role chip', () => {
   const chip = (): HTMLElement => screen.getByRole('list', { name: 'Chat details' }).querySelector<HTMLElement>('.chat-chip')!
 
+  it('shows the studio’s Artis portrait and never labels it as a generic planner or repair chat', () => {
+    render(<ChatHeader chat={chatRecord({ id: 'studio', title: 'Brass lantern', role: 'artist' })} agentName="Claude Code" fact="Running" />)
+    expect(chip().textContent).toBe('Artis')
+    expect(chip().dataset.role).toBe('Artis')
+    expect(within(chip()).getByRole('img', { name: /^Artis: .*wireframe sphere/ })).toBeTruthy()
+  })
+
   it('reads Techmarine, with its icon and role colour hook, for a tooling repair chat', () => {
     render(<ChatHeader chat={chatRecord({ id: 'r', title: 'Techmarine: get_ticket', role: 'orchestrator', repairIncidentId: 'ti_1' })} agentName="Skitarii" fact="Running" />)
     expect(chip().textContent).toBe('Techmarine')
@@ -72,8 +79,10 @@ describe('ChatHeader role chip', () => {
   it.each([
     ['orchestrator', 'run-1', 'Orchestrator'],
     ['orchestrator', undefined, 'Orchestrator'],
-    ['planner', undefined, 'Planner']
-  ] as const)('keeps the %s role label without the Techmarine icon (run %s)', (role, runId, label) => {
+    ['planner', undefined, 'Planner'],
+    ['worker', undefined, 'Worker'],
+    ['reviewer', undefined, 'Reviewer']
+  ] as const)('keeps the %s role label without a studio or repair portrait (run %s)', (role, runId, label) => {
     render(<ChatHeader chat={chatRecord({ id: 'o', role, ...(runId === undefined ? {} : { runId }) })} agentName="Skitarii" fact="Running" />)
     expect(chip().textContent).toBe(label)
     expect(chip().dataset.role).toBeUndefined()

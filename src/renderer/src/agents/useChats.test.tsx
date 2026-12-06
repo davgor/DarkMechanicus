@@ -92,6 +92,35 @@ describe('useChats creating', () => {
 
 })
 
+describe('useChats starting a studio', () => {
+  const request = { folder: '/a', agent: 'claude', brief: 'Sculpt a brass lantern.' }
+
+  it('lists a successfully started studio even before the backend sends a change event', async () => {
+    const view = await mount()
+    const studio = chatRecord({ id: 'studio', folder: request.folder, role: 'artist', title: 'Brass lantern' })
+    dm.chats.startArtis = async () => {
+      dm.chats.chats.push(studio)
+      return { ok: true, data: { chat: studio, problem: null } }
+    }
+    let started: unknown
+    await act(async () => { started = await view.result.current.startArtis(request) })
+    expect(started).toMatchObject({ id: 'studio', role: 'artist' })
+    expect(titles(view, '/a')).toContain('Brass lantern')
+  })
+
+  it('reports a studio refusal without refreshing an unchanged chat list', async () => {
+    const view = await mount()
+    const before = titles(view, '/a')
+    dm.chats.failures.startArtis = { code: 'no_agent', message: 'This studio needs a signed-in agent.' }
+    let started: unknown
+    await act(async () => { started = await view.result.current.startArtis(request) })
+    expect(started).toBeNull()
+    expect(errors).toEqual(['This studio needs a signed-in agent.'])
+    expect(titles(view, '/a')).toEqual(before)
+    expect(dm.chats.callsOf('list')).toEqual([['/a']])
+  })
+})
+
 describe('useChats renaming and deleting', () => {
   it('renames a chat and shows the new title', async () => {
     const view = await mount(['/a'])

@@ -83,20 +83,29 @@ const strip = (stage: HTMLElement): HTMLElement => within(stage).getByRole('tabl
 const railRow = (stage: HTMLElement, name: string | RegExp): Promise<HTMLElement> =>
   within(within(stage).getByRole('complementary', { name: 'Epic agents' })).findByRole('treeitem', { name })
 
-describe('AgentTabStrip: selection', () => {
-  it('selects the persisted studio tab and shows the Artis portrait on its tree root', async () => {
+describe('AgentTabStrip: studio identity', () => {
+  it('selects the persisted studio tab and distinguishes its portrait from the ordinary chat glyph', async () => {
     const studio = { ...planner, id: 'studio', role: 'artist' as const, title: 'Brass lantern' }
-    open(backendWith({ chat_orch: 'idle', studio: 'idle' }), [magos, studio])
+    const ordinary = { ...planner, id: 'ordinary', role: 'orchestrator' as const, title: 'Release notes' }
+    open(backendWith({ chat_orch: 'idle', studio: 'idle', ordinary: 'idle' }), [magos, studio, ordinary])
     const stage = await agentStage()
-    const tab = await within(strip(stage)).findByRole('tab', { name: /^Artis/ })
-    fireEvent.click(tab)
+    const tabs = within(strip(stage))
+    const studioTab = await tabs.findByRole('tab', { name: 'Artis' })
+    expect(studioTab.closest('.ats-tab')?.getAttribute('data-role')).toBe('Artis')
+    expect(studioTab.querySelector('svg[aria-label^="Artis:"]')).not.toBeNull()
+    const ordinaryTab = await tabs.findByRole('tab', { name: ordinary.title })
+    expect(ordinaryTab.closest('.ats-tab')?.getAttribute('data-role')).toBeNull()
+    expect(ordinaryTab.querySelector('svg.role-art')).toBeNull()
+    fireEvent.click(studioTab)
     const root = await railRow(stage, 'Artis')
-    expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(studioTab.getAttribute('aria-selected')).toBe('true')
     expect(root.getAttribute('aria-selected')).toBe('true')
     expect(within(root).getByRole('img', { name: /^Artis: .*wireframe sphere/ })).toBeTruthy()
     expect(within(stage).getByRole('region', { name: 'Artis chat' })).toBeTruthy()
   })
+})
 
+describe('AgentTabStrip: selection', () => {
   it('selects a clicked tab, cycles with Ctrl+Tab, and keeps the rail’s selection in step', async () => {
     open(backendWith({ chat_orch: 'idle', chat_plan: 'idle' }), [magos, planner])
     const stage = await agentStage()

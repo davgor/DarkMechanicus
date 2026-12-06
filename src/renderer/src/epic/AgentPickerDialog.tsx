@@ -53,6 +53,13 @@ function usePickerModel(ws: WorkspaceHandle): PickerModel {
   }
 }
 
+function startEpicChat(ws: WorkspaceHandle, options: PickerModel['request'], studioAgent: AgentId | null) {
+  const request = { folder: ws.folder.path, epicId: ws.epicId, ...options }
+  return studioAgent === null
+    ? window.dm.chats.startPlanner(request)
+    : window.dm.chats.startArtis({ ...request, agent: studioAgent })
+}
+
 /** Starts the selected role; a refusal stays visible on the picker. */
 export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStarted?(): void }): JSX.Element {
   const [starting, setStarting] = useState<'planner' | 'artist' | null>(null)
@@ -67,10 +74,7 @@ export function EpicRolePicker({ ws, onStarted }: { ws: WorkspaceHandle; onStart
     setStarting(role)
     setProblem(null)
     try {
-      const request = { folder: ws.folder.path, epicId: ws.epicId, ...picked.request }
-      const result = studioAgent === null
-        ? await window.dm.chats.startPlanner(request)
-        : await window.dm.chats.startArtis({ ...request, agent: studioAgent })
+      const result = await startEpicChat(ws, picked.request, studioAgent)
       if (!result.ok) {
         // A `no_agent` refusal carries main's sign-in prompt text.
         setProblem(result.error.message)

@@ -143,11 +143,7 @@ function queueingRuns(queued: string[]): OrchestratorRuns {
   return { getEpic: () => Promise.resolve(EPIC), queueRun: (_folder, epicId) => (queued.push(epicId), Promise.resolve(RUN)) }
 }
 
-/**
- * The real handlers and chat records behind fake IPC, with an in-memory store and the bindings old chats stored in `fs`.
- * New chats are terminal chats, as these tests start terminals, unless `gui` keeps the surface the records give the agent.
- */
-function ipcRig(options: {
+interface IpcRigOptions {
   bindings?: boolean
   windows?: readonly ChatWindow[]
   boundTerminal?: (store: ChatStore) => BoundTerminalLookup
@@ -155,7 +151,21 @@ function ipcRig(options: {
   folder?: string
   resources?: Pick<Parameters<typeof createChatHandlers>[0], 'skitariiExtension'>
   getEpic?: OrchestratorRuns['getEpic']
-} = {}): IpcRig {
+}
+
+function ipcHooks({ windows, boundTerminal }: IpcRigOptions, store: ChatStore, activity: ActivityBinding | undefined) {
+  return {
+    ...(windows === undefined ? {} : { push: createChatPush(() => windows) }),
+    ...(activity === undefined ? {} : { boundThreads: (folder: string, target: Parameters<typeof listBoundThreads>[2]) => listBoundThreads(activity, folder, target) }),
+    ...(boundTerminal === undefined ? {} : { boundTerminal: boundTerminal(store) })
+  }
+}
+
+/**
+ * The real handlers and chat records behind fake IPC, with an in-memory store and the bindings old chats stored in `fs`.
+ * New chats are terminal chats, as these tests start terminals, unless `gui` keeps the surface the records give the agent.
+ */
+function ipcRig(options: IpcRigOptions = {}): IpcRig {
   const ipc = createFakeIpcMain()
   const fs = memoryChatFs()
   const store = memoryChatStore(fs)
@@ -166,7 +176,6 @@ function ipcRig(options: {
   const kanbanCalls: string[] = []
   const agentChats = recordingAgentChats()
   const records = createChatRecords({ store, agentFor: connectedAgents(), ...(activity === undefined ? {} : { activity }) })
-  const boundThreads = activity === undefined ? undefined : (folder: string, target: Parameters<typeof listBoundThreads>[2]) => listBoundThreads(activity, folder, target)
   const folder = options.folder ?? REPO
   registerChatIpc(
     ipc,
@@ -181,9 +190,7 @@ function ipcRig(options: {
       transfers: TRANSFERS,
       kanban: recordingKanban(kanbanCalls),
       ...options.resources,
-      ...(options.windows === undefined ? {} : { push: createChatPush(() => options.windows ?? []) }),
-      ...(boundThreads === undefined ? {} : { boundThreads }),
-      ...(options.boundTerminal === undefined ? {} : { boundTerminal: options.boundTerminal(store) })
+      ...ipcHooks(options, store, activity)
     })
   )
   return {
@@ -498,12 +505,14 @@ it.each([
       'chats:startArtis', { folder, agent: 'claude', brief, epicId }
     ))
     expect(result.problem).toBeNull()
-    expect(state.store.listChats(folder)).toEqual([expect.objectContaining({
+    const chats = state.store.listChats(folder)
+    expect(chats).toEqual([expect.objectContaining({
       id: result.chat?.id, folder, role: 'artist', allowSave: false, title: 'Artis', surface: gui ? 'gui' : 'terminal'
     })])
-    expect(result.chat).not.toHaveProperty('runId')
-    if (epicId === undefined) expect(result.chat).not.toHaveProperty('epicId')
-    else expect(result.chat).toHaveProperty('epicId', epicId)
+    const [persisted] = chats
+    expect(persisted).not.toHaveProperty('runId')
+    if (epicId === undefined) expect(persisted).not.toHaveProperty('epicId')
+    else expect(persisted).toHaveProperty('epicId', epicId)
     expect(state.queued).toEqual([])
     const guiOptions = state.agentChats.calls[0]?.[2] as Parameters<RecordingAgentChats['start']>[1]
     const kickoff = gui ? guiOptions?.firstMessage : state.terminalStarts[0]?.kickoff

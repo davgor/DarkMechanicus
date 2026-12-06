@@ -35,3 +35,12 @@ it('rejects an oversized form submission without truncating or sending the origi
   expect(submit).not.toHaveBeenCalled()
   expect((field as HTMLTextAreaElement).value).toBe(prompt)
 })
+
+it('describes Artis input as a studio brief only while Artis is selected', () => {
+  render(<FirstPromptDialog roles onSubmit={async () => false} onClose={() => {}} />)
+  expect(screen.getByRole('dialog', { description: /Your full prompt is sent once/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Artis' }))
+  expect(screen.getByRole('dialog', { description: /uses your full prompt as its studio brief/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Lexmechanic' }))
+  expect(screen.getByRole('dialog', { description: /Your full prompt is sent once/ })).toBeTruthy()
+})

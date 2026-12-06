@@ -160,6 +160,8 @@ describe('AgentTree text and model updates', () => {
     expect(screen.getByText('Read').className).toBe('at-tool')
     expect(screen.getByLabelText('Failed').getAttribute('data-status')).toBe('failed')
     expect(container.querySelector('.at-dot')?.getAttribute('data-hue')).toMatch(/^[0-7]$/)
+    expect(row('<b>x</b>').querySelector('.at-chip')?.textContent).toBe('worker')
+    expect(row('other').querySelector('.at-chip')).toBeNull()
   })
 
   it('preserves local expansion across new model objects and restores a tab stop after removal', () => {

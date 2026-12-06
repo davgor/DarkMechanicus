@@ -152,6 +152,14 @@ interface ChatPaneProps {
   terminalKit: TerminalKit
 }
 
+function guiChatIdentity(chat: ChatRecord, cli: string): { agentLabel: string; agentChip: string } {
+  const callsign = rootCallsignOf(chat)?.role
+  return {
+    agentLabel: callsign === 'Artis' ? callsign : cli,
+    agentChip: callsign === undefined ? cli : `${callsign} · ${cli}`
+  }
+}
+
 /** The persisted surface owns the pane; a surface command waits for the chats_changed record push. */
 function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, terminalKit }: ChatPaneProps): JSX.Element {
   const actions = useLatest(shell.actions)
@@ -164,9 +172,8 @@ function ChatPane({ shell, folder, folderKey, folderName, chat, scheduler, termi
   const onRevealed = useCallback(() => actions.current.landed(), [actions])
   if (gui) {
     const cli = agentName(chat.agent, shell.agents.agents)
-    const callsign = rootCallsignOf(chat)?.role
     const skitarii = shell.agents.agents.find((agent) => agent.id === chat.agent)?.kind === 'omp'
-    return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} agentLabel={callsign === 'Artis' ? callsign : cli} agentChip={callsign === undefined ? cli : `${callsign} · ${cli}`}
+    return <AgentChat folder={folder} folderKey={folderKey} chatId={chat.id} {...guiChatIdentity(chat, cli)}
       context={folderName} scheduler={scheduler} rail="toggle" chat={chat} revealThreadId={threadId} onRevealed={onRevealed} skitarii={skitarii}
       browser={window.dm.browser} />
   }

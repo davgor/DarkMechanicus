@@ -108,6 +108,25 @@ describe('App Agents block', () => {
   })
 })
 
+describe('App GUI chat identity', () => {
+  it.each([
+    ['artist', 'Artis', 'Artis · Claude Code'],
+    ['planner', 'Claude Code', 'Lexmechanic · Claude Code'],
+    ['orchestrator', 'Claude Code', 'Claude Code'],
+    ['worker', 'Claude Code', 'Claude Code'],
+    ['reviewer', 'Claude Code', 'Claude Code']
+  ] as const)('opens a %s chat with the right message target and agent chip', async (role, label, chip) => {
+    connectClaude()
+    const chat = chatRecord({ id: 'gui', folder: '/a', title: 'Brass lantern', agent: 'claude', surface: 'gui', role })
+    h.dm.chats.chats = [chat]
+    window.localStorage.setItem('dm.selection', JSON.stringify({ folderPath: '/a', epicId: null, chatId: chat.id }))
+    await mount()
+    const pane = within(workspace().getByRole('region', { name: `${label} chat` }))
+    expect(pane.getByRole('textbox', { name: `Message ${label}` })).toBeTruthy()
+    expect(pane.getByLabelText(`Agent: ${chip}`).textContent).toBe(chip)
+  })
+})
+
 describe('App new chat', () => {
   it('asks for the role and first prompt before creating, then preserves the full first prompt and folder default settings', async () => {
     h.dm.agents = [agentView({ kind: 'codex' }), agentView({ kind: 'claude' })]
@@ -182,6 +201,7 @@ describe('App new chat roles', () => {
     await submitFirstPrompt('Sculpt a small brass lantern.')
     expect(h.dm.chats.callsOf('create')).toEqual([])
     expect(h.dm.chats.callsOf('startArtis')).toEqual([[{ folder: '/a', agent: 'claude', brief: 'Sculpt a small brass lantern.' }]])
+    expect(sidebar().getByRole('button', { name: /^Artis/ }).getAttribute('aria-current')).toBe('true')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(workspace().getByRole('heading', { name: 'Artis' })).toBeTruthy()
   })

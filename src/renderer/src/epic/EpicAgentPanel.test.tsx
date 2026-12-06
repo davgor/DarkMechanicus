@@ -363,20 +363,30 @@ describe('AgentPickerDialog', () => {
     expect([opened.count, closed.count]).toEqual([1, 1])
     expect((backend.chats as FakeChats).callsOf('startOrchestrator')).toEqual([])
   })
+})
 
-  it('starts the planner for Lexmechanic, selects its chat and closes', async () => {
+describe('AgentPickerDialog: starting a chat', () => {
+  it('announces Lexmechanic startup, selects its chat and closes', async () => {
     const backend = noRunBackend()
+    const chats = backend.chats as FakeChats
+    const pending = chats.hold('startPlanner')
     const { ws, dispatched } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
     const closed = { count: 0 }
     render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
     fireEvent.click(roleCard(screen.getByRole('dialog'), 'Lexmechanic'))
+    expect(screen.getByRole('status').textContent).toBe('Starting the Lexmechanic…')
+    expect(closed.count).toBe(0)
+    pending.resolve()
     await waitFor(() => expect(closed.count).toBe(1))
-    expect((backend.chats as FakeChats).callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1' }]])
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(chats.callsOf('startPlanner')).toEqual([[{ folder: FOLDER, epicId: 'ep_1' }]])
     expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
   })
 
   it('starts a studio for the epic and selects its Artis chat rather than opening Start run', async () => {
     const backend = noRunBackend()
+    const chats = backend.chats as FakeChats
+    const pending = chats.hold('startArtis')
     const { ws, opened, dispatched } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
     const { agent, status } = readyAgent('claude')
     Object.assign(ws, { orchestration: fakeOrchestration({ agents: [agent], statuses: { claude: status } }) })
@@ -384,8 +394,12 @@ describe('AgentPickerDialog', () => {
     render(<AgentPickerDialog ws={ws} onClose={() => { closed.count += 1 }} />)
     fireEvent.keyDown(screen.getByRole('radio', { name: 'Magos' }), { key: 'End' })
     fireEvent.keyDown(screen.getByRole('radio', { name: 'Artis', checked: true }), { key: 'Enter' })
+    expect(screen.getByRole('status').textContent).toBe('Starting Artis…')
+    expect(closed.count).toBe(0)
+    pending.resolve()
     await waitFor(() => expect(closed.count).toBe(1))
-    expect((backend.chats as FakeChats).callsOf('startArtis')).toEqual([[{ folder: FOLDER, epicId: 'ep_1', agent: 'claude' }]])
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(chats.callsOf('startArtis')).toEqual([[{ folder: FOLDER, epicId: 'ep_1', agent: 'claude' }]])
     expect(dispatched).toEqual([{ type: 'select_agent', chatId: 'chat_new_1' }])
     expect(opened.count).toBe(0)
   })

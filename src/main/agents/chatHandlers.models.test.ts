@@ -3,6 +3,7 @@
  * chat's must be in its agent's OMP catalog and a level one that model takes, as `agentChat:setModel` checks; only a
  * Skitarii chat takes a level, and only with a model. Nothing is created, queued or played when they are refused.
  */
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { chatModelOptions } from '../../shared/agents/models'
@@ -10,10 +11,10 @@ import type { AgentAuthStatus } from '../../shared/desktop/api'
 import type { EpicDetailView, RunView } from '../../shared/domain/views'
 import type { KanbanCardView } from '../../shared/domain/kanban'
 import hostCatalog from '../agentChat/__fixtures__/omp/models.json'
-import { AT, builtInAgent, connectedAgents, REPO } from './__mocks__/chatFixtures'
+import { AT, builtInAgent, connectedAgents, memoryChatFs, memoryChatStore, REPO } from './__mocks__/chatFixtures'
 import { recordingAgentChats } from './__mocks__/agentChatDoubles'
 import { createChatHandlers } from './chatHandlers'
-import type { ChatRecords } from './chatRecords'
+import { createChatRecords, type ChatRecords } from './chatRecords'
 
 /** The Windows host's catalog (omp 18.20.2): Sonnet 5.5 takes low … max. */
 const CATALOG = chatModelOptions(hostCatalog)
@@ -25,10 +26,8 @@ const CHAT: ChatRecord = {
 }
 const SIGNED_IN: AgentAuthStatus = { state: 'signed_in', reason: 'Signed in.' }
 
-function subject() {
-  const calls: unknown[][] = []
-  const catalogReads: string[] = []
-  const chats: ChatRecords = {
+function recordingChats(calls: unknown[][]): ChatRecords {
+  return {
     listChats: () => [CHAT],
     createChat: (...args) => (calls.push(['createChat', ...args]), CHAT),
     renameChat: () => CHAT,
@@ -37,12 +36,19 @@ function subject() {
     readChat: () => ({ chat: CHAT, items: [] }),
     agentName: (id) => id
   }
+}
+
+function subject(records?: ChatRecords) {
+  const calls: unknown[][] = []
+  const catalogReads: string[] = []
+  const errors: unknown[] = []
+  const agentChats = recordingAgentChats()
   const handlers = createChatHandlers({
     registry: { resolve: (path) => (path === REPO ? REPO : null), list: () => [] },
     agents: { get: connectedAgents([builtInAgent('omp'), builtInAgent('claude')]) },
-    chats,
+    chats: records ?? recordingChats(calls),
     terminals: { start: async () => ({ state: 'running', pid: 1 }), paste: async () => ({ state: 'running', pid: 1 }) },
-    agentChats: recordingAgentChats(),
+    agentChats,
     plannerAgents: { list: () => [builtInAgent('omp')], checkAuth: async () => SIGNED_IN },
     runs: {
       getEpic: async () => ({ id: EPIC_ID, title: 'Agent chats', branch: null }) as EpicDetailView,
@@ -54,9 +60,11 @@ function subject() {
       kickBack: async () => { throw new Error('unused') },
       branch: async () => null
     },
-    models: { catalogModels: async (agentId) => (catalogReads.push(agentId), CATALOG) }
+    models: { catalogModels: async (agentId) => (catalogReads.push(agentId), CATALOG) },
+    skitariiExtension: fileURLToPath(new URL('../../../resources/skitarii/extension', import.meta.url)),
+    onUnexpectedError: (error) => errors.push(error)
   })
-  return { handlers, calls, catalogReads }
+  return { handlers, calls, catalogReads, agentChats, errors }
 }
 
 const created = (calls: unknown[][]): unknown[] => calls.filter((call) => call[0] === 'createChat').map((call) => call[1])
@@ -118,5 +126,34 @@ describe('chat handlers: the start requests\' model and thinking level', () => {
     ]
     expect(results.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual(Array(4).fill('invalid_input'))
     expect(refused.calls).toEqual([])
+  })
+})
+
+describe('chat handlers: Artis studio launch', () => {
+  it('persists the optional epic, model and thinking on the Studio record', async () => {
+    const fs = memoryChatFs()
+    const records = createChatRecords({ store: memoryChatStore(fs), agentFor: connectedAgents([builtInAgent('omp')]) })
+    const { handlers } = subject(records)
+
+    const result = await handlers.startArtis({ folder: REPO, epicId: EPIC_ID, agent: 'omp', model: SONNET, thinking: 'low' })
+
+    expect(result).toMatchObject({ ok: true, data: { problem: null } })
+    expect(memoryChatStore(fs).listChats(REPO)).toEqual([expect.objectContaining({
+      epicId: EPIC_ID, model: SONNET, thinking: 'low', role: 'artist', allowSave: false, title: 'Artis'
+    })])
+  })
+
+  it('reports an unexpected launch failure and removes the unstarted Studio record', async () => {
+    const fs = memoryChatFs()
+    const records = createChatRecords({ store: memoryChatStore(fs), agentFor: connectedAgents([builtInAgent('omp')]) })
+    const { handlers, errors, agentChats } = subject(records)
+    const error = new Error('Studio agent process disappeared during launch')
+    agentChats.start = async () => { throw error }
+
+    const result = await handlers.startArtis({ folder: REPO, agent: 'omp' })
+
+    expect(result).toEqual({ ok: true, data: { chat: null, problem: error.message } })
+    expect(errors).toEqual([error])
+    expect(memoryChatStore(fs).listChats(REPO)).toEqual([])
   })
 })
