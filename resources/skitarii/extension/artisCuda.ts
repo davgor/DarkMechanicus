@@ -51,6 +51,17 @@ async function verifyFiles(dir: string, pins: Record<string, string>, signal?: A
   }
 }
 
+function parseGpuPreflight(gpu: string) {
+  const [device, driver, free] = gpu.trim().split(',').map(field => field.trim())
+  const freeMiB = Number(free)
+  // Reserve 384 MiB outside the managed budget (ADR 0014 measured ~4.7 GiB).
+  const budgetGiB = Math.min(13, Math.floor((freeMiB - 384) / 1024))
+  if (!device || !driver || !Number.isFinite(budgetGiB) || budgetGiB < 5) {
+    throw new Error('CUDA0 preflight requires at least 5504 MiB free VRAM')
+  }
+  return { device, driver, freeMiB, budgetGiB }
+}
+
 export const windowsCuda: ArtisDraftGenerator = {
   async prepare(signal) {
     // This is host configuration, never provided by tool arguments. Do not discover, install
@@ -82,13 +93,7 @@ export const windowsCuda: ArtisDraftGenerator = {
       const { stdout: gpu } = await run(join(system, 'nvidia-smi.exe'), [
         '-i', '0', '--query-gpu=name,driver_version,memory.free', '--format=csv,noheader,nounits'
       ], { ...options, env: { ...env, ProgramFiles: process.env.ProgramFiles } })
-      const [device, driver, free] = gpu.trim().split(',').map(field => field.trim())
-      const freeMiB = Number(free)
-      // Reserve 384 MiB outside the managed budget (ADR 0014 measured ~4.7 GiB).
-      const budgetGiB = Math.min(13, Math.floor((freeMiB - 384) / 1024))
-      if (!device || !driver || !Number.isFinite(budgetGiB) || budgetGiB < 5) {
-        throw new Error('CUDA0 preflight requires at least 5504 MiB free VRAM')
-      }
+      const { device, driver, freeMiB, budgetGiB } = parseGpuPreflight(gpu)
       const engine = 'stable-diffusion.cpp 6f3aac6'
       const model = 'FLUX.2 Klein 4B Q4_0'
       const backend = 'cuda0'
