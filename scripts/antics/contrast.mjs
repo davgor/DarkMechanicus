@@ -143,20 +143,23 @@ function blurredPlanes(img, sigma, ground) {
   return planes
 }
 
-/** The colours blurred layers show, as a bit set of sRGB triplets, each channel rounded up so the bound stays worst. */
+/** For each red/green pair, only its maximum blue can affect the worst-case luminance. */
 class ColourSet {
-  bits = new Uint8Array(1 << 21)
+  maxBlue = new Int16Array(1 << 16).fill(-1)
   brightest = null
 
   add([r, g, b], source) {
     const up = (v) => Math.min(255, Math.ceil(v - 1e-9))
     for (let i = 0; i < r.length; i++) {
-      const c = { r: up(r[i]), g: up(g[i]), b: up(b[i]) }
-      const key = (c.r << 16) | (c.g << 8) | c.b
-      if (this.bits[key >> 3] & (1 << (key & 7))) continue
-      this.bits[key >> 3] |= 1 << (key & 7)
-      const luminance = relativeLuminance(c)
-      if (!this.brightest || luminance > this.brightest.luminance) this.brightest = { ...c, luminance, source }
+      const red = up(r[i])
+      const green = up(g[i])
+      const blue = up(b[i])
+      const pair = (red << 8) | green
+      if (blue <= this.maxBlue[pair]) continue
+      this.maxBlue[pair] = blue
+      const colour = { r: red, g: green, b: blue }
+      const luminance = relativeLuminance(colour)
+      if (!this.brightest || luminance > this.brightest.luminance) this.brightest = { ...colour, luminance, source }
     }
   }
 
@@ -165,20 +168,11 @@ class ColourSet {
    * because the tinted composite's luminance rises with each channel.
    */
   list() {
-    const maxBlue = new Int16Array(1 << 16).fill(-1)
-    for (let byte = 0; byte < this.bits.length; byte++) {
-      if (this.bits[byte] === 0) continue
-      for (let bit = 0; bit < 8; bit++) {
-        if (!(this.bits[byte] & (1 << bit))) continue
-        const key = (byte << 3) | bit
-        if ((key & 255) > maxBlue[key >> 8]) maxBlue[key >> 8] = key & 255
-      }
-    }
     const out = []
     for (let r = 0; r < 256; r++) {
       let best = -1
       for (let g = 255; g >= 0; g--) {
-        const b = maxBlue[(r << 8) | g]
+        const b = this.maxBlue[(r << 8) | g]
         if (b > best) {
           out.push({ r, g, b })
           best = b

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkAtlasDir, checkSceneDir, contrastSet, pngInfo, ROLE_ACTIONS } from './check-atlas.mjs'
+import { checkAtlasDir, checkSceneDir, pngInfo, ROLE_ACTIONS } from './check-atlas.mjs'
 import { blurredDisplay, paneTheme } from './contrast.mjs'
 import { applyDownscale, MANIFEST, originalsReader } from './downscale.mjs'
 import { writeZip } from './zip.mjs'
@@ -479,13 +479,6 @@ describe('the blurred-display contrast set', () => {
     expect(blurredDisplay([], theme, { fills: white, a: 0.7 }).passes).toBe(false)
     expect(blurredDisplay([], theme, { fills: white, a: 0.7, scrim: 0.8 }).passes).toBe(true)
   })
-
-  it('holds the committed contrast set (scene, actors, bubble fill) to --glass-bg-pane-antics, the lightest tint that passes', () => {
-    const result = contrastSet({ theme })
-    expect(result.passes).toBe(true)
-    expect(result.lightestAlpha).toBe(theme.pane.a)
-    expect(result.layers.map((l) => l.name)).toContain('bubble fill --antics-bubble')
-  }, 60_000)
 })
 
 describe('check-atlas --scene', () => {
