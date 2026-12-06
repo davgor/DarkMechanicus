@@ -101,7 +101,11 @@ export async function writeOmpFiles(
     await rename(files.sessionDir, `${files.sessionDir}.old-${now()}`)
   }
   await mkdir(files.sessionDir, { recursive: true, mode: 0o700 })
-  await writePrivateFile(files.config, start.role === 'orchestrator' ? OMP_CONFIG_OVERLAY + OMP_MAGOS_OVERLAY : OMP_CONFIG_OVERLAY, 0o600)
+  // Shared MCP stores launch descriptors (including resolved secrets) in OMP's daemon DB.
+  let config = OMP_CONFIG_OVERLAY
+  if (start.role === 'artist') config += 'mcp:\n  shared: false\n'
+  if (start.role === 'orchestrator') config += OMP_MAGOS_OVERLAY
+  await writePrivateFile(files.config, config, 0o600)
   return files
 }
 

@@ -81,6 +81,13 @@ describe('writeOmpFiles', () => {
     }
   })
 
+  it('isolates Artis descriptors from the shared MCP daemon without changing another role on the same chat path', async () => {
+    const artist = await writeOmpFiles(root, CHAT, { fresh: false, role: 'artist' })
+    expect(readFileSync(artist.config, 'utf8')).toContain('mcp:\n  shared: false\n')
+    await writeOmpFiles(root, CHAT, WORKER_START)
+    expect(readFileSync(artist.config, 'utf8')).not.toContain('shared:')
+  })
+
   it('keeps the session folder on an ordinary start', async () => {
     const files = ompFilePaths(root, CHAT)
     session(files.sessionDir, '2026-11-03T02-51-22-350Z', A)

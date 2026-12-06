@@ -11,27 +11,25 @@ export type ArtisMcpServerSpec =
 export interface ArtisMcpSecretStore { resolve(ref: ArtisMcpSecretRef): string | null }
 export interface OmpMcpFile { directory: string; packagePath: string; manifestPath: string }
 
-function windowsOwnerSid(): string {
-  const output = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }).trim()
-  const sid = /"[^"]+","(S-1-[0-9-]+)"/.exec(output)?.[1]
-  if (!sid) throw new Error('Could not validate the current Windows user SID.')
-  return sid
-}
-
 function protectWindowsDirectory(directory: string): void {
-  const sid = windowsOwnerSid()
-  execFileSync('icacls.exe', [directory, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], { windowsHide: true, stdio: 'ignore' })
-  const verify = [
+  const protect = [
     '$ErrorActionPreference = "Stop"',
+    '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$allowed = @($sid, "S-1-5-18", "S-1-5-32-544")',
+    '$path = $env:ARTIS_MCP_DIRECTORY',
+    '$acl = [System.IO.Directory]::GetAccessControl($path, [System.Security.AccessControl.AccessControlSections]::Access)',
+    '$acl.SetAccessRuleProtection($true, $false)',
+    'foreach ($id in $allowed) { $principal = [System.Security.Principal.SecurityIdentifier]::new($id); $acl.SetAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($principal, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")) }',
+    '[System.IO.Directory]::SetAccessControl($path, $acl)',
     '$acl = Get-Acl -LiteralPath $env:ARTIS_MCP_DIRECTORY',
     '$rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))',
-    '$allowed = @($env:ARTIS_MCP_OWNER, "S-1-5-18", "S-1-5-32-544")',
-    'if (-not $acl.AreAccessRulesProtected) { exit 2 }',
-    'foreach ($rule in $rules) { if ($rule.IdentityReference.Value -notin $allowed -or $rule.IsInherited) { exit 3 } }',
+    'if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -notin $allowed) { exit 2 }',
+    'foreach ($rule in $rules) { if ($rule.IdentityReference.Value -notin $allowed -or $rule.IsInherited -or $rule.AccessControlType -ne "Allow" -or $rule.FileSystemRights -ne "FullControl" -or [int]$rule.InheritanceFlags -ne 3 -or [int]$rule.PropagationFlags -ne 0) { exit 3 } }',
     'foreach ($sid in $allowed) { if ($rules.IdentityReference.Value -notcontains $sid) { exit 4 } }'
   ].join('; ')
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', verify], {
-    windowsHide: true, stdio: 'ignore', env: { ...process.env, ARTIS_MCP_DIRECTORY: directory, ARTIS_MCP_OWNER: sid }
+  const powershell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', protect], {
+    windowsHide: true, stdio: 'ignore', env: { ...process.env, ARTIS_MCP_DIRECTORY: directory }
   })
 }
 
