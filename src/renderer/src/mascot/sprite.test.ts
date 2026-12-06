@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { clipFacing, frameForMotion, spritePlacement, type SpriteClip, type SpriteSheet } from './sprite'
+import { clipFacing, frameForMotion, spritePlacement, spriteStyle, type SpriteClip, type SpriteSheet } from './sprite'
 import type { MotionAction } from './motion'
 import atlas from '../assets/mascot/atlas.json'
+import artisAtlas from '../assets/antics/artis/atlas.json'
 import magosAtlas from '../assets/magos/atlas.json'
 import { MAGOS_SHEET } from '../cults/chamber/chamberArt'
 import type { MagosAction } from '../cults/chamber/chamberState'
@@ -174,17 +175,20 @@ describe('a sheet whose frames share the clip foot anchor', () => {
   })
 })
 
+const DOWNSCALED_PERSONAS = ['inquisitor', 'lexmechanic', 'magos', 'servitor', 'techmarine']
+
 /**
- * Display-size atlases (DM-1174, docs/antics/art-originals.md): every committed persona atlas and the mascot's `wave`
- * are drawn from sheets downscaled by an integer factor, with every cell, frame and anchor value divided by it. The
- * original-geometry atlas is the committed one multiplied back by each sheet's factor; both must place every frame at
- * the same CSS rectangle and anchor.
+ * Display-size atlases (DM-1174, docs/antics/art-originals.md) have sheets downscaled by an integer factor, with
+ * every cell, frame and anchor value divided by it. Multiplying back by that factor must preserve the CSS rectangle
+ * and foot anchor. Artis ships full-size original sheets (docs/antics/sprites-artis.md) and is exercised separately.
  */
 describe('display-size atlases keep the rendered CSS geometry', () => {
   const personaAtlases = import.meta.glob<SpriteSheet<string>['atlas']>('../assets/antics/*/atlas.json', { eager: true, import: 'default' })
   const sheets: Array<[string, SpriteSheet<string>['atlas'], string[]]> = [
-    ...Object.entries(personaAtlases).map(([key, value]): [string, SpriteSheet<string>['atlas'], string[]] =>
-      [key, value, Object.keys(value.actions)]),
+    ...DOWNSCALED_PERSONAS.map((role): [string, SpriteSheet<string>['atlas'], string[]] => {
+      const display = personaAtlases[`../assets/antics/${role}/atlas.json`]!
+      return [role, display, Object.keys(display.actions)]
+    }),
     ['mascot', atlas as SpriteSheet<string>['atlas'], ['wave']]
   ]
 
@@ -202,10 +206,10 @@ describe('display-size atlases keep the rendered CSS geometry', () => {
     return { cell: { width: 512, height: 512 }, actions }
   }
 
-  it('covers the five persona folders and at least one display-size sheet in each', () => {
-    expect(Object.keys(personaAtlases)).toHaveLength(5)
-    for (const [key, display] of sheets.slice(0, 5)) {
-      expect(Object.values(display.actions).some((clip) => (clip.cell ?? display.cell).width < 512), key).toBe(true)
+  it('covers the full persona roster and at least one display-size sheet for each downscaled persona', () => {
+    expect(Object.keys(personaAtlases).sort()).toEqual(['artis', ...DOWNSCALED_PERSONAS].map((role) => `../assets/antics/${role}/atlas.json`))
+    for (const [role, display] of sheets) {
+      expect(Object.values(display.actions).some((clip) => (clip.cell ?? display.cell).width < 512), role).toBe(true)
     }
     expect(atlas.actions.wave.cell).toEqual({ width: 256, height: 256 })
   })
@@ -228,6 +232,16 @@ describe('display-size atlases keep the rendered CSS geometry', () => {
         expect(small[key], `${pose.action} ${pose.elapsed} ${pose.facing} ${key}`).toBeCloseTo(big[key], 9)
       }
     }
+  })
+})
+
+it('draws the second frame of the full-size Artis idle sheet at stage scale without mirroring', () => {
+  const placement = spritePlacement<'idle'>({ action: 'idle', elapsed: 200, progress: 0, facing: 'left', x: 300, y: 400, scale: 1.2 }, {
+    atlas: artisAtlas, images: { idle: 'artis/idle.png' }, cellSize: 100, facing: 'right'
+  })
+  expect(spriteStyle(placement)).toMatchObject({
+    left: 240, top: 289.609375, width: 120, height: 120,
+    backgroundPosition: '-120px 0px', backgroundSize: '360px 240px', transform: undefined
   })
 })
 

@@ -1,20 +1,26 @@
 import { type ArtProps, useArtIds } from './artParts'
 
+function ArtisDefs({ hood, robe, glow }: { hood: string; robe: string; glow: string }): JSX.Element {
+  return (
+    <defs>
+      <linearGradient id={hood} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" className="ra-stop-artis-lit" /><stop offset="1" className="ra-stop-artis" />
+      </linearGradient>
+      <linearGradient id={robe} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" className="ra-stop-artis" /><stop offset="1" className="ra-stop-void" />
+      </linearGradient>
+      <filter id={glow} x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3" /></filter>
+    </defs>
+  )
+}
+
 /** The Artis: a sculptor tech-priest presenting a glowing wireframe model between raised mechadendrites. */
 export function ArtisArt({ size = 160 }: ArtProps): JSX.Element {
   const ids = useArtIds()
   return (
     <svg className="role-art" viewBox="0 0 160 160" width={size} height={size} role="img"
       aria-label="Artis: a violet-hooded sculptor-priest holding a glowing wireframe sphere, with brass sculpting arms">
-      <defs>
-        <linearGradient id={ids.hood} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" className="ra-stop-artis-lit" /><stop offset="1" className="ra-stop-artis" />
-        </linearGradient>
-        <linearGradient id={ids.robe} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" className="ra-stop-artis" /><stop offset="1" className="ra-stop-void" />
-        </linearGradient>
-        <filter id={ids.glow} x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3" /></filter>
-      </defs>
+      <ArtisDefs {...ids} />
       {/* Raised paired sculpting mechadendrites; their brass joints and tips frame the model. */}
       <g fill="none" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
         <path d="M54 78 31 57 20 34 12 24" className="ra-stroke-brass" />

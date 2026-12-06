@@ -98,11 +98,14 @@ describe('the contrast set at its largest display size', () => {
       return Object.values(atlas.actions).map((clip) => posix.normalize(`${folder}/${clip.image}`))
     }
     const roles = readdirSync(join(ROOT, ASSETS, 'antics'), { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== 'scene')
-      .map((entry) => `${ASSETS}/antics/${entry.name}`)
-    expect(roles.length).toBe(5)
+      .map((entry) => entry.name)
+    expect(roles.sort()).toEqual(['artis', 'inquisitor', 'lexmechanic', 'magos', 'servitor', 'techmarine'])
     const expected = [
       ...pngs(`${ASSETS}/antics/scene`),
-      ...roles.flatMap((folder) => [...pngs(folder), ...atlasSheets(folder)]),
+      ...roles.flatMap((role) => {
+        const folder = `${ASSETS}/antics/${role}`
+        return [...pngs(folder), ...atlasSheets(folder)]
+      }),
       ...atlasSheets(`${ASSETS}/mascot`)
     ]
     const missing = [...new Set(expected)].filter((name) => !names.has(name))

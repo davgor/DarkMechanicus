@@ -134,13 +134,17 @@ Tokens marked (DM-3) were added by the token-consolidation ticket for colors tha
 |---|---|---|---|
 | `--lens` (new) | — | `#84c20a` | Brand glow only (mascot, brand mark) |
 
-### Role colours (DM-1110)
+### Role colours (DM-1110, DM-1206)
 
 The Techmarine (the tooling repair chat `recover_tooling` starts) wears this lit Mars red on its role chips, with brass (`--accent`) trim, in the chat header, the agent tree, the epic's agent tabs and the Kanban card panel; its icon's armour uses the crimson ramp. `agentRoles/roleColours.test.ts` holds it to 4.5:1 on `--panel`, `--panel-2`, `--panel-3`, `--sidebar` and on each glass tint over the brightest backdrop glow.
+
+Artis, the modelling lead, wears the violet of the wireframe glow in [`build/antics/artis-master.png`](../../build/antics/artis-master.png). The role colour carries the same contrast requirement as the Techmarine's. The highlight mixes that violet with bone for the lit edge of the role-card illustration's hood.
 
 | Token | Today | Proposed | Role |
 |---|---|---|---|
 | `--role-techmarine` (new) | — | `#f07a60` | Techmarine role chip text and tab mark |
+| `--role-artis` (new) | — | `#dc78ec` | Artis role colour and wireframe glow |
+| `--role-artis-highlight` (new) | — | `color-mix(in srgb, var(--role-artis) 65%, var(--ink-display))` | Lit violet hood gradient stop |
 
 ### States, attention and danger
 

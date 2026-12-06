@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentRoleCardView } from './AgentRoleCard'
+import { AgentRolePicker } from './AgentRolePicker'
+import type { AgentRole } from './agentRoles'
 import { ArtisArt } from './ArtisArt'
 
 afterEach(cleanup)
@@ -33,32 +36,52 @@ describe('ArtisArt', () => {
     expect(ids).toHaveLength(6)
     expect(new Set(ids).size).toBe(ids.length)
   })
-  it('renders the Artis illustration in a role-independent card without launching a chat', () => {
-    let clicks = 0
-    const { container, getByRole } = render(
-      <div role="radiogroup" aria-label="Artis role card component preview">
+})
+
+function CardComparison(): JSX.Element {
+  const [request, setRequest] = useState<AgentRole | 'artis' | null>(null)
+  return (
+    <>
+      <div role="radiogroup" aria-label="Role card preview">
         <AgentRoleCardView
-          dataRole="artis-preview"
           name="Artis"
           roleLine="Modelling lead"
-          facts={['Artis is the modelling-lead persona.', 'Component preview only.', 'No chat is launched here.']}
+          facts={['Shapes 3D assets']}
           illustration={<ArtisArt />}
           checked={false}
           focusable={false}
-          disabledReason="This component preview is not a live picker and does not launch an Artis chat."
+          disabledReason="Artis is a preview, not a chat role."
           motion={false}
           radioRef={() => undefined}
-          onClick={() => { clicks++ }}
+          onClick={() => setRequest('artis')}
         />
-      </div>,
-    )
-    const radio = getByRole('radio', { name: 'Artis' })
-    expect(radio.getAttribute('aria-disabled')).toBe('true')
-    expect(radio.getAttribute('aria-checked')).toBe('false')
-    expect(radio.getAttribute('tabindex')).toBe('-1')
-    expect(getByRole('radiogroup', { name: 'Artis role card component preview' })).toBeDefined()
-    expect(container.querySelector('.arc-art svg')?.getAttribute('aria-label')).toMatch(/violet-hooded sculptor-priest/)
-    fireEvent.click(radio)
-    expect(clicks).toBe(0)
-  })
+      </div>
+      <AgentRolePicker onChoose={setRequest} />
+      <output>{request === null ? 'No chat requested' : `Chat requested for ${request}`}</output>
+    </>
+  )
+}
+
+it('shows Artis in a non-selectable preview and starts a chat only for the chosen ordinary role', () => {
+  render(<CardComparison />)
+  const preview = within(screen.getByRole('radiogroup', { name: 'Role card preview' }))
+  const picker = within(screen.getByRole('radiogroup', { name: 'Agent role' }))
+  const artis = preview.getByRole('radio', { name: 'Artis', checked: false })
+  const magos = picker.getByRole('radio', { name: 'Magos', checked: true })
+  const planner = picker.getByRole('radio', { name: 'Lexmechanic', checked: false })
+  const portrait = (radio: HTMLElement, name: RegExp): HTMLElement => within(radio.closest<HTMLElement>('.arc')!).getByRole('img', { name })
+  expect(portrait(artis, /^Artis: .*wireframe sphere/)).toBeInstanceOf(SVGElement)
+  expect(portrait(magos, /^Magos: .*cog halo/)).toBeInstanceOf(SVGElement)
+  expect(portrait(planner, /^Lexmechanic: .*data-slate/)).toBeInstanceOf(SVGElement)
+  expect(picker.queryByRole('radio', { name: 'Artis' })).toBeNull()
+
+  expect(artis.getAttribute('aria-disabled')).toBe('true')
+  expect(artis.tabIndex).toBe(-1)
+  expect(preview.getByRole('radio', { name: 'Artis', description: /Artis is a preview, not a chat role/ })).toBe(artis)
+  fireEvent.click(artis)
+  expect(screen.getByRole('status').textContent).toBe('No chat requested')
+
+  fireEvent.click(planner)
+  expect(picker.getByRole('radio', { name: 'Lexmechanic', checked: true })).toBe(document.activeElement)
+  expect(screen.getByRole('status').textContent).toBe('Chat requested for planner')
 })
