@@ -1,0 +1,233 @@
+{
+  "mode": "k3",
+  "model": "gemini-4-hydrogen-low",
+  "at": "2026-12-09T20:56:40.379Z",
+  "agyVersion": "1.5.27",
+  "correct": true,
+  "stderrTail": "",
+  "root": "<probe-root>",
+  "appData": "dm1247-live-mxglz2i5",
+  "cwd": "<probe-root>\\work",
+  "privateDir": "<probe-root>\\private",
+  "calls": [
+    {
+      "name": "show_number",
+      "args": {},
+      "ms": 295
+    }
+  ],
+  "events": [],
+  "permissions": [
+    {
+      "title": "MCP Tool show_number",
+      "kind": "execute",
+      "options": [
+        "allow_once",
+        "reject_once"
+      ],
+      "answered": "allow"
+    }
+  ],
+  "clicksSent": 0,
+  "init": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "load_session": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": true,
+        "embeddedContext": true
+      },
+      "sessionCapabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {},
+        "fork": {}
+      },
+      "session_capabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {},
+        "fork": {}
+      },
+      "mcpCapabilities": {
+        "http": true
+      },
+      "mcp_capabilities": {
+        "http": true
+      },
+      "auth": {
+        "logout": {}
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          },
+          "autoReview": true
+        }
+      }
+    },
+    "agentInfo": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.27"
+    },
+    "authMethods": [
+      {
+        "id": "oauth-personal",
+        "name": "Log in with Google",
+        "description": "Log in with your Google account"
+      },
+      {
+        "id": "oauth-business",
+        "name": "Log in with Gemini Enterprise",
+        "description": "Log in with your Gemini Enterprise account"
+      },
+      {
+        "id": "gemini-api-key",
+        "name": "Gemini API key",
+        "description": "Use an API key with Gemini Developer API"
+      },
+      {
+        "id": "agent-platform",
+        "name": "Gemini Enterprise Agent Platform",
+        "description": "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"
+      }
+    ]
+  },
+  "sessionId": "a103a150-07ab-4de5-81dc-ffed05418ada",
+  "models": [
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-low",
+    "gemini-4-carbon-medium",
+    "gemini-4-carbon-high",
+    "gemini-4-carbon-low",
+    "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-xhigh",
+    "gemini-4-hydrogen-medium",
+    "gemini-4-hydrogen-low",
+    "gemini-pro-orchestrator-neon",
+    "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-argon",
+    "claude-opus-5-5-low",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "claude-sonnet-5-5-low",
+    "claude-sonnet-5-5-medium",
+    "claude-sonnet-5-5-high"
+  ],
+  "setModel": {},
+  "turn": 1,
+  "number": "881953",
+  "stop": {
+    "stopReason": "end_turn",
+    "usage": {
+      "inputTokens": 15571,
+      "outputTokens": 135,
+      "cachedReadTokens": 10180,
+      "cachedWriteTokens": 0,
+      "thoughtTokens": 90,
+      "totalTokens": 25886
+    }
+  },
+  "turnMs": 4873,
+  "reply": "881953",
+  "toolUpdates": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_7781192463186680226",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool show_number",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_7781192463186680226",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "MCP Tool show_number",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_7781192463186680226",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool show_number",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_7781192463186680226",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "MCP Tool show_number",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "show_number"
+      },
+      "rawOutput": "[Resource offloaded to file:///<HOME>/.gemini/dm1247-live-mxglz2i5/brain/a103a150-07ab-4de5-81dc-ffed05418ada/.system_generated/steps/2/media_0.png]",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "[Resource offloaded to file:///<HOME>/.gemini/dm1247-live-mxglz2i5/brain/a103a150-07ab-4de5-81dc-ffed05418ada/.system_generated/steps/2/media_0.png]"
+          }
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "sessionUpdate": "usage_update",
+    "used": 13553,
+    "size": 1048576
+  },
+  "appDataRemoved": true
+}

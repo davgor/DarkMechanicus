@@ -1,0 +1,594 @@
+{
+  "mode": "k4",
+  "model": "gemini-4-hydrogen-low",
+  "at": "2026-12-09T21:00:18.454Z",
+  "agyVersion": "1.5.27",
+  "correct": null,
+  "stderrTail": "",
+  "root": "<probe-root>",
+  "appData": "dm1247-live-mxgm3jxe",
+  "cwd": "<probe-root>\\work",
+  "privateDir": "<probe-root>\\private",
+  "calls": [
+    {
+      "name": "fixture_screenshot",
+      "args": {},
+      "ms": 511
+    },
+    {
+      "name": "fixture_click",
+      "args": {
+        "x": 153,
+        "y": 192
+      },
+      "ms": 126
+    }
+  ],
+  "events": [
+    {
+      "tool": "fixture_screenshot",
+      "helperMs": 115,
+      "captureMs": 39.2,
+      "desktop": {
+        "width": 2560,
+        "height": 1600
+      },
+      "frame": {
+        "origin": {
+          "x": 870,
+          "y": 509
+        },
+        "width": 824,
+        "height": 503,
+        "button": {
+          "x": 38,
+          "y": 158,
+          "width": 233,
+          "height": 68
+        }
+      }
+    },
+    {
+      "tool": "fixture_click",
+      "imagePoint": {
+        "x": 153,
+        "y": 192
+      },
+      "frame": {
+        "origin": {
+          "x": 870,
+          "y": 509
+        },
+        "width": 824,
+        "height": 503,
+        "button": {
+          "x": 38,
+          "y": 158,
+          "width": 233,
+          "height": 68
+        }
+      },
+      "screenPoint": {
+        "x": 1023,
+        "y": 701
+      },
+      "onButton": true,
+      "clicksBefore": 0,
+      "focus": {
+        "cmd": "focus",
+        "ok": true,
+        "foreground": true,
+        "ms": 13.2,
+        "roundTripMs": 13.6
+      },
+      "click": {
+        "cmd": "click",
+        "ok": true,
+        "sent": 2,
+        "ms": 7.7,
+        "roundTripMs": 8
+      },
+      "clicksAfter": 1,
+      "answer": "Clicked image point 153,192."
+    }
+  ],
+  "permissions": [
+    {
+      "title": "MCP Tool fixture_screenshot",
+      "kind": "execute",
+      "options": [
+        "allow_once",
+        "reject_once"
+      ],
+      "answered": "allow"
+    },
+    {
+      "title": "MCP Tool fixture_click",
+      "kind": "execute",
+      "options": [
+        "allow_once",
+        "reject_once"
+      ],
+      "answered": "allow"
+    }
+  ],
+  "clicksSent": 1,
+  "fixtureBefore": {
+    "clicks": 0,
+    "physical": {
+      "x": 860,
+      "y": 509,
+      "width": 844,
+      "height": 514
+    }
+  },
+  "init": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "load_session": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": true,
+        "embeddedContext": true
+      },
+      "sessionCapabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {},
+        "fork": {}
+      },
+      "session_capabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {},
+        "fork": {}
+      },
+      "mcpCapabilities": {
+        "http": true
+      },
+      "mcp_capabilities": {
+        "http": true
+      },
+      "auth": {
+        "logout": {}
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          },
+          "autoReview": true
+        }
+      }
+    },
+    "agentInfo": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.27"
+    },
+    "authMethods": [
+      {
+        "id": "oauth-personal",
+        "name": "Log in with Google",
+        "description": "Log in with your Google account"
+      },
+      {
+        "id": "oauth-business",
+        "name": "Log in with Gemini Enterprise",
+        "description": "Log in with your Gemini Enterprise account"
+      },
+      {
+        "id": "gemini-api-key",
+        "name": "Gemini API key",
+        "description": "Use an API key with Gemini Developer API"
+      },
+      {
+        "id": "agent-platform",
+        "name": "Gemini Enterprise Agent Platform",
+        "description": "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"
+      }
+    ]
+  },
+  "sessionId": "de5680d5-1c9c-4586-a2a7-02dd7ab6061c",
+  "models": [
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-low",
+    "gemini-4-carbon-medium",
+    "gemini-4-carbon-high",
+    "gemini-4-carbon-low",
+    "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-xhigh",
+    "gemini-4-hydrogen-medium",
+    "gemini-4-hydrogen-low",
+    "gemini-pro-orchestrator-neon",
+    "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-argon",
+    "claude-opus-5-5-low",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "claude-sonnet-5-5-low",
+    "claude-sonnet-5-5-medium",
+    "claude-sonnet-5-5-high"
+  ],
+  "setModel": {},
+  "turn": 2,
+  "frame": {
+    "origin": {
+      "x": 870,
+      "y": 509
+    },
+    "width": 824,
+    "height": 503,
+    "button": {
+      "x": 38,
+      "y": 158,
+      "width": 233,
+      "height": 68
+    }
+  },
+  "stop": {
+    "stopReason": "end_turn",
+    "usage": {
+      "inputTokens": 21382,
+      "outputTokens": 770,
+      "cachedReadTokens": 44925,
+      "cachedWriteTokens": 0,
+      "thoughtTokens": 462,
+      "totalTokens": 67077
+    }
+  },
+  "turnMs": 10731,
+  "reply": "Clicked 153,192 in 824x503 image.",
+  "toolUpdates": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_16407166848201440538",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_screenshot.json"
+      },
+      "status": "in_progress",
+      "kind": "read",
+      "title": "File ../../../../../.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_screenshot.json",
+      "locations": [
+        {
+          "path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_screenshot.json"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_screenshot.json"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_16407166848201440538",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_screenshot.json"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File /<HOME>/.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_screenshot.json",
+      "locations": [
+        {
+          "path": "/<HOME>/.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_screenshot.json"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_screenshot.json"
+      },
+      "rawOutput": "Showing lines 1-1 of 1\n1: {\"name\":\"fixture_screenshot\",\"description\":\"Screenshot of the small DM-1247 test window only. Returns the image and its size in pixels.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}\n(no newline at end of file)",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Showing lines 1-1 of 1\n1: {\"name\":\"fixture_screenshot\",\"description\":\"Screenshot of the small DM-1247 test window only. Returns the image and its size in pixels.\",\"parameters\":{\"properties\":{},\"type\":\"object\"}}\n(no newline at end of file)"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_16407166848201438333",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_click.json"
+      },
+      "status": "in_progress",
+      "kind": "read",
+      "title": "File ../../../../../.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_click.json",
+      "locations": [
+        {
+          "path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_click.json"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_click.json"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_16407166848201438333",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_click.json"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File /<HOME>/.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_click.json",
+      "locations": [
+        {
+          "path": "/<HOME>/.gemini/dm1247-live-mxgm3jxe/mcp/dm1247/fixture_click.json"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\mcp\\dm1247\\fixture_click.json"
+      },
+      "rawOutput": "Showing lines 1-1 of 1\n1: {\"name\":\"fixture_click\",\"description\":\"Left-clicks one point given in pixels of the last fixture_screenshot image (origin at its top-left corner).\",\"parameters\":{\"properties\":{\"x\":{\"description\":\"Pixels from the left edge of the image.\",\"type\":\"integer\"},\"y\":{\"description\":\"Pixels from the top edge of the image.\",\"type\":\"integer\"}},\"required\":[\"x\",\"y\"],\"type\":\"object\"}}\n(no newline at end of file)",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Showing lines 1-1 of 1\n1: {\"name\":\"fixture_click\",\"description\":\"Left-clicks one point given in pixels of the last fixture_screenshot image (origin at its top-left corner).\",\"parameters\":{\"properties\":{\"x\":{\"description\":\"Pixels from the left edge of the image.\",\"type\":\"integer\"},\"y\":{\"description\":\"Pixels from the top edge of the image.\",\"type\":\"integer\"}},\"required\":[\"x\",\"y\"],\"type\":\"object\"}}\n(no newline at end of file)"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_9309856047028635080",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool fixture_screenshot",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_9309856047028635080",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "MCP Tool fixture_screenshot",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_9309856047028635080",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool fixture_screenshot",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_9309856047028635080",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "MCP Tool fixture_screenshot",
+      "rawInput": {
+        "Arguments": {},
+        "ServerName": "dm1247",
+        "ToolName": "fixture_screenshot"
+      },
+      "rawOutput": "Image size: 824x503 pixels.\n[Resource offloaded to file:///<HOME>/.gemini/dm1247-live-mxgm3jxe/brain/de5680d5-1c9c-4586-a2a7-02dd7ab6061c/.system_generated/steps/5/media_0.png]",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Image size: 824x503 pixels.\n[Resource offloaded to file:///<HOME>/.gemini/dm1247-live-mxgm3jxe/brain/de5680d5-1c9c-4586-a2a7-02dd7ab6061c/.system_generated/steps/5/media_0.png]"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_6631004890600839275",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\brain\\de5680d5-1c9c-4586-a2a7-02dd7ab6061c\\.system_generated\\steps\\5\\media_0.png"
+      },
+      "status": "in_progress",
+      "kind": "read",
+      "title": "File ../../../../../.gemini/dm1247-live-mxgm3jxe/brain/de5680d5-1c9c-4586-a2a7-02dd7ab6061c/.system_generated/steps/5/media_0.png",
+      "locations": [
+        {
+          "path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\brain\\de5680d5-1c9c-4586-a2a7-02dd7ab6061c\\.system_generated\\steps\\5\\media_0.png"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\brain\\de5680d5-1c9c-4586-a2a7-02dd7ab6061c\\.system_generated\\steps\\5\\media_0.png"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_6631004890600839275",
+      "name": "read_file",
+      "args": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\brain\\de5680d5-1c9c-4586-a2a7-02dd7ab6061c\\.system_generated\\steps\\5\\media_0.png"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File /<HOME>/.gemini/dm1247-live-mxgm3jxe/brain/de5680d5-1c9c-4586-a2a7-02dd7ab6061c/.system_generated/steps/5/media_0.png",
+      "locations": [
+        {
+          "path": "/<HOME>/.gemini/dm1247-live-mxgm3jxe/brain/de5680d5-1c9c-4586-a2a7-02dd7ab6061c/.system_generated/steps/5/media_0.png"
+        }
+      ],
+      "rawInput": {
+        "Path": "<HOME>\\.gemini\\dm1247-live-mxgm3jxe\\brain\\de5680d5-1c9c-4586-a2a7-02dd7ab6061c\\.system_generated\\steps\\5\\media_0.png"
+      },
+      "rawOutput": "Showing binary file of type image/png",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Showing binary file of type image/png"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_10966925944471923264",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool fixture_click",
+      "rawInput": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_10966925944471923264",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "MCP Tool fixture_click",
+      "rawInput": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_10966925944471923264",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "MCP Tool fixture_click",
+      "rawInput": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_10966925944471923264",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "MCP Tool fixture_click",
+      "rawInput": {
+        "Arguments": {
+          "x": 153,
+          "y": 192
+        },
+        "ServerName": "dm1247",
+        "ToolName": "fixture_click"
+      },
+      "rawOutput": "Clicked image point 153,192.",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Clicked image point 153,192."
+          }
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "sessionUpdate": "usage_update",
+    "used": 14514,
+    "size": 1048576
+  },
+  "fixtureAfter": {
+    "clicks": 1,
+    "text": ""
+  },
+  "fixtureCloseError": "Error: EPERM, Permission denied: \\\\?\\<HOME>\\AppData\\Local\\Temp\\dm1041-fixture-HYUuxw '\\\\?\\<HOME>\\AppData\\Local\\Temp\\dm1041-fixture-HYUuxw'",
+  "appDataRemoved": true
+}

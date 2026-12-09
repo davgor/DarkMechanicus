@@ -1,0 +1,276 @@
+{
+  "startedAt": "2026-12-05T12:05:44.062Z",
+  "title": "DM-1247 fixture",
+  "helper": {
+    "compileMs": 70,
+    "size": 14336,
+    "sha256": "048a5beaf40bcbe5f5769e55fbfea5259015a10a8a6fc67b009d41a56df65237",
+    "startMs": 268.1,
+    "exit": 0
+  },
+  "fixtureBefore": {
+    "bounds": {
+      "dip": {
+        "x": 573,
+        "y": 339,
+        "width": 562,
+        "height": 342
+      },
+      "physical": {
+        "x": 860,
+        "y": 509,
+        "width": 844,
+        "height": 514
+      },
+      "contentPhysical": {
+        "x": 872,
+        "y": 554,
+        "width": 821,
+        "height": 457
+      },
+      "scaleFactor": 1.5
+    },
+    "clicks": 0,
+    "text": ""
+  },
+  "steps": {
+    "screenshot": {
+      "cmd": "screenshot",
+      "ok": true,
+      "x": 0,
+      "y": 0,
+      "width": 2560,
+      "height": 1600,
+      "monitors": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 2560,
+          "height": 1600
+        }
+      ],
+      "captureMs": 37,
+      "ms": 118.8,
+      "roundTripMs": 119.2
+    },
+    "uia": {
+      "cmd": "uia",
+      "ok": true,
+      "nodes": 17,
+      "found": [
+        {
+          "name": "Probe input",
+          "type": "ControlType.Edit",
+          "x": 1038,
+          "y": 758,
+          "width": 505,
+          "height": 56
+        },
+        {
+          "name": "Probe button",
+          "type": "ControlType.Button",
+          "x": 908,
+          "y": 667,
+          "width": 233,
+          "height": 68
+        }
+      ],
+      "ms": 77.6,
+      "roundTripMs": 77.9
+    },
+    "invokeButton": {
+      "cmd": "invoke",
+      "ok": true,
+      "invoked": true,
+      "ms": 11,
+      "roundTripMs": 11.8
+    },
+    "afterInvoke": 1,
+    "focusInput": {
+      "cmd": "focus",
+      "ok": true,
+      "foreground": true,
+      "ms": 7.3,
+      "roundTripMs": 7.6
+    },
+    "type": {
+      "cmd": "type",
+      "ok": true,
+      "sent": 10,
+      "ms": 2.7,
+      "roundTripMs": 2.8
+    },
+    "afterType": "hello",
+    "clickScreenshot": {
+      "cmd": "screenshot",
+      "ok": true,
+      "x": 0,
+      "y": 0,
+      "width": 2560,
+      "height": 1600,
+      "monitors": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 2560,
+          "height": 1600
+        }
+      ],
+      "captureMs": 30,
+      "ms": 105.2,
+      "roundTripMs": 105.5
+    },
+    "click": {
+      "cmd": "click",
+      "ok": true,
+      "sent": 2,
+      "ms": 5.8,
+      "roundTripMs": 6
+    },
+    "afterClick": 2,
+    "escape": {
+      "cmd": "key",
+      "ok": true,
+      "sent": 2,
+      "qpcNs": 1337740249880300,
+      "ms": 0.9,
+      "roundTripMs": 1.1
+    },
+    "evidence": {
+      "cmd": "screenshot",
+      "ok": true,
+      "x": 0,
+      "y": 0,
+      "width": 2560,
+      "height": 1600,
+      "monitors": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 2560,
+          "height": 1600
+        }
+      ],
+      "captureMs": 31.9,
+      "ms": 108.5,
+      "roundTripMs": 108.8,
+      "crop": {
+        "width": 824,
+        "path": "docs/reports/antigravity-desktop-backend/k2-fixture-after.png",
+        "height": 503,
+        "sourceWidth": 2560,
+        "x": 870,
+        "sourceHeight": 1600,
+        "y": 509
+      }
+    }
+  },
+  "coordinates": {
+    "frame": {
+      "width": 2560,
+      "height": 1600,
+      "originX": 0,
+      "originY": 0
+    },
+    "pointInFrame": {
+      "x": 1025,
+      "y": 701
+    },
+    "insideFrame": true,
+    "screenPoint": {
+      "x": 1025,
+      "y": 701
+    },
+    "fixturePhysicalBounds": {
+      "x": 860,
+      "y": 509,
+      "width": 844,
+      "height": 514
+    },
+    "insideFixture": true
+  },
+  "escapeAsHookSawIt": [
+    {
+      "down": true,
+      "injected": true,
+      "lowerIl": false,
+      "own": false,
+      "lagMs": 0,
+      "wouldKill": false
+    },
+    {
+      "down": false,
+      "injected": true,
+      "lowerIl": false,
+      "own": false,
+      "lagMs": 0,
+      "wouldKill": false
+    }
+  ],
+  "escapeSendToHookMs": -0.5,
+  "fixtureAfter": {
+    "clicks": 2,
+    "text": "hello",
+    "keys": [
+      {
+        "key": "h",
+        "trusted": true
+      },
+      {
+        "key": "e",
+        "trusted": true
+      },
+      {
+        "key": "l",
+        "trusted": true
+      },
+      {
+        "key": "l",
+        "trusted": true
+      },
+      {
+        "key": "o",
+        "trusted": true
+      },
+      {
+        "key": "Escape",
+        "trusted": true
+      }
+    ]
+  },
+  "k5": {
+    "helperTree": {
+      "route": "taskkill /T /F of the node root",
+      "taskkillExit": 0,
+      "decisionToTaskkillDoneMs": 148.1,
+      "decisionToRootExitMs": 148.4,
+      "helperGoneAfter": true,
+      "keysSent": 43,
+      "keysAfterEnd": 0,
+      "keysBetweenDecisionAndEnd": 10,
+      "lastKeyBeforeEndMs": 6.4
+    },
+    "helperAlone": {
+      "route": "TerminateProcess of the helper host",
+      "looping": true,
+      "decisionToExitMs": 8,
+      "keysSent": 77,
+      "keysAfterEnd": 0,
+      "keysBetweenDecisionAndEnd": 1,
+      "lastKeyBeforeEndMs": 8
+    },
+    "agyTree": {
+      "route": "taskkill /T /F of agy acp (initialize only)",
+      "initialized": "1.5.25",
+      "treeSize": 2,
+      "treeNames": [
+        "conhost.exe"
+      ],
+      "decisionToTaskkillDoneMs": 140.3,
+      "decisionToRootExitMs": 148.3,
+      "survivors": 0
+    }
+  },
+  "fixtureCloseError": "Error: EPERM, Permission denied: <TMP>\\dm1041-fixture-8RjVOF (the fixture's temp profile folder, still locked by the exiting Electron; removed by hand at 12:06Z)",
+  "endedAt": "2026-12-05T12:05:54.123Z"
+}
