@@ -9,9 +9,10 @@ import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from '../agentChat/AgentChat'
+import { DEFAULT_HEIGHT } from '../agentChat/ComposerResize'
 import { idleRecovery } from '../__mocks__/idleRecovery'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
-import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, RELAYOUT_MS, snappedTransform, STILL_STEPS } from './AnticsStage'
+import { AnticsBand, AnticsStage, FLOOR_GAP, MIN_TRANSCRIPT, snappedTransform, STILL_STEPS } from './AnticsStage'
 import { ROLE_SHEETS, sheetUrl } from './anticsArt'
 import { leadOf, stageSeed } from './cast'
 import type { DooderSpec } from './engine/behaviors'
@@ -331,38 +332,29 @@ describe('the Antics stage cleanup and layout', () => {
 })
 
 describe('the Antics stage relayout on resize', () => {
-  it('lays the scene out again only once a burst of resizes has settled for RELAYOUT_MS, carrying its dooders over', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const { stage } = mount()
-      run(0, 1000)
-      const props = stage.querySelectorAll('.antics-prop').length
-      const step = Number(stage.dataset.anticsStep)
-      expect(step).toBeGreaterThan(0)
-      const before = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => [actor.dataset.id, Number(actor.dataset.feetX)] as const)
-      // A dragged window edge: a resize every 16 ms; the scene keeps running unchanged meanwhile.
-      for (let index = 0; index < 10; index++) {
-        size = { width: 1200 - index * 30, height: 800 }
-        act(() => { resized(); vi.advanceTimersByTime(16) })
-      }
-      expect(stage.querySelectorAll('.antics-prop')).toHaveLength(props)
-      tick(1016)
-      act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 17) })
-      tick(1032)
-      const settledStep = Number(stage.dataset.anticsStep)
-      // Settled: one relayout at the final size; the scene goes on from where it was (no restart from the doors), each
-      // dooder at its place scaled to the narrower stage.
-      act(() => { vi.advanceTimersByTime(1) })
-      tick(1048)
-      expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(settledStep)
-      expect(stage.dataset.anticsActors).toBe('4')
-      const scale = (1200 - 9 * 30) / 1200
-      for (const [id, x] of before) {
-        const now = Number(stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!.dataset.feetX)
-        expect(Math.abs(now - x * scale)).toBeLessThan(60)
-      }
-    } finally {
-      vi.useRealTimers()
+  it('lays the scene out again on each resize of a dragged window edge, at once, carrying its dooders over as the scene runs on', () => {
+    const { stage } = mount()
+    run(0, 1000)
+    const step = Number(stage.dataset.anticsStep)
+    expect(step).toBeGreaterThan(0)
+    const before = [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) => [actor.dataset.id, Number(actor.dataset.feetX)] as const)
+    const actors = new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))
+    // A dragged window edge: a resize every frame. Each one lays the scene out on the new width before the next frame
+    // runs, and the scene keeps stepping across them (a restart, or a clock started afresh per layout, would not).
+    for (let index = 1; index <= 10; index++) {
+      size = { width: 1200 - index * 30, height: 800 }
+      act(() => { resized() })
+      expect(stage.querySelector<HTMLElement>('.antics-scene')!.style.width).toBe(`${size.width}px`)
+      tick(1000 + index * 16)
+    }
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    // The very elements stay (no dooder re-enters from a door), each near its place scaled to the narrower stage.
+    expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(actors)
+    expect(stage.dataset.anticsActors).toBe('4')
+    const scale = (1200 - 10 * 30) / 1200
+    for (const [id, x] of before) {
+      const now = Number(stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!.dataset.feetX)
+      expect(Math.abs(now - x * scale)).toBeLessThan(60)
     }
   })
 
@@ -381,7 +373,7 @@ describe('the Antics stage on the epic Agent tab', () => {
   it('lays the scene over the centre column, never under the rail: every station left of the rail, the backdrop over all', () => {
     size = { width: 1024, height: 700 }
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? 1024 : 0
+      const width = this.matches('.eap-centre') ? 744 : this.matches('.eap') ? size.width : 0
       return { top: 0, bottom: 0, height: 0, left: 0, right: width, width, x: 0, y: 0, toJSON: () => ({}) }
     })
     const view = render(<section className="eap"><AnticsStage cast={CAST} seed={7} /><div className="eap-centre" />
@@ -394,7 +386,18 @@ describe('the Antics stage on the epic Agent tab', () => {
     expect(props.map((prop) => prop.dataset.prop)).toEqual(expect.arrayContaining(['cogitator-a', 'cogitator-b', 'cogitator-c', 'door']))
     for (const prop of props) expect(parseFloat(prop.style.left) + parseFloat(prop.style.width)).toBeLessThanOrEqual(744)
     // The backdrop still covers the whole stage (1024 wide, a 1.5 aspect): it is sized from the stage, not the column.
-    expect(parseFloat(stage.style.backgroundSize)).toBeGreaterThanOrEqual(1024)
+    expect(stage.style.backgroundSize).toBe('1050px 700px')
+    // A wider rail can change only the backdrop's width. The art's 1.5:1 cover now sets its height.
+    size.width = 1440
+    act(() => { resized() })
+    expect(scene.style.width).toBe('744px')
+    expect(stage.style.backgroundSize).toBe('1440px 960px')
+    expect(stage.dataset.anticsFloor).toBe('550')
+    // At the same width, a taller surface translates the width-bound backdrop down, bringing the floor with it.
+    size.height = 800
+    act(() => { resized() })
+    expect(stage.style.backgroundPosition).toBe('center -160px')
+    expect(stage.dataset.anticsFloor).toBe('650')
   })
 })
 
@@ -407,7 +410,7 @@ describe('the Antics stage on the epic Agent tab', () => {
 function chatSurface(cast: readonly DooderSpec[], stage = true, activity = false): JSX.Element {
   return <section className="agent-chat">{stage && <AnticsStage cast={cast} seed={7} />}
     <div className="agent-chat-main"><div className="agent-chat-scroll" /><AnticsBand />{activity && <div className="turn-activity" />}
-      <form className="chat-composer" /></div>
+      <form className="chat-composer" style={{ paddingTop: 12 }}><textarea className="chat-composer-input" /></form></div>
     <aside className="rr"><section className="agent-prompt" /></aside></section>
 }
 
@@ -418,13 +421,14 @@ const mockBox = (top: number, height = 0): DOMRect =>
 const ACTIVITY = 32
 
 /** The mocked box of `element` in a surface whose composer's top is `edge.top` px down (see `chatSurface`). */
-function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }): DOMRect {
+function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { top: number }, defaultTop: number): DOMRect {
   const docked = surface?.querySelector('.agent-chat-main > .agent-prompt') != null
   const under = 40 + edge.top - (docked ? 300 : 0)
   const activity = surface?.querySelector('.agent-chat-main > .turn-activity') != null ? ACTIVITY : 0
   const band = parseFloat(surface?.style.getPropertyValue('--antics-band') ?? '') || 0
   const boxes: Array<[string, DOMRect]> = [
-    ['.agent-chat', mockBox(40, 800)], ['.chat-composer', mockBox(40 + edge.top, 100)],
+    ['.agent-chat', mockBox(40, size.height)], ['.chat-composer', mockBox(40 + edge.top, defaultTop + 133 - edge.top)],
+    ['.chat-composer-input', mockBox(40 + defaultTop + 2 + 12, DEFAULT_HEIGHT)],
     ['.agent-chat-main > .agent-prompt', mockBox(under, 300)], ['.turn-activity', mockBox(under - activity, activity)],
     ['.antics-band', mockBox(under - activity - band, band)], ['.agent-chat-scroll', mockBox(100, under - activity - band - 100)]
   ]
@@ -432,15 +436,19 @@ function surfaceBox(element: HTMLElement, surface: HTMLElement | null, edge: { t
   return boxes.find(([selector]) => element.matches(selector))?.[1] ?? mockBox(0)
 }
 
-function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false) {
+function mountOnSurface(edge: { top: number }, cast: readonly DooderSpec[] = CAST, activity = false, defaultTop = edge.top) {
   let surface: HTMLElement | null = null
+  // jsdom has no layout: the composer's 2 px top border precedes its 12 px padding in the input box below.
+  vi.spyOn(Element.prototype, 'clientTop', 'get').mockImplementation(function (this: Element) {
+    return this.matches('.chat-composer') ? 2 : 0
+  })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return surfaceBox(this, surface, edge)
+    return surfaceBox(this, surface, edge, defaultTop)
   })
   const view = render(chatSurface(cast, true, activity))
   surface = view.container.querySelector<HTMLElement>('.agent-chat')!
-  // The first measure ran before the band existed in the mocked boxes; settle it.
-  act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+  // The first measure ran before the band existed in the mocked boxes; measure again.
+  act(() => { resized() })
   return { ...view, surface, stage: surface.querySelector<HTMLElement>('.antics-stage')! }
 }
 
@@ -450,7 +458,7 @@ function bandSpan(surface: HTMLElement): { top: number; bottom: number } {
   return { top: box.top - 40, bottom: box.bottom - 40 }
 }
 
-/** Fake timers for the relayout debounce and the box mocks, per test. */
+/** Fake timers (no bubble timer runs on its own) and the box mocks, per test. */
 function withSurfaceTimers(): void {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
   afterEach(() => {
@@ -472,8 +480,9 @@ describe('the Antics floor band', () => {
     expect(surface.style.getPropertyValue('--antics-band')).toBe(`${band}px`)
     rerender(chatSurface(CAST, false))
     expect(surface.style.getPropertyValue('--antics-band')).toBe('')
-    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics.
-    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 0 var(--antics-band, 0px)', 'pointer-events': 'none' })
+    // With no stage the band takes no room: its flex basis falls back to 0, so the chat lays out as without Antics. It
+    // shrinks far ahead of a sized transcript pane (flex-shrink 1), so a pane dragged taller closes it before giving way.
+    expect(declarations('antics/anticsStage.css', '.antics-band')).toMatchObject({ flex: '0 1000 var(--antics-band, 0px)', 'min-height': '0', 'pointer-events': 'none' })
     expect(surface.querySelector('.antics-band')!.getAttribute('aria-hidden')).toBe('true')
     expect(surface.querySelector('.antics-band')!.children).toHaveLength(0)
   })
@@ -512,16 +521,17 @@ describe('the Antics floor band', () => {
 describe('the Antics floor band under the transcript rule', () => {
   withSurfaceTimers()
 
-  it('keeps the turn’s activity line where it stands, over the scene: the floor stays on the composer under it', () => {
-    const { surface, stage } = mountOnSurface({ top: 600 }, CAST, true)
+  it('absorbs a new activity line into the band without moving the floor or shortening the transcript', async () => {
+    const { surface, stage, rerender } = mountOnSurface({ top: 600 })
+    const pane = surface.querySelector('.agent-chat-scroll')!
+    const paneBottom = pane.getBoundingClientRect().bottom
+    await act(async () => { rerender(chatSurface(CAST, true, true)) })
     expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
     const line = surface.querySelector('.turn-activity')!.getBoundingClientRect()
     expect(line.top - 40).toBeLessThan(600 - FLOOR_GAP)
     // The band ends on the line's top; the pane still ends where it did without the line.
-    const paneBottom = surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40
     expect(bandSpan(surface).bottom).toBe(line.top - 40)
-    const without = mountOnSurface({ top: 600 })
-    expect(without.surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40).toBe(paneBottom)
+    expect(pane.getBoundingClientRect().bottom).toBe(paneBottom)
   })
 })
 
@@ -562,20 +572,28 @@ describe('the Antics floor band shrinking the scene', () => {
 describe('the Antics floor band with a card docked', () => {
   withSurfaceTimers()
 
+  it('keeps the composer-anchored floor, band and scene unit when a question opens and closes', async () => {
+    const { surface, stage } = mountOnSurface({ top: 600 })
+    const geometry = () => [stage.dataset.anticsFloor, stage.dataset.anticsBand, stage.dataset.anticsUnit]
+    const before = geometry()
+    const layer = Object.assign(document.createElement('div'), { className: 'agent-question-layer' })
+    layer.append(Object.assign(document.createElement('section'), { className: 'agent-prompt' }))
+    await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(layer) })
+    expect(geometry()).toEqual(before)
+    await act(async () => { layer.remove() })
+    expect(geometry()).toEqual(before)
+  })
+
   it(`collapses when it would leave the transcript under ${MIN_TRANSCRIPT} px (a card docked at 1024x768), and reopens after`, async () => {
     const { surface, stage } = mountOnSurface({ top: 600 })
     expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
     const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
     await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
-    act(() => { vi.advanceTimersByTime(RELAYOUT_MS - 1) })
-    expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
-    act(() => { vi.advanceTimersByTime(1) })
     // The card's top is 300 px down: a band would leave the pane under 240 px, so it stays shut and the floor rests
     // on the card.
     expect(stage.dataset.anticsBand).toBe('0')
     expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
     await act(async () => { card.remove() })
-    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
     expect(Number(stage.dataset.anticsBand)).toBeGreaterThan(0)
   })
 })
@@ -612,7 +630,7 @@ function mountEpic(docked: boolean) {
       {docked && <section className="agent-prompt" />}<form className="chat-composer" /></div></div>
     <aside className="rr" /></section>)
   surface = view.container.querySelector<HTMLElement>('.eap')!
-  act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+  act(() => { resized() })
   const stage = surface.querySelector<HTMLElement>('.antics-stage')!
   const pane = surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect()
   const floor = Number(stage.dataset.anticsFloor)
@@ -651,7 +669,7 @@ describe('the Antics stage when the band shrinks the scene', () => {
     const step = Number(stage.dataset.anticsStep)
     const actors = new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))
     edge.top = 450
-    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+    act(() => { resized() })
     expect(stage.dataset.anticsShrink).toBe('fit')
     expect(Number(stage.dataset.anticsUnit)).toBeLessThan(own)
     // The step count goes on from where it was (a restart would start it again from 0), and the very elements stay.
@@ -663,25 +681,83 @@ describe('the Antics stage when the band shrinks the scene', () => {
   })
 })
 
-describe('the Antics stage above the composer', () => {
+describe('the Antics stage at the default composer scale', () => {
   withSurfaceTimers()
 
-  it('relays out after RELAYOUT_MS when the composer’s edge moves, and never restarts the scene for it', () => {
+  it('translates the scene at its default scale, even when first mounted with a screenshot already staged', () => {
+    size = { width: 1200, height: 920 }
+    const edge = { top: 688 }
+    const { stage } = mountOnSurface(edge, CAST, false, 760)
+    run(0, 6000, 50)
+    const art = () => ({
+      unit: stage.dataset.anticsUnit,
+      backdrop: stage.style.backgroundSize,
+      door: stage.querySelector<HTMLElement>('[data-prop="door"]')!.style.height,
+      cast: [...stage.querySelectorAll<HTMLElement>('.antics-actor')].map((actor) =>
+        [actor.dataset.action, actor.dataset.feetX, Number(actor.dataset.feet) - Number(stage.dataset.anticsFloor), actor.style.height])
+    })
+    const staged = art()
+    // The unstaged floor is at 756: the art's 27/32 floor line on an 896 px tall backdrop. This is
+    // height-bound (1200 / 1.5 = 800), so using the staged edge or a wrong composer inset changes its size.
+    expect(staged.backdrop).toBe('1344px 896px')
+    expect(staged.unit).toBe((896 / 900).toFixed(4))
+    expect(stage.style.backgroundPosition).toBe('center -72px')
+    expect(stage.dataset.anticsFloor).toBe('684')
+    // Removing the 72 px chip row, then dragging the input taller: neither needs a smaller scene.
+    for (const [top, offset] of [[760, 0], [715, -45]] as const) {
+      edge.top = top
+      act(() => { resized() })
+      expect(stage.dataset.anticsFloor).toBe(String(top - FLOOR_GAP))
+      expect(stage.style.backgroundPosition).toBe(`center ${offset}px`)
+      expect(art()).toEqual(staged)
+    }
+  })
+})
+
+describe('the Antics stage following a dragged composer', () => {
+  withSurfaceTimers()
+
+  it('relays out in the same frame when the composer’s edge moves: the floor, the band and the dooders follow before any frame runs', () => {
     const edge = { top: 600 }
-    const { stage } = mountOnSurface(edge)
+    const { surface, stage } = mountOnSurface(edge)
     run(0, 1000)
     const step = Number(stage.dataset.anticsStep)
-    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
-    tick(1016)
-    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
-    // The composer grows (a long message): the edge rises 100 px; nothing moves until the burst has settled.
+    const onFloor = [...stage.querySelectorAll<HTMLElement>('.antics-actor')]
+      .filter((actor) => Math.abs(Number(actor.dataset.feet) - (600 - FLOOR_GAP)) <= 1).map((actor) => actor.dataset.id)
+    expect(onFloor.length).toBeGreaterThan(0)
+    // The composer grows (a long message, or its height handle dragged): the edge rises 100 px, one resize observed.
     edge.top = 500
-    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS - 1) })
-    expect(Number(stage.dataset.anticsFloor)).toBe(600 - FLOOR_GAP)
-    act(() => { vi.advanceTimersByTime(1) })
+    act(() => { resized() })
     expect(Number(stage.dataset.anticsFloor)).toBe(500 - FLOOR_GAP)
-    tick(1032)
-    expect(Number(stage.dataset.anticsStep)).toBeGreaterThan(step)
+    // The band is sized for the new layout and still ends on the composer, the pane ending on its top.
+    expect(surface.style.getPropertyValue('--antics-band')).toBe(`${stage.dataset.anticsBand}px`)
+    expect(bandSpan(surface).bottom).toBe(500)
+    expect(surface.querySelector('.agent-chat-scroll')!.getBoundingClientRect().bottom - 40).toBe(bandSpan(surface).top)
+    // Every dooder that stood on the old floor is drawn on the new one already, and the door stands on it.
+    for (const id of onFloor) expect(Math.abs(Number(stage.querySelector<HTMLElement>(`.antics-actor[data-id="${id}"]`)!.dataset.feet) - (500 - FLOOR_GAP))).toBeLessThanOrEqual(1)
+    const door = stage.querySelector<HTMLElement>('.antics-prop[data-prop="door"]')!
+    expect(parseFloat(door.style.top) + parseFloat(door.style.height)).toBeCloseTo(500 - FLOOR_GAP, 6)
+    tick(1016)
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
+    expect(stage.dataset.anticsActors).toBe('4')
+  })
+
+  it('runs the scene on while the composer is dragged a frame at a time: the floor follows each frame, no dooder re-enters', () => {
+    const edge = { top: 600 }
+    const { stage } = mountOnSurface(edge)
+    run(0, 2000)
+    const step = Number(stage.dataset.anticsStep)
+    const actors = new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))
+    // Twenty frames of a dragged height handle, the composer's top rising 8 px a frame (some relayouts shrink the scene).
+    for (let index = 1; index <= 20; index++) {
+      edge.top = 600 - index * 8
+      act(() => { resized() })
+      expect(Number(stage.dataset.anticsFloor)).toBe(edge.top - FLOOR_GAP)
+      tick(2000 + index * 16)
+    }
+    // Twenty frames are 320 ms, about ten engine steps: the scene kept stepping through the drag.
+    expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step + 8)
+    expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(actors)
     expect(stage.dataset.anticsActors).toBe('4')
   })
 })
@@ -700,14 +776,12 @@ describe('the Antics stage across relayouts', () => {
     const ids = new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))
     const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
     await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
-    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
     expect(Number(stage.dataset.anticsFloor)).toBe(300 - FLOOR_GAP)
     // The very elements stay (none removed and drawn again), each at its x and height over the moved floor.
     expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(ids)
     expect(pose()).toEqual(before)
     expect(stage.dataset.anticsStates).toBe(states)
     await act(async () => { card.remove() })
-    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
     tick(3050)
     expect(Number(stage.dataset.anticsStep)).toBeGreaterThanOrEqual(step)
     expect(new Set(stage.querySelectorAll<HTMLElement>('.antics-actor'))).toEqual(ids)
@@ -726,7 +800,7 @@ describe('the Antics stage carrying dooders over a relayout', () => {
     const door = parseFloat(stage.querySelector<HTMLElement>('.antics-prop[data-prop="door"]')!.style.left)
     // The window narrows mid-walk: a new width, a new layout; the leaver is carried over, still on its way out.
     size = { width: 900, height: 800 }
-    act(() => { resized(); vi.advanceTimersByTime(RELAYOUT_MS) })
+    act(() => { resized() })
     tick(3450)
     const carried = stage.querySelector<HTMLElement>('.antics-actor[data-id="fixture-acolyte"]')
     expect(carried).not.toBeNull()
@@ -753,7 +827,6 @@ describe('the Antics stage fling cap over a moved floor', () => {
     run(0, 3000, 50)
     const card = Object.assign(document.createElement('section'), { className: 'agent-prompt' })
     await act(async () => { surface.querySelector('.agent-chat-main')!.prepend(card) })
-    act(() => { vi.advanceTimersByTime(RELAYOUT_MS) })
     tick(3050)
     const lead = stage.querySelector<HTMLElement>('.antics-actor[data-id="lead"]')!
     const feet = { x: Number(lead.dataset.feetX), y: Number(lead.dataset.feet) }
@@ -858,6 +931,7 @@ describe('the stage’s cast changes', () => {
 describe('the chat’s lead and seed', () => {
   it('leads with the chat record’s root role, the Techmarine first; other chats have none', () => {
     expect(leadOf({ role: 'orchestrator', runId: 'rn_1' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
+    expect(leadOf({ role: 'orchestrator' })).toEqual({ id: 'lead', role: 'magos', state: 'working', lead: true })
     expect(leadOf({ role: 'planner' })).toMatchObject({ role: 'lexmechanic', lead: true })
     expect(leadOf({ role: 'orchestrator', repairIncidentId: 'ti_1' })).toMatchObject({ role: 'techmarine', state: 'repairing' })
     expect(leadOf({ role: 'reviewer' })).toBeNull()

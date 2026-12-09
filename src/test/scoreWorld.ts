@@ -227,6 +227,7 @@ export function bridgeOver(registry: DesktopHandlerDeps['registry'], pool: Deskt
   const opened: string[] = []
   const handlers = createDesktopHandlers({
     registry,
+    locked: () => false,
     pool: {
       get: (path) => {
         opened.push(path)

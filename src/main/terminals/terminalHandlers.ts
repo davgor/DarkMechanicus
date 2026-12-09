@@ -20,7 +20,9 @@
  * an id the answer names. Main's end accepts only `input` (a string of at most 64 KiB of UTF-8) and `resize`
  * (whole numbers, clamped to 20-500 × 5-200) and drops anything else. It carries the terminal's output after the
  * snapshot and its exit, to the ports attached to that terminal only, then closes. A port the frame closes (or a
- * frame that goes away) stops hearing the terminal; for a sign-in, the last one closing stops the sign-in.
+ * frame that goes away) stops hearing the terminal; for a sign-in, the last one closing stops the sign-in. While desktop
+ * control is on in any instance (`locked`), every `input` frame is dropped: the person's keystrokes never reach a chat's
+ * terminal or a sign-in then (`dc-voice-lock`; neither is ever the owner, a GUI chat).
  */
 import { randomUUID } from 'node:crypto'
 import type { IpcMain } from 'electron'
@@ -80,6 +82,8 @@ interface TerminalHandlerDeps {
   /** A fresh port pair: `local` stays in main, `remote` is posted to the frame. */
   channel: () => { local: TerminalMainPort; remote: unknown }
   newPortId?: () => string
+  /** True while desktop control is on in this or any other instance: `input` frames are dropped then (`dc-voice-lock`). */
+  locked: () => boolean
   /** Told about failures that are not DomainErrors (bugs, I/O), so main can log the stack. */
   onUnexpectedError?: (error: unknown) => void
 }
@@ -163,7 +167,7 @@ function openLink(deps: TerminalHandlerDeps, target: LinkTarget): PortLink {
     const request = parsePortRequest(data)
     try {
       if (request?.type === 'input') {
-        target.write(request.data)
+        if (!deps.locked()) target.write(request.data)
       } else if (request?.type === 'resize') {
         target.resize(request.cols, request.rows)
       }

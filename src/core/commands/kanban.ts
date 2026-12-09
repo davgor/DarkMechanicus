@@ -41,7 +41,7 @@ function swept(ctx: Ctx): Ctx {
 async function learningProof(ctx: Ctx, input: SubmitKanbanCardInput): Promise<LearningManifestProof | undefined> {
   if (input.learning === undefined) return undefined
   const attempt = ctx.db.get<{ card_id: string }>('SELECT card_id FROM kanban_attempts WHERE id = ?', input.attemptId)
-  const link = attempt === undefined ? null : learningLinkOf(ctx, attempt.card_id)
+  const link = attempt === undefined ? null : learningLinkOf(ctx, attempt.card_id, input.attemptId)
   if (link === null) return undefined
   return verifyLearningManifests((repo) => ctx.gitFor(repo), { cardKey: link.cardKey, bases: link.bases, manifests: input.learning.manifests })
 }

@@ -159,7 +159,7 @@ function boundAttempt(ctx: Ctx, input: PrepareLearningIntegrationInput): { id: s
 /** Every current local fact the integration binds: approval, staged drafts, link row and submitted manifests. */
 function boundSource(ctx: Ctx, input: PrepareLearningIntegrationInput) {
   const attempt = boundAttempt(ctx, input)
-  const link = learningLinkOf(ctx, attempt.card_id) ?? fail('invalid_state', `Card ${attempt.card_id} is not a sprint learning card.`, { cardId: attempt.card_id })
+  const link = learningLinkOf(ctx, attempt.card_id, attempt.id) ?? fail('invalid_state', `Card ${attempt.card_id} is not a sprint learning card.`, { cardId: attempt.card_id })
   const staging = loadStaging(ctx, attempt.id)
   if (staging.drafts_hash !== input.draftsHash || contentHash(JSON.parse(staging.drafts_json)) !== staging.drafts_hash) {
     fail('conflict', `The staged drafts of attempt ${attempt.id} are not the drafts that were approved.`, { attemptId: attempt.id })

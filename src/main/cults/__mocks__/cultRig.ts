@@ -100,7 +100,8 @@ function grantsOver(gates: CultHarness['gates'], pool: TestWorkspacePool): ChatG
 
 function handlersOver(gates: CultHarness['gates'], records: ChatRecords): ChatHandlers {
   const unused = {} as never
-  return createChatHandlers({ registry: gates, agents: { get: () => builtInAgent('omp') }, chats: records, terminals: unused, agentChats: unused, plannerAgents: unused, runs: unused, transfers: unused, kanban: unused })
+  // Cults run with desktop control off: no chat's voice is locked.
+  return createChatHandlers({ registry: gates, agents: { get: () => builtInAgent('omp') }, chats: records, terminals: unused, agentChats: unused, plannerAgents: unused, runs: unused, transfers: unused, kanban: unused, voiceLock: { locked: () => false, owner: () => null } })
 }
 
 function rigOver(late: { gates: CultHarness['gates'] | null; grants: ChatGrants | null }): TerminalRig {

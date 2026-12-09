@@ -9,6 +9,7 @@
 import type { IpcMain } from 'electron'
 import type { CommandResult } from '../shared/desktop/api'
 import { isAppUrl } from './desktop/navigation'
+import { DESKTOP_CONTROL_ACTIVE_MESSAGE } from './desktopControl/lockClassification'
 
 /** What the guard reads from `event.senderFrame` (Electron's `WebFrameMain`). */
 export interface SenderFrame {
@@ -25,6 +26,12 @@ interface IpcGuardOptions {
   appUrl: string | null
   /** Told about every refused call and the sender frame's URL, so main can log it. */
   onRefused?: (channel: string, senderUrl: string) => void
+  /**
+   * True when a trusted call must be refused because desktop control is active (D §5.6 rule 1): it is answered with
+   * `desktop_control_active` and the handler never runs. A promise defers the verdict (the lock check has not reported
+   * yet at startup); the handler runs only once it resolves false. Absent, nothing is locked.
+   */
+  locked?: (channel: string, args: readonly unknown[]) => boolean | Promise<boolean>
 }
 
 const REFUSED_MESSAGE = 'Refused an IPC call that did not come from the Dark Mechanicus window.'
@@ -57,19 +64,26 @@ function refusal(): CommandResult<never> {
   return { ok: false, error: { code: 'unauthorized', message: REFUSED_MESSAGE } }
 }
 
+function lockedRefusal(): CommandResult<never> {
+  return { ok: false, error: { code: 'desktop_control_active', message: DESKTOP_CONTROL_ACTIVE_MESSAGE } }
+}
+
 /**
  * Wraps `ipcMain` so that every handler registered through the result first checks the sender
- * frame. Register all IPC handlers through it; nothing else in the main process touches `ipcMain`.
+ * frame, and then the desktop-control lock. Register all IPC handlers through it; nothing else in the main process
+ * touches `ipcMain`.
  */
 export function guardIpc(ipcMain: IpcRegistrar, options: IpcGuardOptions): IpcRegistrar {
   return {
     handle(channel, listener) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
-        if (isTrustedSender(event.senderFrame, options.appUrl)) {
-          return listener(event, ...args)
+        if (!isTrustedSender(event.senderFrame, options.appUrl)) {
+          options.onRefused?.(channel, describeSender(event.senderFrame))
+          return refusal()
         }
-        options.onRefused?.(channel, describeSender(event.senderFrame))
-        return refusal()
+        const locked = options.locked?.(channel, args) ?? false
+        if (typeof locked === 'boolean') return locked ? lockedRefusal() : listener(event, ...args)
+        return locked.then(refused => refused ? lockedRefusal() : listener(event, ...args))
       })
     }
   }

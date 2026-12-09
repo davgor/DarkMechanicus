@@ -43,7 +43,7 @@ import { type AttemptRow, cardView, loadSummaryRow, recordCardEvent, type Summar
 import { listYoloAudit, yoloEvidence } from '../yolo'
 // ─── DM-938 ───
 import type { LearningManifestProof } from '../learningBranches'
-import { checkLearningSubmission, learningLinkOf, learningPacketOf } from './learningCards'
+import { checkLearningSubmission, type LearningLink, learningLinkOf, learningPacketOf } from './learningCards'
 // ─── End of DM-938 ───
 
 /** An attempt row with its claim secret, which only the claim checks read and no view carries. */
@@ -304,7 +304,7 @@ interface NewClaim {
   leaseExpiresAt: string
 }
 
-function packetOf(ctx: Ctx, cardId: string, claim: NewClaim): KanbanPacket {
+function packetOf(ctx: Ctx, cardId: string, claim: NewClaim, link: LearningLink | null): KanbanPacket {
   const card = cardView(ctx, cardId)
   const reviewComments = card.attempts.flatMap((attempt) =>
     attempt.state === 'rejected' && attempt.reviewComment !== null ? [attempt.reviewComment] : []
@@ -312,7 +312,6 @@ function packetOf(ctx: Ctx, cardId: string, claim: NewClaim): KanbanPacket {
   const branch = ctx.checkout().branch
   const definitionOfDone = ctx.definitionOfDone()
   const deliveryStandards = claimWorkflow(ctx, cardId, 'kanban', cardId)
-  const link = learningLinkOf(ctx, cardId)
   const repositories = ctx.repositoryEntries()
   const gamedev = gamedevPacket(ctx, repositories?.flatMap(({ name, missing }) => missing === true ? [] : [name]) ?? [null])
   const packet: KanbanPacket = {
@@ -354,7 +353,7 @@ function claimCard(ctx: Ctx, row: SummaryRow, leaseSeconds: number): KanbanPacke
   const secret = ctx.ids.secret()
   const now = ctx.clock.nowIso()
   const leaseExpiresAt = addSeconds(now, leaseSeconds)
-  const last = ctx.db.get<{ number: number | null }>('SELECT MAX(number) AS number FROM kanban_attempts WHERE card_id = ?', row.id)
+  const last = ctx.db.get<{ id: string; number: number }>('SELECT id, number FROM kanban_attempts WHERE card_id = ? ORDER BY number DESC LIMIT 1', row.id)
   const number = (last?.number ?? 0) + 1
   guardUnique(
     () =>
@@ -377,8 +376,9 @@ function claimCard(ctx: Ctx, row: SummaryRow, leaseSeconds: number): KanbanPacke
     now,
     row.id
   )
-  recordCardEvent(ctx, row, { kind: 'claimed', payload: { number, machineId: ctx.machineId, leaseExpiresAt }, attemptId, at: now })
-  return packetOf(ctx, row.id, { attemptId, secret, leaseSeconds, leaseExpiresAt })
+  const link = learningLinkOf(ctx, row.id, last?.id)
+  recordCardEvent(ctx, row, { kind: 'claimed', payload: { number, machineId: ctx.machineId, leaseExpiresAt, ...(link && { learningKey: link.cardKey }) }, attemptId, at: now })
+  return packetOf(ctx, row.id, { attemptId, secret, leaseSeconds, leaseExpiresAt }, link)
 }
 
 /**

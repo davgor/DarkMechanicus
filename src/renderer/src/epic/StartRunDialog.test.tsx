@@ -215,6 +215,22 @@ describe('StartRunDialog: run with an agent', () => {
   })
 })
 
+describe('StartRunDialog while desktop control is on (dc-lock-ui)', () => {
+  const control = (phase: 'active' | 'off'): void =>
+    act(() => (dm.agentChat as FakeAgentChat).emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase }))
+
+  it('locks Run with agent with the note, keeps Leave pending and Cancel, and lifts the lock when control ends', async () => {
+    await open()
+    control('active')
+    expect(runWithAgent().disabled).toBe(true)
+    expect(dialog().getByRole('note').textContent).toBe('Locked while desktop control is on: press Esc or Stop first')
+    expect([leavePending().disabled, (dialog().getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled]).toEqual([false, false])
+    control('off')
+    expect(runWithAgent().disabled).toBe(false)
+    expect(dialog().queryByRole('note')).toBeNull()
+  })
+})
+
 describe('StartRunDialog: the model choice', () => {
   it('lists Claude Code’s curated models, and starts Default (recommended) with model null so the CLI picks', async () => {
     const calls = await open()

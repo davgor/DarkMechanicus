@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { StartKanbanCardResult } from '../../../shared/agents/chatApi'
 import { errorMessage } from '../api/dm'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { unwrapChat } from '../agents/chatCalls'
 import { startModel, useAgentModelChoice } from '../agents/useAgentModelChoice'
 import { useFolderDefaultAgent } from '../agents/useFolderDefaultAgent'
@@ -31,6 +33,7 @@ export function StartCardDialog({ folderPath, card, host, onStarted, onClose }: 
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [instructions, setInstructions] = useState('')
+  const lock = useDesktopLock()
   const { agent } = choice
   const start = async (): Promise<void> => {
     if (agent === null) return
@@ -46,7 +49,7 @@ export function StartCardDialog({ folderPath, card, host, onStarted, onClose }: 
   const actions = (
     <>
       <Button onClick={onClose}>Cancel</Button>
-      <Button variant="primary" disabled={agent === null || !preferred.loaded || !choice.valid || busy} busy={busy} onClick={() => void start()}>
+      <Button variant="primary" disabled={agent === null || !preferred.loaded || !choice.valid || busy || lock !== null} busy={busy} onClick={() => void start()}>
         Start
       </Button>
     </>
@@ -66,11 +69,8 @@ export function StartCardDialog({ folderPath, card, host, onStarted, onClose }: 
             host.onAddAgent()
           }}
         />
-        {problem === null ? null : (
-          <p className="form-error" role="alert">
-            {problem}
-          </p>
-        )}
+        <DesktopLockNote note={lock} />
+        {problem === null ? null : <p className="form-error" role="alert">{problem}</p>}
       </div>
     </Dialog>
   )

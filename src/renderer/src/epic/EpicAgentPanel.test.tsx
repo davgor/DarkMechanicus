@@ -9,6 +9,7 @@ import { chatRecord } from '../__mocks__/fixtures'
 import { FakeChats } from '../__mocks__/fakeChats'
 import { FakeChatMail, mailEntry } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore } from '../agents/useAgentMail'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import { installDomShims } from './__mocks__/domShims'
 import type { OpenRepair, RecoveryEvent } from '../../../shared/agents/toolingRecovery'
 import { antigravityModelOptions, chatModelOptions } from '../../../shared/agents/models'
@@ -377,6 +378,38 @@ describe('AgentPickerDialog', () => {
   })
 })
 
+describe('AgentPickerDialog and the relay composer while desktop control is on (dc-lock-ui)', () => {
+  it('locks both role cards with the note while desktop control is on, and lifts them when control ends (dc-lock-ui)', () => {
+    const backend = noRunBackend()
+    const { ws } = pickerWorkspace({ epic: epicDetail(), run: null }, backend)
+    render(<AgentPickerDialog ws={ws} onClose={() => undefined} />)
+    const dialog = screen.getByRole('dialog')
+    const locks = (): (string | null)[] => (['Magos', 'Lexmechanic'] as const).map((name) => within(dialog).getByRole('radio', { name }).getAttribute('aria-disabled'))
+    act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId: 'chat_owner', phase: 'active' }))
+    expect(locks()).toEqual(['true', 'true'])
+    expect(within(roleCard(dialog, 'Magos')).getByText(DESKTOP_LOCK_NOTE)).toBeTruthy()
+    expect(within(roleCard(dialog, 'Lexmechanic')).getByText(DESKTOP_LOCK_NOTE)).toBeTruthy()
+    act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId: 'chat_owner', phase: 'off' }))
+    expect(locks()).toEqual([null, null])
+  })
+
+  it('keeps the relay composer open while its own chat holds desktop control and locks it for another owner (dc-lock-ui)', async () => {
+    const backend = backendWith()
+    openAgent(backend, [orchestrator])
+    const stage = await agentStage()
+    fireEvent.click(within(await within(stage).findByRole('treeitem', { name: 'Acolyte:DM-201' })).getByText('Acolyte:DM-201'))
+    const relay = within(stage).getByRole('textbox', { name: 'Message Acolyte:DM-201' }) as HTMLTextAreaElement
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => backend.agentChat.emit({ type: 'desktop_control', folder: FOLDER, chatId, phase }))
+    pushed('chat_orch', 'active')
+    expect(relay.disabled).toBe(false)
+    pushed('chat_orch', 'off')
+    pushed('chat_other', 'active')
+    expect(relay.disabled).toBe(true)
+    pushed('chat_other', 'off')
+    expect(relay.disabled).toBe(false)
+  })
+})
+
 describe('AgentPickerDialog: a Skitarii Lexmechanic', () => {
   it('starts a Skitarii Lexmechanic on the catalog model and effort chosen under the cards', async () => {
     const backend = noRunBackend()
@@ -633,6 +666,18 @@ describe('EpicAgentPanel: needs you dots', () => {
   })
 })
 
+describe('EpicAgentPanel: desktop-control lock on the owner chat\'s root row (DM-1165 c2)', () => {
+  it('locks the owner chat\'s root row after an active desktop_control push, never a worker row, and removes it on off', async () => {
+    const { backend, rail } = await railWith([])
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual([])
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'active' }))
+    await waitFor(() => expect(locks()).toEqual(['Magos']))
+    act(() => backend.agentChat.emit({ folder: FOLDER, chatId: 'chat_orch', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
+  })
+})
+
 describe('EpicAgentPanel: needs you header and pushes', () => {
   it('dots a waiting worker under an expanded parent and a second, collapsed parent, and counts 2 needs you', async () => {
     const { rail } = await railWith([prompt('th_1', 'off'), prompt('th_3', 'escalated', inquisitor)], nested)
@@ -784,8 +829,9 @@ describe('EpicAgentPanel: one push subscription per GUI chat', () => {
     await waitFor(() => expect(selected.getAttribute('aria-selected')).toBe('true'))
     expect(within(stage).getByRole('region', { name: 'Lexmechanic-2 chat' })).toBeTruthy()
     // The lead and the selected chat appear in several views (feed, centre chat, changes card, row progress) and
-    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener.
-    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1))
+    // every other row in one; each chat still holds one subscription, beside the folder's one attention listener and
+    // the bridge's one desktop-control owners listener (DM-1165).
+    await waitFor(() => expect(backend.agentChat.subscribers()).toBe(planners.length + 1 + 1 + 1))
     const reads = (backend.agentChat.callsOf('snapshot') as [{ chatId: string }][]).map(([request]) => request.chatId)
     expect(new Set(reads)).toEqual(new Set(['chat_orch', ...planners.map((chat) => chat.id)]))
   })

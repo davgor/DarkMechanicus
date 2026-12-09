@@ -33,6 +33,12 @@ export interface AgentChatLaunchInput {
    * process's environment, and ignores a session's server of the same name (P8), so the launch leaves its own entry out.
    */
   globalBridge?: true
+  /**
+   * Only a desktop-control launch: the chat's `computer` folder, which `writeOmpFiles` made with the computer-use
+   * overlay. The launch's `TEMP` and `TMP` name it, so OMP saves its screenshots there and nowhere in the person's
+   * `%TEMP%` (`docs/reports/desktop-control-live-facts.md`, fact 1).
+   */
+  computer?: { tempDir: string }
 }
 
 export interface AgentChatLaunchSpec {
@@ -75,17 +81,27 @@ interface CodexThreadSpec {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The names a desktop-control launch sets, matched without letter case as Windows reads them. */
+const TEMP_NAME = /^(?:TEMP|TMP)$/i
+
+/** The launch's base environment: a desktop-control launch drops the person's `TEMP` and `TMP`, which it sets itself. */
+function baseEnv({ env, computer }: AgentChatLaunchInput): TerminalLaunchInput['env'] {
+  return computer === undefined ? env : Object.fromEntries(Object.entries(env).filter(([key]) => !TEMP_NAME.test(key)))
+}
+
 function environmentFor(input: AgentChatLaunchInput): Record<string, string> {
-  const { paths, platform } = input
+  const { paths, platform, computer } = input
   const dmClient = paths.omp?.dmClient ?? paths.antigravity?.dmClient
-  return terminalEnv({
-    base: input.env, platform, kind: input.agent.kind, cli: input.grant,
+  const env = terminalEnv({
+    base: baseEnv(input), platform, kind: input.agent.kind, cli: input.grant,
     launcherDir: platform === 'win32' ? null : paths.launcherDir,
     headless: true,
     ...(dmClient === undefined ? {} : { dmClient }),
     ...(paths.hostSessions === undefined ? {} : { hostSessions: paths.hostSessions }),
     ...(input.reach?.length === 0 ? { grantless: true as const } : {})
   })
+  // Windows-only redirect (POSIX reads TMPDIR): desktop control, the only launch with `computer`, runs on Windows only.
+  return computer === undefined ? env : { ...env, TEMP: computer.tempDir, TMP: computer.tempDir }
 }
 
 /** Antigravity's session ids are agy's own and travel only inside JSON-RPC, never argv, so they need not be UUIDs. */

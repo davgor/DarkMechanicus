@@ -14,7 +14,8 @@ import type { AgentView } from '../../shared/desktop/api'
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { claudeSettingsPaths } from './claudeSettingsFile'
 import type { PtySpawnSpec } from './ptyHost'
-import { attachRunning, handlersRig, PAGE, type HandlersRig } from './__mocks__/terminalHandlersRig'
+import { heldElsewhere } from '../desktopControl/__mocks__/lockedDesktop'
+import { attachRunning, handlersRig, PAGE, signInRunning, type HandlersRig } from './__mocks__/terminalHandlersRig'
 import { FakeFrame } from './__mocks__/terminalPorts'
 import { cliFor, CUSTOM_AGENT, eventually, settle } from './__mocks__/terminalSessionsRig'
 import { terminalFilePaths } from './terminalFiles'
@@ -367,5 +368,52 @@ describe('terminals:attach: the answer and the port', () => {
     expect(answer).toEqual({ ok: false, error: { code: 'internal', message: 'The chat index could not be read.' } })
     expect(h.errors).toEqual([failure])
     expectNothingStarted()
+  })
+})
+
+describe('terminal and sign-in input while desktop control is active (dc-voice-lock)', () => {
+  it('drops a chat terminal’s input frames while another instance holds control, applies sizes, and writes input once the mutex is free', async () => {
+    const b = heldElsewhere()
+    const locking = handlersRig({ locked: () => b.control.locked() })
+    try {
+      const chat = locking.rig.newChat(CUSTOM_AGENT.id)
+      const { port } = await attachRunning(locking, chat)
+      const pty = locking.rig.host.last()
+
+      port.postMessage({ type: 'input', data: 'approve\r' })
+      port.postMessage({ type: 'resize', cols: 100, rows: 30 })
+      // Frames arrive in order: once the resize is applied, the input before it has been handled.
+      await eventually(() => pty.sizes.length > 0, 'the resize to arrive')
+      expect(pty.written).toEqual([])
+
+      b.report('free')
+      port.postMessage({ type: 'input', data: 'hello\r' })
+      await eventually(() => pty.written.length > 0, 'the input to arrive')
+      expect([pty.written, pty.sizes]).toEqual([['hello\r'], [[100, 30]]])
+    } finally {
+      locking.cleanup()
+      await b.dispose()
+    }
+  })
+
+  it('drops a sign-in terminal’s input frames while locked and writes them as before once unlocked', async () => {
+    let locked = true
+    const locking = handlersRig({ locked: () => locked })
+    try {
+      const { port } = await signInRunning(locking, 'autonomous')
+      const pty = locking.rig.host.last()
+
+      port.postMessage({ type: 'input', data: '1\r' })
+      port.postMessage({ type: 'resize', cols: 120, rows: 40 })
+      await eventually(() => pty.sizes.length > 0, 'the resize to arrive')
+      expect(pty.written).toEqual([])
+
+      locked = false
+      port.postMessage({ type: 'input', data: '2\r' })
+      await eventually(() => pty.written.length > 0, 'the input to arrive')
+      expect(pty.written).toEqual(['2\r'])
+    } finally {
+      locking.cleanup()
+    }
   })
 })

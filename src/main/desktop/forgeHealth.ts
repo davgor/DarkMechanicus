@@ -9,6 +9,7 @@ import { readProject } from '../../core/repo/initialize'
 import { resolveLayout } from '../../core/repo/layout'
 import { nodeFs } from '../../core/repo/nodeFs'
 import type { ForgeWorld } from '../../shared/desktop/forgeWorld'
+import { ensureForgeAttributes } from './forgeAttributes'
 import { readForgeCheckout, verifyForgeCheckout } from './forgeCheckout'
 import { ensureForgeDirections } from './forgeDirections'
 import type { ForgeGit, WorldCheckout } from './forgeGit'
@@ -116,6 +117,7 @@ export async function ensureForgeWorld(root: string, { git, home, checked, onRen
   }
   saveRepairedManifest(root, text, world, onRenameRetry)
   ensureForgeDirections(root, onRenameRetry)
+  ensureForgeAttributes(root, onRenameRetry)
   for (const checkout of checkouts) repairCodePointer(checkout, repository, home, onRenameRetry)
   return checkout
 }

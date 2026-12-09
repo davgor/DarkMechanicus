@@ -22,7 +22,9 @@ const startup = vi.hoisted(() => ({
   /** Each app id set, with how many windows existed when it was set. */
   appIds: [] as Array<{ id: string; windows: number }>,
   /** What app.getPath('home') answers. */
-  userHome: ''
+  userHome: '',
+  /** What the bridge's `lockSettled()` answers: when the desktop lock's first check settles. */
+  lockSettled: Promise.resolve()
 }))
 
 vi.mock('electron', () => ({
@@ -73,7 +75,8 @@ vi.mock('./desktop/bootstrap', () => ({
     close: async () => {
       startup.events.push('close stores')
       await startup.storeRelease
-    }
+    },
+    lockSettled: () => startup.lockSettled
   })
 }))
 vi.mock('./desktop/navigation', () => ({ resolveAppUrl: () => 'file:///app/index.html', hardenWebContents: () => {} }))
@@ -98,10 +101,32 @@ beforeEach(() => {
   startup.switches = []
   startup.appIds = []
   startup.userHome = resolve('/users/ada')
+  startup.lockSettled = Promise.resolve()
   vi.stubEnv('ELECTRON_RENDERER_URL', '')
   vi.stubEnv('DARKMECHANICUS_HOME', '')
 })
 afterEach(() => vi.unstubAllEnvs())
+
+/** Electron is ready and the desktop lock has settled: the first window opens in the microtasks after. */
+async function readyAndOpened(): Promise<void> {
+  startup.ready!()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+describe('desktop startup lock', () => {
+  it('opens no window until the desktop lock has settled, then exactly one', async () => {
+    let settle!: () => void
+    startup.lockSettled = new Promise<void>((resolve) => { settle = resolve })
+    await import('./index')
+    await readyAndOpened()
+    expect(startup.options).toHaveLength(0)
+    settle()
+    await startup.lockSettled
+    await Promise.resolve()
+    expect(startup.options).toHaveLength(1)
+  })
+})
 
 describe('desktop startup icon', () => {
   it('waits for Electron readiness and uses the bundled icon for the window and macOS Dock', async () => {
@@ -109,8 +134,7 @@ describe('desktop startup icon', () => {
     expect(startup.options).toHaveLength(0)
     expect(startup.dockIcons).toHaveLength(0)
     expect(startup.ready).toBeTypeOf('function')
-    startup.ready!()
-    await Promise.resolve()
+    await readyAndOpened()
     expect(startup.options).toHaveLength(1)
     const options = startup.options[0]
     expect(options.icon).toEqual(expect.stringContaining('/build/icon.png'))
@@ -125,8 +149,7 @@ describe('desktop startup icon', () => {
     startup.hasDock = false
     vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173')
     await import('./index')
-    startup.ready!()
-    await Promise.resolve()
+    await readyAndOpened()
     expect(startup.options).toHaveLength(1)
     expect(startup.options[0].icon).toEqual(expect.stringContaining('/build/icon.png'))
     expect(startup.dockIcons).toHaveLength(0)
@@ -141,8 +164,7 @@ describe('desktop startup background', () => {
     const themeBg = /--bg:\s*(#[0-9a-f]{6});/i.exec(styles)?.[1]
     expect(themeBg).toMatch(/^#[0-9a-f]{6}$/i)
     await import('./index')
-    startup.ready!()
-    await Promise.resolve()
+    await readyAndOpened()
     expect(startup.options[0].backgroundColor?.toLowerCase()).toBe(themeBg?.toLowerCase())
   })
 })
@@ -159,8 +181,7 @@ describe('desktop startup menu', () => {
   it('removes the window menu bar off macOS once Electron is ready', async () => {
     await import('./index')
     expect(startup.menus).toHaveLength(0)
-    startup.ready!()
-    await Promise.resolve()
+    await readyAndOpened()
     expect(startup.options).toHaveLength(1)
     expect(startup.menus).toEqual(process.platform === 'darwin' ? [] : [null])
   })
@@ -170,8 +191,7 @@ describe('desktop startup app id', () => {
   it("names the process with the installer's AppUserModelId before the first window opens, on Windows only", async () => {
     await import('./index')
     expect(startup.appIds).toEqual([])
-    startup.ready!()
-    await Promise.resolve()
+    await readyAndOpened()
     expect(startup.options).toHaveLength(1)
     expect(startup.appIds).toEqual(process.platform === 'win32' ? [{ id: 'com.davgor.darkmechanicus', windows: 0 }] : [])
   })

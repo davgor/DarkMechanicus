@@ -286,6 +286,21 @@ describe('layoutShift', () => {
     }
   })
 
+  it('moves a height-scaled scene without resizing it, until actual platform headroom runs out', () => {
+    const viewport = { width: 1440, height: stageHeightFor(MAP, 1440, 847) }
+    const base = layoutScene(MAP, viewport)
+    const staged = layoutScene(MAP, { ...viewport, floorY: 775 })
+    expect(layoutShift(base, staged)).toBeCloseTo(-72)
+    expect(staged.unit).toBe(base.unit)
+    // The translated stage keeps the original depth of the backdrop and the fall boundary below its floor.
+    expect(staged.height).toBeCloseTo(viewport.height - 72)
+    expect(staged.scene.height - staged.floorY).toBeCloseTo(base.scene.height - base.floorY)
+    const cramped = layoutScene(MAP, { ...viewport, floorY: 300 })
+    expect(cramped.unit).toBeLessThan(base.unit)
+    expect(cramped.props.find((prop) => prop.id === 'girder')!.box.y).toBeCloseTo(0)
+    expect(cramped.floorY).toBe(300)
+  })
+
   it('reads any other relayout as no shift: a new unit, a new width or another column', () => {
     const tall = layoutScene(MAP, { width: 1128, height: stageHeightFor(MAP, 1128, 642) })
     expect(layoutShift(tall, layoutScene(MAP, { width: 1128, height: stageHeightFor(MAP, 1128, 460) }))).toBeNull()

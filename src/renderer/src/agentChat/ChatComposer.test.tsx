@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { DmApi } from '../../../shared/desktop/api'
+import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ChatComposer } from './ChatComposer'
-import { COMPOSER_SIZE_KEY, DEFAULT_HEIGHT, KEY_STEP, MIN_HEIGHT, MIN_WIDTH } from './ComposerResize'
+import { COMPOSER_RESIZE, DEFAULT_HEIGHT, MIN_HEIGHT, MIN_WIDTH } from './ComposerResize'
+import { KEY_STEP } from './edgeResize'
+import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 
+// A handle tells a double-click from two drags by `performance.now()`; each test owns that clock.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   localStorage.clear()
 })
@@ -15,7 +22,7 @@ function mount(patch: Partial<ComponentProps<typeof ChatComposer>> = {}) {
   const send = vi.fn(async (_text: string) => true)
   const stop = vi.fn()
   const props: ComponentProps<typeof ChatComposer> = {
-    id: 'composer', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
+    id: 'composer', chatId: 'chat_a', label: 'Message Magos', placeholder: 'Message Magos…', agent: 'Magos · Skitarii', context: 'Agent GUI', queued: 0,
     maxLength: 20_000, disabled: false, acting: false, busy: false, error: null, send, stop, ...patch
   }
   const view = render(<div className="agent-chat"><ChatComposer {...props} /></div>)
@@ -128,10 +135,22 @@ const heightHandle = (): HTMLElement => screen.getByRole('separator', { name: 'R
 const widthHandle = (): HTMLElement => screen.getByRole('separator', { name: 'Resize message width' })
 const card = (input: HTMLElement): HTMLElement => input.closest<HTMLElement>('.chat-composer') as HTMLElement
 
+/** A separate drag: a second past the last press, so it is never taken for a double-click. */
 function drag(handle: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }): void {
+  vi.advanceTimersByTime(1_000)
   fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y })
   fireEvent.pointerMove(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
   fireEvent.pointerUp(handle, { pointerId: 1, clientX: to.x, clientY: to.y })
+}
+
+/** Two presses `gap` ms and `shift` px apart, released where pressed: a double-click when both are small. */
+function pressTwice(handle: HTMLElement, gap = 200, shift = 0): void {
+  vi.advanceTimersByTime(1_000)
+  for (const at of [0, shift]) {
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: at, clientY: at })
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: at, clientY: at })
+    vi.advanceTimersByTime(gap)
+  }
 }
 
 it('drags the bottom edge down to grow the height and up to the one-line floor, capped at 60% of the chat pane', () => {
@@ -188,6 +207,7 @@ it('lands a drag at the release point when the last move was coalesced into it, 
   fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
   fireEvent.pointerUp(heightHandle(), { pointerId: 1, clientY: 40 })
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT + 40}px`)
+  vi.advanceTimersByTime(1_000)
   fireEvent.pointerDown(heightHandle(), { pointerId: 1, button: 0, clientY: 0 })
   fireEvent.pointerMove(heightHandle(), { pointerId: 1, clientY: 10 })
   fireEvent.pointerCancel(heightHandle(), { pointerId: 1, clientY: 300 })
@@ -203,7 +223,7 @@ it('keeps the size across a send and a remount', async () => {
   await act(async () => { fireEvent.keyDown(first.input, { key: 'Enter' }) })
   expect(first.input.style.height).toBe('300px')
   expect(card(first.input).style.width).toBe('360px')
-  expect(JSON.parse(localStorage.getItem(COMPOSER_SIZE_KEY) ?? 'null')).toEqual({ height: 300, width: 360 })
+  expect(JSON.parse(localStorage.getItem(COMPOSER_RESIZE.key) ?? 'null')).toEqual({ height: 300, width: 360 })
   first.unmount()
   const second = mount()
   expect(second.input.style.height).toBe('300px')
@@ -211,13 +231,13 @@ it('keeps the size across a send and a remount', async () => {
 })
 
 it('falls back to the default size when the stored size is malformed', () => {
-  localStorage.setItem(COMPOSER_SIZE_KEY, JSON.stringify({ height: 2, width: 'wide' }))
+  localStorage.setItem(COMPOSER_RESIZE.key, JSON.stringify({ height: 2, width: 'wide' }))
   const { input } = mount()
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   expect(card(input).style.width).toBe('')
 })
 
-it('steps each edge with the arrow keys and restores its default on double-click', () => {
+it('steps each edge with the arrow keys and restores its default on a double-click, made of its own presses', () => {
   stubLayout()
   const { input } = mount()
   fireEvent.keyDown(heightHandle(), { key: 'ArrowDown' })
@@ -227,8 +247,12 @@ it('steps each edge with the arrow keys and restores its default on double-click
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT + KEY_STEP}px`)
   fireEvent.keyDown(widthHandle(), { key: 'ArrowLeft' })
   expect(card(input).style.width).toBe(`${760 - KEY_STEP}px`)
-  fireEvent.doubleClick(heightHandle())
-  fireEvent.doubleClick(widthHandle())
+  // Too slow, or too far apart: two clicks, not a double-click.
+  pressTwice(heightHandle(), 600)
+  pressTwice(heightHandle(), 200, 10)
+  expect(input.style.height).toBe(`${DEFAULT_HEIGHT + KEY_STEP}px`)
+  pressTwice(heightHandle())
+  pressTwice(widthHandle())
   expect(input.style.height).toBe(`${DEFAULT_HEIGHT}px`)
   expect(card(input).style.width).toBe('')
 })
@@ -276,4 +300,29 @@ it('puts image chips above the text, takes paste and drop on the card, and sends
   await act(async () => { fireEvent.keyDown(view.input, { key: 'Enter' }) })
   expect(view.send.mock.calls).toEqual([['']])
   expect(view.input.value).toBe('')
+})
+
+it('locks every chat but the owner with the note while desktop control is on, keeping Stop, and unlocks with control (dc-lock-ui)', () => {
+  const agentChat = new FakeAgentChat()
+  window.dm = { agentChat } as Pick<DmApi, 'agentChat'> as DmApi
+  try {
+    const view = mount({ busy: true })
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => agentChat.emit({ type: 'desktop_control', folder: null, chatId, phase }))
+    pushed('chat_b', 'active')
+    expect(view.input.disabled).toBe(true)
+    expect(screen.getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(view.stop).toHaveBeenCalledOnce()
+    // The owner chat's own composer stays open.
+    view.rerender({ chatId: 'chat_b', busy: false })
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+    view.rerender({ chatId: 'chat_a' })
+    expect(view.input.disabled).toBe(true)
+    pushed('chat_b', 'off')
+    expect(view.input.disabled).toBe(false)
+    expect(screen.queryByRole('note')).toBeNull()
+  } finally {
+    window.dm = undefined as unknown as DmApi
+  }
 })

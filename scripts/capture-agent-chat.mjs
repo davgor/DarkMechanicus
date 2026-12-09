@@ -68,6 +68,22 @@ export const ANTIGRAVITY_CAPTURES = Object.freeze(['antigravity-chat', 'antigrav
  */
 export const HOST_MOVE_CAPTURES = Object.freeze(['model-menu-two-hosts', 'model-menu-move-disabled', 'transcript-host-change'])
 /**
+ * DM-1165's desktop control states, each captured at 1024x768 and 1440x900: a Skitarii chat's header with desktop
+ * control Off, Starting, On (the light red badge and Stop) and Ended by a fail-closed end, and the chat rail's tree with
+ * the lock on the owner's root row.
+ */
+export const DESKTOP_CONTROL_CAPTURES = Object.freeze([
+  'desktop-header-off', 'desktop-header-starting', 'desktop-header-on', 'desktop-header-ended', 'desktop-tree-lock'
+])
+/**
+ * DM-1163's lock states, each captured at 1024x768 and 1440x900: desktop control pushed on over the checkpoint gate, a
+ * Ready for review Kanban card and a site card, each human-only control disabled beside the lock note; and the site card
+ * again while another Dark Mechanicus window holds control.
+ */
+export const DESKTOP_LOCK_CAPTURES = Object.freeze([
+  'desktop-locked-checkpoint', 'desktop-locked-kanban', 'desktop-locked-origin', 'desktop-locked-elsewhere'
+])
+/**
  * Every state the preview page knows, in capture order. A `-1024` or `-1440` state is captured at that width, any other
  * at the run's `--viewport` (so `epic-agent-glass` is the epic Agent tab's glass at 1280x800, or 1024x768 when asked).
  */
@@ -86,7 +102,8 @@ export const STATES = Object.freeze([
   'techmarine-gui-1024', 'techmarine-gui-1440', 'epic-techmarine-tab-1024', 'epic-techmarine-tab-1440',
   'epic-agent-dialog-1024', ...ANTICS_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...FLOOR_ANCHOR_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
-  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...ANTIGRAVITY_CAPTURES, ...HOST_MOVE_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
+  'model-picker', 'model-picker-epic', ...[...CODEX_MODEL_CAPTURES, ...CODEX_CHAT_CAPTURES, ...ANTIGRAVITY_CAPTURES, ...HOST_MOVE_CAPTURES, ...DESKTOP_CONTROL_CAPTURES,
+    ...DESKTOP_LOCK_CAPTURES].flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   ...SUMMONED_AGENT_CAPTURES.flatMap((state) => [`${state}-1024`, `${state}-1440`]),
   'new-chat-model', 'start-run-model', 'start-run-agents', 'lexmechanic-model',
   'settings-notifications', 'settings-appearance', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
@@ -214,11 +231,12 @@ const CHAT_STATES = new Set([
   'image-result', 'agent-image-viewer', 'mail-card', 'settings-notifications', 'agent-role-picker', 'new-chat-picker', 'model-picker',
   'new-chat-model', 'agent-glass', 'agent-glass-solid', 'antics-folder', 'antics-lexmechanic', 'antics-wave', 'antics-stumble', 'antics-bubble',
   'antics-bubble-behind-pane', 'antics-bubble-menu', 'antics-poke', 'antics-off', 'antics-still', 'settings-appearance', 'antics-floor-anchor',
-  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES
+  'antics-floor-anchor-docked', 'codex-model-picker', 'codex-model-chosen', ...CODEX_CHAT_CAPTURES, ...DESKTOP_CONTROL_CAPTURES, 'desktop-locked-kanban'
 ])
 const EPIC_STATES = new Set(STATES.filter((state) => !CHAT_STATES.has(baseState(state))))
 /** Epic states over the plan, the draft editor or the checkpoint rather than the Agent tab. */
-const PLAN_STATES = new Set(['graph', 'header-long', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint'])
+const PLAN_STATES = new Set(['graph', 'header-long', 'delivery-editor', 'delivery-pending', 'delivery-checkpoint',
+  'desktop-locked-checkpoint-1024', 'desktop-locked-checkpoint-1440'])
 const AGENT_STATES = new Set([...EPIC_STATES].filter((state) => !PLAN_STATES.has(state)))
 /** The seeded Sprint 1 delivery check's failure, as the delivery states report their first failed check. */
 const STALE_INSTALL = 'Installed app version: 0.49.0 is older than 0.50.0'
@@ -514,6 +532,10 @@ const agentRows = (o) => Array.isArray(o.agentChoice) ? o.agentChoice : []
 const composersOf = (o) => Array.isArray(o.composers) ? o.composers : []
 /** Which of Send and Stop a composer shows: `send`, `stop`, `both` or `none`. */
 const composerButtons = (card) => card?.send && card?.stop ? 'both' : card?.send ? 'send' : card?.stop ? 'stop' : 'none'
+/** The composer text area's default height in lines (DM-1250's `DEFAULT_HEIGHT`, three lines), whatever its draft. */
+export const COMPOSER_DEFAULT_LINES = 3
+/** Each composer card's edge handles (`ComposerResizeHandles`), by their accessible names: bottom, then right. */
+export const COMPOSER_HANDLES = ['Resize message height', 'Resize message width']
 const round = (button) => button?.radius === '50%' && near(button.width, 32) && near(button.height, 32)
 const square = (button) => button?.radius === '8px' && near(button.width, 32) && near(button.height, 32)
 /** The image-result transcript's thumbnails as the page measured them; empty when it reported none. */
@@ -699,6 +721,68 @@ const CODEX_CHAT_CHECKS = [
   ['the composer chip reads Magos · Codex and the model chip GPT-6.2-Astra · Medium',
     (o) => o.codex?.agent === 'Magos · Codex' && o.codex.model === 'GPT-6.2-Astra · Medium', (o) => JSON.stringify([o.codex?.agent, o.codex?.model])]
 ]
+
+/** The least WCAG contrast of the desktop control badge's text on its fill: AA for body text. */
+const BADGE_CONTRAST = 4.5
+const DESKTOP_OFF = { text: 'Desktop control: Off', pressed: 'false' }
+const desktopOf = (o) => o.desktop ?? {}
+const showsDesktop = (o) => JSON.stringify(desktopOf(o))
+const NO_BADGE = ['no badge and no Stop', (o) => o.desktop != null && o.desktop.badge === null && o.desktop.stop === false, showsDesktop]
+const BADGE_CHECKS = [
+  [`the light red "Desktop control on" badge (role status) with Stop, its text at least ${BADGE_CONTRAST}:1 on an opaque fill`,
+    (o) => o.desktop?.badge?.text === 'Desktop control on' && o.desktop.badge.role === 'status' && o.desktop.badge.fillAlpha === 1
+      && o.desktop.badge.contrast >= BADGE_CONTRAST && o.desktop.stop === true && o.desktop.toggle === null, showsDesktop]
+]
+/** DM-1165: the header's desktop control in each pushed phase, and the lock on the owner's root row alone. */
+const DESKTOP_CONTROL_CHECKS = {
+  'desktop-header-off': [
+    ['the "Desktop control: Off" toggle, unpressed', (o) => JSON.stringify(desktopOf(o).toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
+    NO_BADGE,
+    ['no Starting note and no Ended line', (o) => o.desktop?.note === null && o.desktop.ended === null, showsDesktop]
+  ],
+  'desktop-header-starting': [
+    ['"Starting desktop control" in place of the toggle', (o) => o.desktop?.note === 'Starting desktop control' && o.desktop.toggle === null, showsDesktop],
+    NO_BADGE
+  ],
+  'desktop-header-on': BADGE_CHECKS,
+  'desktop-header-ended': [
+    ['the fail-closed end\'s line "Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)" beside the toggle back Off', (o) => o.desktop?.ended === 'Ended: the Escape hook exited (overlay 9 ms, tree 104 ms)'
+      && JSON.stringify(o.desktop.toggle) === JSON.stringify(DESKTOP_OFF), showsDesktop],
+    NO_BADGE
+  ],
+  'desktop-tree-lock': [
+    ...BADGE_CHECKS,
+    ['one lock named "Desktop control on", on the tree\'s root row', (o) => {
+      const root = Array.isArray(o.treeRows) ? o.treeRows.find((row) => row.level === 1)?.name : undefined
+      return root !== undefined && JSON.stringify(o.desktop?.locks) === JSON.stringify([{ row: root, name: 'Desktop control on' }])
+    }, (o) => JSON.stringify([o.desktop?.locks, o.treeRows?.length])]
+  ]
+}
+const DESKTOP_LOCK_NOTE = 'Locked while desktop control is on: press Esc or Stop first'
+const DESKTOP_LOCK_ELSEWHERE_NOTE = 'Locked while desktop control is on in another Dark Mechanicus window'
+const showsLock = (o) => JSON.stringify(o.desktopLock)
+/**
+ * A lock state's checks: the one `note` shown, the `locked` buttons enabled before the push and disabled after it, and
+ * the `kept` ones (Deny, the draft editor) enabled after it.
+ */
+function lockChecks(note, locked, kept = []) {
+  const named = (list, name) => (list ?? []).find((button) => button.name === name)
+  return [
+    [`every lock note reading "${note}"`, (o) => Array.isArray(o.desktopLock?.notes) && o.desktopLock.notes.length > 0
+      && o.desktopLock.notes.every((shown) => shown === note), showsLock],
+    [`${locked.join(', ')} enabled before the push and disabled beside the note after it`, (o) => locked.every((name) =>
+      named(o.desktopLock?.before, name)?.disabled === false && named(o.desktopLock.after, name)?.disabled === true), showsLock],
+    ...kept.length === 0 ? [] : [[`${kept.join(', ')} still enabled`, (o) => kept.every((name) => named(o.desktopLock?.after, name)?.disabled === false), showsLock]]
+  ]
+}
+const SITE_LOCKED = ['Allow once', 'Always allow']
+/** DM-1163: each human-only control locked with its note while desktop control is on (D §5.6). */
+const DESKTOP_LOCK_CHECKS = {
+  'desktop-locked-checkpoint': lockChecks(DESKTOP_LOCK_NOTE, ['Approve & advance to Sprint 3'], ['Edit draft to change the gate']),
+  'desktop-locked-kanban': lockChecks(DESKTOP_LOCK_NOTE, ['Approve', 'Kick back']),
+  'desktop-locked-origin': lockChecks(DESKTOP_LOCK_NOTE, SITE_LOCKED, ['Deny']),
+  'desktop-locked-elsewhere': lockChecks(DESKTOP_LOCK_ELSEWHERE_NOTE, SITE_LOCKED, ['Deny'])
+}
 
 /** The agent tab's fixture page title, and the private tab's label (red-team Fix 55) beside it. */
 const BROWSER_TAB = 'Getting started · Fixture docs'
@@ -917,11 +1001,15 @@ const STATE_CHECKS = {
     ['both composers chip the agent, the context and 2 queued', (o) => composersOf(o).length === 2 && composersOf(o).every((card) =>
       JSON.stringify(card.chips) === JSON.stringify(['Magos · Skitarii', 'dark-mechanicus', '2 queued'])),
       (o) => JSON.stringify(composersOf(o).map((card) => card.chips))],
-    ['the idle draft grew to two lines and the empty busy composer holds one', (o) => composersOf(o)[0]?.lines === 2
-      && composersOf(o)[1]?.lines === 1, (o) => JSON.stringify(composersOf(o).map((card) => card.lines))],
+    ['both text areas keep the person’s fixed three-line height (DM-1250): the idle two-line draft does not grow it, the empty busy one does not shrink it',
+      (o) => composersOf(o).length === 2 && composersOf(o).every((card) => card.lines === COMPOSER_DEFAULT_LINES),
+      (o) => JSON.stringify(composersOf(o).map((card) => card.lines))],
+    ['each composer has its two edge handles: the bottom one for the height, the right one for the width',
+      (o) => composersOf(o).length === 2 && composersOf(o).every((card) => JSON.stringify(card.resizeHandles) === JSON.stringify(COMPOSER_HANDLES)),
+      (o) => JSON.stringify(composersOf(o).map((card) => card.resizeHandles))],
     ['both placeholders reply to the Magos', (o) => composersOf(o).every((card) => card.placeholder === 'Reply to Magos…')],
-    ['the idle composer stands taller than the busy one', (o) => o.composerHeights?.busy > 0 && o.composerHeights.idle > o.composerHeights.busy,
-      (o) => JSON.stringify(o.composerHeights)]
+    ['the idle and busy composers stand the same height: a draft never resizes the card', (o) => o.composerHeights?.busy > 0
+      && o.composerHeights.idle === o.composerHeights.busy, (o) => JSON.stringify(o.composerHeights)]
   ],
   'chat-images': [
     ['four image chips and no transcript thumbnail', (o) => o.imageChips === 4 && o.thumbnails === 0,
@@ -944,10 +1032,10 @@ const STATE_CHECKS = {
     (o) => JSON.stringify(o.questionCard)],
     ['an enabled Submit', (o) => o.questionCard?.submitEnabled === true, (o) => JSON.stringify(o.questionCard)],
     ['two options checked', (o) => o.checkedCount === 2, (o) => JSON.stringify(o.checkedCount)],
-    ['both checked options in view in the option list (in a window under 800 px tall, Lint in view and the list scrolling)',
-      (o) => (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height
-        ? o.questionCard?.checkedInView?.[0] === 'Lint' && o.questionCard.choicesScroll === true
-        : JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'), (o) => JSON.stringify(o.questionCard)],
+    ['both checked options in view, or in a short window Lint visible and the list scrolling to Unit tests',
+      (o) => JSON.stringify(o.questionCard?.checkedInView) === '["Lint","Unit tests"]'
+        || (o.dockedCard?.viewport?.height < DEFAULT_VIEWPORT.height && o.questionCard?.checkedInView?.[0] === 'Lint'
+          && o.questionCard.choicesScroll === true), (o) => JSON.stringify(o.questionCard)],
     ...DOCKED_CARD_CHECKS,
     ['the options as a checklist: stacked one per line, no row border or background, every checkbox visible',
       (o) => checklists(o.questionCard?.checklists, 1), (o) => JSON.stringify(o.questionCard?.checklists)]
@@ -1068,6 +1156,8 @@ const STATE_CHECKS = {
   ],
   'codex-model-picker': codexModelChecks('GPT-6.2-Astra', 'Low'),
   'codex-model-chosen': codexModelChecks('GPT-6.1 Terra', 'High'),
+  ...DESKTOP_CONTROL_CHECKS,
+  ...DESKTOP_LOCK_CHECKS,
   'codex-transcript': [
     ...CODEX_CHAT_CHECKS,
     ['the completed shell card of the test run', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Done')]),

@@ -32,7 +32,7 @@ it('publishes all portable repository files after validation and refuses staged 
     })
     await client.sync(root, async () => { events.push('validate') })
     expect(events).toEqual(['remote', 'validate', 'push'])
-    expect(gitIn(root, 'ls-tree', '--name-only', '-r', 'HEAD').trim().split('\n')).toEqual(['Demo/.darkmechanicus/project.json', 'FORGE-REPOSITORIES.md', 'forge-world.json', 'unrelated'])
+    expect(gitIn(root, 'ls-tree', '--name-only', '-r', 'HEAD').trim().split('\n')).toEqual(['.gitattributes', 'Demo/.darkmechanicus/project.json', 'FORGE-REPOSITORIES.md', 'forge-world.json', 'unrelated'])
     const published = gitIn(root, 'rev-parse', 'HEAD').trim()
     gitIn(root, 'add', '--force', 'Demo/.darkmechanicus/local/private')
     await expect(client.sync(root, async () => undefined)).rejects.toThrow('machine-private')

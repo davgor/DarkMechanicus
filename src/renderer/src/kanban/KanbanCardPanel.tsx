@@ -5,6 +5,8 @@ import { KANBAN_LANE_LABELS, KANBAN_OPEN_ATTEMPT_STATES } from '../../../shared/
 import type { KanbanAttemptView, KanbanCardView, KanbanDoneSummary } from '../../../shared/domain/kanban'
 import type { AttemptView } from '../../../shared/domain/views'
 import { errorMessage, runCommand } from '../api/dm'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { TechmarineArt } from '../agentRoles/TechmarineArt'
 import { AttachmentGallery } from '../attachments/AttachmentGallery'
 import { unwrapChat } from '../agents/chatCalls'
@@ -253,7 +255,7 @@ function approval(folderPath: string, card: KanbanCardView, drafts: StagedDrafts
 }
 
 /** The kick-back form: the comment is required, so Send stays disabled until one is typed. */
-function KickBackForm(props: { busy: boolean; learning: boolean; onSend(comment: string): void; onCancel(): void }): JSX.Element {
+function KickBackForm(props: { busy: boolean; locked: boolean; learning: boolean; onSend(comment: string): void; onCancel(): void }): JSX.Element {
   const [comment, setComment] = useState('')
   const text = comment.trim()
   return (
@@ -264,7 +266,7 @@ function KickBackForm(props: { busy: boolean; learning: boolean; onSend(comment:
       </label>
       {props.learning ? <p className="ew-muted">Kicking back publishes nothing: no learning record becomes active and no target branch changes.</p> : null}
       <div className="tp-row-actions">
-        <Button variant="primary" disabled={text === '' || props.busy} busy={props.busy} onClick={() => {
+        <Button variant="primary" disabled={text === '' || props.busy || props.locked} busy={props.busy} onClick={() => {
             if (text !== '') props.onSend(text)
           }}>
           Send kick back
@@ -277,11 +279,12 @@ function KickBackForm(props: { busy: boolean; learning: boolean; onSend(comment:
   )
 }
 
-/** Approve, or Kick back with a required comment that goes to the card's agent. */
+/** Approve, or Kick back with a required comment that goes to the card's agent; both locked while desktop control is on. */
 function ReviewControls({ folderPath, card, onReviewed, drafts, onFailed }: ReviewProps): JSX.Element {
   const [kicking, setKicking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const lock = useDesktopLock()
   const approve = approval(folderPath, card, drafts)
   const perform = async (action: () => Promise<{ card: KanbanCardView; problem: string | null }>): Promise<void> => {
     setBusy(true)
@@ -302,28 +305,26 @@ function ReviewControls({ folderPath, card, onReviewed, drafts, onFailed }: Revi
       {kicking ? (
         <KickBackForm
           busy={busy}
+          locked={lock !== null}
           learning={drafts !== null}
           onSend={(comment) => void perform(() => unwrapChat(window.dm.chats.kickBackKanbanCard({ folder: folderPath, cardId: card.id, comment })))}
           onCancel={() => setKicking(false)}
         />
       ) : (
         <div className="tp-row-actions">
-          <Button variant="primary" busy={busy} disabled={busy || approve === null} onClick={() => {
+          <Button variant="primary" busy={busy} disabled={busy || approve === null || lock !== null} onClick={() => {
               if (approve !== null) void perform(approve)
             }}>
             {drafts === null ? 'Approve' : 'Approve and publish'}
           </Button>
-          <Button disabled={busy} onClick={() => setKicking(true)}>
+          <Button disabled={busy || lock !== null} onClick={() => setKicking(true)}>
             Kick back
           </Button>
         </div>
       )}
+      <DesktopLockNote note={lock} />
       {busy && drafts !== null && !kicking ? <p role="status" className="ew-muted">Integrating each repository, then publishing…</p> : null}
-      {error === null ? null : (
-        <p role="alert" className="tp-error">
-          {error}
-        </p>
-      )}
+      {error === null ? null : <p role="alert" className="tp-error">{error}</p>}
     </section>
   )
 }

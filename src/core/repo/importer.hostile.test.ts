@@ -658,8 +658,9 @@ describe('hostile comment identity', () => {
     const before = dumpDomain(state.target.db)
     putComment(state, `${C1}.json`, commentText({ body: 'Imported text' }))
     const result = reconcile(state)
+    const path = `${COMMENTS_DIR}/${C1}.json`
     expect(result.conflicts).toEqual([
-      { epicId: EPIC, message: `Comment ${C1} already exists with different content; ${COMMENTS_DIR}/${C1}.json was not imported.` }
+      { epicId: EPIC, path, message: `Comment ${C1} already exists with different content; ${path} was not imported.` }
     ])
     expect([result.imported, result.rejected]).toEqual([[], []])
     expect(dumpDomain(state.target.db)).toEqual(before)
@@ -673,8 +674,9 @@ describe('hostile comment identity', () => {
     putComment(state, `${C1}.json`, commentText({ epicId: EPIC_2 }), EPIC_2)
     const result = reconcile(state)
     expect(result.imported).toEqual([EPIC_2, C1])
+    const path = `.darkmechanicus/epics/${EPIC_2}/comments/${C1}.json`
     expect(result.conflicts).toEqual([
-      { epicId: EPIC_2, message: `Comment ${C1} already exists with different content; .darkmechanicus/epics/${EPIC_2}/comments/${C1}.json was not imported.` }
+      { epicId: EPIC_2, path, message: `Comment ${C1} already exists with different content; ${path} was not imported.` }
     ])
     expect(state.target.db.all('SELECT id, epic_id FROM comments')).toEqual([{ id: C1, epic_id: EPIC }])
   })

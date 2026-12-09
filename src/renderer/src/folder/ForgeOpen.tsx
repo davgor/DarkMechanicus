@@ -52,21 +52,29 @@ interface NoticeProps {
   ready: boolean
   syncing: boolean
   error: string | null
+  /** Records the last sync went ahead past; shown beside any error, hidden while a sync runs. */
+  warning: string | null
   retry?: { label: string; onClick(): void }
 }
 
-function ForgeNotice({ ready, syncing, error, retry }: NoticeProps): JSX.Element | null {
+function ForgeNotice({ ready, syncing, error, warning, retry }: NoticeProps): JSX.Element | null {
   // A ready member keeps its local records on screen; a sync only adds this small badge above them.
   if (ready && syncing) {
     return <div className="forge-status" role="status">
       <span className="badge" title="Syncing Forge World tickets in the background">Syncing…</span>
     </div>
   }
-  const message = syncing ? 'Preparing Forge World tickets…' : error ?? (ready ? null : 'Preparing local Forge World tickets…')
-  if (message === null) return null
+  if (syncing) return <div className="forge-status" role="status"><span className="forge-status-message">Preparing Forge World tickets…</span></div>
+  return <SettledNotice ready={ready} error={error} warning={warning} retry={retry} />
+}
+
+function SettledNotice({ ready, error, warning, retry }: Omit<NoticeProps, 'syncing'>): JSX.Element | null {
+  const message = error ?? (ready ? null : 'Preparing local Forge World tickets…')
+  if (message === null && warning === null) return null
   return <div className="forge-status" role="status">
-    <span>{message}</span>
-    {!syncing && error !== null && retry !== undefined && <Button size="sm" onClick={retry.onClick}>{retry.label}</Button>}
+    {message !== null && <span className="forge-status-message">{message}</span>}
+    {error !== null && retry !== undefined && <Button size="sm" onClick={retry.onClick}>{retry.label}</Button>}
+    {warning !== null && <span className="forge-status-warning">{warning}</span>}
   </div>
 }
 
@@ -98,7 +106,7 @@ function MemberGate(props: Props): JSX.Element {
   if (status?.readiness === 'removed') return <p className="forge-status" role="status">This project is no longer in the Forge World.</p>
   const ready = status?.readiness === 'ready'
   const banner = <ForgeNotice ready={ready} syncing={Boolean(status?.syncing) || retrying}
-    error={errorText(api, status, statusError)} retry={retryAction(api, statusError, check, sync)} />
+    error={errorText(api, status, statusError)} warning={status?.warning ?? null} retry={retryAction(api, statusError, check, sync)} />
   const content = ready ? props.children : null
   return props.fullHeight ? <div className="forge-view">
     {banner}

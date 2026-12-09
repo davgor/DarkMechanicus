@@ -5,7 +5,7 @@ export const applyQuestion = 'Apply these standards to all existing project work
 
 export function standardsChat(task: 'prepare' | 'standardize', saved?: StoredDeliveryPolicy): string {
   const revision = saved?.revision ?? 0
-  const scope = 'Work only on the project bound to this chat. Read get_project and verify the current standards revision before writing.'
+  const scope = 'Work only on the project bound to this chat. Read get_project and verify deliveryStandardsRevision before writing; zero means no standards have been saved.'
   if (task === 'standardize') {
     return [scope, `Apply saved Delivery Standards revision ${revision} to this project. The person explicitly approved including in-progress work.`,
       'Call standardize_project_work with that expectedRevision and includeInProgress true. Inspect pending items, submit project-specific patches, and verify the final accounting. Account for each epic, sprint, epic ticket, and Kanban card in every state. Preserve recorded evidence and identity, notify the active worker and orchestrator of changes, and report updated, already compliant, and follow-up counts. Resume existing work for this revision.'].join('\n')

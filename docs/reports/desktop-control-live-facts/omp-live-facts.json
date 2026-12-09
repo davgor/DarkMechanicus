@@ -1,0 +1,2164 @@
+{
+  "ticket": "DM-1154",
+  "fact": "all",
+  "omp": "omp/18.20.2",
+  "model": "anthropic/claude-haiku-4-5",
+  "bounds": {
+    "wallMinutes": 30,
+    "costUsd": 1,
+    "sessionMaxCostUsd": 0.4
+  },
+  "clock": {
+    "startedAt": "2026-12-05T07:24:35.485Z",
+    "endedAt": "2026-12-05T07:25:09.204Z",
+    "elapsedMs": 33719,
+    "withinBound": true
+  },
+  "globalConfig": {
+    "before": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "after": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "unchanged": true
+  },
+  "processes": {
+    "before": [
+      {
+        "pid": 5696,
+        "ppid": 20240,
+        "name": "powershell.exe",
+        "created": "2026-12-05T06:16:07.5808430Z"
+      },
+      {
+        "pid": 12024,
+        "ppid": 5696,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:16:08.0676260Z"
+      },
+      {
+        "pid": 11016,
+        "ppid": 12024,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:17:49.1789330Z"
+      },
+      {
+        "pid": 8432,
+        "ppid": 7104,
+        "name": "powershell.exe",
+        "created": "2026-12-05T07:24:35.5413550Z"
+      }
+    ],
+    "after": [
+      {
+        "pid": 5696,
+        "ppid": 20240,
+        "name": "powershell.exe",
+        "created": "2026-12-05T06:16:07.5808430Z"
+      },
+      {
+        "pid": 12024,
+        "ppid": 5696,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:16:08.0676260Z"
+      },
+      {
+        "pid": 11016,
+        "ppid": 12024,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:17:49.1789330Z"
+      },
+      {
+        "pid": 6592,
+        "ppid": 7104,
+        "name": "powershell.exe",
+        "created": "2026-12-05T07:25:08.2656990Z"
+      }
+    ],
+    "probeStarted": [
+      {
+        "pid": 10488,
+        "name": "electron.exe (fixture)",
+        "created": null
+      },
+      {
+        "pid": 14708,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:24:36.2245750Z"
+      },
+      {
+        "pid": 8544,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:24:36.2327290Z"
+      },
+      {
+        "pid": 10892,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:24:36.2644880Z"
+      },
+      {
+        "pid": 3636,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 17088,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:37.6716470Z"
+      },
+      {
+        "pid": 14756,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:38.1937680Z"
+      },
+      {
+        "pid": 18100,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:38.2021730Z"
+      },
+      {
+        "pid": 16468,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:42.4832280Z"
+      },
+      {
+        "pid": 17024,
+        "name": "taskkill.exe",
+        "created": null
+      },
+      {
+        "pid": 12464,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 14220,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:45.2501540Z"
+      },
+      {
+        "pid": 19596,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:45.7179960Z"
+      },
+      {
+        "pid": 17892,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:45.7266870Z"
+      },
+      {
+        "pid": 8440,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 19916,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:47.5215720Z"
+      },
+      {
+        "pid": 13964,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:48.0570020Z"
+      },
+      {
+        "pid": 10692,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:48.0672670Z"
+      },
+      {
+        "pid": 16796,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 10400,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:49.8066850Z"
+      },
+      {
+        "pid": 13280,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:50.4016070Z"
+      },
+      {
+        "pid": 18944,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:50.4104130Z"
+      },
+      {
+        "pid": 10564,
+        "name": "taskkill.exe",
+        "created": null
+      },
+      {
+        "pid": 19616,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 16704,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:52.3791450Z"
+      },
+      {
+        "pid": 20016,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:52.8743590Z"
+      },
+      {
+        "pid": 5264,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:52.8825070Z"
+      },
+      {
+        "pid": 19860,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 4080,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:54.4741920Z"
+      },
+      {
+        "pid": 12808,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:55.0732880Z"
+      },
+      {
+        "pid": 5932,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:55.0814890Z"
+      },
+      {
+        "pid": 14644,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 17668,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:57.0284040Z"
+      },
+      {
+        "pid": 8844,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:57.5218860Z"
+      },
+      {
+        "pid": 12420,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:57.5304170Z"
+      },
+      {
+        "pid": 8184,
+        "name": "taskkill.exe",
+        "created": null
+      },
+      {
+        "pid": 14304,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 1568,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:59.1409430Z"
+      },
+      {
+        "pid": 15764,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:24:59.6059290Z"
+      },
+      {
+        "pid": 6628,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:24:59.6137770Z"
+      },
+      {
+        "pid": 15152,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 20276,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:01.1376390Z"
+      },
+      {
+        "pid": 3736,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:25:01.5693710Z"
+      },
+      {
+        "pid": 9324,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:01.5771850Z"
+      },
+      {
+        "pid": 17380,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 12580,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:03.1327740Z"
+      },
+      {
+        "pid": 4368,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:25:03.5995140Z"
+      },
+      {
+        "pid": 14812,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:03.6062290Z"
+      },
+      {
+        "pid": 19856,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 11608,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:05.2690600Z"
+      },
+      {
+        "pid": 12936,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:25:05.7508160Z"
+      },
+      {
+        "pid": 8380,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:25:05.7574040Z"
+      }
+    ],
+    "probeStillAlive": [],
+    "newOmpAfter": []
+  },
+  "facts": {
+    "temp": {
+      "verdict": "UNPROVEN",
+      "fallback": null,
+      "routes": {
+        "display": "UNPROVEN",
+        "window": "PROVEN"
+      },
+      "agentReported": {
+        "tmpdir": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\temp",
+        "TEMP": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\temp",
+        "TMP": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\temp",
+        "display": {
+          "error": "CaptureFailed: capture of display '65537' failed: The handle is invalid. (0x80070006)"
+        },
+        "window": {
+          "path": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\temp\\omp-computer-15e8932560fcb02c.png",
+          "width": 815,
+          "height": 503
+        }
+      },
+      "ompTreeAfterTurn": [
+        "powershell.exe",
+        "conhost.exe",
+        "omp.exe",
+        "conhost.exe",
+        "omp.exe"
+      ],
+      "computerStatusText": "Computer use: enabled · prelude: active · configured: display=active, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover",
+      "stateMarker": true,
+      "prompt": {
+        "status": "completed",
+        "sessionSettled": true,
+        "error": null
+      },
+      "listings": {
+        "before": {
+          "probeTemp": [],
+          "realTemp": []
+        },
+        "after": {
+          "probeTemp": [
+            {
+              "path": "<probe-temp>\\omp-computer-15e8932560fcb02c.png",
+              "name": "omp-computer-15e8932560fcb02c.png",
+              "size": 34704,
+              "mtime": "2026-12-05T07:24:42.755Z",
+              "birthtime": "2026-12-05T07:24:42.755Z"
+            }
+          ],
+          "realTemp": []
+        },
+        "newInRealTemp": []
+      },
+      "evalCalls": [
+        {
+          "at": "2026-12-05T07:24:42.477Z",
+          "type": "tool_execution_start",
+          "tool": "eval",
+          "args": {
+            "language": "js",
+            "code": "const os = await import(\"node:os\");\nconst out = { tmpdir: os.tmpdir(), TEMP: process.env.TEMP ?? null, TMP: process.env.TMP ?? null };\ntry { const shot = await computer.screenshot({ silent: true }); out.display = { path: shot.path, width: shot.width, height: shot.height }; } catch (e) { out.display = { error: String(e?.message ?? e) }; }\ntry { const win = await computer.window({ title: \"DM-1154 live-facts fixture\" }); const shot = await win.screenshot({ silent: true }); out.window = { path: shot.path, width: shot.width, height: shot.height }; } catch (e) { out.window = { error: String(e?.message ?? e) }; }\nprint(\"SHOT_RESULT \" + JSON.stringify(out));"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:42.764Z",
+          "type": "tool_execution_end",
+          "tool": "eval",
+          "isError": false,
+          "result": [
+            {
+              "type": "text",
+              "text": "SHOT_RESULT {\"tmpdir\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-dk48xL\\\\temp\",\"TEMP\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-dk48xL\\\\temp\",\"TMP\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-dk48xL\\\\temp\",\"display\":{\"error\":\"CaptureFailed: capture of display '65537' failed: The handle is invalid. (0x80070006)\"},\"window\":{\"path\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-dk48xL\\\\temp\\\\omp-computer-15e8932560fcb02c.png\",\"width\":815,\"height\":503}}"
+            }
+          ]
+        }
+      ]
+    },
+    "resume": {
+      "verdict": "PROVEN",
+      "fallback": null,
+      "firstSession": {
+        "sessionId": "01a24517-34bd-7348-aea0-d6ccb47813e6",
+        "computerStatusText": "Computer use: enabled · prelude: active · configured: display=active, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover",
+        "stateMarker": true
+      },
+      "resumed": {
+        "argv": [
+          "omp",
+          "--mode",
+          "rpc-ui",
+          "--cwd",
+          "<probe-root>\\cwd",
+          "--append-system-prompt",
+          "<probe-root>\\instructions.md",
+          "--config",
+          "<probe-root>\\config-resume-1796455485241.yml",
+          "--session-dir",
+          "<probe-root>\\sessions",
+          "--max-time",
+          "5m",
+          "--max-cost",
+          "0.01",
+          "--resume",
+          "01a24517-34bd-7348-aea0-d6ccb47813e6"
+        ],
+        "sessionId": "01a24517-34bd-7348-aea0-d6ccb47813e6",
+        "sameSession": true,
+        "computerStatusText": "Computer use: disabled · prelude: inactive · configured: display=active, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover",
+        "stateMarker": false,
+        "messagesInResumedSession": 5
+      },
+      "rpcLines": [
+        {
+          "at": "2026-12-05T07:24:46.255Z",
+          "dir": "out",
+          "frame": {
+            "type": "ready",
+            "protocolVersion": 1,
+            "supportedProtocolVersions": [
+              1,
+              2
+            ],
+            "maxFrameBytes": 1048576,
+            "maxReassembledFrameBytes": 67108864,
+            "supportsBashExcludeFromContext": true
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.255Z",
+          "dir": "in",
+          "frame": {
+            "type": "negotiate_protocol",
+            "protocolVersion": 2,
+            "id": "live-8"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.637Z",
+          "dir": "out",
+          "frame": {
+            "type": "extension_ui_request",
+            "id": "15e89328ca2afecb",
+            "method": "setWidget",
+            "widgetKey": "autoresearch"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.639Z",
+          "dir": "out",
+          "frame": {
+            "type": "advisor_cost_changed"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.643Z",
+          "dir": "out",
+          "frame": {
+            "type": "available_commands_update",
+            "commands": [
+              {
+                "name": "security",
+                "description": "Plan, run, inspect, import, and compare OMP-native security scans",
+                "input": {
+                  "hint": "<plan|scan|status|cancel|scans|show|import|export|validate|compare|disposition>"
+                },
+                "subcommands": [
+                  {
+                    "name": "plan",
+                    "description": "Create an immutable security scan plan"
+                  },
+                  {
+                    "name": "scan",
+                    "description": "Start a planned or newly planned native scan"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show native scan operation status"
+                  },
+                  {
+                    "name": "cancel",
+                    "description": "Cancel a running native scan"
+                  },
+                  {
+                    "name": "scans",
+                    "description": "List stored project security scans"
+                  },
+                  {
+                    "name": "show",
+                    "description": "Render a scan or security:// resource"
+                  },
+                  {
+                    "name": "import",
+                    "description": "Import SARIF or a Codex Security bundle"
+                  },
+                  {
+                    "name": "export",
+                    "description": "Export a canonical bundle, SARIF, or report"
+                  },
+                  {
+                    "name": "validate",
+                    "description": "Validate one finding with OMP-native tools"
+                  },
+                  {
+                    "name": "compare",
+                    "description": "Compare finding lineage across two scans"
+                  },
+                  {
+                    "name": "disposition",
+                    "description": "Set a finding disposition with rationale"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "model",
+                "aliases": [
+                  "models"
+                ],
+                "description": "Show current model selection",
+                "source": "builtin"
+              },
+              {
+                "name": "switch",
+                "description": "Switch model for this session only",
+                "input": {
+                  "hint": "[model]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "fast",
+                "description": "Toggle fast mode",
+                "input": {
+                  "hint": "[on|ultra|off|status]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "Enable fast mode (priority tier)"
+                  },
+                  {
+                    "name": "ultra",
+                    "description": "Enable Ultrafast (OpenAI API, or Codex and relay models that offer it)"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Disable fast mode"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show fast mode status"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "slow",
+                "description": "Toggle slow mode",
+                "input": {
+                  "hint": "[on|off|status]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "Flex tier, or Anthropic low priority at the session limit (auto)"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Standard service; stop Anthropic low priority"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show slow mode status"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "skillful",
+                "description": "Toggle skill listing",
+                "input": {
+                  "hint": "[on|off|status]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "List skills in the prompt for this session"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Omit the skills listing for this session"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show skill listing status"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "extended-context",
+                "description": "Toggle extended context",
+                "input": {
+                  "hint": "[on|off|status]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "Enable larger context windows"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Use default or standard-pricing context windows"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show extended context status"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "computer",
+                "description": "Toggle computer use",
+                "input": {
+                  "hint": "[on|off|status]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "Enable computer use for this session"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Disable computer use for this session"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show computer use status"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "ratchet",
+                "description": "Build (or reuse) an eval for an LLM flow, then hillclimb it unattended",
+                "input": {
+                  "hint": "[flow and goal]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "prewalk",
+                "description": "Arm, restart, or cancel prewalk",
+                "input": {
+                  "hint": "[into] | restart [from] [into] | off"
+                },
+                "subcommands": [
+                  {
+                    "name": "restart",
+                    "description": "Return to the planning model and re-arm the handoff (default prewalk.from → prewalk.into)",
+                    "usage": "[from] [into]"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Cancel this session's handoff without changing the active model"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "modelpreset",
+                "description": "Manage model presets",
+                "input": {
+                  "hint": "[list|save|switch|delete] [name]"
+                },
+                "subcommands": [
+                  {
+                    "name": "list",
+                    "description": "List saved presets"
+                  },
+                  {
+                    "name": "save",
+                    "description": "Save the current role models and thinking level",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "switch",
+                    "description": "Apply a saved preset",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "delete",
+                    "description": "Delete a saved preset",
+                    "usage": "<name>"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "effort",
+                "description": "Set or show reasoning effort (thinking level, intelligence)",
+                "input": {
+                  "hint": "[level]"
+                },
+                "subcommands": [
+                  {
+                    "name": "off",
+                    "description": "No reasoning"
+                  },
+                  {
+                    "name": "minimal",
+                    "description": "Very brief reasoning (~1k tokens)"
+                  },
+                  {
+                    "name": "low",
+                    "description": "Light reasoning (~2k tokens)"
+                  },
+                  {
+                    "name": "medium",
+                    "description": "Moderate reasoning (~8k tokens)"
+                  },
+                  {
+                    "name": "high",
+                    "description": "Deep reasoning (~16k tokens)"
+                  },
+                  {
+                    "name": "xhigh",
+                    "description": "Extended reasoning (~32k tokens)"
+                  },
+                  {
+                    "name": "max",
+                    "description": "Maximum reasoning the model supports"
+                  },
+                  {
+                    "name": "auto",
+                    "description": "Auto-detect per prompt"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "advisor",
+                "description": "Toggle advisor",
+                "input": {
+                  "hint": "[on|off|status|dump [raw]|configure]"
+                },
+                "subcommands": [
+                  {
+                    "name": "on",
+                    "description": "Enable the advisor"
+                  },
+                  {
+                    "name": "off",
+                    "description": "Disable the advisor"
+                  },
+                  {
+                    "name": "status",
+                    "description": "Show advisor status"
+                  },
+                  {
+                    "name": "dump",
+                    "description": "Copy the advisor's transcript to clipboard",
+                    "usage": "[raw]"
+                  },
+                  {
+                    "name": "configure",
+                    "description": "Open the advisor configuration editor (TUI)"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "export",
+                "description": "Export session to HTML file",
+                "input": {
+                  "hint": "[--themes] [path]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "trace",
+                "description": "Open this session's trace in the stats dashboard",
+                "source": "builtin"
+              },
+              {
+                "name": "dump",
+                "description": "Return full transcript as plain text, with LLM request JSON path",
+                "input": {
+                  "hint": "[all|anon]"
+                },
+                "subcommands": [
+                  {
+                    "name": "all",
+                    "description": "Write a zip with the main transcript, LLM request JSON, and one file per subagent"
+                  },
+                  {
+                    "name": "anon",
+                    "description": "Write a zip of anonymized session JSONL (contents redacted, metadata kept) plus subagents"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "share",
+                "description": "Share session via an encrypted link (share server or secret gist)",
+                "source": "builtin"
+              },
+              {
+                "name": "browser",
+                "description": "Toggle browser eval-prelude headless vs visible mode",
+                "input": {
+                  "hint": "[headless|visible]"
+                },
+                "subcommands": [
+                  {
+                    "name": "headless",
+                    "description": "Switch to headless mode"
+                  },
+                  {
+                    "name": "visible",
+                    "description": "Switch to visible mode"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "todo",
+                "description": "Manage todos",
+                "input": {
+                  "hint": "<subcommand>"
+                },
+                "subcommands": [
+                  {
+                    "name": "edit",
+                    "description": "Open todos in $EDITOR (Markdown round-trip)"
+                  },
+                  {
+                    "name": "copy",
+                    "description": "Copy todos as Markdown to clipboard"
+                  },
+                  {
+                    "name": "expand",
+                    "description": "Show every phase and task in the HUD"
+                  },
+                  {
+                    "name": "collapse",
+                    "description": "Restore the bounded HUD preview"
+                  },
+                  {
+                    "name": "export",
+                    "description": "Write todos as Markdown to a file (default: TODO.md)",
+                    "usage": "[<path>]"
+                  },
+                  {
+                    "name": "import",
+                    "description": "Replace todos from a Markdown file (default: TODO.md)",
+                    "usage": "[<path>]"
+                  },
+                  {
+                    "name": "append",
+                    "description": "Append a task; phase fuzzy-matched or auto-created",
+                    "usage": "[<phase>] <task...>"
+                  },
+                  {
+                    "name": "start",
+                    "description": "Mark task in_progress (fuzzy-matched)",
+                    "usage": "<task>"
+                  },
+                  {
+                    "name": "done",
+                    "description": "Mark task/phase/all completed (fuzzy-matched)",
+                    "usage": "[<task|phase>]"
+                  },
+                  {
+                    "name": "drop",
+                    "description": "Mark task/phase/all abandoned (fuzzy-matched)",
+                    "usage": "[<task|phase>]"
+                  },
+                  {
+                    "name": "rm",
+                    "description": "Remove task/phase/all (fuzzy-matched)",
+                    "usage": "[<task|phase>]"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "session",
+                "description": "Show or configure the current session",
+                "input": {
+                  "hint": "[info|delete|pin [account]]"
+                },
+                "subcommands": [
+                  {
+                    "name": "info",
+                    "description": "Show session info and stats"
+                  },
+                  {
+                    "name": "delete",
+                    "description": "Delete current session and return to selector"
+                  },
+                  {
+                    "name": "pin",
+                    "description": "Pin a stored OAuth account to the current provider for this session",
+                    "usage": "[account]"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "jobs",
+                "description": "Show background jobs",
+                "input": {
+                  "hint": "[full|kill <id>|kill all]"
+                },
+                "subcommands": [
+                  {
+                    "name": "full",
+                    "description": "Show full, untruncated command lines"
+                  },
+                  {
+                    "name": "kill",
+                    "description": "Cancel a running background job",
+                    "usage": "<id>|all"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "usage",
+                "description": "Show token usage",
+                "input": {
+                  "hint": "[show|reset [provider/credential-id|provider/active]]"
+                },
+                "subcommands": [
+                  {
+                    "name": "show",
+                    "description": "Show provider usage and limits"
+                  },
+                  {
+                    "name": "reset",
+                    "description": "Spend a saved provider rate-limit reset",
+                    "usage": "[provider/credential-id|provider/active]"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "stats",
+                "description": "Launch the local stats dashboard",
+                "input": {
+                  "hint": "[--port <port>] [--host <host>]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "changelog",
+                "description": "Show changelog",
+                "input": {
+                  "hint": "[full|last [N]]"
+                },
+                "subcommands": [
+                  {
+                    "name": "full",
+                    "description": "Show complete changelog"
+                  },
+                  {
+                    "name": "last",
+                    "description": "Show the last N releases (default 1)",
+                    "usage": "[N]"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "tools",
+                "description": "Show available tools",
+                "source": "builtin"
+              },
+              {
+                "name": "context",
+                "description": "Show context usage",
+                "source": "builtin"
+              },
+              {
+                "name": "mcp",
+                "description": "Manage MCP servers",
+                "input": {
+                  "hint": "<subcommand>"
+                },
+                "subcommands": [
+                  {
+                    "name": "add",
+                    "description": "Add a new MCP server",
+                    "usage": "<name> [--scope project|user] [--url <url>] [-- <command...>]"
+                  },
+                  {
+                    "name": "list",
+                    "description": "List all configured MCP servers"
+                  },
+                  {
+                    "name": "remove",
+                    "description": "Remove an MCP server",
+                    "usage": "<name> [--scope project|user]"
+                  },
+                  {
+                    "name": "test",
+                    "description": "Test connection to a server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "reauth",
+                    "description": "Reauthorize OAuth for a server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "unauth",
+                    "description": "Remove OAuth auth from a server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "enable",
+                    "description": "Enable an MCP server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "disable",
+                    "description": "Disable an MCP server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "reconnect",
+                    "description": "Reconnect to a specific MCP server",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "reload",
+                    "description": "Force reload MCP runtime tools"
+                  },
+                  {
+                    "name": "resources",
+                    "description": "List available resources from connected servers"
+                  },
+                  {
+                    "name": "prompts",
+                    "description": "List available prompts from connected servers"
+                  },
+                  {
+                    "name": "notifications",
+                    "description": "Show notification capabilities and subscriptions"
+                  },
+                  {
+                    "name": "help",
+                    "description": "Show help message"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "commit",
+                "description": "Commit only the changes this agent and its subagents made",
+                "input": {
+                  "hint": "[instructions]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "ssh",
+                "description": "Manage SSH connections",
+                "input": {
+                  "hint": "<subcommand>"
+                },
+                "subcommands": [
+                  {
+                    "name": "add",
+                    "description": "Add an SSH host",
+                    "usage": "<name> --host <host> [--user <user>] [--port <port>] [--key <keyPath>] [--scope project|user]"
+                  },
+                  {
+                    "name": "list",
+                    "description": "List all configured SSH hosts"
+                  },
+                  {
+                    "name": "remove",
+                    "description": "Remove an SSH host",
+                    "usage": "<name> [--scope project|user]"
+                  },
+                  {
+                    "name": "help",
+                    "description": "Show help message"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "fresh",
+                "description": "Reset provider stream state without changing the local transcript",
+                "source": "builtin"
+              },
+              {
+                "name": "compact",
+                "description": "Compact the conversation",
+                "input": {
+                  "hint": "[soft|remote|snapcompact] [focus]"
+                },
+                "subcommands": [
+                  {
+                    "name": "soft",
+                    "description": "Summarize locally with the active model (skip server compaction)",
+                    "usage": "[focus]"
+                  },
+                  {
+                    "name": "remote",
+                    "description": "Summarize via OpenAI-compatible server compaction, then fall back to a local summary",
+                    "usage": "[focus]"
+                  },
+                  {
+                    "name": "snapcompact",
+                    "description": "Archive history onto dense bitmap images the model reads back (no LLM call)"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "shake",
+                "description": "Shake heavy content out of the conversation context",
+                "input": {
+                  "hint": "[elide|images|thinking]"
+                },
+                "subcommands": [
+                  {
+                    "name": "elide",
+                    "description": "Strip tool results + large blocks (default)"
+                  },
+                  {
+                    "name": "images",
+                    "description": "Strip image blocks"
+                  },
+                  {
+                    "name": "thinking",
+                    "description": "Drop all thinking blocks"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "handoff",
+                "description": "Summarize the session into a handoff document and compact in place",
+                "input": {
+                  "hint": "[focus instructions]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "pin",
+                "description": "Pin or unpin a session at the top of the resume list",
+                "input": {
+                  "hint": "[session id]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "unpin",
+                "description": "Unpin a session from the top of the resume list",
+                "input": {
+                  "hint": "[session id]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "retry",
+                "description": "Retry the last failed agent turn",
+                "source": "builtin"
+              },
+              {
+                "name": "memory",
+                "description": "Manage memory",
+                "input": {
+                  "hint": "<subcommand>"
+                },
+                "subcommands": [
+                  {
+                    "name": "view",
+                    "description": "Show current memory injection payload"
+                  },
+                  {
+                    "name": "stats",
+                    "description": "Show memory backend statistics"
+                  },
+                  {
+                    "name": "diagnose",
+                    "description": "Run memory backend diagnostics"
+                  },
+                  {
+                    "name": "queue",
+                    "description": "Show pending memory deltas awaiting consolidation"
+                  },
+                  {
+                    "name": "sync",
+                    "description": "Run memory consolidation now"
+                  },
+                  {
+                    "name": "clear",
+                    "description": "Clear persisted memory data and artifacts"
+                  },
+                  {
+                    "name": "reset",
+                    "description": "Alias for clear"
+                  },
+                  {
+                    "name": "enqueue",
+                    "description": "Enqueue memory consolidation maintenance"
+                  },
+                  {
+                    "name": "rebuild",
+                    "description": "Alias for enqueue"
+                  },
+                  {
+                    "name": "mm list",
+                    "description": "List mental models on the active bank"
+                  },
+                  {
+                    "name": "mm show",
+                    "description": "Show one mental model (id required)"
+                  },
+                  {
+                    "name": "mm refresh",
+                    "description": "Refresh auto-refresh models bank-wide, or one model by id"
+                  },
+                  {
+                    "name": "mm history",
+                    "description": "Diff the change history of a mental model"
+                  },
+                  {
+                    "name": "mm seed",
+                    "description": "Create any built-in mental models that are missing"
+                  },
+                  {
+                    "name": "mm delete",
+                    "description": "Delete a mental model from the bank (id required)"
+                  },
+                  {
+                    "name": "mm reload",
+                    "description": "Re-pull the cached <mental_models> block"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "rename",
+                "description": "Rename the current session (omit title to generate)",
+                "input": {
+                  "hint": "[title]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "move",
+                "description": "Move the current session to a different directory",
+                "input": {
+                  "hint": "[<path>]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "wt",
+                "aliases": [
+                  "worktree"
+                ],
+                "description": "Move this session into a new worktree, changes included",
+                "input": {
+                  "hint": "[<branch>]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "add-dir",
+                "description": "Add a workspace directory to this session",
+                "input": {
+                  "hint": "<path>"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "remove-dir",
+                "description": "Remove a workspace directory from this session",
+                "input": {
+                  "hint": "<path>"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "dirs",
+                "description": "List this session's workspace directories",
+                "source": "builtin"
+              },
+              {
+                "name": "marketplace",
+                "description": "Manage plugins from marketplaces",
+                "input": {
+                  "hint": "<subcommand>"
+                },
+                "subcommands": [
+                  {
+                    "name": "add",
+                    "description": "Add a marketplace source",
+                    "usage": "<source>"
+                  },
+                  {
+                    "name": "remove",
+                    "description": "Remove a marketplace source",
+                    "usage": "<name>"
+                  },
+                  {
+                    "name": "update",
+                    "description": "Update marketplace catalog(s)",
+                    "usage": "[name]"
+                  },
+                  {
+                    "name": "list",
+                    "description": "List configured marketplaces"
+                  },
+                  {
+                    "name": "discover",
+                    "description": "Browse available plugins",
+                    "usage": "[marketplace]"
+                  },
+                  {
+                    "name": "install",
+                    "description": "Install a plugin (interactive browser if no args)",
+                    "usage": "[--force] [name@marketplace]"
+                  },
+                  {
+                    "name": "uninstall",
+                    "description": "Uninstall a plugin (selector if no args)",
+                    "usage": "[name@marketplace]"
+                  },
+                  {
+                    "name": "installed",
+                    "description": "List installed marketplace plugins"
+                  },
+                  {
+                    "name": "upgrade",
+                    "description": "Upgrade outdated plugins",
+                    "usage": "[name@marketplace]"
+                  },
+                  {
+                    "name": "help",
+                    "description": "Show usage guide"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "plugins",
+                "aliases": [
+                  "plugin"
+                ],
+                "description": "Manage plugins",
+                "input": {
+                  "hint": "[list|enable|disable]"
+                },
+                "subcommands": [
+                  {
+                    "name": "list",
+                    "description": "List all installed plugins (npm + marketplace)"
+                  },
+                  {
+                    "name": "enable",
+                    "description": "Enable an installed plugin",
+                    "usage": "<plugin>"
+                  },
+                  {
+                    "name": "disable",
+                    "description": "Disable an installed plugin",
+                    "usage": "<plugin>"
+                  }
+                ],
+                "source": "builtin"
+              },
+              {
+                "name": "reload-plugins",
+                "description": "Reload all plugins",
+                "source": "builtin"
+              },
+              {
+                "name": "force",
+                "aliases": [
+                  "force:"
+                ],
+                "description": "Force next turn to use a specific tool",
+                "input": {
+                  "hint": "<tool-name> [prompt]"
+                },
+                "source": "builtin"
+              },
+              {
+                "name": "forget-approvals",
+                "description": "Forget every file and folder approval Ask and remember has recorded",
+                "source": "builtin"
+              },
+              {
+                "name": "autoresearch",
+                "description": "Toggle builtin autoresearch mode, or pass off / clear, or a goal message.",
+                "input": {
+                  "hint": "arguments"
+                },
+                "source": "extension"
+              },
+              {
+                "name": "green",
+                "description": "Generate a prompt to iterate on CI failures until the branch is green",
+                "input": {
+                  "hint": "arguments"
+                },
+                "source": "custom"
+              },
+              {
+                "name": "review",
+                "description": "Launch interactive code review",
+                "input": {
+                  "hint": "arguments"
+                },
+                "source": "custom"
+              },
+              {
+                "name": "annotate",
+                "description": "Annotate a diff or text from a file, prompt, latest reply, or session",
+                "input": {
+                  "hint": "arguments"
+                },
+                "source": "custom"
+              },
+              {
+                "name": "init",
+                "description": "Generate AGENTS.md for current codebase",
+                "source": "file"
+              }
+            ]
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.666Z",
+          "dir": "out",
+          "frame": {
+            "id": "live-8",
+            "type": "response",
+            "command": "negotiate_protocol",
+            "success": true,
+            "data": {
+              "protocolVersion": 2
+            }
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.667Z",
+          "dir": "in",
+          "frame": {
+            "type": "set_subagent_subscription",
+            "level": "progress",
+            "id": "live-9"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.668Z",
+          "dir": "out",
+          "frame": {
+            "id": "live-9",
+            "type": "response",
+            "command": "set_subagent_subscription",
+            "success": true,
+            "data": {
+              "level": "progress"
+            }
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.688Z",
+          "dir": "in",
+          "frame": {
+            "type": "set_event_filter",
+            "events": null,
+            "messageUpdates": "delta",
+            "id": "live-10"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.689Z",
+          "dir": "out",
+          "frame": {
+            "id": "live-10",
+            "type": "response",
+            "command": "set_event_filter",
+            "success": true,
+            "data": {
+              "events": null,
+              "messageUpdates": "delta"
+            }
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.720Z",
+          "dir": "in",
+          "frame": {
+            "type": "get_state",
+            "id": "live-11"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.737Z",
+          "dir": "out",
+          "frame": {
+            "id": "live-11",
+            "type": "response",
+            "command": "get_state",
+            "success": true,
+            "data": {
+              "model": {
+                "id": "claude-haiku-4-5",
+                "api": "anthropic-messages",
+                "baseUrl": "https://api.anthropic.com",
+                "provider": "anthropic",
+                "webSearch": "anthropic",
+                "webSearchModel": "claude-haiku-4-5",
+                "reasoning": true,
+                "requiresGlyphTokenization": true,
+                "supportsComputerUse": false,
+                "contextWindow": 200000,
+                "cost": {
+                  "cacheRead": 0.1,
+                  "cacheWrite": 1.25,
+                  "input": 1,
+                  "output": 5
+                },
+                "identity": {
+                  "class": "anthropic",
+                  "family": "haiku",
+                  "revision": "4.5.0"
+                },
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "maxTokens": 64000,
+                "name": "Claude Haiku 4.5",
+                "promptCache": {
+                  "long": 3600,
+                  "short": 300
+                },
+                "thinking": {
+                  "efforts": [
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
+                  "mode": "budget"
+                },
+                "tokenizer": "claude-v3",
+                "compat": {
+                  "allowAnthropicHeaderOverrides": false,
+                  "disableAdaptiveThinking": false,
+                  "disableStrictTools": false,
+                  "escapeBuiltinToolNames": false,
+                  "firstPartyProvider": true,
+                  "honorsClaudeCodeBetaKillSwitch": true,
+                  "injectClaudeCodeInstruction": true,
+                  "officialEndpoint": true,
+                  "replayUnsignedThinking": false,
+                  "requiresThinkingEnabled": false,
+                  "requiresThinkingPresence": false,
+                  "requiresToolResultId": false,
+                  "signingEndpoint": true,
+                  "stripImageInput": false,
+                  "supportsBetweenToolsThinking": false,
+                  "supportsContextManagement": true,
+                  "supportsEagerToolInputStreaming": true,
+                  "supportsForcedToolChoice": true,
+                  "supportsLongCacheRetention": true,
+                  "supportsMessageThreads": true,
+                  "supportsMidConversationSystem": false,
+                  "supportsMidConversationToolChanges": false,
+                  "supportsOutputEffort": true,
+                  "supportsPerMessageEffort": false,
+                  "supportsSamplingParams": true,
+                  "supportsServerCompaction": false,
+                  "supportsThinkingBindingControls": false,
+                  "supportsTurnScopedSystem": false
+                }
+              },
+              "thinkingLevel": "minimal",
+              "isStreaming": false,
+              "isCompacting": false,
+              "steeringMode": "one-at-a-time",
+              "followUpMode": "one-at-a-time",
+              "interruptMode": "immediate",
+              "sessionFile": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\sessions\\2026-12-05T07-24-38-461Z_01a24517-34bd-7348-aea0-d6ccb47813e6.jsonl",
+              "sessionId": "01a24517-34bd-7348-aea0-d6ccb47813e6",
+              "autoCompactionEnabled": true,
+              "queuedMessageCount": 0,
+              "hasPendingAsyncWork": false,
+              "isSettled": true,
+              "queuedMessages": {
+                "steering": [],
+                "followUp": [],
+                "liveSteered": 0
+              },
+              "todoPhases": [],
+              "fastModeEnabled": false,
+              "tokensPerSecond": 59.068953807608246,
+              "fastModeActive": false,
+              "slowModeSupported": true,
+              "slowModeEnabled": false,
+              "slowModeScope": "global",
+              "messageCount": 5,
+              "systemPrompt": {
+                "length": 8114,
+                "hasComputerMarker": false
+              },
+              "dumpTools": [
+                "read",
+                "bash",
+                "edit",
+                "ask",
+                "eval",
+                "glob",
+                "grep",
+                "task",
+                "wait",
+                "todo",
+                "web_search",
+                "write"
+              ],
+              "contextUsage": {
+                "tokens": 11163,
+                "contextWindow": 200000,
+                "percent": 5.581499999999999
+              },
+              "goal": null
+            }
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.752Z",
+          "dir": "in",
+          "frame": {
+            "type": "prompt",
+            "message": "/computer status",
+            "id": "live-12"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.756Z",
+          "dir": "out",
+          "frame": {
+            "type": "command_output",
+            "text": "Computer use: disabled · prelude: inactive · configured: display=active, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover"
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.756Z",
+          "dir": "out",
+          "frame": {
+            "id": "live-12",
+            "type": "response",
+            "command": "prompt",
+            "success": true,
+            "data": {
+              "agentInvoked": false
+            }
+          }
+        },
+        {
+          "at": "2026-12-05T07:24:46.783Z",
+          "dir": "in",
+          "frame": {
+            "type": "get_messages",
+            "id": "live-13"
+          }
+        }
+      ]
+    },
+    "kill": {
+      "verdict": "PROVEN",
+      "question": "How long does the GUI job forced stop take to end the real OMP tree, against O:167 (135 ms)?",
+      "baselineMs": 135,
+      "summary": {
+        "supervisor-terminate": {
+          "ompGoneMs": [
+            5.2,
+            3.4,
+            3.5
+          ],
+          "treeGoneMs": [
+            5.5,
+            3.7,
+            3.9
+          ],
+          "allEnded": true,
+          "maxTreeGoneMs": 5.5
+        },
+        "taskkill-tree": {
+          "ompGoneMs": [
+            113.7,
+            99.6,
+            105.4
+          ],
+          "treeGoneMs": [
+            114.2,
+            100.1,
+            105.9
+          ],
+          "allEnded": true,
+          "maxTreeGoneMs": 114.2
+        },
+        "omp-root-terminate": {
+          "ompGoneMs": [
+            0.5,
+            0.5,
+            0.4
+          ],
+          "treeGoneMs": [
+            46.4,
+            46.7,
+            51.1
+          ],
+          "allEnded": true,
+          "maxTreeGoneMs": 51.1
+        }
+      },
+      "runs": [
+        {
+          "rep": 0,
+          "route": "supervisor-terminate",
+          "readyAfterLaunchMs": 1153.3,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 8440,
+              "goneMs": 0.6
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 19916,
+              "goneMs": 5.1
+            },
+            {
+              "name": "omp.exe",
+              "pid": 13964,
+              "goneMs": 5.2
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 10692,
+              "goneMs": 5.5
+            }
+          ],
+          "ompGoneMs": 5.2,
+          "treeGoneMs": 5.5,
+          "supervisorExitSeenMs": 16,
+          "taskkillExit": null,
+          "survivors": []
+        },
+        {
+          "rep": 0,
+          "route": "taskkill-tree",
+          "readyAfterLaunchMs": 1232.7,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 16796,
+              "goneMs": 114.2
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 10400,
+              "goneMs": 113.5
+            },
+            {
+              "name": "omp.exe",
+              "pid": 13280,
+              "goneMs": 113.7
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 18944,
+              "goneMs": 113.4
+            }
+          ],
+          "ompGoneMs": 113.7,
+          "treeGoneMs": 114.2,
+          "supervisorExitSeenMs": 124.2,
+          "taskkillExit": {
+            "code": 0,
+            "ms": 120
+          },
+          "survivors": []
+        },
+        {
+          "rep": 0,
+          "route": "omp-root-terminate",
+          "readyAfterLaunchMs": 1013.9,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 19616,
+              "goneMs": 41.6
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 16704,
+              "goneMs": 46.4
+            },
+            {
+              "name": "omp.exe",
+              "pid": 20016,
+              "goneMs": 0.5
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 5264,
+              "goneMs": 1.7
+            }
+          ],
+          "ompGoneMs": 0.5,
+          "treeGoneMs": 46.4,
+          "supervisorExitSeenMs": 53.8,
+          "taskkillExit": null,
+          "survivors": []
+        },
+        {
+          "rep": 1,
+          "route": "supervisor-terminate",
+          "readyAfterLaunchMs": 1192.4,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 19860,
+              "goneMs": 0.3
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 4080,
+              "goneMs": 3.3
+            },
+            {
+              "name": "omp.exe",
+              "pid": 12808,
+              "goneMs": 3.4
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 5932,
+              "goneMs": 3.7
+            }
+          ],
+          "ompGoneMs": 3.4,
+          "treeGoneMs": 3.7,
+          "supervisorExitSeenMs": 11.8,
+          "taskkillExit": null,
+          "survivors": []
+        },
+        {
+          "rep": 1,
+          "route": "taskkill-tree",
+          "readyAfterLaunchMs": 1011.7,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 14644,
+              "goneMs": 100.1
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 17668,
+              "goneMs": 99.6
+            },
+            {
+              "name": "omp.exe",
+              "pid": 8844,
+              "goneMs": 99.6
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 12420,
+              "goneMs": 99
+            }
+          ],
+          "ompGoneMs": 99.6,
+          "treeGoneMs": 100.1,
+          "supervisorExitSeenMs": 109.1,
+          "taskkillExit": {
+            "code": 0,
+            "ms": 105.6
+          },
+          "survivors": []
+        },
+        {
+          "rep": 1,
+          "route": "omp-root-terminate",
+          "readyAfterLaunchMs": 952.5,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 14304,
+              "goneMs": 41.8
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 1568,
+              "goneMs": 46.7
+            },
+            {
+              "name": "omp.exe",
+              "pid": 15764,
+              "goneMs": 0.5
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 6628,
+              "goneMs": 1.8
+            }
+          ],
+          "ompGoneMs": 0.5,
+          "treeGoneMs": 46.7,
+          "supervisorExitSeenMs": 53.5,
+          "taskkillExit": null,
+          "survivors": []
+        },
+        {
+          "rep": 2,
+          "route": "supervisor-terminate",
+          "readyAfterLaunchMs": 967,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 15152,
+              "goneMs": 0.4
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 20276,
+              "goneMs": 3.6
+            },
+            {
+              "name": "omp.exe",
+              "pid": 3736,
+              "goneMs": 3.5
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 9324,
+              "goneMs": 3.9
+            }
+          ],
+          "ompGoneMs": 3.5,
+          "treeGoneMs": 3.9,
+          "supervisorExitSeenMs": 10.8,
+          "taskkillExit": null,
+          "survivors": []
+        },
+        {
+          "rep": 2,
+          "route": "taskkill-tree",
+          "readyAfterLaunchMs": 988.6,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 17380,
+              "goneMs": 105.9
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 12580,
+              "goneMs": 105.2
+            },
+            {
+              "name": "omp.exe",
+              "pid": 4368,
+              "goneMs": 105.4
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 14812,
+              "goneMs": 105
+            }
+          ],
+          "ompGoneMs": 105.4,
+          "treeGoneMs": 105.9,
+          "supervisorExitSeenMs": 117.3,
+          "taskkillExit": {
+            "code": 0,
+            "ms": 112.5
+          },
+          "survivors": []
+        },
+        {
+          "rep": 2,
+          "route": "omp-root-terminate",
+          "readyAfterLaunchMs": 1005.1,
+          "tree": [
+            {
+              "name": "powershell.exe",
+              "pid": 19856,
+              "goneMs": 46.8
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 11608,
+              "goneMs": 51.1
+            },
+            {
+              "name": "omp.exe",
+              "pid": 12936,
+              "goneMs": 0.4
+            },
+            {
+              "name": "conhost.exe",
+              "pid": 8380,
+              "goneMs": 1.5
+            }
+          ],
+          "ompGoneMs": 0.4,
+          "treeGoneMs": 51.1,
+          "supervisorExitSeenMs": 57.9,
+          "taskkillExit": null,
+          "survivors": []
+        }
+      ],
+      "productStopWithEvalWorker": {
+        "route": "taskkill-tree",
+        "tree": [
+          {
+            "name": "powershell.exe",
+            "pid": 3636,
+            "goneMs": 98.9
+          },
+          {
+            "name": "conhost.exe",
+            "pid": 17088,
+            "goneMs": 98.4
+          },
+          {
+            "name": "omp.exe",
+            "pid": 14756,
+            "goneMs": 98.5
+          },
+          {
+            "name": "conhost.exe",
+            "pid": 18100,
+            "goneMs": 98
+          },
+          {
+            "name": "omp.exe",
+            "pid": 16468,
+            "goneMs": 98
+          }
+        ],
+        "ompGoneMs": 98.5,
+        "treeGoneMs": 98.9,
+        "supervisorExitSeenMs": 112,
+        "taskkillExit": {
+          "code": 0,
+          "ms": 104
+        },
+        "survivors": []
+      }
+    }
+  },
+  "cost": {
+    "sessions": [
+      {
+        "label": "temp (first turn)",
+        "costUsd": 0.0088477,
+        "stats": {
+          "sessionFile": "<HOME>\\AppData\\Local\\Temp\\dmlive-dk48xL\\sessions\\2026-12-05T07-24-38-461Z_01a24517-34bd-7348-aea0-d6ccb47813e6.jsonl",
+          "sessionId": "01a24517-34bd-7348-aea0-d6ccb47813e6",
+          "userMessages": 1,
+          "assistantMessages": 2,
+          "toolCalls": 1,
+          "toolResults": 1,
+          "totalMessages": 4,
+          "tokens": {
+            "input": 18,
+            "output": 510,
+            "reasoning": 0,
+            "cacheRead": 30997,
+            "cacheWrite": 1590,
+            "total": 33115
+          },
+          "cost": 0.0088477,
+          "premiumRequests": 0,
+          "routedModels": {
+            "claude-haiku-4-5-20251001": 2
+          },
+          "contextUsage": {
+            "tokens": 16614,
+            "contextWindow": 200000,
+            "percent": 8.307
+          }
+        }
+      }
+    ],
+    "totalUsd": 0.0088477,
+    "withinBound": true
+  },
+  "cleanup": {
+    "removedProbeScreenshots": [
+      {
+        "name": "omp-computer-15e8932560fcb02c.png",
+        "size": 34704,
+        "folder": "probe-temp"
+      }
+    ],
+    "probeRootRemoved": true,
+    "shotsLeft": {
+      "probeTemp": 0,
+      "realTempNew": 0
+    }
+  },
+  "probeRoot": "<TMP>\\dmlive-dk48xL"
+}

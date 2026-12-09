@@ -10,6 +10,7 @@ import { transferKickoff } from '../../mcp/transferKickoff'
 import { AT, builtInAgent, connectedAgents, REPO } from './__mocks__/chatFixtures'
 import { recordingAgentChats, type RecordingAgentChats } from './__mocks__/agentChatDoubles'
 import { createChatHandlers, type ChatHandlers, type ConversationWorkspace } from './chatHandlers'
+import type { VoiceLock } from '../desktopControl/lockClassification'
 import type { PlannerAgents } from './plannerStart'
 import type { ConversationDeliveries, ConversationDelivery } from './conversationDeliveries'
 import type { ChatRecords } from './chatRecords'
@@ -132,6 +133,7 @@ function handlersOver(
     runs,
     transfers,
     kanban,
+    voiceLock: { locked: () => false, owner: () => null },
     ...(push === undefined ? {} : { push }),
     onUnexpectedError: (error) => errors.push(error)
   })
@@ -467,6 +469,7 @@ function handlersWithBound(asked: unknown[][]): ChatHandlers {
     runs: recordingRuns(),
     transfers: recordingTransfers(),
     kanban: recordingCards(),
+    voiceLock: { locked: () => false, owner: () => null },
     boundThreads: (folder, target) => {
       asked.push([folder, target])
       return FOUND
@@ -529,6 +532,7 @@ describe('chat handlers: bound threads', () => {
       runs: recordingRuns(),
       transfers: recordingTransfers(),
       kanban: recordingCards(),
+      voiceLock: { locked: () => false, owner: () => null },
       boundThreads: () => {
         throw new Error('disk')
       },
@@ -827,6 +831,8 @@ interface ConversationHarnessOptions {
   agentChats?: RecordingAgentChats
   /** The surface the harness stores new chats on, as the records would for a GUI-capable agent; none otherwise. */
   createSurface?: 'gui' | 'terminal'
+  /** Desktop control's lock and owner (`dc-voice-lock`); none (nothing locked) otherwise. */
+  voiceLock?: VoiceLock
 }
 
 function conversationWorkspace(
@@ -1000,7 +1006,8 @@ function conversationHarness(options: ConversationHarnessOptions = {}) {
       defaultAgent: () => (options.defaultAgent === undefined ? 'claude' : options.defaultAgent),
       ...(options.omitNow === true ? {} : { now: () => AT })
     },
-    onUnexpectedError: (error) => errors.push(error)
+    onUnexpectedError: (error) => errors.push(error),
+    voiceLock: options.voiceLock ?? { locked: () => false, owner: () => null }
   })
   return { handlers, calls, comments, deliveries, errors, records: chatState.records, agentChats }
 }
@@ -1036,6 +1043,44 @@ describe('chat handlers: board conversations', () => {
       expect.stringContaining('pass this to it now and post its answer'),
       COMMENT_ID
     ])
+  })
+})
+
+describe('chat handlers: board messages while desktop control is active (dc-voice-lock)', () => {
+  const claimChat = { ...CHAT, id: 'chat_claim', role: 'orchestrator' as const }
+  const ticketMessage = { folder: REPO, target: { epicId: EPIC_ID, ticketId: TICKET_ID }, body: 'Approve it.' }
+  /** Control is on in this instance; `owner` is the chat holding it. */
+  const lockedBy = (owner: { folder: string | null; chatId: string } | null): VoiceLock => ({
+    locked: () => true,
+    owner: () => owner === null ? null : { ...owner, pid: 4242, since: AT, phase: 'active' }
+  })
+  const refusal = { ok: false, error: { code: 'desktop_control_active', message: 'Locked while desktop control is on: press Esc or Stop first.' } }
+
+  it('refuses a message whose chat is not the owner before storing it, and one that would open a new chat', async () => {
+    const toOther = conversationHarness({ chats: [claimChat], attemptId: ATTEMPT_ID, bound: { [ATTEMPT_ID]: claimChat.id }, voiceLock: lockedBy({ folder: REPO, chatId: 'chat_owner' }) })
+    expect(await toOther.handlers.sendConversationMessage(ticketMessage)).toEqual(refusal)
+    expect(toOther.calls).toEqual([])
+    expect(toOther.comments).toEqual([])
+
+    const toNew = conversationHarness({ voiceLock: lockedBy({ folder: REPO, chatId: 'chat_owner' }) })
+    expect(await toNew.handlers.sendConversationMessage(ticketMessage)).toEqual(refusal)
+    expect(toNew.calls).toEqual([])
+    expect(toNew.records()).toEqual([])
+  })
+
+  it('refuses every board message while another instance holds control (no owner here)', async () => {
+    const subject = conversationHarness({ chats: [claimChat], attemptId: ATTEMPT_ID, bound: { [ATTEMPT_ID]: claimChat.id }, voiceLock: lockedBy(null) })
+    expect(await subject.handlers.sendConversationMessage(ticketMessage)).toEqual(refusal)
+    expect(subject.calls).toEqual([])
+  })
+
+  it('delivers a message whose chat is the owner, and every message as before while unlocked', async () => {
+    const toOwner = conversationHarness({ chats: [claimChat], attemptId: ATTEMPT_ID, bound: { [ATTEMPT_ID]: claimChat.id }, voiceLock: lockedBy({ folder: REPO, chatId: claimChat.id }) })
+    expect(await toOwner.handlers.sendConversationMessage(ticketMessage)).toEqual({ ok: true, data: { messageId: COMMENT_ID, chatId: claimChat.id, state: 'pending', problem: null } })
+    expect(toOwner.calls[0]).toEqual(['addComment', { epicId: EPIC_ID, ticketId: TICKET_ID, body: 'Approve it.' }])
+
+    const unlocked = conversationHarness({ chats: [claimChat], attemptId: ATTEMPT_ID, bound: { [ATTEMPT_ID]: claimChat.id }, voiceLock: { locked: () => false, owner: () => null } })
+    expect(await unlocked.handlers.sendConversationMessage(ticketMessage)).toEqual({ ok: true, data: { messageId: COMMENT_ID, chatId: claimChat.id, state: 'pending', problem: null } })
   })
 })
 

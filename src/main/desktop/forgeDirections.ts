@@ -47,16 +47,43 @@ function currentDirections(existing: string): string {
   return existing + '\n\n' + block + '\n'
 }
 
-function replaceDirections(file: string, before: string, after: string, onRetry?: RenameRetryNote): void {
+/** Replaces `file` with `after` through a temporary file, refusing with `changed` when it no longer holds `before`. */
+function replaceChecked(file: string, { before, after }: { before: string; after: string }, changed: string, onRetry?: RenameRetryNote): void {
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
     writeFileSync(temporary, after, { flag: 'wx' })
     const stat = lstatSync(file)
-    if (!stat.isFile() || stat.isSymbolicLink() || readFileSync(file, 'utf8') !== before) throw new Error('Forge World directions changed during their update. Reopen the world to check them again.')
+    if (!stat.isFile() || stat.isSymbolicLink() || readFileSync(file, 'utf8') !== before) throw new Error(changed)
     replaceForgeFile(temporary, file, onRetry)
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary)
   }
+}
+
+/** What an app-maintained file of the Forge World root refuses with: not an ordinary file, or changed during its update. */
+interface ManagedFileErrors { notOrdinary: string; changed: string }
+
+/**
+ * Brings the app-maintained `file` to `current(existing)`, writing a missing file as `current('')` and leaving it
+ * untouched when nothing changes. `onRetry` is told of each busy rename that is asked again (the main process logs it).
+ */
+export function ensureManagedFile(file: string, current: (existing: string) => string, errors: ManagedFileErrors, onRetry?: RenameRetryNote): void {
+  try {
+    const stat = lstatSync(file)
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(errors.notOrdinary)
+    const before = readFileSync(file, 'utf8')
+    const after = current(before)
+    if (after !== before) replaceChecked(file, { before, after }, errors.changed, onRetry)
+  } catch (error) {
+    // Only a missing file is written afresh; an ENOENT from replacing an existing one is thrown as it came.
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || existsSync(file)) throw error
+    writeFileSync(file, current(''), { flag: 'wx' })
+  }
+}
+
+const directionsErrors: ManagedFileErrors = {
+  notOrdinary: 'Forge World repository directions must be an ordinary file.',
+  changed: 'Forge World directions changed during their update. Reopen the world to check them again.'
 }
 
 /**
@@ -64,16 +91,5 @@ function replaceDirections(file: string, before: string, after: string, onRetry?
  * rename that is asked again (the main process logs it).
  */
 export function ensureForgeDirections(root: string, onRetry?: RenameRetryNote): void {
-  const file = join(root, FORGE_DIRECTIONS)
-  try {
-    const stat = lstatSync(file)
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Forge World repository directions must be an ordinary file.')
-    const before = readFileSync(file, 'utf8')
-    const after = currentDirections(before)
-    if (after !== before) replaceDirections(file, before, after, onRetry)
-  } catch (error) {
-    // Only a missing directions file is written afresh; an ENOENT from replacing an existing one is thrown as it came.
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || existsSync(file)) throw error
-    writeFileSync(file, currentDirections(''), { flag: 'wx' })
-  }
+  ensureManagedFile(join(root, FORGE_DIRECTIONS), currentDirections, directionsErrors, onRetry)
 }

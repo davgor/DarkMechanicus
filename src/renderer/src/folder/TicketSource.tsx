@@ -32,13 +32,18 @@ function useTicketSource({ folder }: Props) {
   const [minutes, setMinutes] = useState(world?.syncMinutes ?? 5)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [warning, setWarning] = useState<string | null>(null)
+  // Bumped after a successful Sync now, so the page shows that sync's status and warning.
+  const [synced, setSynced] = useState(0)
   useEffect(() => {
     let current = true
     if (world && api) void api.status(folder.path).then(s => {
-      if (current) setMessage(s.error ?? (s.last ? 'Last synced ' + new Date(s.last).toLocaleString() : 'Awaiting first sync'))
+      if (!current) return
+      setMessage(s.error ?? (s.last ? 'Last synced ' + new Date(s.last).toLocaleString() : 'Awaiting first sync'))
+      setWarning(s.warning)
     }).catch(e => { if (current) setMessage(String(e)) })
     return () => { current = false }
-  }, [api, folder.path, world])
+  }, [api, folder.path, world, synced])
   async function act(work: () => Promise<unknown>) {
     setBusy(true)
     setMessage('')
@@ -54,7 +59,11 @@ function useTicketSource({ folder }: Props) {
   const selector = (items: readonly TrackedFolderView[], label: string, allowCreate = false) => <label>{label} <select disabled={busy} value={choice} onChange={e => setChoice(e.target.value)}>
     <option value="">Select a folder</option>{allowCreate && <option value={CREATE_WORLD}>Create a Forge World…</option>}{items.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
   </select></label>
-  return { api, defaultName, remote, repository, search, name, setName, busy, act, selector, choice, setChoice, minutes, setMinutes, repos, message }
+  const syncNow = () => act(async () => {
+    await api!.sync(folder.path)
+    setSynced(value => value + 1)
+  })
+  return { api, defaultName, remote, repository, search, name, setName, busy, act, syncNow, selector, choice, setChoice, minutes, setMinutes, repos, message, warning }
 }
 
 type Controls = ReturnType<typeof useTicketSource>
@@ -88,7 +97,7 @@ function WorldSetupActions({ folder, onCreateCode }: Pick<Props, 'folder' | 'onC
 }
 
 function WorldSource({ folder, folders, open, controls, onCreateCode, agents }: SourceProps) {
-  const { api, defaultName, remote, repository, search, name, setName, busy, act, selector, choice, minutes, setMinutes } = controls
+  const { api, defaultName, remote, repository, search, name, setName, busy, act, syncNow, selector, choice, minutes, setMinutes } = controls
   return <>
       <h3>Tracked repositories</h3>
       <WorldSetupActions folder={folder} onCreateCode={onCreateCode} />
@@ -106,7 +115,7 @@ function WorldSource({ folder, folders, open, controls, onCreateCode, agents }: 
       <h3>Ticket sync</h3>
       <label>Interval in minutes <input type="number" min="1" max="1440" value={minutes} onChange={e => setMinutes(Number(e.target.value))} /></label>
       <Button disabled={busy} onClick={() => void act(() => api!.interval(folder.path, minutes))}>Save interval</Button>
-      <Button disabled={busy} onClick={() => void act(() => api!.sync(folder.path))}>Sync now</Button>
+      <Button disabled={busy} onClick={() => void syncNow()}>Sync now</Button>
   </>
 }
 
@@ -188,7 +197,7 @@ function RecoverySource({ controls }: { controls: Controls }) {
 
 export function TicketSource(props: Props): JSX.Element {
   const controls = useTicketSource(props)
-  const { repos, message } = controls
+  const { repos, message, warning } = controls
   const folder = props.folder
   const world = folder.forgeWorld
   const Source = world ? WorldSource : folder.forgeParent ? MemberSource : ProjectSource
@@ -198,5 +207,6 @@ export function TicketSource(props: Props): JSX.Element {
     <Source {...props} controls={controls} />
     {!world && <RecoverySource controls={controls} />}
     {message && <p role="status">{message}</p>}
+    {warning && <p className="forge-sync-warning" role="note">{warning}</p>}
   </div></section>
 }

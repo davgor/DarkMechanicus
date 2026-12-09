@@ -44,6 +44,7 @@ import { useAnticsCast } from '../antics/useAnticsCast'
 import { useBackdrop } from '../settings/appearance'
 import type { OpenRepair } from '../../../shared/agents/toolingRecovery'
 import { chatModelCatalog } from '../../../shared/agents/models'
+import { useDesktopControlOwners } from '../agentChat/useDesktopControlOwners'
 
 /** Where a root chat lives: its folder and that folder's attachment key (null when it is not listed), and a Techmarine's tab name. */
 interface ChatPlace {
@@ -209,19 +210,21 @@ function RelayComposer({ folder, context, ownerId, ownerName, threadId, name }: 
     }
   }
   return (
-    <ChatComposer id={`eap-relay-${threadId}`} label={`Message ${name}`} placeholder={`Message ${name} (through ${ownerName})…`}
+    <ChatComposer id={`eap-relay-${threadId}`} chatId={ownerId} label={`Message ${name}`} placeholder={`Message ${name} (through ${ownerName})…`}
       note={`Your message goes through ${ownerName}, which passes it to this worker.`} agent={name} context={context} queued={0}
       maxLength={18_000} disabled={false} acting={sending} busy={false} error={problem} send={send} />
   )
 }
 
-function railTabs(nodes: AgentTreeNodeInput[], { selectedId, onSelect, now, changes, needsYou, progress, browser }: {
+function railTabs(nodes: AgentTreeNodeInput[], { selectedId, onSelect, now, changes, needsYou, progress, desktopControl, browser }: {
   selectedId: string | null
   onSelect: (id: string) => void
   now: number
   changes: ReactNode
   needsYou: NeedsYouControls
   progress: (node: AgentTreeNode) => ReactNode
+  /** The chats holding desktop control: their root row shows the lock. */
+  desktopControl: ReadonlySet<string>
   browser: RailTab
 }): RailTab[] {
   const tree = buildAgentTree(nodes)
@@ -236,7 +239,7 @@ function railTabs(nodes: AgentTreeNodeInput[], { selectedId, onSelect, now, chan
     ...(badge === undefined ? {} : { badge }),
     content: <>
       <AgentTree tree={tree} selectedId={selectedId} onSelect={onSelect} now={now} label="Epic agents" needsYou={needsYou}
-        progress={progress} />
+        progress={progress} desktopControl={desktopControl} />
       {changes}
     </>
   }, browser]
@@ -483,6 +486,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
   // The selected GUI chat's composer images, which the rail's camera adds captures to; none for a terminal chat or a
   // thread, whose view has no composer that takes images.
   const [composerImages, setComposerImages] = useState<ChatImagesHandle | null>(null)
+  const desktopControl = useDesktopControlOwners()
   if (chat === undefined) {
     return <EpicSurface stage={<AnticsStage cast={[]} seed={1} />}><NoAgents ws={ws} /></EpicSurface>
   }
@@ -507,7 +511,7 @@ export function EpicAgentPanel({ ws }: { ws: WorkspaceHandle }): JSX.Element {
       <ChatImagesContext.Provider value={composerImages}><BrowserEpicContext.Provider value={epic}>
         <RightRail label="Epic agents" storageKey={`dm.epicRail.v1:${folder}\n${ws.epicId}`} reveal={reveal}
           tabs={railTabs(nodes, {
-            selectedId: threadId ?? chat.id, onSelect, now: ws.now, needsYou, progress, browser: browserTab(place, chat, threadId),
+            selectedId: threadId ?? chat.id, onSelect, now: ws.now, needsYou, progress, desktopControl, browser: browserTab(place, chat, threadId),
             changes: <AgentChangesCard folder={place.folder} epicId={ws.epicId} chat={chat} threadId={threadId}
               onOpenSourceFile={ws.orchestration.onOpenSourceFile} />
           })} />

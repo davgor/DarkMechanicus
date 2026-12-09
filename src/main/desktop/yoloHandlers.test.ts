@@ -7,6 +7,7 @@ import { createHarness, type Harness } from '../../test/workspaceHarness'
 import { createChatGrants, type ChatGrants } from '../agents/chatGrants'
 import { registerYoloIpc } from './ipc'
 import { createYoloHandlers } from './yoloHandlers'
+import { confirmUnlessLocked } from '../desktopControl/lockClassification'
 
 let harness: Harness
 let grants: ChatGrants
@@ -49,6 +50,18 @@ it('refuses untracked folders and malformed affirmation payloads before native c
   await expect(invoke(harness.root, grantId, { action: 'enable', approved: true })).rejects.toMatchObject({ code: 'invalid_input' })
   expect(decisions).toEqual([])
   expect(await invoke(harness.root, grantId, 'inspect')).toMatchObject({ expiresAt: null })
+})
+
+it('refuses enabling YOLO without its native dialog while desktop control is active, and asks it again once control ends', async () => {
+  let locked = true
+  const dialogs: string[] = []
+  const handlers = createYoloHandlers({ registry: { resolve: (folder) => folder === harness.root ? folder : null }, grants,
+    confirm: confirmUnlessLocked(() => locked, async (detail) => { dialogs.push(detail); return true }) })
+  expect(await handlers.yolo(harness.root, grantId, 'enable')).toMatchObject({ expiresAt: null, audit: [{ result: 'refused' }] })
+  expect(dialogs).toEqual([])
+  locked = false
+  expect(await handlers.yolo(harness.root, grantId, 'enable')).toMatchObject({ expiresAt: expect.any(String) })
+  expect(dialogs).toHaveLength(1)
 })
 
 it('initializes the desktop fence and healthy chat services without opening a failing tracked folder', async () => {

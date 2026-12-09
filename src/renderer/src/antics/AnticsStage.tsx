@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import sceneJson from '../assets/antics/scene/scene.json'
+import { DEFAULT_HEIGHT } from '../agentChat/ComposerResize'
 import { useMotionPreference, usePageVisible } from '../mascot/motionGuards'
 import { spritePlacement, spriteStyle } from '../mascot/sprite'
 import { AnticsBubbles, placeBubble, useBubble } from './AnticsBubble'
@@ -24,13 +26,13 @@ const MAP = loadSceneMap(sceneJson)
 export const STILL_STEPS = 240
 
 /**
- * The scene's stage on its surface: `height` is the height the scene is laid out for (its floor line lands on the
- * composer or the card docked above it, the stage's lower part behind them), `band` the floor band's height, 0 when
- * closed, `tier` how far it opened (`BandTier`), `x`/`span` the visible column the scene is laid out over (the epic
- * Agent tab's centre column, never under its rail; the whole stage elsewhere), `unit` the scene unit cap the band asked
+ * The scene's stage on its surface: `height` is its reference height with the default, empty composer. `floorY` moves
+ * the floor onto the actual composer or docked card without resizing the art. With no floor edge, the backdrop sets
+ * the floor. `band` is the floor band's height, 0 when closed, `tier` how far it opened, `x`/`span` the visible column
+ * (the epic Agent tab's centre column, never under its rail; the whole stage elsewhere), `unit` the scene unit cap the band asked
  * for (null: the scene's own unit) and `shrink` whether it shrank the scene to open the props tier (`Shrink`).
  */
-interface Size { width: number; height: number; band: number; tier: BandTier; x: number; span: number; unit: number | null; shrink: Shrink }
+interface Size { width: number; height: number; floorY?: number; band: number; tier: BandTier; x: number; span: number; unit: number | null; shrink: Shrink }
 
 interface Props {
   /** The dooders, the lead first (`chatCast`). */
@@ -40,14 +42,11 @@ interface Props {
   lines?: BubbleLines
 }
 
-/** A resize lays the scene out again (and restarts it) only once the stage has kept its size this long. */
-export const RELAYOUT_MS = 150
-
 /**
  * What the floor stands on: the composer and the cards docked above it (the pending prompt, a site prompt, the to-dos).
  * The turn's activity line above them is not one: it stays where it is, drawn over the scene on its own glass plate.
  */
-const FLOOR_EDGES = '.chat-composer, .agent-prompt, .todo-card'
+const FLOOR_EDGES = '.chat-composer, .agent-prompt:not(.agent-question-layer > *), .todo-card'
 /** What moves the floor band's bottom edge when it docks or leaves: the floor edges and the turn's activity line. */
 const BAND_EDGES = `${FLOOR_EDGES}, .turn-activity`
 /** A rail's cards (the epic rail's Browser tab docks a site prompt) are beside the stage, not under it. */
@@ -120,7 +119,16 @@ function measureStage(surface: HTMLElement): Size {
   const top = surface.getBoundingClientRect().top + surface.clientTop
   const floorY = Math.round(Math.min(...edges.map((element) => element.getBoundingClientRect().top)) - top) - FLOOR_GAP
   if (floorY <= 0) return whole
-  const shut: Size = { ...whole, height: stageHeightFor(MAP, width, floorY) }
+  // The textarea's bottom is anchored by the controls below it. Reconstruct the top of the empty, default-height
+  // composer there: pasted chips and other notices above the textarea must not count, not even on the first measure.
+  const input = centre(surface, '.chat-composer > .chat-composer-input')[0]
+  let referenceFloor = floorY
+  if (input !== undefined) {
+    const composer = input.parentElement!
+    const inset = composer.clientTop + parseFloat(getComputedStyle(composer).paddingTop)
+    referenceFloor = Math.round(input.getBoundingClientRect().bottom - DEFAULT_HEIGHT - inset - top) - FLOOR_GAP
+  }
+  const shut: Size = { ...whole, height: stageHeightFor(MAP, width, referenceFloor), floorY }
   const band = centre(surface, '.antics-band')[0]
   const pane = centre(surface, '.agent-chat-scroll')[0]
   const layout = band === undefined || pane === undefined ? null : sceneLayout(shut)
@@ -173,48 +181,51 @@ function shrunkStage(shut: Size, natural: SceneLayout, room: BandRoom): Size | n
   return null
 }
 
-const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.band === b.band
+const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height && a.floorY === b.floorY && a.band === b.band
   && a.tier === b.tier && a.x === b.x && a.span === b.span && a.unit === b.unit && a.shrink === b.shrink
 
 /**
- * The stage's size: measured at once on mount, then on the trailing edge of each burst of changes: a resize of the
- * surface, the composer or a docked card (a dragged window edge, a growing message), or a card docking or leaving.
- * An unchanged size keeps the layout, so the scene restarts only when the stage really moved.
+ * The stage's size: measured at once on mount, then in the same frame as each change: a resize of the surface, the
+ * composer or a docked card (a dragged window edge or composer handle, a growing message), or a card docking or leaving.
+ * The floor band, the props, the backdrop and the dooders so move with the composer as it is dragged, never a frame
+ * behind it; a relayout carries the scene over (`nextScene`), so measuring on every change never restarts it. An
+ * unchanged size keeps the layout.
  */
 function useStageSize(stage: RefObject<HTMLElement>): Size {
   const [size, setSize] = useState<Size>({ width: 0, height: 0, band: 0, tier: 'closed', x: 0, span: 0, unit: null, shrink: 'none' })
   useEffect(() => {
     const surface = stage.current!.parentElement!
-    const measure = (): void => {
+    const update = (): void => {
       const next = measureStage(surface)
       setSize((old) => sameSize(old, next) ? old : next)
     }
-    measure()
+    // The mount's measure runs inside React's passive effects, where `flushSync` cannot flush: a plain update.
+    update()
     // An environment without the observer keeps the first measure.
     if (typeof ResizeObserver === 'undefined') return undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const later = (): void => {
-      clearTimeout(timer)
-      timer = setTimeout(measure, RELAYOUT_MS)
-    }
-    const resizes = new ResizeObserver(later)
+    // An observer's callback runs outside React (after layout and before paint for a resize, in a microtask for a
+    // mutation). A plain update there would render in a later task, after the browser painted the moved composer over
+    // the old floor; `flushSync` commits it, and with it (a sync commit) the passive effects that size the band and
+    // draw the dooders, before that paint. The band resizes only the transcript pane, which is never observed, so the
+    // commit queues no further resize.
+    const measure = (): void => { flushSync(update) }
+    const resizes = new ResizeObserver(measure)
     let edges = centre(surface, BAND_EDGES)
     // The epic centre column narrows when its rail opens without the surface resizing.
     const column = surface.querySelector<HTMLElement>(':scope > .eap-centre')
     for (const element of [surface, ...(column === null ? [] : [column]), ...edges]) resizes.observe(element)
     // A card docking or leaving (or the turn's activity line showing or going) moves an edge without resizing anything
-    // observed; other changes (a streaming transcript) leave the edges as they were and schedule nothing.
+    // observed; other changes (a streaming transcript) leave the edges as they were and measure nothing.
     const docking = new MutationObserver(() => {
       const next = centre(surface, BAND_EDGES)
       if (next.length === edges.length && next.every((element, index) => element === edges[index])) return
       for (const element of edges) if (!next.includes(element)) resizes.unobserve(element)
       for (const element of next) resizes.observe(element)
       edges = next
-      later()
+      measure()
     })
     docking.observe(surface, { childList: true, subtree: true })
     return () => {
-      clearTimeout(timer)
       resizes.disconnect()
       docking.disconnect()
     }
@@ -238,7 +249,7 @@ function useStageShown(stage: RefObject<HTMLElement>): boolean {
 function sceneLayout(size: Size): SceneLayout | null {
   if (size.span <= 0 || size.height <= 0) return null
   try {
-    return layoutScene(MAP, { width: size.width, height: size.height, ...(size.unit === null ? {} : { maxUnit: size.unit }) }, { x: size.x, width: size.span })
+    return layoutScene(MAP, { width: size.width, height: size.height, floorY: size.floorY, ...(size.unit === null ? {} : { maxUnit: size.unit }) }, { x: size.x, width: size.span })
   } catch {
     return null
   }
@@ -272,12 +283,14 @@ function carriedPoint(from: SceneLayout, to: SceneLayout, surfaceId: string | nu
 /**
  * A new engine for `layout` that carries `previous`'s dooders over instead of starting from the doors: each keeps its
  * role, state, lead and facing, at its place mapped onto the new layout (`carriedPoint`); a leaver keeps heading out.
- * The step count carries on, so the scene never reads as restarted. Deterministic for the seed.
+ * The step count and the time banked toward the next step carry on, so the scene never reads as restarted, and a
+ * relayout on every frame (a dragged composer) still steps it. Deterministic for the seed.
  */
 function carriedScene(previous: Scene, layout: SceneLayout, seed: number): Scene {
   const antics = createAntics(layout.scene, seed)
   const old = previous.antics
   antics.world.step = old.world.step
+  antics.world.accumulator = old.world.accumulator
   for (const spec of dooderSpecs(old)) {
     const actor = old.world.actors.find((item) => item.id === spec.id)
     if (actor === undefined) addDooder(antics, spec)
@@ -411,12 +424,15 @@ interface BubbleRef { current: HTMLElement | null }
 /**
  * The engine for this layout and seed, run by one animation loop while `active`, else drawn once (still under reduced
  * motion). A new layout moves the scene (`nextScene`): it never starts it again from the doors; a cast change only
- * adds, retasks and sends off dooders.
+ * adds, retasks and sends off dooders. The loop's clock (`clock`, the last frame's time) outlives a relayout, so a
+ * composer dragged over many frames, each one a relayout, never holds the dooders still; it starts afresh only once the
+ * loop has stopped (paused, still, or not laid out).
  */
 function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null, { cast, seed }: Props, motion: { active: boolean; reduced: boolean; bubble: BubbleRef }): Scene | null {
   // The cast is compared by value: a parent's new array with the same dooders changes nothing.
   const castKey = JSON.stringify(cast)
   const last = useRef<{ scene: Scene; seed: number } | null>(null)
+  const clock = useRef<number | null>(null)
   const scene = useMemo<Scene | null>(() => {
     if (layout === null) return null
     const previous = last.current?.seed === seed ? last.current.scene : null
@@ -427,10 +443,14 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
   const { active, reduced, bubble } = motion
   useEffect(() => {
     const element = stage.current!
-    if (scene === null) return undefined
+    if (scene === null) {
+      clock.current = null
+      return undefined
+    }
     const { antics } = scene
     syncCast(scene, JSON.parse(castKey) as DooderSpec[])
     if (reduced) {
+      clock.current = null
       // One still frame per cast, a little after it changed, so the dooders stand about the scene, not in the doors.
       if (scene.still !== castKey) for (let index = 0; index < STILL_STEPS; index++) stepAntics(antics)
       scene.still = castKey
@@ -438,12 +458,14 @@ function useStageLoop(stage: RefObject<HTMLElement>, layout: SceneLayout | null,
       return undefined
     }
     draw(element, scene, false, bubble)
-    if (!active) return undefined
+    if (!active) {
+      clock.current = null
+      return undefined
+    }
     let handle = 0
-    let previous: number | null = null
     const frame = (time: number): void => {
-      const steps = advance(antics.world, previous === null ? 0 : time - previous, [], () => stepAntics(antics))
-      previous = time
+      const steps = advance(antics.world, clock.current === null ? 0 : time - clock.current, [], () => stepAntics(antics))
+      clock.current = time
       if (steps > 0) draw(element, scene, false, bubble)
       handle = requestAnimationFrame(frame)
     }
@@ -494,12 +516,11 @@ function useFloorBand(stage: RefObject<HTMLElement>, band: number): void {
 }
 
 /**
- * The backdrop's CSS `cover` over the whole stage (rail included), bottom-aligned on the laid-out stage height (which may
- * run below the surface's box).
+ * Cover the reference stage (rail included) and translate the image with the actual floor line.
  */
 function backdropStyle(size: Size, layout: SceneLayout | null): { backgroundSize?: string; backgroundPosition?: string } {
   if (layout === null) return {}
-  const height = Math.max(size.width / MAP.backdrop.aspect, layout.height)
+  const height = Math.max(size.width / MAP.backdrop.aspect, size.height)
   return { backgroundSize: `${height * MAP.backdrop.aspect}px ${height}px`, backgroundPosition: `center ${layout.height - height}px` }
 }
 

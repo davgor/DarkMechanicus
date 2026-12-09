@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { app } = require('electron')
+const { desktopActions } = require('./deliveryStandardsActions.cjs')
 
 // Keep adjacent row measurements and captures independent of fractional host display scaling.
 app.commandLine.appendSwitch('force-device-scale-factor', '1')
@@ -14,20 +15,7 @@ app.setPath('home', root)
 function desktopControls(win) {
   const wc = win.webContents
   const evaluate = expression => wc.executeJavaScript(expression)
-  async function until(expression) {
-    const end = Date.now() + 10000
-    while (Date.now() < end) {
-      if (await evaluate(expression)) return
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
-    throw new Error('Desktop did not reach ' + expression + '\n' + await evaluate('document.body.innerText'))
-  }
-  const find = (selector, label) => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.textContent.trim() === ${JSON.stringify(label)})`
-  async function click(selector, label) {
-    const element = find(selector, label)
-    await until(`Boolean(${element}) && !(${element}).disabled`)
-    await evaluate(`(${element}).click()`)
-  }
+  const { until, click, acceptDefaults } = desktopActions(evaluate)
   async function capture(name) {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     const image = await wc.capturePage()
@@ -37,7 +25,7 @@ function desktopControls(win) {
   const tab = () => click('[role="tab"]', 'Delivery Standards')
   const field = 'textarea[aria-label="Ticket standards"]'
   const saved = revision => until(`document.body.innerText.includes("Saved revision ${revision}")`)
-  return { evaluate, until, click, tab, field, saved, capture }
+  return { evaluate, until, click, acceptDefaults, tab, field, saved, capture }
 }
 
 async function verifyRows(evaluate) {
@@ -86,14 +74,14 @@ async function verifyChatLaunches(controls) {
 
 async function exercise(win) {
   const controls = desktopControls(win)
-  const { evaluate, until, click, tab, field, saved, capture } = controls
+  const { evaluate, until, click, acceptDefaults, tab, field, saved, capture } = controls
   win.setContentSize(1440, 960)
   await click('.folder-main .folder-name', 'Mars')
   await tab()
   await until('document.querySelectorAll(".standards-field textarea").length === 4')
   await verifyRows(evaluate)
   await capture('01-project-setup')
-  await click('button', 'Accept defaults')
+  await acceptDefaults()
   await saved(1)
   const ticket = await evaluate(`document.querySelector(${JSON.stringify(field)}).value`)
   const revised = ticket + '\nVerify the SQLite round-trip before ticket acceptance.'
@@ -106,7 +94,7 @@ async function exercise(win) {
   await saved(2)
   await click('.folder-main .folder-name', 'Ryza')
   await tab()
-  await click('button', 'Accept defaults')
+  await acceptDefaults()
   await saved(1)
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(field)}).value`), ticket)
   await click('.folder-main .folder-name', 'Mars')

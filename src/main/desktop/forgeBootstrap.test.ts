@@ -241,10 +241,10 @@ it('reports a missing tracked world or removed manifest member without opening a
   const parked = f.world + '-moved'
   renameSync(f.world, parked)
   try {
-    expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'removed', syncing: false, error: null })
+    expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'removed', syncing: false, error: null, warning: null })
   } finally { renameSync(parked, f.world) }
   updateForge(f.world, manifest => { manifest.projects = [] })
-  expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'removed', syncing: false, error: null })
+  expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'removed', syncing: false, error: null, warning: null })
   await expect(f.call('memberStatus', null, f.member)).rejects.toMatchObject({ code: 'invalid_input' })
   expect(reconcile).not.toHaveBeenCalled()
   expect(f.networkRequests).toEqual([])
@@ -253,7 +253,7 @@ it('reports a missing tracked world or removed manifest member without opening a
 it('reports incomplete member metadata and retains the health error across readiness reads', async () => {
   const f = await fixture(true)
   unlinkSync(join(f.member, '.darkmechanicus/project.json'))
-  expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'preparing', syncing: false, error: null })
+  expect(await f.call('memberStatus', f.world, f.member)).toEqual({ readiness: 'preparing', syncing: false, error: null, warning: null })
   rotateAttachment(f)
   expect(await f.call('memberStatus', f.world, f.member)).toMatchObject({ readiness: 'preparing', syncing: true })
   await expect(f.forge.openWorld(f.world)).rejects.toThrow('metadata is missing')

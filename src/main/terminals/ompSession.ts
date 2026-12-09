@@ -75,7 +75,7 @@ export const OMP_WORKER_MODELS_ROLE = 'darkmechanicus-workers'
 /** The `register_host` input Start run writes for a Skitarii Magos (`agents/workerCatalog.ts`), beside its overlay. */
 const WORKER_CATALOG_FILE = 'host-catalog.json'
 
-interface OmpFiles {
+export interface OmpFiles {
   /** `--session-dir`: the chat's own session folder. */
   sessionDir: string
   /** `--config`: the overlay file. */
@@ -144,22 +144,34 @@ export function ompSessionId(sessionDir: string): string | null {
 }
 
 /**
+ * What the overlay of a desktop-control launch adds: OMP's built-in computer use on every display. It never adds
+ * `tools.approval`, because held control is retired (design D §10). Only the desktop-control module passes `computer`
+ * (`agentChat/desktopOverlayCallers.test.ts`); every other start writes no `computer` key, and the overlay is rewritten
+ * at every start, so a resume after control ends reports computer use off (`docs/reports/desktop-control-live-facts.md`,
+ * fact 2).
+ */
+const OMP_COMPUTER_OVERLAY = ['computer:', '  enabled: true', '  display: all', ''].join('\n')
+
+/**
  * Writes the overlay (with the Magos part and its worker-model grants for a chat whose recorded role is
- * `orchestrator`, a run's or a folder's Magos) and makes the session folder. A start that forgets the old session
- * (`fresh`) first moves the folder aside, so the old session stays on disk but is not the one resumed.
+ * `orchestrator`, a run's or a folder's Magos, and the computer-use part for a desktop-control launch) and makes the
+ * session folder. A start that forgets the old session (`fresh`) first moves the folder aside, so the old session stays
+ * on disk but is not the one resumed. A desktop-control launch also makes its `computer.tempDir`, the folder its
+ * `TEMP`/`TMP` name, where OMP saves its screenshots (`agentChatLaunch`).
  */
 export async function writeOmpFiles(
-  userData: string, chatId: string, start: { fresh: boolean; role: ChatRole }, now: () => number = Date.now
+  userData: string, chatId: string, start: { fresh: boolean; role: ChatRole; computer?: { tempDir: string } },
+  now: () => number = Date.now
 ): Promise<OmpFiles> {
   const files = ompFilePaths(userData, chatId)
   if (start.fresh && ompSessionId(files.sessionDir) !== null) {
     await rename(files.sessionDir, `${files.sessionDir}.old-${now()}`)
   }
   await mkdir(files.sessionDir, { recursive: true, mode: 0o700 })
-  const overlay = start.role === 'orchestrator'
-    ? OMP_CONFIG_OVERLAY + OMP_MAGOS_OVERLAY + (await workerModelGrants(userData, chatId))
-    : OMP_CONFIG_OVERLAY
-  await writePrivateFile(files.config, overlay, 0o600)
+  if (start.computer !== undefined) await mkdir(start.computer.tempDir, { recursive: true, mode: 0o700 })
+  const magos = start.role === 'orchestrator' ? OMP_MAGOS_OVERLAY + (await workerModelGrants(userData, chatId)) : ''
+  const computer = start.computer === undefined ? '' : OMP_COMPUTER_OVERLAY
+  await writePrivateFile(files.config, OMP_CONFIG_OVERLAY + magos + computer, 0o600)
   return files
 }
 

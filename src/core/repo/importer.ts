@@ -34,7 +34,7 @@ import { readProject } from './initialize'
 import { releaseBackoff } from './finalizer'
 import { assertContained, displayPath, ownedPaths } from './paths'
 import { applyAttachmentFiles, type AttachmentPlan, insertOwnedRow, prepareAttachmentFiles, registerEvidenceAttachments, registerTicketAttachments } from './attachmentImport'
-import { applyCard, type KanbanScan, kanbanConflictsStored, scanKanban, storeKanbanConflicts } from './kanbanImport'
+import { applyCard, cardsOnTicketKeys, type KanbanScan, kanbanConflictsStored, scanKanban, stagedKeys, storeKanbanConflicts, yieldTicketKeys } from './kanbanImport'
 import { applyObservations, type ObservationScan, type ObservationScope, observationsSettled, scanObservations } from './observationImport'
 import { type ObservedRepository, observeRepository } from './reconcilePreparation'
 import { type GuardedRecord, guardedRecord, retryRecords, stampHolds, stampRecords } from './recordGuard'
@@ -135,6 +135,7 @@ interface Conflict {
   kind: 'epic' | 'run' | 'comment'
   entityId: string
   epicId: string
+  path?: string
   message: string
 }
 
@@ -1067,7 +1068,7 @@ function planRuns(db: Db, scan: Scan, plan: Plan, from: { skippedEpics: Set<stri
       const appended = owned ? arrivingEvents(db, run.record) : localOnlyEvents(db, run.record)
       if (appended.length === 0) {
         const message = `Tracked history for run ${run.runId} changed while local run changes are waiting to be exported.`
-        plan.conflicts.push({ kind: 'run', entityId: run.runId, epicId: run.record.epicId, message })
+        plan.conflicts.push({ kind: 'run', entityId: run.runId, epicId: run.record.epicId, path: run.path, message })
         continue
       }
       if (owned) {
@@ -1118,7 +1119,7 @@ function planKnownComment(plan: Plan, file: CommentFiles, known: Record<string, 
     return
   }
   const message = `Comment ${file.commentId} already exists with different content; ${file.path} was not imported.`
-  plan.conflicts.push({ kind: 'comment', entityId: file.commentId, epicId: file.epicId, message })
+  plan.conflicts.push({ kind: 'comment', entityId: file.commentId, epicId: file.epicId, path: file.path, message })
 }
 
 /**
@@ -1893,25 +1894,36 @@ function applyProfiles(apply: RecordApply, profiles: ProfileScan): void {
   }
 }
 
-/** Applies each staged card (definition, events, rebuild) in its own transaction; imports those whose definition or events changed. */
-function applyKanban(apply: RecordApply, kanban: KanbanScan): void {
+/**
+ * Applies each staged card (key, definition, events, rebuild) in its own transaction; imports those whose definition or
+ * events changed. Then, once epics and cards are in, a card holding a plan ticket's key moves off it (`yieldTicketKeys`).
+ */
+function applyKanban(apply: RecordApply, context: ApplyContext): void {
   const { deps, applied, now } = apply
+  const { kanban } = context
   applied.rejected.push(...kanban.rejected)
+  const cardApply = { now, clock: deps.clock, machineId: deps.machineId, keyPrefix: context.project.keyPrefix, staged: stagedKeys(kanban) }
   for (const card of kanban.cards) {
     const record = guardedRecord(deps.layout, 'kanban_card', card.cardId, { related: [...card.events, ...card.syncedEvents].map((event) => event.eventId) })
-    if (applyRecord(apply, record, { path: card.path, write: () => applyCard(deps.db, card, now) }) === 'applied' &&
+    if (applyRecord(apply, record, { path: card.path, write: () => applyCard(deps.db, card, cardApply) }) === 'applied' &&
       (card.definition !== null || card.events.length > 0)) {
       applied.imported.push(`kanban:${card.cardId}`)
       applied.importedCards.push(card.cardId)
     }
   }
+  // A targeted reconcile that applied nothing changed no key, so it skips reading every plan's tickets; a reconcile that
+  // finds no card on a ticket's key takes no write lock for it.
+  if (context.scope.changes.kind === 'targeted' && applied.savedEpics.length === 0 && applied.importedCards.length === 0) return
+  if (deps.db.tx(() => cardsOnTicketKeys(deps.db), 'read').length === 0) return
+  const moved = deps.db.tx(() => yieldTicketKeys(deps.db, cardApply))
+  applied.importedCards.push(...moved.filter((cardId) => !applied.importedCards.includes(cardId)))
 }
 
 /** Applies the records of one prepare, each in its own transaction: epics before runs (foreign keys), then profiles and cards. */
 function applyRecords(apply: RecordApply, context: ApplyContext): void {
   applyStaged(apply, context.plan)
   applyProfiles(apply, context.profiles)
-  applyKanban(apply, context.kanban)
+  applyKanban(apply, context)
 }
 
 interface SideOutcome {
@@ -1977,9 +1989,9 @@ function finishReconcile(deps: ImporterDeps, finish: Finish): ReconcileResultVie
   const result: ReconcileResultView = {
     imported: [...applied.imported, ...side.imported],
     unchanged: unique(contexts.flatMap((context) => [...context.plan.unchanged, ...context.profiles.unchanged, ...context.kanban.unchanged])),
-    conflicts: conflicts.map((conflict) => ({ epicId: conflict.epicId, message: conflict.message })),
+    conflicts: conflicts.map(({ epicId, path, message }) => ({ epicId, path, message })),
     profileConflicts: unique(contexts.flatMap((context) => context.profiles.conflicts)),
-    kanbanConflicts: unique(contexts.flatMap((context) => context.kanban.conflicts.map((conflict) => ({ cardId: conflict.cardId, message: conflict.message })))),
+    kanbanConflicts: unique(contexts.flatMap((context) => context.kanban.conflicts.map(({ cardId, path, message }) => ({ cardId, path, message })))),
     rejected: unique([...applied.rejected, ...side.rejected]),
     branchChanged,
     pausedRuns
@@ -2066,9 +2078,9 @@ function unchangedResult(deps: ImporterDeps, context: ApplyContext, plans: SideP
   const result: ReconcileResultView = {
     imported: [],
     unchanged: [...plan.unchanged, ...profiles.unchanged, ...kanban.unchanged],
-    conflicts: plan.conflicts.map((conflict) => ({ epicId: conflict.epicId, message: conflict.message })),
+    conflicts: plan.conflicts.map(({ epicId, path, message }) => ({ epicId, path, message })),
     profileConflicts: profiles.conflicts,
-    kanbanConflicts: kanban.conflicts.map((conflict) => ({ cardId: conflict.cardId, message: conflict.message })),
+    kanbanConflicts: kanban.conflicts.map(({ cardId, path, message }) => ({ cardId, path, message })),
     rejected: [...plan.rejected, ...profiles.rejected, ...kanban.rejected, ...sideRejected],
     branchChanged: false,
     pausedRuns: []

@@ -41,6 +41,39 @@
   font-size: 12px;
 }
 
+/* Desktop control (design D §5.2): the badge is an opaque light red pill, so its text keeps its contrast over any glass
+   tint or backdrop behind the header. */
+.agent-chat-desktop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-chat-desktop-badge {
+  padding: 3px 10px;
+  border: 1px solid var(--desktop-badge-border);
+  border-radius: 999px;
+  background: var(--desktop-badge-bg);
+  color: var(--desktop-badge-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-chat-desktop-note,
+.agent-chat-desktop-ended {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.agent-chat-desktop-error {
+  color: var(--st-failed);
+  font-size: 12px;
+}
+
 .agent-chat-agents .chat-chip {
   margin-left: 6px;
 }
@@ -85,6 +118,26 @@
   overflow-wrap: anywhere;
   padding: 20px 24px;
   margin: 12px 16px 0;
+}
+
+/* A GUI chat's transcript pane around its scroller: it fills the chat until the person sizes it (its edge handles,
+   edgeResize.tsx); a sized pane keeps that size, giving way (its inline flex `0 1 auto`) only when the window is too
+   small for it, and its auto bottom margin takes the room it leaves, so the composer stays at the bottom. The pane
+   takes the scroller's margin, so the scroller fills it and the handles sit on its edges. */
+.agent-chat-pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: var(--agent-transcript-min);
+  min-width: 0;
+  max-width: calc(100% - 32px);
+  margin: 12px 16px auto;
+}
+
+.agent-chat-pane > .agent-chat-scroll {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 .agent-chat .chat-transcript {

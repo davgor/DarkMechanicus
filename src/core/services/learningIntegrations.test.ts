@@ -18,7 +18,7 @@ import { kanbanCommands } from '../commands/kanban'
 import { DomainError } from '../errors'
 import { createGitAdapter } from '../repo/git'
 import { approveKanbanCard, claimKanbanCard, playKanbanCard } from './kanban/attempts'
-import { createKanbanCard } from './kanban/cards'
+import { createKanbanCard, recordCardEvent } from './kanban/cards'
 import { collectLearningEvidence } from './learningEvidence'
 import { listLocalPendingLearningIntegrations, prepareLearningIntegration, requireLocalIntegrationAuthority } from './learningIntegrations'
 import { getStagedLearningDrafts } from './learningPublication'
@@ -67,7 +67,7 @@ function world(names: (string | null)[]): World {
 }
 
 /** A learning card linked as DM-937 writes it, claimed, codified on its isolated branches, submitted and approved. */
-async function approvedCard(w: World): Promise<{ packet: KanbanPacket; draftsHash: string; manifests: LearningBranchManifest[] }> {
+async function approvedCard(w: World, beforeClaimKey?: string): Promise<{ packet: KanbanPacket; draftsHash: string; manifests: LearningBranchManifest[] }> {
   const card = createKanbanCard(w.desktop, { title: 'Sprint 1 learnings', acceptanceCriteria: ['Classified'] })
   const snapshot = collectLearningEvidence(w.desktop, { runId: w.run.runId, sprintId: sid(1) })
   const bases: SprintLearningCardView['bases'] = w.repos.map((entry) => ({ repo: entry.name, branch: EPIC, commit: entry.increment, attemptId: 'at_acceptance' }))
@@ -77,6 +77,10 @@ async function approvedCard(w: World): Promise<{ packet: KanbanPacket; draftsHas
     card.id, w.run.epicId, w.run.runId, sid(1), snapshot.contentHash, w.desktop.clock.nowIso(), snapshot.revisionId, JSON.stringify(snapshot), JSON.stringify(bases)
   )
   playKanbanCard(w.desktop, { cardId: card.id })
+  if (beforeClaimKey !== undefined) {
+    recordCardEvent(w.desktop, card, { kind: 'rekeyed', payload: { from: card.key, to: beforeClaimKey } })
+    w.desktop.db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', beforeClaimKey, card.id)
+  }
   const packet = claimKanbanCard(w.orchestrator, { cardId: card.id })
   const manifests = (packet.learning?.branches ?? []).map((plan) => {
     const entry = w.repos.find((candidate) => candidate.name === plan.repo) as Repo
@@ -158,7 +162,13 @@ function importedIntegration(w: World, packet: KanbanPacket, draftsHash: string,
 describe('preparing a learning integration', () => {
   it('stores a new integration owned by this machine, every target pending at its base, its export queued, and replays it', async () => {
     const w = world(['api', 'web'])
-    const { packet, draftsHash } = await approvedCard(w)
+    const { packet, draftsHash } = await approvedCard(w, 'DM-97')
+    // An imported legacy submission has neither a learningKey in its portable claim nor a local
+    // workspace claim event. The verified manifests name the key it held between two moves.
+    w.desktop.db.run("UPDATE kanban_events SET payload_json = json_remove(payload_json, '$.learningKey') WHERE attempt_id = ? AND kind = 'claimed'", packet.attemptId)
+    w.desktop.db.run("DELETE FROM events WHERE kind = 'kanban.claimed'")
+    recordCardEvent(w.desktop, { id: packet.cardId, key: 'DM-99' }, { kind: 'rekeyed', payload: { from: packet.key, to: 'DM-99' } })
+    w.desktop.db.run('UPDATE kanban_cards SET key = ? WHERE id = ?', 'DM-99', packet.cardId)
     const prepared = await prepareLearningIntegration(w.desktop, { cardId: packet.cardId, attemptId: packet.attemptId, draftsHash })
     expect(prepared).toMatchObject({ cardId: packet.cardId, attemptId: packet.attemptId, state: 'prepared', local: true, supersededBy: null })
     expect(prepared.manifest).toEqual({
@@ -181,7 +191,9 @@ describe('preparing a learning integration', () => {
     expect(await prepareLearningIntegration(w.desktop, { cardId: packet.cardId, attemptId: packet.attemptId, draftsHash, recover: true })).toEqual(prepared)
     expect({ rows: integrations(w.desktop), outbox: queued(w.desktop) }).toEqual(before)
   })
+})
 
+describe('learning integration preparation refusals', () => {
   it('binds the exact approval: other drafts, an unapproved card and a manifest Git no longer proves are refused', async () => {
     const w = world([null])
     const { packet, draftsHash, manifests } = await approvedCard(w)

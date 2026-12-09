@@ -40,7 +40,7 @@ const DISCOVERY_TOOLS = [
     name: 'get_project',
     description:
       'Returns the project record (id, name, ticket key prefix, repository root) and its Definition of Done: the ordered checks (name, command, description) that the acceptance node of every sprint must report as passed, empty when the project has none. Includes the current gamedev skills setting, engine detection and activation, per repository for a folder of repositories. Fails with `not_initialized` until initialize_repository has run.' +
-      ' Read deliveryStandards on every planning, delivery or review task. Apply the saved Planned, Ticket, Sprint and Epic prompts to their corresponding work. Configured deliveryStandards include the current revision and policy. When absent, offer this Dark Mechanicus baseline for review: ' + JSON.stringify(baselineDeliveryPolicy),
+      ' Read deliveryStandards on every planning, delivery or review task. Apply the saved Planned, Ticket, Sprint and Epic prompts to their corresponding work. deliveryStandardsRevision is the guard for saving. Zero means no standards have been saved: offer this Dark Mechanicus baseline for review: ' + JSON.stringify(baselineDeliveryPolicy),
     kind: 'read',
     run: (api) => api.getProject()
   }),

@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
-import { NOTIFICATION_EVENTS, type NotificationSettings as Settings } from '../../../shared/desktop/notificationSettings'
+import { looseningChanges, NOTIFICATION_EVENTS, type NotificationSettings as Settings } from '../../../shared/desktop/notificationSettings'
+import { DesktopLockNote } from '../agentChat/DesktopLockNote'
+import { useDesktopLock } from '../agentChat/useDesktopControlOwners'
 import { Button } from '../components/Button'
 import { CommandError, errorMessage } from '../api/dm'
 import { useToasts } from '../app/toasts'
@@ -22,7 +24,8 @@ const EVENT_LABELS: Record<NotificationEvent, string> = {
   checkpoint_ready: 'A checkpoint is ready',
   run_failed: 'A run failed',
   run_stalled: 'A run went quiet (5 minutes)',
-  browser_site: 'A site needs your approval'
+  browser_site: 'A site needs your approval',
+  desktop_control: 'Desktop control ended without you'
 }
 
 const ARBITRATE_HELP =
@@ -127,9 +130,13 @@ function useNotificationForm(): NotificationFormState {
   return { kind: 'ready', baseline, form, notice, saving, generation, edit, revert, save }
 }
 
-/** The "Notifications & approvals" section: edits main's settings and saves the whole object at once. */
+/**
+ * The "Notifications & approvals" section: edits main's settings and saves the whole object at once. While desktop
+ * control is on, a save that loosens a security setting is locked with the note; a tightening save stays open (D §5.6).
+ */
 export function NotificationSettings(): JSX.Element {
   const state = useNotificationForm()
+  const lock = useDesktopLock()
   if (state.kind === 'loading') return <p className="settings-empty">Loading…</p>
   if (state.kind === 'failed') {
     return (
@@ -145,6 +152,7 @@ export function NotificationSettings(): JSX.Element {
   }
   const { baseline, form, notice, saving, generation, edit, revert, save } = state
   const dirty = isDirty(form, baseline)
+  const locked = lock !== null && looseningChanges(baseline, form).length > 0
   return (
     <div className="notification-settings">
       <EventsGroup form={form} edit={edit} />
@@ -159,11 +167,12 @@ export function NotificationSettings(): JSX.Element {
           {notice}
         </p>
       )}
+      {locked ? <DesktopLockNote note={lock} /> : null}
       <div className="settings-actions">
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!dirty || saving || validForm(form) === null}
+          disabled={!dirty || saving || validForm(form) === null || locked}
           onClick={() => void save()}
         >
           Save

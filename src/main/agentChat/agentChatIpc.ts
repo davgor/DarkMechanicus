@@ -3,9 +3,9 @@
  * strict contract schemas (`shared/agents/agentChat.ts`), resolves the chat's folder through the folder registry
  * (`chatFolder`), and answers a `CommandResult`. The renderer names a chat (or, for `models`, an agent; for `setModel`,
  * one model and effort of the chat's own catalog) and nothing else: never an executable, arguments, a cwd, an
- * environment, or a confirmation. Stopping a live terminal for
- * `setSurface` is confirmed only by the Main-owned native dialog of that one request. `attachEvidence` turns one of a
- * folder chat's own images into an evidence comment on the epic the chat is bound to, through the folder's desktop
+ * environment, or a confirmation. Stopping a live terminal for `setSurface`, and turning desktop control on for
+ * `setDesktopControl`, are each confirmed only by the Main-owned native dialog of that one request. `attachEvidence`
+ * turns one of a folder chat's own images into an evidence comment on the epic the chat is bound to, through the folder's desktop
  * workspace (the desktop's own `uploadAttachment`, decision 0006). Events reach the window on `agentChat:event`,
  * validated.
  * Register through the sender guard (`guardIpc`), like every other channel.
@@ -19,11 +19,13 @@ import {
   agentChatAnswerSchema,
   agentChatAttachEvidenceSchema,
   agentChatAttentionSchema,
+  agentChatDesktopElsewhereSchema,
   agentChatEventSchema,
   agentChatInterruptSchema,
   agentChatModelsSchema,
   agentChatSendSchema,
   agentChatSetModeSchema,
+  agentChatSetDesktopControlSchema,
   agentChatSetModelSchema,
   agentChatSetSurfaceSchema,
   agentChatSnapshotRequestSchema,
@@ -33,7 +35,8 @@ import {
   agentChatTransferSchema,
   type AgentChatEvent,
   type AgentChatSnapshot,
-  type AttentionItem
+  type AttentionItem,
+  type DesktopControlState
 } from '../../shared/agents/agentChat'
 import type { ChatImageRef, ChatRecord } from '../../shared/agents/chat'
 import type { CommandApi } from '../../shared/domain/api'
@@ -46,6 +49,8 @@ import type { FolderRegistry } from '../desktop/folderRegistry'
 import type { AgentChatSessions, CheckModelChoice } from './agentChatSessions'
 import type { ChatImages } from './chatImages'
 import type { ChatModels } from './codexModels'
+import type { DesktopControl } from '../desktopControl/desktopControl'
+import { desktopControlActive, voiceRefused } from '../desktopControl/lockClassification'
 
 /** An answer request without its chat reference, as the sessions take it. */
 function promptAnswer(request: z.infer<typeof agentChatAnswerSchema>): Parameters<AgentChatSessions['answer']>[1] {
@@ -81,6 +86,11 @@ interface AgentChatHandlerDeps<S> {
   /** A move's target model check (`checkModelChoice` over the agents and `models`). */
   checkModel: CheckModelChoice
   evidence: EvidenceDeps
+  /**
+   * The one desktop-control owner (`desktopControl.ts`); every snapshot carries the chat's phase, and while control is on
+   * a send or an answer to any chat but the owner is refused (`dc-voice-lock`).
+   */
+  desktopControl: Pick<DesktopControl<S>, 'set' | 'phaseOf' | 'locked' | 'owner' | 'elsewhere'>
   onUnexpectedError?: (error: unknown) => void
 }
 
@@ -106,6 +116,10 @@ interface AgentChatHandlers<S> {
   setMode(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
   /** Moves a GUI chat between Skitarii and Antigravity; main checks the target and its model. */
   transfer(input: unknown): Promise<CommandResult<AgentChatSnapshot>>
+  /** Turns desktop control on (after the native confirmation, modal to `sender`'s window) or off for one Skitarii GUI chat. */
+  setDesktopControl(sender: S, input: unknown): Promise<CommandResult<DesktopControlState>>
+  /** Whether another instance holds desktop control now: a window opened late starts from it, then follows the pushes. */
+  desktopElsewhere(input: unknown): Promise<CommandResult<boolean>>
 }
 
 /** Validates a request naming one chat and resolves its tracked folder (null for a project-less chat). */
@@ -184,21 +198,23 @@ function evidenceAttacher(registry: Pick<FolderRegistry, 'resolve'>, evidence: E
 }
 
 /** The `setModel` request: the chat's catalog is its current one, asked only once main knows it is a Skitarii chat. */
-function switchModel<S>({ registry, sessions, models }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+async function switchModel<S>({ registry, sessions, models, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
   const { ref, request: { provider, modelId, effort } } = chatRequest(registry, agentChatSetModelSchema, input)
-  return sessions.setModel(ref, { provider, modelId, ...(effort === undefined ? {} : { effort }) }, () => models.chatModels(ref))
+  const snapshot = await sessions.setModel(ref, { provider, modelId, ...(effort === undefined ? {} : { effort }) }, () => models.chatModels(ref))
+  return { ...snapshot, desktopControl: desktopControl.phaseOf(ref.id) }
 }
 
 /** The `transfer` request: the chat, the target agent and, when named, the target's model and thinking level. */
-function moveChat<S>({ registry, sessions, checkModel }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+async function moveChat<S>({ registry, sessions, checkModel, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
   const { ref, request: { agent, model, thinking } } = chatRequest(registry, agentChatTransferSchema, input)
-  return sessions.transfer(ref, { agent, ...(model === undefined ? {} : { model }), ...(thinking === undefined ? {} : { thinking }) }, checkModel)
+  const snapshot = await sessions.transfer(ref, { agent, ...(model === undefined ? {} : { model }), ...(thinking === undefined ? {} : { thinking }) }, checkModel)
+  return { ...snapshot, desktopControl: desktopControl.phaseOf(ref.id) }
 }
 
 /** The `setMode` request: Antigravity chats only, which the sessions check. */
-function switchMode<S>({ registry, sessions }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+async function switchMode<S>({ registry, sessions, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
   const { ref, request } = chatRequest(registry, agentChatSetModeSchema, input)
-  return sessions.setMode(ref, request.mode)
+  return { ...await sessions.setMode(ref, request.mode), desktopControl: desktopControl.phaseOf(ref.id) }
 }
 
 /** The `models` request: a chat's catalog, or before a chat starts, an agent's. */
@@ -215,20 +231,49 @@ async function modelCatalog<S>({ registry, models, sessions }: AgentChatHandlerD
   return { current, other: { agentId: host.agent.id, displayName: host.agent.displayName, options: other, kept: host.kept } }
 }
 
+/** The `start` request: the chat's snapshot with its desktop-control phase, or `busy_elsewhere` while its terminal runs it. */
+async function startChat<S>({ registry, sessions, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<AgentChatSnapshot> {
+  const { ref } = chatRequest(registry, agentChatStartSchema, input)
+  const result = await sessions.start(ref)
+  if ('code' in result) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
+  return { ...result, desktopControl: desktopControl.phaseOf(ref.id) }
+}
+
+/** The `setDesktopControl` request: the renderer names the chat and on/off only; main owns the launch, overlay and confirmation. */
+function switchDesktopControl<S>({ registry, desktopControl }: AgentChatHandlerDeps<S>, sender: S, input: unknown): Promise<DesktopControlState> {
+  const { ref, request } = chatRequest(registry, agentChatSetDesktopControlSchema, input)
+  return desktopControl.set(sender, ref, request.on)
+}
+
+/** The `desktopElsewhere` read: no payload, only whether another instance holds control now. */
+function elsewhereNow<S>({ desktopControl }: AgentChatHandlerDeps<S>, input: unknown): boolean {
+  parseInput(agentChatDesktopElsewhereSchema, input, 'desktop control request')
+  return desktopControl.elsewhere()
+}
+
+/** The `send` request: refused while desktop control is on for any chat but its owner (`dc-voice-lock`). */
+async function sendTurn<S>({ registry, sessions, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<null> {
+  const { ref, request } = chatRequest(registry, agentChatSendSchema, input)
+  if (voiceRefused(desktopControl, ref)) throw desktopControlActive()
+  await sessions.send(ref, { text: request.text, ...(request.imageIds === undefined ? {} : { imageIds: request.imageIds }) })
+  return null
+}
+
+/** The `answer` request: refused while desktop control is on for any chat but its owner, and an approving answer even there. */
+async function answerPrompt<S>({ registry, sessions, desktopControl }: AgentChatHandlerDeps<S>, input: unknown): Promise<null> {
+  const { ref, request } = chatRequest(registry, agentChatAnswerSchema, input)
+  if (voiceRefused(desktopControl, ref)) throw desktopControlActive()
+  await sessions.answer(ref, promptAnswer(request))
+  return null
+}
+
 export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): AgentChatHandlers<S> {
-  const { registry, sessions } = deps
+  const { registry, sessions, desktopControl } = deps
   const attachEvidence = evidenceAttacher(registry, deps.evidence)
+  const withControl = (snapshot: AgentChatSnapshot, ref: ChatRef): AgentChatSnapshot => ({ ...snapshot, desktopControl: desktopControl.phaseOf(ref.id) })
   return {
-    start: input => answer(deps, async () => {
-      const result = await sessions.start(chatRequest(registry, agentChatStartSchema, input).ref)
-      if ('code' in result) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
-      return result
-    }),
-    send: input => answer(deps, async () => {
-      const { ref, request } = chatRequest(registry, agentChatSendSchema, input)
-      await sessions.send(ref, { text: request.text, ...(request.imageIds === undefined ? {} : { imageIds: request.imageIds }) })
-      return null
-    }),
+    start: input => answer(deps, () => startChat(deps, input)),
+    send: input => answer(deps, () => sendTurn(deps, input)),
     interrupt: input => answer(deps, async () => {
       await sessions.interrupt(chatRequest(registry, agentChatInterruptSchema, input).ref)
       return null
@@ -237,17 +282,16 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
       await sessions.stop(chatRequest(registry, agentChatStopSchema, input).ref)
       return null
     }),
-    answer: input => answer(deps, async () => {
-      const { ref, request } = chatRequest(registry, agentChatAnswerSchema, input)
-      await sessions.answer(ref, promptAnswer(request))
-      return null
-    }),
+    answer: input => answer(deps, () => answerPrompt(deps, input)),
     // The only call that passes a confirmation: an explicit request from the app window, answered in that window.
-    setSurface: (sender, input) => answer(deps, () => {
+    setSurface: (sender, input) => answer(deps, async () => {
       const { ref, request } = chatRequest(registry, agentChatSetSurfaceSchema, input)
-      return sessions.setSurface(ref, request.surface, chat => deps.confirmTerminalStop(sender, chat))
+      return withControl(await sessions.setSurface(ref, request.surface, chat => deps.confirmTerminalStop(sender, chat)), ref)
     }),
-    snapshot: input => answer(deps, () => sessions.snapshot(chatRequest(registry, agentChatSnapshotRequestSchema, input).ref)),
+    snapshot: input => answer(deps, () => {
+      const { ref } = chatRequest(registry, agentChatSnapshotRequestSchema, input)
+      return withControl(sessions.snapshot(ref), ref)
+    }),
     attention: input => answer(deps, () => {
       const { folder } = parseInput(agentChatAttentionSchema, input, 'agent chat attention request')
       return sessions.attention(folder === null ? null : chatFolder({ registry }, folder))
@@ -260,7 +304,9 @@ export function createAgentChatHandlers<S>(deps: AgentChatHandlerDeps<S>): Agent
     models: input => answer(deps, () => modelCatalog(deps, input)),
     setModel: input => answer(deps, () => switchModel(deps, input)),
     setMode: input => answer(deps, () => switchMode(deps, input)),
-    transfer: input => answer(deps, () => moveChat(deps, input))
+    transfer: input => answer(deps, () => moveChat(deps, input)),
+    setDesktopControl: (sender, input) => answer(deps, () => switchDesktopControl(deps, sender, input)),
+    desktopElsewhere: input => answer(deps, () => elsewhereNow(deps, input))
   }
 }
 
@@ -279,6 +325,8 @@ export function registerAgentChatIpc<S>(ipcMain: Pick<IpcMain, 'handle'>, handle
   ipcMain.handle(AGENT_CHAT_CHANNELS.setModel, (_event, request: unknown) => handlers.setModel(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.setMode, (_event, request: unknown) => handlers.setMode(request))
   ipcMain.handle(AGENT_CHAT_CHANNELS.transfer, (_event, request: unknown) => handlers.transfer(request))
+  ipcMain.handle(AGENT_CHAT_CHANNELS.setDesktopControl, (event, request: unknown) => handlers.setDesktopControl(senderOf(event), request))
+  ipcMain.handle(AGENT_CHAT_CHANNELS.desktopElsewhere, (_event, request: unknown) => handlers.desktopElsewhere(request))
 }
 
 /** Sends each validated agent chat event to every open window on `agentChat:event`; anything else is dropped. */

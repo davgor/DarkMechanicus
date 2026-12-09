@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_HEIGHT, MIN_HEIGHT } from './agentChat/ComposerResize'
 
 const RENDERER_DIR = fileURLToPath(new URL('.', import.meta.url))
 
@@ -434,6 +435,21 @@ describe('the chat composer card', () => {
     expect(rules.get('.chat-composer-input:focus-visible')?.outline).toBe('none')
     expect(rules.get('.chat-composer-input')?.outline).toBeUndefined()
   })
+
+  it('sizes the text area\'s default and least heights to whole lines of the text it draws: three lines and one', () => {
+    const composer = rulesOf(SHEETS['./agentChat/chatComposer.css'] ?? '')
+    const input = composer.get('.chat-composer-input') ?? {}
+    // The composer sets no font size of its own, so the text area inherits the body's.
+    expect(composer.get('.chat-composer')?.['font-size']).toBeUndefined()
+    expect(input.font).toBe('inherit')
+    expect(input['box-sizing']).toBe('border-box')
+    const fontSize = parseFloat(rulesOf(SHEETS[THEME_SHEET] ?? '').get('body')?.['font-size'] ?? '')
+    const line = fontSize * Number(input['line-height'])
+    const [paddingY] = (input.padding ?? '').split(' ').map(parseFloat)
+    expect(line).toBe(21)
+    expect(DEFAULT_HEIGHT).toBe(3 * line + 2 * paddingY)
+    expect(MIN_HEIGHT).toBe(line + 2 * paddingY)
+  })
 })
 
 describe('the docked multi-select card beside the transcript', () => {
@@ -466,5 +482,16 @@ describe('the docked multi-select card beside the transcript', () => {
     expect(box['accent-color']).toBe('var(--accent)')
     expect(prompt.get('.agent-prompt-check input:focus-visible')).toMatchObject({ outline: '2px solid var(--accent)' })
     expect([...prompt.keys()].filter((selector) => selector.includes('.agent-prompt-check:has(input:focus-visible)'))).toEqual([])
+  })
+
+  it('lets a form\'s detail yield its room first on a squeezed card, so the heading and Submit stay whole', () => {
+    // Every docked card's child keeps its size unless a rule lets it shrink; the form below the detail shrinks at 1.
+    expect(prompt.get('.agent-prompt > *')?.flex).toBe('none')
+    expect(prompt.get('.agent-prompt-form-card > .agent-prompt-form')).toMatchObject({ flex: '0 1 auto', 'min-height': '0' })
+    const detail = prompt.get('.agent-prompt-form-card > .agent-prompt-detail') ?? {}
+    expect(detail).toMatchObject({ 'min-height': '0', 'max-height': '3lh', overflow: 'auto' })
+    const [grow, shrink, basis] = (detail.flex ?? '').split(' ')
+    expect([grow, basis]).toEqual(['0', 'auto'])
+    expect(Number(shrink)).toBeGreaterThanOrEqual(1000)
   })
 })

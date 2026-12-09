@@ -1,0 +1,275 @@
+{
+  "ticket": "DM-1154",
+  "fact": "temp",
+  "omp": "omp/18.20.2",
+  "model": "anthropic/claude-haiku-4-5",
+  "bounds": {
+    "wallMinutes": 30,
+    "costUsd": 1,
+    "sessionMaxCostUsd": 0.4
+  },
+  "clock": {
+    "startedAt": "2026-12-05T07:55:07.974Z",
+    "endedAt": "2026-12-05T07:55:21.985Z",
+    "elapsedMs": 14011,
+    "withinBound": true
+  },
+  "globalConfig": {
+    "before": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "after": "400ac657f93da433140cccc47bdeb3c4e79a39a4394e08069ac2e052d647cc37",
+    "unchanged": true
+  },
+  "processes": {
+    "before": [
+      {
+        "pid": 5696,
+        "ppid": 20240,
+        "name": "powershell.exe",
+        "created": "2026-12-05T06:16:07.5808430Z"
+      },
+      {
+        "pid": 12024,
+        "ppid": 5696,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:16:08.0676260Z"
+      },
+      {
+        "pid": 11016,
+        "ppid": 12024,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:17:49.1789330Z"
+      },
+      {
+        "pid": 3324,
+        "ppid": 18316,
+        "name": "powershell.exe",
+        "created": "2026-12-05T07:55:08.0468150Z"
+      }
+    ],
+    "after": [
+      {
+        "pid": 5696,
+        "ppid": 20240,
+        "name": "powershell.exe",
+        "created": "2026-12-05T06:16:07.5808430Z"
+      },
+      {
+        "pid": 12024,
+        "ppid": 5696,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:16:08.0676260Z"
+      },
+      {
+        "pid": 11016,
+        "ppid": 12024,
+        "name": "omp.exe",
+        "created": "2026-12-05T06:17:49.1789330Z"
+      },
+      {
+        "pid": 11212,
+        "ppid": 18316,
+        "name": "powershell.exe",
+        "created": "2026-12-05T07:55:20.6851580Z"
+      }
+    ],
+    "probeStarted": [
+      {
+        "pid": 7256,
+        "name": "electron.exe (fixture)",
+        "created": null
+      },
+      {
+        "pid": 1068,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:55:10.2129460Z"
+      },
+      {
+        "pid": 20148,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:55:10.2221810Z"
+      },
+      {
+        "pid": 13232,
+        "name": "electron.exe",
+        "created": "2026-12-05T07:55:10.2634380Z"
+      },
+      {
+        "pid": 3988,
+        "name": "powershell.exe (job supervisor)",
+        "created": null
+      },
+      {
+        "pid": 9788,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:55:11.8626460Z"
+      },
+      {
+        "pid": 9100,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:55:12.4102780Z"
+      },
+      {
+        "pid": 13456,
+        "name": "conhost.exe",
+        "created": "2026-12-05T07:55:12.4216490Z"
+      },
+      {
+        "pid": 14188,
+        "name": "omp.exe",
+        "created": "2026-12-05T07:55:16.6294610Z"
+      },
+      {
+        "pid": 17888,
+        "name": "taskkill.exe",
+        "created": null
+      }
+    ],
+    "probeStillAlive": [],
+    "newOmpAfter": []
+  },
+  "facts": {
+    "temp": {
+      "verdict": "PROVEN",
+      "fallback": null,
+      "routes": {
+        "display": "PROVEN",
+        "window": "PROVEN"
+      },
+      "agentReported": {
+        "tmpdir": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\temp",
+        "TEMP": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\temp",
+        "TMP": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\temp",
+        "display": {
+          "path": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\temp\\omp-computer-15e89a248c456758.png",
+          "width": 1280,
+          "height": 800
+        },
+        "window": {
+          "path": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\temp\\omp-computer-15e89a249ec56759.png",
+          "width": 815,
+          "height": 503
+        }
+      },
+      "ompTreeAfterTurn": [
+        "powershell.exe",
+        "conhost.exe",
+        "omp.exe",
+        "conhost.exe",
+        "omp.exe"
+      ],
+      "computerStatusText": "Computer use: enabled · prelude: active · configured: display=active, maxWidth=3840, maxHeight=2400, backgroundFallback=takeover",
+      "stateMarker": true,
+      "prompt": {
+        "status": "completed",
+        "sessionSettled": true,
+        "error": null
+      },
+      "listings": {
+        "before": {
+          "probeTemp": [],
+          "realTemp": []
+        },
+        "after": {
+          "probeTemp": [
+            {
+              "path": "<probe-temp>\\omp-computer-15e89a248c456758.png",
+              "name": "omp-computer-15e89a248c456758.png",
+              "size": 601606,
+              "mtime": "2026-12-05T07:55:16.914Z",
+              "birthtime": "2026-12-05T07:55:16.914Z"
+            },
+            {
+              "path": "<probe-temp>\\omp-computer-15e89a249ec56759.png",
+              "name": "omp-computer-15e89a249ec56759.png",
+              "size": 34677,
+              "mtime": "2026-12-05T07:55:16.988Z",
+              "birthtime": "2026-12-05T07:55:16.987Z"
+            }
+          ],
+          "realTemp": []
+        },
+        "newInRealTemp": []
+      },
+      "evalCalls": [
+        {
+          "at": "2026-12-05T07:55:16.621Z",
+          "type": "tool_execution_start",
+          "tool": "eval",
+          "args": {
+            "language": "js",
+            "code": "const os = await import(\"node:os\");\nconst out = { tmpdir: os.tmpdir(), TEMP: process.env.TEMP ?? null, TMP: process.env.TMP ?? null };\ntry { const shot = await computer.screenshot({ silent: true }); out.display = { path: shot.path, width: shot.width, height: shot.height }; } catch (e) { out.display = { error: String(e?.message ?? e) }; }\ntry { const win = await computer.window({ title: \"DM-1154 live-facts fixture\" }); const shot = await win.screenshot({ silent: true }); out.window = { path: shot.path, width: shot.width, height: shot.height }; } catch (e) { out.window = { error: String(e?.message ?? e) }; }\nprint(\"SHOT_RESULT \" + JSON.stringify(out));"
+          }
+        },
+        {
+          "at": "2026-12-05T07:55:17.001Z",
+          "type": "tool_execution_end",
+          "tool": "eval",
+          "isError": false,
+          "result": [
+            {
+              "type": "text",
+              "text": "SHOT_RESULT {\"tmpdir\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-XAfgX6\\\\temp\",\"TEMP\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-XAfgX6\\\\temp\",\"TMP\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-XAfgX6\\\\temp\",\"display\":{\"path\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-XAfgX6\\\\temp\\\\omp-computer-15e89a248c456758.png\",\"width\":1280,\"height\":800},\"window\":{\"path\":\"<HOME>\\\\AppData\\\\Local\\\\Temp\\\\dmlive-XAfgX6\\\\temp\\\\omp-computer-15e89a249ec56759.png\",\"width\":815,\"height\":503}}"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "cost": {
+    "sessions": [
+      {
+        "label": "temp (first turn)",
+        "costUsd": 0.0079818,
+        "stats": {
+          "sessionFile": "<HOME>\\AppData\\Local\\Temp\\dmlive-XAfgX6\\sessions\\2026-12-05T07-55-12-716Z_01a24533-31cc-7720-8021-c7b5177b1deb.jsonl",
+          "sessionId": "01a24533-31cc-7720-8021-c7b5177b1deb",
+          "userMessages": 1,
+          "assistantMessages": 2,
+          "toolCalls": 1,
+          "toolResults": 1,
+          "totalMessages": 4,
+          "tokens": {
+            "input": 18,
+            "output": 364,
+            "reasoning": 0,
+            "cacheRead": 30998,
+            "cacheWrite": 1522,
+            "total": 32902
+          },
+          "cost": 0.0079818,
+          "premiumRequests": 0,
+          "routedModels": {
+            "claude-haiku-4-5-20251001": 2
+          },
+          "contextUsage": {
+            "tokens": 16546,
+            "contextWindow": 200000,
+            "percent": 8.273
+          }
+        }
+      }
+    ],
+    "totalUsd": 0.0079818,
+    "withinBound": true
+  },
+  "cleanup": {
+    "removedProbeScreenshots": [
+      {
+        "name": "omp-computer-15e89a248c456758.png",
+        "size": 601606,
+        "folder": "probe-temp"
+      },
+      {
+        "name": "omp-computer-15e89a249ec56759.png",
+        "size": 34677,
+        "folder": "probe-temp"
+      }
+    ],
+    "probeRootRemoved": true,
+    "shotsLeft": {
+      "probeTemp": 0,
+      "realTempNew": 0
+    }
+  },
+  "probeRoot": "<TMP>\\dmlive-XAfgX6"
+}

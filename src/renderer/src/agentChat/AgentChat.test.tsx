@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatEvent } from '../../../shared/agents/agentChat'
@@ -519,6 +520,23 @@ describe('Agents rail', () => {
   })
 })
 
+describe('Agents rail desktop-control lock (DM-1165 c2)', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('locks only the chat\'s root row while its desktop control is active, and drops the lock on off', async () => {
+    const api = new FakeAgentChat()
+    api.snapshotResult = { ok: true, data: { ...agentChatScenarios.tree.snapshot, desktopControl: 'active' } }
+    render(<AgentChat folder={null} chatId="fixture-chat" agentLabel="Claude Code" api={api} rail="toggle" />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /^Agents/ }))
+    const rail = screen.getByRole('complementary', { name: 'Chat agents' })
+    const locks = () => within(rail).queryAllByRole('img', { name: 'Desktop control on' }).map((lock) => lock.closest('[role="treeitem"]')?.getAttribute('aria-label'))
+    expect(locks()).toEqual(['Claude Code'])
+    act(() => api.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'stop' }))
+    await waitFor(() => expect(locks()).toEqual([]))
+  })
+})
+
 describe('Agents rail selection and memory', () => {
   beforeEach(() => window.localStorage.clear())
 
@@ -580,8 +598,37 @@ describe('Agents toggle and rail chevron', () => {
   })
 })
 
-it('keeps one record of a form question: waiting beside its card, then Answered with the summary after the one Submit', async () => {
+it('floats a live question and its answer notice on Antics but docks the next approval', async () => {
+  // Vitest does not apply imported stylesheets. Use the production rules to check which content leaves normal flow.
+  render(<style>{readFileSync('src/renderer/src/agentChat/pendingPrompt.css', 'utf8')}</style>)
   const { emit } = await mount()
+  const approval = agentChatScenarios.approval.snapshot.pending!
+  emit([{ ...ref, type: 'pending', prompt: {
+    ...approval, id: 'branch', kind: 'question', title: 'Which branch?', options: [{ id: 'main', label: 'Main' }]
+  } }])
+  const chat = screen.getByRole('region', { name: 'Magos chat' })
+  const floats = (element: Element): boolean => {
+    for (let node: Element | null = element; node && node !== chat; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'absolute') return true
+    }
+    return false
+  }
+  const question = within(chat).getByRole('alertdialog', { name: 'Which branch?' })
+  expect(floats(question)).toBe(true)
+  fireEvent.click(within(question).getByRole('radio', { name: 'Main' }))
+  fireEvent.click(within(question).getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(floats(within(chat).getByText('Answer sent.'))).toBe(true)
+  emit([{ ...ref, type: 'pending', prompt: approval }])
+  const docked = within(chat).getByRole('alertdialog')
+  expect(floats(docked)).toBe(false)
+  expect(within(docked).getByRole('button', { name: 'Deny' })).toHaveProperty('disabled', false)
+})
+
+it('keeps one record of a form question: waiting beside its card, then Answered with the summary after the one Submit', async () => {
+  const { emit, api } = await mount()
+  const composer = screen.getByRole('textbox', { name: 'Message Magos' })
+  composer.focus()
   const at = '2026-11-27T00:00:00.000Z'
   const form = { fields: [{ id: 'databases', title: 'Which databases?', multi: true, text: 'none' as const, required: false, options: [{ id: 'option_0', label: 'SQLite', preselected: true }] }] }
   emit([
@@ -590,10 +637,15 @@ it('keeps one record of a form question: waiting beside its card, then Answered 
     { ...ref, type: 'pending', prompt: { id: 'ui_ask', kind: 'question', title: 'Answer 1 questions', detail: '', threadId: null, callsign: null,
       attributed: true, arbitration: { state: 'off', reason: null }, options: [], form } }
   ])
+  expect(document.activeElement).toBe(composer)
   const record = () => screen.getByRole('article', { name: 'Question: Answer 1 questions' })
   expect(within(record()).getByText('Waiting for your answer')).toBeTruthy()
   expect(screen.queryByText('Not answered')).toBe(null)
   expect(screen.queryByText('Use select')).toBe(null)
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+  await settle()
+  expect(screen.getByText('Answer sent.')).toBeTruthy()
+  expect(api.callsOf('answer')).toEqual([[{ ...ref, promptId: 'ui_ask', fields: [{ fieldId: 'databases', optionIds: ['option_0'] }] }]])
   emit([
     { ...ref, type: 'item', item: { kind: 'approval_decision', id: 'omp:decision:ui_ask', at, requestId: 'ui_ask', decision: 'allow_once', decidedBy: 'person' } },
     { ...ref, type: 'item', item: { kind: 'user_message', id: 'omp:answer:ui_ask', at, text: 'Which databases?: SQLite' } },
@@ -738,5 +790,125 @@ describe('an Antigravity chat: modes that restart the chat', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Plan/ }))
     await settle()
     expect(screen.getByRole('alert').textContent).toBe('The chat is busy.')
+  })
+})
+
+/** A chat on Windows (the toggle's platform), with its desktop control in the snapshot and pushes of main's phases. */
+async function open(options: { modelCatalog?: 'omp' | 'codex'; phase?: 'off' | 'active'; watchOnly?: boolean } = {}) {
+  const api = new FakeAgentChat()
+  const scheduler = new ManualScheduler()
+  api.snapshotResult = { ok: true, data: { ...agentChatScenarios.empty.snapshot, desktopControl: options.phase ?? 'off' } }
+  render(<AgentChat {...ref} agentLabel="Skitarii" api={api} scheduler={scheduler}
+    {...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog })} {...(options.watchOnly ? { watchOnly: true } : {})} />)
+  await settle()
+  const push = (event: { phase: 'off' | 'starting' | 'active' | 'ending'; reason?: string; overlayClosedMs?: number; treeExitedMs?: number }): void => {
+    act(() => {
+      api.emit({ ...ref, type: 'desktop_control', ...event })
+      scheduler.fireTimeouts(33)
+    })
+  }
+  return { api, push }
+}
+const onWindows = (): void => { Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true }) }
+const offWindows = (): void => { Reflect.deleteProperty(window.navigator, 'platform') }
+const header = (): HTMLElement => document.querySelector('header.agent-chat-header') as HTMLElement
+
+describe('desktop control toggle in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('offers "Desktop control: Off" and no badge for an OMP GUI chat that holds none', async () => {
+    await open({ modelCatalog: 'omp' })
+    const toggle = within(header()).getByRole('button', { name: 'Desktop control: Off' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+  })
+
+  it('offers no toggle for a Claude or Codex chat, off Windows, or to a watch-only chat', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'codex' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    await open({ modelCatalog: 'omp', watchOnly: true })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+    cleanup()
+    Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true })
+    await open({ modelCatalog: 'omp' })
+    expect(screen.queryByRole('button', { name: /Desktop control/ })).toBe(null)
+  })
+
+  it('turns control on with setDesktopControl {on:true}', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: true }]])
+  })
+})
+
+describe('desktop control badge, Stop and pushed phases in the header (DM-1165)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('shows the light red badge and Stop while active, and Stop calls setDesktopControl {on:false}', async () => {
+    const { api } = await open({ modelCatalog: 'omp', phase: 'active' })
+    const badge = within(header()).getByText('Desktop control on')
+    expect(badge.getAttribute('role')).toBe('status')
+    expect(badge.className).toBe('agent-chat-desktop-badge')
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    fireEvent.click(within(header()).getByRole('button', { name: 'Stop desktop control' }))
+    await settle()
+    expect(api.callsOf('setDesktopControl')).toEqual([[{ ...ref, on: false }]])
+  })
+
+  it('follows the pushed phases: Starting, then the badge and Stop, then the Ended line with its reason', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'starting' })
+    expect(within(header()).getByText('Starting desktop control').getAttribute('role')).toBe('status')
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    expect(within(header()).queryByRole('button', { name: 'Desktop control: Off' })).toBe(null)
+    push({ phase: 'active' })
+    expect(within(header()).getByText('Desktop control on')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Stop desktop control' })).toBeTruthy()
+    push({ phase: 'ending', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ending desktop control')).toBeTruthy()
+    expect(within(header()).queryByText('Desktop control on')).toBe(null)
+    push({ phase: 'off', reason: 'hook-exited' })
+    expect(within(header()).getByText('Ended: the Escape hook exited')).toBeTruthy()
+    expect(within(header()).getByRole('button', { name: 'Desktop control: Off' })).toBeTruthy()
+    expect(within(header()).queryByRole('button', { name: 'Stop desktop control' })).toBe(null)
+    push({ phase: 'starting' })
+    expect(within(header()).queryByText(/^Ended:/)).toBe(null)
+  })
+
+  it('shows a refusal beside the toggle, and nothing for the person\'s own Cancel', async () => {
+    const { api } = await open({ modelCatalog: 'omp' })
+    api.failures.setDesktopControl = { code: 'cancelled', message: 'Desktop control was left off.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).queryByRole('alert')).toBe(null)
+    api.failures.setDesktopControl = { code: 'conflict', message: 'Desktop control is already on for chat other; stop it first.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Desktop control: Off' }))
+    await settle()
+    expect(within(header()).getByRole('alert').textContent).toBe('Desktop control is already on for chat other; stop it first.')
+  })
+})
+
+describe('desktop control end timings in the header (DM-1165 c1)', () => {
+  beforeEach(onWindows)
+  afterEach(offWindows)
+
+  it('names the kill timings main measured: "Ended: <reason> (overlay <n> ms, tree <m> ms)", and no parenthetical without them', async () => {
+    const { push } = await open({ modelCatalog: 'omp' })
+    push({ phase: 'active' })
+    push({ phase: 'off', reason: 'physical-esc', overlayClosedMs: 12, treeExitedMs: 104.6 })
+    expect(within(header()).getByText('Ended: Escape pressed (overlay 12 ms, tree 105 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'omp-exited', treeExitedMs: 0 })
+    expect(within(header()).getByText('Ended: the agent process exited (tree 0 ms)')).toBeTruthy()
+    push({ phase: 'off', reason: 'launch-failed' })
+    expect(within(header()).getByText('Ended: the agent could not start with control')).toBeTruthy()
   })
 })

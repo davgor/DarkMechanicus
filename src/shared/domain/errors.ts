@@ -32,6 +32,8 @@ export const DOMAIN_ERROR_CODES = [
   'stale_draft',
   /** The held agent question or approval has already been answered or replaced. */
   'stale_prompt',
+  /** Desktop control is on in some Dark Mechanicus window: the person's decisions are locked until it ends (D §5.6). */
+  'desktop_control_active',
   /** The in-app browser refused an agent's `browser_*` operation (`src/shared/browser/browserControl.ts`). */
   'browser_disabled',
   'origin_blocked',

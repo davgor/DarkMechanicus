@@ -1,7 +1,7 @@
 /**
- * A chat's Antics lead and seed. The lead comes from the chat's record (`rootCallsignOf`): the Magos of an
- * orchestrator run chat, the Lexmechanic of a planner chat, the Techmarine of a tooling repair chat; any other chat has
- * none. The rest of the cast comes from the chat's live agent state (`useAnticsCast`).
+ * A chat's Antics lead and seed. The lead comes from the chat's record: the Techmarine of a tooling repair chat, the
+ * Magos of any orchestrator chat (run or not), the Lexmechanic of a planner chat; any other chat has none. The rest of
+ * the cast comes from the chat's live agent state (`useAnticsCast`).
  */
 import { rootCallsignOf } from '../../../shared/agents/callsign'
 import type { ChatRecord } from '../../../shared/agents/chat'
@@ -31,9 +31,13 @@ export function stageSeed(folder: string | null, chatId: string): number {
 /**
  * The chat's lead, if its record names one: a Techmarine leads `repairing`, or `fixed` once its repair's fix is
  * available; any other lead is `working`. Its id is fixed (`lead`), one per stage.
+ *
+ * The callsign names the Magos only for a run's orchestrator chat, because mail, browser ownership and the agent tree
+ * attribute to a run. The stage has no such tie: an orchestrator chat without a run still has the Magos at its head, so
+ * it falls back to the Magos rather than leave the floor empty.
  */
 export function leadOf(chat: Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>, repair: LeadRepair = 'repairing'): DooderSpec | null {
   const callsign = rootCallsignOf(chat)?.role
-  const role = callsign === undefined ? undefined : LEADS[callsign]
+  const role = callsign !== undefined ? LEADS[callsign] : chat.role === 'orchestrator' ? 'magos' : undefined
   return role === undefined ? null : { id: 'lead', role, state: role === 'techmarine' ? repair : 'working', lead: true }
 }

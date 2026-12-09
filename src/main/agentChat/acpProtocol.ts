@@ -7,7 +7,7 @@
  * The permission, elicitation, plan, native subagent and model behaviour rests on SYNTHETIC goldens (the signed-in account
  * cannot run a model turn: docs/reports/antigravity-acp.md D1, D2, D6 are UNVERIFIED), so it is what the ACP schema says.
  */
-import { pendingPromptSchema, type AgentChatAnswer, type AgentChatEvent, type AgentTodoPhase, type PendingPrompt } from '../../shared/agents/agentChat'
+import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type ChatEvent, type PendingPrompt } from '../../shared/agents/agentChat'
 import { thinkingLevelSchema, type ChatItem, type ThinkingLevel } from '../../shared/agents/chat'
 import { antigravityModelId, antigravityModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { AgentId } from '../../shared/desktop/api'
@@ -16,7 +16,7 @@ import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResul
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
-export type AcpProtocolEvent = Payload<AgentChatEvent>
+export type AcpProtocolEvent = Payload<ChatEvent>
 type JsonObject = Record<string, unknown>
 type RequestId = string | number
 type Tool = Extract<ChatItem, { kind: 'tool_call' }>

@@ -8,6 +8,7 @@ import { scratchDir } from '../../../test/gitScratch'
 import type { GithubClient } from '../../github/client'
 import type { GithubSession } from '../../github/session'
 import type * as ForgeServiceModule from '../forgeService'
+import type * as MachineOwnerModule from '../../desktopControl/machineOwner'
 import type { WorkspaceRequest, WorkspaceResponse } from '../workspaceClient'
 
 /** Keep the native boundaries hermetic. The bridge, authorization, disk and utility protocol remain real. */
@@ -42,7 +43,11 @@ const desktop = vi.hoisted(() => ({
   showNotification: vi.fn(),
   /** The resume print window (`resumePdf.ts`): a test supplies its own; any other window or partition fails closed. */
   createWindow: vi.fn<(options: unknown) => object>(() => { throw new Error('Unexpected window') }),
-  fromPartition: vi.fn<(partition: string) => object>(() => { throw new Error('Unexpected session partition') })
+  fromPartition: vi.fn<(partition: string) => object>(() => { throw new Error('Unexpected session partition') }),
+  /** Whether another Dark Mechanicus window holds desktop control, as this bridge's mutex probe reads it (Windows). */
+  machineHeld: vi.fn<() => boolean>(() => false),
+  /** When this bridge's mutex probe first reports (at once unless a scenario holds it back). */
+  machineFirstReport: vi.fn<() => Promise<void>>(async () => {})
 }))
 
 /** What the desktop logged, by level and in order: a recording fake, so scenarios assert on the logged lines themselves. */
@@ -127,6 +132,22 @@ vi.mock('../../logger', () => ({
 }))
 vi.mock('../../autoUpdate', () => ({ setBeforeInstall: desktop.setBeforeInstall }))
 vi.mock('../../terminals/ptyHost', () => ({ createNodePtyHost: desktop.startPty }))
+// On Windows the bridge starts the desktop-control machine owner, whose mutex probe is a PowerShell child: here the owner
+// reads the desktop from `desktop.machineHeld` (free unless a scenario says another window holds control), and no hook
+// helper may start.
+vi.mock('../../desktopControl/machineOwner', async (original) => {
+  const actual = await original<typeof MachineOwnerModule>()
+  return { ...actual, createMachineOwner: (): MachineOwnerModule.MachineOwner => ({
+    acquire: async () => { throw new Error('Unexpected desktop-control hook helper') },
+    release: async () => {},
+    held: () => desktop.machineHeld(),
+    probeFailing: () => false,
+    firstReport: () => desktop.machineFirstReport(),
+    holder: async () => desktop.machineHeld() ? { owner: null, note: actual.ANOTHER_WINDOW } : null,
+    onChange: () => () => {},
+    dispose: async () => {}
+  }) }
+})
 vi.mock('../forgeService', async (original) => {
   const actual = await original<typeof ForgeServiceModule>()
   return { ...actual, startForge: (...args: Parameters<typeof actual.startForge>) => {
@@ -241,6 +262,8 @@ export interface BridgeFixture {
     chats: { busy(): boolean; dispose(): Promise<void> }
     close(): Promise<void>
     github: Pick<GithubSession, 'getAccount' | 'getToken'> & { client: GithubClient }
+    locked(): boolean
+    lockSettled(): Promise<void>
   }
   finish(): Promise<void>
   invoke<T>(channel: string, ...args: unknown[]): Promise<T>

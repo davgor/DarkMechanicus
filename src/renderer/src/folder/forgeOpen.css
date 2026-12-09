@@ -23,3 +23,13 @@
   border-bottom: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
 }
+
+.forge-status-message,
+.forge-status-warning {
+  white-space: pre-line;
+}
+
+.forge-status-warning {
+  flex: 1 1 100%;
+  color: var(--attention);
+}

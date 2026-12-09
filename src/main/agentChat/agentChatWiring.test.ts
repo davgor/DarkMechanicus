@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatPushEvent, StartOrchestratorResult } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
+import { desktopEndText, FAIL_CLOSED_DESKTOP_ENDS, PERSON_DESKTOP_ENDS } from '../../shared/agents/desktopControlEnd'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../shared/desktop/notificationSettings'
 import type { AttemptTimelineView } from '../../shared/domain/activity'
@@ -29,7 +30,7 @@ import { gate, settle, startTerminal, terminalRig, type TerminalRig } from '../t
 import { agentChatRig } from './__mocks__/agentChatRig'
 import { codexTreePids, lingeringCodex } from './__mocks__/codexTree'
 import { createAgentChatHandlers, registerAgentChatIpc } from './agentChatIpc'
-import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type ArbiterWiring } from './agentChatWiring'
+import { endingAgentChats, nativeTerminalStopConfirmation, releasingChatOwners, wireAgentChats, type AgentChatAttention, type AgentChatOwnerDeps, type ArbiterWiring, type DesktopControlHolder } from './agentChatWiring'
 
 type Listener = Parameters<IpcMain['handle']>[1]
 const APP_URL = 'http://localhost:5173'
@@ -61,6 +62,7 @@ function app(
   const attention: AgentChatAttention = { notify, chat: ref => gui.store.getChat(ref), onError, ...attentionOverrides }
   let terminalsRig: TerminalRig | undefined
   const pushes: ChatPushEvent[] = []
+  let controlHolder: DesktopControlHolder | null = null
   const wiring = wireAgentChats({
     terminalsFactory: agentChatLive => {
       terminalsRig = terminalRig({ killSettlesAtOnce: true, deps: () => ({ store: gui.store, folders: { trackedFolder: path => path }, agentChatLive }) })
@@ -68,8 +70,7 @@ function app(
     },
     agentChatsFactory: deps => { owned = deps; return gui.sessions },
     push: event => { pushes.push(event) },
-    arbiter,
-    attention
+    arbiter, attention, desktopControlOwner: () => controlHolder
   })
   const showMessageBox = vi.fn(dialog)
   const listeners = new Map<string, Listener>()
@@ -78,12 +79,14 @@ function app(
     sessions: wiring.agentChats,
     confirmTerminalStop: nativeTerminalStopConfirmation<unknown, unknown>({ windowFor: sender => sender === SENDER ? WINDOW : null, showMessageBox, agentKind: chat => gui.deps.agentFor(chat.agent)?.kind }),
     models: { chatModels: async () => [], catalogModels: async () => [] }, checkModel: async () => undefined,
-    evidence: { chats: gui.store, chatImages: gui.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } }
+    evidence: { chats: gui.store, chatImages: gui.chatImages, workspace: () => { throw new Error('No evidence is attached in these tests.') } },
+    desktopControl: { set: async () => ({ phase: 'off' as const }), phaseOf: () => 'off' as const, locked: () => false, owner: () => null, elsewhere: () => false }
   })
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)
   const invoke = async <T>(channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<T>
   const terminalChat = (): ChatRecord => gui.store.createChat({ folder: gui.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal' })
-  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned! }
+  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned!,
+    setControlOwner: (holder: DesktopControlHolder | null) => { controlHolder = holder } }
 }
 
 let current: ReturnType<typeof app> | undefined
@@ -460,6 +463,45 @@ describe('agent chat wiring: quoted, escaped and camelCase `dm call browser*` ne
   })
 })
 
+describe('agent chat wiring: desktop control never reaches the arbiter (DM-1164)', () => {
+  const escalation = (gate: ReturnType<typeof browserGate>) => [gate.state, gate.state === 'deciding' ? null : gate.reason]
+
+  it("escalates every prompt of the owner chat while it owns control, and computer use from any chat; other prompts reach the runner", async () => {
+    const runner = stubRunner({ verdict: { decision: 'allow_once', reason: 'Routine.' } })
+    const state = open(undefined, { startArbiter: runner.start, arbiterReads: () => projectReads() })
+    const owner = magosChat(state), other = magosChat(state)
+    state.setControlOwner({ folder: owner.folder, chatId: owner.id })
+    const bash = (id: string) => browserApproval(id, { name: 'Bash', input: { command: 'echo tests' } })
+    expect(escalation(browserGate(state, owner, bash('p-owner')))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    expect(escalation(browserGate(state, owner, { ...bash('p-owner-sub'), threadId: WORKER_THREAD }))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    // A title without the word `eval`, which the built-in inline-code rule would exclude first.
+    const screenshot = { ...browserApproval('p-eval', { name: 'eval', input: { code: 'await computer.screenshot()' } }), title: 'Run code' }
+    expect(escalation(browserGate(state, other, screenshot))).toEqual(['escalated', exclusionText('never_arbitrate')])
+    expect(runner.start).not.toHaveBeenCalled()
+    // Another chat's plain prompt is not the owner's: it reaches the runner.
+    expect(browserGate(state, other, bash('p-other')).state).toBe('deciding')
+    await vi.waitFor(() => expect(runner.start).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    // Control ended: the former owner's plain prompt is arbitrated again.
+    state.setControlOwner(null)
+    expect(browserGate(state, owner, bash('p-after')).state).toBe('deciding')
+    await vi.waitFor(() => expect(runner.start).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+  })
+
+  it('the rule is removed when the wiring is disposed', async () => {
+    const state = open(), chat = magosChat(state)
+    const record = state.gui.store.getChat(chat)!
+    state.setControlOwner({ folder: chat.folder, chatId: chat.id })
+    const input = (prompt: PendingPrompt) => ({
+      chat: record, agentKind: 'claude', folder: record.folder, settings: DEFAULT_NOTIFICATION_SETTINGS, platform: process.platform, allowedRoots: [], prompt
+    })
+    const computer = { ...browserApproval('p-eval', { name: 'eval', input: { code: 'computer.click(1, 2)' } }), title: 'Run code' }
+    expect(arbitrationExclusion(input(computer))).toEqual({ reason: 'never_arbitrate' })
+    await state.wiring.dispose()
+    expect(arbitrationExclusion(input(computer))).toBeNull()
+    expect(arbitrationExclusion(input(browserApproval('p-echo', { name: 'Bash', input: { command: 'echo tests' } })))).toBeNull()
+  })
+})
+
 const surfaceRequest = (state: ReturnType<typeof app>, chat: ChatRef, extra: Record<string, unknown> = {}) => ({ folder: state.gui.repo, chatId: chat.id, surface: 'gui', ...extra })
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 
@@ -512,7 +554,8 @@ describe('agent chat wiring: the chat handlers share the one GUI manager', () =>
       plannerAgents: { list: () => [agent], checkAuth: refuse },
       runs: { getEpic: async () => EPIC, queueRun: async () => RUN },
       transfers: { getEpic: refuse, getTransfer: refuse },
-      kanban: { play: refuse, kickBack: refuse, branch: refuse }
+      kanban: { play: refuse, kickBack: refuse, branch: refuse },
+      voiceLock: { locked: () => false, owner: () => null }
     })
 
     const started = await handlers.startOrchestrator({ folder: state.gui.repo, epicId: EPIC.id, agent: agent.id }) as CommandResult<StartOrchestratorResult>
@@ -593,6 +636,36 @@ describe('agent chat wiring: untrack and agent removal', () => {
     await releasingChatOwners(state.terminals.sessions, state.wiring.agentChats).endAgent('claude')
     expect([alive(pid), state.gui.revoked, pty.kills]).toEqual([false, ['grant-1'], 1])
     expect(state.wiring.agentChats.isLive(chat)).toBe(false)
+  })
+})
+
+describe('agent chat wiring: desktop control on untrack (DM-1160)', () => {
+  it("an untrack starts desktop control's kill at once, before the terminals have stopped (DM-1160)", async () => {
+    const order: string[] = []
+    const [REPO_A, REPO_B] = ['C:\\repo', 'C:\\member']
+    const gate: { open?: () => void } = {}
+    const terminals = {
+      releaseFolder: async (_folder: string, forget: () => unknown) => {
+        order.push('terminals-stopping')
+        await new Promise<void>(resolve => { gate.open = resolve })
+        await forget()
+      },
+      endAgent: async () => {}
+    }
+    const agentChats = { releaseFolder: async (_folder: string, forget: () => unknown) => { order.push('gui-release'); await forget() }, endAgent: async () => {} }
+    const picks: boolean[] = []
+    const desktop = {
+      endDesktopControl: vi.fn(async (reason: string, selects: (chat: ChatRecord) => boolean) => {
+        order.push(`kill:${reason}`)
+        for (const folder of [REPO_A, REPO_B, 'C:\\other', null]) picks.push(selects({ folder } as ChatRecord))
+      })
+    }
+    const released = releasingChatOwners(terminals, agentChats, desktop).releaseFolder(REPO_A, () => { order.push('forget') }, [REPO_B])
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping'])
+    gate.open!()
+    await released
+    expect(order).toEqual(['kill:untrack', 'terminals-stopping', 'gui-release', 'forget'])
+    expect(picks).toEqual([true, true, false, false])
   })
 })
 
@@ -791,5 +864,72 @@ describe('agent chat wiring: a Codex GUI chat ends with its whole process tree',
       await endingAgentChats(records, state.terminals.sessions, state.wiring.agentChats).deleteChat(chat)
       expect([seen, state.gui.store.getChat(chat)]).toEqual([[[false, false]], null])
     } finally { removeScratch(directory) }
+  })
+})
+
+const desktopItem = (chatId: string, promptId: string, title: string): AttentionItem =>
+  ({ chatId, promptId, kind: 'desktop_control', threadId: null, callsign: null, arbitration: 'off', title, shown: true })
+
+describe('agent chat wiring: a desktop-control end (DM-1165 c2)', () => {
+  it.each(FAIL_CLOSED_DESKTOP_ENDS)('a %s end raises one desktop_control notification and a needs-you item on the chat', reason => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    state.gui.store.updateChat(chat, { title: 'Desktop worker' })
+    const ref = { folder, chatId: chat.id }
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'ending', reason })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason })
+    const body = desktopEndText(reason)
+    expect(state.notify).toHaveBeenCalledExactlyOnceWith({
+      kind: 'desktop_control', key: `desktop-control:${chat.id}:1`, title: 'Desktop worker: desktop control ended', body,
+      target: { kind: 'chat', folder, chatId: chat.id }
+    })
+    const item = desktopItem(chat.id, 'desktop-control:1', body)
+    expect(state.wiring.agentChats.attention(folder)).toEqual([item])
+    expect(attentionPushes(state)).toEqual([{ type: 'attention', ...ref, items: [item] }])
+  })
+
+  it.each(PERSON_DESKTOP_ENDS)("the person's own end (%s) raises no notification and no needs-you item", reason => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    const ref = { folder, chatId: chat.id }
+    for (const phase of ['starting', 'active', 'ending', 'off'] as const) state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase, reason })
+    expect(state.notify).not.toHaveBeenCalled()
+    expect(state.wiring.agentChats.attention(folder)).toEqual([])
+    expect(attentionPushes(state)).toEqual([])
+  })
+})
+
+describe('agent chat wiring: a desktop-control end until control starts again (DM-1165 c2)', () => {
+  it('keeps the item until the chat starts control again, and a second end notifies again under its own key', () => {
+    const state = open(), chat = state.terminalChat(), folder = state.gui.repo
+    const ref = { folder, chatId: chat.id }
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'omp-exited' })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off' })
+    expect(state.wiring.agentChats.attention(folder)).toHaveLength(1)
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'starting' })
+    expect(state.wiring.agentChats.attention(folder)).toEqual([])
+    expect(attentionPushes(state).at(-1)).toEqual({ type: 'attention', ...ref, items: [] })
+    state.wiring.desktopControl({ ...ref, type: 'desktop_control', phase: 'off', reason: 'status-unconfirmed' })
+    expect(state.notify.mock.calls.map(([event]) => event.key)).toEqual([`desktop-control:${chat.id}:1`, `desktop-control:${chat.id}:2`])
+    expect(state.wiring.agentChats.attention(folder)).toEqual([desktopItem(chat.id, 'desktop-control:2', 'Desktop control ended: computer use was not confirmed')])
+  })
+
+  it('through the real notifier, gated by the desktop_control setting, on by default', () => {
+    const shown: string[] = []
+    class ShownNotification {
+      static isSupported(): boolean { return true }
+      constructor(readonly options: { title: string; body: string; silent: boolean }) {}
+      on(): this { return this }
+      show(): void { shown.push(`${this.options.title} | ${this.options.body}`) }
+    }
+    let settings = DEFAULT_NOTIFICATION_SETTINGS
+    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
+    const state = open(undefined, {}, { notify: event => notifier.notify(event) }), chat = state.terminalChat(), folder = state.gui.repo
+    const end = (): void => state.wiring.desktopControl({ folder, chatId: chat.id, type: 'desktop_control', phase: 'off', reason: 'hook-exited' })
+    end()
+    expect(shown).toEqual(['New chat: desktop control ended | Desktop control ended: the Escape hook exited'])
+    settings = { ...DEFAULT_NOTIFICATION_SETTINGS, events: { ...DEFAULT_NOTIFICATION_SETTINGS.events, desktop_control: false } }
+    end()
+    expect(shown).toHaveLength(1)
+    // The item stands whether or not the OS notification shows.
+    expect(state.wiring.agentChats.attention(folder)).toHaveLength(1)
   })
 })

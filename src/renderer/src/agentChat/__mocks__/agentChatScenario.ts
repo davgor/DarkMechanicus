@@ -1,4 +1,4 @@
-import type { AgentChatEvent, AgentChatSnapshot, AgentTodoPhase } from '../../../../shared/agents/agentChat'
+import type { AgentChatSnapshot, AgentTodoPhase, ChatEvent } from '../../../../shared/agents/agentChat'
 import type { Callsign } from '../../../../shared/agents/callsign'
 import type { ChatImageRef, ChatItem } from '../../../../shared/agents/chat'
 
@@ -104,7 +104,7 @@ type ScenarioName = 'empty' | 'streaming' | 'tool' | 'approval' | 'error' | 'tod
  * Snapshot arrays remain the transport contract, independent of the renderer's derived state. `staged` lists the refs
  * `stageImage` answers, one per pasted image, for the composer's image states.
  */
-export const agentChatScenarios: Record<ScenarioName, { snapshot: AgentChatSnapshot; events: AgentChatEvent[]; commit: AgentChatEvent[]; advanceMs?: number; staged?: ChatImageRef[] }> = {
+export const agentChatScenarios: Record<ScenarioName, { snapshot: AgentChatSnapshot; events: ChatEvent[]; commit: ChatEvent[]; advanceMs?: number; staged?: ChatImageRef[] }> = {
   empty: { snapshot: empty, events: [], commit: [] },
   images: { snapshot: { ...empty, items: conversation }, events: [], commit: [], staged: stagedImages },
   'image-result': { snapshot: { ...empty, status: 'idle', items: imageResultItems }, events: [], commit: [] },

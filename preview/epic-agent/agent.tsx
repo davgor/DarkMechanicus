@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import '../../src/renderer/src/jitlessZod'
 import '../../src/renderer/src/settings/settings.css'
-import type { AgentChatEvent, AgentChatSnapshot, AttentionItem, PendingPrompt } from '../../src/shared/agents/agentChat'
+import type { AgentChatSnapshot, AttentionItem, ChatEvent, PendingPrompt } from '../../src/shared/agents/agentChat'
 import { antigravityModelOptions, chatModelOptions, codexModelOptions, type ChatModelCatalog } from '../../src/shared/agents/models'
 import hostCatalog from '../../src/main/agentChat/__fixtures__/omp/models.json'
 import ompFormPrompts from '../../src/main/agentChat/__fixtures__/omp/ask_form_prompts.json'
@@ -17,6 +17,7 @@ import { AgentRolePicker } from '../../src/renderer/src/agentRoles/AgentRolePick
 import { ChatHeader } from '../../src/renderer/src/agents/ChatHeader'
 import { ChatRow } from '../../src/renderer/src/sidebar/ChatRow'
 import { AgentChat } from '../../src/renderer/src/agentChat/AgentChat'
+import { COMPOSER_RESIZE, MIN_HEIGHT } from '../../src/renderer/src/agentChat/ComposerResize'
 import { FirstPromptDialog } from '../../src/renderer/src/agents/ChatDialogs'
 import { agentChatScenarioClockStart, agentChatScenarios } from '../../src/renderer/src/agentChat/__mocks__/agentChatScenario'
 import { FakeAgentChat } from '../../src/renderer/src/__mocks__/fakeAgentChat'
@@ -34,7 +35,7 @@ import { EpicWorkspace } from '../../src/renderer/src/epic/EpicWorkspace'
 import { ViewMemoryContext, createViewMemory } from '../../src/renderer/src/epic/viewMemory'
 import { FakeBackend, deliveryScenario, scenario } from '../../src/renderer/src/epic/__mocks__/fakeBackend'
 import { fakeOrchestration } from '../../src/renderer/src/epic/__mocks__/fakeOrchestration'
-import { bundle, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
+import { bundle, checkpointView, condition, epicDetail, folder, runView, savedPlan, ticket } from '../../src/renderer/src/epic/__mocks__/fixtures'
 import { NotificationSettings } from '../../src/renderer/src/settings/NotificationSettings'
 import { AppearanceSettings } from '../../src/renderer/src/settings/AppearanceSettings'
 import { AppearanceProvider } from '../../src/renderer/src/settings/appearance'
@@ -42,6 +43,8 @@ import type { Backdrop } from '../../src/shared/desktop/appearanceSettings'
 import { browserScenarios, browserSites, type BrowserScenarioName } from '../../src/renderer/src/browser/__mocks__/browserScenario'
 import { isEmptySpace } from '../../src/renderer/src/antics/poke'
 import { createSeek, seekFrames } from '../../src/renderer/src/antics/__mocks__/anticsSeek'
+import { KanbanBoard } from '../../src/renderer/src/kanban/KanbanBoard'
+import { FakeBoard, cardSummary, cardView } from '../../src/renderer/src/kanban/__mocks__/fixtures'
 // After the components, as main.tsx imports it after App: the theme sheet's `.glass` then loads after the component
 // sheets, so the capture sees the cascade the app ships (DM-1188: a checked role card's ring hidden under `.glass`).
 import '../../src/renderer/src/styles.css'
@@ -57,7 +60,7 @@ declare global {
   interface Window { __errors: string[] }
 }
 
-type Mount = 'epic' | 'chat' | 'models' | 'codexModels' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine'
+type Mount = 'epic' | 'chat' | 'models' | 'codexModels' | 'composer' | 'settings' | 'appearance' | 'roles' | 'newChat' | 'newChatModel' | 'mail' | 'techmarine' | 'kanban'
 interface StateDef {
   mount: Mount
   /** Seeds the fakes before the page mounts. */
@@ -980,7 +983,7 @@ function actorVisibility(actor: HTMLElement, surface: Element): number {
 function floorAnchorObservations(stage: HTMLElement, floorLine: number | null): Record<string, unknown> {
   const surface = stage.parentElement!
   const outsideRail = (element: Element): boolean => element.closest('.rr, .agent-chat-rail') === null
-  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt, .todo-card')].filter(outsideRail)
+  const edges = [...surface.querySelectorAll('.chat-composer, .agent-prompt:not(.agent-question-layer > *), .todo-card')].filter(outsideRail)
   const pane = [...surface.querySelectorAll('.agent-chat-scroll')].find(outsideRail)?.getBoundingClientRect()
   const onFloor = (bottom: number): boolean => floorLine !== null && Math.abs(bottom - floorLine) <= 1
   const propTops = [...stage.querySelectorAll('.antics-prop:not([data-prop="ladder"])')].map((prop) => prop.getBoundingClientRect())
@@ -1438,7 +1441,7 @@ function seedMail(mail: FakeChatMail): void {
     })
   ])
 }
-const relay = (event: AgentChatEvent): AgentChatEvent => ({ ...event, folder: FOLDER.path, chatId: ORCHESTRATOR.id })
+const relay = (event: ChatEvent): ChatEvent => ({ ...event, folder: FOLDER.path, chatId: ORCHESTRATOR.id })
 
 // ---------------------------------------------------------------------------------------------- states
 
@@ -2364,6 +2367,91 @@ const deliveryStates: Record<string, StateDef> = {
   }
 }
 
+/** DM-1163: the controls' buttons before the push, captured once the screen shows them unlocked. */
+let unlockedButtons: { name: string | null; disabled: boolean }[] | null = null
+
+/**
+ * Reaches `base`, notes its controls unlocked, then pushes desktop control on as main does: a chat of this window active
+ * (`owner`), or another Dark Mechanicus window holding it (`elsewhere`); resolves once the lock note shows.
+ */
+function desktopLocked(base: StateDef, ready: () => Element | null, by: 'owner' | 'elsewhere' = 'owner'): StateDef {
+  return {
+    ...base,
+    reach: async (context) => {
+      await base.reach(context)
+      const controls = await until(ready, 'the human-only controls')
+      unlockedButtons = [...(controls.parentElement ?? controls).querySelectorAll<HTMLButtonElement>('button')]
+        .map((button) => ({ name: text(button), disabled: button.disabled }))
+      const api = window.dm.agentChat as FakeAgentChat
+      if (by === 'owner') api.emit({ folder: FOLDER.path, chatId: 'chat_desktop_owner', type: 'desktop_control', phase: 'active' })
+      else api.emit({ type: 'desktop_control_elsewhere', held: true })
+      const note = await until(() => $('.desktop-lock-note'), 'the desktop lock note')
+      note.scrollIntoView({ block: 'nearest' })
+    }
+  }
+}
+
+const REVIEW_CARD = cardView({
+  id: 'kc_review', key: 'DM-7', title: 'Sign in with SSO', lane: 'ready_for_review', openAttempt: { number: 1, state: 'submitted' },
+  body: 'Let a person sign in with the company SSO.',
+  acceptanceCriteria: [{ id: 'c1', text: 'Logs in with SSO' }, { id: 'c2', text: 'Shows an error when SSO is down' }]
+})
+
+/** The folder's Kanban board over a fake board, its Ready for review card's panel open. */
+function kanbanPage(): JSX.Element {
+  const dm = new FakeDm()
+  const board = new FakeBoard(dm)
+  const { id, key, title, lane, priority, updatedAt, playPending, openAttempt, kickBackCount, summary } = REVIEW_CARD
+  board.open.push(cardSummary({ id, key, title, lane, priority, updatedAt, playPending, openAttempt, kickBackCount, summary }))
+  dm.handlers.getKanbanCard = () => REVIEW_CARD
+  dm.handlers.listKanbanMessages = () => []
+  window.dm = dm
+  return <div className="preview-epic-agent">
+    <KanbanBoard folder={FOLDER} refreshToken={0} host={fakeOrchestration({ chats: [], agents: [], statuses: {} })} selectedCardId={REVIEW_CARD.id}
+      onCloseCard={() => undefined} />
+  </div>
+}
+
+/**
+ * DM-1163: every human-only control locked with its note while desktop control is on: the checkpoint gate's Approve and
+ * retries, a Ready for review card's Approve and Kick back, and a site card's Allow (Deny stays), the last also for an
+ * owner in another window.
+ */
+const desktopLockStates: Record<string, StateDef> = {
+  // Every gate met, so Approve is enabled until the push locks it.
+  'desktop-locked-checkpoint': desktopLocked({
+    mount: 'epic',
+    seed: (context) => {
+      context.backend = new FakeBackend(scenario({
+        saved: savedPlan(), run: runView({ state: 'awaiting_checkpoint' }),
+        checkpoint: checkpointView({ gatesMet: true, conditions: [condition('report_submitted', true), condition('approval', false)] })
+      }))
+    },
+    reach: async () => {
+      await clickWhenPresent(() => buttonNamed('Sprint report', $('[aria-label="Run"]') ?? document), 'the run bar’s Sprint report button')
+      await until(() => $('.cp-gate-actions button'), 'the checkpoint gate’s actions')
+    }
+  }, () => $('.cp-gate-actions button')),
+  'desktop-locked-kanban': desktopLocked({
+    mount: 'kanban',
+    reach: async () => { await until(() => buttonNamed('Approve'), 'the Ready for review card’s Approve') }
+  }, () => buttonNamed('Approve')),
+  'desktop-locked-origin': desktopLocked(browserStates['browser-origin'], () => $('.origin-prompt .agent-prompt-options button')),
+  'desktop-locked-elsewhere': desktopLocked(browserStates['browser-origin'], () => $('.origin-prompt .agent-prompt-options button'), 'elsewhere')
+}
+
+/** The lock notes on screen and the buttons beside each (its parent's), before and after the push (DM-1163). */
+function desktopLockObservations(): Record<string, unknown> | null {
+  if (unlockedButtons === null) return null
+  const notes = [...document.querySelectorAll<HTMLElement>('.desktop-lock-note')]
+  return {
+    notes: notes.map(text),
+    before: unlockedButtons,
+    after: notes.flatMap((note) => [...(note.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .map((button) => ({ name: text(button), disabled: button.disabled })))
+  }
+}
+
 const STATES: Record<string, StateDef> = {
   graph: { mount: 'epic', reach: reachGraph },
   'header-long': {
@@ -2594,6 +2682,41 @@ const STATES: Record<string, StateDef> = {
       await until(() => [...document.querySelectorAll('.chat-notice')].find((notice) => text(notice)?.startsWith('Moved to')) ?? null, 'the Moved to marker line')
     }
   },
+  // DM-1165: a Skitarii chat's header with desktop control Off, Starting, On (the light red badge and Stop) and Ended by a
+  // fail-closed end, from main's pushed state; and the chat rail's tree with the lock on the owner's root row.
+  'desktop-header-off': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'off' } } },
+    reach: async () => { await until(() => desktopToggle(), 'the Desktop control: Off toggle') }
+  },
+  'desktop-header-starting': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'starting' } } },
+    reach: async () => { await until(() => text($('.agent-chat-desktop-note')) === 'Starting desktop control', 'Starting desktop control') }
+  },
+  'desktop-header-on': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'active' } } },
+    reach: async () => { await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge') }
+  },
+  'desktop-header-ended': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.images.snapshot, desktopControl: 'active' } } },
+    reach: async (context) => {
+      await until(() => $('.agent-chat-desktop-badge'), 'the Desktop control on badge')
+      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'ending', reason: 'hook-exited' })
+      context.chatApi.emit({ folder: null, chatId: 'fixture-chat', type: 'desktop_control', phase: 'off', reason: 'hook-exited', overlayClosedMs: 9, treeExitedMs: 104 })
+      await until(() => $('.agent-chat-desktop-ended') && desktopToggle(), 'the Ended line and the toggle back')
+    }
+  },
+  'desktop-tree-lock': {
+    mount: 'models',
+    seed: (context) => { context.chatApi.snapshotResult = { ok: true, data: { ...scenarios.tree.snapshot, desktopControl: 'active' } } },
+    reach: async () => {
+      await clickWhenPresent(() => $('.agent-chat-agents'), 'the Agents button')
+      await until(() => $('.at-desktop-lock'), 'the lock on the root row')
+    }
+  },
   // The run's Magos as a Skitarii chat in the epic Agent tab: its model menu open upward with More models expanded,
   // bounded inside the scrolling stage above the chip.
   'model-picker-epic': {
@@ -2749,7 +2872,8 @@ const STATES: Record<string, StateDef> = {
     }
   },
   ...deliveryStates,
-  ...browserStates
+  ...browserStates,
+  ...desktopLockStates
 }
 
 // ---------------------------------------------------------------------------------------------- observations
@@ -2856,12 +2980,12 @@ function questionLayout(form: HTMLElement, checkedRows: HTMLElement[]): Record<s
 }
 
 /**
- * The prompt card docked under the transcript (DM-1064), whatever it asks: its kind (`approval`, `single`, `multi` or
+ * The chat's prompt card, docked or floating: its kind (`approval`, `single`, `multi` or
  * `form`), its height, whether its answer is in view in the card and the window (Submit, or every answer button of an
  * approval), the transcript's height beside it against its declared minimum, and the window's size; null without one.
  */
 function dockedCardObservations(): Record<string, unknown> | null {
-  const card = $('.agent-chat-main > .agent-prompt[role="alertdialog"]')
+  const card = $('.agent-chat-main .agent-prompt[role="alertdialog"]')
   if (card === null) return null
   const answers = [...card.querySelectorAll<HTMLElement>('button[type="submit"], .agent-prompt-options > button')]
   const kind = card.classList.contains('agent-prompt-multi-card') ? 'multi' : card.classList.contains('agent-prompt-form-card') ? 'form'
@@ -3161,6 +3285,7 @@ function composerObservations(): Record<string, unknown>[] {
       sendEnabled: form.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled === false,
       stop: shape(form.querySelector<HTMLElement>('button[aria-label="Stop"]')),
       attach: shape(form.querySelector<HTMLElement>('.chat-composer-row > button[aria-label="Attach images"]:first-child')),
+      resizeHandles: [...form.querySelectorAll<HTMLElement>(':scope > .edge-resize[role="separator"]')].map((handle) => handle.getAttribute('aria-label')),
       images: imageChipObservations(form, input)
     }
   })
@@ -3520,6 +3645,39 @@ function codexObservations(): Record<string, unknown> | null {
   }
 }
 
+/** The header's Desktop control toggle, while it is off. */
+const desktopToggle = (): HTMLElement | null =>
+  [...document.querySelectorAll<HTMLElement>('.agent-chat-header button')].find((button) => text(button) === 'Desktop control: Off') ?? null
+
+/**
+ * The chat header's desktop control (DM-1165): the toggle, the badge (its text, role and the WCAG contrast of its text on
+ * its fill, with the fill's alpha: an opaque fill keeps that contrast over any glass or backdrop behind the header), Stop,
+ * the Starting/Ending note and the Ended line, and the tree rows that carry the lock; null with none of them.
+ */
+function desktopObservations(): Record<string, unknown> | null {
+  const header = $('.agent-chat-header')
+  const badge = $('.agent-chat-desktop-badge')
+  const locks = [...document.querySelectorAll<HTMLElement>('.at-desktop-lock')]
+  if (header === null || ($('.agent-chat-desktop') === null && locks.length === 0)) return null
+  const toggle = desktopToggle()
+  return {
+    toggle: toggle === null ? null : { text: text(toggle), pressed: toggle.getAttribute('aria-pressed') },
+    badge: badge === null ? null : { text: text(badge), role: badge.getAttribute('role'), ...badgeLegibility(badge) },
+    stop: [...header.querySelectorAll('button')].some((button) => text(button) === 'Stop desktop control'),
+    note: text($('.agent-chat-desktop-note')),
+    ended: text($('.agent-chat-desktop-ended')),
+    locks: locks.map((lock) => ({ row: lock.closest('[role="treeitem"]')?.getAttribute('aria-label') ?? null, name: lock.getAttribute('aria-label') }))
+  }
+}
+
+/** The badge's fill alpha and the WCAG contrast of its text on that fill, to two decimals. */
+function badgeLegibility(badge: HTMLElement): { fillAlpha: number; contrast: number } {
+  const style = getComputedStyle(badge)
+  const fill = rgbaOf(style.backgroundColor)
+  const [light, dark] = [luminance(rgbaOf(style.color)), luminance(fill)].sort((x, y) => y - x)
+  return { fillAlpha: fill.a, contrast: Math.round((light + 0.05) / (dark + 0.05) * 100) / 100 }
+}
+
 /** A start surface's Model field (`CatalogModelChoice`): its label, the dialog it is in (null outside one) and its hint. */
 function modelChoiceObservations(): Record<string, unknown> | null {
   const field = $('[role="dialog"] .model-choice') ?? $('.model-choice')
@@ -3633,6 +3791,14 @@ function anticsSurfaceObservations(): Record<string, unknown> {
     poke: pokeObservations(), backdrop: backdropObservations(), seekFrames: parked === null ? null : parked.frames, anchorDock }
 }
 
+/** The composer's host chips and the chat header's desktop control: models, modes, moves and the locks. */
+function hostObservations(): Record<string, unknown> {
+  return {
+    modelPicker: modelPickerObservations(), modeChip: modeChipObservations(), codex: codexObservations(), hostChanges: hostChangeLines(),
+    desktop: desktopObservations(), desktopLock: desktopLockObservations(), modelChoice: modelChoiceObservations()
+  }
+}
+
 function observe(state: string, context: Seeded | null): Record<string, unknown> {
   const view = $('[role="group"][aria-label="View"]')
   const agentLabel = $('.ew-toggle-agent strong')
@@ -3675,8 +3841,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     workedFor: workedForObservations(),
     chatImages: chatImageObservations(),
     evidence: evidenceObservations(context),
-    modelPicker: modelPickerObservations(), modeChip: modeChipObservations(), codex: codexObservations(), hostChanges: hostChangeLines(),
-    modelChoice: modelChoiceObservations(),
+    ...hostObservations(),
     ...deliveryObservations(),
     ...polishObservations(),
     browserPanel: browserObservations(), dialog: dialogObservations(), appearance: appearanceObservations(),
@@ -3772,7 +3937,7 @@ function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatI
   if (mount === 'newChat' || mount === 'newChatModel') return newChatDialog(mount, context)
   if (mount === 'settings' || mount === 'appearance') return settingsPage(mount, context)
   const clock: Clock = context.clock
-  const page = { chat: folderChat, models: folderChat, codexModels: folderChat, mail: mailChat, techmarine: techmarinePage }[mount as string]
+  const page = { chat: folderChat, models: folderChat, codexModels: folderChat, mail: mailChat, techmarine: techmarinePage, kanban: kanbanPage }[mount as string]
   if (page !== undefined) return page(context, mount === 'models' ? 'omp' : mount === 'codexModels' ? 'codex' : null, definition)
   if (mount === 'composer') {
     const dm = new FakeDm()
@@ -3839,7 +4004,9 @@ const SIZED_STATES: Record<string, true> = {
   'model-menu-two-hosts': true, 'model-menu-move-disabled': true, 'transcript-host-change': true,
   'antics-floor-anchor': true, 'antics-floor-anchor-epic': true, 'antics-floor-anchor-docked': true, 'antics-floor-anchor-docked-epic': true,
   'codex-model-picker': true, 'codex-model-chosen': true, 'codex-transcript': true, 'codex-approval': true, 'codex-question': true,
-  'summoned-agent-tree': true, 'summoned-agent-open': true
+  'summoned-agent-tree': true, 'summoned-agent-open': true,
+  'desktop-header-off': true, 'desktop-header-starting': true, 'desktop-header-on': true, 'desktop-header-ended': true, 'desktop-tree-lock': true,
+  'desktop-locked-checkpoint': true, 'desktop-locked-kanban': true, 'desktop-locked-origin': true, 'desktop-locked-elsewhere': true
 }
 
 /** The definition a `?state=` names: a sized state's is its unsized one's. */
@@ -3848,11 +4015,29 @@ function definitionOf(state: string): StateDef | undefined {
   return base === state || SIZED_STATES[base] === true ? STATES[base] : undefined
 }
 
+/**
+ * The states laid out for the room a one-line composer leaves in their window, which open with the person's composer
+ * dragged to one line (DM-1250's stored size, `MIN_HEIGHT`). DM-1250 made the composer a fixed, person-resizable three
+ * lines, 42 px taller than the one-line composer these states were drawn for. At 1024x768 that closes the epic Agent
+ * tab's floor band (the band never squeezes the transcript under `MIN_TRANSCRIPT`), so no dooder or bubble stands in
+ * it; it squeezes a docked form or multi-select card to the transcript's minimum, so its checked defaults scroll out of
+ * view; and it lowers the Browser rail's narrow stage until the catwalk's cogitator no longer clears the floor
+ * stations. The default three-line composer at those windows stays captured by every other state (`antics-epic-1024`
+ * with its band closed, the question cards' fields scrolling with Submit in view, `question-html-form-1024`).
+ */
+const ONE_LINE_COMPOSER_STATES: Record<string, true> = {
+  'antics-bubble-epic-1024': true, 'antics-bubble-behind-pane-epic-1024': true, 'antics-floor-anchor-epic-1024': true,
+  'antics-techmarine-lead-1024': true, 'antics-techmarine-repairing-1024': true, 'antics-techmarine-fixed-1024': true,
+  'question-multi': true, 'question-form-1024': true, 'browser-origin-1024': true, 'browser-origin-page-1024': true,
+  'browser-origin-person-1024': true
+}
+
 async function main(): Promise<void> {
   // One Electron profile serves every state: no rail, card or view memory may carry over from the previous one.
   window.localStorage.clear()
-  measureFrames()
   const state = new URLSearchParams(window.location.search).get('state') ?? ''
+  if (ONE_LINE_COMPOSER_STATES[state] === true) window.localStorage.setItem(COMPOSER_RESIZE.key, JSON.stringify({ height: MIN_HEIGHT, width: null }))
+  measureFrames()
   const definition = definitionOf(state)
   if (definition === undefined) {
     window.__errors.push(`Unknown state "${state}"`)

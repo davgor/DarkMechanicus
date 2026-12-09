@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
+import type { DmApi } from '../../../shared/desktop/api'
 import type { PendingPrompt } from '../../../shared/agents/agentChat'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { AgentChat } from './AgentChat'
 import { PendingPromptCard } from './PendingPromptCard'
+import { DESKTOP_LOCK_NOTE } from './useDesktopControlOwners'
 
 const ref = { folder: null, chatId: 'prompt-chat' }
 const approval: PendingPrompt = {
@@ -68,6 +70,32 @@ it('offers allow for this chat only when supplied and uses the Magos heading', a
 it('heads a tooling repair chat\'s own request with the Techmarine callsign', async () => {
   await mount({ ...approval, threadId: null, callsign: { role: 'Techmarine', ticketKey: null, ordinal: null, purpose: null, ticketVerified: false } })
   expect(screen.getByRole('alertdialog', { name: 'Techmarine wants to run: npm test' })).toBeTruthy()
+})
+
+it('locks every Allow with the note while desktop control is on, in another chat and in the owner chat itself, keeping Deny (dc-lock-ui)', async () => {
+  const api = new FakeAgentChat()
+  window.dm = { agentChat: api } as Pick<DmApi, 'agentChat'> as DmApi
+  try {
+    api.snapshotResult = { ok: true, data: { items: [], status: 'idle', pending: { ...approval, options: [...approval.options, { id: 'allow_chat', label: 'Allow for this chat' }] }, queued: 0, surface: 'gui', todos: [] } }
+    render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} />)
+    await settle()
+    const card = screen.getByRole('alertdialog')
+    const states = (): boolean[] => ['Allow once', 'Allow for this chat', 'Deny'].map((name) => (within(card).getByRole('button', { name }) as HTMLButtonElement).disabled)
+    const pushed = (chatId: string, phase: 'active' | 'off'): void => act(() => api.emit({ type: 'desktop_control', folder: null, chatId, phase }))
+    expect(states()).toEqual([false, false, false])
+    pushed('other-chat', 'active')
+    expect(states()).toEqual([true, true, false])
+    expect(within(card).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    pushed('other-chat', 'off')
+    pushed(ref.chatId, 'active')
+    expect(states()).toEqual([true, true, false])
+    expect(within(card).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    pushed(ref.chatId, 'off')
+    expect(states()).toEqual([false, false, false])
+    expect(within(card).queryByRole('note')).toBeNull()
+  } finally {
+    window.dm = undefined as unknown as DmApi
+  }
 })
 
 it('uses the unknown agent fallback, and deciding does not disable human answers', async () => {

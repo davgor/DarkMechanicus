@@ -1,3 +1,38 @@
+/* Gradient keeps the normal dock. On Antics the question (including its answered notice) floats
+   in the chat column, not over a rail. Only the card itself intercepts pointer events. */
+.agent-question-layer {
+  display: contents;
+}
+
+[data-backdrop='antics'] .agent-chat-main {
+  position: relative;
+}
+
+[data-backdrop='antics'] .agent-question-layer {
+  --glass-bg: var(--glass-bg-strong);
+  position: absolute;
+  z-index: 2;
+  inset: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+[data-backdrop='antics'] .agent-question-layer > .agent-prompt {
+  box-sizing: border-box;
+  width: min(100%, 760px);
+  max-height: 75%;
+  margin: 0;
+  pointer-events: auto;
+}
+
+[data-backdrop='antics'] .agent-question-layer > .agent-prompt-notice {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--glass-bg-strong);
+}
+
 /*
  * A docked card yields to the transcript's minimum height (`--agent-transcript-min`, agentChat.css; DM-1064): it is a
  * column that shrinks below its content while its heading and answer row keep their size; only its notes
@@ -132,8 +167,14 @@
   margin: 0 0 4px;
 }
 
-/* A form's text above its fields (an OMP form's paragraphs and lists) scrolls on its own, so the fields and Submit keep their room. */
+/*
+ * A form's text above its fields (an OMP form's paragraphs and lists) scrolls on its own, so the fields and Submit keep
+ * their room: at most three lines, and on a card squeezed to its transcript's minimum it yields first (its shrink far
+ * outweighs the form's), down to nothing, so the heading and Submit stay whole.
+ */
 .agent-prompt-form-card > .agent-prompt-detail {
+  flex: 0 1000 auto;
+  min-height: 0;
   max-height: 3lh;
   overflow: auto;
 }

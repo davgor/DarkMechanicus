@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import type { AgentAuthStatus } from '../../../shared/desktop/api'
@@ -7,6 +7,7 @@ import type { KanbanAttemptView, KanbanCardView, KanbanMessageView } from '../..
 import { FakeDm } from '../__mocks__/fakeDm'
 import { agentView, chatRecord, folderView } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
+import { DESKTOP_LOCK_NOTE } from '../agentChat/useDesktopControlOwners'
 import type { OrchestrationHost } from '../epic/orchestration'
 import { fakeOrchestration } from '../epic/__mocks__/fakeOrchestration'
 import { FakeBoard, cardSummary, cardView } from './__mocks__/fixtures'
@@ -303,6 +304,67 @@ describe('KanbanCardPanel review actions', () => {
     expect(screen.queryByRole('button', { name: /^DM-7/ })).toBeNull()
   })
 
+})
+
+const disabled = (scope: HTMLElement, name: string): boolean => (within(scope).getByRole('button', { name }) as HTMLButtonElement).disabled
+const control = (phase: 'active' | 'off'): void => act(() => dm.agentChat.emit({ type: 'desktop_control', folder: '/a', chatId: 'chat_owner', phase }))
+
+describe('KanbanCardPanel while desktop control is on (dc-lock-ui)', () => {
+  it('locks Approve and Kick back with the note, and lifts them when control ends', async () => {
+    seed(reviewCard())
+    await showBoard()
+    const panel = await openCard('DM-7')
+    control('active')
+    expect([disabled(panel, 'Approve'), disabled(panel, 'Kick back')]).toEqual([true, true])
+    expect(within(panel).getAllByRole('note').map((note) => note.textContent)).toContain(DESKTOP_LOCK_NOTE)
+    control('off')
+    expect([disabled(panel, 'Approve'), disabled(panel, 'Kick back')]).toEqual([false, false])
+    expect(within(panel).queryAllByRole('note').map((note) => note.textContent)).not.toContain(DESKTOP_LOCK_NOTE)
+  })
+
+  it("locks Delete… and Play's Start with the note, and lifts them when control ends", async () => {
+    seed(cardView({ id: 'kc_a', key: 'DM-7', title: 'Fix login' }))
+    await showBoard()
+    const panel = await openCard('DM-7')
+    control('active')
+    expect(disabled(panel, 'Delete…')).toBe(true)
+    fireEvent.click(within(panel).getByRole('button', { name: 'Play' }))
+    await settle()
+    const dialog = screen.getByRole('dialog')
+    expect(disabled(dialog, 'Start')).toBe(true)
+    expect(within(dialog).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    expect(disabled(dialog, 'Cancel')).toBe(false)
+    control('off')
+    expect([disabled(panel, 'Delete…'), disabled(dialog, 'Start')]).toEqual([false, false])
+  })
+})
+
+describe('KanbanCardPanel confirm steps while desktop control is on (dc-lock-ui)', () => {
+  it("locks the confirm dialog's Delete card with the note, keeping Keep, and lifts it when control ends", async () => {
+    seed(cardView({ id: 'kc_a', key: 'DM-7', title: 'Fix login' }))
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Delete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete DM-7' })
+    control('active')
+    expect([disabled(dialog, 'Delete card'), disabled(dialog, 'Keep')]).toEqual([true, false])
+    expect(within(dialog).getByRole('note').textContent).toBe(DESKTOP_LOCK_NOTE)
+    control('off')
+    expect(disabled(dialog, 'Delete card')).toBe(false)
+    expect(within(dialog).queryByRole('note')).toBeNull()
+  })
+
+  it('locks Send kick back with a comment typed, keeping Cancel, and lifts it when control ends', async () => {
+    seed(reviewCard())
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Kick back' }))
+    fireEvent.change(within(panel).getByLabelText('Kick-back comment'), { target: { value: 'Handle the timeout.' } })
+    control('active')
+    expect([disabled(panel, 'Send kick back'), disabled(panel, 'Cancel')]).toEqual([true, false])
+    control('off')
+    expect(disabled(panel, 'Send kick back')).toBe(false)
+  })
 })
 
 describe('KanbanCardPanel kick back', () => {

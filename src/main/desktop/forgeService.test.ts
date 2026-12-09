@@ -691,12 +691,12 @@ it('after a restart shows a member with a validated local import as ready and sy
     expect(await call('memberStatus', world, member)).toMatchObject({ readiness: 'preparing', syncing: true })
     // Owner work runs in order, so this answer follows the service's own validated-import check.
     expect(await pool.get(member).call('hasValidatedCache')).toBe(true)
-    expect(await call('memberStatus', world, member)).toEqual({ readiness: 'ready', syncing: true, error: null })
+    expect(await call('memberStatus', world, member)).toEqual({ readiness: 'ready', syncing: true, error: null, warning: null })
     expect(intercept).toHaveBeenCalledTimes(2)
     release()
     await held
     await new Promise(resolve => setImmediate(resolve))
-    expect(await call('memberStatus', world, member)).toEqual({ readiness: 'ready', syncing: false, error: null })
+    expect(await call('memberStatus', world, member)).toEqual({ readiness: 'ready', syncing: false, error: null, warning: null })
   } finally {
     release()
     intercept.mockRestore()
@@ -755,7 +755,7 @@ it.each([
     expect(await call('memberStatus', world, member)).toMatchObject({ readiness: 'preparing', syncing: true })
     expect((await attempted)?.result.rejected.length).toBeGreaterThan(0)
     await Promise.resolve()
-    expect(await call('memberStatus', world, member)).toMatchObject({ readiness, error: 'Ticket records need reconciliation.' })
+    expect(await call('memberStatus', world, member)).toMatchObject({ readiness, error: expect.stringMatching(/^Ticket records need reconciliation:\nCachedMember: \.darkmechanicus\/kanban\/\S+: \S/) })
     if (!cached) {
       await pool.close(member)
       registry.untrack(world)
@@ -764,7 +764,7 @@ it.each([
       expect(await call('memberStatus', world, member)).toMatchObject({ readiness: 'preparing', syncing: true })
       expect((await attempted)?.hasLocalCache).toBe(false)
       await Promise.resolve()
-      expect(await call('memberStatus', world, member)).toMatchObject({ readiness: 'preparing', error: 'Ticket records need reconciliation.' })
+      expect(await call('memberStatus', world, member)).toMatchObject({ readiness: 'preparing', error: expect.stringMatching(/^Ticket records need reconciliation:\nCachedMember: \.darkmechanicus\/kanban\/\S+: \S/) })
     }
   } finally { read.mockRestore(); await close() }
 })

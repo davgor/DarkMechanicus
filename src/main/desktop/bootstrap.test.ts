@@ -27,6 +27,24 @@ import { windowsCommandLine } from '../terminals/windowsCommandLine'
 import { bridgeFixture, cleanup, data, desktop, logged, postedNames, TestMessagePort, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { createAgentRegistry } from './agentRegistry'
 import { openAppDatabase } from './appDatabase'
+import type * as RestartResumeModule from '../agentChat/restartResume'
+import type * as RepairResumeModule from '../agents/repairResume'
+import type * as ScreensModule from '../desktopControl/desktopScreens'
+
+/** The startup order of the screenshot sweep and the two chat resumes (DM-1166: the sweep runs before any chat launches). */
+const startOrder = vi.hoisted(() => [] as string[])
+vi.mock('../desktopControl/desktopScreens', async (original) => {
+  const real = await original<typeof ScreensModule>()
+  return { ...real, sweepComputerFolders: (...args: Parameters<typeof real.sweepComputerFolders>) => { startOrder.push('sweep'); real.sweepComputerFolders(...args) } }
+})
+vi.mock('../agentChat/restartResume', async (original) => {
+  const real = await original<typeof RestartResumeModule>()
+  return { ...real, resumeAfterRestart: (...args: Parameters<typeof real.resumeAfterRestart>) => { startOrder.push('restart'); return real.resumeAfterRestart(...args) } }
+})
+vi.mock('../agents/repairResume', async (original) => {
+  const real = await original<typeof RepairResumeModule>()
+  return { ...real, resumeOpenRepairs: (...args: Parameters<typeof real.resumeOpenRepairs>) => { startOrder.push('repair'); return real.resumeOpenRepairs(...args) } }
+})
 
 it('admits a desktop owner only for project work, serves its image, and retires it before finishing shutdown', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -215,7 +233,7 @@ it('broadcasts local Forge readiness only to live windows and removes the member
   expect(desktop.closedWindowSend).not.toHaveBeenCalled()
 
   expect(await f.invoke('dm:untrackFolder', world)).toEqual([])
-  expect(await f.invoke('forge:memberStatus', world, member)).toEqual({ readiness: 'removed', syncing: false, error: null })
+  expect(await f.invoke('forge:memberStatus', world, member)).toEqual({ readiness: 'removed', syncing: false, error: null, warning: null })
   expect(f.owners[0]?.killed).toBe(true)
 })
 
@@ -304,6 +322,26 @@ it('a start after an update consumes the marker and skips a chat of an untracked
   } })
   expect(existsSync(join(desktop.userData, 'agents', 'restart-resume.json'))).toBe(false)
   await vi.waitFor(() => expect(logged.warn).toContainEqual(['Restart resume skipped chat magos-1: its folder is no longer tracked.']))
+})
+
+it('a start after a crash removes every chat\'s leftover computer folder before any chat launches, keeping the chats\' other files (DM-1166)', async () => {
+  const chats = ['chat_a', 'chat_b']
+  startOrder.length = 0
+  await bridgeFixture({ seed: userData => {
+    for (const chatId of chats) {
+      const computer = join(userData, 'agents', 'omp', chatId, 'computer')
+      mkdirSync(computer, { recursive: true })
+      writeFileSync(join(computer, 'omp-computer-1.png'), pngBytes(4, 4, 1))
+      writeFileSync(join(computer, 'omp-computer-2.png'), pngBytes(4, 4, 2))
+      writeFileSync(join(userData, 'agents', 'omp', chatId, 'config.yml'), 'computer:\n  enabled: true\n')
+    }
+  } })
+  for (const chatId of chats) {
+    expect(existsSync(join(desktop.userData, 'agents', 'omp', chatId, 'computer'))).toBe(false)
+    expect(readFileSync(join(desktop.userData, 'agents', 'omp', chatId, 'config.yml'), 'utf8')).toBe('computer:\n  enabled: true\n')
+  }
+  // The sweep ran before the restart resume and the repair resume could launch any chat.
+  expect(startOrder).toEqual(['sweep', 'restart', 'repair'])
 })
 
 /** Leaves an open learning integration this machine owns in the project's database, as an interrupted approval does. */
@@ -468,6 +506,63 @@ it('requires native consent to loosen approvals and persists only the confirmed 
   const restarted = await bridgeFixture({ home: f.root })
   expect(await data(restarted.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(approved)
   expect(restarted.owners).toHaveLength(0)
+})
+
+// Desktop control and its machine-wide owner exist on Windows only; elsewhere nothing is ever locked.
+it.runIf(process.platform === 'win32')('while another window holds desktop control, refuses every native confirmation without a dialog and every human-only command', async () => {
+  const f = await bridgeFixture()
+  const tighter = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, enabled: false } }
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', tighter))).toEqual(tighter)
+  desktop.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [process.execPath] })
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+  const custom = await f.invoke<AgentFindResult>('agents:addCustom', { name: 'Local test agent', args: [] })
+  if (custom.outcome !== 'connected') throw new Error('Expected a connected custom CLI')
+  desktop.showMessageBox.mockClear()
+  expect(f.bridge.locked()).toBe(false)
+
+  desktop.machineHeld.mockReturnValue(true)
+  expect(f.bridge.locked()).toBe(true)
+  expect(await f.invoke('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS)).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:getNotifications'))).toEqual(tighter)
+  // Refused before the folder is even looked up.
+  expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'desktop_control_active' } })
+  // A live focused window would show each dialog, and a dialog shown here would decline: only the lock answers no.
+  const window = { isDestroyed: () => false }
+  desktop.getFocusedWindow.mockReturnValue(window)
+  desktop.showMessageBox.mockResolvedValue({ response: -1, checkboxChecked: false })
+  desktop.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [process.execPath] })
+  expect(await f.invoke('agents:addCustom', { name: 'Another agent', args: [] })).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:updateCustom', { id: custom.agent.id, name: 'Renamed agent', args: ['--loose'], repick: false })).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:download', 'claude')).toEqual({ outcome: 'cancelled' })
+  expect(await f.invoke('agents:list')).toEqual([custom.agent])
+  expect(desktop.showMessageBox).not.toHaveBeenCalled()
+
+  // That window's owner process exited and released the mutex: the confirmation asks again.
+  desktop.machineHeld.mockReturnValue(false)
+  expect(f.bridge.locked()).toBe(false)
+  desktop.showMessageBox.mockResolvedValueOnce({ response: 1 })
+  expect(await data(f.invoke<CommandResult<NotificationSettings>>('settings:setNotifications', DEFAULT_NOTIFICATION_SETTINGS))).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  expect(desktop.showMessageBox).toHaveBeenLastCalledWith(window, expect.objectContaining({ title: 'Loosen approval settings?' }))
+  expect(await f.invoke('agents:updateCustom', { id: custom.agent.id, name: 'Renamed agent', args: ['--loose'], repick: false })).toEqual({ outcome: 'cancelled' })
+  expect(desktop.showMessageBox).toHaveBeenCalledTimes(2)
+  expect(await f.invoke('dm:command', join(f.root, 'not-tracked'), 'approveAndAdvance', {})).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+})
+
+it.runIf(process.platform === 'win32')('settles the desktop lock only once the mutex probe first reports, reading free after it and locked before it', async () => {
+  let report!: () => void
+  desktop.machineFirstReport.mockReturnValue(new Promise<void>((resolve) => { report = resolve }))
+  desktop.machineHeld.mockReturnValue(true)
+  const f = await bridgeFixture()
+  let settled = false
+  void f.bridge.lockSettled().then(() => { settled = true })
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve()
+  expect([settled, f.bridge.locked()]).toEqual([false, true])
+
+  desktop.machineHeld.mockReturnValue(false)
+  report()
+  await f.bridge.lockSettled()
+  expect([settled, f.bridge.locked()]).toEqual([true, false])
 })
 
 it('selects the source checkout only via the native picker, then reports when the persisted location disappears', async () => {

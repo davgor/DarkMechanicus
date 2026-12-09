@@ -3,11 +3,68 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { removeScratch } from '../../test/removeScratch'
-import { compareVersions, restartResumeText, takeRestartMarker, writeRestartMarker, type RestartMarker } from './restartResume'
+import { SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
+import { ompFilePaths } from '../terminals/ompSession'
+import { agentChatRig } from './__mocks__/agentChatRig'
+import { createAgentChatSessions } from './agentChatSessions'
+import { compareVersions, restartMarkerHook, restartResumeText, resumeAfterRestart, takeRestartMarker, writeRestartMarker, type RestartMarker } from './restartResume'
 
 const NOW = Date.parse('2026-11-26T05:00:00.000Z')
 const roots: string[] = []
-afterEach(() => { while (roots.length) removeScratch(roots.pop()!) })
+const cleanups: Array<() => Promise<void>> = []
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!()
+  while (roots.length) removeScratch(roots.pop()!)
+})
+
+/** Real child processes report over stdout and exit, which a fake clock cannot advance: poll the condition, bounded. */
+async function eventually(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for the condition.')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+describe('restart resume of a Magos that held desktop control (DM-1156)', () => {
+  it('relaunches its same session with the default overlay, no owner and the toggle Off', async () => {
+    const r = agentChatRig('omp')
+    cleanups.push(() => r.cleanup())
+    const chat = r.store.createChat({ folder: r.repo, agent: 'omp', model: null, role: 'orchestrator', allowSave: false, surface: 'gui', runId: 'rn_restart', firstPrompt: 'Run the epic.' })
+    await r.sessions.start(chat)
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && r.store.getChat(chat)!.sessionId !== null)
+    const session = r.store.getChat(chat)!.sessionId!
+    const before = desktopControlRig(r, r.sessions)
+    expect(await before.control.set(SENDER, chat, true)).toEqual({ phase: 'active' })
+    const overlay = ompFilePaths(r.userData, chat.id).config
+    expect(readFileSync(overlay, 'utf8')).toContain('computer:\n  enabled: true\n')
+
+    // Restart now: the marker lists the live Magos by its reference only; nothing names its desktop control.
+    const file = join(r.userData, 'agents', 'restart-resume.json')
+    restartMarkerHook({ file, version: () => '1.0.0', now: () => new Date(), folders: () => [r.repo], store: r.store, live: ref => r.sessions.isLive(ref), log: { info: () => {}, warn: () => {} } })()
+    expect(JSON.parse(readFileSync(file, 'utf8')).chats).toEqual([{ folder: chat.folder, chatId: chat.id }])
+    expect(readFileSync(file, 'utf8')).not.toMatch(/computer|desktop/i)
+    expect(JSON.stringify(r.store.getChat(chat))).not.toMatch(/computer|desktop/i)
+    await before.dispose()
+    await r.sessions.dispose()
+
+    // The next app: a new GUI manager and desktop control over the same stores.
+    const sessions = createAgentChatSessions(r.deps)
+    cleanups.push(() => sessions.dispose())
+    const after = desktopControlRig(r, sessions)
+    cleanups.push(() => after.dispose())
+    await resumeAfterRestart({ file, version: '1.1.0', now: Date.now(), trackedFolder: folder => folder, store: r.store, runActive: async () => true, sessions,
+      log: { info: () => {}, warn: (line: string) => { throw new Error(line) } } })
+    await eventually(() => sessions.snapshot(chat).status === 'idle')
+    const launches = readFileSync(r.env.FAKE_AGENT_LOG!, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line)).filter(row => row.mode === 'omp')
+    expect(launches).toHaveLength(3)
+    expect(launches[2]!.argv.slice(-2)).toEqual(['--resume', session])
+    expect(readFileSync(overlay, 'utf8')).not.toContain('computer:')
+    expect(after.control.owner()).toBeNull()
+    expect(after.control.phaseOf(chat.id)).toBe('off')
+    expect(after.hooks).toEqual([])
+  })
+})
 
 function markerFile(): string {
   const root = mkdtempSync(join(tmpdir(), 'dm restart resume '))

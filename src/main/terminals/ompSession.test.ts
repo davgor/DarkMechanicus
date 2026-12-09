@@ -102,6 +102,37 @@ describe('writeOmpFiles', () => {
   })
 })
 
+describe('writeOmpFiles: the desktop-control computer overlay', () => {
+  const COMPUTER_BLOCK = 'computer:\n  enabled: true\n  display: all\n'
+
+  it.each(['worker', 'orchestrator'] as const)('appends exactly the computer block for a %s desktop-control launch, never tools.approval, and makes its temp folder', async (role) => {
+    const tempDir = join(root, 'agents', 'omp', CHAT, 'computer')
+    const plain = readFileSync((await writeOmpFiles(root, CHAT, { fresh: false, role })).config, 'utf8')
+    const files = await writeOmpFiles(root, CHAT, { fresh: false, role, computer: { tempDir } })
+    const text = readFileSync(files.config, 'utf8')
+
+    expect(text).toBe(plain + COMPUTER_BLOCK)
+    // The fake persona's config reader matches the bare `enabled: true` line under `computer:`.
+    expect(text).toMatch(/^computer:\n {2}enabled: true$/m)
+    expect(parse(text)).toMatchObject({ computer: { enabled: true, display: 'all' } })
+    expect(text).not.toMatch(/approval/)
+    expect(parse(text).tools).toBeUndefined()
+    expect(readdirSync(tempDir)).toEqual([])
+  })
+
+  it('writes no computer key on a start without it, even when the previous overlay had one (resume after control ends)', async () => {
+    const tempDir = join(root, 'agents', 'omp', CHAT, 'computer')
+    const files = await writeOmpFiles(root, CHAT, { fresh: false, role: 'worker', computer: { tempDir } })
+    expect(readFileSync(files.config, 'utf8')).toContain('computer:')
+
+    await writeOmpFiles(root, CHAT, { fresh: false, role: 'worker' })
+    const text = readFileSync(files.config, 'utf8')
+    expect(text).toBe(OMP_CONFIG_OVERLAY)
+    expect(text).not.toMatch(/^computer:/m)
+    expect(parse(text).computer).toBeUndefined()
+  })
+})
+
 describe('removeOmpFolder', () => {
   const OTHER = 'ch_01hyyyyyyyyyyyyyyyyyyyyyyy'
 
