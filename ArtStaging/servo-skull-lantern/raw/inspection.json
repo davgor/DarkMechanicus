@@ -1,0 +1,68 @@
+{
+  "blender": "5.2.1 LTS",
+  "buildHash": "9e2066aef7ef",
+  "mesh": {
+    "objects": 1,
+    "triangles": 19552,
+    "vertices": 16713,
+    "weldedVertices": 9854,
+    "boundsMinMetres": [
+      -0.07339999824762344,
+      -0.06239999830722809,
+      0.0
+    ],
+    "boundsMaxMetres": [
+      0.07339999824762344,
+      0.05530000105500221,
+      0.2442999929189682
+    ],
+    "originsMetres": [
+      [
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "boundaryEdges": 0,
+    "nonmanifoldEdges": 0,
+    "inconsistentWindingEdges": 0,
+    "degenerateFaces": 0,
+    "positionWeldMetres": 1e-07,
+    "materials": [
+      "Amber gasket glass",
+      "Amber lamp",
+      "Dark bronze",
+      "Deep gasket",
+      "Graphite steel",
+      "Polished bevel",
+      "Satin brass"
+    ],
+    "packedImages": {
+      "atlas": [
+        512,
+        512
+      ]
+    },
+    "uvLayersPerMesh": 1
+  },
+  "settings": {
+    "engine": "Cycles",
+    "device": "CPU",
+    "threads": 4,
+    "samples": 24,
+    "denoise": true,
+    "viewTransform": "AgX",
+    "resolution": [
+      640,
+      640
+    ],
+    "azimuthDegrees": {
+      "front": 0,
+      "three-quarter": 40,
+      "side": 90
+    },
+    "elevationDegrees": 5.142764557884242,
+    "projection": "orthographic",
+    "offline": true
+  }
+}

@@ -355,7 +355,7 @@ it('registers and activates image tools for the Artis child, not the ordinary ho
   expect(registered).toHaveLength(0)
   expect(setActiveTools).not.toHaveBeenCalled()
   await start({}, ARTIS_TASK)
-  expect(setActiveTools).toHaveBeenCalledWith(['read', 'write', 'artis_generate_concepts', 'artis_import_turnaround'])
+  expect(setActiveTools).toHaveBeenCalledWith(['read', 'write', 'artis_generate_concepts', 'artis_import_turnaround', 'artis_image_to_3d'])
   const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
   for (const caller of [ORDINARY_OMP, OTHER_TASK, IMAGE_CONTEXT]) {
     await expect(importer.execute('tool', { asset: 'lantern' }, undefined, undefined, caller)).resolves.toMatchObject({
@@ -372,7 +372,7 @@ it('adds image tools to the confirmed studio without removing the person-facing 
   await start({}, OTHER_TASK)
   expect(registered).toHaveLength(0)
   await start({}, ORDINARY_OMP)
-  expect(setActiveTools).toHaveBeenCalledWith(['read', 'ask', 'artis_generate_concepts', 'artis_import_turnaround'])
+  expect(setActiveTools).toHaveBeenCalledWith(['read', 'ask', 'artis_generate_concepts', 'artis_import_turnaround', 'artis_image_to_3d'])
   const importer = registered.find(tool => tool.name === 'artis_import_turnaround')!
   await expect(importer.execute('tool', { asset: '../not-staging' }, undefined, undefined, ORDINARY_OMP)).resolves.toMatchObject({
     isError: true, content: [{ text: expect.stringContaining('Invalid Artis asset name') }]

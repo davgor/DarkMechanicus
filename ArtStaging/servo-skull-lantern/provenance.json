@@ -1,0 +1,430 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+      "origin": "generated",
+      "time": "2026-12-06T17:36:21.271Z",
+      "outputs": [
+        {
+          "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+          "file": "concepts/24918e38-cdb8-4208-965a-91d555b9f742/concept-1.png",
+          "width": 512,
+          "height": 512,
+          "sha256": "81072853a3ad88bf2b839d1e78d40fa7719895fcb9b7b64dbf491191b1b40039",
+          "prompt": "Compact round antique brass servo-skull desk lantern, single original tabletop object, full silhouette, smiling ivory machine skull behind amber glazing, round stepped bronze plinth, black top with circular ring handle, simple shapes for a stylized low-poly game prop, three-quarter front view, neutral warm grey studio background, no words.",
+          "promptSha256": "d6e38ea790f0225066ca3656b3430c1c94b5aec8a6b59050e1f337a396c36e0c",
+          "generator": {
+            "engine": "stable-diffusion.cpp 6f3aac6",
+            "model": "FLUX.2 Klein 4B Q4_0",
+            "backend": "cuda0",
+            "seed": 42,
+            "device": "NVIDIA GeForce RTX 5080 Laptop GPU",
+            "driver": "617.42",
+            "freeMiB": 5939,
+            "budgetGiB": 5,
+            "pins": {
+              "sd.zip": "a90bcee62d686bc1c00863085ad007b638fe9ec2d2dd666e1ef2dcedfbac22fb",
+              "cudart.zip": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+              "flux.gguf": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+              "qwen.gguf": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+              "decoder.safetensors": "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62"
+            },
+            "runnerSha256": "c7cb1f8faacc210fdca7a4fd3dc6c0fe6703f4c59daafa61979cd4030405226c"
+          }
+        },
+        {
+          "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+          "file": "concepts/24918e38-cdb8-4208-965a-91d555b9f742/concept-2.png",
+          "width": 512,
+          "height": 512,
+          "sha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f",
+          "prompt": "Stylized hexagonal brass servo-skull desk lantern, single complete prop, skull-shaped gold front face with two round luminous amber eye lenses, large circular hinged carrying ring and vented domed cap, hexagonal chamfered base and dark side panels, compact chunky bevelled shapes for a low-poly game prop, front three-quarter product concept, plain grey background, no words.",
+          "promptSha256": "fa67feaee18bf59a9391e0334971a25f16ad0b11578c8f5db168bee5f1691df8",
+          "generator": {
+            "engine": "stable-diffusion.cpp 6f3aac6",
+            "model": "FLUX.2 Klein 4B Q4_0",
+            "backend": "cuda0",
+            "seed": 43,
+            "device": "NVIDIA GeForce RTX 5080 Laptop GPU",
+            "driver": "617.42",
+            "freeMiB": 5977,
+            "budgetGiB": 5,
+            "pins": {
+              "sd.zip": "a90bcee62d686bc1c00863085ad007b638fe9ec2d2dd666e1ef2dcedfbac22fb",
+              "cudart.zip": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+              "flux.gguf": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+              "qwen.gguf": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+              "decoder.safetensors": "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62"
+            },
+            "runnerSha256": "c7cb1f8faacc210fdca7a4fd3dc6c0fe6703f4c59daafa61979cd4030405226c"
+          }
+        },
+        {
+          "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+          "file": "concepts/24918e38-cdb8-4208-965a-91d555b9f742/concept-3.png",
+          "width": 512,
+          "height": 512,
+          "sha256": "d66d518b87a8af2b215703c961d36ac9fe75298557524452c5f1a293a3366e13",
+          "prompt": "Stylized brass servo-skull desk lantern, complete tabletop object with industrial brass skull as exterior housing, large black eye sockets lit orange from inside, exposed side screws and tubes, squat circular pedestal and wire loop on crown, bold readable silhouette for a low-poly game prop, single front three-quarter concept on light grey background, no words.",
+          "promptSha256": "92dd8f94c08a4b1077a6babf51e63ac9ccd7b27f672f0701dcebcb9bb8621d87",
+          "generator": {
+            "engine": "stable-diffusion.cpp 6f3aac6",
+            "model": "FLUX.2 Klein 4B Q4_0",
+            "backend": "cuda0",
+            "seed": 44,
+            "device": "NVIDIA GeForce RTX 5080 Laptop GPU",
+            "driver": "617.42",
+            "freeMiB": 6051,
+            "budgetGiB": 5,
+            "pins": {
+              "sd.zip": "a90bcee62d686bc1c00863085ad007b638fe9ec2d2dd666e1ef2dcedfbac22fb",
+              "cudart.zip": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+              "flux.gguf": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+              "qwen.gguf": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+              "decoder.safetensors": "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62"
+            },
+            "runnerSha256": "c7cb1f8faacc210fdca7a4fd3dc6c0fe6703f4c59daafa61979cd4030405226c"
+          }
+        }
+      ]
+    },
+    {
+      "runId": "eb533f92-6471-492f-91e3-583c1856a923",
+      "origin": "supplied",
+      "time": "2026-12-06T17:44:45.392Z",
+      "selected": {
+        "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+        "file": "concepts/24918e38-cdb8-4208-965a-91d555b9f742/concept-2.png",
+        "sha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+      },
+      "reviewer": {
+        "role": "magos",
+        "name": "Main",
+        "evidence": "2026-12-06T17:44:40.491Z; original choice im_01m966q0kj1jphxyt3b85had3e. Independent final review passed all four: front paired yellow/amber recessed lamps, divided nose and continuous jaw; 3Q recessed cups/lenses, slightly rounder surrounds and flatter glow than source; side distinct and clear; rear consistent and explicitly interpretive. Same selected asset throughout, legible, uncropped. Magos accepts final four as manually supplied, independently reviewed views. Inspected attachments: im_01m9678hxqhvs78e0p7as8r1y8, im_01m9678hy1kzzt22att68xtjz4, im_01m9678hxqn71qgz9z43prn9ed, im_01m9678hxqxagej8mrkztzvw33."
+      },
+      "source": {
+        "author": "Acolyte DM-1202 (manual Blender artist)",
+        "evidence": "Original Blender 5.2 hand-authored primitives, radial mesh geometry and machined cavities, not AI-generated turnaround or image-to-3D. Source script SHA-256 ca3dd700cafab179a9116f1bdb1bddcf1f4b3633270ec7f8d9e07c36978e8fe3; scene SHA-256 8332d982dcb72495512d5c2617c88824d8f7984f82d0af13cc1127c7349a88ba. Ref f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f. Same 640px orthographic scale, 0/40/90/180 degrees; rear grille and enclosure are artist interpretations."
+      },
+      "reviewSha256": "0d715bcfa28f0e958252abef1a8af670363c599f346dfe4dec69eae378bdbc8a",
+      "views": [
+        {
+          "view": "front",
+          "sha256": "c243c80142b8b49f4b17524271928f392d4034e131df66113426e98f87743df2"
+        },
+        {
+          "view": "three-quarter",
+          "sha256": "6869f57f60057259894fad8780612fba59aa1d48f2932de0d3d6f04b8eb923ef"
+        },
+        {
+          "view": "side",
+          "sha256": "7e1f8cafbd18ae83d3d9f5e1e1a7f62c67fe042efbe0b45087337590c820c20b"
+        },
+        {
+          "view": "back",
+          "sha256": "c71e7a97693444d28c6239649aaa9ae76442f18b7e3d59a4b44d7dd7c4b58c8b"
+        }
+      ],
+      "outputs": [
+        {
+          "view": "front",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/front.png",
+          "sourceFile": "supplied/front.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 425363,
+          "c2pa": false,
+          "sha256": "c243c80142b8b49f4b17524271928f392d4034e131df66113426e98f87743df2",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "three-quarter",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/three-quarter.png",
+          "sourceFile": "supplied/three-quarter.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 423584,
+          "c2pa": false,
+          "sha256": "6869f57f60057259894fad8780612fba59aa1d48f2932de0d3d6f04b8eb923ef",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "side",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/side.png",
+          "sourceFile": "supplied/side.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 400220,
+          "c2pa": false,
+          "sha256": "7e1f8cafbd18ae83d3d9f5e1e1a7f62c67fe042efbe0b45087337590c820c20b",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "back",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/back.png",
+          "sourceFile": "supplied/back.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 402861,
+          "c2pa": false,
+          "sha256": "c71e7a97693444d28c6239649aaa9ae76442f18b7e3d59a4b44d7dd7c4b58c8b",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        }
+      ]
+    },
+    {
+      "runId": "5fb5600d-51d0-4a7c-b042-03ff515e4ca1",
+      "origin": "modelled",
+      "time": "2026-12-06T22:42:46.515Z",
+      "route": "blender-authored",
+      "turnaroundRunId": "eb533f92-6471-492f-91e3-583c1856a923",
+      "selected": {
+        "runId": "24918e38-cdb8-4208-965a-91d555b9f742",
+        "file": "concepts/24918e38-cdb8-4208-965a-91d555b9f742/concept-2.png",
+        "sha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+      },
+      "views": [
+        {
+          "view": "front",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/front.png",
+          "sourceFile": "supplied/front.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 425363,
+          "c2pa": false,
+          "sha256": "c243c80142b8b49f4b17524271928f392d4034e131df66113426e98f87743df2",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "three-quarter",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/three-quarter.png",
+          "sourceFile": "supplied/three-quarter.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 423584,
+          "c2pa": false,
+          "sha256": "6869f57f60057259894fad8780612fba59aa1d48f2932de0d3d6f04b8eb923ef",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "side",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/side.png",
+          "sourceFile": "supplied/side.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 400220,
+          "c2pa": false,
+          "sha256": "7e1f8cafbd18ae83d3d9f5e1e1a7f62c67fe042efbe0b45087337590c820c20b",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        },
+        {
+          "view": "back",
+          "file": "turnaround/eb533f92-6471-492f-91e3-583c1856a923/back.png",
+          "sourceFile": "supplied/back.png",
+          "width": 640,
+          "height": 640,
+          "bytes": 402861,
+          "c2pa": false,
+          "sha256": "c71e7a97693444d28c6239649aaa9ae76442f18b7e3d59a4b44d7dd7c4b58c8b",
+          "referenceSha256": "f035b8ba31f8fb3a3728546ace6649d4598d29efd29f4ca26ac8a03fb778934f"
+        }
+      ],
+      "source": {
+        "file": "model.json",
+        "sha256": "14c5424b545a467a905124a7d189172557d5fdc0ae54ee6d4c379106baa490e2"
+      },
+      "generator": {
+        "name": "Blender",
+        "version": "5.2.1 LTS",
+        "buildHash": "9e2066aef7ef",
+        "model": null,
+        "weightsLicence": null
+      },
+      "wallSeconds": {
+        "build": 2.8647043,
+        "inspect": 22.9100754
+      },
+      "mesh": {
+        "objects": 1,
+        "triangles": 19552,
+        "vertices": 16713,
+        "weldedVertices": 9854,
+        "boundsMinMetres": [
+          -0.07339999824762344,
+          -0.06239999830722809,
+          0
+        ],
+        "boundsMaxMetres": [
+          0.07339999824762344,
+          0.05530000105500221,
+          0.2442999929189682
+        ],
+        "originsMetres": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "boundaryEdges": 0,
+        "nonmanifoldEdges": 0,
+        "inconsistentWindingEdges": 0,
+        "degenerateFaces": 0,
+        "positionWeldMetres": 1e-7,
+        "materials": [
+          "Amber gasket glass",
+          "Amber lamp",
+          "Dark bronze",
+          "Deep gasket",
+          "Graphite steel",
+          "Polished bevel",
+          "Satin brass"
+        ],
+        "packedImages": {
+          "atlas": [
+            512,
+            512
+          ]
+        },
+        "uvLayersPerMesh": 1
+      },
+      "settings": {
+        "engine": "Cycles",
+        "device": "CPU",
+        "threads": 4,
+        "samples": 24,
+        "denoise": true,
+        "viewTransform": "AgX",
+        "resolution": [
+          640,
+          640
+        ],
+        "azimuthDegrees": {
+          "front": 0,
+          "three-quarter": 40,
+          "side": 90
+        },
+        "elevationDegrees": 5.142764557884242,
+        "projection": "orthographic",
+        "offline": true
+      },
+      "output": {
+        "file": "raw/servo-skull-lantern.glb",
+        "sha256": "29d2bafaf0c0ffb3ae5a9886f180f25a27904ab384a5c685cc01c14267eae1db"
+      },
+      "renders": [
+        {
+          "view": "front",
+          "file": "raw/front.png",
+          "sha256": "d56bba5dc14c7b6e1f318f7a593c360aa8d841359272c475e3566500a98ce5ba"
+        },
+        {
+          "view": "three-quarter",
+          "file": "raw/three-quarter.png",
+          "sha256": "b9adb9ab9ff42770f20380e0c03a0a445c0da2a41ad2499ca80a7707bb66ec5f"
+        },
+        {
+          "view": "side",
+          "file": "raw/side.png",
+          "sha256": "7bc3782de1a12b4a6ecf4c9af8d417fa62ac8b2e40dca9b63cfc3bfaa6c01bf3"
+        }
+      ],
+      "nativeEvidence": {
+        "routeDecision": "Accepted DM-1194 / ADR 0015",
+        "references": {
+          "ticket": "DM-1202",
+          "handoffAttachment": "im_01m967ctyrq676pbamh24vrfaj",
+          "selectedConceptAttachment": "im_01m966q0kj1jphxyt3b85had3e",
+          "viewAttachments": {
+            "front": "im_01m9678hxqhvs78e0p7as8r1y8",
+            "three-quarter": "im_01m9678hy1kzzt22att68xtjz4",
+            "side": "im_01m9678hxqn71qgz9z43prn9ed",
+            "back": "im_01m9678hxqxagej8mrkztzvw33"
+          }
+        },
+        "author": {
+          "file": "author.py",
+          "sha256": "c0b968d46f89bc6e7527df2580603302f1ed15bd32fe7a4e26150adae1248aef",
+          "method": "Fresh geometry authored from accepted front/three-quarter/side/back PNGs; no predecessor mesh or pixel reuse"
+        },
+        "workerScript": {
+          "file": "resources/skitarii/extension/artisBlender.py",
+          "sha256": "59752d20e7da1a6bd5aad6006329e3faebb3f0ec36d615b1ba79c2d3c4b6fb29"
+        },
+        "licensing": {
+          "weights": "None",
+          "model": "No ML model; original authored model",
+          "software": "Installed Blender GNU GPL; independent output per ADR 0015"
+        },
+        "measurements": {
+          "measuredOn": "Windows x64",
+          "wallSeconds": {
+            "build": 2.8647043,
+            "inspect": 22.9100754,
+            "nodeStartToExit": 25.995,
+            "supervisorThroughLastSample": 26.359066199999997,
+            "maxAttemptWindow": 832.119
+          },
+          "runWindow": {
+            "start": "2026-12-06T16:42:20.5394125-06:00",
+            "end": "2026-12-06T16:42:46.5349578-06:00",
+            "exit": 0,
+            "entryPid": 32208
+          },
+          "processTree": {
+            "sampling": "Win32_Process parent-PID traversal below the Node entry; summed Get-Process WorkingSet64 and PrivateMemorySize64 for live Blender descendants only",
+            "delayMs": 100,
+            "snapshots": 26,
+            "intervals": {
+              "minMs": 876,
+              "medianMs": 984,
+              "maxMs": 1127
+            },
+            "sampledPeakWorkingSetBytes": 687403008,
+            "sampledPeakPrivateBytes": 873443328,
+            "pidSampleGroups": {
+              "32456;44516": {
+                "samples": 3,
+                "peakWorkingSetBytes": 240750592,
+                "peakPrivateBytes": 302804992
+              },
+              "43244;41816": {
+                "samples": 23,
+                "peakWorkingSetBytes": 687403008,
+                "peakPrivateBytes": 873443328
+              }
+            }
+          },
+          "device": {
+            "gpu": "NVIDIA GeForce RTX 5080 Laptop GPU",
+            "driver": "617.42",
+            "dedicatedTotalMiB": 16303,
+            "source": "nvidia-smi device 0 memory.used and utilization.gpu; WDDM whole-device, not Blender attribution",
+            "sampleTargetMs": 200,
+            "intervals": {
+              "minMs": 201,
+              "medianMs": 204,
+              "maxMs": 220
+            },
+            "inRunSamples": 126,
+            "preLaunchSamples": 5,
+            "postExitSamples": 4,
+            "preLaunchMinMiB": 2545,
+            "preLaunchMaxMiB": 2577,
+            "sampledPeakDedicatedMiB": 2638,
+            "sampledPeakGPUPercent": 8,
+            "timeZone": "Central Standard Time"
+          }
+        },
+        "fallback": {
+          "status": "unavailable",
+          "requested": "trellis",
+          "fallback": "blender",
+          "reason": "This generator is not approved. Use the Blender-only modelling route with an authored model.json; no generator was run."
+        },
+        "visualLimits": "Brighter graphite under the independent studio rig; narrower cup rims and slightly more recessed amber lamps, longer muzzle, more open jaw silhouette and simpler plinth facet pattern than the DM-1202 study. Rear grille follows its artist interpretation. Intersecting closed decorative shells; not a single watertight or formally validated mesh."
+      }
+    }
+  ]
+}

@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runArtisBlender, type ArtisBlenderBackend } from './artisBlender'
 
 const VIEWS = ['front', 'three-quarter', 'side', 'back'] as const
 const SHA = /^[a-f0-9]{64}$/
@@ -227,5 +229,113 @@ export async function importArtisTurnaround(cwd: string, asset: string, party: R
       runId, origin: 'supplied' as const, time: new Date().toISOString(),
       selected, reviewer, source, reviewSha256: digest(reviewBytes), views, outputs
     })
+  })
+}
+
+async function verifyModelViewFiles(dir: string, runId: string, views: Record<string, unknown>[], concept: string) {
+  const hashes = new Set<string>()
+  for (const view of VIEWS) {
+    const record = views.find(record => record.view === view)
+    const file = `${view}.png`
+    const hash = record?.sha256
+    if (!record || record.file !== `turnaround/${runId}/${file}` || typeof hash !== 'string' ||
+        !SHA.test(hash) || hashes.has(hash) || record.referenceSha256 !== concept) {
+      throw new Error(`Invalid reviewed turnaround provenance for ${view}`)
+    }
+    if (digest(await localFile(join(dir, file))) !== hash) throw new Error(`The reviewed ${view} image changed on disk`)
+    hashes.add(hash)
+  }
+}
+
+async function reviewedModelViews(dir: string, runs: Record<string, unknown>[], runId: string) {
+  const reference = runs.find(run => run.runId === runId && run.origin === 'supplied')
+  const views = Array.isArray(reference?.outputs) ? reference.outputs.map(object) : []
+  if (views.length !== VIEWS.length) throw new Error('Choose a recorded, reviewed four-view turnaround')
+  const selected = object(reference?.selected)
+  if (typeof selected.sha256 !== 'string' || !SHA.test(selected.sha256)) throw new Error('Turnaround is missing its reviewed concept hash')
+  const turnaround = await localDirectory(join(await localDirectory(join(dir, 'turnaround')), runId))
+  await verifyModelViewFiles(turnaround, runId, views, selected.sha256)
+  return { selected, views }
+}
+
+async function glbSha256(glbPath: string) {
+  const glb = await open(glbPath, 'r')
+  try {
+    const header = Buffer.alloc(12)
+    const { bytesRead } = await glb.read(header)
+    if (bytesRead !== header.length || header.toString('ascii', 0, 4) !== 'glTF' ||
+        header.readUInt32LE(4) !== 2 || header.readUInt32LE(8) !== (await glb.stat()).size) {
+      throw new Error('Blender did not produce a GLB 2.0 file')
+    }
+  } finally {
+    await glb.close()
+  }
+  const hash = createHash('sha256')
+  for await (const bytes of createReadStream(glbPath)) hash.update(bytes)
+  return hash.digest('hex')
+}
+
+async function publishModel(dir: string, pending: string, runs: unknown[], run: { runId: string }) {
+  const journal = join(dir, `.provenance-${run.runId}.json`)
+  const output = join(dir, 'raw')
+  try {
+    await writeFile(journal, JSON.stringify({ version: 1, runs: [...runs, run] }, null, 2) + '\n', { flag: 'wx' })
+    await rename(pending, output)
+    try { await rename(journal, join(dir, 'provenance.json')) } catch (error) {
+      await rm(output, { recursive: true, force: true })
+      throw error
+    }
+  } finally {
+    await rm(journal, { force: true })
+  }
+}
+
+export async function artisImageTo3d(cwd: string, asset: string, turnaroundRunId: string, {
+  requested = 'blender', backend = runArtisBlender, signal
+}: { requested?: string; backend?: ArtisBlenderBackend; signal?: AbortSignal } = {}) {
+  if (requested !== 'blender') {
+    return {
+      status: 'unavailable' as const, requested, fallback: 'blender' as const,
+      reason: 'This generator is not approved. Use the Blender-only modelling route with an authored model.json; no generator was run.'
+    }
+  }
+  if (!RUN_ID.test(turnaroundRunId)) throw new Error('A reviewed Artis turnaround run ID is required')
+  return withAsset(cwd, asset, false, async (dir) => {
+    const runs = await history(dir)
+    const reference = await reviewedModelViews(dir, runs, turnaroundRunId)
+    if (await fileStatus(join(dir, 'raw'))) throw new Error('Artis raw output already exists; move it before generating a new model')
+    const name = 'model.json'
+    const sourceBytes = await localFile(join(dir, name))
+    const scratch = await mkdtemp(join(tmpdir(), 'artis-model-'))
+    let pending: string | undefined
+    try {
+      const source = join(scratch, name)
+      await writeFile(source, sourceBytes, { flag: 'wx' })
+      // Place pending outputs on the destination filesystem for rename-based publishing.
+      pending = await mkdtemp(join(dir, '.artis-model-'))
+      const glbPath = join(pending, `${asset}.glb`)
+      const result = await backend({ source, glbPath, renderDir: pending, signal })
+      if (result.status === 'unavailable') return { ...result, requested, fallback: 'blender' as const }
+      const sha256 = await glbSha256(glbPath)
+      const renders = []
+      for (const view of VIEWS.slice(0, 3)) {
+        renders.push({ view, file: `raw/${view}.png`, sha256: digest(await localFile(join(pending, `${view}.png`))) })
+      }
+      const run = {
+        runId: randomUUID(), origin: 'modelled' as const, time: new Date().toISOString(), route: 'blender-authored' as const,
+        turnaroundRunId, ...reference,
+        source: { file: name, sha256: digest(sourceBytes) },
+        generator: { name: 'Blender', version: result.blender, buildHash: result.buildHash, model: null, weightsLicence: null },
+        wallSeconds: { build: result.buildSeconds, inspect: result.inspectSeconds },
+        mesh: result.mesh, settings: result.settings,
+        output: { file: `raw/${asset}.glb`, sha256 }, renders
+      }
+      signal?.throwIfAborted()
+      await publishModel(dir, pending, runs, run)
+      return { status: 'completed' as const, ...run }
+    } finally {
+      if (pending) await rm(pending, { recursive: true, force: true })
+      await rm(scratch, { recursive: true, force: true })
+    }
   })
 }

@@ -1,11 +1,11 @@
 import { windowsCuda } from './artisCuda'
-import { generateArtisConcepts, importArtisTurnaround } from './artisImages'
+import { artisImageTo3d, generateArtisConcepts, importArtisTurnaround } from './artisImages'
 import type { OmpApi, OmpContext } from './index'
 import { mailSupport, type MailToolDefinition, type ToolResult } from './messaging'
 
 type ReviewingParty = Parameters<typeof importArtisTurnaround>[2]
 
-export const ARTIS_IMAGE_TOOLS = ['artis_generate_concepts', 'artis_import_turnaround'] as const
+export const ARTIS_IMAGE_TOOLS = ['artis_generate_concepts', 'artis_import_turnaround', 'artis_image_to_3d'] as const
 export type ArtisToolDefinition = Omit<MailToolDefinition, 'name' | 'execute'> & {
   name: typeof ARTIS_IMAGE_TOOLS[number]
   defaultInactive: true
@@ -26,7 +26,8 @@ export function attachArtisImageTools(pi: OmpApi, reviewerFor: (ctx: OmpContext)
   const type = support.type
   const asset = type.String({ description: 'Asset name under ArtStaging (not a path)', maxLength: 64 })
   const tool = (definition: Pick<ArtisToolDefinition, 'name' | 'label' | 'description' | 'parameters'>, work: (
-    cwd: string, params: { asset: string; prompts?: unknown }, role: ReviewingParty, signal?: AbortSignal
+    cwd: string, params: { asset: string; prompts?: unknown; turnaroundRunId?: unknown; backend?: unknown },
+    role: ReviewingParty, signal?: AbortSignal
   ) => Promise<unknown>) => pi.registerTool!({
     ...definition,
     approval: 'write',
@@ -35,7 +36,7 @@ export function attachArtisImageTools(pi: OmpApi, reviewerFor: (ctx: OmpContext)
     execute: (_id, value, ...[signal, _update, ctx]) => respond(async () => {
       const role = ctx && reviewerFor(ctx)
       if (!ctx?.cwd || !role) throw new Error('Artis image tools require the studio session or the delegated Artis task')
-      const params = value as { asset?: unknown; prompts?: unknown } | null
+      const params = value as { asset?: unknown; prompts?: unknown; turnaroundRunId?: unknown; backend?: unknown } | null
       if (typeof params?.asset !== 'string') throw new Error('An Artis asset name is required')
       signal?.throwIfAborted()
       return work(ctx.cwd, { ...params, asset: params.asset }, role, signal)
@@ -54,5 +55,17 @@ export function attachArtisImageTools(pi: OmpApi, reviewerFor: (ctx: OmpContext)
     description: 'Import four fixed PNG views only from this asset’s supplied folder, with an independent review that binds each image to a selected concept.',
     parameters: type.Object({ asset }, { additionalProperties: false })
   }, (cwd, { asset }, role) => importArtisTurnaround(cwd, asset, role))
+  tool({
+    name: 'artis_image_to_3d', label: 'Build and inspect an authored Blender model',
+    description: 'Against a reviewed turnaround, export the asset’s authored model.json to GLB and render it from a fresh offline Blender import. This is not image inference.',
+    parameters: type.Object({
+      asset, turnaroundRunId: type.String({ maxLength: 36 }), backend: type.Optional(type.String({ maxLength: 32 }))
+    }, { additionalProperties: false })
+  }, (cwd, { asset, turnaroundRunId, backend }, _role, signal) => {
+    if (typeof turnaroundRunId !== 'string' || (backend !== undefined && typeof backend !== 'string')) {
+      throw new Error('Provide a reviewed turnaround run ID and optionally a backend name')
+    }
+    return artisImageTo3d(cwd, asset, turnaroundRunId, { requested: backend, signal })
+  })
   return true
 }
