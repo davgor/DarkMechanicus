@@ -120,7 +120,7 @@ async function k1() {
 const FRAMEWORK = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319')
 
 /** The helper assembly, compiled once per probe run exactly as agentJobAssembly.mjs compiles the supervisor. */
-function compileHelper() {
+export function compileHelper() {
   const dir = mkdtempSync(join(tmpdir(), 'dm1247-helper-'))
   const output = join(dir, 'desktopHelper.dll')
   const started = Date.now()
@@ -173,7 +173,7 @@ export function helperLaunch(assembly) {
 }
 
 /** Starts the helper and returns a sequential request function: one command line in, one JSON line out. */
-async function startHelper(assembly) {
+export async function startHelper(assembly) {
   const launch = helperLaunch(assembly)
   const startedNs = nowNs()
   const child = spawn(launch.file, launch.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -404,8 +404,11 @@ async function smoke() {
   process.stdout.write(`${JSON.stringify({ size: compiled.size, startMs: helper.startMs, ready: helper.ready, shot, exit: exit?.code ?? 'timeout', stderr: helper.stderr() })}\n`)
 }
 
-if (MODE === 'k1') await k1()
-else if (MODE === 'k2') await k2()
-else if (MODE === 'smoke') await smoke()
-else if (MODE === 'closing') closing()
-else throw new Error('usage: desktop.mjs k1|k2|smoke|closing --out <dir>')
+// desktopLive.mjs (K3/K4, attempt 2) imports the helper functions above, so the modes run only when this file is main.
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  if (MODE === 'k1') await k1()
+  else if (MODE === 'k2') await k2()
+  else if (MODE === 'smoke') await smoke()
+  else if (MODE === 'closing') closing()
+  else throw new Error('usage: desktop.mjs k1|k2|smoke|closing --out <dir>')
+}
