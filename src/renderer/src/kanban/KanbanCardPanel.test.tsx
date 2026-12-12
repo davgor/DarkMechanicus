@@ -368,6 +368,18 @@ describe('KanbanCardPanel confirm steps while desktop control is on (dc-lock-ui)
 })
 
 describe('KanbanCardPanel kick back', () => {
+  it('cancels a kick-back without sending the draft comment', async () => {
+    seed(reviewCard())
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Kick back' }))
+    fireEvent.change(within(panel).getByLabelText('Kick-back comment'), { target: { value: 'Draft' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    expect(within(panel).queryByLabelText('Kick-back comment')).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Approve' })).toBeTruthy()
+    expect(dm.chats.callsOf('kickBackKanbanCard')).toEqual([])
+  })
+
   it('keeps Kick back disabled until a comment is entered, then sends it through kickBackKanbanCard', async () => {
     seed(reviewCard())
     const kicked: string[] = []

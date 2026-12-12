@@ -135,10 +135,11 @@ describe('automatic renewal diagnostics', () => {
     }
   })
 
-  it('keeps forged, ended and unknown claims quiet', () => {
+  it('keeps malformed, forged, ended and unknown claims quiet', () => {
     const { ctx, token, packet } = claimedCard()
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: [token] })
       renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: `${packet.attemptId}.forged` })
       renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: 'unknown.secret' })
       failKanbanCard(withRole(ctx, 'worker'), { attemptId: packet.attemptId, claimToken: token, reason: 'Stopped' })
