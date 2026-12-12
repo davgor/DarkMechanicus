@@ -72,6 +72,8 @@ type ToolCall = Extract<ChatItem, { kind: 'tool_call' }>
 /** An OMP chat holding desktop control after its `[computer]` turn: the turn's `eval` item has its first image. */
 async function afterComputerTurn() {
   const { r, control } = controlled()
+  // POSIX tmpdir() prefers an inherited TMPDIR over the Windows launcher's per-chat TMP and TEMP.
+  if (process.platform !== 'win32') delete r.env['TMPDIR']
   const chat = r.newChat('hello')
   await r.sessions.start(chat)
   await eventually(() => r.sessions.snapshot(chat).status === 'idle' && r.store.getChat(chat)!.sessionId !== null)

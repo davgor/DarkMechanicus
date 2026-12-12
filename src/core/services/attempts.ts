@@ -48,6 +48,7 @@ import { isAcceptanceTicket } from '../plan/acceptance'
 import { matchProfile } from '../plan/capabilities'
 import { LIMITS } from '../schemas'
 import type { ExecutionSnapshot } from '../plan/readiness'
+import { isClaimRejection, renewLiveClaim, writeLease } from './leaseDiagnostics'
 import { appendEvent, appendProgressNote } from './events'
 import { claimEvidenceAttachments } from './attachments'
 import {
@@ -611,6 +612,11 @@ export function verifyClaim(ctx: Ctx, row: AttemptRow, token: string): void {
  * leases or writes; a lease already overdue counts as expired here without being recorded so.
  */
 export function claimedAttemptOf(ctx: Ctx, token: string): { attemptId: string; runId: string; ticketId: string } | null {
+  const row = liveAttemptClaim(ctx, token)
+  return row === null ? null : { attemptId: row.id, runId: row.run_id, ticketId: row.ticket_id }
+}
+
+function liveAttemptClaim(ctx: Ctx, token: string): AttemptRow | null {
   const separator = token.indexOf('.')
   if (separator <= 0) return null
   const row = ctx.db.get<AttemptRow>('SELECT * FROM attempts WHERE id = ?', token.slice(0, separator))
@@ -618,10 +624,11 @@ export function claimedAttemptOf(ctx: Ctx, token: string): { attemptId: string; 
   if (row.lease_expires_at !== null && isBefore(row.lease_expires_at, ctx.clock.nowIso())) return null
   try {
     verifyClaim(ctx, row, token)
-  } catch {
-    return null
+  } catch (error) {
+    if (isClaimRejection(error)) return null
+    throw error
   }
-  return { attemptId: row.id, runId: row.run_id, ticketId: row.ticket_id }
+  return row
 }
 
 /**
@@ -681,7 +688,7 @@ function heldLeaseSeconds(ctx: Ctx, row: AttemptRow): number | null {
 export function heartbeatAttempt(ctx: Ctx, input: HeartbeatAttemptInput): AttemptView {
   requireCapability(ctx.session, 'attempt.heartbeat')
   settleLeases(ctx, input.attemptId)
-  return ctx.db.tx(() => {
+  return writeLease(ctx, (renewed) => {
     const row = loadAttempt(ctx, input.attemptId)
     verifyClaim(ctx, row, input.claimToken)
     const now = ctx.clock.nowIso()
@@ -694,6 +701,7 @@ export function heartbeatAttempt(ctx: Ctx, input: HeartbeatAttemptInput): Attemp
       now,
       row.id
     )
+    renewed(row)
     if (input.worktree !== undefined) {
       ctx.db.run('UPDATE attempts SET worktree_json = ? WHERE id = ?', nextWorktreeJson(row.worktree_json, input.worktree, now), row.id)
     }
@@ -720,11 +728,7 @@ export function heartbeatAttempt(ctx: Ctx, input: HeartbeatAttemptInput): Attemp
 export function renewAttemptLease(ctx: Ctx, claimToken: string): boolean {
   const attemptId = claimToken.slice(0, Math.max(0, claimToken.indexOf('.')))
   if (ctx.db.get('SELECT 1 FROM attempts WHERE id = ?', attemptId) === undefined) return false
-  if (claimedAttemptOf(ctx, claimToken) === null) return true
-  ctx.db.tx(() => {
-    // Checked again under the write lock: the claim may have ended or expired while this call waited for it.
-    if (claimedAttemptOf(ctx, claimToken) === null) return
-    const row = loadAttempt(ctx, attemptId)
+  renewLiveClaim(ctx, () => liveAttemptClaim(ctx, claimToken), (row) => {
     const now = ctx.clock.nowIso()
     const leaseSeconds = heldLeaseSeconds(ctx, row) ?? loadBundle(ctx, row.revision_id).policies.leaseSeconds
     ctx.db.run('UPDATE attempts SET lease_expires_at = ?, heartbeat_at = ?, updated_at = ? WHERE id = ?', addSeconds(now, leaseSeconds), now, now, row.id)

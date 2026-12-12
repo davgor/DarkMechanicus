@@ -7,7 +7,7 @@
  */
 import type { ReasoningEffort } from './bundle'
 import type { AttemptState, RunState } from './status'
-import type { SessionRole } from './views'
+import type { RenewalWarning, SessionRole } from './views'
 
 /** Who did something. `id` is null (and `role` too) for an entry no session wrote. */
 export interface ActivitySession {
@@ -184,6 +184,7 @@ export interface TimelineWindow {
 }
 
 export interface AttemptTimelineView {
+  renewalWarning?: RenewalWarning
   attemptId: string
   runId: string
   ticketId: string

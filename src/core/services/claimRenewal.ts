@@ -1,5 +1,6 @@
 import type { Ctx } from '../context'
 import type { CommandName } from '../../shared/domain/api'
+import { warnRenewalFailure } from './leaseDiagnostics'
 import { renewAttemptLease } from './attempts'
 import { renewCardLease } from './kanban/attempts'
 
@@ -23,6 +24,7 @@ export function renewClaimAfter(ctx: Ctx, name: CommandName, input: unknown): vo
   try {
     if (!renewAttemptLease(ctx, token)) renewCardLease(ctx, token)
   } catch {
-    // Renewal is a side effect of a call that already succeeded; it never turns that call into a failure.
+    // Verification failed before attribution, or even the independent diagnostic write failed.
+    warnRenewalFailure()
   }
 }
