@@ -13,6 +13,7 @@ import { streamEntries, useThreadStream, type StreamEntry, type ThreadStream } f
 import { StatePill } from '../epic/StatePill'
 import { ATTEMPT_LABELS, ATTEMPT_TONES } from '../graph/ticketStates'
 import { activityItems, attemptWindow, clockTime, endedSummary, latestAttemptId, type ActivityItem } from './activityView'
+import { LeaseWarning } from './LeaseWarning'
 import { useFollowScroll } from './useFollowScroll'
 
 /** Inside an epic: which chats run in the GUI, which the epic's Agent tab lists, and how to show one (or one of its threads) there. */
@@ -251,6 +252,7 @@ function Timeline(props: TimelineProps): JSX.Element {
       <Heading attempt={props.attempt} view={view} links={chatLinks(thread, terminal, props)} />
       {error === null ? null : <p role="alert" className="tp-error">{error}</p>}
       {view === null && error === null ? <p className="ew-muted">Loading activity…</p> : null}
+      <LeaseWarning warning={view?.renewalWarning} />
       {view === null ? null : <LogOf view={view} thread={thread} />}
       {view === null ? null : <Ended view={view} />}
     </>

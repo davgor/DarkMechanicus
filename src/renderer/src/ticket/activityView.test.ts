@@ -85,7 +85,7 @@ describe('activityItems on how an attempt moved on', () => {
       ['Rejected by orchestrator', 'No test\nNo lint\nTry again', 'failed'],
       ['Accepted by orchestrator', '', 'accepted'],
       ['Failed, can retry', '2 tests failed', 'failed'],
-      ['Lease expired', 'The worker stopped reporting. The attempt needs reconciling.', 'blocked'],
+      ['Lease expired', 'The lease expired before it was renewed. The attempt needs reconciling.', 'blocked'],
       ['Run moved to another machine', 'The attempt needs reconciling.', 'blocked'],
       ['Reconciled: abandoned', '', 'neutral'],
       ['Canceled with the run', 'Run canceled', 'neutral']
@@ -233,7 +233,7 @@ describe('endedSummary on how each ending reads', () => {
     const timeout: ActivityEntry = { ...BASE, kind: 'lease_expired', id: 'l', cause: 'timeout', leaseExpiresAt: null }
     const abandoned: ActivityEntry = { ...BASE, kind: 'reconciled', id: 'r', resolution: 'abandon' }
     const expiredView = (entries: ActivityEntry[]) => endedSummary(view({ isLive: false, state: 'lease_expired', entries }))
-    expect(expiredView([timeout])).toEqual({ label: 'Lease expired', tone: 'blocked', detail: 'The worker stopped reporting. The attempt needs reconciling.' })
+    expect(expiredView([timeout])).toEqual({ label: 'Lease expired', tone: 'blocked', detail: 'The lease expired before it was renewed. The attempt needs reconciling.' })
     expect(expiredView([timeout, abandoned])?.detail).toBe('Reconciled: abandoned')
     expect(expiredView([])?.detail).toBe('')
   })

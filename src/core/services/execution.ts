@@ -29,6 +29,7 @@ import { parseJson, toJson } from '../db/database'
 import { fail } from '../errors'
 import { type AttemptSnapshot, computeExecution, type ExecutionSnapshot } from '../plan/readiness'
 import type { TierFactsAttempt } from '../plan/tierFacts'
+import { renewalFields } from './leaseDiagnostics'
 import { flagMissingEvidence } from './attachments'
 import { appendEvent } from './events'
 import { enqueueOutbox } from './outbox'
@@ -401,7 +402,7 @@ export function listAttempts(ctx: Ctx, filter: { runId?: string; ticketId?: stri
       filter.epicId ?? null
     )
     .map(attemptView)
-    .map((view) => ({ ...view, evidence: flagMissingEvidence(ctx.db, view.evidence) }))
+    .map((view) => ({ ...view, ...renewalFields(ctx, view.id, view.heartbeatAt), evidence: flagMissingEvidence(ctx.db, view.evidence) }))
 }
 
 /** Runs a write, turning a UNIQUE violation on exactly `columns` into the caller's domain error. */

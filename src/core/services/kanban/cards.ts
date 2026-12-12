@@ -41,6 +41,7 @@ import { normalizeCriteria } from '../../plan/normalize'
 import { LIMITS } from '../../schemas'
 import { nextProjectKey } from '../../repo/kanbanKeys'
 import { appendEvent } from '../events'
+import { renewalFields } from '../leaseDiagnostics'
 import { attachmentRefOf, claimAttachments, flagMissingAttachments, flagMissingEvidence, listAttachmentRefs } from '../attachments'
 import { requestWithoutKey, withIdempotency } from '../idempotency'
 import { enqueueOutbox } from '../outbox'
@@ -181,7 +182,7 @@ export function cardView(ctx: Ctx, cardId: string): KanbanCardView {
     completedAt: row.completed_at,
     revision: row.revision,
     ...(attachments.length > 0 ? { attachments } : {}),
-    attempts: attempts.map(toAttemptView).map((view) => ({ ...view, evidence: flagMissingEvidence(ctx.db, view.evidence) })),
+    attempts: attempts.map(toAttemptView).map((view) => ({ ...view, ...renewalFields(ctx, view.id, view.heartbeatAt), evidence: flagMissingEvidence(ctx.db, view.evidence) })),
     ...(learning === null ? {} : { learning })
   }
 }

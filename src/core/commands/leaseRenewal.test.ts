@@ -5,7 +5,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_POLICIES } from '../../shared/domain/bundle'
 import { pngBytes } from '../../test/images'
 import { metricsWorld, type MetricsWorld } from '../../test/metricsWorld'
@@ -119,4 +119,134 @@ describe('DM-975: a lease session', () => {
       ordinary.close()
     }
   })
+})
+
+const ticket = () => ({ epicId: w.epicId, ticketId: w.ticket.busy ?? '' })
+const comment = () => ({ ...ticket(), body: 'Still working', claimToken: held('busy').token })
+const timeline = () => w.orchestrator.getAttemptTimeline({ attemptId: held('busy').id })
+
+function blockRenewal(table: 'attempts' | 'kanban_attempts') {
+  const worker = harness.open('worker')
+  worker.ctx().db.exec(`CREATE TEMP TRIGGER block_renewal BEFORE UPDATE OF lease_expires_at ON ${table}
+    BEGIN SELECT RAISE(ABORT, 'private storage details'); END`)
+  return worker
+}
+
+describe('automatic renewal of a ticket after a committed comment', () => {
+  it('retains each comment once, counts failures across sessions and preserves the warning through expiry', async () => {
+    const { id, token } = held('busy')
+    const heartbeat = { attemptId: id, claimToken: token }
+    const initial = await w.orchestrator.heartbeatAttempt(heartbeat)
+    const first = blockRenewal('attempts')
+    const second = blockRenewal('attempts')
+    harness.clock.advanceSeconds(1800)
+    const a = await first.addComment(comment())
+    harness.clock.advanceSeconds(1799)
+    const b = await second.addComment(comment())
+    const warning = { count: 2, lastFailureAt: harness.clock.nowIso(), lastRenewedAt: initial.heartbeatAt }
+    expect(await w.orchestrator.listComments(ticket())).toEqual([a, b])
+    expect((await attemptOf(id)).leaseExpiresAt).toBe(initial.leaseExpiresAt)
+    expect((await timeline()).renewalWarning).toEqual(warning)
+    const detail = await w.orchestrator.getTicket({ ...ticket(), view: 'saved' })
+    expect(detail.attempts[0]?.renewalWarning).toEqual(warning)
+    await expect(first.heartbeatAttempt(heartbeat)).rejects.toThrow('private storage details')
+    harness.clock.advanceSeconds(2)
+    expect(await timeline()).toMatchObject({ state: 'lease_expired', renewalWarning: warning })
+    await expect(first.heartbeatAttempt(heartbeat)).rejects.toMatchObject({ code: 'expired_claim' })
+    await expect(w.orchestrator.claimTicket({ runId: w.runId, ticketId: ticket().ticketId, worker: { label: 'next' } }))
+      .rejects.toMatchObject({ code: 'needs_reconciliation' })
+  })
+
+  it('clears on a successful automatic renewal or heartbeat, even within a clock tick', async () => {
+    const worker = blockRenewal('attempts')
+    const { id, token } = held('busy')
+    await worker.addComment(comment())
+    expect((await timeline()).renewalWarning).toEqual({ count: 1, lastFailureAt: harness.clock.nowIso(), lastRenewedAt: null })
+    await w.orchestrator.addComment(comment())
+    expect((await timeline()).renewalWarning).toBeUndefined()
+    await worker.addComment(comment())
+    expect((await timeline()).renewalWarning?.count).toBe(1)
+    await w.orchestrator.heartbeatAttempt({ attemptId: id, claimToken: token })
+    expect((await timeline()).renewalWarning).toBeUndefined()
+    const changes = (await w.orchestrator.listEvents({ runId: w.runId })).events.filter((e) => e.kind.includes('renewal'))
+    expect(changes.map((e) => e.kind)).toEqual(['attempt.renewal_failed', 'attempt.renewal_recovered', 'attempt.renewal_failed', 'attempt.renewal_recovered'])
+    for (const event of changes) expect(event.payload).toEqual({ attemptId: id })
+  })
+})
+
+describe('diagnostics during a storage failure', () => {
+  it('does not lose a successful renewal when the warning cannot be cleared', async () => {
+    const worker = blockRenewal('attempts')
+    await worker.addComment(comment())
+    const db = w.orchestrator.ctx().db
+    db.exec(`CREATE TEMP TRIGGER block_clear BEFORE DELETE ON meta
+      WHEN OLD.key LIKE 'lease_renewal:%' BEGIN SELECT RAISE(ABORT, 'private diagnostic details'); END`)
+    harness.clock.advanceSeconds(40)
+    const { id, token } = held('busy')
+    await w.orchestrator.addComment(comment())
+    expect((await attemptOf(id)).heartbeatAt).toBe(harness.clock.nowIso())
+    expect((await timeline()).renewalWarning).toBeUndefined()
+    await worker.addComment(comment())
+    expect((await timeline()).renewalWarning?.count).toBe(1)
+    harness.clock.advanceSeconds(40)
+    const heartbeat = await w.orchestrator.heartbeatAttempt({ attemptId: id, claimToken: token })
+    expect(heartbeat.heartbeatAt).toBe(harness.clock.nowIso())
+    expect((await timeline()).renewalWarning).toBeUndefined()
+  })
+
+  it('preserves command success when writing the warning fails and the fallback cannot report it', async () => {
+    const worker = blockRenewal('attempts')
+    worker.ctx().db.exec(`CREATE TEMP TRIGGER block_diagnostic BEFORE INSERT ON meta
+      WHEN NEW.key LIKE 'lease_renewal:%' BEGIN SELECT RAISE(ABORT, 'private diagnostic details'); END`)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('stderr unavailable') })
+    try {
+      const saved = await worker.addComment(comment())
+      expect(await w.orchestrator.listComments(ticket())).toEqual([saved])
+      expect(warning.mock.calls).toEqual([['Automatic lease renewal failed. Check the claim with an explicit heartbeat.']])
+      expect((await timeline()).renewalWarning).toBeUndefined()
+    } finally {
+      warning.mockRestore()
+    }
+  })
+})
+
+describe('automatic renewal of a card after a committed message', () => {
+  it('shows card message failures across sessions, recovers and retains context when a later lease expires', async () => {
+    const desktop = harness.open('desktop')
+    const card = await desktop.createKanbanCard({ title: 'Active card', acceptanceCriteria: ['Verified'] })
+    const ref = { cardId: card.id }
+    await desktop.playKanbanCard(ref)
+    const packet = await w.orchestrator.claimKanbanCard(ref)
+    const worker = blockRenewal('kanban_attempts')
+    const claimToken = packet.claimToken ?? ''
+    const message = { ...ref, claimToken, body: 'Working' }
+    const beat = { attemptId: packet.attemptId, claimToken }
+    const latest = async () => (await desktop.getKanbanCard(ref)).attempts.at(-1)
+    const a = await worker.addKanbanMessage(message)
+    expect(await desktop.listKanbanMessages(ref)).toEqual([a])
+    expect((await latest())?.renewalWarning?.count).toBe(1)
+    await w.orchestrator.addKanbanMessage(message)
+    expect((await latest())?.renewalWarning).toBeUndefined()
+    const changes = (await desktop.listEvents({})).events.filter((e) => e.kind.includes('renewal'))
+    expect(changes.map((e) => e.kind)).toEqual(['kanban.renewal_failed', 'kanban.renewal_recovered'])
+    for (const event of changes) expect(event.payload).toEqual({ attemptId: packet.attemptId, cardId: card.id })
+    await worker.addKanbanMessage(message)
+    await expect(worker.heartbeatKanbanCard(beat)).rejects.toThrow('private storage details')
+    const renewed = await w.orchestrator.heartbeatKanbanCard(beat)
+    expect((await latest())?.renewalWarning).toBeUndefined()
+    await worker.addKanbanMessage(message)
+    harness.clock.advanceSeconds(3599)
+    await worker.addKanbanMessage(message)
+    const warning = { count: 2, lastFailureAt: harness.clock.nowIso(), lastRenewedAt: renewed.heartbeatAt }
+    expect((await latest())?.renewalWarning).toEqual(warning)
+    harness.clock.advanceSeconds(2)
+    expect(await latest()).toMatchObject({ state: 'lease_expired', renewalWarning: warning })
+    await expect(w.orchestrator.claimKanbanCard(ref)).rejects.toMatchObject({ code: 'play_required' })
+  })
+})
+
+it.each(['{broken', '{"count":1,"lastFailureAt":"private","lastRenewedAt":null}'])('ignores damaged local warning %s when reading a ticket', async (value) => {
+  w.orchestrator.ctx().db.run('INSERT INTO meta (key, value) VALUES (?, ?)', `lease_renewal:${held('busy').id}`, value)
+  expect((await timeline()).renewalWarning).toBeUndefined()
+  expect((await w.orchestrator.getTicket({ ...ticket(), view: 'saved' })).attempts[0]?.renewalWarning).toBeUndefined()
 })

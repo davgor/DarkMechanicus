@@ -22,6 +22,7 @@ import { requireCapability } from '../authz'
 import { maskClaimTokensDeep } from '../claimTokenMask'
 import type { Ctx } from '../context'
 import { type Draft, ATTEMPT_ONLY_BODIES, entryOf, LIFECYCLE_BODIES, RUN_BODIES, text, texts } from './activityEntries'
+import { renewalFields } from './leaseDiagnostics'
 import { type EventRow, latestSeq, MAX_EVENT_PAGE, toEventView } from './events'
 import { type AttemptRow, attemptView, expireLeases, loadAttempt, requireRun } from './execution'
 
@@ -186,6 +187,7 @@ function buildAttemptTimeline(ctx: Ctx, attempt: AttemptView, window: Window): A
     runId: attempt.runId,
     ticketId: attempt.ticketId,
     state: attempt.state,
+    ...renewalFields(ctx, attempt.id, attempt.heartbeatAt),
     isLive: isOpenAttemptState(attempt.state),
     cursor: slice.cursor,
     entries,

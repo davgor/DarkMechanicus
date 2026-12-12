@@ -36,6 +36,7 @@ import { gamedevPacket } from '../../gamedevGuidance'
 import { LIMITS } from '../../schemas'
 import { claimEvidenceAttachments } from '../attachments'
 import { heartbeatIntervalSeconds, maskNote, normalizeEvidence, normalizeOutputs, verifyClaimToken } from '../attempts'
+import { isClaimRejection, renewLiveClaim, writeLease } from '../leaseDiagnostics'
 import { appendEvent } from '../events'
 import { guardUnique } from '../execution'
 import { requestWithoutKey, withIdempotency } from '../idempotency'
@@ -411,7 +412,7 @@ function heldLeaseSeconds(ctx: Ctx, row: ClaimRow): number {
 export function heartbeatKanbanCard(ctx: Ctx, input: HeartbeatKanbanCardInput): KanbanAttemptView {
   requireCapability(ctx.session, 'kanban.report')
   settleLeases(ctx, input.attemptId)
-  return ctx.db.tx(() => {
+  return writeLease(ctx, (renewed) => {
     const row = loadClaim(ctx, input.attemptId)
     requireOwnedAttempt(ctx, row)
     verifyCardClaim(ctx, row, input.claimToken)
@@ -426,6 +427,7 @@ export function heartbeatKanbanCard(ctx: Ctx, input: HeartbeatKanbanCardInput): 
       note,
       row.id
     )
+    renewed(row)
     const card = loadSummaryRow(ctx, row.card_id)
     if (row.state === 'claimed') {
       ctx.db.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', now, card.id)
@@ -447,8 +449,9 @@ function liveCardClaim(ctx: Ctx, attemptId: string, token: string): ClaimRow | n
   if (row.machine_id !== null && row.machine_id !== ctx.machineId) return null
   try {
     verifyCardClaim(ctx, row, token)
-  } catch {
-    return null
+  } catch (error) {
+    if (isClaimRejection(error)) return null
+    throw error
   }
   return row
 }
@@ -460,10 +463,7 @@ function liveCardClaim(ctx: Ctx, attemptId: string, token: string): ClaimRow | n
 export function renewCardLease(ctx: Ctx, claimToken: string): boolean {
   const attemptId = claimToken.slice(0, Math.max(0, claimToken.indexOf('.')))
   if (ctx.db.get('SELECT 1 FROM kanban_attempts WHERE id = ?', attemptId) === undefined) return false
-  if (liveCardClaim(ctx, attemptId, claimToken) === null) return true
-  ctx.db.tx(() => {
-    const row = liveCardClaim(ctx, attemptId, claimToken)
-    if (row === null) return
+  renewLiveClaim(ctx, () => liveCardClaim(ctx, attemptId, claimToken), (row) => {
     const now = ctx.clock.nowIso()
     ctx.db.run('UPDATE kanban_attempts SET lease_expires_at = ?, heartbeat_at = ? WHERE id = ?', addSeconds(now, heldLeaseSeconds(ctx, row)), now, row.id)
   })
