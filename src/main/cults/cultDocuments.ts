@@ -70,6 +70,10 @@ export interface CultDocuments {
    * content-addressed and never rewritten; returns its sha256 and path.
    */
   storeResume(cultId: string, runId: string, bytes: Uint8Array): { sha256: string; path: string }
+  /** Where an ended run's handoff file is kept: `<cultId>/runs/<runId>/handoff.md`. */
+  handoffPath(cultId: string, runId: string): string
+  /** Writes (or overwrites) an ended run's handoff file (directories 0700, file 0600); returns its path. */
+  storeHandoff(cultId: string, runId: string, text: string): string
 }
 
 const EXTENSIONS: Readonly<Record<CultDocumentMime, readonly string[]>> = {
@@ -184,9 +188,14 @@ function within(root: string, path: string): boolean {
 
 const CULT_ID = /^ct_[0-9a-z]{26}$/
 const RUN_ID = /^cr_[0-9a-z]{26}$/
-/** Under a cult's directory, what its runs keep (targeted resumes); never a founding document, so `retain` leaves it. */
+/**
+ * Under a cult's directory, what its runs keep (targeted resumes, handoff files); never a founding document, so `retain`
+ * leaves it.
+ */
 const RUNS_DIR = 'runs'
 const STAGED_ID = /^cd_[0-9a-z]{26}$/
+/** An ended run's handoff file, under its run directory (`cultHandoff.ts`). */
+const HANDOFF_FILE = 'handoff.md'
 
 function cultDir(root: string, cultId: string): string {
   if (!CULT_ID.test(cultId)) throw new Error(`${JSON.stringify(cultId)} is not a cult id.`)
@@ -214,9 +223,10 @@ function storedFiles(
   pending: Map<string, DocumentMeta>,
   stagedFile: (stagedId: string) => string,
   privateDir: (path: string) => void
-): Pick<CultDocuments, 'claim' | 'retain' | 'removeCult' | 'storedFile' | 'storeResume'> {
+): Pick<CultDocuments, 'claim' | 'retain' | 'removeCult' | 'storedFile' | 'storeResume' | 'handoffPath' | 'storeHandoff'> {
   const fileOf = (dir: string, meta: Pick<DocumentMeta, 'mime' | 'sha256'>): string => join(dir, `${meta.sha256}${EXTENSIONS[meta.mime][0]}`)
   return {
+    ...runFiles(root, privateDir),
     claim(cultId, stagedIds) {
       const dir = cultDir(root, cultId)
       privateDir(root)
@@ -244,17 +254,35 @@ function storedFiles(
     storedFile(cultId, meta) {
       const path = fileOf(cultDir(root, cultId), meta)
       return existsSync(path) ? path : null
-    },
+    }
+  }
+}
+
+/** What a cult's runs keep under `<cultId>/runs/<runId>`: targeted resumes and the handoff file. */
+function runFiles(root: string, privateDir: (path: string) => void): Pick<CultDocuments, 'storeResume' | 'handoffPath' | 'storeHandoff'> {
+  /** A run's own directory under its cult's; `create` makes it private (0700) with every directory above it. */
+  const runDirOf = (cultId: string, runId: string, create: boolean): string => {
+    if (!RUN_ID.test(runId)) throw new Error(`${JSON.stringify(runId)} is not a run id.`)
+    const cult = cultDir(root, cultId)
+    const runDir = join(cult, RUNS_DIR, runId)
+    if (create) for (const path of [root, cult, join(cult, RUNS_DIR), runDir]) privateDir(path)
+    return runDir
+  }
+  return {
     storeResume(cultId, runId, bytes) {
-      if (!RUN_ID.test(runId)) throw new Error(`${JSON.stringify(runId)} is not a run id.`)
-      const cult = cultDir(root, cultId)
-      const runDir = join(cult, RUNS_DIR, runId)
-      const dir = join(runDir, 'resumes')
-      for (const path of [root, cult, join(cult, RUNS_DIR), runDir, dir]) privateDir(path)
+      const dir = join(runDirOf(cultId, runId, true), 'resumes')
+      privateDir(dir)
       const sha256 = createHash('sha256').update(bytes).digest('hex')
       const path = join(dir, `${sha256}.md`)
       if (!existsSync(path)) writeFileSync(path, bytes, { mode: 0o600, flag: 'wx' })
       return { sha256, path }
+    },
+    handoffPath: (cultId, runId) => join(runDirOf(cultId, runId, false), HANDOFF_FILE),
+    storeHandoff(cultId, runId, text) {
+      const path = join(runDirOf(cultId, runId, true), HANDOFF_FILE)
+      writeFileSync(path, text, { mode: 0o600 })
+      chmodSync(path, 0o600)
+      return path
     }
   }
 }

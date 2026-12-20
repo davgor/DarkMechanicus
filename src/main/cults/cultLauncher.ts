@@ -19,6 +19,9 @@
  * grants are revoked by the host on every way out. Deleting a cult deletes its member chats (records, transcripts,
  * mailboxes, own folders, and grants with their processes), then the cult, then its sanctum and the sanctum's database
  * project.
+ * A run's graceful end keeps its Magos running as a conversation; the next launch of the cult ends every such Magos
+ * gracefully before its own Magos starts, and writes the handoff files of the cult's earlier runs (`cultHandoff.ts`),
+ * which every member's rules list.
  * The supervisor (`cultSupervisor.ts`) times, pauses and shuts runs down through this module.
  */
 import { rm } from 'node:fs/promises'
@@ -32,8 +35,10 @@ import { cultistName } from '../../shared/cults/names'
 import type { ChatRecords } from '../agents/chatRecords'
 import type { ProjectWorkspace } from '../desktop/workspaceClient'
 import type { CultControl } from './cultControl'
+import type { CultDocuments } from './cultDocuments'
+import { writeHandoffs } from './cultHandoff'
 import type { CultMemberHost, CultMemberLaunch } from './cultMemberHost'
-import { acolyteMission, acolyteRules, magosRules, type CultRunContext, type MemberWorkerType, type PlanTarget } from './cultRules'
+import { acolyteMission, acolyteRules, magosRules, type CultRunContext, type MemberWorkerType, type PlanTarget, MAX_PREVIOUS_RUNS, type PreviousRun } from './cultRules'
 import type { CultStore } from './cultStore'
 import { type SupervisorClock, systemClock } from './runTimer'
 import type { SanctumRegistry } from './sanctumRegistry'
@@ -46,7 +51,9 @@ export const EXIT_KEYS_AFTER_MS = 2_000
 export const GRACEFUL_EXIT_MS = 5_000
 
 interface CultLauncherDeps {
-  cults: Pick<CultStore, 'getCult' | 'getRun' | 'runFounding' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult'>
+  cults: Pick<CultStore, 'getCult' | 'getRun' | 'runFounding' | 'startRun' | 'transitionRun' | 'addMember' | 'listMembers' | 'listWorkerTypes' | 'listRuns' | 'deleteCult' | 'listReports' | 'listJobs'>
+  /** Where the handoff files of the cult's earlier runs are written (`cultHandoff.ts`). */
+  documents: Pick<CultDocuments, 'storeHandoff' | 'handoffPath'>
   /** The Folders registry: what a folder cult's folder must still be tracked in. */
   folders: { resolve(path: string): string | null }
   sanctums: Pick<SanctumRegistry, 'create' | 'remove' | 'pathOf'>
@@ -131,7 +138,11 @@ async function planTarget(deps: CultLauncherDeps, cult: CultView, workDir: strin
   return { epicId: epic.id, savedRevision: epic.currentRevisionNumber, draftRevision: epic.draftRevision }
 }
 
-async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunView): Promise<CultRunContext> {
+/**
+ * The run's context for its members' rules. `previousRuns` is given at launch, which writes their handoff files; an
+ * acolyte summoned later is told of the same runs, whose files are already written.
+ */
+async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunView, previousRuns = previousRunsOf(deps, run)): Promise<CultRunContext> {
   return {
     cultName: cult.name,
     archetype: cult.archetype,
@@ -142,8 +153,17 @@ async function runContext(deps: CultLauncherDeps, cult: CultView, run: CultRunVi
     magosWindowMs: run.magosWindowMs,
     slots: cult.slots,
     target: await planTarget(deps, cult, run.workDir),
-    founding: deps.cults.runFounding(run.id)
+    founding: deps.cults.runFounding(run.id),
+    previousRuns
   }
+}
+
+/** The earlier ended runs of the run's cult that started before it, with their handoff files as launch wrote them. */
+function previousRunsOf(deps: CultLauncherDeps, run: CultRunView): PreviousRun[] {
+  const earlier = deps.cults.listRuns(run.cultId).filter((other) => other.state === 'ended' && other.id !== run.id && other.startedAt <= run.startedAt)
+  return earlier.slice(0, MAX_PREVIOUS_RUNS).map((other) => ({
+    startedAt: other.startedAt, endReason: other.endReason, handoffPath: deps.documents.handoffPath(other.cultId, other.id), shrinePath: other.shrinePath
+  }))
 }
 
 interface MemberLaunch {
@@ -206,10 +226,10 @@ async function startAcolyte(deps: CultLauncherDeps, run: CultRunView, request: A
   })
 }
 
-async function startMagos(deps: CultLauncherDeps, run: CultRunView): Promise<LaunchedMember> {
+async function startMagos(deps: CultLauncherDeps, run: CultRunView, previousRuns?: PreviousRun[]): Promise<LaunchedMember> {
   const cult = requireCult(deps, run.cultId)
   const model = checkedModel(cult.magosModelId ?? (await deps.cheapestModel()), 'the Magos')
-  const context = await runContext(deps, cult, run)
+  const context = await runContext(deps, cult, run, previousRuns)
   return startMember(deps, {
     run, role: 'magos', name: cult.magosName, model, firstPrompt: cult.charter,
     rules: (displayName) => magosRules({ ...context, magosName: displayName }),
@@ -217,13 +237,25 @@ async function startMagos(deps: CultLauncherDeps, run: CultRunView): Promise<Lau
   })
 }
 
+/** Every Magos of the cult's ended runs still kept open as a conversation is ended gracefully, one after another. */
+async function endKeptMagi(deps: CultLauncherDeps, cultId: string): Promise<void> {
+  for (const run of deps.cults.listRuns(cultId)) {
+    if (run.state !== 'ended') continue
+    for (const member of deps.cults.listMembers(run.id)) {
+      if (member.role === 'magos' && deps.host.isRunning(member.chatId)) await gracefulEnd(deps, member.chatId)
+    }
+  }
+}
+
 async function launch(deps: CultLauncherDeps, launcher: CultLauncher, cultId: string, options: Omit<RunStartInput, 'workDir'>) {
   const cult = requireCult(deps, cultId)
   const workDir = await launcher.prepareWorkspace(cult)
   const run = deps.cults.startRun(cultId, { workDir, ...options })
   try {
+    await endKeptMagi(deps, cultId)
     await deps.bindTarget?.(run)
-    const magos = await startMagos(deps, run)
+    const previousRuns = writeHandoffs(deps.cults, deps.documents, cult, run.id)
+    const magos = await startMagos(deps, run, previousRuns)
     if (magos.start.state !== 'running') fail('internal_error', `The Magos did not start: ${magos.start.message}`)
     return { run: deps.cults.transitionRun(run.id, { type: 'started' }), magos }
   } catch (error) {

@@ -153,7 +153,7 @@ export async function cultHarness(options: CultHarnessOptions = {}): Promise<Cul
   }
   const council = createPlanForgeCouncil({ cults, workspaceFor, grantIdsOf: (run, chatId) => rig.store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? [] })
   const launcher = createCultLauncher({
-    cults, folders: { resolve: (path) => (rig.tracked.has(path) ? path : null) }, sanctums, chats: records, host, control,
+    cults, documents, folders: { resolve: (path) => (rig.tracked.has(path) ? path : null) }, sanctums, chats: records, host, control,
     workspaceFor: (folder) => {
       const workspace = workspaceFor(folder)
       // The chat store keeps chats only in folders it can find; a sanctum is one from now on.

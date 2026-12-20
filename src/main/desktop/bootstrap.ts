@@ -1477,7 +1477,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
   })
   const launcher = createCultLauncher({
-    cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
+    cults, documents, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
     cheapestModel: async () => cheapest((await models.list()).options)?.id ?? null,

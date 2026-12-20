@@ -321,10 +321,19 @@ describe('cult launcher: ending a member out of step', () => {
 /** A launcher over the harness's pieces with some dependencies replaced, for failures the real ones never produce. */
 function launcherWith(overrides: Partial<Parameters<typeof createCultLauncher>[0]>): CultLauncher {
   return createCultLauncher({
-    cults: h.cults, folders: { resolve: (path) => (h.rig.tracked.has(path) ? path : null) }, sanctums: h.sanctums, chats: h.records,
+    cults: h.cults, documents: h.documents, folders: { resolve: (path) => (h.rig.tracked.has(path) ? path : null) }, sanctums: h.sanctums, chats: h.records,
     host: h.host, control: h.control, workspaceFor: (folder) => h.pool.get(folder), closeWorkspace: (folder) => h.pool.close(folder),
     cheapestModel: async () => CHEAPEST, userData: h.rig.userData, dmHome: h.dmHome, ...overrides
   })
+}
+
+/** Launches the cult again; its earlier run's kept Magos is asked to exit, and is ended gracefully on its host. */
+async function launchEndingKeptMagos(cultId: string, kept: ChatRecord) {
+  const launching = h.launcher.launch(cultId)
+  await eventually(() => existsSync(cultControlPath(h.rig.userData, kept.id)), 'the kept Magos to be asked to exit')
+  await settle()
+  h.rig.clock.advance(EXIT_KEYS_AFTER_MS)
+  return launching
 }
 
 function endRun(runId: string): void {
@@ -455,11 +464,52 @@ describe('cult launcher: reruns and deletion', () => {
     const projectFile = join(dbProjectDir(first.run.workDir, h.dmHome), 'project.json')
     const project = readFileSync(projectFile, 'utf8')
     endRun(first.run.id)
-    const second = await h.launcher.launch(cult.id)
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
 
     expect(second.run.workDir).toBe(first.run.workDir)
     expect(second.run.state).toBe('running')
     expect(readFileSync(projectFile, 'utf8')).toBe(project)
+  })
+
+})
+
+describe('cult launcher: the Magos kept after a run and the handoff to the next (DM-1272)', () => {
+  it('ends the kept Magos of an earlier run gracefully before the next run\'s Magos starts', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const first = await h.launcher.launch(cult.id)
+    endRun(first.run.id)
+    expect(ptyOf(first.magos.chat).exited).toBe(false)
+
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
+    expect(ptyOf(first.magos.chat)).toMatchObject({ exited: true, ended: 1, kills: 0 })
+    expect(h.host.starts).toEqual([first.magos.chat.id, second.magos.chat.id])
+    expect(ptyOf(second.magos.chat).exited).toBe(false)
+  })
+
+  it('writes the earlier run\'s handoff before the next Magos starts, and lists it JSON-quoted in every member\'s rules', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const first = await h.launcher.launch(cult.id)
+    h.cults.setChronicle(first.run.id, 'Polished half the reliquary.')
+    endRun(first.run.id)
+
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
+    const handoff = h.documents.handoffPath(cult.id, first.run.id)
+    expect(readFileSync(handoff, 'utf8')).toContain('"Polished half the reliquary."')
+    const listed = `- run started ${first.run.startedAt.slice(0, 10)}, ended stopped: handoff ${JSON.stringify(handoff)}`
+    expect(await instructionsOf(second.magos.chat)).toContain(listed)
+    const acolyte = await h.launcher.startAcolyte(second.run, { name: 'Acolyte Heir', mission: 'Finish the polish.' })
+    expect(await instructionsOf(acolyte.chat)).toContain(listed)
+    expect(await instructionsOf(first.magos.chat)).not.toContain('### Previous runs')
+  })
+
+  it('ends a kept Magos when its cult is deleted', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const { run, magos } = await h.launcher.launch(cult.id)
+    endRun(run.id)
+
+    await h.launcher.deleteCult(cult.id)
+    expect(ptyOf(magos.chat)).toMatchObject({ exited: true, kills: 1 })
+    expect(h.cults.getCult(cult.id)).toBeNull()
   })
 
   it('deletes a cult whose member chat is already gone', async () => {

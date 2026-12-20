@@ -105,7 +105,7 @@ const PREFIX = '[Dark Mechanicus desktop] '
 const PERSON = `${PREFIX}The person `
 const PAUSED = `${PERSON}paused this cult. Stop and wait; you will be told when it resumes.`
 const RESUMED = `${PERSON}resumed this cult. Continue your current task.`
-const WIND_DOWN = `${PREFIX}This cult run is ending. Order every acolyte to conclude now, then write the chronicle and conclude the run within the times your cult rules give.`
+const WIND_DOWN = `${PREFIX}This cult run is ending. Order every acolyte to conclude now, then write the chronicle and conclude the run within the times your cult rules give. The app ends the acolytes still running; you stay open after the run ends to talk with the person, with the cult tools closed.`
 const CONCLUDE = `${PREFIX}This cult run is ending. Finish now, send your final report and conclude within the time your cult rules give.`
 
 /** The fixed sentence for a petition decision. */

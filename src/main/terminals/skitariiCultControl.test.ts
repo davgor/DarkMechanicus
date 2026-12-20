@@ -149,7 +149,7 @@ describe('CultControlWatcher actions', () => {
     await h.watcher.tick()
     expect(h.sent).toEqual([
       [`${P}resumed this cult. Continue your current task.`, true],
-      ['[Dark Mechanicus desktop] This cult run is ending. Order every acolyte to conclude now, then write the chronicle and conclude the run within the times your cult rules give.', true],
+      ['[Dark Mechanicus desktop] This cult run is ending. Order every acolyte to conclude now, then write the chronicle and conclude the run within the times your cult rules give. The app ends the acolytes still running; you stay open after the run ends to talk with the person, with the cult tools closed.', true],
       ['[Dark Mechanicus desktop] This cult run is ending. Finish now, send your final report and conclude within the time your cult rules give.', true],
       [`${P}approved your petition: the cap rose by 4 acolytes.`, true],
       [`${P}approved your petition to save: Allow save is on for this run.`, true],

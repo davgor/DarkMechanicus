@@ -318,7 +318,7 @@ describe('CultPage watch tabs', () => {
     expect(screen.queryByRole('tab', { name: /Ferrum/ })).toBeNull()
   })
 
-  it('opens one watch tab however often Watch chat is pressed, and drops it when the run ends', async () => {
+  it('opens one watch tab however often Watch chat is pressed, and drops it for the Magos tab when the run ends', async () => {
     seed([running()])
     await show()
     fireEvent.click(chip('Acolyte Ferrum-3'))
@@ -330,7 +330,8 @@ describe('CultPage watch tabs', () => {
     expect(selectedTab()).toBe('Acolyte Ferrum-3watch only')
     act(() => cults.push(running({ state: 'ended', endReason: 'completed', endedAt: '2026-11-27T12:10:00.000Z' })))
     expect(screen.queryByRole('tab', { name: /Ferrum/ })).toBeNull()
-    expect(screen.getByText('Start the cult to talk to its Magos.')).toBeTruthy()
+    expect(selectedTab()).toBe('Magos Vettius')
+    expect(screen.queryByText('Start the cult to talk to its Magos.')).toBeNull()
   })
 })
 

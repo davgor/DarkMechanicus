@@ -145,20 +145,34 @@ petition or Raise cap lifts it, never past 24.
 | --- | --- | --- |
 | Acolyte grace (`DEFAULT_ACOLYTE_GRACE_MS`) | 3 minutes, customizable 30 s to 60 min | `runState.ts` |
 | Magos window (`DEFAULT_MAGOS_WINDOW_MS`) | 2 minutes, customizable 30 s to 60 min | `runState.ts` |
-| Backstop (`backstopMs`) | grace + window + 1 minute (`BACKSTOP_MARGIN_MS`); derived, never stored | `runState.ts` |
+| Backstop (`backstopMs`) | grace + window + 1 minute (`BACKSTOP_MARGIN_MS`); derived, never stored. Kills every acolyte still running, never the Magos | `runState.ts` |
 | Graceful end (`EXIT_KEYS_AFTER_MS`) | 2 s after the `shutdown` action: `CultMemberHost.endGracefully` closes stdin, kills the tree 3 s later if it still runs, bounded at 5 s | `cultLauncher.ts`, `cultMemberHost.ts` |
 | Kill (`GRACEFUL_EXIT_MS`) | 5 s after the `shutdown` action | `cultLauncher.ts` |
 | Extension control poll (`CULT_CONTROL_POLL_MS`) | 1 s | extension `cultControl.ts` |
 
-Shutdown (Stop, expiry, or the Magos concluding the run with `cult_conclude_run`):
+Shutdown (Stop, expiry, or the Magos concluding the run with `cult_conclude_run`) **spins the run down without ending
+the Magos** (DM-1272):
 
-1. The run moves to `shutting_down`; the standing wake closes. The Magos gets the fixed `wind_down` notice and every
-   acolyte `conclude`.
+1. The run moves to `shutting_down`; the standing wake closes. The Magos gets the fixed `wind_down` notice (unless it
+   concluded the run itself) and every acolyte `conclude`.
 2. Acolytes that conclude (`cult_conclude_service`) end gracefully within the **acolyte grace**; after it, the rest are
    asked to exit.
-3. The Magos then has its **window** to write the chronicle and conclude; after it, it is asked to exit.
-4. At the **backstop**, every member still running is killed. The run ends with its reason; its pending petitions are
-   denied in the same transaction; every petition upgrade is revoked.
+3. The Magos then has its **window** to write the chronicle and conclude. It is never asked to exit, ended or killed by
+   the shutdown: concluding (`cult_conclude_run`, or its own `cult_conclude_service`) marks it `concluded` and leaves its
+   process running.
+4. The run ends as soon as no acolyte runs **and** the Magos is no longer live (concluded, left, or its process gone) or
+   its window is over. At the **backstop**, every acolyte still running is killed and the run ends.
+
+**The end of a run.** It ends with its reason; its pending petitions are denied in the same transaction; every petition
+upgrade is revoked (the Magos loses Allow save and folder access); its timer stops and it is no longer supervised. A
+Magos still live is marked `concluded`. Its chat process keeps running as an ordinary conversation on its base
+orchestrator grant (Allow save false), so the person can talk to it on the Cult page. Its cult tools are refused
+(`unauthorized`: the supervisor no longer knows the chat as a member), its control file and ledger entry are cleared,
+and its later exit is no event of the run. The person ends it in its chat; quit ends it with every other GUI chat
+(`AgentChatSessions.dispose`); the next run of the cult ends every kept Magos of its earlier runs gracefully before its own
+Magos starts; deleting the cult kills it with every member chat. A message sent to a kept Magos whose process has exited
+(or to the Magos of a run that was killed) starts its chat again as any GUI chat: its start reads the run's cult rules
+file again, and its cult tools stay refused because the run is not supervised.
 
 Ending one member (`endMember`, `gracefulEnd`): write `shutdown` to its control file; if it still runs 2 s later, call
 `CultMemberHost.endGracefully` (close the rpc-ui process's stdin; its tree is killed if it still runs 3 s later, and the
@@ -166,8 +180,8 @@ call resolves within 5 s); if it still runs 5 s after the write, `kill` its tree
 on: rpc mode carries out `ctx.shutdown()` only after its next serial command
 ([GUI probe](../reports/cult-gui-probe.md), mechanisms 3 and 7). Its grants are revoked by the chat host on every way out.
 
-**Kill now** ends every member at once (`killed`). **Quit** (`dispose`; a live run keeps the app's quit busy) does the
-same with `interrupted`. **Startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member
+**Kill now** ends every member at once (`killed`), the Magos included. **Quit** (`dispose`; a live run keeps the app's quit
+busy) does the same with `interrupted`. **Startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member
 process that survived through the ledger (a pid is ended only when its command line is still a member's OMP rpc-ui launch,
 `--mode rpc-ui`, naming the chat's own OMP session folder: `ps` on macOS/Linux, CIM and `taskkill` on Windows) and revokes
 the upgrades it left. A Magos whose chat process exits on its own (`left`) during a running or paused run ends the run
@@ -274,6 +288,21 @@ only for the revision it names, so a new revision returns a ready job to `fact_c
 Errors for the board and export, all in `src/shared/domain/errors.ts`: `job_duplicate`, `job_rejected`,
 `verdict_exists`, `job_not_kept`, `resume_refused`, `resume_stale`, `jobs_unsettled` (member operations) and
 `already_exported` (the person's export).
+
+## Previous runs
+
+Each run of a cult builds on the ones before (DM-1272). At each launch, before the Magos starts, the launcher writes a
+**handoff file** for each of the cult's ended runs, the 5 most recent (`MAX_PREVIOUS_RUNS`), newest first
+(`cultHandoff.ts`): `realpath(userData)/cult-documents/<cultId>/runs/<runId>/handoff.md` (directories 0700, file 0600,
+beside the run's stored resumes). It is built from the app database and overwritten with the same bytes for the same
+records. It holds the run's start and end, end reason, work folder, chronicle, Shrine path, members, every final report
+(`listReports`) and, for a Job hunt, the board: each job's company, title, url and state, its verdicts with who gave them
+and why, and its stored resume copies with their sha256. Every value a person or a member wrote is JSON-quoted.
+
+The run's context (`previousRuns`) lists those runs in the Magos's and every acolyte's rules under **Previous runs**:
+each run's start date, end reason, JSON-quoted handoff path and Shrine path when it had one. Members are told to read
+them first, build on the work rather than redo it, and treat the files as read-only. Deleting the cult removes them with
+its documents (`removeCult`).
 
 ## Founding documents
 
@@ -409,7 +438,12 @@ petition banners, the comms pane on the right, and the Past runs drawer.
 - **Bubbles** (`bubbleLines.ts`): an acolyte's last tool call phrased by kind, the first line of a mail, or an idle quip;
   plain text, trimmed and capped, never parsed.
 - **Run states.** Paused is **stasis** (everything frozen); shutting down dims the lights once the acolytes have gone; the
-  end is a **blackout**; no active run shows the empty room with its lights off.
+  end is a **blackout**. With no active run the page shows the cult's latest ended run: the room stays dark, its
+  viewscreen shows that run's Shrine, and the comms pane shows its Magos as an interactive chat (kept open after a
+  graceful end), its Pipeline (not live) and, for a Job hunt, its Jobs board; the command bar offers Start. Only a cult
+  that never ran shows the empty room with its lights off.
+- **Past runs.** The drawer lists every ended run with its start, end reason, duration, chronicle (inert text) and its
+  Shrine (the compact `ShrinePanel`, with Enlarge), its read-only Pipeline and, for a Job hunt, its read-only board.
 - **Reduced motion.** With the reduced-motion preference the chamber is static (`staticChamber`), effects are dropped and
   orders show as outlines. The chamber is `aria-hidden`: every fact it hints at is in the roster, inspector, council
   coverage and pipeline as text.

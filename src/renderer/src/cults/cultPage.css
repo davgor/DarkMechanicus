@@ -529,6 +529,24 @@
   font-size: 12px;
 }
 
+.cult-past-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cult-past-record > .cult-chronicle,
+.cult-past-record > .cult-empty-note {
+  flex: 1 1 200px;
+}
+
+.cult-past-shrine {
+  flex: 0 0 160px;
+  height: 120px;
+  margin-top: 8px;
+}
+
 .cult-chronicle {
   margin: 8px 0 0;
   color: var(--ink-2);
