@@ -25,7 +25,8 @@ Before you start, OMP must be installed and signed in: every member runs on a si
      time counts: time spent paused does not.
    - **Acolyte cap**: 1 to 24 (6 to 24 for a Plan Forge), default 6. The most acolytes that may serve at once.
    - **Advanced timings**: **Acolyte grace** (default 3m) and **Magos window** (default 2m), each 30s to 60m. The dialog
-     shows the backstop: a run still going grace + window + 1 minute after shutdown starts is killed.
+     shows the backstop: an acolyte still running grace + window + 1 minute after shutdown starts is killed; the Magos
+     stays open.
    - **Documents**: founding files every member may read, picked in a file dialog: PDF, DOCX, TXT, Markdown, PNG or
      JPEG, at most 10 MiB each and 20 per cult. The type is judged by the file's bytes, not only its name
      (`document_type`, `document_too_large`, `document_limit`, `document_unreadable` otherwise). A Job hunt cult needs at
@@ -67,19 +68,38 @@ All controls are in the command bar; each end is confirmed.
 - **Pause**: every member's current turn is interrupted and told it is paused. The countdown freezes; mail between
   members no longer wakes idle ones. Nothing restarts.
 - **Resume**: members are told to continue; the countdown runs again.
-- **Stop** ("Stop gracefully"): the run shuts down. The Magos is told to wind down and every acolyte to conclude.
+- **Stop** ("Stop gracefully"): the run spins down. The Magos is told to wind down and every acolyte to conclude.
   Acolytes have the acolyte grace to send final reports, then the Magos has its window to write the chronicle and conclude.
-  Anyone still running at the backstop (grace + window + 1 minute) is killed. The same happens when the time limit is
-  reached or the Magos concludes the run.
-- **Kill now**: every member ends at once; the run ends `killed`.
+  The run ends as soon as the acolytes are gone and the Magos has concluded (or its window is over); any acolyte still
+  running at the backstop (grace + window + 1 minute) is killed. The same happens when the time limit is reached or the
+  Magos concludes the run. **The Magos is not ended**: see [After a run ends](#after-a-run-ends).
+- **Kill now**: every member ends at once, the Magos included; the run ends `killed`.
 - **Raise**: lift the cap by hand (never past 24).
 
-Each member is first told to shut down, ended gracefully after 2 s if it is still running, and killed after 5 s. When a
+Each acolyte is first told to shut down, ended gracefully after 2 s if it is still running, and killed after 5 s. When a
 run ends, every pending petition is denied and every right a petition granted is taken back. Ended runs are in **Past
-runs**, read-only, with their pipeline and chronicle.
+runs**, read-only, with their chronicle, their Shrine and their pipeline (and, for a Job hunt, their job board).
 
 If the Magos's chat process exits on its own while the run is running or paused, the run ends `failed` and its acolytes are
 killed.
+
+## After a run ends
+
+When a run ends gracefully (Stop, time out, or the Magos concluding), the Magos stays open so you can talk to it about the
+work. With no active run the Cult page shows the latest ended run: the chamber stays dark, its viewscreen shows that run's
+Shrine, and the comms pane opens on the Magos's chat (type to it as before), with the run's Pipeline and, for a Job hunt,
+its Jobs board (Export to epic still works there). **Start** begins the next run.
+
+The kept Magos is an ordinary conversation now: it holds no petition right any more (no Allow save, no folder access) and
+its cult tools are refused, so it cannot summon acolytes, petition or record anything for the ended run. It ends when you
+stop it in its chat, when you quit, when the next run of the cult starts (it is asked to exit first), or when you delete
+the cult. A Magos whose process has already exited (for example after Kill now) starts again when you send it a message,
+still with its cult tools closed.
+
+**The next run inherits the earlier ones.** When a run starts, the app writes a handoff file for each of the cult's 5
+latest ended runs (its chronicle, final reports and, for a Job hunt, the board with verdicts and resume copies) in its
+own storage, and the Magos's and every acolyte's rules list them, with each run's Shrine, under **Previous runs**. The
+members are told to read them first and build on that work instead of redoing it. Deleting the cult deletes them.
 
 ## Petitions
 
@@ -286,7 +306,8 @@ From the Jobs tab, **Export to epic** turns ready jobs into an epic you work thr
 
 ## What happens on quit
 
-Quitting the app while a run is live ends it: every member is ended at once and the run ends `interrupted`. If the app
+Quitting the app while a run is live ends it: every member is ended at once and the run ends `interrupted`. A Magos kept
+open after an earlier run ended is closed with every other chat. If the app
 crashed instead, the next start marks such runs `interrupted`, ends any member process still running, and revokes every
 right a petition granted. A run cannot be resumed after quit; start a new run.
 
