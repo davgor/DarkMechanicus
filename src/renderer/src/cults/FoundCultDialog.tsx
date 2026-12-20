@@ -203,7 +203,7 @@ function AdvancedTimings({ draft, change, errors, backstop }: { draft: FoundCult
         {(id, describedBy) => <input id={id} className="input mono" value={draft.magosWindow} aria-describedby={describedBy} aria-invalid={errors.magosWindow !== undefined} onChange={(event) => change({ magosWindow: event.target.value })} />}
       </FormRow>
       <p className="field-hint" role="status">
-        {backstop === null ? 'Backstop: fix the timings above.' : `Backstop: a run still going ${formatDuration(backstop)} after shutdown starts is killed.`}
+        {backstop === null ? 'Backstop: fix the timings above.' : `Backstop: an acolyte still running ${formatDuration(backstop)} after shutdown starts is killed; the Magos stays open.`}
       </p>
     </details>
   )

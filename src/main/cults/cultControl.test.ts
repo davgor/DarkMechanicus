@@ -367,7 +367,7 @@ describe('cult control: order_all and the pipeline (DM-667)', () => {
 })
 
 describe('cult control: concluding a run', () => {
-  it('stores a chronicle of at most 32 KiB and starts the end of the run', async () => {
+  it('stores a chronicle of at most 32 KiB and ends a run with no acolyte at once, keeping its Magos open with its tools closed', async () => {
     const { run, magos } = await startRun()
     const over = 'a'.repeat(MAX_LONG_TEXT_BYTES + 1)
     expect(await call(magos, 'cult_conclude_run', { chronicle: over })).toMatchObject(refusal('invalid_request'))
@@ -376,7 +376,9 @@ describe('cult control: concluding a run', () => {
 
     const chronicle = 'é'.repeat(MAX_LONG_TEXT_BYTES / 2)
     expect(await data(call(magos, 'cult_conclude_run', { chronicle }))).toEqual({ concluding: 'run' })
-    expect(f.h.cults.getRun(run.id)).toMatchObject({ state: 'shutting_down', chronicle })
+    expect(f.h.cults.getRun(run.id)).toMatchObject({ state: 'ended', endReason: 'completed', chronicle })
+    expect(f.h.host.isRunning(magos.chatId)).toBe(true)
+    expect(await call(magos, 'cult_status')).toMatchObject(refusal('unauthorized'))
   })
 })
 

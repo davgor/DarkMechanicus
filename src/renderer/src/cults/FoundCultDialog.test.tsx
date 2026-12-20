@@ -183,10 +183,10 @@ describe('FoundCultDialog advanced timings', () => {
     const dialog = await open()
     const details = dialog.getByText('Advanced timings').closest('details') as HTMLDetailsElement
     expect(details.open).toBe(false)
-    expect(within(details).getByRole('status').textContent).toBe('Backstop: a run still going 6m after shutdown starts is killed.')
+    expect(within(details).getByRole('status').textContent).toBe('Backstop: an acolyte still running 6m after shutdown starts is killed; the Magos stays open.')
     type(dialog, 'Acolyte grace', '60m')
     type(dialog, 'Magos window', '30s')
-    expect(within(details).getByRole('status').textContent).toBe('Backstop: a run still going 1h 1m 30s after shutdown starts is killed.')
+    expect(within(details).getByRole('status').textContent).toBe('Backstop: an acolyte still running 1h 1m 30s after shutdown starts is killed; the Magos stays open.')
   })
 
   it.each([['Acolyte grace', '29s'], ['Acolyte grace', '61m'], ['Magos window', '0m'], ['Magos window', '2h']])('refuses %s of %s', async (label, value) => {

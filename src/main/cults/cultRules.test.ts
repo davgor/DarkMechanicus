@@ -271,7 +271,8 @@ const MAGOS_WITHOUT_DOCUMENTS = [
   "   their final reports with `cult_conclude_service`.",
   "2. Then write the chronicle of the run (what was done, by whom, what is left) and conclude it with",
   "   `cult_conclude_run` within 2m.",
-  "The app ends every member still running after that."
+  "The app ends every acolyte still running after that. You are not ended: once the run has ended you stay open to",
+  "talk with the person about the work, but the cult tools are closed and you hold no upgrade any more."
 ].join('\n')
 
 /** The rules as they were before founding documents (DM-1126): a cult without any must keep them exactly. */

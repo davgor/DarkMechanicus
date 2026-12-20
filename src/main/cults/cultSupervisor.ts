@@ -8,11 +8,14 @@
  * - **Pause** interrupts every member's turn through its trusted control file (`cultControl.ts`: the extension calls
  *   `ctx.abort()` and shows a fixed "paused" notice); the run's standing wake is closed (`isWakeOpen`) while it is not
  *   running. **Resume** sends the fixed "resumed" reminder.
- * - **Shutdown** (Stop, expiry, or the Magos concluding the run): `shutting_down`, the Magos is told to wind down and
- *   every acolyte to conclude; acolytes that conclude end gracefully within the acolyte grace, after which the rest are
- *   asked to exit; the Magos then has its window to write the chronicle and conclude, after which it is asked to exit;
- *   at the backstop (grace + window + 1 minute) every member still running is killed. The run then ends with its
- *   reason, its pending petitions denied (by the store) and every petition upgrade revoked.
+ * - **Shutdown** (Stop, expiry, or the Magos concluding the run) spins the run down without ending the Magos:
+ *   `shutting_down`, the Magos is told to wind down and every acolyte to conclude; acolytes that conclude end
+ *   gracefully within the acolyte grace, after which the rest are asked to exit; the Magos then has its window to write
+ *   the chronicle and conclude. The run ends once no acolyte runs and the Magos has concluded, left or used up its
+ *   window; at the backstop (grace + window + 1 minute) every acolyte still running is killed and the run ends. It
+ *   ends with its reason, its pending petitions denied (by the store), every petition upgrade revoked and a Magos still
+ *   live marked `concluded`. The Magos's chat keeps running as an ordinary conversation on its base grant (no Allow
+ *   save): the run is no longer supervised, so its cult tools are refused, and its later exit is no event of the run.
  * - **Kill now** ends every member at once (`killed`). **Quit** (`dispose`) does the same with `interrupted`, and
  *   **startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member process that
  *   survived (`cultLedger.ts`) and revokes the upgrades it left.
@@ -100,11 +103,14 @@ export interface CultSupervisor {
   summonAcolyte(runId: string, request: AcolyteRequest): Promise<CultMemberView>
   /** The live member a chat is, with its supervised run; null for any other chat. */
   memberOf(chatId: string): { run: CultRunView; member: CultMemberView } | null
-  /** The Magos concluded the run: its graceful shutdown starts (`completed`); `run_ending` once it has ended. */
+  /**
+   * The Magos concluded the run: it is marked `concluded` with its process kept running, and the graceful shutdown starts
+   * (`completed`) unless it is already shutting down; `run_ending` once it has ended.
+   */
   concludeRun(runId: string): Promise<CultRunSnapshot>
   /** Refused unless the run is running. */
   dismissAcolyte(runId: string, chatId: string): Promise<CultMemberView>
-  /** A member concluded: an acolyte is ended gracefully; the Magos concluding winds the run down (`completed`). */
+  /** A member concluded: an acolyte is ended gracefully; the Magos concluding winds the run down (`completed`), its process kept. */
   concludeMember(runId: string, chatId: string): Promise<CultMemberView>
   /** `fromChatId`: the member who raised it (the Magos), named on its event. A folder must be a tracked folder. */
   petition(runId: string, input: PetitionInput, fromChatId?: string): CultPetitionView
@@ -144,6 +150,8 @@ interface Supervised {
   shutdownTimers: (() => void)[]
   /** Set once the run is being killed, interrupted or failed: member exits are expected, not failures. */
   ending: boolean
+  /** Set once a shutdown's Magos window is over: the run then ends as soon as no acolyte runs. */
+  windowOver: boolean
   /** Summons, dismissals and decisions of the run, one at a time (the cap check and the start go together). */
   queue: Promise<unknown>
 }
@@ -335,10 +343,22 @@ function memberOf(s: State, chatId: string): { run: CultRunView; member: CultMem
   return member === undefined ? null : { run: requireRun(s, runId), member }
 }
 
+/**
+ * The Magos concluded the run: it is marked `concluded` (its process kept running, its cult tools closed), a running
+ * run starts its shutdown (`completed`), and the run ends once no acolyte runs.
+ */
 async function concludeRun(s: State, runId: string): Promise<CultRunSnapshot> {
   const run = requireRun(s, runId)
   if (run.state === 'ended') fail('run_ending', 'The cult run has ended.')
-  return run.state === 'shutting_down' ? snapshot(s, runId) : beginShutdown(s, runId, 'completed')
+  if (run.state !== 'shutting_down') return beginShutdown(s, runId, 'completed', { magosConcluded: true })
+  if (markMagosConcluded(s, runId) !== null) emit(s, runId)
+  await finishIfDone(s, runId)
+  return snapshot(s, runId)
+}
+
+function markMagosConcluded(s: State, runId: string): CultMemberView | null {
+  const magos = magosOf(s, runId)
+  return magos === null ? null : s.deps.cults.updateMember(runId, magos.chatId, { state: 'concluded' })
 }
 
 async function addAcolyte(s: State, runId: string, request: AcolyteRequest): Promise<CultMemberView> {
@@ -372,8 +392,10 @@ async function dismissAcolyte(s: State, runId: string, chatId: string): Promise<
 
 async function concludeMember(s: State, runId: string, chatId: string): Promise<CultMemberView> {
   const member = requireLiveMember(s, runId, chatId)
-  const run = requireRun(s, runId)
-  if (member.role === 'magos' && run.state !== 'shutting_down') await beginShutdown(s, runId, 'completed')
+  if (member.role === 'magos') {
+    await concludeRun(s, runId)
+    return s.deps.cults.listMembers(runId).find((candidate) => candidate.chatId === chatId)!
+  }
   const concluded = await endMember(s, runId, member, { state: 'concluded', graceful: true })
   emit(s, runId)
   return concluded
@@ -411,8 +433,11 @@ function step(s: State, runId: string, summary: string): void {
   emit(s, runId)
 }
 
-/** Starts the graceful shutdown; its steps are timed from now, on the run's own grace and window. */
-async function beginShutdown(s: State, runId: string, reason: ShutdownReason): Promise<CultRunSnapshot> {
+/**
+ * Starts the graceful shutdown; its steps are timed from now, on the run's own grace and window. A Magos that concluded
+ * the run itself is marked `concluded` and not told to wind down.
+ */
+async function beginShutdown(s: State, runId: string, reason: ShutdownReason, options: { magosConcluded?: boolean } = {}): Promise<CultRunSnapshot> {
   const entry = supervised(s, runId)
   // Kill now, a failure or quit is already ending it: a shutdown now would leave its step timers behind the run.
   if (entry.ending) fail('run_ending', 'The cult run is ending.')
@@ -426,6 +451,7 @@ async function beginShutdown(s: State, runId: string, reason: ShutdownReason): P
   ]
   emit(s, runId)
   await closeWake(s, runId)
+  if (options.magosConcluded === true && markMagosConcluded(s, runId) !== null) emit(s, runId)
   await tell(s, liveMembers(s, runId), (member) => ({ action: member.role === 'magos' ? 'wind_down' : 'conclude' }))
   await finishIfDone(s, runId)
   return snapshot(s, runId)
@@ -438,10 +464,13 @@ async function graceOver(s: State, runId: string): Promise<void> {
   await tell(s, acolytes, () => ({ action: 'shutdown' }))
 }
 
+/** The Magos window is over: never asked to exit, the Magos stays open; the run ends once no acolyte runs. */
 async function windowOver(s: State, runId: string): Promise<void> {
+  const entry = s.runs.get(runId)
+  if (entry === undefined) return
   step(s, runId, 'The Magos window ended.')
-  const magos = magosOf(s, runId)
-  await tell(s, magos === null ? [] : [magos], () => ({ action: 'shutdown' }))
+  entry.windowOver = true
+  await finishIfDone(s, runId)
 }
 
 /** Kills every member of the run still running (or still a member), marking the live ones `left`. */
@@ -454,24 +483,37 @@ async function endEveryone(s: State, runId: string, roles: readonly string[] = [
 async function backstop(s: State, runId: string): Promise<void> {
   const entry = s.runs.get(runId)
   if (entry === undefined) return
-  step(s, runId, 'The backstop ended every member still running.')
+  step(s, runId, 'The backstop ended every acolyte still running.')
   entry.ending = true
   await revokeUpgrades(s, runId)
-  await endEveryone(s, runId)
+  await endEveryone(s, runId, ['acolyte'])
   await finish(s, runId)
 }
 
-/** Ends a shutting-down run once no member of it is running. */
+/**
+ * Ends a shutting-down run once no acolyte of it is running and its Magos is no longer live (concluded, left, or its
+ * process gone) or its window is over. A Magos still at work in its window holds the run; its process never does after.
+ */
 async function finishIfDone(s: State, runId: string): Promise<void> {
-  const running = s.deps.cults.listMembers(runId).some((member) => s.deps.host.isRunning(member.chatId))
-  if (!running) await finish(s, runId)
+  const entry = s.runs.get(runId)
+  if (entry === undefined) return
+  const acolyteRunning = s.deps.cults.listMembers(runId).some((member) => member.role === 'acolyte' && s.deps.host.isRunning(member.chatId))
+  const magos = magosOf(s, runId)
+  const magosDone = magos === null || !s.deps.host.isRunning(magos.chatId)
+  if (!acolyteRunning && (entry.windowOver || magosDone)) await finish(s, runId)
 }
 
+/**
+ * Ends a shutting-down run: a Magos still live is marked `concluded` and keeps running as a conversation, no longer a
+ * member (one whose process is gone has `left`).
+ */
 async function finish(s: State, runId: string): Promise<void> {
   const entry = s.runs.get(runId)
   if (entry === undefined || requireRun(s, runId).state !== 'shutting_down') return
   entry.ending = true
   cancelTimers(entry)
+  const magos = magosOf(s, runId)
+  if (magos !== null) s.deps.cults.updateMember(runId, magos.chatId, { state: s.deps.host.isRunning(magos.chatId) ? 'concluded' : 'left' })
   s.deps.cults.transitionRun(runId, { type: 'finish' })
   await settle(s, runId)
 }
@@ -571,7 +613,7 @@ async function decidePetition(s: State, petitionId: string, approve: boolean, gr
 
 async function start(s: State, cultId: string, options: RunOptions): Promise<CultRunSnapshot> {
   const { run, magos } = await s.deps.launcher.launch(cultId, options)
-  s.runs.set(run.id, { cancelTimer: null, shutdownTimers: [], ending: false, queue: Promise.resolve() })
+  s.runs.set(run.id, { cancelTimer: null, shutdownTimers: [], ending: false, windowOver: false, queue: Promise.resolve() })
   await track(s, run.id, magos)
   arm(s, run.id)
   return emit(s, run.id)
