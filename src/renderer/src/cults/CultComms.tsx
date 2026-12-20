@@ -1,7 +1,8 @@
 /**
  * The comms pane at the Cult page's right: tabs for the Magos's interactive GUI chat (the default), the run's Pipeline
  * (`PipelinePanel`, live), a Job hunt cult's Jobs board (`JobBoard`, each group's count in the tab label) and one
- * closable, watch-only GUI chat per acolyte opened from the inspector. A
+ * closable, watch-only GUI chat per acolyte opened from the inspector. For an ended run (the latest, shown when none is
+ * active) the Magos tab is still its interactive chat (a graceful end keeps the Magos open) and the Pipeline is not live. A
  * member's chat is read in its run's work folder, a tracked folder or a project-less cult's sanctum, which main resolves
  * for both, and its chat is read there through the same structured-chat IPC every GUI chat uses.
  */
@@ -47,7 +48,9 @@ function arrowTo(event: KeyboardEvent<HTMLElement>): void {
 }
 
 export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, agentName, scheduler, onOpenEpic }: CommsProps): JSX.Element {
-  const magos = run?.members.find((member) => member.role === 'magos' && member.leftAt === null) ?? null
+  // An ended run's Magos has left the run, but its chat is kept to talk with.
+  const ended = run?.run.state === 'ended'
+  const magos = run?.members.find((member) => member.role === 'magos' && (ended || member.leftAt === null)) ?? null
   const tabs: { tab: CommsTab; label: ReactNode; member?: CultMemberDetail }[] = [
     { tab: { kind: 'magos' }, label: magos?.displayName ?? 'Magos' },
     { tab: { kind: 'pipeline' }, label: 'Pipeline' },
@@ -94,7 +97,7 @@ function CommsBody({ run, magos, tab, agentName, scheduler, onOpenEpic }: BodyPr
     const what = tab.kind === 'pipeline' ? 'see its pipeline' : tab.kind === 'jobs' ? 'see its job board' : 'talk to its Magos'
     return <p className="cult-empty-note">{`Start the cult to ${what}.`}</p>
   }
-  if (tab.kind === 'pipeline') return <div className="cult-pipeline-slot" data-slot="pipeline"><PipelinePanel run={run} live={scheduler} /></div>
+  if (tab.kind === 'pipeline') return <div className="cult-pipeline-slot" data-slot="pipeline"><PipelinePanel run={run} live={run.run.state === 'ended' ? null : scheduler} /></div>
   if (tab.kind === 'jobs') return <div className="cult-jobs-slot"><JobBoard key={run.run.id} runId={run.run.id} jobs={run.jobs} onOpenEpic={onOpenEpic} /></div>
   const member = tab.kind === 'watch' ? run.members.find((candidate) => candidate.chatId === tab.chatId) : magos
   if (member === undefined || member === null) return <p className="cult-empty-note">The Magos has not joined yet.</p>

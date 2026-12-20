@@ -162,11 +162,11 @@ describe('CultPage live chamber: the viewscreen and the dark room', () => {
     expect(apart).toBe(true)
   })
 
-  it('shows the dark empty room with no active run, and past runs keep only the drawer\'s read-only pipeline', async () => {
+  it('shows the dark room with no active run, and past runs keep only the drawer\'s read-only pipeline', async () => {
     const past = { ...runDetail({ state: 'ended', endReason: 'completed', runningSince: null, endedAt: at(-60_000) }, [MAGOS, FERRUM]) }
     await show([past], [{ ...mail(1, MAGOS, [FERRUM], 'Old order.'), at: at(-120_000) }])
     const room = document.querySelector('.cult-room[data-active="false"]') as HTMLElement
-    expect(within(room).getByRole('img', { name: 'Empty chamber: no active run' })).toBeTruthy()
+    expect(room.dataset.endedRun).toBe(past.run.id)
     expect(room.querySelector('.cc-chamber .cc-scene.cc-lights-off')).toBeTruthy()
     expect(room.querySelector('.cc-chamber')?.getAttribute('data-animated')).toBe('false')
     expect(document.querySelector('.cc-magos, .cc-acolyte, .cc-bubble')).toBeNull()
