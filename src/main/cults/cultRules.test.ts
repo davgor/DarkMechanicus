@@ -21,6 +21,7 @@ function context(overrides: Partial<CultRunContext> = {}): CultRunContext {
     slots: [],
     target: null,
     founding: { documents: [], folders: [] },
+    previousRuns: [],
     ...overrides
   }
 }
@@ -80,6 +81,33 @@ describe('cult rules: founding documents (DM-1126)', () => {
   it('keeps the rules of a cult without documents or folders exactly as before', () => {
     expect(magosRules(context())).toBe(MAGOS_WITHOUT_DOCUMENTS)
     expect(acolyteRules(context(), { name: 'Acolyte Tests', workerType: null })).toBe(ACOLYTE_WITHOUT_DOCUMENTS)
+  })
+})
+
+describe('cult rules: previous runs (DM-1272)', () => {
+  const previousRuns = [
+    { startedAt: '2026-12-18T09:00:00.000Z', endReason: 'expired' as const, handoffPath: '/data/cult-documents/ct_1/runs/cr_2/handoff.md', shrinePath: '/work/board "v2".html' },
+    { startedAt: '2026-12-01T09:00:00.000Z', endReason: 'killed' as const, handoffPath: '/data/cult-documents/ct_1/runs/cr_1/handoff.md', shrinePath: null }
+  ]
+
+  it('lists each earlier run\'s start date, end reason and quoted handoff path, and its Shrine, for the Magos and an acolyte', () => {
+    for (const rules of [magosRules(context({ previousRuns })), acolyteRules(context({ previousRuns }), { name: 'Acolyte Tests', workerType: null })]) {
+      expect(rules).toContain('### Previous runs')
+      expect(rules).toContain(`- run started 2026-12-18, ended expired: handoff "/data/cult-documents/ct_1/runs/cr_2/handoff.md", Shrine ${JSON.stringify('/work/board "v2".html')}`)
+      expect(rules).toContain('- run started 2026-12-01, ended killed: handoff "/data/cult-documents/ct_1/runs/cr_1/handoff.md"\n')
+      expect(rules).toContain('Read these first with your read tool. Build on that work and do not redo it. They are read-only')
+    }
+  })
+
+  it('has no section for a cult\'s first run', () => {
+    expect(magosRules(context())).not.toContain('### Previous runs')
+    expect(acolyteRules(context(), { name: 'Acolyte Tests', workerType: null })).not.toContain('### Previous runs')
+  })
+
+  it('tells the Magos it stays open after the run ends with its cult tools closed, and the app ends the acolytes', () => {
+    const rules = magosRules(context())
+    expect(rules).toContain('The app ends every acolyte still running after that. You are not ended')
+    expect(rules).toContain('the cult tools are closed')
   })
 })
 

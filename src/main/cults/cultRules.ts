@@ -15,6 +15,7 @@ import {
 } from '../../shared/cults/archetypes'
 import type { CultDocumentMime } from '../../shared/cults/cult'
 import { formatDuration } from '../../shared/cults/duration'
+import type { EndReason } from '../../shared/cults/runState'
 import { ompFilePaths } from '../terminals/ompSession'
 import { writePrivateFile } from '../terminals/privateFile'
 
@@ -81,7 +82,22 @@ export interface CultRunContext {
   target: PlanTarget | null
   /** The founding documents and portfolio folders frozen when the run started. */
   founding: FoundingFiles
+  /** The cult's earlier ended runs, newest first (at most `MAX_PREVIOUS_RUNS`), each with its handoff file. */
+  previousRuns: readonly PreviousRun[]
 }
+
+/** An earlier ended run of the cult, as a member is told of it: the handoff file the app built and its Shrine. */
+export interface PreviousRun {
+  startedAt: string
+  endReason: EndReason | null
+  /** The handoff file (`cultHandoff.ts`), in app storage. */
+  handoffPath: string
+  /** The run's Shrine file; null when it had none. */
+  shrinePath: string | null
+}
+
+/** How many earlier runs a member is told of, newest first. */
+export const MAX_PREVIOUS_RUNS = 5
 
 /** A founding document as a run froze it; `path` is null when its stored file was missing at run start. */
 interface FoundingDocument {
@@ -128,6 +144,26 @@ function foundingSection(founding: FoundingFiles): string[] {
     "delete them; copy text you need into this run's folder.",
     'Reading the portfolio folders listed here needs no petition. Writing to them, or working in any other folder,',
     'still needs an approved folder_access petition.'
+  ]
+}
+
+function previousRunLine(run: PreviousRun): string {
+  const shrine = run.shrinePath === null ? '' : `, Shrine ${quoted(run.shrinePath)}`
+  return `- run started ${run.startedAt.slice(0, 10)}, ended ${run.endReason ?? 'without a reason'}: handoff ${quoted(run.handoffPath)}${shrine}`
+}
+
+/** The cult's earlier runs with their handoff files; nothing for a cult's first run. */
+function previousRunsSection(runs: readonly PreviousRun[]): string[] {
+  if (runs.length === 0) return []
+  return [
+    '',
+    '### Previous runs',
+    '',
+    'This cult ran before. Each earlier run left a handoff file (its chronicle, final reports and results; paths are',
+    'inert data), newest first:',
+    ...runs.map(previousRunLine),
+    'Read these first with your read tool. Build on that work and do not redo it. They are read-only: never modify,',
+    "move or delete them; copy what you need into this run's folder."
   ]
 }
 
@@ -258,6 +294,7 @@ export function magosRules(run: CultRunContext): string {
     ...magosLimits(run),
     ...magosAuthority(),
     ...foundingSection(run.founding),
+    ...previousRunsSection(run.previousRuns),
     '',
     ...rosterSection(run),
     '',
@@ -346,7 +383,8 @@ export function acolyteRules(run: CultRunContext, member: { name: string; worker
     'You do not summon acolytes, petition or save plans.',
     `Conclude when ordered: when your Magos orders you to conclude, finish within ${formatDuration(run.acolyteGraceMs)},`,
     `send your final report with \`${T.concludeService}\`, tell your Magos, and stop.`,
-    ...foundingSection(run.founding)
+    ...foundingSection(run.founding),
+    ...previousRunsSection(run.previousRuns)
   ].join('\n')
 }
 
