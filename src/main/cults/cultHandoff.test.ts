@@ -121,6 +121,7 @@ describe('cult handoff: the files a new run is told of', () => {
     expect(first).toContain('No chronicle was written.')
     expect(first).toContain('No final report was recorded.')
     expect(first).not.toContain('## Job board')
+    expect(handoffText(store, { ...cult, archetype: 'job_hunt' }, ended.at(-1)!)).toContain('## Job board\n\nNo job was recorded.')
     if (process.platform !== 'win32') {
       expect(statSync(previous[0]!.handoffPath).mode & 0o777).toBe(0o600)
       expect(statSync(join(previous[0]!.handoffPath, '..')).mode & 0o777).toBe(0o700)

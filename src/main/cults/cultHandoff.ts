@@ -17,8 +17,9 @@ type HandoffStore = Pick<CultStore, 'listRuns' | 'listMembers' | 'listReports' |
 
 const quoted = (text: string): string => JSON.stringify(text)
 
+/** A report's or a verdict's author: the store records one only from a member of the run. */
 function memberName(members: readonly CultMemberView[], chatId: string): string {
-  return members.find((member) => member.chatId === chatId)?.displayName ?? chatId
+  return members.find((member) => member.chatId === chatId)!.displayName
 }
 
 function reportLines(store: HandoffStore, run: CultRunView, members: readonly CultMemberView[]): string[] {
