@@ -6828,6 +6828,9 @@ async function desktopQuit(session, signal) {
   const askedAtMs = onWatchClock(armed, preciseNowMs())
   mark(session, 'quit asked')
   await tellApp(session, 'quit')
+  // An attached inspector session would hold the packaged app's exit; it is closed before the wait, as quit does.
+  session.main?.socket.close()
+  session.main = null
   const { code } = await session.exited
   const quitMs = Date.now() - askedAt
   mark(session, 'app exited')
