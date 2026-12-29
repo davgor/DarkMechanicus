@@ -9,16 +9,19 @@ import { once } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
+import { setImmediate as turn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
 import { fail } from '../../core/errors'
 import { readInbox } from '../../core/services/agentMailStore'
-import type { NamingOperation, NamingReply } from '../../shared/agents/chatNaming'
+import { openWorkspace } from '../../core/workspace'
+import { NAMING_CONTROL, type NamingOperation, type NamingReply } from '../../shared/agents/chatNaming'
 import { STANDARD_WORKER_TYPES } from '../../shared/cults/archetypes'
 import type { CultInput, CultMemberView, CultRunView } from '../../shared/cults/cult'
 import { MAGOS_OPERATIONS, MAX_LONG_TEXT_BYTES } from '../../shared/cults/cultControl'
+import { createTestClock } from '../../test/testContext'
 import { createControlPipe, type ControlPipe, type NamingDispatcher } from '../naming/controlPipe'
-import { eventually, FakeClock, settle } from '../terminals/__mocks__/terminalSessionsRig'
+import { eventually, FakeClock, gate, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import { cultHarness, disposeCultHarness, hearingHost, folderCultInput, ptyOf, type CultHarness } from './__mocks__/cultRig'
 import { createCultDispatcher, planTargetRevision, type CultCommandDeps } from './cultCommands'
 import { cultControlPath } from './cultControl'
@@ -430,19 +433,106 @@ describe('cult control: a Plan Forge council (c8)', () => {
   })
 })
 
-describe('cult control: the Job hunt board through the pipe (DM-1130)', () => {
-  const JOB = { company: 'Acme', title: 'Engineer', url: 'https://acme.example/j/1', location: 'Remote', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Posted.' }
+const JOB = { company: 'Acme', title: 'Engineer', url: 'https://acme.example/j/1', location: 'Remote', remote: 'remote', salaryText: '', source: 'Board', matchRationale: 'Fits.', evidence: 'Posted.' }
 
-  async function huntRun() {
-    const resume = join(f.h.rig.root, 'resume.md')
-    writeFileSync(resume, '# Ten years of brass polishing.')
-    const [staged] = await f.h.documents.stage([resume])
-    const started = await startRun({ archetype: 'job_hunt', documents: [staged!.stagedId] })
-    await summon(started.magos, { name: 'Acolyte Hunter', slotId: 'job_hunter' })
-    await summon(started.magos, { name: 'Acolyte Grump', slotId: 'disgruntled_recruiter' })
-    return { ...started, hunter: memberNamed(started.run.id, 'Acolyte Hunter'), recruiter: memberNamed(started.run.id, 'Acolyte Grump') }
+async function startHunt() {
+  const resume = join(f.h.rig.root, 'resume.md')
+  writeFileSync(resume, '# Ten years of brass polishing.')
+  const [staged] = await f.h.documents.stage([resume])
+  return startRun({ archetype: 'job_hunt', documents: [staged!.stagedId] })
+}
+
+async function huntRun() {
+  const started = await startHunt()
+  await summon(started.magos, { name: 'Acolyte Hunter', slotId: 'job_hunter' })
+  await summon(started.magos, { name: 'Acolyte Grump', slotId: 'disgruntled_recruiter' })
+  return { ...started, hunter: memberNamed(started.run.id, 'Acolyte Hunter'), recruiter: memberNamed(started.run.id, 'Acolyte Grump') }
+}
+
+/** Place a real background mailbox sweep at the head of a cold workspace's queue. */
+async function queueSweep(run: CultRunView, magos: Member) {
+  const { pool, rig } = f.h
+  // Displace the hunt owner and use all three processes recently enough that
+  // the sweep cannot evict any of them for 60 s, longer than a pipe deadline.
+  const screen = (name: string) => join(rig.root, name)
+  for (const name of ['a', 'b', 'c']) mkdirSync(screen(name))
+  await pool.get(screen('a')).call('initialized')
+  await pool.get(screen('b')).call('initialized')
+  await pool.background(screen('c')).call('initialized')
+  await pool.get(screen('c')).call('initialized')
+  const mail = pool.background(run.workDir).call('listMailboxRoutes', [magos.chatId])
+  return async () => {
+    await pool.close(screen('c'))
+    await mail
   }
+}
 
+/** Each native tool invocation has its own CLI workspace, even for calls from the same grant. */
+async function magosCommand(run: CultRunView, magos: Member, command: 'getCapabilities' | 'cultStatus' | 'cultListJobs', args: object) {
+  const grantToken = tokenOf(magos)
+  const workspace = openWorkspace({
+    repoRoot: run.workDir, homeDir: f.h.dmHome, clock: createTestClock(runTime(f.clock)()), grantToken,
+    transport: 'cli', role: 'reader', label: 'dm CLI',
+    desktopClient: createDesktopClient({ env: { DM_DESKTOP_PIPE: f.pipe.address, DM_SESSION_TOKEN: grantToken } })
+  })
+  try { return await workspace.execute(command, args) }
+  finally { workspace.close() }
+}
+
+describe('cult control: parallel Job hunt reads (DM-1273)', () => {
+  it('answers the first parallel Magos reads while a mailbox sweep waits for a cold workspace', async () => {
+    const { run, magos } = await startHunt()
+    const finishSweep = await queueSweep(run, magos)
+
+    const timers = new FakeClock()
+    const admitted = gate<void>()
+    let requests = 0
+    await f.pipe.close()
+    f.pipe = await createControlPipe({
+      authorize(token) {
+        if (++requests === 2) admitted.open()
+        return f.h.grants.authorizeNaming(token)
+      },
+      dispatch: f.dispatch, clock: { now: () => timers.now, after: (callback, ms) => timers.after(callback, ms) }
+    })
+    try {
+      await magosCommand(run, magos, 'getCapabilities', {})
+      const reads = Promise.allSettled([magosCommand(run, magos, 'cultStatus', {}), magosCommand(run, magos, 'cultListJobs', { state: 'ready' })])
+      await admitted.promise
+      // The rig's owners use synchronous SQLite; drain their promises before firing the real server deadline.
+      await turn()
+      timers.advance(NAMING_CONTROL.serverMs)
+      expect((await reads).map(result => result.status === 'fulfilled' ? result.value : result.reason)).toMatchObject([
+        { role: 'magos', state: 'running', liveAcolytes: 0, jobHunt: { jobCounts: { ready: 0 } } },
+        { jobs: [], total: 0, truncated: false }
+      ])
+    } finally {
+      await finishSweep()
+    }
+  })
+
+  it('returns the verified job but not a candidate alongside the full run counts', async () => {
+    const { run, magos, hunter, recruiter } = await huntRun()
+    const { jobId } = await data<{ jobId: string }>(call(hunter, 'cult_record_job', JOB))
+    await data(call(hunter, 'cult_record_job', { ...JOB, url: 'https://acme.example/j/2' }))
+    await data(call(recruiter, 'cult_record_verdict', { jobId, verdict: 'keep', reason: 'Fits.' }))
+    await summon(magos, { name: 'Acolyte Tailor', slotId: 'outsourcing_recruiter' })
+    await summon(magos, { name: 'Acolyte Checker', slotId: 'fact_checker' })
+    writeFileSync(join(run.workDir, 'target.md'), '# Ten years of brass polishing.')
+    const { sha256 } = await data<{ sha256: string }>(call(memberNamed(run.id, 'Acolyte Tailor'), 'cult_record_resume', {
+      jobId, path: 'target.md', changeSummary: 'Lead with brass.'
+    }))
+    await data(call(memberNamed(run.id, 'Acolyte Checker'), 'cult_record_fact_check', {
+      jobId, resumeSha256: sha256, verdict: 'verified', findings: 'Matches the founding resume.'
+    }))
+    expect(await Promise.all([call(magos, 'cult_status'), call(magos, 'cult_list_jobs', { state: 'ready' })])).toMatchObject([
+      { ok: true, data: { jobHunt: { jobCounts: { ready: 1, candidate: 1 } } } },
+      { ok: true, data: { jobs: [{ jobId, state: 'ready', resume: { sha256 } }], total: 1, truncated: false } }
+    ])
+  })
+})
+
+describe('cult control: the Job hunt board through the pipe (DM-1130)', () => {
   it('takes the slot from the bound grant: the recruiter cannot record a job, the hunter can, and the recruiter rejects it for good', async () => {
     const { run, magos, hunter, recruiter } = await huntRun()
     expect(await call(recruiter, 'cult_record_job', JOB)).toMatchObject(refusal('unauthorized'))
