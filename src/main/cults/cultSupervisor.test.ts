@@ -397,6 +397,55 @@ describe('cult supervisor: Kill now and the Magos dying', () => {
   })
 })
 
+describe('cult supervisor: a run still starting (DM-1274)', () => {
+  it.each(['general', 'custom'] as const)('starts a %s cult: the run runs with its Magos active', async (archetype) => {
+    const { run, magos } = await startRun({ archetype })
+    expect(run.state).toBe('running')
+    expect(magos).toMatchObject({ role: 'magos', state: 'active' })
+    expect(running(magos)).toBe(true)
+  })
+
+  it.each([
+    ['Kill now', (runId: string) => f.supervisor.killNow(runId), 'killed'],
+    ['Stop', (runId: string) => f.supervisor.stop(runId), 'stopped']
+  ] as const)('ends a run whose Magos start hangs on %s, ends that Magos once it starts, and starts the cult again', async (_, end, reason) => {
+    const cult = f.h.cults.createCult(folderCultInput(f.h))
+    const release = f.h.host.holdNextStart()
+    const launching = f.supervisor.start(cult.id)
+    const cancelled = expect(launching).rejects.toMatchObject({ code: 'cancelled' })
+    await eventually(() => f.h.host.starts.length === 1, 'the Magos start')
+    const [run] = f.h.cults.listRuns(cult.id)
+    expect(run).toMatchObject({ state: 'starting' })
+    expect(f.snapshots.at(-1)?.run).toMatchObject({ id: run!.id, state: 'starting' })
+
+    await end(run!.id)
+    await cancelled
+    await eventually(() => runOf(run!.id).state === 'ended', 'the run to end')
+    expect(runOf(run!.id).endReason).toBe(reason)
+    expect(f.supervisor.busy()).toBe(false)
+    release()
+    await eventually(() => f.h.host.members.length === 1 && f.h.host.members[0]!.exited, 'the late Magos to be ended')
+    expect(f.h.cults.listMembers(run!.id).every((member) => member.state === 'left')).toBe(true)
+    expect(f.clock.pending).toBe(0)
+
+    await expect(f.supervisor.start(cult.id)).resolves.toMatchObject({ run: { state: 'running' } })
+  })
+
+  it('ends a run interrupted on quit while its Magos start hangs', async () => {
+    const cult = f.h.cults.createCult(folderCultInput(f.h))
+    const release = f.h.host.holdNextStart()
+    const launching = f.supervisor.start(cult.id)
+    const cancelled = expect(launching).rejects.toMatchObject({ code: 'cancelled' })
+    await eventually(() => f.h.host.starts.length === 1, 'the Magos start')
+
+    await f.supervisor.dispose()
+    await cancelled
+    expect(f.h.cults.listRuns(cult.id)[0]).toMatchObject({ state: 'ended', endReason: 'interrupted' })
+    release()
+    await eventually(() => f.h.host.members.length === 1 && f.h.host.members[0]!.exited, 'the late Magos to be ended')
+  })
+})
+
 describe('cult supervisor: acolytes', () => {
   it('refuses a summon past the cap and while paused, and names a missing or taken name uniquely', async () => {
     const { run } = await startRun({ defaultCap: 2 })

@@ -180,6 +180,13 @@ call resolves within 5 s); if it still runs 5 s after the write, `kill` its tree
 on: rpc mode carries out `ctx.shutdown()` only after its next serial command
 ([GUI probe](../reports/cult-gui-probe.md), mechanisms 3 and 7). Its grants are revoked by the chat host on every way out.
 
+**Launch** (DM-1274). A run is supervised from the moment it is recorded (`starting`), before its Magos starts, so Kill
+now, Stop and quit work on a launch that hangs: each aborts the launch (`LaunchControl.signal`), the run ends with its own
+reason (`killed`, `stopped`, `interrupted`), and a Magos whose start answers afterwards is marked `left` and killed. A
+launch whose Magos is not running `LAUNCH_TIMEOUT_MS` (3 minutes) after the run was recorded gives up by itself: the run
+ends `failed` ("The Magos did not start within 3 minutes."). A kept Magos of an earlier run that cannot be ended is
+reported and left; it never blocks the next launch.
+
 **Kill now** ends every member at once (`killed`), the Magos included. **Quit** (`dispose`; a live run keeps the app's quit
 busy) does the same with `interrupted`. **Startup** (`reconcileOnStartup`) marks every run left active `interrupted`, ends any member
 process that survived through the ledger (a pid is ended only when its command line is still a member's OMP rpc-ui launch,

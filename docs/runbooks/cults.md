@@ -74,6 +74,10 @@ All controls are in the command bar; each end is confirmed.
   running at the backstop (grace + window + 1 minute) is killed. The same happens when the time limit is reached or the
   Magos concludes the run. **The Magos is not ended**: see [After a run ends](#after-a-run-ends).
 - **Kill now**: every member ends at once, the Magos included; the run ends `killed`.
+
+Kill now and Stop also work while the run is still `starting`: the Magos start is abandoned (a Magos that starts late is
+ended) and the run ends `killed` or `stopped`. A Magos that has not started within 3 minutes ends the run `failed` with
+"The Magos did not start within 3 minutes."; press **Start** to try again.
 - **Raise**: lift the cap by hand (never past 24).
 
 Each acolyte is first told to shut down, ended gracefully after 2 s if it is still running, and killed after 5 s. When a

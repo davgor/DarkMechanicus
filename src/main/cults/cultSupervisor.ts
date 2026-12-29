@@ -40,7 +40,7 @@ import type { MemberActivity } from '../../shared/cults/cultApi'
 import { countJobs, type JobState } from '../../shared/cults/jobs'
 import { type AbortReason, backstopMs, isExpired, remainingMs, type ShutdownReason } from '../../shared/cults/runState'
 import { ompFilePaths } from '../terminals/ompSession'
-import type { AcolyteRequest, CultLauncher, LaunchedMember } from './cultLauncher'
+import type { AcolyteRequest, CultLauncher, LaunchedMember, LaunchedRun } from './cultLauncher'
 import type { CultControl, CultControlRequest } from './cultControl'
 import type { CultMemberHost } from './cultMemberHost'
 import { type CultLedger, endLeftover, type LedgerGrant, type LeftoverProcesses } from './cultLedger'
@@ -154,6 +154,8 @@ interface Supervised {
   windowOver: boolean
   /** Summons, dismissals and decisions of the run, one at a time (the cap check and the start go together). */
   queue: Promise<unknown>
+  /** Set while the run is `starting`: aborting it gives the launch up, so Kill now, Stop and quit can end the run. */
+  launching: AbortController | null
 }
 
 interface State {
@@ -441,6 +443,8 @@ async function beginShutdown(s: State, runId: string, reason: ShutdownReason, op
   const entry = supervised(s, runId)
   // Kill now, a failure or quit is already ending it: a shutdown now would leave its step timers behind the run.
   if (entry.ending) fail('run_ending', 'The cult run is ending.')
+  // A run still starting gives its launch up; its Magos, once started, is ended by the launcher.
+  entry.launching?.abort()
   const run = s.deps.cults.transitionRun(runId, { type: 'shutdown', reason })
   cancelTimers(entry)
   const grace = run.acolyteGraceMs
@@ -522,6 +526,7 @@ async function finish(s: State, runId: string): Promise<void> {
 async function abort(s: State, runId: string, reason: AbortReason): Promise<CultRunSnapshot> {
   const entry = supervised(s, runId)
   entry.ending = true
+  entry.launching?.abort()
   cancelTimers(entry)
   await closeWake(s, runId)
   await revokeUpgrades(s, runId)
@@ -611,9 +616,34 @@ async function decidePetition(s: State, petitionId: string, approve: boolean, gr
 
 // --- lifecycle ---------------------------------------------------------------------------------------------------
 
+/**
+ * The run is supervised from the moment it is recorded, so a launch that hangs can still be killed, stopped or quit.
+ * A launch the launcher gave up on itself (its Magos failed or timed out) has ended its run `failed`; one cancelled here
+ * is ended by whoever cancelled it.
+ */
 async function start(s: State, cultId: string, options: RunOptions): Promise<CultRunSnapshot> {
-  const { run, magos } = await s.deps.launcher.launch(cultId, options)
-  s.runs.set(run.id, { cancelTimer: null, shutdownTimers: [], ending: false, windowOver: false, queue: Promise.resolve() })
+  const launching = new AbortController()
+  let recorded: string | null = null
+  const onRun = (run: CultRunView): void => {
+    recorded = run.id
+    s.runs.set(run.id, { cancelTimer: null, shutdownTimers: [], ending: false, windowOver: false, queue: Promise.resolve(), launching })
+    emit(s, run.id)
+  }
+  let launched: LaunchedRun
+  try {
+    launched = await s.deps.launcher.launch(cultId, options, { onRun, signal: launching.signal })
+  } catch (error) {
+    if (recorded !== null && !launching.signal.aborted) {
+      s.runs.delete(recorded)
+      emit(s, recorded)
+    }
+    throw error
+  }
+  const { run, magos } = launched
+  const entry = s.runs.get(run.id)
+  // Kill now or quit ended the run just as its launch finished, and ended its Magos with it.
+  if (entry === undefined || entry.ending) return snapshot(s, run.id)
+  entry.launching = null
   await track(s, run.id, magos)
   arm(s, run.id)
   return emit(s, run.id)
