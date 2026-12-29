@@ -1,3 +1,4 @@
+import { setImmediate as turn } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createHarness } from '../../test/workspaceHarness'
 import { runWorkspaceOperation } from './workspaceOperations'
@@ -260,6 +261,48 @@ it('never retires an owner the screen used in the last 60 s to admit background 
   expect(retired).toEqual([2])
   held.resolve({ value: { result: synced('c'), hasLocalCache: true }, binding: 'binding-c' })
   await expect(background).resolves.toMatchObject({ result: synced('c') })
+  await pool.closeAll()
+})
+
+it('drains a foreground request’s FIFO prefix without waiting for or releasing another project’s background slot', async () => {
+  const { pool, named, overrides, max } = fixture()
+  const held = barrier<OwnerResult>()
+  overrides.set('a:listMailboxRoutes', () => held.promise)
+  const active = pool.background('a').call('listMailboxRoutes', ['chat_a'])
+  const earlier = pool.background('b').call('initialized')
+  const mail = pool.background('b').call('listMailboxRoutes', ['chat_b'])
+  const grant = pool.get('b').call('verifyChatGrant', 'grant_b', 'hash_b', 'cult.act')
+  const waiting = pool.background('c').call('listMailboxRoutes', ['chat_c'])
+  try {
+    await turn()
+    expect(named('b').filter(name => !name.startsWith('sync:'))).toEqual(['initialized', 'listMailboxRoutes', 'verifyChatGrant'])
+    expect(named('c')).toEqual([])
+  } finally {
+    held.resolve({ value: [], binding: 'binding-a' })
+    await Promise.all([active, earlier, mail, grant, waiting])
+    await pool.closeAll()
+  }
+  expect(max()).toBeLessThanOrEqual(3)
+})
+
+it('keeps a promoted mailbox read and grant check behind exclusive work until the sync lane releases its store', async () => {
+  vi.useFakeTimers()
+  const { pool, named, overrides, retired } = fixture(50)
+  const held = barrier<OwnerResult>()
+  overrides.set('a:sync', () => held.promise)
+  const project = pool.get('a')
+  await project.getProject()
+  const setup = project.initializeRepository({ name: 'Workspace' })
+  const mail = pool.background('a').call('listMailboxRoutes', ['chat_a'])
+  const grant = project.call('verifyChatGrant', 'grant_a', 'hash_a', 'cult.act')
+  await vi.advanceTimersByTimeAsync(50)
+  expect(named('a')).toEqual(['getProject', 'sync:heartbeat'])
+  expect(retired).toEqual([])
+  held.resolve({ value: { result: synced('a'), hasLocalCache: true }, binding: 'binding-a' })
+  await Promise.all([setup, mail, grant])
+  expect(named('a').slice(2)).toEqual(['initializeRepository', 'listMailboxRoutes', 'verifyChatGrant'])
+  await vi.advanceTimersByTimeAsync(50)
+  expect(retired).toEqual([1])
   await pool.closeAll()
 })
 
