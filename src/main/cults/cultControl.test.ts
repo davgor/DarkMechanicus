@@ -385,11 +385,22 @@ describe('cult control: concluding a run', () => {
   })
 })
 
+async function planForge() {
+  const epic = await f.h.pool.get(f.h.rig.repo).createEpic({ title: 'Target plan' })
+  return { epic, ...(await startRun({ archetype: 'plan_forge', targetEpicId: epic.id })) }
+}
+
 describe('cult control: a Plan Forge council (c8)', () => {
-  async function planForge() {
-    const epic = await f.h.pool.get(f.h.rig.repo).createEpic({ title: 'Target plan' })
-    return { epic, ...(await startRun({ archetype: 'plan_forge', targetEpicId: epic.id })) }
-  }
+  it('refuses a real launch failure and leaves the required slot available for a different acolyte', async () => {
+    const { magos } = await planForge()
+    f.h.host.failNextStart('posix_spawnp failed.')
+    const args = { name: 'Acolyte Ward', mission: 'Review.', slotId: 'security' }
+    expect(await call(magos, 'cult_summon_acolyte', args)).toMatchObject(refusal('internal_error'))
+    const listed = await data(call(magos, 'cult_list_acolytes'))
+    expect(listed.acolytes).toMatchObject([{ name: args.name, slotId: args.slotId, state: 'left' }])
+    expect(listed.slots).toContainEqual(expect.objectContaining({ slotId: args.slotId, holder: null }))
+    expect(await summon(magos, { name: 'Acolyte Gold', slotId: args.slotId })).toMatchObject({ summoned: 'Acolyte Gold' })
+  })
 
   it('rejects unknown and occupied slots, and exposes the six roles and their report states', async () => {
     const { run, magos } = await planForge()

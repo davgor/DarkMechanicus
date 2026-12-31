@@ -192,12 +192,17 @@ class ChatMailboxRegistry implements ChatMailboxes {
   }
 
   async recover(folder: string, chats: readonly ChatRecord[]): Promise<ReconciledChats> {
-    const result = await this.reconcile(folder, chats)
-    const targets = this.members(folder) === undefined ? [folder] : this.ledger.folders(folder)
+    // Snapshot both sides before yielding. A chat launched while we reconcile another Forge member
+    // can already own mailboxes even though it wasn't in this listing.
     const known = new Set(chats.map(chat => chat.id))
-    for (const target of targets) {
-      const orphans = [...this.ledger.owned(target, folder)].filter(id => !known.has(id))
-      if (!orphans.length) continue
+    const pending: { target: string; orphans: string[] }[] = []
+    for (const target of this.ledger.folders(folder)) {
+      const orphans: string[] = []
+      for (const id of this.ledger.owned(target, folder)) if (!known.has(id)) orphans.push(id)
+      if (orphans.length) pending.push({ target, orphans })
+    }
+    const result = await this.reconcile(folder, chats)
+    for (const { target, orphans } of pending) {
       try { await this.deps.workspaceFor(target).call('deleteOrphanMailboxes', orphans) }
       catch (error) { this.logFailure(target, 'delete the mailboxes of deleted chats', error) }
     }

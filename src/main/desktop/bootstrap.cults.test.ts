@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setImmediate as turn } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
 import { openWorkspace } from '../../core/workspace'
@@ -8,8 +9,11 @@ import { CULT_EVENT_CHANNEL, type CultModelsView, type CultPipelinePage, type Cu
 import { SHRINE_HTML_CSP, SHRINE_SCHEME, shrineUrl } from '../../shared/cults/shrine'
 import type { GrantView } from '../../shared/domain/views'
 import type { CommandResult } from '../../shared/desktop/api'
+import { seedForgeFixture } from '../../test/forgeFixture'
+import { createChatStore } from '../agents/chatStore'
 import { cultControlPath } from '../cults/cultControl'
 import { createCultStore } from '../cults/cultStore'
+import { gate } from '../terminals/__mocks__/terminalSessionsRig'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 import { installOfflineOmpGui, type OfflineOmpHost } from './__mocks__/offlineOmpGui'
 import type { ProcessRunner } from './agentProbe'
@@ -196,6 +200,81 @@ it('exposes approved folder access only to its live Magos and revokes it on stop
   expect(existsSync(tokenFile)).toBe(false)
   await expect(readLibrary()).rejects.toMatchObject({ code: 'unauthorized' })
   expect(await magos.request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
+})
+
+/** Hold the first acolyte's folder refresh in one project while the next acolyte gets a mailbox in the other. */
+async function overlapRosterRefresh(f: BridgeFixture, path: string) {
+  // bridgeFixture resets the module registry before booting; intercept that instance, not a static import.
+  const operations = await import('./workspaceOperations')
+  const run = operations.runWorkspaceOperation
+  const provisioned = gate<void>()
+  let refresh: Promise<unknown> | undefined
+  desktop.send.mockImplementation((channel, event) => {
+    if (channel === CULT_EVENT_CHANNEL && event.snapshot.members.length === 2) {
+      refresh ??= data(f.invoke<CommandResult<unknown>>('chats:list', path))
+    }
+  })
+  const spy = vi.spyOn(operations, 'runWorkspaceOperation').mockImplementation(async (workspace, work, home) => {
+    const result = await run(workspace, work, home)
+    if (work.kind === 'native' && work.name === 'provisionMailboxes') {
+      const chats = work.args[1]
+      if (workspace.repoRoot === join(path, 'Index') && chats.length === 2) {
+        await provisioned.promise
+        await turn() // Let the other owner's reply reach the desktop's mailbox ledger.
+      }
+      if (refresh && workspace.repoRoot === join(path, 'Records') && chats.length === 1) provisioned.open()
+    }
+    return result
+  })
+  cleanup(() => { spy.mockRestore() })
+  return () => refresh
+}
+
+it('starts both named acolytes when a Forge World Magos summons two required slots concurrently (DM-1275)', async () => {
+  const host = offlineOmp()
+  const f = await bridgeFixture()
+  connectOmp(f.userData)
+  desktop.keepAwake.mockReturnValue(12)
+  const { path } = await track(f, 'world')
+  const projects = ['Records', 'Index']
+  seedForgeFixture(path, 'example', projects.map(folder => ({ folder, repository: `example/${folder}` })))
+  for (const name of projects) {
+    mkdirSync(join(path, name))
+    await f.command(join(path, name), 'initializeRepository', { name })
+  }
+  const seats = [
+    { name: 'Acolyte Brass', slotId: 'slot_1', mission: 'Sort the records.' },
+    { name: 'Acolyte Ivory', slotId: 'slot_2', mission: 'Check the index.' }
+  ]
+  const cult = await cultCall<CultView>(f, 'create', {
+    ...definition(path), archetype: 'custom',
+    slots: seats.map(({ name, slotId, mission }) => ({ id: slotId, label: name, mission, workerType: 'custom', required: true }))
+  })
+  const started = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  const { request, runs } = memberControl(f, host, started, cult.id)
+  const refresh = await overlapRosterRefresh(f, path)
+  const replies = await Promise.all(seats.map(args => request({ op: 'cult_summon_acolyte', args })))
+  expect(await refresh()).toEqual([])
+  expect.soft(replies.map(reply => reply.ok ? reply.data : reply.error)).toMatchObject(
+    seats.map(({ name, slotId }) => ({ summoned: name, slotId }))
+  )
+  const listed = await request({ op: 'cult_list_acolytes', args: {} })
+  if (!listed.ok || !('acolytes' in listed.data)) throw new Error('Expected the Magos roster')
+  expect(listed.data.acolytes).toHaveLength(2)
+  for (const { name, slotId } of seats) {
+    expect.soft(listed.data.acolytes).toContainEqual(expect.objectContaining({ name, slotId, state: 'active' }))
+    expect.soft(listed.data.slots).toContainEqual(expect.objectContaining({ slotId, required: true, holder: name }))
+  }
+  const [run] = await runs()
+  const stored = createChatStore({ root: join(f.userData, 'agents', 'chats') })
+  for (const { name, slotId } of seats) {
+    const member = run?.members.find(candidate => candidate.slotId === slotId)
+    expect(member).toMatchObject({ displayName: name, state: 'active' })
+    expect(stored.getChat({ folder: path, id: member!.chatId })).toMatchObject({
+      title: name, cultRole: 'acolyte', firstPromptDelivery: 'submitted', grantIds: [expect.any(String), expect.any(String)]
+    })
+  }
+  await cultCall(f, 'killNow', started.run.id)
 })
 
 function memberControl(f: BridgeFixture, host: OfflineOmpHost, started: CultRunDetail, cultId: string) {
