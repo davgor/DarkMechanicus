@@ -51,6 +51,8 @@ export interface CultCommandDeps {
     | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> & WorkerTypeDeps['cults']
   /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
   models: () => Promise<readonly CultModelOption[]>
+  /** One shared mailbox workspace for the Magos and every recipient, or null when there is none. */
+  orderFolder?: (run: CultRunView, chatIds: readonly string[]) => Promise<string | null>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
   /** The run's pipeline (`CultPipeline.exclusive`): an order is sent and recorded inside it, so a pipeline sync never
    * reads its messages before its `order_all` event. Without a pipeline, the order is sent and recorded directly. */
@@ -224,10 +226,15 @@ async function orderAll(deps: CultCommandDeps, { run, member }: Caller, args: { 
   const orderId = newCultId('co')
   const recipients = acolytes.map((acolyte) => acolyte.displayName)
   const send = async (): Promise<void> => {
+    const recipientChatIds = acolytes.map((acolyte) => acolyte.chatId)
+    const folder = deps.orderFolder ? await deps.orderFolder(run, [member.chatId, ...recipientChatIds]) : run.workDir
+    if (folder === null) fail('invalid_state', 'The Magos and all live acolytes need a shared mailbox project.')
     const messageIds = await deps.sendOrder({
-      folder: run.workDir, senderChatId: member.chatId, recipientChatIds: acolytes.map((acolyte) => acolyte.chatId), orderId, body: args.body
+      folder, senderChatId: member.chatId, recipientChatIds, orderId, body: args.body
     })
-    deps.cults.recordOrder(run.id, member.displayName, { orderId, messageIds, recipients })
+    deps.cults.recordOrder(run.id, member.displayName, {
+      orderId, messageIds, recipients, ...(folder === run.workDir ? {} : { routedBody: args.body })
+    })
   }
   await (deps.pipeline === undefined ? send() : deps.pipeline.exclusive(run.id, send))
   return { orderId, recipients }

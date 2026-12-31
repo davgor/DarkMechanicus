@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { setImmediate as turn } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { createDesktopClient } from '../../core/desktop/desktopClient'
+import { suspendAgentMailEndpoint } from '../../core/services/agentMail'
+import { findEndpointByChat, readInbox } from '../../core/services/agentMailStore'
 import { openWorkspace } from '../../core/workspace'
 import type { CultInput, CultPetitionView, CultView } from '../../shared/cults/cult'
 import { CULT_EVENT_CHANNEL, type CultModelsView, type CultPipelinePage, type CultRunDetail } from '../../shared/cults/cultApi'
@@ -230,7 +232,7 @@ async function overlapRosterRefresh(f: BridgeFixture, path: string) {
   return () => refresh
 }
 
-it('starts both named acolytes when a Forge World Magos summons two required slots concurrently (DM-1275)', async () => {
+async function worldCult() {
   const host = offlineOmp()
   const f = await bridgeFixture()
   connectOmp(f.userData)
@@ -251,7 +253,11 @@ it('starts both named acolytes when a Forge World Magos summons two required slo
     slots: seats.map(({ name, slotId, mission }) => ({ id: slotId, label: name, mission, workerType: 'custom', required: true }))
   })
   const started = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
-  const { request, runs } = memberControl(f, host, started, cult.id)
+  return { f, path, seats, started, ...memberControl(f, host, started, cult.id) }
+}
+
+it('starts both named acolytes when a Forge World Magos summons two required slots concurrently (DM-1275)', async () => {
+  const { f, path, seats, started, request, runs } = await worldCult()
   const refresh = await overlapRosterRefresh(f, path)
   const replies = await Promise.all(seats.map(args => request({ op: 'cult_summon_acolyte', args })))
   expect(await refresh()).toEqual([])
@@ -274,6 +280,54 @@ it('starts both named acolytes when a Forge World Magos summons two required slo
       title: name, cultRole: 'acolyte', firstPromptDelivery: 'submitted', grantIds: [expect.any(String), expect.any(String)]
     })
   }
+  await cultCall(f, 'killNow', started.run.id)
+})
+
+function projectMail(path: string, members: CultRunDetail['members']) {
+  const workspace = openWorkspace({ repoRoot: path, role: 'desktop', transport: 'desktop', label: 'Fixture mail', autoReconcile: false })
+  cleanup(() => workspace.close())
+  const ctx = workspace.ctx()
+  const endpoints = members.map(({ chatId }) => findEndpointByChat(ctx, { machineId: ctx.machineId, chatId })!.id)
+  return {
+    endpoints,
+    suspend: (index: number) => suspendAgentMailEndpoint(ctx, { endpointId: endpoints[index]! }),
+    inboxes: () => endpoints.map(endpointId => readInbox(ctx, { endpointId }).messages)
+  }
+}
+
+it('delivers each Forge World order once to both required slots on one shared project, or refuses the whole order (DM-1276)', async () => {
+  const { f, path, seats, started, request, runs, pipeline } = await worldCult()
+  for (const args of seats) expect(await request({ op: 'cult_summon_acolyte', args })).toMatchObject({ ok: true })
+  const { members } = (await runs())[0]!
+  expect(members).toMatchObject([{ role: 'magos' }, ...seats.map(({ slotId }) => ({ slotId, state: 'active' }))])
+  const records = projectMail(join(path, 'Records'), members)
+  const index = projectMail(join(path, 'Index'), members)
+  const body = 'Conclude service and report your findings.'
+  const order = (text: string) => request({ op: 'cult_order_all', args: { body: text } })
+  const first = await order(body)
+  expect(first.ok ? first.data : first.error).toMatchObject({ recipients: seats.map(seat => seat.name) })
+  if (!first.ok || !('orderId' in first.data)) throw new Error('Expected an order receipt')
+  const [sender, brass, ivory] = records.inboxes()
+  expect(sender).toEqual([])
+  for (const inbox of [brass, ivory]) expect(inbox).toMatchObject([{ body, from: { endpointId: records.endpoints[0] }, acknowledgedAt: null }])
+  expect(index.inboxes()).toEqual([[], [], []])
+  const orders = async () => (await pipeline({ limit: 50, full: true })).entries.filter(entry => entry.kind === 'order_all')
+  expect(await orders()).toMatchObject([{
+    orderId: first.data.orderId, text: body, messageIds: [brass![0]!.id, ivory![0]!.id],
+    sender: { chatId: members[0]!.chatId }, recipients: members.slice(1).map(({ chatId }) => ({ chatId }))
+  }])
+
+  records.suspend(2)
+  const next = 'Also include the index.'
+  expect(await order(next)).toMatchObject({ ok: true, data: { recipients: seats.map(seat => seat.name) } })
+  const delivered = index.inboxes()
+  const message = { body: next, from: { endpointId: index.endpoints[0] } }
+  expect(delivered).toMatchObject([[], [message], [message]])
+  index.suspend(1)
+  expect(await order('This must not be sent.')).toMatchObject(refused('invalid_state'))
+  expect(records.inboxes()).toEqual([sender, brass, ivory])
+  expect(index.inboxes()).toEqual(delivered)
+  expect(await orders()).toMatchObject([{ text: body }, { text: next }])
   await cultCall(f, 'killNow', started.run.id)
 })
 
