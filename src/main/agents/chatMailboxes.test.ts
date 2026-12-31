@@ -852,6 +852,27 @@ describe('chat mailboxes: storage that cannot be reached, for other chats and at
   })
 })
 
+it('recovers a missing world chat across both projects without collecting live world or project mailboxes', async () => {
+  const members = [repoA, repoB]
+  const options = { membersFor: (folder: string) => folder === root ? members : undefined }
+  const state = await rig(options)
+  const lost = await newOmp(state, root, 'Lost world chat')
+  const live = await newOmp(state, root, 'Live world chat')
+  const local = await newOmp(state, repoA, 'Project only')
+  const routes = await state.mailboxes.routes(live)
+  state.store.deleteChat(lost) // Lost index entry, not an orderly deletion of its mailboxes.
+
+  const restarted = state.restart(options)
+  await restarted.records.recoverFolder(root)
+
+  for (const folder of members) {
+    expect(state.endpoint({ ...lost, folder })?.state).toBe('deleted')
+    expect(state.endpoint({ ...live, folder })?.state).toBe('open')
+  }
+  expect(await restarted.mailboxes.routes(live)).toEqual(routes)
+  expect(state.endpoint(local)).toMatchObject({ id: local.endpointId, state: 'open' })
+})
+
 describe('chat mailboxes: orphans and half-deleted chats', () => {
   it('deletes an orphaned mailbox at startup while keeping the folder’s live chat and its mailbox', async () => {
     const state = await rig()
