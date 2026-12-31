@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { AGENT_MAIL_LIMITS, getBinding, getEndpoint, provisionEndpoint } from '../../core/services/agentMailStore'
+import { AGENT_MAIL_LIMITS, getBinding, getEndpoint, provisionEndpoint, readInbox } from '../../core/services/agentMailStore'
 import { createStagedAttachment } from '../../core/services/attachments'
 import { pngBytes } from '../../test/images'
 import { createHarness } from '../../test/workspaceHarness'
@@ -49,6 +49,24 @@ it('does not serve a foreign or retired mailbox even when the chat ID still matc
   await expect(workspace.call('mailState', local)).resolves.toMatchObject({ endpointId: local.endpointId })
   await workspace.call('deleteMailbox', chat)
   await expect(workspace.call('mailState', local)).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('rolls back the whole order if a grant becomes unusable after project selection (DM-1276)', async () => {
+  const { workspace, ctx } = await fixture()
+  const members = []
+  for (const id of ['magos', 'brass', 'ivory']) {
+    const { grant } = await workspace.call('issueChatGrant', { role: 'worker', label: id })
+    const endpointId = await workspace.call('bindMailbox', { id, agent: 'omp', title: id }, grant.id)
+    members.push({ id, grantIds: [grant.id], endpointId })
+  }
+  const grants = await workspace.call('cultOrderGrants', members)
+  if (!grants) throw new Error('Expected a usable route')
+  await workspace.call('revokeChatGrant', grants.ivory!, false)
+  await expect(workspace.call('sendCultOrder', {
+    senderChatId: 'magos', recipientChatIds: ['brass', 'ivory'], grants, orderId: 'co_test', body: 'Report.'
+  })).rejects.toMatchObject({ code: 'invalid_state' })
+  for (const { endpointId } of members) expect(readInbox(ctx, { endpointId }).messages).toEqual([])
+  expect(await workspace.call('cultOrderGrants', members)).toBeNull()
 })
 
 it('revokes the durable grant even if its mailbox binding cannot be closed', async () => {

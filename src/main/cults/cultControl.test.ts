@@ -346,6 +346,39 @@ describe('cult control: order_all (c7)', () => {
   })
 })
 
+describe('cult control: order_all route discovery (DM-1276)', () => {
+  const changes = [['pause', 'run_paused'], ['dismiss', 'invalid_state'], ['revoke', 'unauthorized']] as const
+  it.each(changes)('refuses an order after %s during route discovery', async (change, code) => {
+    const { run, magos } = await startRun()
+    await summon(magos, { name: 'Acolyte Brass' })
+    const acolyte = memberNamed(run.id, 'Acolyte Brass')
+    const discovering = gate<void>()
+    const release = gate<void>()
+    f.dispatch = createCultDispatcher(commandDeps({ orderRoute: async () => {
+      discovering.open()
+      await release.promise
+      return { folder: run.workDir }
+    } }))
+    const reply = call(magos, 'cult_order_all', { body: 'Conclude your service.' })
+    await discovering.promise
+    try {
+      if (change === 'pause') await f.supervisor.pause(run.id)
+      else if (change === 'revoke') {
+        const { grantId } = f.h.grants.authorizeNaming(tokenOf(magos))
+        await f.h.pool.get(run.workDir).revokeGrant({ grantId })
+      } else {
+        const dismiss = f.supervisor.dismissAcolyte(run.id, acolyte.chatId)
+        await eventually(() => actionsOf(acolyte).includes('shutdown'), 'the dismissal')
+        ptyOf(f.h, acolyte).exit()
+        await dismiss
+      }
+    } finally { release.open() }
+    expect(await reply).toMatchObject(refusal(code))
+    expect(ordersOf(run.id)).toEqual([])
+    expect(inboxOf(run, acolyte)).toEqual([])
+  })
+})
+
 describe('cult control: order_all and the pipeline (DM-667)', () => {
   it('sends and records the order inside the run pipeline\'s exclusive step', async () => {
     const steps: string[] = []

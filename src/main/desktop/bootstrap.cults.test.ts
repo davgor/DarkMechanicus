@@ -318,12 +318,15 @@ it('delivers each Forge World order once to both required slots on one shared pr
   }])
 
   records.suspend(2)
+  // A refresh reopens the endpoint but cannot restore the closed grant binding.
+  await data(f.invoke<CommandResult<unknown>>('chats:list', path))
   const next = 'Also include the index.'
   expect(await order(next)).toMatchObject({ ok: true, data: { recipients: seats.map(seat => seat.name) } })
   const delivered = index.inboxes()
   const message = { body: next, from: { endpointId: index.endpoints[0] } }
   expect(delivered).toMatchObject([[], [message], [message]])
   index.suspend(1)
+  await data(f.invoke<CommandResult<unknown>>('chats:list', path))
   expect(await order('This must not be sent.')).toMatchObject(refused('invalid_state'))
   expect(records.inboxes()).toEqual([sender, brass, ivory])
   expect(index.inboxes()).toEqual(delivered)

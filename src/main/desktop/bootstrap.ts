@@ -1460,9 +1460,9 @@ function serveCults(deps: CultServiceDeps, services: Pick<CultHandlerDeps, 'cult
 
 /** World chats have a mailbox in each reachable project, never one in the world root. Pick one shared route
  * before dispatch: one transaction sends the whole order, and a failed send is never retried in another project. */
-function cultOrders({ processes: { store, mailboxes }, gates, pool }: CultServiceDeps): Pick<CultCommandDeps, 'orderFolder' | 'sendOrder'> {
+function cultOrders({ processes: { store, mailboxes }, gates, pool }: CultServiceDeps): Pick<CultCommandDeps, 'orderRoute' | 'sendOrder'> {
   return {
-    orderFolder: async (run, chatIds) => {
+    orderRoute: async (run, chatIds) => {
       const chats: ChatRecord[] = []
       for (const id of chatIds) {
         const chat = store.getChat({ folder: run.workDir, id })
@@ -1470,9 +1470,13 @@ function cultOrders({ processes: { store, mailboxes }, gates, pool }: CultServic
         chats.push(chat)
       }
       const [sender, ...recipients] = chats
+      const members = chats.map(({ id, grantIds }) => ({ id, grantIds }))
       for (const { folder } of await mailboxes.routes(sender!)) {
         const routes = await Promise.all(recipients.map(chat => mailboxes.routes(chat, folder)))
-        if (routes.every(list => list.some(route => route.folder === folder))) return folder
+        if (!routes.every(list => list.some(route => route.folder === folder))) continue
+        if (folder === run.workDir) return { folder }
+        const grants = await desktopWorkspace(gates, pool, folder).call('cultOrderGrants', members)
+        if (grants) return { folder, grants }
       }
       return null
     },
