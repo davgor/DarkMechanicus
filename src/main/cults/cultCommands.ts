@@ -24,7 +24,7 @@ import {
 } from '../../shared/cults/cultControl'
 import type { CultJobDetail, CultJobVerdictView, JobState } from '../../shared/cults/jobs'
 import { remainingMs } from '../../shared/cults/runState'
-import type { NamingControlBinding, NamingDispatcher } from '../naming/controlPipe'
+import type { NamingControlBinding, NamingDispatcher, NamingOperationContext } from '../naming/controlPipe'
 import { newCultId } from './cultRecords'
 import type { CultPipeline } from './cultPipeline'
 import type { CultStore } from './cultStore'
@@ -36,9 +36,14 @@ import { createWorkerType, listWorkerTypes, requireSummonableType, retireWorkerT
 import { readResumeFile } from './cultResumeFile'
 import { cheapest, type CultModelOption, TIER_RANK } from './ompModels'
 
-/** One order: one mailbox message from the sender's own endpoint to each recipient, returning the message ids in order. */
-interface CultOrderSend {
+interface CultOrderRoute {
   folder: string
+  /** On a world route, revalidate each selected grant in the send transaction. */
+  grants?: Record<string, string>
+}
+
+/** One order: one mailbox message from the sender's own endpoint to each recipient, returning the message ids in order. */
+interface CultOrderSend extends CultOrderRoute {
   senderChatId: string
   recipientChatIds: string[]
   orderId: string
@@ -51,6 +56,8 @@ export interface CultCommandDeps {
     | 'listJobs' | 'recordJob' | 'recordVerdict' | 'withdrawJob' | 'recordResume' | 'recordFactCheck'> & WorkerTypeDeps['cults']
   /** The signed-in OMP models, cheapest first (`OmpModelCatalog.list`). */
   models: () => Promise<readonly CultModelOption[]>
+  /** One shared mailbox workspace for the Magos and every recipient, or null when there is none. */
+  orderRoute?: (run: CultRunView, chatIds: readonly string[]) => Promise<CultOrderRoute | null>
   sendOrder: (order: CultOrderSend) => Promise<string[]>
   /** The run's pipeline (`CultPipeline.exclusive`): an order is sent and recorded inside it, so a pipeline sync never
    * reads its messages before its `order_all` event. Without a pipeline, the order is sent and recorded directly. */
@@ -88,7 +95,7 @@ export function planTargetRevision(cults: Pick<CultStore, 'getCult'>, epicOf: Ta
   }
 }
 
-type Handler = (deps: CultCommandDeps, caller: Caller, args: never) => Promise<unknown> | unknown
+type Handler = (deps: CultCommandDeps, caller: Caller, args: never, context: NamingOperationContext) => Promise<unknown> | unknown
 
 function resolveCaller(deps: CultCommandDeps, binding: NamingControlBinding, op: CultOperation['op']): Caller {
   const caller = deps.supervisor.memberOf(binding.chatId)
@@ -217,17 +224,33 @@ function petition(deps: CultCommandDeps, { run, member }: Caller, args: CultPeti
   return { petitionId: created.id, kind: created.kind, state: 'pending' as const }
 }
 
-async function orderAll(deps: CultCommandDeps, { run, member }: Caller, args: { body: string }) {
+async function orderAll(deps: CultCommandDeps, { run, member }: Caller, args: { body: string }, context: NamingOperationContext) {
   requireRunningRun(run)
-  const acolytes = deps.cults.listMembers(run.id).filter((candidate) => candidate.role === 'acolyte' && isLive(candidate))
+  const liveAcolytes = () => deps.cults.listMembers(run.id).filter((candidate) => candidate.role === 'acolyte' && isLive(candidate))
+  const acolytes = liveAcolytes()
   if (acolytes.length === 0) fail('no_acolytes', 'The run has no live acolytes to order.')
   const orderId = newCultId('co')
   const recipients = acolytes.map((acolyte) => acolyte.displayName)
   const send = async (): Promise<void> => {
+    const recipientChatIds = acolytes.map((acolyte) => acolyte.chatId)
+    const route = deps.orderRoute ? await deps.orderRoute(run, [member.chatId, ...recipientChatIds]) : { folder: run.workDir }
+    // A queued order or a world mailbox lookup can outlive the request, the run or its original roster.
+    await context.verifyActive?.()
+    context.assertActive()
+    const current = resolveCaller(deps, context.binding, 'cult_order_all')
+    if (current.run.id !== run.id) throw new NamingControlError('unauthorized')
+    requireRunningRun(current.run)
+    const live = liveAcolytes()
+    if (live.length !== acolytes.length || live.some((chat, i) => chat.chatId !== recipientChatIds[i])) {
+      fail('invalid_state', 'The live roster changed before dispatch.')
+    }
+    if (!route) fail('invalid_state', 'The Magos and all live acolytes need a shared mailbox project.')
     const messageIds = await deps.sendOrder({
-      folder: run.workDir, senderChatId: member.chatId, recipientChatIds: acolytes.map((acolyte) => acolyte.chatId), orderId, body: args.body
+      ...route, senderChatId: member.chatId, recipientChatIds, orderId, body: args.body
     })
-    deps.cults.recordOrder(run.id, member.displayName, { orderId, messageIds, recipients })
+    deps.cults.recordOrder(run.id, member.displayName, {
+      orderId, messageIds, recipients, ...(route.folder === run.workDir ? {} : { routedBody: args.body })
+    })
   }
   await (deps.pipeline === undefined ? send() : deps.pipeline.exclusive(run.id, send))
   return { orderId, recipients }
@@ -377,6 +400,6 @@ export function createCultDispatcher(given: CultCommandDeps): NamingDispatcher {
     const cult = operation as CultOperation
     const caller = resolveCaller(deps, context.binding, cult.op)
     context.assertActive()
-    return HANDLERS[cult.op](deps, caller, cult.args as never)
+    return HANDLERS[cult.op](deps, caller, cult.args as never, context)
   }
 }

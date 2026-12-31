@@ -128,9 +128,14 @@ function requireBoundEndpoint(deps: MailAuthorityDeps, grantId: string): OwnMail
 export function boundParticipantMailbox(ctx: Ctx, sessionId: string | undefined): string | undefined {
   if (!sessionId) return undefined
   const grantId = sessionGrantId(ctx.db, sessionId)
+  return boundGrantMailbox(ctx, grantId)?.id
+}
+
+/** Inside the caller's transaction, resolve a grant only while it still authorizes this project's open mailbox. */
+export function boundGrantMailbox(ctx: Ctx, grantId: string | null | undefined): MailEndpoint | undefined {
   if (!grantId) return undefined
   try {
-    return requireBoundEndpoint(ctx, grantId).endpoint.id
+    return requireBoundEndpoint(ctx, grantId).endpoint
   } catch (error) {
     if (error instanceof DomainError && error.code === 'unauthorized') return undefined
     throw error
