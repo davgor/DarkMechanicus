@@ -24,7 +24,10 @@ const APP_URL = 'http://localhost:5173'
 const frame = (url: string, parent: object | null = null) => ({ url, parent, detached: false, isDestroyed: () => false })
 const TRUSTED = { sender: {}, senderFrame: frame(`${APP_URL}/`) } as unknown as IpcMainInvokeEvent
 const FOREIGN = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
-const CHANNELS = ['settings:getAppearance', 'settings:getNotifications', 'settings:setAppearance', 'settings:setNotifications']
+const CHANNELS = [
+  'settings:getAppearance', 'settings:getKeymap', 'settings:getNotifications',
+  'settings:setAppearance', 'settings:setKeymap', 'settings:setNotifications'
+]
 
 /** Arbitration off with one always-ask entry, so turning it on or removing the entry is a loosening change. */
 const RESTRICTIVE: NotificationSettings = {
@@ -155,7 +158,9 @@ describe('settings IPC answers', () => {
       setNotifications: async () => { throw failure },
       onChange: () => () => {},
       appearance: () => { throw failure },
-      setAppearance: () => { throw failure }
+      setAppearance: () => { throw failure },
+      keymap: () => { throw failure },
+      setKeymap: () => { throw failure }
     }
     const { invoke, onUnexpectedError } = rig({ settings: broken })
     expect(await invoke('settings:getNotifications', TRUSTED)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })

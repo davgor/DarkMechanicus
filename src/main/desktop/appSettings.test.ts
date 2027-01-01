@@ -9,6 +9,8 @@ import {
   type NotificationSettings
 } from '../../shared/desktop/notificationSettings'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
+import { keyChord, systemOf } from '../../shared/keyboard/chords'
+import { keyboardCommand } from '../../shared/keyboard/catalog'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings } from './appSettings'
 
@@ -417,5 +419,62 @@ describe('app settings: saving the appearance', () => {
     settings.setAppearance({ version: 1, backdrop: 'gradient' })
     expect(stored()).toBeUndefined()
     expect(settings.notifications()).toEqual(DEFAULT_NOTIFICATION_SETTINGS)
+  })
+})
+
+describe('app settings: the keyboard keymap', () => {
+  const system = systemOf(process.platform)
+  const copy = system === 'mac' ? keyChord('C', { meta: true }) : keyChord('C', { ctrl: true })
+
+  function keymapRig(stored?: string, dir = tempDir()) {
+    const db = open(dir)
+    if (stored !== undefined) db.run('INSERT INTO app_meta (key, value) VALUES (?, ?)', 'keymap', stored)
+    const logger = { warn: vi.fn() }
+    const settings = createAppSettings({ db, confirm: vi.fn(async () => true), logger })
+    const saved = () => db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', 'keymap')?.value
+    return { dir, db, settings, logger, saved }
+  }
+
+  it('reads no overrides on a fresh database, so every command keeps its catalog keys', () => {
+    expect(keymapRig().settings.keymap()).toEqual({ version: 1, commands: {} })
+  })
+
+  it('refuses a reserved, modifier-less or already-used chord as invalid_input and changes nothing', () => {
+    const { settings, saved } = keymapRig()
+    const taken = keyboardCommand('help.shortcuts').keys[system][0]
+    for (const chord of [copy, keyChord('K'), taken]) {
+      try {
+        settings.setKeymap({ version: 1, commands: { 'commands.palette': [chord] } })
+        expect.unreachable(JSON.stringify(chord))
+      } catch (error) {
+        expect(error).toBeInstanceOf(DomainError)
+        expect((error as DomainError).code).toBe('invalid_input')
+      }
+    }
+    expect(settings.keymap()).toEqual({ version: 1, commands: {} })
+    expect(saved()).toBeUndefined()
+  })
+
+  it('saves a rebinding and keeps it after the database is reopened', () => {
+    const palette = keyChord('J', { meta: true, shift: true })
+    const { dir, db, settings } = keymapRig()
+    expect(settings.setKeymap({ version: 1, commands: { 'commands.palette': [palette] } })).toEqual({
+      version: 1,
+      commands: { 'commands.palette': [palette] }
+    })
+    db.close()
+    openDbs.splice(openDbs.indexOf(db), 1)
+    expect(keymapRig(undefined, dir).settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
+  })
+
+  it('reads a stored keymap leniently: keeps the valid entry, drops the unknown id and the malformed chords, logs once', () => {
+    const palette = keyChord('J', { meta: true, shift: true })
+    const stored = JSON.stringify({
+      version: 1,
+      commands: { 'commands.palette': [palette], 'no.such.command': [palette], 'help.shortcuts': [{ key: 'Ω', meta: true }] }
+    })
+    const { settings, logger } = keymapRig(stored)
+    expect(settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 })
