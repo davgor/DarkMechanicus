@@ -76,10 +76,10 @@ export function systemOf(platform: string): KeyboardSystem {
   return platform === 'darwin' ? 'mac' : 'other'
 }
 
-/** The chord as the person reads it: ⌃⌥⇧⌘ order on macOS (⇧⌘K, ⌥⌘P), Ctrl+Shift+K elsewhere. */
+/** The chord as the person reads it: ⌃⌥⌘⇧ order on macOS (⌘⇧K, ⌥⌘P), Ctrl+Shift+K elsewhere. */
 export function chordLabel(chord: KeyChord, system: KeyboardSystem): string {
   if (system === 'mac') {
-    return `${chord.ctrl ? '⌃' : ''}${chord.alt ? '⌥' : ''}${chord.shift ? '⇧' : ''}${chord.meta ? '⌘' : ''}${chord.key}`
+    return `${chord.ctrl ? '⌃' : ''}${chord.alt ? '⌥' : ''}${chord.meta ? '⌘' : ''}${chord.shift ? '⇧' : ''}${chord.key}`
   }
   const parts = [chord.ctrl && 'Ctrl', chord.alt && 'Alt', chord.shift && 'Shift', chord.meta && 'Meta', chord.key]
   return parts.filter(Boolean).join('+')

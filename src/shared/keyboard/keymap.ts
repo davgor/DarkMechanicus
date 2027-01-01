@@ -1,14 +1,14 @@
 /**
- * The saved keymap: the person's chord overrides per command, layered over the catalog defaults. A binding is refused
- * when it is a reserved system chord, has no modifier, or is already another command's chord; each refusal says which.
- * An override applies on both keyboard systems, so a saved chord is checked against the running platform.
+ * The saved keymap: the person's chord overrides per command, layered over the catalog defaults; `null` leaves a
+ * command without keys. A binding is refused when it is a reserved system chord, has no Cmd, Ctrl or Alt, or is
+ * already another command's chord; each refusal says which. An override applies on both keyboard systems, so a saved
+ * chord is checked against the running platform.
  */
 import { z } from 'zod'
 import {
   KEYBOARD_COMMAND_IDS,
   KEYBOARD_COMMANDS,
   isKeyboardCommandId,
-  keyboardCommand,
   type KeyboardCommandId
 } from './catalog'
 import { chordLabel, chordsEqual, isChordKey, keyChord, type KeyChord, type KeyboardSystem } from './chords'
@@ -50,53 +50,58 @@ const chordSchema = z
   })
   .strict()
 
-const chordListSchema = z.array(chordSchema).max(MAX_BINDINGS_PER_COMMAND)
+/** A command's saved keys: its chords, or null for no keys. */
+const savedKeysSchema = z.array(chordSchema).max(MAX_BINDINGS_PER_COMMAND).nullable()
 
 const storedKeymapSchema = z.object({ version: z.literal(1), commands: z.record(z.string(), z.unknown()) })
 
-/** A save is checked strictly: only catalog ids, each with a well-formed chord list. */
+/** A save is checked strictly: only catalog ids, each with a well-formed chord list or null. */
 export const savedKeymapSchema = z
   .object({
     version: z.literal(1),
     commands: z
-      .object(Object.fromEntries(KEYBOARD_COMMAND_IDS.map((id) => [id, chordListSchema.optional()])))
+      .object(Object.fromEntries(KEYBOARD_COMMAND_IDS.map((id) => [id, savedKeysSchema.optional()])))
       .strict()
   })
   .strict()
 
-/** The saved overrides: command id to its chords. A command absent here keeps its catalog keys. */
-export type KeymapOverrides = Partial<Record<KeyboardCommandId, readonly KeyChord[]>>
+/** The saved overrides: command id to its chords, null for no keys. A command absent here keeps its catalog keys. */
+export type KeymapOverrides = Partial<Record<KeyboardCommandId, readonly KeyChord[] | null>>
 
 /** The keymap as stored and sent over IPC. */
 export interface SavedKeymap {
   version: 1
-  commands: Partial<Record<KeyboardCommandId, KeyChord[]>>
+  commands: Partial<Record<KeyboardCommandId, KeyChord[] | null>>
 }
 
+/** Every command's chords on one system, as `resolveBindings` gives them. */
+export type KeyBindings = Readonly<Record<KeyboardCommandId, readonly KeyChord[]>>
+
+/** The overrides in their stored form; a command whose keys were all removed is stored as null. */
 export function toSavedKeymap(overrides: KeymapOverrides): SavedKeymap {
   const commands: SavedKeymap['commands'] = {}
   for (const command of KEYBOARD_COMMANDS) {
     const chords = overrides[command.id]
-    if (chords !== undefined) commands[command.id] = chords.map((chord) => ({ ...chord }))
+    if (chords !== undefined) commands[command.id] = chords?.length ? chords.map((chord) => ({ ...chord })) : null
   }
   return { version: 1, commands }
 }
 
 export interface ReadKeymapResult {
-  overrides: KeymapOverrides
+  keymap: SavedKeymap
   /** One message per dropped entry. */
   problems: string[]
 }
 
 /**
- * Reads a stored keymap leniently, entry by entry: a valid command keeps its chords, an unknown id is dropped and a
- * malformed chord list falls back to that command's catalog keys. Each dropped entry is named in `problems`. A value
- * that is not a saved keymap at all gives no overrides.
+ * Reads a stored keymap leniently, entry by entry: a valid command keeps its chords (or null, no keys), an unknown id
+ * is dropped and a malformed chord list falls back to that command's catalog keys. Each dropped entry is named in
+ * `problems`. A value that is not a saved keymap at all gives no overrides.
  */
 export function readSavedKeymap(stored: unknown): ReadKeymapResult {
   const envelope = storedKeymapSchema.safeParse(stored)
   if (!envelope.success) {
-    return { overrides: {}, problems: ['The stored keymap is not valid; using the default keys.'] }
+    return { keymap: toSavedKeymap({}), problems: ['The stored keymap is not valid; using the default keys.'] }
   }
   const overrides: KeymapOverrides = {}
   const problems: string[] = []
@@ -105,61 +110,54 @@ export function readSavedKeymap(stored: unknown): ReadKeymapResult {
       problems.push(`The stored keymap has an unknown command '${id}'; it was dropped.`)
       continue
     }
-    const chords = chordListSchema.safeParse(value)
-    if (!chords.success) {
+    const keys = savedKeysSchema.safeParse(value)
+    if (!keys.success) {
       problems.push(`The stored keys for '${id}' are malformed; its default keys are used.`)
       continue
     }
-    overrides[id] = chords.data.map((chord) => ({ ...chord }))
+    overrides[id] = keys.data
   }
-  return { overrides, problems }
+  return { keymap: toSavedKeymap(overrides), problems }
 }
 
-/** The chords of a command: its override if one is saved, else its catalog keys for `system`. */
-export function resolveBindings(id: KeyboardCommandId, system: KeyboardSystem, overrides: KeymapOverrides): readonly KeyChord[] {
-  return overrides[id] ?? keyboardCommand(id).keys[system]
-}
-
-/** Every command's resolved chords on `system`. */
-export function resolveAll(system: KeyboardSystem, overrides: KeymapOverrides): Record<KeyboardCommandId, readonly KeyChord[]> {
-  const resolved = {} as Record<KeyboardCommandId, readonly KeyChord[]>
-  for (const command of KEYBOARD_COMMANDS) resolved[command.id] = resolveBindings(command.id, system, overrides)
-  return resolved
-}
-
-/** The command a keystroke triggers on `system`, or undefined when no command holds it. */
-export function commandFor(chord: KeyChord, system: KeyboardSystem, overrides: KeymapOverrides): KeyboardCommandId | undefined {
-  const resolved = resolveAll(system, overrides)
+/** Every command's chords on `system`: its saved keys (none for null), else its catalog keys. */
+export function resolveBindings(saved: SavedKeymap, system: KeyboardSystem): KeyBindings {
+  const bindings = {} as Record<KeyboardCommandId, readonly KeyChord[]>
   for (const command of KEYBOARD_COMMANDS) {
-    if (resolved[command.id].some((bound) => chordsEqual(bound, chord))) return command.id
+    const keys = saved.commands[command.id]
+    bindings[command.id] = keys !== undefined ? (keys ?? []) : command.keys[system]
   }
-  return undefined
+  return bindings
+}
+
+/** The command a keystroke triggers, or undefined when no command holds it. Resolve `bindings` once per keymap. */
+export function commandFor(chord: KeyChord, bindings: KeyBindings): KeyboardCommandId | undefined {
+  return KEYBOARD_COMMANDS.find((command) => bindings[command.id].some((bound) => chordsEqual(bound, chord)))?.id
 }
 
 /**
  * Why `chord` may not be bound to `id` on `system`, or undefined when it may. The reasons name what they conflict with
- * so the person can see why the key is refused.
+ * so the person can see why the key is refused. Shift alone is no modifier, and function keys need one too.
  */
 export function bindingProblem(
-  id: KeyboardCommandId,
   chord: KeyChord,
-  system: KeyboardSystem,
-  overrides: KeymapOverrides
+  id: KeyboardCommandId,
+  bindings: KeyBindings,
+  system: KeyboardSystem
 ): string | undefined {
   const reserved = RESERVED[system].find((entry) => chordsEqual(entry.chord, chord))
   if (reserved) return `${chordLabel(chord, system)} is reserved for ${reserved.owner}.`
-  const hasModifier = chord.meta || chord.ctrl || chord.alt
-  if (!hasModifier && !/^F([1-9]|1[0-2])$/.test(chord.key)) {
+  if (!chord.meta && !chord.ctrl && !chord.alt) {
     return `${chordLabel(chord, system)} needs a modifier key (⌘, Ctrl or Alt).`
   }
   const holder = KEYBOARD_COMMANDS.find(
-    (command) => command.id !== id && resolveBindings(command.id, system, overrides).some((bound) => chordsEqual(bound, chord))
+    (command) => command.id !== id && bindings[command.id].some((bound) => chordsEqual(bound, chord))
   )
   if (holder) return `${chordLabel(chord, system)} is already used by ${holder.label}.`
   return undefined
 }
 
-/** The overrides with `id` set to `chords`; an empty list removes the command's keys. */
-export function withBindings(overrides: KeymapOverrides, id: KeyboardCommandId, chords: readonly KeyChord[]): KeymapOverrides {
-  return { ...overrides, [id]: chords.map((chord) => ({ ...chord })) }
+/** The keymap with `id` set to `chords`; an empty list removes the command's keys (null). */
+export function withBindings(saved: SavedKeymap, id: KeyboardCommandId, chords: readonly KeyChord[]): SavedKeymap {
+  return toSavedKeymap({ ...saved.commands, [id]: chords })
 }

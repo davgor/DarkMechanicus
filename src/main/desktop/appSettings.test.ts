@@ -10,7 +10,7 @@ import {
 } from '../../shared/desktop/notificationSettings'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
 import { keyChord, systemOf } from '../../shared/keyboard/chords'
-import { keyboardCommand } from '../../shared/keyboard/catalog'
+import { resolveBindings } from '../../shared/keyboard/keymap'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings } from './appSettings'
 
@@ -441,7 +441,7 @@ describe('app settings: the keyboard keymap', () => {
 
   it('refuses a reserved, modifier-less or already-used chord as invalid_input and changes nothing', () => {
     const { settings, saved } = keymapRig()
-    const taken = keyboardCommand('help.shortcuts').keys[system][0]
+    const taken = resolveBindings(settings.keymap(), system)['help.shortcuts'][0]
     for (const chord of [copy, keyChord('K'), taken]) {
       try {
         settings.setKeymap({ version: 1, commands: { 'commands.palette': [chord] } })
@@ -467,6 +467,18 @@ describe('app settings: the keyboard keymap', () => {
     expect(keymapRig(undefined, dir).settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
   })
 
+  it('saves a command without keys as null, an emptied key list too, and keeps it after the database is reopened', () => {
+    const { dir, db, settings, saved } = keymapRig()
+    const expected = { version: 1, commands: { 'commands.palette': null, 'help.shortcuts': null } }
+    expect(settings.setKeymap({ version: 1, commands: { 'commands.palette': null, 'help.shortcuts': [] } })).toEqual(expected)
+    expect(JSON.parse(saved()!)).toEqual(expected)
+    db.close()
+    openDbs.splice(openDbs.indexOf(db), 1)
+    const reopened = keymapRig(undefined, dir)
+    expect(reopened.settings.keymap()).toEqual(expected)
+    expect(reopened.logger.warn).not.toHaveBeenCalled()
+  })
+
   it('reads a stored keymap leniently: keeps the valid entry, drops the unknown id and the malformed chords, logs once', () => {
     const palette = keyChord('J', { meta: true, shift: true })
     const stored = JSON.stringify({
@@ -475,6 +487,13 @@ describe('app settings: the keyboard keymap', () => {
     })
     const { settings, logger } = keymapRig(stored)
     expect(settings.keymap().commands).toEqual({ 'commands.palette': [palette] })
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a stored keymap that is not JSON as no overrides, logged once', () => {
+    const { settings, logger } = keymapRig('{"version":1,')
+    expect(settings.keymap()).toEqual({ version: 1, commands: {} })
+    expect(settings.keymap()).toEqual({ version: 1, commands: {} })
     expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 })

@@ -32,9 +32,9 @@ import {
 import {
   bindingProblem,
   readSavedKeymap,
+  resolveBindings,
   savedKeymapSchema,
   toSavedKeymap,
-  type KeymapOverrides,
   type SavedKeymap
 } from '../../shared/keyboard/keymap'
 import { KEYBOARD_COMMANDS } from '../../shared/keyboard/catalog'
@@ -61,7 +61,7 @@ export interface AppSettings {
   appearance(): AppearanceSettings
   /** Validates `next` strictly (`invalid_input`) and saves it; no confirmation, as it loosens nothing. */
   setAppearance(next: unknown): AppearanceSettings
-  /** The saved keyboard keymap (command ids to their chords, the overrides), from the cache. */
+  /** The saved keyboard keymap (command ids to their chords, or null for no keys; the overrides), from the cache. */
   keymap(): SavedKeymap
   /** Validates `next` strictly (`invalid_input`), refuses a binding `bindingProblem` rejects and saves it. */
   setKeymap(next: unknown): SavedKeymap
@@ -158,25 +158,26 @@ function keymapStore(deps: AppSettingsDeps): Pick<AppSettings, 'keymap' | 'setKe
       return keymap
     },
     setKeymap: (next) => {
-      const parsed = parseInput(savedKeymapSchema, next, 'keyboard keymap')
-      checkBindings(parsed.commands)
+      const saved = toSavedKeymap(parseInput(savedKeymapSchema, next, 'keyboard keymap').commands)
+      checkBindings(saved)
       deps.db.run(
         'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
         KEYMAP_KEY,
-        JSON.stringify(parsed)
+        JSON.stringify(saved)
       )
-      keymap = toSavedKeymap(parsed.commands)
+      keymap = saved
       return keymap
     }
   }
 }
 
-/** Refuses the first chord of `overrides` that `bindingProblem` rejects on the running platform (`invalid_input`). */
-function checkBindings(overrides: KeymapOverrides): void {
+/** Refuses the first saved chord that `bindingProblem` rejects on the running platform (`invalid_input`). */
+function checkBindings(saved: SavedKeymap): void {
   const system = systemOf(process.platform)
+  const bindings = resolveBindings(saved, system)
   for (const command of KEYBOARD_COMMANDS) {
-    for (const chord of overrides[command.id] ?? []) {
-      const problem = bindingProblem(command.id, chord, system, overrides)
+    for (const chord of saved.commands[command.id] ?? []) {
+      const problem = bindingProblem(chord, command.id, bindings, system)
       if (problem !== undefined) throw new DomainError('invalid_input', problem)
     }
   }
@@ -192,9 +193,9 @@ function readStoredKeymap(deps: AppSettingsDeps): SavedKeymap {
     deps.logger.warn('The stored keymap is unreadable; using the default keys.', error)
     return toSavedKeymap({})
   }
-  const { overrides, problems } = readSavedKeymap(stored)
+  const { keymap, problems } = readSavedKeymap(stored)
   if (problems.length > 0) deps.logger.warn(problems.join(' '))
-  return toSavedKeymap(overrides)
+  return keymap
 }
 
 const storedObjectSchema = z.record(z.string(), z.unknown())

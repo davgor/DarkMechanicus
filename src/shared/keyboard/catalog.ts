@@ -147,13 +147,6 @@ export const KEYBOARD_COMMANDS: readonly KeyboardCommand[] = [
   }
 ]
 
-/** The catalog entry of `id`; every id of `KEYBOARD_COMMAND_IDS` has one. */
-export function keyboardCommand(id: KeyboardCommandId): KeyboardCommand {
-  const command = KEYBOARD_COMMANDS.find((entry) => entry.id === id)
-  if (command === undefined) throw new Error(`No keyboard command '${id}'.`)
-  return command
-}
-
 export function isKeyboardCommandId(id: string): id is KeyboardCommandId {
   return (KEYBOARD_COMMAND_IDS as readonly string[]).includes(id)
 }
