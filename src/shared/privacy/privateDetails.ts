@@ -12,10 +12,10 @@
 import { CLAIM_TOKEN } from '../../core/claimTokenMask'
 import { GRANT_TOKEN } from '../../core/storedSecrets'
 
-export type PrivateDetailKind = 'email' | 'token' | 'path' | 'user' | 'ip'
+type PrivateDetailKind = 'email' | 'token' | 'path' | 'user' | 'ip'
 
 /** `text.slice(start, end)` is private. */
-export interface PrivateDetail {
+interface PrivateDetail {
   start: number
   end: number
   kind: PrivateDetailKind
@@ -49,7 +49,8 @@ const WORD_START = `(?:(?<!${WORD})|${AFTER_BREAK})`
  * A terminal's color or style code: its escape character as it is, written out (`\u001b[90m`) or lost (`[90m`). Its
  * last letter would read as part of the word after it, so a search reads each code as `COLOR`s of the same length.
  */
-const TERMINAL_CODE = /(?:[\u001b\u241b]|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[a-z]|\[\d[\d;:]*m/gi
+const ESCAPE = '\u001b'
+const TERMINAL_CODE = new RegExp(String.raw`(?:[${ESCAPE}\u241b]|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[a-z]|\[\d[\d;:]*m`, 'gi')
 const COLOR = '\0'
 
 /** Each format is known by its own prefix; a run that starts with none is left at its first character. */
@@ -132,36 +133,38 @@ function shortNames(name: string): string[] {
   return /^[^ .]{1,8}$/.test(name) ? [] : [String.raw`${escaped(name.replace(/[ .]/g, '').slice(0, 6))}~\d`]
 }
 
+/** The folders systems keep home folders in, with any of `names` in them. */
+function usualHomes(names: readonly string[]): PathStart[] {
+  if (names.length === 0) return []
+  const spelled = names.map(folderName).join('|')
+  const windows = [spelled, ...names.flatMap(shortNames)].join('|')
+  return [
+    { pattern: new RegExp(`${SLASH}(?:Users|home)${SLASH}(?:${spelled})${NAME_END}`, 'giu'), piece: SLASHES },
+    {
+      pattern: new RegExp(
+        String.raw`(?:${DRIVE}${EITHER_SLASH}|\\{1,4})(?:Users|Documents and Settings)${EITHER_SLASH}(?:${windows})${NAME_END}`,
+        'giu'
+      ),
+      piece: BACKSLASHES
+    }
+  ]
+}
+
+/** A home folder kept anywhere else, such as `/root` or `D:\Profiles\sam`, as it is. */
+function homeElsewhere(folders: readonly string[], posix: boolean): PathStart {
+  const start = String.raw`(?:(?<![\p{L}\p{N}_.~-])|${AFTER_BREAK})${posix ? SLASH : ''}`
+  const spelled = folders.map(folderName).join(posix ? SLASH : EITHER_SLASH)
+  return { pattern: new RegExp(`${start}${spelled}${NAME_END}`, 'giu'), piece: posix ? SLASHES : BACKSLASHES }
+}
+
 function homePaths({ homeDir, userName }: PrivacyContext): PathStart[] {
+  const posix = homeDir.startsWith('/')
   const folders = homeDir.split(/[\\/]+/).filter((folder) => folder !== '')
-  const own = folders.length > 1 || homeDir.startsWith('/') ? folders.at(-1) : undefined
-  const names = [...new Set([userName.trim(), own ?? ''])].filter((name) => name !== '')
-  const starts: PathStart[] = []
-  if (names.length > 0) {
-    const spelled = names.map(folderName).join('|')
-    const windows = [spelled, ...names.flatMap(shortNames)].join('|')
-    starts.push(
-      { pattern: new RegExp(`${SLASH}(?:Users|home)${SLASH}(?:${spelled})${NAME_END}`, 'giu'), piece: SLASHES },
-      {
-        pattern: new RegExp(
-          String.raw`(?:${DRIVE}${EITHER_SLASH}|\\{1,4})(?:Users|Documents and Settings)${EITHER_SLASH}(?:${windows})${NAME_END}`,
-          'giu'
-        ),
-        piece: BACKSLASHES
-      }
-    )
-  }
-  // A home folder kept anywhere else, such as `/root` or `D:\Profiles\sam`, is found as it is.
-  if (own !== undefined && !/^(?:Users|home)$/i.test(folders.at(-2) ?? '')) {
-    const posix = homeDir.startsWith('/')
-    const separator = posix ? SLASH : EITHER_SLASH
-    const start = String.raw`(?:(?<![\p{L}\p{N}_.~-])|${AFTER_BREAK})${posix ? SLASH : ''}`
-    starts.push({
-      pattern: new RegExp(`${start}${folders.map(folderName).join(separator)}${NAME_END}`, 'giu'),
-      piece: posix ? SLASHES : BACKSLASHES
-    })
-  }
-  return starts
+  // A bare drive names no one.
+  const own = posix || folders.length > 1 ? folders.at(-1) : undefined
+  const usual = usualHomes([...new Set([userName.trim(), own ?? ''])].filter((name) => name !== ''))
+  if (own === undefined || /^(?:Users|home)$/i.test(folders.at(-2) ?? '')) return usual
+  return [...usual, homeElsewhere(folders, posix)]
 }
 
 function personNames({ userName, fullName = '' }: PrivacyContext): RegExp | null {
@@ -218,22 +221,35 @@ function addPaths(finds: PrivateDetail[], text: string, { pattern, piece }: Path
 const ENDS_IN_WORD = new RegExp(`${WORD}$`, 'u')
 const STARTS_WITH_WORD = new RegExp(`^${WORD}`, 'u')
 
-/** The IPv6 address a `HEX_RUN` is, without a label's colon before it (`addr:fe80::1`) or a clause's after it. */
-function ipv6In(text: string, run: string, at: number): PrivateDetail | null {
-  const before = text.slice(Math.max(0, at - 2), at)
-  const touched = ENDS_IN_WORD.test(before) && !/^\\[nrt]$/.test(before)
-  // A label may end in hex letters, as `interface:` does. `std::add` is code: two colons after a word lead no address.
-  const label = touched || run.startsWith(':') ? /^[0-9a-f]*:(?!:)/i.exec(run)?.[0].length ?? 0 : 0
-  if (touched && label === 0) return null
-  const start = at + label
-  const after = at + run.length
-  const end = after - (run.endsWith(':') && !run.endsWith('::') ? 1 : 0)
-  if (end - start > LONGEST_IPV6 || STARTS_WITH_WORD.test(text.slice(after, after + 2))) return null
-  const halves = text.slice(start, end).split('::')
+/** Eight groups, or fewer around the one `::` that leaves zeros out. */
+function isIpv6(text: string): boolean {
+  if (text.length > LONGEST_IPV6) return false
+  const halves = text.split('::')
   const groups = halves.flatMap((half) => (half === '' ? [] : half.split(':')))
-  const shortened = halves.length === 2 && groups.length > 0 && groups.length < 8
-  const whole = halves.length === 1 && groups.length === 8
-  return (shortened || whole) && groups.every((group) => /^[0-9a-f]{1,4}$/i.test(group)) ? { start, end, kind: 'ip' } : null
+  const counted = halves.length === 1 ? groups.length === 8 : halves.length === 2 && groups.length > 0 && groups.length < 8
+  return counted && groups.every((group) => /^[0-9a-f]{1,4}$/i.test(group))
+}
+
+/**
+ * How much of `run` is a label's end, as in `addr:fe80::1` and `interface:fe80::1`, whose last letters are hex ones.
+ * Null for code such as `std::add`: two colons after a word lead no address.
+ */
+function labelLength(run: string, before: string): number | null {
+  const touched = ENDS_IN_WORD.test(before) && !/^\\[nrt]$/.test(before)
+  if (!touched && !run.startsWith(':')) return 0
+  const label = /^[0-9a-f]*:(?!:)/i.exec(run)
+  if (label !== null) return label[0].length
+  return touched ? null : 0
+}
+
+/** The IPv6 address a `HEX_RUN` is, without a label before it or a clause's colon after it (`on fe80::1: done`). */
+function ipv6In(text: string, run: string, at: number): PrivateDetail | null {
+  const label = labelLength(run, text.slice(Math.max(0, at - 2), at))
+  const after = at + run.length
+  if (label === null || STARTS_WITH_WORD.test(text.slice(after, after + 2))) return null
+  const start = at + label
+  const end = /(?<!:):$/.test(run) ? after - 1 : after
+  return isIpv6(text.slice(start, end)) ? { start, end, kind: 'ip' } : null
 }
 
 function addAddresses(finds: PrivateDetail[], text: string): void {
