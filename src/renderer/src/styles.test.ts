@@ -95,6 +95,20 @@ describe('renderer stylesheets', () => {
 
     expect(offenders).toEqual([])
   })
+
+  it('keeps no pale translucent wash outside the token blocks: it would vanish on the light theme', () => {
+    const pale = Object.entries(SHEETS).flatMap(([path, css]) =>
+      [...(path === THEME_SHEET ? withoutTokenBlock(css) : css).matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)[^)]*\)/g)]
+        .filter(([, ...channels]) => channels.every((channel) => Number(channel) >= 128))
+        .map(([literal]) => `${path}: ${literal}`)
+    )
+    expect(pale).toEqual([])
+  })
+
+  it('sets no text in --danger, a button fill that is pale on the light theme; text uses --danger-text', () => {
+    const text = Object.entries(SHEETS).filter(([, css]) => /(?<![\w-])color:\s*var\(--danger\)/.test(css))
+    expect(text.map(([path]) => path)).toEqual([])
+  })
 })
 
 /** The declarations of the rule that starts with exactly this selector at the beginning of a line. */

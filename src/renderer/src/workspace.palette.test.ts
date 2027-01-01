@@ -44,12 +44,20 @@ function rule(css: string, selector: string): Record<string, string> {
   return found
 }
 
-/** The `:root` color tokens of the theme sheet, by name. */
-const ROOT_TOKENS: Record<string, string> = Object.fromEntries(
-  [...(/:root\s*\{([^}]*)\}/.exec(sheet('styles.css'))?.[1] ?? '').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(
-    ([, name, value]) => [name, value.trim().toLowerCase()]
+/** The custom properties one token block of the theme sheet declares, by name. */
+function themeTokens(block: RegExp): Record<string, string> {
+  return Object.fromEntries(
+    [...(block.exec(sheet('styles.css'))?.[1] ?? '').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [
+      name,
+      value.trim().toLowerCase()
+    ])
   )
-)
+}
+
+const THEMES = {
+  Mechanicus: themeTokens(/:root\s*\{([^}]*)\}/),
+  Light: themeTokens(/:root\[data-theme='light'\]\s*\{([^}]*)\}/)
+}
 
 /** The layers of a box-shadow, split on the commas that are not inside a function. */
 function shadowLayers(value: string): string[] {
@@ -167,13 +175,22 @@ describe('state tones', () => {
   })
 
   it.each([
-    ['ticket', EXECUTION_TONES],
-    ['run', RUN_STATE_TONES]
-  ])('gives every %s state tone its own palette color', (_kind, map) => {
+    ['ticket', 'Mechanicus', EXECUTION_TONES],
+    ['ticket', 'Light', EXECUTION_TONES],
+    ['run', 'Mechanicus', RUN_STATE_TONES],
+    ['run', 'Light', RUN_STATE_TONES]
+  ] as const)('gives every %s state tone its own palette color in %s', (_kind, theme, map) => {
     const tones = [...new Set(Object.values(map))]
-    const colors = tones.map((tone) => ROOT_TOKENS[toneToken(tone) ?? ''])
+    const colors = tones.map((tone) => THEMES[theme][toneToken(tone) ?? ''])
     expect(colors.every((color) => color !== undefined)).toBe(true)
     expect(new Set(colors).size).toBe(tones.length)
+  })
+
+  it('holds in both themes: no workspace sheet has a rule of its own for one theme', () => {
+    const themed = Object.entries(SHEETS).flatMap(([name, css]) =>
+      [...rules(css).keys()].filter((selector) => selector.includes('data-theme')).map((selector) => `${name}: ${selector}`)
+    )
+    expect(themed).toEqual([])
   })
 
   it('colors an awaiting checkpoint orchid (--attention), as the sidebar does', () => {
