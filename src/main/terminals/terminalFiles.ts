@@ -280,6 +280,8 @@ interface DmClientOptions {
   mailbox?: boolean
   /** The chat may summon agents on other hosts: no parent and no cult role. */
   summon?: boolean
+  /** The launch has desktop control; an Antigravity chat bridge then serves the computer tools. */
+  computer?: boolean
 }
 
 /** The descriptor for one launch: the pinned runtime and folder, and the inherited names; never a grant. */
@@ -298,7 +300,8 @@ function dmClientDescriptor(options: Omit<DmClientOptions, 'userData'>): DmClien
     ...(options.cli.env['DM_DESKTOP_PIPE'] === undefined ? {} : { recoveryAddress: options.cli.env['DM_DESKTOP_PIPE'] }),
     ...(options.cultRole === undefined ? {} : { cultRole: options.cultRole }),
     ...(options.mailbox === true && options.kind === 'antigravity' ? { mailbox: true as const } : {}),
-    ...(options.summon === true ? { summon: true as const } : {})
+    ...(options.summon === true ? { summon: true as const } : {}),
+    ...(options.computer === true && options.kind === 'antigravity' ? { computer: true as const } : {})
   }
 }
 
@@ -392,6 +395,8 @@ export interface LaunchDmClientOptions {
   cultRole?: 'magos' | 'acolyte'
   /** The chat's summoner; a summoned chat cannot summon. */
   parentChatId?: string
+  /** An Antigravity launch with desktop control: never a summoned chat's or a cult member's. */
+  computer?: boolean
 }
 
 /** The launch's DM client descriptor, an OMP launch's or an Antigravity launch's; undefined when it has none. */
@@ -419,7 +424,8 @@ export async function writeLaunchDmClient(options: LaunchDmClientOptions): Promi
   const { userData, platform, chatId, folder, generation, cli } = options
   const cultRole = options.cultRole === undefined ? {} : { cultRole: options.cultRole }
   if (options.kind === 'antigravity') {
-    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', mailbox: options.endpointId !== null, summon: mayEverSummon(options), ...cultRole }) : null
+    return options.reach === undefined ? writeDmClientDescriptor({ userData, chatId, generation, folder, cli, platform, kind: 'antigravity', mailbox: options.endpointId !== null, summon: mayEverSummon(options),
+      computer: options.computer === true && mayEverSummon(options), ...cultRole }) : null
   }
   if (options.kind !== 'omp') return null
   if (options.chatFolder !== null && options.reach !== undefined) {

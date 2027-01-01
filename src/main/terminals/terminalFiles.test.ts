@@ -464,6 +464,20 @@ describe('writeLaunchDmClient: who may summon', () => {
     expect(await summon({ parentChatId: 'ch_parent' })).toBeUndefined()
     expect(await summon({ cultRole: 'acolyte' })).toBeUndefined()
   })
+
+  it('gives the computer flag only to an Antigravity main chat launched with desktop control', async () => {
+    const flag = async (overrides: Partial<LaunchDmClientOptions>): Promise<unknown> => {
+      const path = (await writeLaunchDmClient(facts(root, { kind: 'antigravity', ...overrides })))!
+      const text = readFileSync(path, 'utf8')
+      expect(parseDmClientDescriptor(path, text).ok).toBe(true)
+      return (JSON.parse(text) as { computer?: true }).computer
+    }
+    expect(await flag({ computer: true })).toBe(true)
+    expect(await flag({})).toBeUndefined()
+    expect(await flag({ computer: true, parentChatId: 'ch_parent' })).toBeUndefined()
+    expect(await flag({ computer: true, cultRole: 'acolyte' })).toBeUndefined()
+    expect(await flag({ computer: true, kind: 'omp' })).toBeUndefined()
+  })
 })
 
 describe('dmClientOf', () => {
