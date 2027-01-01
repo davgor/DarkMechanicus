@@ -2,11 +2,13 @@
  * The "Notifications & approvals" settings. Main owns them: it stores them in the app database, reads them at every
  * decision and never trusts a renderer copy. The renderer reads and edits them only through the two
  * `settings:*Notifications` channels; loosening a security setting needs the person at a native dialog in main. The
- * same `window.dm.settings` bridge carries the Appearance settings (`appearanceSettings.ts`) on `settings:*Appearance`.
+ * same `window.dm.settings` bridge carries the Appearance settings (`appearanceSettings.ts`) on `settings:*Appearance`
+ * and the details private-details mode hides on `settings:getPrivacyContext`.
  */
 import { z } from 'zod'
 import type { CommandResult } from './api'
 import type { AppearanceSettings } from './appearanceSettings'
+import type { PrivacyContext } from '../privacy/privateDetails'
 
 /** The events that can raise an OS notification. `desktop_control`: desktop control ended without the person (D §5.4). */
 export const NOTIFICATION_EVENTS = ['approval_needed', 'question', 'checkpoint_ready', 'run_failed', 'run_stalled', 'browser_site', 'desktop_control'] as const
@@ -75,7 +77,8 @@ export const SETTINGS_CHANNELS = {
   getNotifications: 'settings:getNotifications',
   setNotifications: 'settings:setNotifications',
   getAppearance: 'settings:getAppearance',
-  setAppearance: 'settings:setAppearance'
+  setAppearance: 'settings:setAppearance',
+  getPrivacyContext: 'settings:getPrivacyContext'
 } as const
 
 /**
@@ -92,4 +95,6 @@ export interface SettingsApi {
   getAppearance(): Promise<CommandResult<AppearanceSettings>>
   /** Saves and returns the Appearance settings; an invalid shape is refused with `invalid_input`. No confirmation. */
   setAppearance(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>>
+  /** The person's home folder, account name and full name, which `findPrivateDetails` looks for. Read only. */
+  getPrivacyContext(): Promise<CommandResult<PrivacyContext>>
 }

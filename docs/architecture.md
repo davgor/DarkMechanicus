@@ -713,6 +713,7 @@ All of these go through the guarded `ipc` (see [Bridge hardening](#bridge-harden
 | `browser:setEnabled` | invoke | `browserIpc.ts`, `browserSettings.ts` | `enabled`; turns the agent browser on or off for every chat |
 | `browser:event` | push, main to renderer | `browserIpc.ts` | a `BrowserState`, validated before it is sent and again in the preload |
 | `settings:getNotifications`, `settings:setNotifications` | invoke | `settingsIpc.ts`, `appSettings.ts` | the Notifications & approvals settings; a loosening save needs the native confirmation (see [Desktop](#desktop-srcmain-srcpreload-srcrenderer)) |
+| `settings:getPrivacyContext` | invoke | `settingsIpc.ts`, `privacyContext.ts` | none; the home folder, account name and full name that `src/shared/privacy/privateDetails.ts` hides |
 | `notifications:raise` | invoke | `notifyIpc.ts` | folder, `checkpoint_ready` or `run_failed`, epic id and run id; main reads the titles and raises the OS notification |
 | `notifications:navigate` | push, main to renderer | `notifier.ts` | the `NavigateTarget` of a clicked notification, validated in the preload |
 

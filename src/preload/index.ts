@@ -227,7 +227,8 @@ const settings: SettingsApi = {
   getNotifications: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getNotifications),
   setNotifications: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setNotifications, next),
   getAppearance: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getAppearance),
-  setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
+  setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next),
+  getPrivacyContext: () => ipcRenderer.invoke(SETTINGS_CHANNELS.getPrivacyContext)
 }
 
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */

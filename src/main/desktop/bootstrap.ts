@@ -178,6 +178,7 @@ import { discoverGithubForgeSetup } from './forgeSetupGithub'
 import { createWorkspacePool, type WorkspacePool } from './workspacePool'
 import { openUtilityWorkspace } from './utilityWorkspace'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
+import { createPrivacyContext } from './privacyContext'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { createNotifyHandlers, registerNotifyIpc } from '../notify/notifyIpc'
@@ -1731,10 +1732,11 @@ function startRestartResume({ registry, pool, store, terminals, agentChats, reco
   void resumeOpenRepairs({ recovery, sessions: agentChats, terminals, log: logger })
 }
 
-/** The settings channels over the main store's settings; an unexpected failure is logged. */
+/** The settings channels over the main store's settings and the person's account; an unexpected failure is logged. */
 function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings): void {
   registerSettingsIpc(ipc, createSettingsHandlers({
     settings,
+    privacyContext: createPrivacyContext({ homeDir: app.getPath('home'), logger }),
     onUnexpectedError: (error) => {
       logger.error('Settings request failed:', error)
     }

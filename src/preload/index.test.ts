@@ -253,23 +253,24 @@ describe('preload bridge forge', () => {
 })
 
 describe('preload bridge settings', () => {
-  it('exposes the notification and appearance settings through exactly their four settings channels', async () => {
+  it('exposes the notification and appearance settings and the privacy context through exactly their five settings channels', async () => {
     const dm = bridge.exposed.get('dm') as { settings: Record<string, Listener> }
     const next = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: false }
     const appearance = { version: 1, backdrop: 'gradient' }
 
-    expect(Object.keys(dm.settings).sort()).toEqual(['getAppearance', 'getNotifications', 'setAppearance', 'setNotifications'])
+    expect(Object.keys(dm.settings).sort()).toEqual(['getAppearance', 'getNotifications', 'getPrivacyContext', 'setAppearance', 'setNotifications'])
     bridge.calls.length = 0
     handled.length = 0
     await expect(dm.settings.getNotifications()).resolves.toBe('result:getNotifications')
     await expect(dm.settings.setNotifications(next)).resolves.toBe('result:setNotifications')
     await expect(dm.settings.getAppearance()).resolves.toBe('result:getAppearance')
     await expect(dm.settings.setAppearance(appearance)).resolves.toBe('result:setAppearance')
+    await expect(dm.settings.getPrivacyContext()).resolves.toBe('result:getPrivacyContext')
 
     expect(bridge.calls).toEqual([['settings:getNotifications'], ['settings:setNotifications', next], ['settings:getAppearance'],
-      ['settings:setAppearance', appearance]])
+      ['settings:setAppearance', appearance], ['settings:getPrivacyContext']])
     expect(handled).toEqual([{ method: 'getNotifications', args: [] }, { method: 'setNotifications', args: [next] },
-      { method: 'getAppearance', args: [] }, { method: 'setAppearance', args: [appearance] }])
+      { method: 'getAppearance', args: [] }, { method: 'setAppearance', args: [appearance] }, { method: 'getPrivacyContext', args: [] }])
   })
 })
 
