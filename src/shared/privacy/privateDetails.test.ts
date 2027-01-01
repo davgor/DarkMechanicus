@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest'
+import { findPrivateDetails, withoutPrivateDetails, type PrivacyContext } from './privateDetails'
+
+const SAM: PrivacyContext = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+const WINDOWS: PrivacyContext = { homeDir: 'C:\\Users\\dgorden', userName: 'dgorden' }
+const NOBODY: PrivacyContext = { homeDir: '', userName: '', fullName: '' }
+
+/** What was found, as `kind:text`. */
+const found = (text: string, context = SAM): string[] =>
+  findPrivateDetails(text, context).map(({ start, end, kind }) => `${kind}:${text.slice(start, end)}`)
+
+const ID = `at_${'0123456789abcdefghjkmnpqrs'}`
+const REST = 'abcdefABCDEF0123456789'
+const JWT = `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.${REST}-_x`
+
+describe('the ticket scenarios', () => {
+  it('finds a Windows path, user, email and token in one line and names each in its place', () => {
+    const text = 'Saved to C:/Users/dgorden/src/app.log by dgorden <d@ex.com> using ghp_0123456789abcdefABCDEF0123456789abcd'
+    expect(found(text, WINDOWS)).toEqual([
+      'path:C:/Users/dgorden/src/app.log', 'user:dgorden', 'email:d@ex.com', 'token:ghp_0123456789abcdefABCDEF0123456789abcd'
+    ])
+    expect(withoutPrivateDetails(text, WINDOWS)).toBe('Saved to [hidden path] by [hidden user name] <[hidden email]> using [hidden key]')
+  })
+
+  it('finds nothing in a URL with a port or in another user\'s folder', () => {
+    expect(found('https://example.com:8443/photos/new and /Users/dgordenson/x', WINDOWS)).toEqual([])
+  })
+})
+
+describe('tokens', () => {
+  it.each([
+    `dmg_${'0123456789abcdef'.repeat(4)}`, `${ID}.${REST}${REST}`, `ka_${ID.slice(3)}.${REST}`,
+    `ghp_${REST}`, `gho_${REST}`, `ghs_${REST}`, `ghs_${REST}.${REST}.${REST}`, `github_pat_${REST}_${REST}`,
+    `sk-${REST}`, `sk-ant-api03-${REST}`, `sk-proj-${REST}`,
+    `xoxa-${REST}`, `xoxb-123-${REST}`, `xoxp-${REST}`, `xoxr-${REST}`,
+    'AKIAIOSFODNN7EXAMPLE', 'ASIAIOSFODNN7EXAMPLE', `AIza${'a1_-B'.repeat(7)}`, JWT
+  ])('finds %s in prose, JSON, an assignment and after a color code or written line break', (token) => {
+    expect(found(`use ${token}, please`)).toEqual([`token:${token}`])
+    expect(found(JSON.stringify({ value: token }))).toEqual([`token:${token}`])
+    expect(found(`KEY=${token}\n`)).toEqual([`token:${token}`])
+    expect(found(`\u001b[32m${token}\u001b[0m`)).toEqual([`token:${token}`])
+    expect(found(String.raw`done\n${token}`)).toEqual([`token:${token}`])
+  })
+
+  it('leaves words that only look like the start of a key', () => {
+    expect(found('sk-folding-cube task-0123456789abcdef0123 AKIAlong ghp_short eyJhbGci.x.y AIzaShort')).toEqual([])
+  })
+})
+
+describe('emails', () => {
+  it('finds one whole email whose name reads like a key prefix', () => {
+    expect(found('Write to xai-team@example.com.')).toEqual(['email:xai-team@example.com'])
+  })
+
+  it('finds an email in JSON, brackets, color and after a written line break', () => {
+    expect(found('{"author":"Jo <jo.b+git@mail.example.co.uk>"}')).toEqual(['email:jo.b+git@mail.example.co.uk'])
+    expect(found('\u001b[33mjosé@example.com\u001b[0m')).toEqual(['email:josé@example.com'])
+    expect(found(String.raw`a\njo@example.com`)).toEqual(['email:jo@example.com'])
+  })
+
+  it('leaves packages, handles and decorators', () => {
+    expect(found('npm i @scope/pkg vitest@4.1.12 @handle foo@bar')).toEqual([])
+  })
+})
+
+describe('home paths', () => {
+  it.each([
+    ['See /Users/sam/src/app.ts.', '/Users/sam/src/app.ts'],
+    ['(/home/sam)', '/home/sam'],
+    ['cwd:/Users/sam/a, then', '/Users/sam/a'],
+    ['open file:///Users/sam/a%20b', '///Users/sam/a%20b'],
+    ['{"cwd":"\\/Users\\/sam\\/src"}', '\\/Users\\/sam\\/src'],
+    ['{\\"cwd\\":\\"/Users/sam/src\\"}', '/Users/sam/src'],
+    ['a\\n/Users/sam/src\\nb', '/Users/sam/src'],
+    ['cd /Users/sam/Application\\ Support/x', '/Users/sam/Application\\ Support/x'],
+    ['at C:\\Users\\sam\\src\\a.ts:3', 'C:\\Users\\sam\\src\\a.ts'],
+    ['at c:/Users/Sam/src', 'c:/Users/Sam/src'],
+    ['"C:\\\\Users\\\\sam\\\\src"', 'C:\\\\Users\\\\sam\\\\src'],
+    ['ls ~/src/app', '~/src/app'],
+    ['ls ~\\src\\app', '~\\src\\app']
+  ])('finds the path in %s', (text, path) => {
+    expect(found(text)).toEqual([`path:${path}`])
+  })
+
+  it('finds a path in colored output, across a color change inside it', () => {
+    expect(found('\u001b[90m/Users/sam\u001b[39m done')).toEqual(['path:/Users/sam'])
+    expect(found('\\u001b[90m/Users/sam/a')).toEqual(['path:/Users/sam/a'])
+    expect(found('/Users/sam/src/\u001b[1mapp.ts\u001b[0m ok')).toEqual(['path:/Users/sam/src/\u001b[1mapp.ts'])
+  })
+
+  it('finds every folder of a list', () => {
+    expect(found('PATH=/Users/sam/bin:/usr/bin:/home/sam/bin')).toEqual(['path:/Users/sam/bin', 'path:/home/sam/bin'])
+  })
+
+  it('finds a home folder kept elsewhere, and one named unlike the account', () => {
+    expect(found('in /root/x, not /rooted or /srv/root', { homeDir: '/root', userName: 'admin' })).toEqual(['path:/root/x'])
+    expect(found('D:/Profiles/sam/x D:\\Profiles\\sam', { homeDir: 'D:\\Profiles\\sam', userName: 'svc' }))
+      .toEqual(['path:D:/Profiles/sam/x', 'path:D:\\Profiles\\sam'])
+    expect(found('/Users/svimes/x', { homeDir: '/Users/svimes/', userName: 'sam' })).toEqual(['path:/Users/svimes/x'])
+  })
+
+  it('finds a Windows name with a space, and its short name', () => {
+    const context = { homeDir: 'C:\\Users\\Sam Vimes', userName: 'Sam Vimes' }
+    expect(found('C:\\Users\\Sam Vimes\\a C:\\Users\\SAMVIM~1\\AppData', context))
+      .toEqual(['path:C:\\Users\\Sam Vimes\\a', 'path:C:\\Users\\SAMVIM~1\\AppData'])
+  })
+
+  it('leaves other people\'s folders, other paths and a lone tilde', () => {
+    expect(found('/Users/samuel /Users/sam-old /Users/Shared/x /usr/bin ~ ~5 a~/b x.com/~/y', { ...SAM, userName: 'samx', homeDir: '/Users/samx' })).toEqual([])
+    expect(found('/Users/samuel/x')).toEqual([])
+  })
+})
+
+describe('names', () => {
+  it('finds the account and full name as whole words in any case', () => {
+    expect(found('Sam and SAM VIMES, not sample, flotsam or sam_x')).toEqual(['user:Sam', 'user:SAM VIMES'])
+  })
+
+  it('reads a name\'s signs as they are', () => {
+    expect(found('j.b (x) jxb', { homeDir: '', userName: 'j.b' })).toEqual(['user:j.b'])
+  })
+
+  it('finds no name or named folder for an empty context', () => {
+    expect(found('Sam in /Users/sam', NOBODY)).toEqual([])
+    expect(found('C:/x', { homeDir: 'C:\\', userName: '' })).toEqual([])
+  })
+})
+
+describe('IP addresses', () => {
+  it.each([
+    ['ping 192.168.1.20.', '192.168.1.20'], ['http://10.0.0.1:80/', '10.0.0.1'], ['[::1]:3000', '::1'],
+    ['on fe80::1: done', 'fe80::1'], ['addr:fe80::1', 'fe80::1'], ['interface:fe80::1', 'fe80::1'],
+    ['2001:0db8:85a3:0000:0000:8a2e:0370:7334', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+    ['a\\nfe80::1', 'fe80::1'], ['::ffff:10.0.0.1', '::ffff:10.0.0.1']
+  ])('finds the address in %s', (text, address) => {
+    expect(found(text)).toEqual([`ip:${address}`])
+  })
+
+  it('leaves versions, times, hardware addresses and code', () => {
+    expect(found('1.2.3 1.2.3.4.5 v1.2.3.4 999.1.1.1 12:30:45 aa:bb:cc:dd:ee:ff std::add a::before x :: y 1:2:3:4:5:6:7:8:9 1::2::3 12345::1')).toEqual([])
+  })
+})
+
+describe('overlaps', () => {
+  it('merges them into one find of the stronger kind', () => {
+    expect(found(`/Users/sam/${JWT}/x`)).toEqual([`token:/Users/sam/${JWT}/x`])
+    expect(found('/Users/sam/sam@example.com/x')).toEqual(['email:/Users/sam/sam@example.com/x'])
+    expect(found('sam@example.com')).toEqual(['email:sam@example.com'])
+    expect(found('/Users/sam/10.0.0.1')).toEqual(['path:/Users/sam/10.0.0.1'])
+  })
+
+  it('answers the same ranges each time it is asked', () => {
+    const text = `/Users/sam dmg_${'a'.repeat(64)} ${ID}.${REST}`
+    expect(findPrivateDetails(text, SAM)).toEqual(findPrivateDetails(text, SAM))
+    expect(findPrivateDetails(text, SAM)).toHaveLength(3)
+  })
+})
+
+describe('withoutPrivateDetails', () => {
+  it('names an address and leaves text without details as it is', () => {
+    expect(withoutPrivateDetails('ssh 10.0.0.1 now', SAM)).toBe('ssh [hidden address] now')
+    expect(withoutPrivateDetails('Nothing here.', SAM)).toBe('Nothing here.')
+    expect(withoutPrivateDetails('', SAM)).toBe('')
+  })
+})

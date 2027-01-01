@@ -25,8 +25,7 @@ const TOKEN_START = `${ID_PREFIX}${ID_CHAR}{26}[.]`
 const OWN_SECRET_CHAR = `(?:(?!${TOKEN_START})${SECRET_CHAR})`
 
 /** A whole token, or a short secret that the next token or the end of the text cuts off. */
-const CLAIM_TOKEN = new RegExp(`${TOKEN_START}(?:${OWN_SECRET_CHAR}{16,}|${OWN_SECRET_CHAR}*(?=${TOKEN_START}|$))`, 'g')
-
+export const CLAIM_TOKEN = new RegExp(`${TOKEN_START}(?:${OWN_SECRET_CHAR}{16,}|${OWN_SECRET_CHAR}*(?=${TOKEN_START}|$))`, 'g')
 
 export const CLAIM_TOKEN_MASK = '[claim token masked]'
 
