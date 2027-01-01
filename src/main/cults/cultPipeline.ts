@@ -250,7 +250,7 @@ function messageEntry(reader: Reader, row: PipelineRow, messageId: string): Cult
 /** One `order_all`: its recipients by name and the one body its messages share (the summary until they are read). */
 function orderEntry(reader: Reader, base: Pick<CultPipelineEntry, 'seq' | 'at' | 'sender' | 'inReplyTo'>, order: CultOrderData, summary: string): CultPipelineEntry {
   const first = order.messageIds[0]
-  const body = first === undefined ? undefined : reader.db.get<{ body: string }>('SELECT body FROM cult_pipeline WHERE run_id = ? AND message_id = ?', reader.runId, first)?.body
+  const body = order.routedBody ?? (first === undefined ? undefined : reader.db.get<{ body: string }>('SELECT body FROM cult_pipeline WHERE run_id = ? AND message_id = ?', reader.runId, first)?.body)
   const recipients = order.recipients.map((name) => reader.byName.get(name) ?? { chatId: '', displayName: name, role: 'acolyte' as const })
   return {
     ...base, kind: 'order_all', eventKind: 'order_all', recipients, orderId: order.orderId, messageIds: order.messageIds,

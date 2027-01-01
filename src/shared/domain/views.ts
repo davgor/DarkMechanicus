@@ -525,7 +525,15 @@ export interface SprintIncrementView {
   increment: SprintIncrement
 }
 
+/** Consecutive failed automatic extensions observed locally since the latest successful lease renewal. */
+export interface RenewalWarning {
+  count: number
+  lastFailureAt: string
+  lastRenewedAt: string | null
+}
+
 export interface AttemptView {
+  renewalWarning?: RenewalWarning
   deliveryRequirements?: import('./standardization').StandardizationPatch & { revision: number }
   id: string
   runId: string

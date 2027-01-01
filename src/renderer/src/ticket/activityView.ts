@@ -61,7 +61,7 @@ const CAUSES: Record<Of<'lease_expired'>['cause'], string> = {
 }
 
 const CAUSE_DETAILS: Record<Of<'lease_expired'>['cause'], string> = {
-  timeout: 'The worker stopped reporting. The attempt needs reconciling.',
+  timeout: 'The lease expired before it was renewed. The attempt needs reconciling.',
   takeover: 'The attempt needs reconciling.'
 }
 

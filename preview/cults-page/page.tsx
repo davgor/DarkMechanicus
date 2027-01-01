@@ -24,7 +24,9 @@ import type { CultPetitionView } from '../../src/shared/cults/cult'
  * `live` delivers new tool calls and mail after the page opened, `order-all` an order to every acolyte, and
  * `sprite-inspector` clicks an acolyte in the room; `dark` is the room with no active run. The comms GUI states (DM-1148):
  * `comms-magos-gui` is the Magos's interactive chat with a draft in its composer, `comms-watch-gui` an acolyte's
- * watch-only chat opened from the inspector.
+ * watch-only chat opened from the inspector. The ended-run states (DM-1272): `ended` is a Job hunt cult with no active run,
+ * showing its latest ended run's Shrine on the dark viewscreen and its kept Magos's chat; `ended-past` opens Past runs,
+ * each run with its Shrine.
  */
 const params = new URLSearchParams(window.location.search)
 const state = params.get('state') ?? 'idle'
@@ -87,9 +89,23 @@ function activeRun(): CultRunDetail {
 
 const CHRONICLE = 'Day 1: the council met. <script>alert("x")</script> <b>Not bold</b> **not markdown**\nThe shrine plan was drafted; Vox raised two IPC risks and Ferrum fixed the layout.'
 
+const endedState = state === 'ended' || state === 'ended-past'
+
+/** The latest run of the ended-run states: expired, its Magos concluded but kept open, its acolytes gone. */
+function endedRun(): CultRunDetail {
+  const at = '2026-11-27T09:00:00.000Z'
+  const left = (member: CultMemberDetail): CultMemberDetail => ({ ...member, state: member.role === 'magos' ? 'concluded' : 'left', leftAt: '2026-11-27T10:00:00.000Z', activity: null })
+  const shrine = { publishedBy: 'Magos Vettius', updatedAt: '2026-11-27T09:58:00.000Z', path: `${WORK}/gerry/gerry.png`, kind: 'image' as const, revision: '4' }
+  return {
+    ...runDetail({ id: 'run_1', state: 'ended', endReason: 'expired', startedAt: at, endedAt: '2026-11-27T10:00:00.000Z', runningSince: null, chronicle: CHRONICLE }),
+    members: members(at).map(left), shrine, jobs: jobBoardFixture()
+  }
+}
+
 function pastRuns(): CultRunDetail[] {
+  const shrine = endedState ? { publishedBy: 'Acolyte Ferrum-3', updatedAt: '2026-11-26T10:30:00.000Z', path: `${WORK}/gerry/index.html`, kind: 'html' as const, revision: '7' } : null
   return [
-    { ...runDetail({ id: 'run_0', state: 'ended', endReason: 'completed', startedAt: '2026-11-26T09:00:00.000Z', endedAt: '2026-11-26T10:32:15.000Z', runningSince: null, chronicle: CHRONICLE }), members: members('2026-11-26T09:00:00.000Z') },
+    { ...runDetail({ id: 'run_0', state: 'ended', endReason: 'completed', startedAt: '2026-11-26T09:00:00.000Z', endedAt: '2026-11-26T10:32:15.000Z', runningSince: null, chronicle: CHRONICLE }), members: members('2026-11-26T09:00:00.000Z'), shrine },
     runDetail({ id: 'run_m', state: 'ended', endReason: 'killed', startedAt: '2026-11-25T14:00:00.000Z', endedAt: '2026-11-25T14:03:40.000Z', runningSince: null })
   ]
 }
@@ -150,7 +166,7 @@ window.dm = dm
 // The `jobs-board` states (DM-1135): a Job hunt cult whose run holds one job in every state, the Jobs tab open.
 // The export states (DM-1142): three ready jobs, one already exported, and a database-mode folder tracked beside alpha.
 const jobsExport = state === 'jobs-export' || state === 'jobs-export-repo-warning' || state === 'jobs-exported'
-const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded' || jobsExport
+const jobsBoard = state === 'jobs-board' || state === 'jobs-board-expanded' || jobsExport || endedState
 const board = jobsExport ? exportBoardFixture() : jobBoardFixture()
 if (jobsExport) {
   dm.folders = [folderView({ path: '/home/u/code/applications', name: 'applications', displayPath: '~/code/applications', storageMode: 'db' }), alpha]
@@ -161,7 +177,8 @@ if (jobsExport) {
 cults.cults = [jobsBoard
   ? cultView({ name: 'Shrine Builders', archetype: 'job_hunt', charter: 'Find remote staff engineering roles over $180k that fit my resume.' })
   : cultView({ name: 'Shrine Builders', archetype: 'research_creative', charter: 'Build the Gerry Shrine: a plan, its tickets and the review of each, before the window closes.' })]
-cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [{ ...activeRun(), jobs: jobsBoard ? board : [] }, ...pastRuns()] }
+const latest = endedState ? endedRun() : { ...activeRun(), jobs: jobsBoard ? board : [] }
+cults.runsByCult = { cult_1: state === 'idle' || state === 'dark' ? pastRuns() : [latest, ...pastRuns()] }
 cults.pipelines = { run_1: pipelineEntries(), run_0: pipelineEntries().slice(1, 6) }
 cults.boards = { run_1: board }
 const names = ['Magos Vettius', ...ACOLYTES.map(([name]) => name)]
@@ -285,7 +302,8 @@ async function driveFound(): Promise<void> {
  * reasons), or `jobs-board-expanded` with the ready job opened to its verdicts and Markdown resume.
  */
 async function driveJobs(): Promise<void> {
-  if (!jobsBoard) return
+  // The ended-run states keep the Magos's chat open: the Jobs tab is only offered there.
+  if (!jobsBoard || endedState) return
   click(document.querySelector('#cult-tab-jobs'))
   await tick(300)
   if (jobsExport) return driveExport()
@@ -322,7 +340,7 @@ async function drive(): Promise<void> {
   click(byLabel('Runs of Shrine Builders'))
   if (state === 'idle') click(document.querySelector('.cult-overrides > summary'))
   await driveMember()
-  if (state === 'past') click(buttonNamed('Past runs'))
+  if (state === 'past' || state === 'ended-past') click(buttonNamed('Past runs'))
   if (state.startsWith('pipeline')) await drivePipeline()
   if (state === 'shrine-enlarged') click(document.querySelector('.cc-viewscreen-window .shrine-enlarge'))
   await document.fonts.ready

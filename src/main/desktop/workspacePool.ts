@@ -113,6 +113,19 @@ function exclusiveAhead(entry: Entry): boolean {
   return (entry.running !== undefined && exclusiveWork(entry.running.work)) || (next !== undefined && exclusiveWork(next.work))
 }
 
+/**
+ * A foreground request (including a pipe's grant check) must not inherit the background
+ * slot wait or 60 s owner protection of a queued mailbox sweep. Preserve FIFO by promoting
+ * its prerequisites, not a running job that already owns the background slot.
+ */
+function promoteWaitingJobs(jobs: Job[]): void {
+  for (let i = jobs.length - 1; i >= 0; i--) {
+    const waiting = jobs[i]!
+    if (!waiting.background) break // Earlier foreground work already promoted its prefix.
+    waiting.background = false
+  }
+}
+
 const closed = () => new DomainError('conflict', 'This project workspace was closed. Refresh the folder before continuing.')
 const stale = (operation: string) => new DomainError('conflict', 'The project was closed while this operation ran. Refresh to confirm its result.',
   { operation, completion: 'stale' })
@@ -168,6 +181,7 @@ class Pool implements WorkspacePool {
     }
     // An explicit reconcile still returns its full result, from the lane, while the owner keeps serving.
     if (work.kind === 'command' && work.name === 'reconcileRepository') return this.awaitSync(entry, 'explicit', !background).then(value => value.result)
+    if (!background) promoteWaitingJobs(entry.jobs)
     const result = new Promise((resolve, reject) => {
       entry.jobs.push({ work, authority: this.options.authority?.(), background, fence, queuedAt: performance.now(), resolve, reject })
     })

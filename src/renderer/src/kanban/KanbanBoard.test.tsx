@@ -79,13 +79,13 @@ describe('KanbanBoard lanes', () => {
     expect(within(lane(/^Backlog/)).getByRole('button', { name: /^DM-8/ }).textContent).toContain('Waiting for agent')
   })
 
-  it('names a stopped or failed attempt on its card', async () => {
+  it('names an expired or failed attempt on its card', async () => {
     board.open = [
       cardSummary({ id: 'kc_a', key: 'DM-7', lane: 'in_progress', openAttempt: { number: 1, state: 'lease_expired' } }),
       cardSummary({ id: 'kc_b', key: 'DM-8', lane: 'in_progress', openAttempt: { number: 1, state: 'failed' } })
     ]
     await show()
-    expect(screen.getByRole('button', { name: /^DM-7/ }).textContent).toContain('Agent stopped')
+    expect(screen.getByRole('button', { name: /^DM-7/ }).textContent).toContain('Lease expired')
     expect(screen.getByRole('button', { name: /^DM-8/ }).textContent).toContain('Failed')
   })
 

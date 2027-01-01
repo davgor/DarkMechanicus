@@ -67,6 +67,7 @@ export class FakeMemberHost implements CultMemberHost {
   /** Runs right after each start, as the program starting; a test plays a CLI that exits at once with it. */
   onStart: (member: FakeMember) => void = () => {}
   private failure: string | null = null
+  private held: Promise<void> | null = null
   private readonly live = new Map<string, Live>()
   private readonly exits = new Set<(chatId: string) => void>()
   private readonly launches = new Set<(chatId: string) => void>()
@@ -76,6 +77,16 @@ export class FakeMemberHost implements CultMemberHost {
   /** Makes the next start fail with `message`, as a process that cannot spawn. */
   failNextStart(message: string): void {
     this.failure = message
+  }
+
+  /** Holds the next start before it launches, as a start that hangs, until the returned release is called. */
+  holdNextStart(): () => void {
+    let release: () => void = () => {}
+    // The lib target predates `Promise.withResolvers`.
+    this.held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return release
   }
 
   /** The member's latest launch. */
@@ -100,6 +111,9 @@ export class FakeMemberHost implements CultMemberHost {
     const agent: CultAgent = chat.agent === 'antigravity' ? 'antigravity' : 'omp'
     this.agents.set(chat.id, agent)
     await writeCultRules(this.deps.userData, chat.id, input.rules, agent)
+    const held = this.held
+    this.held = null
+    if (held !== null) await held
     if (this.failure !== null) {
       const message = this.failure
       this.failure = null

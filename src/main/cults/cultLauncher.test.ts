@@ -14,9 +14,9 @@ import { removeScratch } from '../../test/removeScratch'
 import { resolveLaunchFolder } from '../agents/launchFolder'
 import { eventually, settle } from '../terminals/__mocks__/terminalSessionsRig'
 import type { FakeMember } from './__mocks__/fakeMemberHost'
-import { CHARTER, CHEAPEST, cultHarness, disposeCultHarness, folderCultInput, MAGOS_MODEL, ptyOf as ptyIn, type CultHarness } from './__mocks__/cultRig'
+import { CHARTER, CHEAPEST, cultHarness, disposeCultHarness, folderCultInput, hearingHost, MAGOS_MODEL, ptyOf as ptyIn, type CultHarness } from './__mocks__/cultRig'
 import { cultControlPath } from './cultControl'
-import { createCultLauncher, EXIT_KEYS_AFTER_MS, GRACEFUL_EXIT_MS, type CultLauncher } from './cultLauncher'
+import { createCultLauncher, EXIT_KEYS_AFTER_MS, GRACEFUL_EXIT_MS, LAUNCH_TIMEOUT_MS, type CultLauncher } from './cultLauncher'
 import { readCultRules } from './cultRules'
 
 let h: CultHarness
@@ -321,10 +321,19 @@ describe('cult launcher: ending a member out of step', () => {
 /** A launcher over the harness's pieces with some dependencies replaced, for failures the real ones never produce. */
 function launcherWith(overrides: Partial<Parameters<typeof createCultLauncher>[0]>): CultLauncher {
   return createCultLauncher({
-    cults: h.cults, folders: { resolve: (path) => (h.rig.tracked.has(path) ? path : null) }, sanctums: h.sanctums, chats: h.records,
+    cults: h.cults, documents: h.documents, folders: { resolve: (path) => (h.rig.tracked.has(path) ? path : null) }, sanctums: h.sanctums, chats: h.records,
     host: h.host, control: h.control, workspaceFor: (folder) => h.pool.get(folder), closeWorkspace: (folder) => h.pool.close(folder),
     cheapestModel: async () => CHEAPEST, userData: h.rig.userData, dmHome: h.dmHome, ...overrides
   })
+}
+
+/** Launches the cult again; its earlier run's kept Magos is asked to exit, and is ended gracefully on its host. */
+async function launchEndingKeptMagos(cultId: string, kept: ChatRecord) {
+  const launching = h.launcher.launch(cultId)
+  await eventually(() => existsSync(cultControlPath(h.rig.userData, kept.id)), 'the kept Magos to be asked to exit')
+  await settle()
+  h.rig.clock.advance(EXIT_KEYS_AFTER_MS)
+  return launching
 }
 
 function endRun(runId: string): void {
@@ -513,6 +522,66 @@ describe('cult launcher: the Magos', () => {
   })
 })
 
+describe('cult launcher: a launch that hangs or is given up (DM-1274)', () => {
+  it('ends the run failed when its Magos has not started within the launch limit, and ends that Magos once it starts', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const release = h.host.holdNextStart()
+    const launching = h.launcher.launch(cult.id)
+    await eventually(() => h.host.starts.length === 1, 'the Magos start')
+    h.rig.clock.advance(LAUNCH_TIMEOUT_MS)
+
+    await expect(launching).rejects.toMatchObject({ code: 'timeout', message: 'The Magos did not start within 3 minutes.' })
+    const [run] = h.cults.listRuns(cult.id)
+    expect(run).toMatchObject({ state: 'ended', endReason: 'failed' })
+    expect(h.cults.pageEvents(run!.id).events.find((event) => event.kind === 'ended')?.summary).toBe('The Magos did not start within 3 minutes.')
+    release()
+    await eventually(() => h.host.members.length === 1 && h.host.members[0]!.exited, 'the late Magos to be ended')
+    expect(h.host.members[0]).toMatchObject({ kills: 1 })
+    expect(h.cults.listMembers(run!.id)).toEqual([expect.objectContaining({ role: 'magos', state: 'left' })])
+    // The cult starts again.
+    await expect(h.launcher.launch(cult.id)).resolves.toMatchObject({ run: { state: 'running' } })
+  })
+
+  it('gives up at once when its signal aborts, leaving the run starting for the caller to end, and ends the late Magos', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const release = h.host.holdNextStart()
+    const giveUp = new AbortController()
+    const told: string[] = []
+    const launching = h.launcher.launch(cult.id, {}, { onRun: (run) => told.push(run.id), signal: giveUp.signal })
+    const cancelled = expect(launching).rejects.toMatchObject({ code: 'cancelled' })
+    await eventually(() => h.host.starts.length === 1, 'the Magos start')
+    expect(told).toEqual([h.cults.listRuns(cult.id)[0]!.id])
+    giveUp.abort()
+
+    await cancelled
+    expect(h.cults.getRun(told[0]!)).toMatchObject({ state: 'starting' })
+    release()
+    await eventually(() => h.host.members.length === 1 && h.host.members[0]!.exited, 'the late Magos to be ended')
+  })
+})
+
+describe('cult launcher: a kept Magos that will not end (DM-1274)', () => {
+  it('starts the next run when a kept Magos of an earlier run cannot be ended, and reports why', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const first = await h.launcher.launch(cult.id)
+    endRun(first.run.id)
+    const errors: unknown[] = []
+    const stuck = launcherWith({
+      clock: h.rig.clock, onError: (error) => errors.push(error),
+      host: { ...hearingHost(h, () => true), endGracefully: () => Promise.reject(new Error('Agent shutdown did not complete within 5 seconds.')) }
+    })
+    const launching = stuck.launch(cult.id)
+    await eventually(() => existsSync(cultControlPath(h.rig.userData, first.magos.chat.id)), 'the kept Magos to be asked to exit')
+    await settle()
+    h.rig.clock.advance(EXIT_KEYS_AFTER_MS)
+    await settle()
+    h.rig.clock.advance(GRACEFUL_EXIT_MS - EXIT_KEYS_AFTER_MS)
+
+    await expect(launching).resolves.toMatchObject({ run: { state: 'running' } })
+    expect(errors).toEqual([expect.objectContaining({ message: 'Agent shutdown did not complete within 5 seconds.' })])
+  })
+})
+
 describe('cult launcher: reruns and deletion', () => {
   it('reuses a sanctum and its db project for the next run', async () => {
     const cult = h.cults.createCult(sanctumCult())
@@ -520,11 +589,52 @@ describe('cult launcher: reruns and deletion', () => {
     const projectFile = join(dbProjectDir(first.run.workDir, h.dmHome), 'project.json')
     const project = readFileSync(projectFile, 'utf8')
     endRun(first.run.id)
-    const second = await h.launcher.launch(cult.id)
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
 
     expect(second.run.workDir).toBe(first.run.workDir)
     expect(second.run.state).toBe('running')
     expect(readFileSync(projectFile, 'utf8')).toBe(project)
+  })
+
+})
+
+describe('cult launcher: the Magos kept after a run and the handoff to the next (DM-1272)', () => {
+  it('ends the kept Magos of an earlier run gracefully before the next run\'s Magos starts', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const first = await h.launcher.launch(cult.id)
+    endRun(first.run.id)
+    expect(ptyOf(first.magos.chat).exited).toBe(false)
+
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
+    expect(ptyOf(first.magos.chat)).toMatchObject({ exited: true, ended: 1, kills: 0 })
+    expect(h.host.starts).toEqual([first.magos.chat.id, second.magos.chat.id])
+    expect(ptyOf(second.magos.chat).exited).toBe(false)
+  })
+
+  it('writes the earlier run\'s handoff before the next Magos starts, and lists it JSON-quoted in every member\'s rules', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const first = await h.launcher.launch(cult.id)
+    h.cults.setChronicle(first.run.id, 'Polished half the reliquary.')
+    endRun(first.run.id)
+
+    const second = await launchEndingKeptMagos(cult.id, first.magos.chat)
+    const handoff = h.documents.handoffPath(cult.id, first.run.id)
+    expect(readFileSync(handoff, 'utf8')).toContain('"Polished half the reliquary."')
+    const listed = `- run started ${first.run.startedAt.slice(0, 10)}, ended stopped: handoff ${JSON.stringify(handoff)}`
+    expect(await instructionsOf(second.magos.chat)).toContain(listed)
+    const acolyte = await h.launcher.startAcolyte(second.run, { name: 'Acolyte Heir', mission: 'Finish the polish.' })
+    expect(await instructionsOf(acolyte.chat)).toContain(listed)
+    expect(await instructionsOf(first.magos.chat)).not.toContain('### Previous runs')
+  })
+
+  it('ends a kept Magos when its cult is deleted', async () => {
+    const cult = h.cults.createCult(folderCult())
+    const { run, magos } = await h.launcher.launch(cult.id)
+    endRun(run.id)
+
+    await h.launcher.deleteCult(cult.id)
+    expect(ptyOf(magos.chat)).toMatchObject({ exited: true, kills: 1 })
+    expect(h.cults.getCult(cult.id)).toBeNull()
   })
 
   it('deletes a cult whose member chat is already gone', async () => {

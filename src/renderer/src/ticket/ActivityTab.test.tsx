@@ -269,3 +269,15 @@ describe('Activity tab loading and failure', () => {
     expect(screen.queryByRole('alert')).toBe(null)
   })
 })
+
+it('shows automatic renewal failures and clears the warning on the next healthy page', async () => {
+  const renewalWarning = { count: 2, lastFailureAt: '2026-09-30T11:15:00.000Z', lastRenewedAt: '2026-09-30T11:03:00.000Z' }
+  serve({ ...page([claim()], 1), renewalWarning }, page([], 2))
+  renderTab()
+  await settle()
+  const warning = screen.getByRole('status', { name: 'Lease renewal warning' })
+  expect(warning.textContent).toContain('2 automatic lease renewals failed')
+  expect(Array.from(warning.querySelectorAll('time'), (time) => time.dateTime)).toEqual([renewalWarning.lastFailureAt, renewalWarning.lastRenewedAt])
+  await poll()
+  expect(screen.queryByRole('status', { name: 'Lease renewal warning' })).toBeNull()
+})

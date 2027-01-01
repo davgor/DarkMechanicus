@@ -105,6 +105,7 @@ export interface AttemptCard {
   worker: string
   rationale: string
   lease: string
+  renewalWarning?: AttemptView['renewalWarning']
   summary: string
   commits: string[]
   files: string[]
@@ -243,7 +244,7 @@ export function linkRows(links: TicketLinkView[]): LinkRow[] {
 
 function leaseLine(item: AttemptView, now: number): string {
   if (item.state === 'lease_expired') {
-    return 'lease expired — needs reconciliation'
+    return item.runId === '' ? 'lease expired' : 'lease expired — needs reconciliation'
   }
   if (item.leaseExpiresAt === null || (item.state !== 'claimed' && item.state !== 'running')) {
     return ''
@@ -299,6 +300,7 @@ function attemptCard(item: AttemptView, now: number): AttemptCard {
     worker: workerLine(item),
     rationale: item.worker.rationale ?? '',
     lease: leaseLine(item, now),
+    renewalWarning: item.renewalWarning,
     ...outputFields(item),
     failure: failureLine(item),
     decision: decisionLine(item),

@@ -340,6 +340,8 @@ export interface CultOrderData {
   orderId: string
   messageIds: string[]
   recipients: string[]
+  /** A world run has no single work-folder inbox for the pipeline to read. Keep its accepted order text once. */
+  routedBody?: string
 }
 
 export interface CultEventView {

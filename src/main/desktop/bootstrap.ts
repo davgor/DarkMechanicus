@@ -10,7 +10,7 @@ import { createControlPipe, type ControlPipe, type NamingDispatcher } from '../n
 import { recordDesktopPipe } from '../naming/desktopPipeFile'
 import { NamingControlError } from '../../shared/agents/chatNaming'
 import { isCultOperation } from '../../shared/cults/cultControl'
-import { createCultDispatcher, planTargetRevision } from '../cults/cultCommands'
+import { createCultDispatcher, planTargetRevision, type CultCommandDeps } from '../cults/cultCommands'
 import { announcingDispatcher, type CultHandlerDeps, forwardCultEvents, registerCultIpc } from '../cults/cultHandlers'
 import { createNamingDispatcher } from '../naming/namingCommands'
 import { createChildChatDispatcher } from '../agents/childChatControl'
@@ -459,6 +459,7 @@ interface ChatProcesses {
   endAgent: (id: AgentId) => Promise<void>
   /** The person's side of the chats' mailboxes and its per-folder monitors (`chatMail:*`). */
   mail: AgentMailDesktop
+  mailboxes: ChatMailboxes
   suspendChatMail(chat: ChatRecord): Promise<void>
   grants: ChatGrants
   /** Serves the child-chat operations of the control pipe once the GUI session manager exists. */
@@ -698,7 +699,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
   const chats = endingAgentChats(records, terminals, owners.agentChats)
   const mail = createChatMail({ folders, sanctums, store, mailboxes, workspaces, contextDelivery, resumeChat, boardTransport, mailTransport, recovery,
     cultWake: { offer: async (folder, chat, messages) => { await cultWake?.offer(folder, chat, messages) } } })
-  return { chats, quit, store, terminals, agentChats: owners.agentChats, human: humanWait, desktopControl, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery,
+  return { chats, quit, store, terminals, agentChats: owners.agentChats, human: humanWait, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery,
     setChildChats: service => { childChats = service }, setCultDispatcher: dispatch => { cults = dispatch },
     setCultWake: wake => { cultWake = wake; mailTransport.gateCults(wake) },
     suspendChatMail: async chat => { await mailboxes.suspendChat(chat) }, ...ownerRelease(releasingChatOwners(terminals, owners.agentChats, desktopControl), mailboxes, store) }
@@ -1532,7 +1533,7 @@ interface CultServiceDeps {
   sanctums: SanctumRegistry
   agents: AgentRegistry
   pool: WorkspacePool
-  processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'setCultDispatcher' | 'setCultWake'>
+  processes: Pick<ChatProcesses, 'chats' | 'store' | 'agentChats' | 'grants' | 'mailboxes' | 'setCultDispatcher' | 'setCultWake'>
   /** The chat model catalogs (`chatModelCatalogs`): an Antigravity cult's models are its catalog. */
   chatModels: ChatModels
   ipc: Pick<IpcMain, 'handle'>
@@ -1563,6 +1564,32 @@ function cultModelCatalogs(deps: Pick<CultServiceDeps, 'agents' | 'chatModels'>)
   }
 }
 
+/** World chats have a mailbox in each reachable project, never one in the world root. Pick one shared route
+ * before dispatch: one transaction sends the whole order, and a failed send is never retried in another project. */
+function cultOrders({ processes: { store, mailboxes }, gates, pool }: CultServiceDeps): Pick<CultCommandDeps, 'orderRoute' | 'sendOrder'> {
+  return {
+    orderRoute: async (run, chatIds) => {
+      const chats: ChatRecord[] = []
+      for (const id of chatIds) {
+        const chat = store.getChat({ folder: run.workDir, id })
+        if (chat?.cultRunId !== run.id) return null
+        chats.push(chat)
+      }
+      const [sender, ...recipients] = chats
+      const members = chats.map(({ id, grantIds }) => ({ id, grantIds }))
+      for (const { folder } of await mailboxes.routes(sender!)) {
+        const routes = await Promise.all(recipients.map(chat => mailboxes.routes(chat, folder)))
+        if (!routes.every(list => list.some(route => route.folder === folder))) continue
+        if (folder === run.workDir) return { folder }
+        const grants = await desktopWorkspace(gates, pool, folder).call('cultOrderGrants', members)
+        if (grants) return { folder, grants }
+      }
+      return null
+    },
+    sendOrder: (order) => desktopWorkspace(gates, pool, order.folder).call('sendCultOrder', order)
+  }
+}
+
 /**
  * The cult supervisor (`docs/design/cults.md`, section 3): runs left active by a crash are marked interrupted at once,
  * and the processes and upgrades they left ended. Every member runs as a GUI chat (`cultMemberHost.ts`): the Magos
@@ -1581,7 +1608,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
     grantIdsOf: (run, chatId) => store.getChat({ folder: run.workDir, id: chatId })?.grantIds ?? []
   })
   const launcher = createCultLauncher({
-    cults, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
+    cults, documents, folders: deps.registry, sanctums: deps.sanctums, chats, host, control, userData, dmHome: darkMechanicusHome(),
     workspaceFor: (folder) => desktopWorkspace(deps.gates, deps.pool, folder),
     closeWorkspace: (folder) => deps.pool.close(folder),
     cheapestModel: async (agent) => cheapest((await models[agent].list()).options)?.id ?? null,
@@ -1607,7 +1634,7 @@ function startCults(deps: CultServiceDeps): CultSupervisor {
   deps.processes.setCultDispatcher(announcingDispatcher(createCultDispatcher({
     supervisor, cults, council, shrines, pipeline,
     models: async (agent) => (await models[agent].list()).options,
-    sendOrder: (order) => desktopWorkspace(deps.gates, deps.pool, order.folder).call('sendCultOrder', order),
+    ...cultOrders(deps),
     targetRevision: planTargetRevision(cults, (folder, epicId) => desktopWorkspace(deps.gates, deps.pool, folder).getEpic({ epicId })),
     folderGrants: (runId, chatId) => ledger.grants().flatMap((grant) =>
       grant.runId === runId && grant.chatId === chatId && grant.kind === 'folder_access' && grant.tokenFile !== null ? [{ folder: grant.folder, tokenFile: grant.tokenFile }] : []),
@@ -1851,7 +1878,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const notifier = startNotifications(ipc, registry, pool, settings)
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
-  const { chats, quit, store, terminals, agentChats, human, desktopControl, logins, mail, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setChildChats, setCultDispatcher, setCultWake } = createChatProcesses({
+  const { chats, quit, store, terminals, agentChats, human, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setChildChats, setCultDispatcher, setCultWake } = createChatProcesses({
     folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
@@ -1880,7 +1907,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins, locked: lock.locked })
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, human, desktopControl })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
-  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, setCultDispatcher, setCultWake }, chatModels })
+  const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake }, chatModels })
   const stores = async (): Promise<void> => { childChats.dispose(); notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled }
 }

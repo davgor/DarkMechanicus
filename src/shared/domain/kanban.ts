@@ -1,5 +1,5 @@
 import type { TicketCriterion, TicketPriority, TicketReference, TicketSize } from './bundle'
-import type { AttachmentRef, AttemptEvidence, AttemptOutputs, DefinitionOfDoneCheck, SessionRole } from './views'
+import type { AttachmentRef, AttemptEvidence, AttemptOutputs, DefinitionOfDoneCheck, RenewalWarning, SessionRole } from './views'
 import type { LearningDraft, LearningEvidenceSnapshot, LearningIntegrationSummaryView, LearningSourceKind } from './learnings'
 
 /** The board's lanes, left to right. A card moves between them only through its transitions, never by hand. */
@@ -68,6 +68,7 @@ export interface KanbanBoardView {
 
 /** One attempt at a card. The claim secret never appears here. */
 export interface KanbanAttemptView {
+  renewalWarning?: RenewalWarning
   deliveryRequirements?: import('./standardization').StandardizationPatch & { revision: number }
   id: string
   cardId: string

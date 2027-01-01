@@ -1,5 +1,6 @@
 /**
- * The Past runs drawer: each ended run with when it started, its end reason, how long it lasted and its chronicle. The
+ * The Past runs drawer: each ended run with when it started, its end reason, how long it lasted, its chronicle and its
+ * Shrine (the compact `ShrinePanel`, with Enlarge). The
  * chronicle is the Magos's own text, so it is rendered as inert text (React escapes it; nothing is parsed as HTML or
  * Markdown). Each run shows its pipeline read-only (`PipelinePanel` without live updates), opened on request, and a Job
  * hunt run its job board read-only (`JobBoard`, loaded once when opened).
@@ -10,6 +11,7 @@ import { Button } from '../components/Button'
 import { END_TEXT, runDuration } from './cultPageModel'
 import { JobBoard } from './JobBoard'
 import { PipelinePanel } from './PipelinePanel'
+import { ShrinePanel } from './ShrinePanel'
 
 interface PastRunsProps {
   runs: readonly CultRunDetail[]
@@ -47,7 +49,10 @@ export function PastRunsDrawer({ runs, jobHunt, onClose }: PastRunsProps): JSX.E
                 <span className="badge">{run.endReason === null ? 'Ended' : END_TEXT[run.endReason]}</span>
                 <span className="mono">{runDuration(run)}</span>
               </div>
-              {run.chronicle === null ? <p className="cult-empty-note">No chronicle was written.</p> : <p className="cult-chronicle">{run.chronicle}</p>}
+              <div className="cult-past-record">
+                {run.chronicle === null ? <p className="cult-empty-note">No chronicle was written.</p> : <p className="cult-chronicle">{run.chronicle}</p>}
+                <div className="cult-past-shrine"><ShrinePanel runId={run.id} shrine={detail.shrine} compact /></div>
+              </div>
               <details className="cult-past-pipeline-toggle">
                 <summary>Pipeline</summary>
                 <div className="cult-past-pipeline" data-slot="past-pipeline" data-run-id={run.id}><PipelinePanel run={detail} live={null} /></div>

@@ -203,6 +203,18 @@ describe('ticket panel delete', () => {
   })
 })
 
+it('cancels a rejection without reviewing the submitted attempt', async () => {
+  const submitted = attempt('DM-202', 3, 'submitted')
+  const recorded = renderPanel(new FakeBackend(scenario({ ticket: ticketDetail({ attempts: [submitted] }) })))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Attempts (1)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Reject…' }))
+  fireEvent.change(screen.getByLabelText('Reason for rejecting'), { target: { value: 'Draft' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByLabelText('Reason for rejecting')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy()
+  expect(recorded.reviews).toEqual([])
+})
+
 describe('ticket panel attempts', () => {
   it('lists attempts with worker, lease and failure details', async () => {
     renderPanel(new FakeBackend())

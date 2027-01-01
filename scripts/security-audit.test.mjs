@@ -123,12 +123,12 @@ describe('evaluateAudit tar under node-gyp', () => {
   const tarAt = (nodes, ids) => ({ ...vulnerability('high', ids.map(tarAdvisory)), name: 'tar', nodes })
   const nodeGyp = { ...vulnerability('high', ['tar']), name: 'node-gyp', nodes: ['node_modules/node-gyp'] }
 
-  it('allows the listed tar advisories when the vulnerable tar is installed only under node-gyp', () => {
+  it('blocks previously exempt tar advisories even when installed only under node-gyp', () => {
     const audit = { vulnerabilities: {
       tar: tarAt(['node_modules/node-gyp/node_modules/tar'], ['GHSA-mhqm-9wj8-w7r4', 'GHSA-7c32-79xj-j3jp', 'GHSA-9239-v992-p74f']),
       'node-gyp': nodeGyp
     } }
-    expect(evaluateAudit(audit)).toEqual({ allowed: ['node-gyp', 'tar'], blocked: [] })
+    expect(evaluateAudit(audit)).toEqual({ allowed: [], blocked: ['node-gyp', 'tar'] })
   })
 
   it.each([
@@ -140,9 +140,9 @@ describe('evaluateAudit tar under node-gyp', () => {
     expect(evaluateAudit(audit)).toEqual({ allowed: [], blocked: ['node-gyp', 'tar'] })
   })
 
-  it('blocks an unlisted tar advisory even under node-gyp', () => {
+  it('blocks newly reported tar advisories and their dependents', () => {
     const audit = { vulnerabilities: {
-      tar: tarAt(['node_modules/node-gyp/node_modules/tar'], ['GHSA-mhqm-9wj8-w7r4', 'GHSA-zzzz-yyyy-xxxx']),
+      tar: tarAt(['node_modules/node-gyp/node_modules/tar'], ['GHSA-5qxq-cgm8-6j7r', 'GHSA-343g-5v7x-x325']),
       'node-gyp': nodeGyp
     } }
     expect(evaluateAudit(audit)).toEqual({ allowed: [], blocked: ['node-gyp', 'tar'] })

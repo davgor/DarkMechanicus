@@ -4,6 +4,11 @@
  * the comms pane on the right, about 40% wide, holding the Magos's interactive GUI chat, the Pipeline and watch-only
  * acolyte chats; and the Past runs drawer. The room is DM-664's decorative chamber; every fact and control it hints
  * at is also here as text, so nothing depends on it, with reduced motion or without.
+ *
+ * With no active run the page shows the cult's latest ended run: the dark chamber with that run's Shrine on its
+ * viewscreen, and the comms pane with its Magos (kept open after a graceful end, so the person can still talk to it),
+ * its Pipeline and, for a Job hunt, its Jobs board; the command bar offers Start. Only a cult that never ran shows the
+ * empty dark room.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { CultRunDetail } from '../../../shared/cults/cultApi'
@@ -54,7 +59,11 @@ function requestedTab(run: CultRunDetail | null, chatId: string | undefined): Co
   return member?.role === 'acolyte' ? { kind: 'watch', chatId: member.chatId } : { kind: 'magos' }
 }
 
-function useComms(run: CultRunDetail | null, openMember: CultPageProps['openMember']) {
+/**
+ * The comms tabs: `run` is the run shown, `active` the run still going (watch tabs open only on it). A watch tab whose
+ * acolyte is no longer watched (its run ended) shows the Magos instead.
+ */
+function useComms(run: CultRunDetail | null, active: CultRunDetail | null, openMember: CultPageProps['openMember']) {
   const [tab, setTab] = useState<CommsTab>(() => requestedTab(run, openMember?.chatId))
   const [watchedIds, setWatchedIds] = useState<string[]>(() => (tab.kind === 'watch' ? [tab.chatId] : []))
   useEffect(() => {
@@ -73,8 +82,9 @@ function useComms(run: CultRunDetail | null, openMember: CultPageProps['openMemb
     setWatchedIds((ids) => ids.filter((id) => id !== chatId))
     setTab((current) => (current.kind === 'watch' && current.chatId === chatId ? { kind: 'magos' } : current))
   }
-  const watched = watchedIds.flatMap((id) => run?.members.filter((member) => member.chatId === id) ?? [])
-  return { tab, setTab, watched, watch, close }
+  const watched = watchedIds.flatMap((id) => active?.members.filter((member) => member.chatId === id) ?? [])
+  const shown: CommsTab = tab.kind === 'watch' && !watched.some((member) => member.chatId === tab.chatId) ? { kind: 'magos' } : tab
+  return { tab: shown, setTab, watched, watch, close }
 }
 
 /** The chamber's members: every acolyte with its roster hue, in join order. */
@@ -119,12 +129,17 @@ function RunStage({ cult, run, roster, selected, onSelect, onWatch, scheduler }:
 const NO_MEMBERS: readonly ChamberMember[] = []
 const NO_EVENTS: readonly ChamberEvent[] = []
 
-/** No active run: the chamber's empty room with its lights off. */
-function DarkRoom(): JSX.Element {
+/**
+ * No active run: the chamber with its lights off. After a run has ended, its viewscreen still shows that run's Shrine;
+ * a cult that never ran has an empty room.
+ */
+function DarkRoom({ ended }: { ended: CultRunDetail | null }): JSX.Element {
+  const viewscreen = ended === null ? undefined : <ShrinePanel runId={ended.run.id} shrine={ended.shrine} compact />
   return (
-    <div className="cult-room" data-active="false">
-      <div className="cult-room-empty" role="img" aria-label="Empty chamber: no active run">
-        <CultChamber dark events={NO_EVENTS} seed={0} members={NO_MEMBERS} onSelectMember={() => undefined} />
+    <div className="cult-room" data-active="false" data-ended-run={ended?.run.id}>
+      {/* An image only while empty: an ended run's Shrine on the viewscreen keeps its controls reachable. */}
+      <div className="cult-room-empty" {...(ended === null ? { role: 'img', 'aria-label': 'Empty chamber: no active run' } : {})}>
+        <CultChamber dark events={NO_EVENTS} seed={0} members={NO_MEMBERS} onSelectMember={() => undefined} viewscreen={viewscreen} />
       </div>
     </div>
   )
@@ -132,10 +147,12 @@ function DarkRoom(): JSX.Element {
 
 function CultPageBody({ cult, runs, agentName, scheduler, openMember, onOpenEpic, onStarted }: BodyProps): JSX.Element {
   const run = activeRunOf(runs)
+  // Runs come newest first: with none active, the first is the latest ended run.
+  const ended = run === null ? (runs[0] ?? null) : null
   const roster = useMemo(() => (run === null ? [] : rosterOf(run)), [run])
   const [selected, setSelected] = useState<string | null>(null)
   const [pastOpen, setPastOpen] = useState(false)
-  const comms = useComms(run, openMember)
+  const comms = useComms(run ?? ended, run, openMember)
   const watch = (member: RosterMember['member']): void => (member.role === 'acolyte' ? comms.watch(member.chatId) : comms.setTab({ kind: 'magos' }))
   return (
     <div className="cult-page">
@@ -143,10 +160,10 @@ function CultPageBody({ cult, runs, agentName, scheduler, openMember, onOpenEpic
         target={<TargetLink cult={cult} onOpenEpic={onOpenEpic} />} />
       <div className="cult-page-main">
         <div className="cult-stage">
-          {run === null ? <DarkRoom />
+          {run === null ? <DarkRoom ended={ended} />
             : <RunStage cult={cult} run={run} roster={roster} selected={selected} onSelect={setSelected} onWatch={watch} scheduler={scheduler} />}
         </div>
-        <CultComms run={run} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
+        <CultComms run={run ?? ended} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
           agentName={agentName} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
       {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} jobHunt={cult.archetype === 'job_hunt'} onClose={() => setPastOpen(false)} /> : null}

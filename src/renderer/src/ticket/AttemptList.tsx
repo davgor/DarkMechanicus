@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AttemptView } from '../../../shared/domain/views'
 import type { ReviewInput } from '../epic/workspaceActions'
 import { StatePill } from '../epic/StatePill'
+import { LeaseWarning } from './LeaseWarning'
 import { attemptCards, type AttemptCard } from './ticketView'
 
 type Review = (input: ReviewInput) => Promise<string | null>
@@ -91,6 +92,7 @@ function Details({ card }: { card: AttemptCard }): JSX.Element {
       <p className="tp-attempt-line">{card.worker}</p>
       {card.rationale === '' ? null : <p className="tp-attempt-line ew-muted">{card.rationale}</p>}
       {card.lease === '' ? null : <p className="tp-attempt-line ew-mono">{card.lease}</p>}
+      <LeaseWarning warning={card.renewalWarning} />
       <Outputs card={card} />
       {card.failure === '' ? null : <p className="tp-attempt-line tp-failure">{card.failure}</p>}
       {card.decision === '' ? null : <p className="tp-attempt-line">{card.decision}</p>}

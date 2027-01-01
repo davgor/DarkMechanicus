@@ -22,7 +22,7 @@ import { appendEvent } from '../../core/services/events'
 import { planTrace } from '../../core/services/planTrace'
 import { approveYolo, auditYolo, bindYoloChat, endYoloChat, isYoloEligible, listYoloAudit, revokeYolo } from '../../core/services/yolo'
 import * as corrections from '../../core/services/crossRepoCorrections'
-import { getHumanAgentMailState, readHumanAgentConversation, readHumanAgentInbox, markHumanAgentMailSeen, closeAgentMailBinding, suspendAgentMailEndpoint } from '../../core/services/agentMail'
+import { boundGrantMailbox, getHumanAgentMailState, readHumanAgentConversation, readHumanAgentInbox, markHumanAgentMailSeen, closeAgentMailBinding, suspendAgentMailEndpoint } from '../../core/services/agentMail'
 import { acceptMessage, findEndpointByChat, getEndpoint, listOpenEndpoints } from '../../core/services/agentMailStore'
 import type { ChatRecord } from '../../shared/agents/chat'
 import { bindChatMailbox, deleteChatMailbox, hasMailbox, provisionAll, renameChatMailbox, type MailboxChat } from '../agents/chatMailboxOperations'
@@ -108,14 +108,31 @@ function mailboxOperations(ctx: Context) {
 
 function cultOrderOperations(ctx: Context) {
   return {
+    /** A world chat may have an open endpoint here without a grant that can still read it. */
+    cultOrderGrants(members: readonly Pick<ChatRecord, 'id' | 'grantIds'>[]) {
+      const context = ctx()
+      return context.db.tx(() => {
+        const grants: Record<string, string> = {}
+        for (const member of members) {
+          const grant = member.grantIds?.find(id => boundGrantMailbox(context, id)?.chatId === member.id)
+          if (grant === undefined) return null
+          grants[member.id] = grant
+        }
+        return grants
+      })
+    },
     /**
      * A cult Magos's `cult_order_all`: one message from its own open mailbox to each recipient's, in one transaction,
      * through the same acceptance (size limits, quotas, wake) as `send_agent_message`. Each message's client id is
      * `<orderId>:<n>`, so a retried order replays rather than sending twice. Returns the message ids in recipient order.
      */
-    sendCultOrder(order: { senderChatId: string; recipientChatIds: readonly string[]; orderId: string; body: string }) {
+    sendCultOrder(order: { senderChatId: string; recipientChatIds: readonly string[]; orderId: string; body: string; grants?: Record<string, string> }) {
       const context = ctx()
       const open = (chatId: string) => {
+        if (order.grants !== undefined) {
+          const endpoint = boundGrantMailbox(context, order.grants[chatId])
+          return endpoint?.chatId === chatId ? endpoint.id : fail('invalid_state', 'A cult mailbox binding changed before dispatch.')
+        }
         const row = findEndpointByChat(context, { machineId: context.machineId, chatId })
         return row?.state === 'open' ? row.id : fail('not_found', 'A cult member has no open mailbox.')
       }

@@ -3,11 +3,13 @@
  * the token named their kind of attempt at all (so `renewClaimAfter` tries the other kind only when it did not), and
  * renew only a live claim the token proves.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { KanbanPacket } from '../../shared/domain/kanban'
 import { attemptRow, claim, startedRun } from '../../test/execution'
-import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
+import { createTestClock, createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { addSeconds } from '../clock'
+import { openDatabase } from '../db/database'
+import { migrate } from '../db/migrations'
 import { failAttempt, renewAttemptLease } from './attempts'
 import { renewClaimAfter } from './claimRenewal'
 import { claimKanbanCard, failKanbanCard, playKanbanCard, renewCardLease } from './kanban/attempts'
@@ -114,4 +116,126 @@ describe('renewCardLease', () => {
     renewClaimAfter(ctx, 'addKanbanMessage', { cardId: 'any', body: 'Still working', claimToken: token })
     expect(row()?.lease_expires_at).toBe(addSeconds(ctx.clock.nowIso(), 3600))
   })
+})
+
+describe('automatic renewal diagnostics', () => {
+  it.each(['attempts', 'kanban_attempts'])('reports a failed %s verification without attributing the unverified token', (table) => {
+    const { ctx, token } = claimedCard()
+    // The first lookup succeeds but the latest-attempt query cannot read its number.
+    ctx.db.exec(`CREATE TEMP TABLE ${table} AS SELECT id, lease_expires_at, machine_id FROM main.kanban_attempts`)
+    expect(ctx.db.get(`SELECT machine_id FROM ${table}`)).toEqual({ machine_id: ctx.machineId })
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: token, body: 'private message' })
+      expect(warning.mock.calls).toEqual([['Automatic lease renewal failed. Check the claim with an explicit heartbeat.']])
+      expect(ctx.db.all("SELECT kind FROM events WHERE kind LIKE '%renewal%'")).toEqual([])
+      expect(ctx.db.all("SELECT key FROM meta WHERE key LIKE 'lease_renewal:%'")).toEqual([])
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('keeps malformed, forged, ended and unknown claims quiet', () => {
+    const { ctx, token, packet } = claimedCard()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: [token] })
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: `${packet.attemptId}.forged` })
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: 'unknown.secret' })
+      failKanbanCard(withRole(ctx, 'worker'), { attemptId: packet.attemptId, claimToken: token, reason: 'Stopped' })
+      renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: token })
+      expect(warning).not.toHaveBeenCalled()
+      expect(ctx.db.all("SELECT kind FROM events WHERE kind LIKE '%renewal%'")).toEqual([])
+      expect(ctx.db.all("SELECT key FROM meta WHERE key LIKE 'lease_renewal:%'")).toEqual([])
+    } finally {
+      warning.mockRestore()
+    }
+  })
+})
+
+it('warns without attribution if the deadline passes while rolling back a failed write', () => {
+  const clock = createTestClock()
+  const db = openDatabase(':memory:', {
+    onTransaction: ({ outcome }) => {
+      if (outcome === 'rollback') clock.advanceSeconds(2)
+    }
+  })
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    migrate(db)
+    const ctx = createTestCtx({ db, clock })
+    const { runId } = startedRun(ctx)
+    const { attempt, packet } = claim(ctx, runId, 1, { leaseSeconds: 60 })
+    db.exec(`CREATE TEMP TRIGGER block_renewal BEFORE UPDATE OF lease_expires_at ON attempts
+      BEGIN SELECT RAISE(ABORT, 'private storage details'); END`)
+    clock.advanceSeconds(59)
+    renewClaimAfter(ctx, 'addComment', { claimToken: packet.claimToken })
+    expect(clock.nowIso()).toBe(addSeconds(attempt.leaseExpiresAt ?? '', 1))
+    expect(warning.mock.calls).toEqual([['Automatic lease renewal failed. Check the claim with an explicit heartbeat.']])
+    expect(db.all("SELECT key FROM meta WHERE key LIKE 'lease_renewal:%'")).toEqual([])
+  } finally {
+    warning.mockRestore()
+    db.close()
+  }
+})
+
+it('avoids a second writer wait when the lease transaction was already blocked', () => {
+  const { ctx, token } = claimedCard()
+  const lease = vi.spyOn(ctx.db, 'tx').mockImplementation(() => { throw Object.assign(new Error('busy'), { errcode: 5 }) })
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: token })
+    expect(lease).toHaveBeenCalledTimes(1)
+    expect(warning.mock.calls).toEqual([['Automatic lease renewal failed. Check the claim with an explicit heartbeat.']])
+  } finally {
+    warning.mockRestore()
+    lease.mockRestore()
+  }
+})
+
+it('keeps a newer failure recorded between a successful renewal and its warning cleanup', () => {
+  let interveningCall: (() => void) | undefined
+  const db = openDatabase(':memory:', { onTransaction: () => interveningCall?.() })
+  try {
+    migrate(db)
+    const ctx = createTestCtx({ db })
+    const { runId } = startedRun(ctx)
+    const { attempt, packet } = claim(ctx, runId, 1)
+    const renew = () => renewClaimAfter(ctx, 'addComment', { claimToken: packet.claimToken })
+    const failWrite = () => db.exec(`CREATE TEMP TRIGGER block_renewal BEFORE UPDATE OF lease_expires_at ON attempts
+      BEGIN SELECT RAISE(ABORT, 'private storage details'); END`)
+    failWrite()
+    renew()
+    db.exec('DROP TRIGGER block_renewal')
+    ctx.clock.advanceSeconds(30)
+    const renewed = ctx.clock.nowIso()
+    interveningCall = () => {
+      interveningCall = undefined
+      ctx.clock.advanceSeconds(10)
+      failWrite()
+      renew()
+    }
+    renew()
+    expect(attemptRow(ctx, attempt.id).heartbeat_at).toBe(renewed)
+    const row = db.get<{ value: string }>('SELECT value FROM meta WHERE key = ?', `lease_renewal:${attempt.id}`)
+    expect(JSON.parse(row?.value ?? 'null')).toEqual({ count: 1, lastRenewedAt: renewed, lastFailureAt: ctx.clock.nowIso() })
+    expect(db.all("SELECT kind FROM events WHERE kind LIKE '%renewal%' ORDER BY seq"))
+      .toEqual([{ kind: 'attempt.renewal_failed' }, { kind: 'attempt.renewal_failed' }])
+  } finally {
+    db.close()
+  }
+})
+
+it('retains a successful extension when the local warning store cannot be read', () => {
+  const { ctx, token, row } = claimedCard()
+  ctx.db.exec('CREATE TEMP TABLE meta (key TEXT)')
+  ctx.clock.advanceSeconds(90)
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    renewClaimAfter(ctx, 'addKanbanMessage', { claimToken: token })
+    expect(row()?.heartbeat_at).toBe(ctx.clock.nowIso())
+    expect(warning.mock.calls).toEqual([['Lease renewed, but its previous warning may be stale.']])
+  } finally {
+    warning.mockRestore()
+  }
 })

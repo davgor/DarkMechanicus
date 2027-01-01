@@ -368,6 +368,18 @@ describe('KanbanCardPanel confirm steps while desktop control is on (dc-lock-ui)
 })
 
 describe('KanbanCardPanel kick back', () => {
+  it('cancels a kick-back without sending the draft comment', async () => {
+    seed(reviewCard())
+    await showBoard()
+    const panel = await openCard('DM-7')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Kick back' }))
+    fireEvent.change(within(panel).getByLabelText('Kick-back comment'), { target: { value: 'Draft' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    expect(within(panel).queryByLabelText('Kick-back comment')).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Approve' })).toBeTruthy()
+    expect(dm.chats.callsOf('kickBackKanbanCard')).toEqual([])
+  })
+
   it('keeps Kick back disabled until a comment is entered, then sends it through kickBackKanbanCard', async () => {
     seed(reviewCard())
     const kicked: string[] = []
@@ -560,4 +572,19 @@ describe('KanbanCardPanel Techmarine chat', () => {
     const other = await openCard('DM-8')
     expect(within(other).getByRole('button', { name: 'Open chat' }).querySelector('svg, .kanban-role-chip')).toBeNull()
   })
+})
+
+it('keeps an expired attempt’s renewal warning with its own attempt when another agent starts', async () => {
+  const renewalWarning = { count: 1, lastFailureAt: '2026-03-01T10:45:00.000Z', lastRenewedAt: null }
+  seed(cardView({ id: 'kc_a', key: 'DM-7', lane: 'in_progress', attempts: [
+    attempt({ state: 'lease_expired', renewalWarning }), attempt({ id: 'ka_2', number: 2, state: 'running' })
+  ] }))
+  await showBoard()
+  const panel = await openCard('DM-7')
+  const warning = within(panel).getByRole('status', { name: 'Lease renewal warning' })
+  expect(warning.closest('li')?.getAttribute('aria-label')).toBe('Attempt #1')
+  expect(warning.textContent).toContain('1 automatic lease renewal failed')
+  expect(warning.querySelector('time')?.dateTime).toBe(renewalWarning.lastFailureAt)
+  expect(warning.textContent).not.toContain('Last renewal')
+  expect(warning.closest('li')?.textContent).not.toContain('needs reconciliation')
 })

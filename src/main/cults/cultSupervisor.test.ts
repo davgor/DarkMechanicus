@@ -257,8 +257,9 @@ describe('cult supervisor: graceful shutdown', () => {
     await controlled(stubborn, 'shutdown')
     expect(actionsOf(magos)).toEqual(['wind_down'])
 
+    // The Magos is never asked to exit: its window ends, and a running acolyte still holds the run.
     await advance(window)
-    await controlled(magos, 'shutdown')
+    expect(actionsOf(magos)).toEqual(['wind_down'])
     expect([running(magos), running(stubborn)]).toEqual([true, true])
 
     await advance(60 * SECOND - 1)
@@ -267,16 +268,61 @@ describe('cult supervisor: graceful shutdown', () => {
     await eventually(() => runOf(run.id).state === 'ended', 'the run to end')
 
     expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'stopped' })
-    expect(allExited()).toBe(true)
-    expect([running(magos), running(concluding), running(stubborn)]).toEqual([false, false, false])
-    expect([ptyOf(f.h, magos).kills, ptyOf(f.h, stubborn).kills]).toEqual([1, 1])
+    expect([running(magos), running(concluding), running(stubborn)]).toEqual([true, false, false])
+    expect([ptyOf(f.h, magos).ended, ptyOf(f.h, magos).kills, ptyOf(f.h, stubborn).kills]).toEqual([0, 0, 1])
     expect(f.h.cults.listMembers(run.id).map((member) => [member.displayName, member.state])).toEqual([
-      ['Magos Ferrum', 'left'], ['Acolyte Swift', 'concluded'], ['Acolyte Stubborn', 'left']
+      ['Magos Ferrum', 'concluded'], ['Acolyte Swift', 'concluded'], ['Acolyte Stubborn', 'left']
     ])
+    expect(shutdownSteps(run.id).at(-1)).toBe('The backstop ended every acolyte still running.')
+    expect(f.clock.pending).toBe(0)
+  })
+})
+
+describe('cult supervisor: spinning down without ending the Magos (DM-1272)', () => {
+  it('spins an expired run down: the deaf acolyte is killed at the backstop, the Magos keeps running, concluded', async () => {
+    const { run, magos } = await startRun({ defaultTimeLimitMs: 10 * MINUTE }, { acolyteGraceMs: 30 * SECOND, magosWindowMs: 30 * SECOND })
+    const deaf = await summon(run.id, 'Acolyte Deaf')
+    ptyOf(f.h, deaf).deaf = true
+
+    await advance(10 * MINUTE)
+    expect(runOf(run.id)).toMatchObject({ state: 'shutting_down', endReason: 'expired' })
+    await controlled(magos, 'wind_down')
+    await advance(30 * SECOND)
+    await controlled(deaf, 'shutdown')
+    await advance(30 * SECOND)
+    expect(runOf(run.id).state).toBe('shutting_down')
+    await advance(MINUTE)
+    await eventually(() => runOf(run.id).state === 'ended', 'the backstop')
+
+    expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'expired' })
+    expect([running(deaf), ptyOf(f.h, deaf).kills]).toEqual([false, 1])
+    expect([running(magos), ptyOf(f.h, magos).ended, ptyOf(f.h, magos).kills]).toEqual([true, 0, 0])
+    expect(actionsOf(magos)).not.toContain('shutdown')
+    expect(f.h.cults.listMembers(run.id).map((member) => [member.role, member.state])).toEqual([['magos', 'concluded'], ['acolyte', 'left']])
+    expect(f.supervisor.busy()).toBe(false)
     expect(f.clock.pending).toBe(0)
   })
 
-  it('ends the run as soon as its last member has exited, before the backstop', async () => {
+  it('ends the run as soon as its Magos concludes with no acolyte running, before its window ends; the Magos stays', async () => {
+    const { run, magos } = await startRun({}, { acolyteGraceMs: 30 * SECOND, magosWindowMs: 5 * MINUTE })
+    const acolyte = await summon(run.id, 'Acolyte Gone')
+    await f.supervisor.stop(run.id)
+    const concluded = f.supervisor.concludeMember(run.id, acolyte.chatId)
+    await controlled(acolyte, 'shutdown')
+    ptyOf(f.h, acolyte).exit()
+    await concluded
+    await advance(30 * SECOND)
+    expect(runOf(run.id).state).toBe('shutting_down')
+
+    await f.supervisor.concludeRun(run.id)
+    expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'stopped' })
+    expect(shutdownSteps(run.id)).not.toContain('The Magos window ended.')
+    expect([running(magos), ptyOf(f.h, magos).ended, ptyOf(f.h, magos).kills]).toEqual([true, 0, 0])
+    expect(f.h.cults.listMembers(run.id)[0]!.state).toBe('concluded')
+    expect(f.clock.pending).toBe(0)
+  })
+
+  it('ends the run as soon as its Magos has exited and no acolyte runs, before the backstop', async () => {
     const { run, magos } = await startRun()
     await f.supervisor.stop(run.id)
     ptyOf(f.h, magos).exit()
@@ -284,6 +330,40 @@ describe('cult supervisor: graceful shutdown', () => {
     await eventually(() => runOf(run.id).state === 'ended', 'the run to end')
     expect(runOf(run.id).endReason).toBe('stopped')
     expect(f.clock.pending).toBe(0)
+  })
+})
+
+describe('cult supervisor: the Magos kept after the end', () => {
+  it('refuses its cult tools, revokes its upgrades and leaves it no Allow save; its later exit changes nothing', async () => {
+    const other = await otherFolder()
+    const { run, magos } = await startRun({}, { acolyteGraceMs: 30 * SECOND, magosWindowMs: 30 * SECOND })
+    const magosGrant = f.h.rig.store.getChat({ folder: run.workDir, id: magos.chatId })!.grantIds![0]!
+    const save = f.supervisor.petition(run.id, { kind: 'allow_save', reason: 'Save.' }, magos.chatId)
+    await f.supervisor.decidePetition(save.id, true)
+    const folderGrant = await approveFolderAccess(run, magos, other)
+    expect(f.supervisor.memberOf(magos.chatId)).not.toBeNull()
+
+    await f.supervisor.stop(run.id)
+    await f.supervisor.concludeRun(run.id)
+    await f.supervisor.endRun(run.id)
+
+    expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'stopped' })
+    expect(running(magos)).toBe(true)
+    expect(f.supervisor.memberOf(magos.chatId)).toBeNull()
+    expect(await grantOf(run.workDir, magosGrant)).toMatchObject({ allowSave: false, active: true })
+    expect(f.h.rig.store.getChat({ folder: run.workDir, id: magos.chatId })!.allowSave).toBe(false)
+    expect(await grantOf(other, folderGrant.grantId)).toMatchObject({ active: false })
+    expect(f.ledger.grants()).toEqual([])
+    expect(f.ledger.processes()).toEqual([])
+    expect(existsSync(cultControlPath(f.h.rig.userData, magos.chatId))).toBe(false)
+
+    const events = f.h.cults.pageEvents(run.id).events.length
+    const changes = f.snapshots.length
+    ptyOf(f.h, magos).exit()
+    await settle()
+    expect(f.h.cults.pageEvents(run.id).events).toHaveLength(events)
+    expect(f.snapshots).toHaveLength(changes)
+    expect(f.h.cults.listMembers(run.id)[0]!.state).toBe('concluded')
   })
 })
 
@@ -314,6 +394,55 @@ describe('cult supervisor: Kill now and the Magos dying', () => {
     expect([running(other), ptyOf(f.h, other).kills]).toEqual([false, 1])
     const left = f.h.cults.pageEvents(run.id).events.filter((event) => event.kind === 'left').map((event) => event.memberName)
     expect(left).toEqual(['Acolyte Lost', 'Magos Ferrum', 'Acolyte Other'])
+  })
+})
+
+describe('cult supervisor: a run still starting (DM-1274)', () => {
+  it.each(['general', 'custom'] as const)('starts a %s cult: the run runs with its Magos active', async (archetype) => {
+    const { run, magos } = await startRun({ archetype })
+    expect(run.state).toBe('running')
+    expect(magos).toMatchObject({ role: 'magos', state: 'active' })
+    expect(running(magos)).toBe(true)
+  })
+
+  it.each([
+    ['Kill now', (runId: string) => f.supervisor.killNow(runId), 'killed'],
+    ['Stop', (runId: string) => f.supervisor.stop(runId), 'stopped']
+  ] as const)('ends a run whose Magos start hangs on %s, ends that Magos once it starts, and starts the cult again', async (_, end, reason) => {
+    const cult = f.h.cults.createCult(folderCultInput(f.h))
+    const release = f.h.host.holdNextStart()
+    const launching = f.supervisor.start(cult.id)
+    const cancelled = expect(launching).rejects.toMatchObject({ code: 'cancelled' })
+    await eventually(() => f.h.host.starts.length === 1, 'the Magos start')
+    const [run] = f.h.cults.listRuns(cult.id)
+    expect(run).toMatchObject({ state: 'starting' })
+    expect(f.snapshots.at(-1)?.run).toMatchObject({ id: run!.id, state: 'starting' })
+
+    await end(run!.id)
+    await cancelled
+    await eventually(() => runOf(run!.id).state === 'ended', 'the run to end')
+    expect(runOf(run!.id).endReason).toBe(reason)
+    expect(f.supervisor.busy()).toBe(false)
+    release()
+    await eventually(() => f.h.host.members.length === 1 && f.h.host.members[0]!.exited, 'the late Magos to be ended')
+    expect(f.h.cults.listMembers(run!.id).every((member) => member.state === 'left')).toBe(true)
+    expect(f.clock.pending).toBe(0)
+
+    await expect(f.supervisor.start(cult.id)).resolves.toMatchObject({ run: { state: 'running' } })
+  })
+
+  it('ends a run interrupted on quit while its Magos start hangs', async () => {
+    const cult = f.h.cults.createCult(folderCultInput(f.h))
+    const release = f.h.host.holdNextStart()
+    const launching = f.supervisor.start(cult.id)
+    const cancelled = expect(launching).rejects.toMatchObject({ code: 'cancelled' })
+    await eventually(() => f.h.host.starts.length === 1, 'the Magos start')
+
+    await f.supervisor.dispose()
+    await cancelled
+    expect(f.h.cults.listRuns(cult.id)[0]).toMatchObject({ state: 'ended', endReason: 'interrupted' })
+    release()
+    await eventually(() => f.h.host.members.length === 1 && f.h.host.members[0]!.exited, 'the late Magos to be ended')
   })
 })
 
@@ -592,14 +721,6 @@ describe('cult supervisor: refusals', () => {
     expect(running(magos)).toBe(true)
   })
 
-  it('answers a conclusion of a run already stopping with its snapshot, without a second shutdown', async () => {
-    const { run } = await startRun()
-    await f.supervisor.stop(run.id)
-
-    expect((await f.supervisor.concludeRun(run.id)).run).toMatchObject({ state: 'shutting_down', endReason: 'stopped' })
-    expect(f.h.cults.pageEvents(run.id).events.filter((event) => event.kind === 'shutdown_started')).toHaveLength(1)
-  })
-
   it('leaves a petition pending when the store refuses its approval, with nothing applied or told', async () => {
     const { run, magos } = await startRun({ defaultCap: 24 })
     const more = f.supervisor.petition(run.id, { kind: 'acolytes', additional: 1, reason: 'More hands.' }, magos.chatId)
@@ -619,6 +740,21 @@ describe('cult supervisor: refusals', () => {
   })
 })
 
+describe('cult supervisor: concluding a run already stopping', () => {
+  it('answers a conclusion of a run already stopping by ending it with its reason, without a second shutdown', async () => {
+    const { run } = await startRun()
+    const acolyte = await summon(run.id)
+    await f.supervisor.stop(run.id)
+
+    expect((await f.supervisor.concludeRun(run.id)).run).toMatchObject({ state: 'shutting_down', endReason: 'stopped' })
+    expect(f.h.cults.pageEvents(run.id).events.filter((event) => event.kind === 'shutdown_started')).toHaveLength(1)
+    ptyOf(f.h, acolyte).exit()
+    await eventually(() => runOf(run.id).state === 'ended', 'the run to end')
+    expect(runOf(run.id).endReason).toBe('stopped')
+    await expect(f.supervisor.concludeRun(run.id)).rejects.toMatchObject({ code: 'run_ending' })
+  })
+})
+
 describe('cult supervisor: the Magos concluding and leaving', () => {
   it.each([
     ['a running run: its shutdown starts, completed', false, 'completed'],
@@ -627,13 +763,13 @@ describe('cult supervisor: the Magos concluding and leaving', () => {
     const { run, magos } = await startRun()
     if (stopFirst) await f.supervisor.stop(run.id)
 
-    const concluding = f.supervisor.concludeMember(run.id, magos.chatId)
-    await controlled(magos, 'shutdown')
-    ptyOf(f.h, magos).exit()
-    expect(await concluding).toMatchObject({ state: 'concluded' })
-    await eventually(() => runOf(run.id).state === 'ended', 'the run to end')
-    expect(runOf(run.id).endReason).toBe(reason)
+    expect(await f.supervisor.concludeMember(run.id, magos.chatId)).toMatchObject({ state: 'concluded' })
+    expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: reason })
     expect(f.h.cults.pageEvents(run.id).events.filter((event) => event.kind === 'shutdown_started')).toHaveLength(1)
+    // Spun down, not ended: the Magos is neither ended nor killed, and its control file is cleared with the run.
+    expect([running(magos), ptyOf(f.h, magos).ended, ptyOf(f.h, magos).kills]).toEqual([true, 0, 0])
+    expect(existsSync(cultControlPath(f.h.rig.userData, magos.chatId))).toBe(false)
+    expect(f.supervisor.busy()).toBe(false)
   })
 
   it('fails a run whose Magos exits before it is watched, leaving no timer', async () => {
@@ -666,7 +802,7 @@ describe('cult supervisor: the Magos concluding and leaving', () => {
     expect(shutdownSteps(run.id)).toEqual([
       'The acolyte grace ended; the Magos has its window to write the chronicle and conclude.',
       'The Magos window ended.',
-      'The backstop ended every member still running.'
+      'The backstop ended every acolyte still running.'
     ])
     expect(f.h.cults.getPetition(pending.id)!.state).toBe('denied')
   })
@@ -732,7 +868,7 @@ describe('cult supervisor: shutdown timers after the end', () => {
     expect(f.supervisor.busy()).toBe(false)
 
     await advance(2 * MINUTE)
-    expect(shutdownSteps(run.id)).not.toContain('The backstop ended every member still running.')
+    expect(shutdownSteps(run.id)).not.toContain('The backstop ended every acolyte still running.')
     expect(runOf(run.id)).toMatchObject({ state: 'ended', endReason: 'stopped' })
     expect(ptyOf(f.h, magos).kills).toBe(0)
   })

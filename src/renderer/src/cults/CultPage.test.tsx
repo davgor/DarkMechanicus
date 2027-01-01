@@ -428,6 +428,67 @@ describe('CultPage Past runs drawer', () => {
   })
 })
 
+const ENDED_SHRINE = { path: `${WORK}/board.html`, revision: '4', kind: 'html' as const, publishedBy: 'Magos Vettius', updatedAt: '2026-11-27T11:00:00.000Z' }
+
+/** The latest run, ended by its time limit: its Magos concluded (no longer live) but kept open, with a board and a Shrine. */
+function latestEnded(): CultRunDetail {
+  const magos = memberDetail({ state: 'concluded', leftAt: '2026-11-27T11:00:00.000Z' })
+  const acolyte = { ...FERRUM, state: 'left' as const, leftAt: '2026-11-27T11:00:00.000Z' }
+  const run = runDetail({ state: 'ended', endReason: 'expired', runningSince: null, startedAt: '2026-11-27T10:00:00.000Z', endedAt: '2026-11-27T11:00:00.000Z' }, [magos, acolyte])
+  return { ...run, shrine: ENDED_SHRINE, jobs: jobBoardFixture() }
+}
+
+describe('CultPage after a run has ended (DM-1272)', () => {
+
+  it('shows the latest ended run: its Shrine on the dark viewscreen, its Magos as an interactive chat, its Jobs board, and Start', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(540)
+    const older = runDetail({ id: 'run_0', state: 'ended', endReason: 'killed', runningSince: null, startedAt: '2026-11-26T10:00:00.000Z', endedAt: '2026-11-26T11:00:00.000Z' })
+    const latest = latestEnded()
+    seed([latest, older], cultView({ archetype: 'job_hunt' }))
+    cults.boards = { run_1: jobBoardFixture() }
+    await show()
+
+    expect(screen.queryByRole('img', { name: 'Empty chamber: no active run' })).toBeNull()
+    const room = document.querySelector('.cult-room[data-active="false"]') as HTMLElement
+    expect(room.dataset.endedRun).toBe('run_1')
+    expect(room.querySelector('.cc-scene.cc-lights-off')).toBeTruthy()
+    const viewscreen = room.querySelector('.cc-viewscreen-window') as HTMLElement
+    expect(within(viewscreen).getByRole('region', { name: 'Shrine' }).getAttribute('data-compact')).toBe('true')
+    expect(viewscreen.querySelector('iframe')?.getAttribute('src')).toBe('dm-shrine://shrine/run_1/4')
+
+    expect(bar().getByRole('button', { name: 'Start' })).toBeTruthy()
+    expect(bar().getByText('Idle')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Magos Vettius' }).getAttribute('aria-selected')).toBe('true')
+    expect(dm.agentChat.callsOf('snapshot')).toEqual([[{ folder: WORK, chatId: 'chat_magos' }]])
+    const chat = screen.getByRole('region', { name: 'Magos Vettius chat' })
+    expect(chat.dataset.watchOnly).toBeUndefined()
+    expect(within(chat).getByRole('textbox')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }))
+    expect(document.querySelector('[data-slot="pipeline"]')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /^Jobs/ }))
+    await settle()
+    expect(screen.getByRole('region', { name: 'Ready' }).textContent).toContain('Staff Engineer at Acme')
+    vi.restoreAllMocks()
+  })
+})
+
+describe('CultPage Past runs with Shrines (DM-1272)', () => {
+  it('shows each past run\'s Shrine beside its chronicle in Past runs', async () => {
+    const older = runDetail({ id: 'run_0', state: 'ended', endReason: 'killed', runningSince: null, startedAt: '2026-11-26T10:00:00.000Z', endedAt: '2026-11-26T11:00:00.000Z' })
+    seed([latestEnded(), older])
+    await show()
+    fireEvent.click(bar().getByRole('button', { name: 'Past runs' }))
+    const items = within(screen.getByRole('complementary', { name: 'Past runs' })).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    const shrines = items.map((item) => within(item).getByRole('region', { name: 'Shrine' }))
+    expect(shrines.map((panel) => panel.getAttribute('data-compact'))).toEqual(['true', 'true'])
+    expect(shrines[0]!.querySelector('iframe')?.getAttribute('src')).toBe('dm-shrine://shrine/run_1/4')
+    expect(within(shrines[1]!).getByRole('status').textContent).toContain('No offering yet')
+  })
+})
+
 describe('CultPage room', () => {
   /** jsdom lays nothing out: the chamber draws its viewscreen only once the room has a size. */
   function sizedRoom(): void {

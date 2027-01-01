@@ -67,6 +67,7 @@ function asAttemptView(attempt: KanbanAttemptView, summary: KanbanDoneSummary | 
     ticketContentHash: '',
     leaseExpiresAt: attempt.leaseExpiresAt,
     heartbeatAt: attempt.heartbeatAt,
+    renewalWarning: attempt.renewalWarning,
     outputs: attempt.outputs,
     evidence: attempt.evidence,
     failure: null,

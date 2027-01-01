@@ -44,7 +44,7 @@ function attemptBadge(card: KanbanCardSummaryView): { label: string; tone: strin
     case 'running':
       return { label: 'Agent working', tone: 'running' }
     case 'lease_expired':
-      return { label: 'Agent stopped', tone: 'paused' }
+      return { label: 'Lease expired', tone: 'paused' }
     case 'failed':
       return { label: 'Failed', tone: 'failed' }
     default:
