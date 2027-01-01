@@ -21,7 +21,7 @@ export function questionStore(home: string): Db {
   return db
 }
 
-function available(db: Db): boolean {
+export function available(db: Db): boolean {
   return !!db.get('SELECT 1 FROM channel WHERE id=1 AND available=1 AND heartbeat>?', Date.now() - 60000)
 }
 

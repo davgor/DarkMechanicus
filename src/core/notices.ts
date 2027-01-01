@@ -1,0 +1,77 @@
+import { randomUUID } from 'node:crypto'
+import type { Db } from './db/database'
+import { fail } from './errors'
+import { available, questionStore } from './humanQuestions'
+import { maskSecretText } from './storedSecrets'
+
+export const NOTICE_GUIDANCE = 'Send a one-way notice to the person only for a milestone they would want to hear about while away: a release published, an epic or sprint delivered, or a long requested task finished. Never send routine progress, and never a notice that needs an answer; use ask_human for that. Keep routine progress updates in the conversation. A notice with a key is sent once per 24 hours. The person cannot reply to a notice.'
+
+const UNAVAILABLE = 'No notification channel is available. Leave the update in the conversation.'
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
+/** Agent notices per repository in a rolling hour. Workflow notices are exempt. */
+const HOURLY_CAP = 6
+const TITLE_MAX = 80
+const BODY_MAX = 500
+
+// oxlint-disable-next-line no-control-regex -- matches the ESC and C1 introducers of escape sequences themselves
+const ANSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\p{Cc}]*/gu
+const LINE_BREAKS = /[\t\n\v\f\r]/g
+const CONTROL = /\p{Cc}/gu
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/g
+
+/** Strips escapes, controls and bidi overrides before masking, so a secret split by them is still masked; then bounds the length. */
+function cleanText(text: string, max: number): string {
+  const stripped = text.replace(ANSI, '').replace(LINE_BREAKS, ' ').replace(CONTROL, '').replace(BIDI, '')
+  return Array.from(maskSecretText(stripped).replace(/\s+/g, ' ').trim()).slice(0, max).join('')
+}
+
+const SCHEMA = `CREATE TABLE IF NOT EXISTS notices (
+  id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
+  category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+  telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER
+);`
+
+/** The question store with the notices table ensured. */
+export function noticeStore(home: string): Db {
+  const db = questionStore(home)
+  db.exec(SCHEMA)
+  return db
+}
+
+interface NoticeRecord { repo: string; source: 'agent' | 'workflow'; category: string; key?: string; title: string; body: string }
+
+/** Sanitizes and inserts a notice. Callers on the store from `noticeStore` own availability, dedupe and the cap. */
+export function enqueueNotice(db: Db, notice: NoticeRecord): string {
+  const title = cleanText(notice.title, TITLE_MAX)
+  const body = cleanText(notice.body, BODY_MAX)
+  if (title === '' || body === '') fail('invalid_input', 'A notice needs a title and a body after control characters and secrets are removed.')
+  const id = randomUUID()
+  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created) VALUES (?,?,?,?,?,?,?,?)',
+    id, notice.repo, notice.source, notice.category, notice.key ?? null, title, body, Date.now())
+  return id
+}
+
+interface NoticeInput { title: string; body: string; key?: string }
+
+/**
+ * Queues a one-way agent notice. Availability, the 24-hour key dedupe and the hourly cap are decided and the row inserted
+ * in one transaction. A duplicate key answers with the first notice even when the cap is reached.
+ */
+export function notifyHuman(home: string, repo: string, input: NoticeInput): { noticeId: string; state: 'queued' | 'duplicate' } {
+  const db = noticeStore(home)
+  try {
+    return db.tx(() => {
+      if (!available(db)) fail('operation_unavailable', UNAVAILABLE)
+      const now = Date.now()
+      if (input.key !== undefined) {
+        const prior = db.get<{ id: string }>('SELECT id FROM notices WHERE repo=? AND key=? AND created>? ORDER BY created DESC LIMIT 1', repo, input.key, now - DAY)
+        if (prior) return { noticeId: prior.id, state: 'duplicate' as const }
+      }
+      const sent = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM notices WHERE repo=? AND source='agent' AND created>?", repo, now - HOUR)?.n ?? 0
+      if (sent >= HOURLY_CAP) fail('capacity_exceeded', 'Too many notices were sent this hour. Keep further updates in the conversation.')
+      const noticeId = enqueueNotice(db, { repo, source: 'agent', category: 'agent_notice', key: input.key, title: input.title, body: input.body })
+      return { noticeId, state: 'queued' as const }
+    })
+  } finally { db.close() }
+}
