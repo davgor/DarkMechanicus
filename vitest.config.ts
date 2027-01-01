@@ -1,12 +1,14 @@
 import { availableParallelism } from 'node:os'
 import { configDefaults, defineConfig } from 'vitest/config'
 import { agentJobAssemblyDefine } from './scripts/agentJobAssembly.mjs'
+import { desktopHelperAssemblyDefine } from './scripts/desktopHelperAssembly.mjs'
 
 const define = {
   'import.meta.env.DEV': JSON.stringify(true),
   'import.meta.env.PROD': JSON.stringify(false),
-  // The Windows agent job supervisor's assembly, compiled once per run as the desktop build compiles it.
-  ...agentJobAssemblyDefine()
+  // The Windows agent job supervisor's and the desktop helper's assemblies, compiled once per run as the desktop build compiles them.
+  ...agentJobAssemblyDefine(),
+  ...desktopHelperAssemblyDefine()
 }
 
 /** What every test file runs with, in either group below. */
@@ -77,8 +79,11 @@ const FORGE_RECOVERY = [
 // files load the filesystem in parallel, which put the test past its 15 s timeout. It runs alone, after the others.
 const MAIL_POLL_LOAD = ['src/core/commands/agentMail.test.ts']
 // The real hook helper takes the session's one desktop-control mutex (`Local\DarkMechanicus.DesktopControl`), so two of
-// these files running at once would refuse each other's helpers. They run one at a time, after the others.
-const DESKTOP_MUTEX = ['src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts']
+// these files running at once would refuse each other's helpers, and the desktop helper's test needs its window to stay
+// in front. They run one at a time, after the others.
+const DESKTOP_MUTEX = [
+  'src/main/desktopControl/escHook.real.test.ts', 'src/main/desktopControl/machineOwner.real.test.ts', 'src/main/desktopControl/desktopHelper.real.test.ts'
+]
 
 export default defineConfig({
   test: {
