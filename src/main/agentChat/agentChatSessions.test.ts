@@ -3189,15 +3189,18 @@ describe('antigravity native GUI images, threads and tool images', () => {
     expect(filesUnder(join(r.userData, 'agents', 'chats')).join('\n')).not.toContain(SWATCH.toString('base64'))
   })
 
-  it('keeps a tool-result image in the chat image store and stores its tool_call with the ref', async () => {
+  it('shows DM\'s own copy of a screenshot on the computer_screenshot card', async () => {
     const r = rig('antigravity'), chat = acpChat(r, { permissionMode: 'default' })
-    await r.sessions.send(chat, { text: 'View red.png (image_result)' })
-    // The golden's read asks first (mode default).
+    await r.sessions.send(chat, { text: 'Take a screenshot (image_result)' })
+    // The golden's call asks first (mode default).
     await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(r.sessions.addComputerScreen(chat.id, SWATCH)).toBe(true)
     await r.sessions.answer(chat, { promptId: r.sessions.snapshot(chat).pending!.id, optionId: 'allow_once' })
     await eventually(() => r.sessions.snapshot(chat).items.some(item => item.kind === 'tool_call' && (item.images?.length ?? 0) === 1))
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle')
     const tool = r.sessions.snapshot(chat).items.find(item => item.kind === 'tool_call')!
-    expect(tool).toMatchObject({ name: 'read', status: 'completed', images: [expect.objectContaining({ mime: 'image/png' })] })
+    expect(tool).toMatchObject({ name: 'computer_screenshot', status: 'completed', images: [expect.objectContaining({ mime: 'image/png' })],
+      resultSummary: 'Image size: 824x503 pixels. It shows the window in front.' })
   })
 
   it('binds a native subagent to the attempt its prompt claims once the project verifies it', async () => {

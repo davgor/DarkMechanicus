@@ -223,15 +223,20 @@ function diffs(call: JsonObject): { path: string; old_string: string; new_string
     .map(entry => ({ path: string(entry.path), old_string: string(entry.oldText), new_string: string(entry.newText) }))
 }
 const BRIDGE_SERVER = 'darkmechanicus'
+const MCP_SERVER_KEYS = ['ServerName', 'server', 'server_name', 'serverName', 'mcp_server']
 const BRIDGE_TOOL = /^mcp__?darkmechanicus__?(.+)$/
 function firstString(source: JsonObject, keys: string[]): string { return keys.reduce((found, key) => found || string(source[key]), '') }
-/** A call to the bridge MCP server, as `call_mcp_tool` or `mcp_darkmechanicus_<tool>`, is the bare tool: null for anything else. */
+/**
+ * A call to the bridge MCP server is the bare tool; null for anything else. agy 1.5.27 sends `{ServerName, ToolName,
+ * Arguments}` as an `execute` call titled `MCP Tool <tool>` (docs/reports/antigravity-desktop-backend.md, K3); the other
+ * spellings are `call_mcp_tool` and `mcp_darkmechanicus_<tool>`.
+ */
 function bridgeTool(name: string, raw: JsonObject): { name: string; input: JsonObject } | null {
   const direct = BRIDGE_TOOL.exec(name)
   if (direct) return { name: direct[1], input: raw }
-  if (name !== 'call_mcp_tool' || firstString(raw, ['server', 'server_name', 'serverName', 'mcp_server']) !== BRIDGE_SERVER) return null
-  const tool = firstString(raw, ['tool', 'tool_name', 'toolName', 'name'])
-  return tool ? { name: tool, input: object(raw.arguments) ?? {} } : null
+  if ((name !== 'call_mcp_tool' && !raw.ServerName) || firstString(raw, MCP_SERVER_KEYS) !== BRIDGE_SERVER) return null
+  const tool = firstString(raw, ['ToolName', 'tool', 'tool_name', 'toolName', 'name'])
+  return tool ? { name: tool, input: object(raw.Arguments) ?? object(raw.arguments) ?? {} } : null
 }
 function diffShape(changed: ReturnType<typeof diffs>): { name: string; input: JsonObject } {
   const [first, ...rest] = changed
@@ -241,12 +246,14 @@ function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   const kind = string(call.kind), title = string(call.title)
   const name = kind && kind !== 'other' ? kind : title || 'tool'
   const fallback = title ? { title } : {}
-  return bridgeTool(name, raw) ?? bridgeTool(title, raw) ?? { name, input: Object.keys(raw).length ? raw : fallback }
+  return { name, input: Object.keys(raw).length ? raw : fallback }
 }
 /** The card's name and input: a command is `shell`, a diff is an `edit` (or a `write` for a new file) the Changes card reads. */
 function toolShape(call: JsonObject): { name: string; input: JsonObject } {
   const raw = object(call.rawInput) ?? {}, changed = diffs(call)
   if (changed.length) return diffShape(changed)
+  const bridged = bridgeTool(string(call.title), raw)
+  if (bridged) return bridged
   if (string(call.kind) !== 'execute') return plainShape(call, raw)
   return { name: 'shell', input: { command: string(raw.command) || string(call.title), ...(raw.cwd ? { cwd: raw.cwd } : {}) } }
 }
@@ -616,11 +623,23 @@ function dispatch(context: Reduction, frame: JsonObject): void {
   else context.state.skipped++
 }
 
+/**
+ * agy keeps an image an MCP tool returned as a file below the person's home folder, puts `[Resource offloaded to
+ * file:///…]` in its place, and its model may open that file again (docs/reports/antigravity-desktop-backend.md, K3 and
+ * K4). Neither the note nor the path is ever shown: DM stores its own copy of a screenshot.
+ */
+const OFFLOAD = /system_generated|Resource offloaded/
+const OFFLOAD_NOTE = /^\[Resource offloaded to [^\n]*\n?|\n?\[Resource offloaded to [^\n]*/g
+const OFFLOAD_PATH = /(?:file:|[a-z]:|\.\.)?[\\/][^\n]*?[\\/]\.system_generated[\\/]steps[\\/]\d+[\\/](media_\d+\.\w+)/gi
+function withoutOffload(_key: string, value: unknown): unknown {
+  return typeof value === 'string' ? value.replace(OFFLOAD_NOTE, '').replace(OFFLOAD_PATH, '$1') : value
+}
+
 /** Translate one stdout line. An unknown notification or malformed line is skipped without throwing. */
 export function translateAcpLine(line: string, previous: AcpProtocolState, at: string): AcpTranslation {
   const context: Reduction = { state: structuredClone(previous), events: [], lines: [], internalEvents: [], blobs: [], at }
   let frame: JsonObject | null
-  try { frame = object(JSON.parse(line)) } catch { frame = null }
+  try { frame = object(JSON.parse(line, OFFLOAD.test(line) ? withoutOffload : undefined)) } catch { frame = null }
   if (frame) dispatch(context, frame)
   else context.state.skipped++
   return { ...context, events: mask(context.events) }

@@ -242,12 +242,40 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic)', () =
 
   it('lifts an image a tool returned to a blob and keeps it out of the item', () => {
     const h = harness()
-    const out = syntheticOut('image_result')
-    replay(h, 'image_result', out, { [readyIndex(out)]: () => h.send({ type: 'send', id: 'p1', text: 'View red.png and tell me its colour.' }) })
+    h.init()
+    h.feed({ jsonrpc: '2.0', id: 1, result: {} })
+    h.feed({ jsonrpc: '2.0', id: 2, result: { sessionId: 'S' } })
+    const data = readFileSync(join(import.meta.dirname, '__fixtures__', 'images', 'swatch.png')).toString('base64')
+    h.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'tool_call_update', toolCallId: 'x', kind: 'read', status: 'completed',
+      content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data } }] } } })
     const tool = h.items().find(entry => entry.kind === 'tool_call')!
-    expect(h.blobs).toEqual([{ itemId: tool.id, mime: 'image/png', base64: expect.any(String) }])
-    expect(JSON.stringify(h.items())).not.toContain(h.blobs[0].base64)
+    expect(h.blobs).toEqual([{ itemId: tool.id, mime: 'image/png', base64: data }])
+    expect(JSON.stringify(h.items())).not.toContain(data)
     expect(tool).toMatchObject({ name: 'read', status: 'completed', resultSummary: null })
+  })
+
+  it('shows a bridge screenshot as its own card without the path agy offloaded the image to (image_result)', () => {
+    const h = harness(), media = 'file:///C:/Users/someone/.gemini/antigravity-cli/brain/s1/.system_generated/steps/5/media_0.png'
+    for (const line of lines('image_result.synthetic.out.jsonl')) {
+      // The golden's ids are the probe's own; the session is opened here instead.
+      if (line.includes('"method":"session/update"')) h.feed(line.replaceAll('<media file>', media))
+    }
+    expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({
+      name: 'computer_screenshot', input: {}, status: 'completed', resultSummary: 'Image size: 824x503 pixels. It shows the window in front.'
+    })
+    expect(JSON.stringify([h.events, [...h.state.tools]])).not.toMatch(/offloaded|someone|system_generated/)
+  })
+
+  it.each([
+    ['C:\\\\Users\\\\someone\\\\.gemini\\\\brain\\\\s1\\\\.system_generated\\\\steps\\\\5\\\\media_0.png'.replaceAll('\\\\', '\\')],
+    ['/C:/Users/some one/.gemini/brain/s1/.system_generated/steps/5/media_0.png'],
+    ['../../../someone/.gemini/brain/s1/.system_generated/steps/5/media_0.png']
+  ])('names an offloaded image the model opens again by its file name only: %s', (path) => {
+    const h = harness()
+    h.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'tool_call', toolCallId: 'r', kind: 'read', status: 'completed',
+      title: `File ${path}`, rawInput: { Path: path } } } })
+    expect(h.items()[0]).toMatchObject({ name: 'read', input: { Path: 'media_0.png' } })
+    expect(JSON.stringify([h.events, [...h.state.tools]])).not.toMatch(/some ?one/)
   })
 
 })
@@ -887,6 +915,7 @@ describe('acp bridge tool names', () => {
 
   it.each([
     ['call_mcp_tool', { title: 'call_mcp_tool', kind: 'other', rawInput: { server_name: 'darkmechanicus', tool_name: 'dm_call', arguments: { command: 'get_capabilities' } } }, 'dm_call', { command: 'get_capabilities' }],
+    ['an agy 1.5.27 MCP call', { title: 'MCP Tool computer_click', kind: 'execute', rawInput: { ServerName: 'darkmechanicus', ToolName: 'computer_click', Arguments: { x: 1, y: 2 } } }, 'computer_click', { x: 1, y: 2 }],
     ['call_mcp_tool (camelCase)', { title: 'call_mcp_tool', rawInput: { serverName: 'darkmechanicus', toolName: 'heartbeat' } }, 'heartbeat', {}],
     ['mcp_darkmechanicus_X', { title: 'mcp_darkmechanicus_dm_call', kind: 'other', rawInput: { command: 'x' } }, 'dm_call', { command: 'x' }],
     ['mcp_darkmechanicus_X as the kind-less title', { title: 'mcp_darkmechanicus_get_capabilities' }, 'get_capabilities', {}]
