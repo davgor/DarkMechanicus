@@ -42,13 +42,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-describe('notify_human', () => {
-  it('queues a notice and stores the grant token masked', () => {
-    const result = notifyHuman(home, REPO, { title: 'v1 released', body: `Installer ready, token ${GRANT}`, key: 'release:v1' })
-    expect(result.state).toBe('queued')
-    expect(stored()).toEqual([{ title: 'v1 released', body: 'Installer ready, token [grant token masked]', key: 'release:v1', source: 'agent', category: 'agent_notice' }])
-  })
-
+describe('notify_human masking', () => {
   // A token split by any of these must be rejoined before masking, so nothing readable is stored.
   it.each([
     ['a control character', '\u0007'],
@@ -72,6 +66,14 @@ describe('notify_human', () => {
   ])('masks a token that %s splits', (_name, split) => {
     notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}${split}${'a1'.repeat(6)} rotated` })
     expect(stored()[0]?.body).toBe('Key [grant token masked] rotated')
+  })
+})
+
+describe('notify_human', () => {
+  it('queues a notice and stores the grant token masked', () => {
+    const result = notifyHuman(home, REPO, { title: 'v1 released', body: `Installer ready, token ${GRANT}`, key: 'release:v1' })
+    expect(result.state).toBe('queued')
+    expect(stored()).toEqual([{ title: 'v1 released', body: 'Installer ready, token [grant token masked]', key: 'release:v1', source: 'agent', category: 'agent_notice' }])
   })
 
   it('strips bidi overrides and collapses whitespace in the title', () => {
