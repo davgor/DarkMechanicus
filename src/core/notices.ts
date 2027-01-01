@@ -14,8 +14,11 @@ const HOURLY_CAP = 6
 const TITLE_MAX = 80
 const BODY_MAX = 500
 
+// ECMA-48 escapes, tried in order: CSI; the OSC, DCS, SOS, PM and APC strings up to their first control character;
+// then any other escape (ESC, intermediates, final byte), which also removes an ESC \ string terminator.
+// BEL and the C1 forms of that terminator are controls, removed below. No repeat overlaps what follows it, so it is linear.
 // oxlint-disable-next-line no-control-regex -- matches the ESC and C1 introducers of escape sequences themselves
-const ANSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\p{Cc}]*/gu
+const ANSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[^\p{Cc}]*|\u001b[ -/]*[0-~]/gu
 const LINE_BREAKS = /[\t\n\v\f\r]/g
 const CONTROL = /\p{Cc}/gu
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/g
@@ -68,7 +71,7 @@ export function notifyHuman(home: string, repo: string, input: NoticeInput): { n
         const prior = db.get<{ id: string }>('SELECT id FROM notices WHERE repo=? AND key=? AND created>? ORDER BY created DESC LIMIT 1', repo, input.key, now - DAY)
         if (prior) return { noticeId: prior.id, state: 'duplicate' as const }
       }
-      const sent = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM notices WHERE repo=? AND source='agent' AND created>?", repo, now - HOUR)?.n ?? 0
+      const sent = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM notices WHERE repo=? AND source='agent' AND created>?", repo, now - HOUR)!.n
       if (sent >= HOURLY_CAP) fail('capacity_exceeded', 'Too many notices were sent this hour. Keep further updates in the conversation.')
       const noticeId = enqueueNotice(db, { repo, source: 'agent', category: 'agent_notice', key: input.key, title: input.title, body: input.body })
       return { noticeId, state: 'queued' as const }

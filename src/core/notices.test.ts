@@ -49,18 +49,28 @@ describe('notify_human', () => {
     expect(stored()).toEqual([{ title: 'v1 released', body: 'Installer ready, token [grant token masked]', key: 'release:v1', source: 'agent', category: 'agent_notice' }])
   })
 
-  it('masks a token that an escape sequence and a control character split', () => {
-    notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}\u001b[31m${'a1'.repeat(6)}\u0007 rotated` })
-    expect(stored()[0]?.body).toBe('Key [grant token masked] rotated')
-  })
-
-  it('masks a token that a C1 escape introducer splits', () => {
-    notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}\u009b31m${'a1'.repeat(6)} rotated` })
-    expect(stored()[0]?.body).toBe('Key [grant token masked] rotated')
-  })
-
-  it('masks a token that a bidi override splits', () => {
-    notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}\u202e${'a1'.repeat(6)} rotated` })
+  // A token split by any of these must be rejoined before masking, so nothing readable is stored.
+  it.each([
+    ['a control character', '\u0007'],
+    ['a CSI sequence', '\u001b[31m'],
+    ['a C1 CSI sequence', '\u009b31m'],
+    ['an OSC sequence ended by BEL', '\u001b]0;x\u0007'],
+    ['an OSC sequence ended by ESC backslash', '\u001b]0;x\u001b\\'],
+    ['a C1 OSC sequence ended by C1 ST', '\u009d0;x\u009c'],
+    ['a DCS sequence', '\u001bPq\u001b\\'],
+    ['a C1 DCS sequence', '\u0090q\u009c'],
+    ['an SOS sequence', '\u001bXx\u001b\\'],
+    ['a C1 SOS sequence', '\u0098x\u009c'],
+    ['a PM sequence', '\u001b^x\u001b\\'],
+    ['a C1 PM sequence', '\u009ex\u009c'],
+    ['an APC sequence', '\u001b_x\u001b\\'],
+    ['a C1 APC sequence', '\u009fx\u009c'],
+    ['a two-character escape', '\u001bM'],
+    ['a charset escape', '\u001b(B'],
+    ['a bidi override', '\u202e'],
+    ['a bidi isolate', '\u2066']
+  ])('masks a token that %s splits', (_name, split) => {
+    notifyHuman(home, REPO, { title: 'Key', body: `Key dmg_${'a1'.repeat(4)}${split}${'a1'.repeat(6)} rotated` })
     expect(stored()[0]?.body).toBe('Key [grant token masked] rotated')
   })
 

@@ -6,7 +6,9 @@ import type { SessionRole } from '../../shared/domain/views'
 import { createHarness, type Harness, TEST_STORAGE } from '../../test/workspaceHarness'
 import { capabilitiesForRole, HUMAN_ONLY_CAPABILITIES } from '../authz'
 import { DomainError } from '../errors'
+import { publishChannel, questionStore } from '../humanQuestions'
 import { encodeBase32, ID_PREFIXES, type IdKind } from '../ids'
+import { NOTICE_GUIDANCE } from '../notices'
 import { openWorkspace, type OpenWorkspaceOptions, type Workspace } from '../workspace'
 import { COMMAND_CAPABILITIES } from './capabilities'
 
@@ -437,5 +439,13 @@ describe('get_capabilities server', () => {
     expect((await openWith({ name: 'darkmechanicus', version: '1.0.0' }).getCapabilities()).server.packaged).toBe(false)
     expect((await harness.open('reader').getCapabilities()).server).toEqual({ name: 'darkmechanicus-test', version: '0.0.0-test', packaged: false })
     expect((await openWith(undefined).getCapabilities()).server).toEqual({ name: 'darkmechanicus', version: '0.0.0', packaged: false })
+  })
+
+  it('reports notifications unavailable without a channel and available once one is live, with the notice guidance', async () => {
+    const workspace = harness.open('orchestrator')
+    expect((await workspace.getCapabilities()).notifications).toEqual({ available: false, guidance: NOTICE_GUIDANCE })
+    const db = questionStore(harness.homeDir)
+    try { publishChannel(db, true) } finally { db.close() }
+    expect((await workspace.getCapabilities()).notifications).toEqual({ available: true, guidance: NOTICE_GUIDANCE })
   })
 })
