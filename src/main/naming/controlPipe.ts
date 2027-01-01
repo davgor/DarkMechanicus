@@ -4,6 +4,7 @@ import {
   NamingControlError, type NamingErrorCode, type NamingOperation, type NamingReply, type NamingRequest
 } from '../../shared/agents/chatNaming'
 import { isCultOperation } from '../../shared/cults/cultControl'
+import { isComputerOperation } from '../../shared/desktop/desktopActions'
 import {
   createControlServer, type ControlBinding, type ControlClock, type ControlDispatcher, type ControlOperationContext,
   type ControlServerHandle, type ControlServerProtocol
@@ -32,6 +33,8 @@ const NAMING_SERVER_PROTOCOL: ControlServerProtocol<NamingOperation, NamingReque
   ...NAMING_PROTOCOL,
   laneOf: (operation) => {
     if (operation.op === 'recovery_context') return 'recovery-read'
+    // A screenshot takes longer than the chat's other calls, and the computer operations run one at a time.
+    if (isComputerOperation(operation)) return 'computer'
     // A wait holds its lane for seconds: it must not hold up the chat's other operations.
     return operation.op === 'wait_agent' ? 'child-wait' : 'write'
   },
