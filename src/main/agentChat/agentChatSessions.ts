@@ -887,10 +887,11 @@ class SessionManager {
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
       await this.applySwitch(ref, choice, option, to)
-      return this.snapshot(ref)
     } finally {
       this.modelSwitches.delete(chat.id)
     }
+    // Read once the switch is over: a snapshot taken during it says the chat may not move.
+    return this.snapshot(ref)
   }
   /** A stopped chat switches its record; a live Skitarii or Codex session its own way; a starting or stopping one not at all. */
   private async applySwitch(ref: ChatRef, choice: AgentChatModelChoice, option: ChatModelOption, to: string): Promise<void> {
@@ -965,15 +966,16 @@ class SessionManager {
     if (this.deps.agentFor(chat.agent)?.kind !== 'antigravity') throw new DomainError('unsupported_agent', 'Only an Antigravity chat has a permission mode to switch.')
     if (this.modeSwitches.has(chat.id)) throw new DomainError('busy', 'The chat is already switching its mode.')
     this.modeSwitches.add(chat.id)
+    let inPlace: boolean
     try {
       this.assertOpen(chat)
       if (this.deps.terminalLive(chat)) throw new DomainError('busy_elsewhere', 'The chat is running in its terminal.')
-      const inPlace = await this.applyMode(ref, mode)
-      // An in-place switch is answered by agy after this returns: the snapshot already says the mode asked for.
-      return inPlace ? { ...this.snapshot(ref), mode } : this.snapshot(ref)
+      inPlace = await this.applyMode(ref, mode)
     } finally {
       this.modeSwitches.delete(chat.id)
     }
+    // An in-place switch is answered by agy after this returns: the snapshot already says the mode asked for.
+    return inPlace ? { ...this.snapshot(ref), mode } : this.snapshot(ref)
   }
   /**
    * A stopped chat stores the mode its next launch asks for; a live one switches in place (true) or, around unattended,
@@ -2062,10 +2064,10 @@ class SessionManager {
       if (surface === 'gui' && this.deps.terminalLive(chat)) throw new DomainError('busy', 'An earlier terminal for this chat is still stopping.')
       this.deps.store.updateChat(this.chatFor(ref), { surface })
       this.deps.onChatChanged?.(ref)
-      return this.snapshot(ref)
     } finally {
       this.switching.delete(chat.id)
     }
+    return this.snapshot(ref)
   }
   async stop(ref: ChatRef): Promise<void> {
     await this.stopChat(this.chatFor(ref), 'chat-stop')

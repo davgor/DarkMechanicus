@@ -383,3 +383,16 @@ describe('the other host a chat could move to (otherHost)', () => {
     expect(await r.sessions.otherHost(chat)).toBeNull()
   })
 })
+
+describe('moving a chat right after a switch of its own', () => {
+  it('answers a mode, model or surface switch with a snapshot that lets the idle chat move', async () => {
+    const r = hostRig()
+    const chat = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'gui' })
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    const movable = { transfer: { allowed: true, reason: null } }
+    expect(await r.sessions.setMode(chat, 'default')).toMatchObject({ mode: 'default', ...movable })
+    expect(await r.sessions.setModel(chat, { provider: 'antigravity', modelId: 'gemini-4-carbon', effort: 'high' }, async () => agyCatalog())).toMatchObject({ model: 'gemini-4-carbon', ...movable })
+    const terminal = r.store.createChat({ folder: r.repo, agent: 'antigravity', model: null, role: 'worker', allowSave: false, surface: 'terminal' })
+    expect(await r.sessions.setSurface(terminal, 'gui')).toMatchObject({ surface: 'gui', ...movable })
+  })
+})
