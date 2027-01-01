@@ -614,3 +614,15 @@ describe('codex output bounds', () => {
     expect(JSON.stringify(h.events)).not.toContain('fixtureSecret')
   })
 })
+
+describe('codex allowance report', () => {
+  it('reads the rate-limit snapshot into one allowance reading, with the window reset in ms and its report time', () => {
+    const REPORTED = '2026-11-01T10:00:00.000Z'
+    const line = readFileSync(join(root, 'turn_text.out.jsonl'), 'utf8').split('\n')[18]
+    const result = translateCodexLine(line, createCodexProtocolState(), REPORTED)
+    expect(result.allowances).toEqual([{
+      provider: 'openai-codex', source: 'codex',
+      windows: [{ id: 'openai-codex:10080m', label: 'Codex 7 Day', usedFraction: 0, resetsAt: 1796836965000, measuredAt: Date.parse(REPORTED) }]
+    }])
+  })
+})

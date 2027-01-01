@@ -9,6 +9,8 @@ import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type Ch
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { AgentChatLaunchSpec } from './agentChatLaunch'
+import { codexAllowance } from '../usage/allowanceSources'
+import type { AllowanceReading } from '../../shared/usage/allowance'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
 export type CodexProtocolEvent = Payload<ChatEvent>
@@ -64,7 +66,7 @@ export type CodexCommand =
   | { type: 'set_model'; model: string; effort?: string }
   /** `model/list` (hidden models left out), unless a listing already runs; the result lands in `state.models`. */
   | { type: 'list_models' }
-type Translation = { state: CodexProtocolState; events: CodexProtocolEvent[]; lines: string[] }
+type Translation = { state: CodexProtocolState; events: CodexProtocolEvent[]; lines: string[]; allowances: AllowanceReading[] }
 type Reduction = Translation & { at: string }
 
 /** The unknown-thread resume error (observation 15): every resume error is -32600, so only this prefix starts a new thread. */
@@ -288,6 +290,10 @@ function resolved(context: Reduction, params: JsonObject): void {
 }
 
 const NOTIFICATIONS: Record<string, (context: Reduction, params: JsonObject) => void> = {
+  'account/rateLimits/updated': (context, params) => {
+    const reading = codexAllowance(params.rateLimits, Date.parse(context.at))
+    if (reading) context.allowances.push(reading)
+  },
   'turn/started': (context, params) => turnKnown(context, string(object(params.turn)?.id)),
   'turn/completed': turnCompleted,
   'item/started': itemStarted,
@@ -483,12 +489,12 @@ function dispatch(context: Reduction, frame: JsonObject): void {
 
 /** Translate one stdout line. An unknown notification or malformed line is skipped without throwing. */
 export function translateCodexLine(line: string, previous: CodexProtocolState, at: string): Translation {
-  const context: Reduction = { state: structuredClone(previous), events: [], lines: [], at }
+  const context: Reduction = { state: structuredClone(previous), events: [], lines: [], at, allowances: [] }
   let frame: JsonObject | null
   try { frame = object(JSON.parse(line)) } catch { frame = null }
   if (frame) dispatch(context, frame)
   else context.state.skipped++
-  return { state: context.state, events: mask(context.events), lines: context.lines }
+  return { state: context.state, events: mask(context.events), lines: context.lines, allowances: context.allowances }
 }
 
 /**
@@ -581,7 +587,7 @@ function listModels(context: Reduction): void {
 }
 /** Main-to-CLI wire lines only. With no active or starting turn, Stop sends nothing. */
 export function encodeCodexCommand(command: CodexCommand, previous: CodexProtocolState, at: string): Translation {
-  const context: Reduction = { state: structuredClone(previous), events: [], lines: [], at }
+  const context: Reduction = { state: structuredClone(previous), events: [], lines: [], at, allowances: [] }
   const { state } = context
   if (command.type === 'send') encodeSend(context, command)
   else if (command.type === 'answer') encodeAnswer(context, command)
@@ -589,7 +595,7 @@ export function encodeCodexCommand(command: CodexCommand, previous: CodexProtoco
   else if (command.type === 'list_models') listModels(context)
   else if (state.turnActive && state.turnId) interrupt(context)
   else if (state.turnActive) state.stopPending = true
-  return { state, events: mask(context.events), lines: context.lines }
+  return { state, events: mask(context.events), lines: context.lines, allowances: context.allowances }
 }
 
 /** Codex's stderr tail as a status detail: masked, tracing timestamps dropped, the last 2 KiB. */
