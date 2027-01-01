@@ -431,3 +431,60 @@ it('supervises real member control, pages owner-backed orders, and preserves the
   expect(await reopened.invoke('cults:pipeline', runId, { limit: 50 })).toMatchObject(refused('not_found'))
   expect(existsSync(shrinePath)).toBe(true)
 })
+
+/** The text of every prompt turn the desktop wrote to a GUI process. */
+const prompts = (child: OfflineOmpHost['spawns'][number]) =>
+  child.frames.filter(frame => frame['type'] === 'prompt').map(frame => frame['message'])
+const startChat = (f: BridgeFixture, folder: string, chatId: string) =>
+  data(f.invoke<CommandResult<unknown>>('agentChat:start', { folder, chatId }))
+
+it('delivers a cult Magos its charter once from its supervisor, and never again from a later start of its chat (DM-1412)', async () => {
+  const { f, host, path } = await cultArchive()
+  const cult = await cultCall<CultView>(f, 'create', definition(path))
+  const { charter } = cult
+  const started = await cultCall<CultRunDetail>(f, 'start', cult.id, {})
+  const magosChat = started.members[0]!.chatId
+  expect(prompts(host.last())).toEqual([charter])
+  await cultCall(f, 'killNow', started.run.id)
+  // The Cult page's Magos tab starts the ended run's exited Magos (`agentChat:start`): no second briefing.
+  await startChat(f, path, magosChat)
+  expect(host.spawns).toHaveLength(2)
+  expect(prompts(host.last())).toEqual([])
+  await f.finish()
+
+  // A run the app stopped before its Magos was briefed (DM-1412): the charter is still pending on the chat.
+  let interrupted: { runId: string; chatId: string } | undefined
+  const reopened = await bridgeFixture({ home: f.root, seed: (userData) => {
+    const db = openAppDatabase(userData)
+    try {
+      const store = createCultStore({ db })
+      const run = store.startRun(cult.id, { workDir: path })
+      store.transitionRun(run.id, { type: 'started' })
+      const chat = createChatStore({ root: join(userData, 'agents', 'chats') }).createChat({
+        folder: path, agent: 'omp', model: MODEL, role: 'orchestrator', allowSave: false, surface: 'gui', title: 'Magos Ferrum',
+        firstPrompt: charter, firstPromptDelivery: 'pending', cultRunId: run.id, cultRole: 'magos'
+      })
+      store.addMember(run.id, { chatId: chat.id, role: 'magos', displayName: 'Magos Ferrum', model: MODEL })
+      interrupted = { runId: run.id, chatId: chat.id }
+    } finally {
+      db.close()
+    }
+    mkdirSync(join(userData, 'agents', 'omp', interrupted.chatId), { recursive: true })
+    writeFileSync(join(userData, 'agents', 'omp', interrupted.chatId, 'cult-rules.md'), 'Magos rules of the stopped run.')
+  } })
+  if (interrupted === undefined) throw new Error('Failed to seed an interrupted run')
+  const { runId, chatId } = interrupted
+  await vi.waitFor(async () => {
+    expect(await cultCall<CultRunDetail[]>(reopened, 'runs', cult.id)).toContainEqual(
+      expect.objectContaining({ run: expect.objectContaining({ id: runId, state: 'ended', endReason: 'interrupted' }) })
+    )
+  })
+  await startChat(reopened, path, chatId)
+  expect(host.spawns).toHaveLength(3)
+  expect(prompts(host.last())).toEqual([])
+  const stored = createChatStore({ root: join(reopened.userData, 'agents', 'chats') }).getChat({ folder: path, id: chatId })
+  expect(stored).toMatchObject({ firstPromptDelivery: 'pending' })
+  expect(stored).not.toHaveProperty('kickoffSent')
+  // Its run is over, so its cult tools stay refused (docs/design/cults.md, the end of a run).
+  expect(await createDesktopClient({ env: host.last().spec.env }).request({ op: 'cult_status', args: {} })).toMatchObject(refused('unauthorized'))
+})

@@ -1138,7 +1138,9 @@ class SessionManager {
   private firstTurn(entry: Entry, firstMessage?: string): void {
     const { chat } = entry
     if (chat.kickoffSent || chat.firstPromptDelivery === 'uncertain' || chat.firstPromptDelivery === 'submitted') return
-    const text = firstMessage ?? chat.firstPrompt
+    // Only its supervisor delivers a cult member's kickoff (`cultMemberHost.ts`): any other start of the chat (the Cult
+    // page's view of an ended run, a person's message) never sends its stored first prompt, which would brief it again.
+    const text = chat.cultRunId === undefined ? firstMessage ?? chat.firstPrompt : firstMessage
     if (text === undefined) return
     if (chat.firstPrompt !== undefined) this.update(entry, { firstPromptDelivery: 'uncertain' })
     this.writeTurn(entry, text)
