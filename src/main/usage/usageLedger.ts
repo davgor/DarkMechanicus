@@ -7,7 +7,6 @@ type UsageRecordedListener = (row: UsageRecordInput) => void
 
 export interface UsageLedgerOptions {
   db: Db
-  now: () => string
   log: { error: (...args: unknown[]) => void }
 }
 
@@ -63,7 +62,7 @@ function insertRow(db: Db, input: UsageRecordInput, recordedAt: string): boolean
 
 /** The one recorder of the app-wide usage ledger: validates, screens free text, then stores. Folder is a path, not screened. */
 export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
-  const { db, now, log } = options
+  const { db, log } = options
   const listeners = new Set<UsageRecordedListener>()
 
   function notify(row: UsageRecordInput): void {
@@ -80,7 +79,7 @@ export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
     record(raw) {
       const input = usageRecordInputSchema.parse(raw)
       screen(input)
-      const recorded = insertRow(db, input, now())
+      const recorded = insertRow(db, input, new Date().toISOString())
       if (recorded) notify(input)
       return { recorded }
     },

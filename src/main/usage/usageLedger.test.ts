@@ -24,7 +24,6 @@ function setup(overrides: Partial<UsageLedgerOptions> = {}) {
   const logged: unknown[][] = []
   const ledger = createUsageLedger({
     db,
-    now: () => '2027-01-01T00:00:01.000Z',
     log: { error: (...args: unknown[]) => void logged.push(args) },
     ...overrides
   })

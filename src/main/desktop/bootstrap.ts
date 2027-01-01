@@ -1807,5 +1807,5 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, usage: createUsageLedger({ db: appDb, now: () => new Date().toISOString(), log: logger }), locked: lock.locked, lockSettled: lock.settled }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, usage: createUsageLedger({ db: appDb, log: logger }), locked: lock.locked, lockSettled: lock.settled }
 }
