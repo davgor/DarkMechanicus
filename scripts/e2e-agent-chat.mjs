@@ -167,8 +167,10 @@ const FAKE_VERSION = '2.1.329'
 const FAKE_OMP_VERSION = '18.16.0'
 /** What the fake's Codex persona prints for `--version` (`codex-cli 0.171.0-alpha.13.2`), as the app stores it. */
 const FAKE_CODEX_VERSION = '0.171.0-alpha.13.2'
-/** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` only `ready` and the codex steps (see the header). */
-const AGENT_KINDS = ['claude', 'omp', 'codex']
+/** What the fake's Antigravity persona prints for `--version`, as the app stores it: the goldens' `agentInfo` version. */
+const FAKE_ANTIGRAVITY_VERSION = '1.5.25'
+/** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` or `antigravity` only `ready` and that kind's own steps (see the header). */
+const AGENT_KINDS = ['claude', 'omp', 'codex', 'antigravity']
 const OMP_STEPS = ['ready', 'new-chat', 'quit']
 /** Every turn of the fake codex replays the `turn_text` golden, whose reply is this. */
 const CODEX_REPLY = 'pong'
@@ -191,7 +193,7 @@ const STRIPPED_ENV = /^(?:ELECTRON_.*|NODE_OPTIONS|DM_SESSION_TOKEN|DM_DESKTOP_P
  * The protocol (GUI) and TUI invocations, which run until the app stops them. Version, auth and arbiter runs exit by
  * themselves and the app observes that directly; Windows recycles their pids, so they are not checked.
  */
-const LONG_LIVED_MODES = new Set(['claude', 'omp', 'codex', 'tui'])
+const LONG_LIVED_MODES = new Set(['claude', 'omp', 'codex', 'acp', 'tui'])
 const TERMINAL_STOP_TITLE = 'Stop the terminal and switch to the GUI?'
 /** The isolated roots under the system temp folder, and the file in each naming the harness pid that owns it. */
 const ROOT_PREFIX = 'dm-e2e-agent-chat-'
@@ -238,6 +240,8 @@ export function isolatedEnv(base, root, platform = process.platform) {
     // the app would store over the chat's UUID (and a terminal could then never resume); and a resumed session goes
     // on numbering its turns, so its replies never reuse an earlier turn's message ids.
     FAKE_AGENT_SESSION_FILES: '1',
+    // The fake agy keeps its sessions, transcripts and MCP configuration under the isolated home, as agy does.
+    FAKE_AGENT_AGY_SESSIONS: '1',
     FAKE_AGENT_CONTINUE_TURNS: '1',
     // A new chat's first message is named through the app's own `dm` line, as a real agent names it.
     FAKE_AGENT_NAME_CHATS: '1'
@@ -250,8 +254,8 @@ export function isolatedEnv(base, root, platform = process.platform) {
 }
 
 /**
- * The same shim text as `src/main/agentChat/__mocks__/fakeAgentShim.ts`; scripts cannot import TypeScript. The
- * `fake-omp` and `fake-codex` shims set FAKE_AGENT_PERSONA so the fake answers `--version` as OMP or Codex.
+ * The same shim text as `src/main/agentChat/__mocks__/fakeAgentShim.ts`; scripts cannot import TypeScript. Every shim
+ * but `fake-claude` sets FAKE_AGENT_PERSONA, so the fake answers `--version` as OMP, Codex or Antigravity.
  */
 function shimFiles(fixture, platform, kind, name = `fake-${kind}`) {
   const persona = kind === 'claude' ? '' : `process.env.FAKE_AGENT_PERSONA = '${kind}'\n`
@@ -267,8 +271,8 @@ function shimFiles(fixture, platform, kind, name = `fake-${kind}`) {
 }
 
 /**
- * Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp` or `fake-codex`) into `directory` and returns the
- * executable to register; `kind` may be `{kind, name}` to name the shim otherwise (a rehearsal's `codex`).
+ * Writes the fake agent's `kind` shim (`fake-claude`, `fake-omp`, `fake-codex` or `fake-antigravity`) into `directory` and
+ * returns the executable to register; `kind` may be `{kind, name}` to name the shim otherwise (a rehearsal's `codex`).
  */
 export function writeShim(directory, fixture, platform = process.platform, kind = 'claude') {
   mkdirSync(directory, { recursive: true })
@@ -283,12 +287,15 @@ export function writeShim(directory, fixture, platform = process.platform, kind 
 
 /**
  * The connected agents a run seeds: always the claude fake, and the omp fake when the fixture chats use OMP or a step
- * starts a Skitarii chat beside the claude default (`omp`). `--agent codex` connects the codex fake alone, by path.
+ * starts a Skitarii chat beside the claude default (`omp`). `--agent codex` connects the codex fake alone, by path;
+ * `--agent antigravity` the omp and antigravity fakes, the two hosts a chat moves and summons between.
  */
 export function seededAgents(shims, agent, omp = agent === 'omp') {
   if (agent === 'codex') return [{ kind: 'codex', executablePath: shims.codex, version: FAKE_CODEX_VERSION }]
+  const skitarii = { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }
+  if (agent === 'antigravity') return [skitarii, { kind: 'antigravity', executablePath: shims.antigravity, version: FAKE_ANTIGRAVITY_VERSION }]
   const claude = { kind: 'claude', executablePath: shims.claude, version: FAKE_VERSION }
-  return omp ? [claude, { kind: 'omp', executablePath: shims.omp, version: FAKE_OMP_VERSION }] : [claude]
+  return omp ? [claude, skitarii] : [claude]
 }
 
 /**
@@ -506,7 +513,8 @@ export function sessionEnv(base, root, keys, rehearse = false) {
   }
   // The fake codex logs every frame it receives: the thread opens, each turn/start's model and effort, the answers to
   // its approvals and questions, and the turn/interrupt and turn/steer requests with the turn then running.
-  if (keys.some((key) => STEPS[key].codex && !STEPS[key].live)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
+  // The fake Antigravity logs its frames the same way: session/new, resume, prompt, set_model, set_mode and cancel.
+  if (keys.some((key) => (STEPS[key].codex && !STEPS[key].live) || STEPS[key].antigravity)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
   // The live run's Codex signs in as the person's own (DM-1104): their CODEX_HOME reaches the app, and from it only the
   // Codex child, which is the only agent connected. Nothing here reads it. A rehearsal runs the fake there instead.
   if (keys.some((key) => STEPS[key].live)) Object.assign(env, rehearse ? rehearsalEnv(env, root) : { CODEX_HOME: liveCodexHome(base) })
@@ -674,8 +682,11 @@ const APP_WINDOW = `BrowserWindow.getAllWindows().find((candidate) => candidate.
  * Windows' native occlusion tracking is off. An unattended run's window is often covered by other windows. Chromium
  * then marks its page hidden and does not lay out a larger content size until the window is shown again: the
  * `epic-agent` step's grow to 1440x900 then never reached the page within its deadline, while shrinking still did.
+ *
+ * On macOS the process ends at Electron's `quit` event (`endAtQuit`): on macOS 27.2 a bare Electron 42.11.18 app that
+ * opened a window hangs in native teardown after that event, when the app's own disposal has already finished.
  */
-export function wrapperSource({ repo, main, home, version, prelude = [] }) {
+export function wrapperSource({ repo, main, home, version, prelude = [], platform = process.platform, forcedEnds = '' }) {
   return [
     `const { app, BrowserWindow } = require('electron')`,
     `app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')`,
@@ -697,9 +708,61 @@ export function wrapperSource({ repo, main, home, version, prelude = [] }) {
     // A live run's tap (`live-codex.mjs`) wraps child_process.spawn before main loads.
     ...prelude,
     `require(${JSON.stringify(main)})`,
+    // Registered after main's own listeners, so they all ran. An app that never gets to `quit` is not ended here.
+    ...(platform === 'darwin' ? [
+      leftoverProcesses.toString(), endAtQuit.toString(),
+      `endAtQuit({ app, process, run: require('node:child_process').spawnSync, fs: require('node:fs') }, ${JSON.stringify({ file: forcedEnds, fixture: FAKE_AGENT_CLI, bridge: join(dirname(main), 'chatBridge.js') })})`
+    ] : []),
     ''
   ].join('\n')
 }
+
+/**
+ * The run's processes still alive in a `ps -axo pid=,ppid=,stat=,command=` table, Electron's own helpers and zombies left
+ * out: every descendant of the app `pid`, and, had its parent died, any logged fake (`fakePids`) or chat bridge.
+ * Runs in the app (`endAtQuit`), so it uses only its parameters.
+ */
+export function leftoverProcesses(table, { pid, fakePids, fixture, bridge }) {
+  const rows = table.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
+    .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), stat: row[3], command: row[4] }))
+  const tree = new Set([pid])
+  for (let size = 0; size !== tree.size;) {
+    size = tree.size
+    for (const row of rows) if (tree.has(row.ppid)) tree.add(row.pid)
+  }
+  const ours = (row) => tree.has(row.pid) || (row.command.includes(fixture) && fakePids.includes(row.pid)) || row.command.includes(bridge)
+  const ignored = (row) => row.pid === pid || row.stat.startsWith('Z') || row.command.includes('Electron Helper') || row.command.startsWith('/bin/ps ')
+  return rows.filter((row) => ours(row) && !ignored(row)).map((row) => ({ pid: row.pid, ppid: row.ppid, command: row.command.slice(0, 300) }))
+}
+
+/**
+ * Main side, macOS only: once Electron's `quit` event fired, lists the run's processes still alive, records the forced
+ * end in `file` (one JSON line) and only then ends the process with Electron's exit code. `quit` fails on a leftover.
+ */
+export function endAtQuit({ app, process: main, run, fs }, { file, fixture, bridge }) {
+  app.on('quit', (_event, code) => {
+    const record = { forced: true, reason: 'ended by the e2e wrapper after Electron\'s quit event (macOS native teardown hang)', pid: main.pid, code, at: new Date().toISOString() }
+    try {
+      const log = main.env.FAKE_AGENT_LOG
+      const fakePids = log && fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).pid) : []
+      const listed = run('/bin/ps', ['-axo', 'pid=,ppid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      if (listed.status !== 0) throw new Error(`ps failed: ${listed.stderr || listed.error}`)
+      record.leftovers = leftoverProcesses(listed.stdout, { pid: main.pid, fakePids, fixture, bridge })
+    } catch (error) {
+      record.error = String(error)
+    }
+    fs.appendFileSync(file, `${JSON.stringify(record)}\n`)
+    main.reallyExit(code)
+  })
+}
+
+/** The wrapper's forced ends of this run, in order; none when every app process exited by itself. */
+function forcedEnds(session) {
+  const file = forcedEndsFile(session)
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+}
+
+const forcedEndsFile = (session) => join(session.root, 'forced-ends.jsonl')
 
 /**
  * The UI Automation helper (`e2e-native-dialog.ps1`), started once so each dialog answer costs no PowerShell start.
@@ -758,7 +821,7 @@ function writeWrapper(session) {
   const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
   session.version = version
   const prelude = session.live === null ? [] : liveTapSource({ log: session.live.tapLog, ...session.live.mask, rehearse: session.live.rehearse })
-  writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version, prelude }))
+  writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version, prelude, forcedEnds: forcedEndsFile(session) }))
 }
 
 async function setup(session) {
@@ -2646,9 +2709,11 @@ async function quit(session, signal) {
   session.main?.socket.close()
   session.main = null
   const { code, signal: killedBy } = await session.exited
-  mark(session, 'app exited')
+  const forcedEnd = forcedEnds(session).find((end) => end.pid === child.pid) ?? null
+  mark(session, forcedEnd === null ? 'app exited' : 'app ended by the wrapper after its quit event')
   if (code !== 0) throw new Error(`The app exited with code ${code}${killedBy ? ` (${killedBy})` : ''}.`)
-  return { exitCode: code }
+  if (forcedEnd !== null && forcedEnd.leftovers?.length !== 0) throw new Error(`Processes of the run outlived the app's quit: ${JSON.stringify(forcedEnd)}`)
+  return { exitCode: code, forcedEnd }
 }
 
 /** Cleanup for an app that can no longer be asked to quit: kills its process tree and waits for it to exit. */
@@ -4329,7 +4394,7 @@ function pickEffort(h, chatId, effort) {
 async function chatCatalog(_h, folder, chatId) {
   const result = await window.dm.agentChat.models({ folder, chatId })
   if (!result.ok) return { ok: false, error: result.error.message }
-  return { ok: true, options: result.data.map(({ provider, id, name, efforts }) => ({ provider, id, name, efforts })) }
+  return { ok: true, options: result.data.current.map(({ provider, id, name, efforts }) => ({ provider, id, name, efforts })) }
 }
 
 /** The chat's live model, effort and status (its snapshot), and its newest `model_change` item. */
@@ -6917,6 +6982,174 @@ function endProcess(pid) {
   return { status: result.status }
 }
 
+// Antigravity (DM-1413): the built app on the fake agy and the fake Skitarii, both connected and signed in.
+
+const ANTIGRAVITY_KICKOFF = 'hello antigravity'
+/** The `turn_text` golden's reply, which every Antigravity turn without a scenario gives. */
+const ANTIGRAVITY_REPLY = 'Seven is the only prime number that is one less than a power of two.'
+
+/** The ACP frames the fake agy received (`FAKE_AGENT_CONTROL_LOG`, which the fake Skitarii also writes its controls to), in order. */
+function acpEntries(controlText) {
+  return codexControls(controlText).filter((entry) => entry.frame !== undefined)
+}
+
+/** The app's `method` requests or notifications to the fake agy, in order: `{pid, at, params}`. */
+export function acpFrames(controlText, method) {
+  return acpEntries(controlText).filter((entry) => entry.frame.method === method).map(({ pid, at, frame }) => ({ pid, at, params: frame.params }))
+}
+
+/** The app's answers to the fake agy's own requests (permissions, questions), in order: `{pid, id, result}`. */
+export function acpAnswers(controlText) {
+  return acpEntries(controlText).filter((entry) => entry.frame.method === undefined && entry.frame.result !== undefined)
+    .map(({ pid, frame }) => ({ pid, id: frame.id, result: frame.result }))
+}
+
+/** The fake agy's launches by mode (`acp` for the GUI, `tui` for the terminal), in launch order, from a `FAKE_AGENT_LOG`. */
+export function antigravityLaunches(logText) {
+  const launches = fakeAgentLog(logText).filter((entry) => entry.persona === 'antigravity')
+    .map(({ mode, pid, at, argv, grantHash }) => ({ mode, pid, at, argv, grantHash }))
+  return { gui: launches.filter((entry) => entry.mode === 'acp'), terminal: launches.filter((entry) => entry.mode === 'tui') }
+}
+
+function antigravityChatOf(session) {
+  if (session.chat === null) throw new Error('This phase drives the chat antigravity-chat opens.')
+  return session.chat
+}
+
+/** A New chat of the fixture folder on the fake agy (the folder's default), its first turn ended; `session.chat` from then on. */
+async function openAntigravityChat(session, signal) {
+  const opened = await openFolderChat(session, signal, ANTIGRAVITY_KICKOFF)
+  // agy names its session only once `session/new` answered, so the record is read after the first turn.
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: opened.id })
+  if (chat.agent !== 'antigravity') throw new Error(`The new chat runs ${chat.agent}, not antigravity.`)
+  const shown = await until(session, signal, guiShows, chat.id, ANTIGRAVITY_KICKOFF, ANTIGRAVITY_REPLY)
+  session.chat = { chatId: chat.id, sessionId: chat.sessionId }
+  return { chat, messages: shown.messages }
+}
+
+/** Antigravity chat 1: a New chat streams the fake's reply on one `agy acp` process, whose one `session/new` named the chat's session. */
+async function antigravityText(session, signal) {
+  const from = await page(session, (h) => h.events.length)
+  const { chat, messages } = await openAntigravityChat(session, signal)
+  const streamed = await until(session, signal, streamedReply, chat.id, from)
+  const prompts = acpFrames(readControls(session), 'session/prompt')
+  const serving = antigravityLaunches(readLog(session)).gui.filter((launch) => launch.pid === prompts[0]?.pid)
+  if (prompts.length !== 1 || prompts[0].params.sessionId !== chat.sessionId) throw new Error(`Expected one prompt on ${chat.sessionId}: ${JSON.stringify(prompts)}`)
+  if (serving.length !== 1 || JSON.stringify(serving[0].argv) !== '["acp"]' || !isAlive(serving[0].pid)) throw new Error(`The chat runs on ${JSON.stringify(serving)}, not one live agy acp.`)
+  return { chat, launch: serving[0], streamed, messages, screenshot: await capture(session, 'e2e-antigravity-chat-text.png', WINDOW) }
+}
+
+/** The chat's mode chip: what it reads and whether a switch is under way. */
+function modeChip(h, chatId, label) {
+  const chip = h.chatSection(chatId)?.querySelector('.mode-chip button.mode-chip-button') ?? null
+  const shown = chip?.querySelector('.model-picker-label')?.textContent ?? null
+  return { ok: shown === label && chip.getAttribute('aria-busy') !== 'true', label: shown, error: h.chatSection(chatId)?.querySelector('.mode-chip-error')?.textContent ?? null }
+}
+
+/** Picks `label` in the chat's mode menu, opening the menu first; ok with the modes it lists once clicked. */
+function pickMode(h, chatId, label) {
+  const chip = h.chatSection(chatId)?.querySelector('.mode-chip')
+  const items = [...(chip?.querySelectorAll('[role="menu"] [data-mode-item]') ?? [])]
+  if (items.length === 0) {
+    chip?.querySelector('button.mode-chip-button[aria-expanded="false"]')?.click()
+    return { ok: false, chip: !!chip, menu: false }
+  }
+  const name = (item) => item.querySelector('.model-picker-name')?.textContent
+  items.find((item) => name(item) === label)?.click()
+  return { ok: items.some((item) => name(item) === label), modes: items.map(name) }
+}
+
+/** Antigravity chat 2: the mode chip reads Auto; Ask sends `session/set_mode default`, and the next command docks an approval that Allow runs. */
+async function antigravityApproval(session, signal) {
+  const { chatId, sessionId } = antigravityChatOf(session)
+  await until(session, signal, modeChip, chatId, 'Auto')
+  const { modes } = await until(session, signal, pickMode, chatId, 'Ask')
+  await until(session, signal, modeChip, chatId, 'Ask')
+  // The chip reads the mode asked for before agy answers, so the switch is done once the fake logged it.
+  const switched = await waitFor(() => acpFrames(readControls(session), 'session/set_mode').find((frame) => frame.params.modeId === 'default'), signal)
+  if (switched.params.sessionId !== sessionId) throw new Error(`Ask sent ${JSON.stringify(switched)}.`)
+  const text = '[approval_allow]'
+  await until(session, signal, composeAndSend, chatId, text)
+  const prompt = await until(session, signal, dockedPrompt, chatId, 'Allow')
+  const card = await capture(session, 'e2e-antigravity-chat-approval.png', WINDOW)
+  await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', 'Allow')
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  const turn = await until(session, signal, turnTools, session.folderPath, chatId, text)
+  const answers = acpAnswers(readControls(session))
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"outcome":{"outcome":"selected","optionId":"allow_once"}}]') throw new Error(`Allow sent ${JSON.stringify(answers)}.`)
+  if (turn.tools.length !== 1 || turn.tools[0].name !== 'shell' || turn.tools[0].status !== 'completed' || turn.reply !== 'Created approved.txt.') throw new Error(`The allowed command did not run: ${JSON.stringify(turn)}`)
+  return { modes, setMode: switched.params, prompt, answers, turn, screenshots: [card, await capture(session, 'e2e-antigravity-chat-tool.png', WINDOW)] }
+}
+
+/** Chooses `label` in the docked single question; ok once it is checked and Submit is enabled. */
+function chooseAnswer(h, label) {
+  const form = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"] form.agent-prompt-single')
+  const row = [...(form?.querySelectorAll('label') ?? [])].find((entry) => entry.textContent.trim() === label)
+  const input = row?.querySelector('input')
+  if (input && !input.checked) input.click()
+  const submit = h.button(form, 'Submit')
+  return { ok: input?.checked === true && submit !== null && !submit.disabled, form: !!form, row: !!row }
+}
+
+/** Antigravity chat 3: `[question]` docks agy's form; blue and Submit answer it once, and the turn goes on with the answer. */
+async function antigravityQuestion(session, signal) {
+  const { chatId } = antigravityChatOf(session)
+  const before = acpAnswers(readControls(session)).length
+  await until(session, signal, composeAndSend, chatId, '[question]')
+  await until(session, signal, chooseAnswer, 'blue')
+  const card = await capture(session, 'e2e-antigravity-chat-question.png', WINDOW)
+  await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', 'Submit')
+  const turn = await until(session, signal, answeredTurn, session.folderPath, chatId, '[question]')
+  const answers = acpAnswers(readControls(session)).slice(before)
+  if (JSON.stringify(answers.map((answer) => answer.result)) !== '[{"action":"accept","content":{"answer":"blue"}}]') throw new Error(`Submit sent ${JSON.stringify(answers)}.`)
+  if (turn.replies.at(-1) !== 'You chose blue.') throw new Error(`The answered turn replied ${JSON.stringify(turn.replies)}.`)
+  return { answers, turn, screenshot: card }
+}
+
+/** Antigravity chat 4: Stop during `[cancel]`, which never ends by itself, sends one `session/cancel` and the turn says it was stopped. */
+async function antigravityStop(session, signal) {
+  const { chatId, sessionId } = antigravityChatOf(session)
+  const from = await page(session, (h) => h.events.length)
+  await until(session, signal, composeAndSend, chatId, '[cancel]')
+  await until(session, signal, deltaSince, chatId, from)
+  const stop = await until(session, signal, clickStop, chatId)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text: '[cancel]' })
+  const cancels = acpFrames(readControls(session), 'session/cancel')
+  if (cancels.length !== 1 || cancels[0].params.sessionId !== sessionId) throw new Error(`Stop sent ${JSON.stringify(cancels)}, not one cancel of ${sessionId}.`)
+  const notice = await until(session, signal, noticeShown, chatId, STOPPED_TEXT)
+  return { stop, cancels, notices: notice.notices, screenshot: await capture(session, 'e2e-antigravity-chat-stop.png', WINDOW) }
+}
+
+/** Clicks the open model menu's item `name`: of the chat's own host, or with `host` of the other host's group. */
+function pickMenuModel(h, chatId, name, host = null) {
+  const menu = h.chatSection(chatId)?.querySelector('.model-picker:not(.mode-chip) [role="menu"]') ?? null
+  const group = host === null ? menu : menu?.querySelector(`.model-picker-host[aria-label="${host}"]`) ?? null
+  const items = [...(group?.querySelectorAll('[data-model]') ?? [])].filter((item) => host !== null || item.closest('.model-picker-host') === null)
+  const item = items.find((entry) => entry.querySelector('.model-picker-name')?.textContent === name)
+  if (!item || item.disabled) return { ok: false, menu: !!menu, group: !!group, names: items.map((entry) => entry.querySelector('.model-picker-name')?.textContent) }
+  item.click()
+  return { ok: true }
+}
+
+/** Antigravity chat 5: the model chip lists agy's own catalog; another model at High sends its wire id, and the chip reads it. */
+async function antigravityChips(session, signal) {
+  const { chatId, sessionId } = antigravityChatOf(session)
+  const { options } = await until(session, signal, chatCatalog, session.folderPath, chatId)
+  const { model } = await until(session, signal, chatModel, session.folderPath, chatId)
+  // The first is agy's own default, which the chat already runs.
+  const target = options.slice(1).find((option) => option.id !== model && option.efforts.includes('high'))
+  if (target === undefined) throw new Error(`The catalog has no other model with a High effort: ${JSON.stringify({ model, options })}`)
+  await until(session, signal, openModelMenu, chatId)
+  await until(session, signal, pickMenuModel, chatId, target.name)
+  await until(session, signal, effortControl, chatId)
+  const menu = await capture(session, 'e2e-antigravity-chat-model-menu.png', WINDOW)
+  await until(session, signal, pickEffort, chatId, 'High')
+  const chip = await chipWhere(session, signal, chatId, (state) => !state.spinning && state.label === `${target.name} · High`)
+  const sent = await waitFor(() => acpFrames(readControls(session), 'session/set_model').find((frame) => frame.params.modelId === `${target.id}-high`), signal)
+  if (sent.params.sessionId !== sessionId) throw new Error(`The pick sent ${JSON.stringify(sent)}.`)
+  return { from: model, chip: chip.label, setModel: sent.params, screenshots: [menu, await capture(session, 'e2e-antigravity-chat.png', WINDOW)] }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -6945,6 +7178,17 @@ const STEPS = {
     ]
   },
   'codex-quit': { name: 'codex-quit', run: codexQuit, codex: true, deadlineMs: 20_000 },
+  // Run only when named or with `--agent antigravity` (implied): the fake agy and the fake Skitarii are connected (DM-1413).
+  'antigravity-chat': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-chat text', run: antigravityText, deadlineMs: 20_000 },
+      { name: 'antigravity-chat approval', run: antigravityApproval, deadlineMs: 20_000 },
+      { name: 'antigravity-chat question', run: antigravityQuestion, deadlineMs: 20_000 },
+      { name: 'antigravity-chat stop', run: antigravityStop, deadlineMs: 20_000 },
+      { name: 'antigravity-chat chips', run: antigravityChips, deadlineMs: 20_000 }
+    ]
+  },
   // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
   // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
   'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
@@ -7112,7 +7356,7 @@ async function runSteps(session, keys, steps) {
 }
 
 function preserveLogs(session) {
-  writeFileSync(join(session.out, 'electron-main.log'), `${session.stdout}\n--- stderr ---\n${session.stderr}`)
+  writeFileSync(join(session.out, 'electron-main.log'), `${session.stdout}\n--- stderr ---\n${session.stderr}\n--- forced ends ---\n${forcedEnds(session).map((end) => JSON.stringify(end)).join('\n')}`)
   const log = session.env.FAKE_AGENT_LOG
   if (existsSync(log)) copyFileSync(log, join(session.out, 'fake-agent.jsonl'))
   const controls = session.env.FAKE_AGENT_CONTROL_LOG
@@ -7127,22 +7371,26 @@ function removeIsolatedState(session) {
   return { removed: session.root }
 }
 
-/** Refuses a codex step without `--agent codex`, and any step but `ready` and the codex ones with it. */
-function refuseCodexKind(keys, agent) {
-  const codexSteps = ['ready', ...Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)]
-  const notCodex = agent === 'codex' ? keys.filter((key) => !codexSteps.includes(key) && !STEPS[key].live) : []
-  if (notCodex.length > 0) throw new Error(`--agent codex runs only ${codexSteps.join(', ')}; ${notCodex.join(', ')} drive another fake.`)
-  const codex = agent === 'codex' ? [] : keys.filter((key) => STEPS[key].codex)
-  if (codex.length > 0) throw new Error(`${codex.join(', ')} drive the codex fake: use --agent codex.`)
+/** The steps that drive the `kind` fake (`codex` or `antigravity`) and no other, live ones left out. */
+function ownSteps(kind) {
+  return Object.keys(STEPS).filter((key) => STEPS[key][kind] && !STEPS[key].live)
+}
+
+/** Refuses a step of `kind` (`codex` or `antigravity`) without `--agent <kind>`, and any step but `ready` and its own with it. */
+function refuseOwnKind(keys, agent, kind) {
+  const other = agent === kind ? keys.filter((key) => key !== 'ready' && !STEPS[key][kind]) : []
+  if (other.length > 0) throw new Error(`--agent ${kind} runs only ${['ready', ...ownSteps(kind)].join(', ')}; ${other.join(', ')} drive another fake.`)
+  const own = agent === kind ? [] : keys.filter((key) => STEPS[key][kind])
+  if (own.length > 0) throw new Error(`${own.join(', ')} drive the ${kind} fake: use --agent ${kind}.`)
 }
 
 /**
  * Refuses the steps the selected fake cannot drive: Claude-only ones with the omp fake, Skitarii ones with the claude
- * fake, and codex ones with any other (`refuseCodexKind`). Browser steps run on the claude default (browser-skitarii
- * starts its own Skitarii chat), so never with `--agent omp`.
+ * fake, and codex or antigravity ones with any other (`refuseOwnKind`). Browser steps run on the claude default
+ * (browser-skitarii starts its own Skitarii chat), so never with `--agent omp`.
  */
 function refuseOtherKind(keys, agent) {
-  refuseCodexKind(keys, agent)
+  for (const kind of ['codex', 'antigravity']) refuseOwnKind(keys, agent, kind)
   const browser = agent === 'omp' ? keys.filter((key) => STEPS[key].browser) : []
   if (browser.length > 0) throw new Error(`${browser.join(', ')} run on the claude default: leave out --agent omp.`)
   const ompSteps = [...OMP_STEPS, ...Object.keys(STEPS).filter((key) => STEPS[key].skitarii && !STEPS[key].browser)]
@@ -7153,14 +7401,15 @@ function refuseOtherKind(keys, agent) {
 }
 
 /**
- * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics and codex
- * ones (only OMP_STEPS for `--agent omp`, every codex step for `--agent codex`); unknown ones are refused, as are those
- * the selected fake cannot drive. A list that neither starts the app nor names `ready` gets `ready` first.
+ * The steps to run: `--steps`, else every step but the polish, image, coord, model, browser, repair, antics, codex,
+ * antigravity and desktop ones (only OMP_STEPS for `--agent omp`, every step of its kind for `--agent codex` or
+ * `antigravity`); unknown ones are refused, as are those the selected fake cannot drive. A list that neither starts the
+ * app nor names `ready` gets `ready` first.
  */
 function stepKeys(requested, agent) {
-  const named = (key) => STEPS[key].polish || STEPS[key].image || STEPS[key].skitarii || STEPS[key].browser || STEPS[key].repair || STEPS[key].antics || STEPS[key].codex || STEPS[key].desktop
-  const fakeCodex = Object.keys(STEPS).filter((key) => STEPS[key].codex && !STEPS[key].live)
-  const defaults = agent === 'omp' ? OMP_STEPS : agent === 'codex' ? fakeCodex : Object.keys(STEPS).filter((key) => !named(key))
+  const groups = ['polish', 'image', 'skitarii', 'browser', 'repair', 'antics', 'codex', 'antigravity', 'desktop']
+  const unnamed = Object.keys(STEPS).filter((key) => !groups.some((group) => STEPS[key][group]))
+  const defaults = { claude: unnamed, omp: OMP_STEPS, codex: ownSteps('codex'), antigravity: ownSteps('antigravity') }[agent]
   const keys = requested?.split(',') ?? defaults
   const unknown = keys.filter((key) => !Object.hasOwn(STEPS, key))
   if (unknown.length > 0) throw new Error(`Unknown step(s) ${unknown.join(', ')}; known: ${Object.keys(STEPS).join(', ')}`)
@@ -7168,10 +7417,11 @@ function stepKeys(requested, agent) {
   return APP_STARTING_STEPS.includes(keys[0]) || keys.includes('ready') ? keys : ['ready', ...keys]
 }
 
-/** `--agent`, else `codex` when a codex step is named, `omp` when a coord, model or other Skitarii step is (they run Skitarii chats), else `claude`. */
+/** `--agent`, else `codex` or `antigravity` when a step of that kind is named, `omp` when a coord, model or other Skitarii step is (they run Skitarii chats), else `claude`. */
 function agentOf(argv, requested) {
   const named = (test) => requested?.split(',').some((key) => STEPS[key] !== undefined && test(STEPS[key])) ?? false
-  const implied = named((step) => step.codex) ? 'codex' : named((step) => step.skitarii && !step.browser) ? 'omp' : 'claude'
+  const own = ['codex', 'antigravity'].find((kind) => named((step) => step[kind]))
+  const implied = own ?? (named((step) => step.skitarii && !step.browser) ? 'omp' : 'claude')
   const agent = argv.includes('--agent') ? argv[argv.indexOf('--agent') + 1] : implied
   if (!AGENT_KINDS.includes(agent)) throw new Error(`--agent takes ${AGENT_KINDS.join(', ')}, not ${agent ?? 'nothing'}.`)
   return agent
@@ -7214,6 +7464,7 @@ async function main(argv) {
   mkdirSync(out, { recursive: true })
   const session = createSession(out, exe, agent, { keys, rehearse })
   const steps = []
+  let ends = []
   try {
     await runSteps(session, keys, steps)
   } catch (error) {
@@ -7226,11 +7477,13 @@ async function main(argv) {
     closeSocket(session)
     session.main?.socket.close()
     stopDialogHelper(session)
+    ends = forcedEnds(session)
     preserveLogs(session)
     await session.browser?.servers?.close()
   }
   steps.push(await runStep('isolated state removed', async () => removeIsolatedState(session)))
-  const result = verdict(steps)
+  // A forced end is never read as the app exiting by itself.
+  const result = { ...verdict(steps), forcedEnds: ends }
   writeFileSync(join(out, 'verdict.json'), `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify(result, null, 2))
   process.exitCode = result.ok ? 0 : 1

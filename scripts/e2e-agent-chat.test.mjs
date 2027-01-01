@@ -104,6 +104,11 @@ import {
   crashTimings,
   desktopEnd,
   desktopRecords,
+  endAtQuit,
+  leftoverProcesses,
+  acpAnswers,
+  acpFrames,
+  antigravityLaunches,
   fakeShotsIn,
   fixtureActivationPoint,
   fixtureDriven,
@@ -266,7 +271,7 @@ describe('isolatedEnv', () => {
       APPDATA: 'C:\\tmp\\run\\home\\AppData\\Roaming', LOCALAPPDATA: 'C:\\tmp\\run\\home\\AppData\\Local',
       CLAUDE_CONFIG_DIR: 'C:\\tmp\\run\\home\\.claude', PI_CODING_AGENT_DIR: 'C:\\tmp\\run\\home\\.omp\\agent',
       CODEX_HOME: 'C:\\tmp\\run\\home\\.codex', DARKMECHANICUS_HOME: 'C:\\tmp\\run\\dm-home',
-      DISABLE_AUTO_UPDATE: '1', FAKE_AGENT_LOG: 'C:\\tmp\\run\\fake-agent.jsonl', FAKE_AGENT_SESSION_FILES: '1', FAKE_AGENT_CONTINUE_TURNS: '1',
+      DISABLE_AUTO_UPDATE: '1', FAKE_AGENT_LOG: 'C:\\tmp\\run\\fake-agent.jsonl', FAKE_AGENT_SESSION_FILES: '1', FAKE_AGENT_AGY_SESSIONS: '1', FAKE_AGENT_CONTINUE_TURNS: '1',
       FAKE_AGENT_NAME_CHATS: '1'
     })
   })
@@ -383,7 +388,7 @@ describe('writeShim: fake-omp', () => {
 })
 
 describe('seededAgents', () => {
-  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd', codex: 'C:\\run\\shim\\fake-codex.cmd' }
+  const shims = { claude: 'C:\\run\\shim\\fake-claude.cmd', omp: 'C:\\run\\shim\\fake-omp.cmd', codex: 'C:\\run\\shim\\fake-codex.cmd', antigravity: 'C:\\run\\shim\\fake-antigravity.cmd' }
 
   it('connects the claude fake alone by default, and the omp fake beside it for --agent omp or when asked to', () => {
     expect(seededAgents(shims, 'claude')).toEqual([{ kind: 'claude', executablePath: shims.claude, version: '2.1.329' }])
@@ -398,6 +403,13 @@ describe('seededAgents', () => {
   it('connects only the codex fake, by its shim, for --agent codex (DM-1102: "only Codex signed in")', () => {
     expect(seededAgents(shims, 'codex')).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
     expect(seededAgents(shims, 'codex', true)).toEqual([{ kind: 'codex', executablePath: shims.codex, version: '0.171.0-alpha.13.2' }])
+  })
+
+  it('connects the omp and antigravity fakes, never claude, for --agent antigravity (DM-1413)', () => {
+    expect(seededAgents(shims, 'antigravity')).toEqual([
+      { kind: 'omp', executablePath: shims.omp, version: '18.16.0' },
+      { kind: 'antigravity', executablePath: shims.antigravity, version: '1.5.25' }
+    ])
   })
 })
 
@@ -442,7 +454,7 @@ describe('wrapperSource', () => {
     const app = { quits: 0, commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() { this.quits += 1 } }
     const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [window] } } : {})
     const fakeProcess = { on: (event, listener) => { listeners[event] = listener } }
-    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, fakeProcess)
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h', platform: 'win32' }))(fakeRequire, fakeProcess)
     listeners.message({ type: 'resize', width: 1024, height: 768 })
     expect(window).toMatchObject({ maximized: false, size: [1024, 768] })
     listeners.message('quit')
@@ -456,10 +468,75 @@ describe('wrapperSource', () => {
     const window = { calls: [], minimize() { this.calls.push('minimize') }, restore() { this.calls.push('restore') } }
     const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
     const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [window] } } : {})
-    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h', platform: 'win32' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
     listeners.message('minimize')
     listeners.message('restore')
     expect(window.calls).toEqual(['minimize', 'restore'])
+  })
+})
+
+describe('the macOS forced end at quit (DM-1413)', () => {
+  const ids = { pid: 10, fakePids: [30, 40], fixture: '/repo/fakeAgentCli.mjs', bridge: '/repo/out/main/chatBridge.js' }
+
+  it('is in the macOS wrapper alone, after the app loads', () => {
+    const source = (platform) => wrapperSource({ repo: 'r', main: 'm', home: 'h', platform, forcedEnds: 'ends.jsonl' })
+    expect(source('win32')).not.toContain('reallyExit')
+    expect(source('darwin').lastIndexOf('endAtQuit({')).toBeGreaterThan(source('darwin').indexOf('require("m")'))
+  })
+
+  it('lists descendants, orphaned fakes and orphaned bridges, never Electron helpers, zombies or other runs', () => {
+    const table = [
+      '   10     1 R    Electron app.cjs', '   11    10 S    /x/Electron Helper.app/Electron Helper --type=gpu', '   12    10 S    /bin/sh run', '   13    12 S    sleep 60',
+      '   14    10 Z    (node)', '   15    10 R    /bin/ps -axo pid=', '   30     1 S    node /repo/fakeAgentCli.mjs acp', '   31     1 S    node /repo/fakeAgentCli.mjs acp',
+      '   40     1 S    unrelated program on a reused pid', '   50     1 S    Electron /repo/out/main/chatBridge.js', ''
+    ].join('\n')
+    expect(leftoverProcesses(table, ids).map((row) => row.pid)).toEqual([12, 13, 30, 50])
+  })
+
+  it('records the leftovers before it ends the process, and only once quit fired', () => {
+    const order = [], written = [], listeners = {}
+    const run = (table) => ({ app: { on: (event, listener) => { listeners[event] = listener } }, process: { pid: 10, env: {}, reallyExit: (code) => order.push(`end ${code}`) },
+      run: () => table, fs: { existsSync: () => false, appendFileSync: (_file, text) => { order.push('record'); written.push(JSON.parse(text)) } } })
+    // The app runs its source, where the helper is a global beside it.
+    new Function('leftoverProcesses', `return ${endAtQuit.toString()}`)(leftoverProcesses)(run({ status: 0, stdout: ' 12 10 S node leak.js' }), { file: 'f', fixture: 'x.mjs', bridge: 'b.js' })
+    expect(order).toEqual([])
+    listeners.quit({}, 0)
+    expect(order).toEqual(['record', 'end 0'])
+    expect(written[0]).toMatchObject({ forced: true, pid: 10, code: 0, leftovers: [{ pid: 12 }] })
+    endAtQuit(run({ status: 1, stderr: 'no ps' }), { file: 'f', fixture: 'x.mjs', bridge: 'b.js' })
+    listeners.quit({}, 0)
+    expect(written[1]).toMatchObject({ error: expect.stringContaining('no ps') })
+    expect(written[1]).not.toHaveProperty('leftovers')
+  })
+})
+
+describe('antigravity steps (DM-1413)', () => {
+  const STEPS = ['antigravity-chat']
+
+  it('runs them with --agent antigravity, or when named, and never by default', () => {
+    expect(parseArgs(['--out', 'x', '--agent', 'antigravity'])).toMatchObject({ agent: 'antigravity', keys: ['ready', ...STEPS] })
+    expect(parseArgs(['--out', 'x', '--steps', 'antigravity-chat'])).toMatchObject({ agent: 'antigravity', keys: ['ready', 'antigravity-chat'] })
+    for (const agent of ['claude', 'omp', 'codex']) expect(parseArgs(['--out', 'x', '--agent', agent]).keys.filter((key) => key.startsWith('antigravity-'))).toEqual([])
+  })
+
+  it('refuses an unknown step, another fake\'s step and an antigravity step under another agent', () => {
+    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'antigravity-nope'])).toThrow('Unknown step(s) antigravity-nope')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'antigravity', '--steps', 'stream'])).toThrow(`--agent antigravity runs only ready, ${STEPS.join(', ')}; stream drive another fake.`)
+    for (const agent of ['claude', 'omp']) expect(() => parseArgs(['--out', 'x', '--agent', agent, '--steps', 'antigravity-chat'])).toThrow('antigravity-chat drive the antigravity fake: use --agent antigravity.')
+  })
+
+  it('reads the fake agy\'s frames and launches, past the fake Skitarii\'s own controls', () => {
+    const controls = [
+      { pid: 1, at: 1, type: 'set_model', busy: false },
+      { pid: 2, at: 2, frame: { id: 3, method: 'session/prompt', params: { sessionId: 's' } } },
+      { pid: 2, at: 3, frame: { id: 102, result: { outcome: { outcome: 'cancelled' } } } }
+    ].map((entry) => JSON.stringify(entry)).join('\n')
+    expect(acpFrames(controls, 'session/prompt')).toEqual([{ pid: 2, at: 2, params: { sessionId: 's' } }])
+    expect(acpAnswers(controls)).toEqual([{ pid: 2, id: 102, result: { outcome: { outcome: 'cancelled' } } }])
+    const launch = (mode, persona, pid) => ({ mode, persona, pid, at: pid, argv: [], grantHash: null })
+    const log = [launch('acp', 'antigravity', 1), launch('tui', 'omp', 2), launch('auth', 'antigravity', 3), launch('tui', 'antigravity', 4)].map((entry) => JSON.stringify(entry)).join('\n')
+    const { gui, terminal } = antigravityLaunches(log)
+    expect([gui.map((entry) => entry.pid), terminal.map((entry) => entry.pid)]).toEqual([[1], [4]])
   })
 })
 
@@ -470,7 +547,7 @@ describe('wrapperSource while desktop control is on (DM-1168)', () => {
     const [overlay, appWindow] = [window('Dark Mechanicus desktop control'), window('Dark Mechanicus')]
     const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
     const fakeRequire = (name) => (name === 'electron' ? { app, BrowserWindow: { getAllWindows: () => [overlay, appWindow] } } : {})
-    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
+    new Function('require', 'process', wrapperSource({ repo: 'r', main: 'm', home: 'h', platform: 'win32' }))(fakeRequire, { on: (event, listener) => { listeners[event] = listener } })
     listeners.message({ type: 'resize', width: 1440, height: 900 })
     listeners.message('minimize')
     listeners.message({ type: 'move', x: 473, y: 356 })
@@ -885,8 +962,8 @@ describe('parseArgs', () => {
       'desktop-enable, desktop-drive, desktop-injected-esc, desktop-lock, desktop-stop, desktop-failclosed, desktop-overlay-lost, desktop-single-owner, ' +
       'desktop-untrack, desktop-quit, desktop-restart-off, desktop-crash'
     expect(() => parseArgs(['--out', 'x', '--agent', 'omp', '--steps', 'ready,stream'])).toThrow(`--agent omp runs only ${ompSteps}; stream drive the claude fake.`)
-    expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, not cursor.')
-    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, not nothing.')
+    expect(() => parseArgs(['--out', 'x', '--agent', 'cursor'])).toThrow('--agent takes claude, omp, codex, antigravity, not cursor.')
+    expect(() => parseArgs(['--out', 'x', '--agent'])).toThrow('--agent takes claude, omp, codex, antigravity, not nothing.')
   })
 
   it('runs the polish steps only when named, in the order given, after ready; claude only but polish-multiquestion', () => {
