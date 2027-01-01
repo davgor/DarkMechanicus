@@ -15,6 +15,7 @@ import { BROWSER_CHANNELS, browserStateSchema, type BrowserApi } from '../shared
 import type { AgentDownloadProgress, DmApi } from '../shared/desktop/api'
 import type { CrossRepoCorrectionsApi } from '../shared/desktop/crossRepoCorrections'
 import { SETTINGS_CHANNELS, type SettingsApi } from '../shared/desktop/notificationSettings'
+import { FIRST_LAUNCH_CHANNELS, type FirstLaunchApi } from '../shared/desktop/firstLaunch'
 import { NOTIFICATION_CHANNELS, navigateTargetSchema, type NotificationsApi } from '../shared/desktop/notifications'
 import type { SourceCheckoutApi } from '../shared/desktop/sourceCheckout'
 import { GIT_PROGRESS_CHANNEL, type GitApi, type GitProgressEvent } from '../shared/git/api'
@@ -230,6 +231,12 @@ const settings: SettingsApi = {
   setAppearance: (next) => ipcRenderer.invoke(SETTINGS_CHANNELS.setAppearance, next)
 }
 
+/** The first-launch record: main decides it once; the renderer reads it and records the wizard's finish. */
+const firstLaunch: FirstLaunchApi = {
+  get: () => ipcRenderer.invoke(FIRST_LAUNCH_CHANNELS.get),
+  finish: (state) => ipcRenderer.invoke(FIRST_LAUNCH_CHANNELS.finish, state)
+}
+
 /** OS notifications: `raise` sends ids only (main reads every title); a navigate push that is not a valid target is dropped. */
 const notifications: NotificationsApi = {
   raise: (request) => ipcRenderer.invoke(NOTIFICATION_CHANNELS.raise, request),
@@ -287,6 +294,7 @@ const dm: DmApi = {
   sourceCheckout,
   crossRepoCorrections,
   settings,
+  firstLaunch,
   listFolders: () => ipcRenderer.invoke('dm:listFolders'),
   onFoldersChanged: (receive) => {
     const handler = (): void => receive()

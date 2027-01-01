@@ -11,6 +11,7 @@ import { idleCults } from './idleCults'
 import { FakeAgentChat } from './fakeAgentChat'
 import { FakeBrowser } from './fakeBrowser'
 import { FakeSettings } from './fakeSettings'
+import { FakeFirstLaunch } from './fakeFirstLaunch'
 import { FakeNotifications } from './fakeNotifications'
 import { projectView } from '../epic/__mocks__/fixtures'
 import type { Deferred } from './deferred'
@@ -78,6 +79,7 @@ export class FakeDm implements DmApi {
   recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
+  firstLaunch = new FakeFirstLaunch()
   notifications = new FakeNotifications()
   folders: TrackedFolderView[] = []
   pickQueue: FolderPickResult[] = []

@@ -11,6 +11,8 @@ export type MainView =
   /** `what` is what is still being fetched, so the view can say so. */
   | { kind: 'loading'; what: LoadingWhat }
   | { kind: 'welcome' }
+  /** The first-launch wizard, shown while the profile's record is pending or was reopened. */
+  | { kind: 'first-launch' }
   | { kind: 'unavailable'; folder: TrackedFolderView }
   /** The folder's page: its Source control or Epics tab. */
   | { kind: 'folder'; folder: TrackedFolderView; tab: FolderTab }
@@ -58,6 +60,8 @@ interface ViewInput {
   projectless?: readonly ChatRecord[] | null
   /** The folder's remembered tab; Source control when absent. */
   folderTab?: FolderTab
+  /** The first-launch wizard is due: the profile's record is pending, or the wizard was reopened. */
+  firstLaunch?: boolean
 }
 
 /** The agents screen the selection asks for, or null when the folder view applies (also for an agent or a project-less chat that is gone). */
@@ -102,6 +106,9 @@ export function chooseView(input: ViewInput): MainView {
   const agentView = chooseAgentView(input.agentPane, input.agents ?? null, input.projectless ?? null)
   if (agentView !== null) {
     return agentView
+  }
+  if (input.firstLaunch) {
+    return { kind: 'first-launch' }
   }
   if (folder === null) {
     return { kind: 'welcome' }

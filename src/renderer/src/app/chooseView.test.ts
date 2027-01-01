@@ -10,6 +10,8 @@ const missing = folderView({ available: false })
 const CASES: [string, Parameters<typeof chooseView>[0], MainView][] = [
   ['folders are still loading', { loaded: false, folder: ready, epicId: null }, { kind: 'loading', what: 'folders' }],
   ['no folder is selected', { loaded: true, folder: null, epicId: null }, { kind: 'welcome' }],
+  ['the first launch is pending, so the wizard shows before the welcome screen', { loaded: true, folder: null, epicId: null, firstLaunch: true }, { kind: 'first-launch' }],
+  ['the first launch is not due, so the folder view shows', { loaded: true, folder: ready, epicId: null, firstLaunch: false }, { kind: 'folder', folder: ready, tab: 'source' }],
   ['the folder is gone', { loaded: true, folder: missing, epicId: null }, { kind: 'unavailable', folder: missing }],
   ['the folder is not initialized', { loaded: true, folder: setup, epicId: null }, { kind: 'folder', folder: setup, tab: 'source' }],
   ['an epic is selected', { loaded: true, folder: ready, epicId: 'ep_1' }, { kind: 'epic', folder: ready, epicId: 'ep_1' }],
