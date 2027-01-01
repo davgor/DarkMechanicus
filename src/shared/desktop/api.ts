@@ -18,6 +18,7 @@ import type { CrossRepoCorrectionsApi } from './crossRepoCorrections'
 import type { ForgeSetupApi } from './forgeSetup'
 import type { ForgeApi, ForgeWorld } from './forgeWorld'
 import type { SettingsApi } from './notificationSettings'
+import type { FirstLaunchApi } from './firstLaunch'
 import type { NotificationsApi } from './notifications'
 import type { SourceCheckoutApi } from './sourceCheckout'
 
@@ -299,6 +300,8 @@ export interface DmApi {
   crossRepoCorrections: CrossRepoCorrectionsApi
   /** The "Notifications & approvals" settings main owns: the `settings:*Notifications` channels. */
   settings: SettingsApi
+  /** The first-launch record: the `firstLaunch:*` channels. */
+  firstLaunch: FirstLaunchApi
   listFolders(): Promise<TrackedFolderView[]>
   onFoldersChanged?(receive: () => void): () => void
   pickFolder(mode?: 'forge-world'): Promise<FolderPickResult>

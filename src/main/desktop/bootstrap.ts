@@ -121,6 +121,7 @@ import { inspectExecutable, runProcess } from './agentProbeNode'
 import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
 import { createAppSettings, type AppSettings } from './appSettings'
+import { createFirstLaunch, registerFirstLaunchIpc } from './firstLaunch'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
 import { importLegacyAgents } from './agentRegistryImport'
 import { previewBoardRemoval, removeBoardFiles } from './boardRemovalFiles'
@@ -1790,6 +1791,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
   startSettings(ipc, settings)
+  registerFirstLaunchIpc(ipc, createFirstLaunch({ db: appDb, folders: registry, agents, logger }))
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
