@@ -27,6 +27,7 @@
   --sidebar: #1c1816;
   --code-bg: #100d0c;
   --overlay: rgba(9, 7, 6, 0.72);
+  --hover-wash: rgba(236, 230, 218, 0.04);
 
   /* Lines */
   --line: #3d332d;
@@ -159,6 +160,128 @@
   --radius: 8px;
 
   font-family: var(--font-sans);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces: warm paper, the light theme's counterpart to the gunmetal hue */
+  --bg: #f4f0e8;
+  --bg-canvas: #ede7db;
+  --panel: #fbf9f4;
+  --panel-2: #f2ede3;
+  --panel-3: #e9e2d4;
+  --sidebar: #ece6da;
+  --code-bg: #faf7f1;
+  --overlay: rgba(9, 7, 6, 0.5);
+  --hover-wash: rgba(31, 26, 22, 0.05);
+
+  /* Lines */
+  --line: #d3c9b8;
+  --line-soft: #e4ddcf;
+  --line-strong: #a69b8a;
+
+  /* Text; the display ink is a brass-brown so titles stay warm */
+  --ink: #1f1a16;
+  --ink-display: #5a3410;
+  --ink-2: #3d342c;
+  --ink-soft: #5a5046;
+  --muted: #6b6056;
+  --faint: #857a6d;
+
+  /* Crimson primary accent: a deeper fill and a lit rim for lines */
+  --primary: #9e1419;
+  --primary-hover: #7f1015;
+  --primary-ink: #fff5f0;
+  --primary-soft: rgba(158, 20, 25, 0.14);
+  --ring: #c0282d;
+
+  /* Brass secondary accent, darkened so it reads as text on paper */
+  --accent: #8a5a1a;
+  --accent-hover: #6e4712;
+  --accent-ink: #fffaf0;
+  --accent-soft: rgba(138, 90, 26, 0.14);
+
+  /* Lens green: brand glow and the running state */
+  --lens: #3d6b00;
+
+  /* Techmarine role colour, darkened for text on paper */
+  --role-techmarine: #a3401c;
+
+  /* Antics scene tokens keep the dark scene's values */
+  --antics-bubble: #2e2419;
+
+  /* Glass over paper: frosted light panels over the brass and crimson glows */
+  --glass-bg: rgba(251, 249, 244, 0.72);
+  --glass-bg-strong: rgba(244, 240, 232, 0.92);
+  --glass-bg-pane: rgba(244, 240, 232, 0.6);
+  --glass-bg-pane-antics: rgba(21, 18, 17, 0.86);
+  --glass-edge: rgba(90, 52, 16, 0.14);
+  --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --glow-brass: rgba(138, 90, 26, 0.18);
+  --glow-crimson: rgba(158, 20, 25, 0.12);
+  --agent-backdrop:
+    radial-gradient(ellipse 75% 85% at 85% 0%, var(--glow-brass), transparent 70%),
+    radial-gradient(ellipse 70% 85% at 0% 100%, var(--glow-crimson), transparent 70%),
+    var(--bg);
+
+  /* State colors, deepened to hold 4.5:1 as labels on paper */
+  --st-accepted: #0d7a62;
+  --st-review: #6535b8;
+  --st-running: #3d6b00;
+  --st-ready: #1f5fbf;
+  --st-waiting: #6b6056;
+  --st-failed: #b0264d;
+  --st-blocked: #9a4a10;
+  --attention: #86207a;
+  --danger: #b8284a;
+  --danger-ink: #fff5f7;
+  --btn-danger-hover: #9a1f3b;
+  --tone-ok: #1d6b55;
+  --tone-edited: #8a5a1a;
+  --desktop-badge-border: #f2a6a6;
+  --desktop-badge-bg: #ffd6d6;
+  --desktop-badge-ink: #6b0a14;
+  --desktop-lock: #b3261e;
+
+  /* Plan graph */
+  --edge: #6f6259;
+  --edge-waiting: #8c8072;
+  --node-bg: #fdfbf7;
+
+  /* Chat terminals keep the dark ANSI palette: terminals following the theme is out of scope */
+  --term-black: #2c2520;
+  --term-red: #e0574f;
+  --term-green: #84c20a;
+  --term-yellow: #d69b4a;
+  --term-blue: #6aa7ff;
+  --term-magenta: #c78bd8;
+  --term-cyan: #4cc7a8;
+  --term-white: #c9c1b2;
+  --term-bright-black: #797165;
+  --term-bright-red: #f07068;
+  --term-bright-green: #a5dc3a;
+  --term-bright-yellow: #f2d7ae;
+  --term-bright-blue: #93c0ff;
+  --term-bright-magenta: #e0a8ee;
+  --term-bright-cyan: #84d6be;
+  --term-bright-white: #f5f0e6;
+
+  /* Diff view: tinted lines with ink that holds 4.5:1 on each tint */
+  --diff-add-bg: #e2f4e6;
+  --diff-add-ink: #1c5f34;
+  --diff-del-bg: #fbe4e9;
+  --diff-del-ink: #8a1f3a;
+  --diff-hunk-bg: #ebe5f2;
+  --diff-gutter-ink: #6b6056;
+
+  /* Cult chamber and Shrine keep the dark theatre's values */
+  --chamber-spark: #ffd27a;
+  --chamber-spark-glow: #ff9b2e;
+  --chamber-shade: #000;
+  --chamber-stasis-edge: #9fc4e0;
+  --chamber-stasis-ink: #cfe6f5;
+  --shrine-canvas: #fff;
 }
 
 * {
@@ -1193,7 +1316,7 @@ textarea.input {
 }
 
 .folder-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .folder-chevron {
@@ -1272,7 +1395,7 @@ textarea.input {
 }
 
 .status-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .buckets {
@@ -1301,7 +1424,7 @@ textarea.input {
 
 .bucket-header:hover,
 .agents-toggle:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .bucket-header .icon,
@@ -1339,7 +1462,7 @@ textarea.input {
 }
 
 .epic-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 /* The active row: a crimson wash with a 2px lit-crimson bar on its leading edge. It follows the
@@ -1641,7 +1764,7 @@ textarea.input {
 }
 
 .chat-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .chat-row-main {
@@ -1850,7 +1973,7 @@ textarea.input {
 }
 
 .agent-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .agent-row .icon {
@@ -1885,7 +2008,7 @@ textarea.input {
 }
 
 .agent-chats-toggle:hover {
-  background: rgba(236, 230, 218, 0.06);
+  background: var(--hover-wash);
   color: var(--ink);
 }
 
