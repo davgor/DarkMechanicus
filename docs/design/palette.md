@@ -489,3 +489,4 @@ The ticket's pair is "on `--panel`". The other two columns are where the labels 
 5. **Awaiting checkpoint (`--attention`) becomes orchid** `#e889d0`, so "needs a person" stands apart from failed. *Alternative:* keep salmon, which sits on the crimson hue.
 6. **Two crimsons:** the deep hood tone `#b51a1f` for fills (hover brightens to `#c51e21`), and the lit rim `#ea4134` for the focus ring and other lines, so they meet 3:1.
 7. **Surfaces take the gunmetal hue** (a subtle warm shift, contrast unchanged). *Alternative:* keep today's surfaces exactly.
+8. **The app is no longer dark-only.** `:root[data-theme='light']` in `styles.css` is a second full token set (section 3, "Light theme"), held to the same 5.1–5.5 pairs by `theme.contrast.test.ts`. Theme choice and custom themes stay out of scope; terminal ANSI, the Antics, Shrine and Cult chamber scene tokens keep one value in both themes.
