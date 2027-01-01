@@ -40,7 +40,7 @@
 .forge-steps code { display: block; }
 .forge-provenance, .forge-notes, .forge-error, .forge-steps { overflow-wrap: anywhere; }
 .forge-notes, .forge-steps p { white-space: pre-wrap; }
-.forge-error { color: var(--danger); margin: 0; }
+.forge-error { color: var(--danger-text); margin: 0; }
 
 .forge-member-source { display: flex; flex-direction: column; min-height: 100%; height: 100%; }
 .forge-member-source > .source-view { flex: 1 0 19rem; height: auto; }

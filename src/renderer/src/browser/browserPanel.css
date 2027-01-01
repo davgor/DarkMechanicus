@@ -129,7 +129,7 @@
 }
 
 .bp-badge-stopped {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .bp-switch {
@@ -148,7 +148,7 @@
 
 .bp-error {
   margin: 0;
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 12px;
 }
 

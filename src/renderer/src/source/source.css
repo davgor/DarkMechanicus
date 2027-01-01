@@ -802,7 +802,7 @@
 }
 
 .pr-failure {
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 12px;
 }
 
@@ -829,7 +829,7 @@
 }
 
 .branch-name-invalid {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .branch-base {

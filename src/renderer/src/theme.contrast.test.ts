@@ -120,18 +120,23 @@ function describeCheck({ fg, bg, tint }: ContrastCheck): string {
   return tint === undefined ? `${fg} on ${below}` : `${fg} in its ${Math.round(tint * 100)}% tint over ${below}`
 }
 
-/** Measures one check against the tokens; returns why it fails, or undefined when it passes. */
-function checkFailure(tokens: Record<string, string>, check: ContrastCheck): string | undefined {
-  const name = describeCheck(check)
+/** The contrast ratio of one check against the tokens, or why it cannot be measured. */
+function checkRatio(tokens: Record<string, string>, check: ContrastCheck): number | string {
   const missing = [check.fg, ...check.bg].find((token) => parseColor(tokens[token]) === undefined)
-  if (missing) return `${name}: ${missing} is not a color token`
+  if (missing) return `${missing} is not a color token`
   const [surface, ...layers] = check.bg.map((token) => parseColor(tokens[token]) as Rgba)
-  if (surface.a !== 1) return `${name}: ${check.bg[0]} is translucent; name the surface under it`
+  if (surface.a !== 1) return `${check.bg[0]} is translucent; name the surface under it`
   const fg = parseColor(tokens[check.fg]) as Rgba
   const ground = layers.reduce((below, layer) => over(layer, below), surface)
   const tinted = check.tint === undefined ? ground : over({ ...fg, a: check.tint }, ground)
-  const ratio = contrastRatio(over(fg, tinted), tinted)
-  return ratio >= check.min ? undefined : `${name}: ${ratio.toFixed(2)} (needs ${check.min})`
+  return contrastRatio(over(fg, tinted), tinted)
+}
+
+/** Measures one check against the tokens; returns why it fails, or undefined when it passes. */
+function checkFailure(tokens: Record<string, string>, check: ContrastCheck): string | undefined {
+  const ratio = checkRatio(tokens, check)
+  if (typeof ratio === 'string') return `${describeCheck(check)}: ${ratio}`
+  return ratio >= check.min ? undefined : `${describeCheck(check)}: ${ratio.toFixed(2)} (needs ${check.min})`
 }
 
 /** Every check the tokens fail, in order. */
@@ -187,6 +192,40 @@ const PALETTE_CHECKS: ContrastCheck[] = [
   { fg: '--diff-add-ink', bg: ['--diff-add-bg'], min: BODY },
   { fg: '--diff-del-ink', bg: ['--diff-del-bg'], min: BODY }
 ]
+
+/** Solid black as a pseudo-token: no pixel of the Antics art is darker, so a light tint that passes over it always passes. */
+const BLACK_ART = '--black-art'
+const ANSI_COLORS = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
+const ANSI_TOKENS = [...ANSI_COLORS.map((name) => `--term-${name}`), ...ANSI_COLORS.map((name) => `--term-bright-${name}`)]
+
+/** The text pairs only the light theme has to prove here: sceneContrast.test.ts and styles.test.ts measure the dark glass. */
+const LIGHT_CHECKS: ContrastCheck[] = [
+  // Danger text, which the light theme splits from the pale danger fill.
+  ...TEXT_SURFACES.map((surface) => ({ fg: '--danger-text', bg: [surface], min: BODY })),
+  // Antics: the panes and menus over the scene, and the speech bubble in it.
+  ...['--glass-bg-pane-antics', '--glass-bg-strong'].flatMap((tint) =>
+    ['--ink', '--muted', '--accent'].map((fg) => ({ fg, bg: [BLACK_ART, tint], min: BODY }))
+  ),
+  ...['--ink', '--muted'].map((fg) => ({ fg, bg: ['--antics-bubble'], min: BODY })),
+  // The gradient backdrop: each glass tint where both glows overlap at full strength.
+  ...['--glass-bg', '--glass-bg-pane'].flatMap((tint) =>
+    ['--ink', '--muted'].map((fg) => ({ fg, bg: ['--bg', '--glow-crimson', '--glow-brass', tint], min: BODY }))
+  ),
+  // Chat terminals: every ANSI color as text on the terminal's background.
+  ...ANSI_TOKENS.map((fg) => ({ fg, bg: ['--code-bg'], min: BODY }))
+]
+
+/** The rows of the light contrast tables (section 5.7) of the palette doc, as `[pair, min, ratio]`. */
+function lightDocRatios(markdown: string): string[][] {
+  const start = markdown.search(/^### 5\.7 /m)
+  const end = markdown.search(/^## 6\. /m)
+  if (start < 0 || end < start) throw new Error('the palette doc has no section 5.7 light contrast table')
+  return [...markdown.slice(start, end).matchAll(/^\| (`--[^|]+) \| ([\d.]+) \| ([\d.]+) \|$/gm)].map(([, pair, min, ratio]) => [
+    pair.replaceAll('`', ''),
+    min,
+    ratio
+  ])
+}
 
 const color = (value: string): Rgba => parseColor(value) as Rgba
 
@@ -260,7 +299,7 @@ describe('the Mechanicus palette in styles.css', () => {
 })
 
 describe('the light theme in styles.css', () => {
-  const light = rootTokens(STYLES, LIGHT_BLOCK)
+  const light: Record<string, string> = { ...rootTokens(STYLES, LIGHT_BLOCK), [BLACK_ART]: '#000000' }
 
   it('overrides every color token of the dark :root block, and no other', () => {
     expect(Object.keys(colorTokens(STYLES, LIGHT_BLOCK)).sort()).toEqual(Object.keys(colorTokens(STYLES)).sort())
@@ -276,6 +315,43 @@ describe('the light theme in styles.css', () => {
 
   it('fails a light focus ring set to the light panel it sits on', () => {
     expect(contrastFailures({ ...light, '--ring': light['--panel'] }, PALETTE_CHECKS)).toContain('--ring on --panel: 1.00 (needs 3)')
+  })
+
+  it('fails a light --muted below 4.5:1, naming every surface it misses', () => {
+    expect(contrastFailures({ ...light, '--muted': '#857a6d' }, PALETTE_CHECKS)).toEqual([
+      '--muted on --bg: 3.69 (needs 4.5)',
+      '--muted on --panel: 3.99 (needs 4.5)',
+      '--muted on --panel-2: 3.60 (needs 4.5)',
+      '--muted on --sidebar: 3.38 (needs 4.5)'
+    ])
+  })
+
+  it('keeps danger text, the Antics pane and bubble, the glass and every ANSI color at 4.5:1', () => {
+    expect(contrastFailures(light, LIGHT_CHECKS)).toEqual([])
+  })
+
+  it('fails when the Antics surfaces or the ANSI colors keep their dark values', () => {
+    const dark = rootTokens(STYLES)
+    const kept = ['--glass-bg-pane-antics', '--antics-bubble', ...ANSI_TOKENS].map((name) => [name, dark[name]])
+    const failures = contrastFailures({ ...light, ...Object.fromEntries(kept) }, LIGHT_CHECKS)
+    expect(failures).toEqual(
+      expect.arrayContaining([
+        '--ink on --antics-bubble: 1.14 (needs 4.5)',
+        '--muted on --antics-bubble: 2.48 (needs 4.5)',
+        '--term-red on --code-bg: 3.48 (needs 4.5)',
+        '--term-bright-white on --code-bg: 1.06 (needs 4.5)'
+      ])
+    )
+    expect(failures.filter((failure) => failure.includes('on --glass-bg-pane-antics over'))).toHaveLength(3)
+  })
+
+  it('lists the ratio of every light pair in section 5.7 of the palette doc', () => {
+    const measured = [...PALETTE_CHECKS, ...LIGHT_CHECKS].map((check) => [
+      describeCheck(check),
+      String(check.min),
+      Number(checkRatio(light, check)).toFixed(2)
+    ])
+    expect(lightDocRatios(PALETTE_DOC)).toEqual(measured)
   })
 })
 

@@ -6,7 +6,7 @@
 
 **Rendering:** the app forces Chromium's sRGB colour profile (`applyColorProfile` in `src/main/windowPolicy.ts`, called from `src/main/index.ts` before ready), so the hex values here are rendered as exact sRGB on every display instead of being colour-managed to the display's ICC profile. Evidence: [`docs/verification/DM-447/notes.md`](../verification/DM-447/notes.md).
 
-**Unchanged:** the dark-only theme, IBM Plex Sans / Mono / Serif, and the current layout. This doc only sets token values and roles.
+**Unchanged:** IBM Plex Sans / Mono / Serif, and the current layout. This doc only sets token values and roles. The Mechanicus palette is the default theme; section 3 "Light theme" and section 5.7 cover the light one.
 
 ## At a glance
 
@@ -86,7 +86,8 @@ Tokens marked (DM-3) were added by the token-consolidation ticket for colors tha
 | `--code-bg` | `#0f0e0b` | `#100d0c` | Code blocks, inputs |
 | `--overlay` | `rgba(8, 7, 5, 0.72)` | `rgba(9, 7, 6, 0.72)` | Dialog backdrop |
 | `--node-bg` (DM-3) | `#1d1a16` | `#1e1917` | Plan graph node cards |
-| `--hover-wash` (DM-1357) | — | `rgba(236, 230, 218, 0.04)` | Hover and selection wash over surfaces (dark); the light theme sets its own |
+| `--hover-wash` (DM-1357) | — | `rgba(236, 230, 218, 0.04)` | Hover and selection wash over surfaces: `--ink` at 4% |
+| `--hover-wash-strong` (DM-1357) | — | `rgba(236, 230, 218, 0.06)` | Hover wash of the small chat-list toggle: `--ink` at 6% |
 
 ### Lines
 
@@ -155,9 +156,10 @@ The Techmarine (the tooling repair chat `recover_tooling` starts) wears this lit
 | `--st-failed` | `#e06a5a` | `#ef6b8f` | Failed, rejected (signal rose) |
 | `--st-blocked` | `#d4855a` | `#e5793f` | Blocked, needs reconciliation, lease expired, paused run |
 | `--attention` | `#f08e78` | `#e889d0` | Awaiting checkpoint (orchid); also form and snippet errors today |
-| `--danger` | `#c4503c` | `#e5547c` | Destructive button fill (light rose) |
+| `--danger` | `#c4503c` | `#e5547c` | Destructive button fill only (light rose) |
 | `--danger-ink` | `#fff4f0` | `#350000` | Text on the danger fill (hood shadow) |
 | `--btn-danger-hover` (DM-3) | `#d4604c` | `#f07894` | Destructive button hover fill |
+| `--danger-text` (DM-1357) | — | `#e5547c` | Error text and thin error lines on a surface; the same rose as `--danger` here |
 | `--tone-ok` (DM-3) | `#86cfab` | `#84d6be` | Success text (`.tone-ok`), a lighter tint of the new accepted |
 
 ### Chat terminals (DM-324)
@@ -210,8 +212,6 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 | `--glow-brass` (new) | — | `rgba(214, 155, 74, 0.28)` | Backdrop glow: `--accent` at 28% |
 | `--glow-crimson` (new) | — | `rgba(181, 26, 31, 0.3)` | Backdrop glow: `--primary` at 30% |
 
-`rgba(236, 230, 218, 0.04)` (the sidebar row hover wash, `--ink` at 4%) is not a hex literal. `--ink` keeps its value, so it can stay as it is.
-
 ### Antics speech bubble (DM-1085)
 
 The fill of an Antics dooder's speech bubble (`.antics-bubble`, `antics/anticsStage.css`), drawn in the scene behind the panes' glass (DM-1211) with `--ink` text, a `--line-strong` edge and a tail. Opaque and a shade browner than `--panel-3`, so a bubble belongs to the scene rather than reading as a menu. `--ink` on it is 12.22:1. It is the bubble fill in the Antics contrast set (`node scripts/antics/check-atlas.mjs --contrast-set`), which holds `--glass-bg-pane-antics` over it.
@@ -253,7 +253,12 @@ The light red of desktop control: the Skitarii chat header's "Desktop control on
 
 ### Light theme (DM-1357)
 
-The light theme (`:root[data-theme='light']` in `styles.css`) overrides every color token above with the values below. Its contrast is held to the same pairs as the dark theme in section 5. The Mechanicus `:root` values above are unchanged.
+The light theme (`:root[data-theme='light']` in `styles.css`) overrides every color token above with the values below. The roles of section 2 and the rules of section 4 stay the same, and its contrast is held to the same pairs as the dark theme (section 5.7). The Mechanicus values above are unchanged.
+
+- **Danger keeps its polarity:** the destructive button is dark ink on a pale rose (`--danger`), beside the light-on-deep-crimson primary button. That rose is too pale to read as text on paper, so error text uses `--danger-text`.
+- **Antics:** the scene's art is the same in both themes, so the light pane tint (`--glass-bg-pane-antics`) and the light menu tint (`--glass-bg-strong`) are `--bg` at 94%, the lowest two-decimal alpha that keeps `--ink`, `--muted` and `--accent` at 4.5:1 even over solid black. The speech bubble (`--antics-bubble`) is warm paper.
+- **Chat terminals:** every ANSI color, white and bright white included, reads at 4.5:1 or more on the light `--code-bg`, because a CLI prints them as text on the terminal's own background.
+- The Cult chamber and Shrine tokens keep one value in both themes: they light a scene or back a published page, and carry no text on an app surface.
 
 | Token | Light |
 |---|---|
@@ -266,6 +271,7 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--code-bg` | `#faf7f1` |
 | `--overlay` | `rgba(9, 7, 6, 0.5)` |
 | `--hover-wash` | `rgba(31, 26, 22, 0.05)` |
+| `--hover-wash-strong` | `rgba(31, 26, 22, 0.08)` |
 | `--line` | `#d3c9b8` |
 | `--line-soft` | `#e4ddcf` |
 | `--line-strong` | `#a69b8a` |
@@ -286,11 +292,11 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--accent-soft` | `rgba(138, 90, 26, 0.14)` |
 | `--lens` | `#3d6b00` |
 | `--role-techmarine` | `#a3401c` |
-| `--antics-bubble` | `#2e2419` |
+| `--antics-bubble` | `#f3e8d3` |
 | `--glass-bg` | `rgba(251, 249, 244, 0.72)` |
-| `--glass-bg-strong` | `rgba(244, 240, 232, 0.92)` |
+| `--glass-bg-strong` | `rgba(244, 240, 232, 0.94)` |
 | `--glass-bg-pane` | `rgba(244, 240, 232, 0.6)` |
-| `--glass-bg-pane-antics` | `rgba(21, 18, 17, 0.86)` |
+| `--glass-bg-pane-antics` | `rgba(244, 240, 232, 0.94)` |
 | `--glass-edge` | `rgba(90, 52, 16, 0.14)` |
 | `--glow-brass` | `rgba(138, 90, 26, 0.18)` |
 | `--glow-crimson` | `rgba(158, 20, 25, 0.12)` |
@@ -302,9 +308,10 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--st-failed` | `#b0264d` |
 | `--st-blocked` | `#9a4a10` |
 | `--attention` | `#86207a` |
-| `--danger` | `#b8284a` |
-| `--danger-ink` | `#fff5f7` |
-| `--btn-danger-hover` | `#9a1f3b` |
+| `--danger` | `#f2a9b8` |
+| `--danger-ink` | `#350000` |
+| `--btn-danger-hover` | `#e88ea2` |
+| `--danger-text` | `#a8233f` |
 | `--tone-ok` | `#1d6b55` |
 | `--tone-edited` | `#8a5a1a` |
 | `--desktop-badge-border` | `#f2a6a6` |
@@ -315,21 +322,21 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--edge-waiting` | `#8c8072` |
 | `--node-bg` | `#fdfbf7` |
 | `--term-black` | `#2c2520` |
-| `--term-red` | `#e0574f` |
-| `--term-green` | `#84c20a` |
-| `--term-yellow` | `#d69b4a` |
-| `--term-blue` | `#6aa7ff` |
-| `--term-magenta` | `#c78bd8` |
-| `--term-cyan` | `#4cc7a8` |
-| `--term-white` | `#c9c1b2` |
-| `--term-bright-black` | `#797165` |
-| `--term-bright-red` | `#f07068` |
-| `--term-bright-green` | `#a5dc3a` |
-| `--term-bright-yellow` | `#f2d7ae` |
-| `--term-bright-blue` | `#93c0ff` |
-| `--term-bright-magenta` | `#e0a8ee` |
-| `--term-bright-cyan` | `#84d6be` |
-| `--term-bright-white` | `#f5f0e6` |
+| `--term-red` | `#b3261e` |
+| `--term-green` | `#3d6b00` |
+| `--term-yellow` | `#8a5a1a` |
+| `--term-blue` | `#1f5fbf` |
+| `--term-magenta` | `#86207a` |
+| `--term-cyan` | `#0b6e58` |
+| `--term-white` | `#5a5046` |
+| `--term-bright-black` | `#6b6056` |
+| `--term-bright-red` | `#c0282d` |
+| `--term-bright-green` | `#4a7a0a` |
+| `--term-bright-yellow` | `#966010` |
+| `--term-bright-blue` | `#2a6ccf` |
+| `--term-bright-magenta` | `#a13a94` |
+| `--term-bright-cyan` | `#137a66` |
+| `--term-bright-white` | `#3d342c` |
 | `--diff-add-bg` | `#e2f4e6` |
 | `--diff-add-ink` | `#1c5f34` |
 | `--diff-del-bg` | `#fbe4e9` |
@@ -398,7 +405,7 @@ Values are rounded to two decimals, and bold marks a failing value. The smallest
 
 **Thresholds:** 4.5:1 for body text and state labels; 3:1 for `--faint` (decorative) and for non-text indicators (`--ring`, edges).
 
-DM-6's guard test should enforce every pair in 5.1–5.5. The pairs in 5.6 are recommended checks.
+`theme.contrast.test.ts` enforces every pair in 5.1–5.5 on both themes, and holds the light ratios in 5.7 to what it computes. The pairs in 5.6 are recommended checks.
 
 ### 5.1 Text on surfaces (min 4.5; `--faint` min 3)
 
@@ -468,6 +475,171 @@ The ticket's pair is "on `--panel`". The other two columns are where the labels 
 | `--faint` on `--code-bg` | 4.5 | **4.02** (fails) | Input placeholder: `--faint` used as text (see section 6) |
 | `--faint` in its pill | 4.5 | **3.13** (fails) | `.pill-later_sprint` label: `--faint` used as text (see section 6) |
 
+### 5.7 Light theme
+
+The light values of section 3 measured by the same method, as the guard computes them. The first five tables are the pairs of 5.1–5.5; the others cover text the light theme repaints. `--black-art` stands for solid black, the darkest the Antics art can be behind a pane; the gradient rows sit where both glows overlap at full strength.
+
+**5.1 Text on surfaces**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--ink` on `--bg` | 4.5 | 15.17 |
+| `--ink` on `--panel` | 4.5 | 16.39 |
+| `--ink` on `--panel-2` | 4.5 | 14.78 |
+| `--ink` on `--sidebar` | 4.5 | 13.88 |
+| `--ink-2` on `--bg` | 4.5 | 10.70 |
+| `--ink-2` on `--panel` | 4.5 | 11.56 |
+| `--ink-2` on `--panel-2` | 4.5 | 10.43 |
+| `--ink-2` on `--sidebar` | 4.5 | 9.79 |
+| `--muted` on `--bg` | 4.5 | 5.38 |
+| `--muted` on `--panel` | 4.5 | 5.81 |
+| `--muted` on `--panel-2` | 4.5 | 5.24 |
+| `--muted` on `--sidebar` | 4.5 | 4.92 |
+| `--ink-soft` on `--bg` | 4.5 | 6.92 |
+| `--ink-soft` on `--panel` | 4.5 | 7.47 |
+| `--ink-soft` on `--panel-2` | 4.5 | 6.74 |
+| `--ink-soft` on `--sidebar` | 4.5 | 6.33 |
+| `--ink-display` on `--bg` | 4.5 | 9.56 |
+| `--ink-display` on `--panel` | 4.5 | 10.32 |
+| `--ink-display` on `--panel-2` | 4.5 | 9.31 |
+| `--ink-display` on `--sidebar` | 4.5 | 8.74 |
+| `--accent` on `--bg` | 4.5 | 5.19 |
+| `--accent` on `--panel` | 4.5 | 5.61 |
+| `--accent` on `--panel-2` | 4.5 | 5.06 |
+| `--accent` on `--sidebar` | 4.5 | 4.75 |
+| `--faint` on `--bg` | 3 | 3.69 |
+| `--faint` on `--panel` | 3 | 3.99 |
+| `--faint` on `--panel-2` | 3 | 3.60 |
+| `--faint` on `--sidebar` | 3 | 3.38 |
+
+**5.2 State labels**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--st-accepted` on `--panel` | 4.5 | 5.90 |
+| `--st-accepted` on `--node-bg` | 4.5 | 6.00 |
+| `--st-accepted` in its 12% tint over `--panel` | 4.5 | 4.96 |
+| `--st-review` on `--panel` | 4.5 | 7.25 |
+| `--st-review` on `--node-bg` | 4.5 | 7.38 |
+| `--st-review` in its 12% tint over `--panel` | 4.5 | 5.99 |
+| `--st-running` on `--panel` | 4.5 | 6.05 |
+| `--st-running` on `--node-bg` | 4.5 | 6.15 |
+| `--st-running` in its 12% tint over `--panel` | 4.5 | 5.10 |
+| `--st-ready` on `--panel` | 4.5 | 5.79 |
+| `--st-ready` on `--node-bg` | 4.5 | 5.89 |
+| `--st-ready` in its 12% tint over `--panel` | 4.5 | 4.87 |
+| `--st-waiting` on `--panel` | 4.5 | 5.81 |
+| `--st-waiting` on `--node-bg` | 4.5 | 5.92 |
+| `--st-waiting` in its 12% tint over `--panel` | 4.5 | 4.94 |
+| `--st-failed` on `--panel` | 4.5 | 6.18 |
+| `--st-failed` on `--node-bg` | 4.5 | 6.29 |
+| `--st-failed` in its 12% tint over `--panel` | 4.5 | 5.10 |
+| `--st-blocked` on `--panel` | 4.5 | 5.94 |
+| `--st-blocked` on `--node-bg` | 4.5 | 6.05 |
+| `--st-blocked` in its 12% tint over `--panel` | 4.5 | 4.99 |
+| `--attention` on `--panel` | 4.5 | 7.98 |
+| `--attention` on `--node-bg` | 4.5 | 8.12 |
+| `--attention` in its 12% tint over `--panel` | 4.5 | 6.51 |
+
+**5.3 Text on fills**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--accent-ink` on `--accent` | 4.5 | 5.67 |
+| `--danger-ink` on `--danger` | 4.5 | 9.68 |
+| `--primary-ink` on `--primary` | 4.5 | 7.62 |
+| `--primary-ink` on `--primary-hover` | 4.5 | 9.85 |
+| `--danger-ink` on `--btn-danger-hover` | 4.5 | 7.66 |
+| `--ink` on `--primary-soft` over `--sidebar` | 4.5 | 10.90 |
+| `--ink` on `--primary-soft` over `--panel` | 4.5 | 12.74 |
+
+**5.4 Crimson ring, non-text**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--ring` on `--bg` | 3 | 5.16 |
+| `--ring` on `--panel` | 3 | 5.57 |
+| `--ring` on `--panel-2` | 3 | 5.02 |
+| `--ring` on `--panel-3` | 3 | 4.55 |
+| `--ring` on `--sidebar` | 3 | 4.72 |
+| `--ring` on `--node-bg` | 3 | 5.67 |
+
+**5.5 Other tones**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--tone-edited` on `--panel` | 4.5 | 5.61 |
+| `--tone-ok` on `--panel` | 4.5 | 6.07 |
+| `--accent` on `--accent-soft` over `--panel` | 4.5 | 4.63 |
+| `--lens` on `--sidebar` | 4.5 | 5.12 |
+
+**Diff view**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--ink` on `--diff-add-bg` | 4.5 | 15.04 |
+| `--ink` on `--diff-del-bg` | 4.5 | 14.27 |
+| `--ink` on `--diff-hunk-bg` | 4.5 | 13.98 |
+| `--ink` on `--code-bg` | 4.5 | 16.13 |
+| `--diff-gutter-ink` on `--diff-add-bg` | 4.5 | 5.34 |
+| `--diff-gutter-ink` on `--diff-del-bg` | 4.5 | 5.06 |
+| `--diff-gutter-ink` on `--diff-hunk-bg` | 4.5 | 4.96 |
+| `--diff-gutter-ink` on `--code-bg` | 4.5 | 5.72 |
+| `--diff-add-ink` on `--diff-add-bg` | 4.5 | 6.70 |
+| `--diff-del-ink` on `--diff-del-bg` | 4.5 | 7.43 |
+
+**Danger text**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--danger-text` on `--bg` | 4.5 | 6.21 |
+| `--danger-text` on `--panel` | 4.5 | 6.70 |
+| `--danger-text` on `--panel-2` | 4.5 | 6.05 |
+| `--danger-text` on `--sidebar` | 4.5 | 5.68 |
+
+**Antics panes, menus and bubble**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--ink` on `--glass-bg-pane-antics` over `--black-art` | 4.5 | 13.30 |
+| `--muted` on `--glass-bg-pane-antics` over `--black-art` | 4.5 | 4.72 |
+| `--accent` on `--glass-bg-pane-antics` over `--black-art` | 4.5 | 4.55 |
+| `--ink` on `--glass-bg-strong` over `--black-art` | 4.5 | 13.30 |
+| `--muted` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.72 |
+| `--accent` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.55 |
+| `--ink` on `--antics-bubble` | 4.5 | 14.20 |
+| `--muted` on `--antics-bubble` | 4.5 | 5.04 |
+
+**Glass over the gradient backdrop**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--ink` on `--glass-bg` over `--glow-brass` over `--glow-crimson` over `--bg` | 4.5 | 14.35 |
+| `--muted` on `--glass-bg` over `--glow-brass` over `--glow-crimson` over `--bg` | 4.5 | 5.09 |
+| `--ink` on `--glass-bg-pane` over `--glow-brass` over `--glow-crimson` over `--bg` | 4.5 | 12.88 |
+| `--muted` on `--glass-bg-pane` over `--glow-brass` over `--glow-crimson` over `--bg` | 4.5 | 4.57 |
+
+**Chat terminals**
+
+| Pair | Min | Light |
+|---|---|---|
+| `--term-black` on `--code-bg` | 4.5 | 14.10 |
+| `--term-red` on `--code-bg` | 4.5 | 6.11 |
+| `--term-green` on `--code-bg` | 4.5 | 5.95 |
+| `--term-yellow` on `--code-bg` | 4.5 | 5.52 |
+| `--term-blue` on `--code-bg` | 4.5 | 5.70 |
+| `--term-magenta` on `--code-bg` | 4.5 | 7.85 |
+| `--term-cyan` on `--code-bg` | 4.5 | 5.80 |
+| `--term-white` on `--code-bg` | 4.5 | 7.35 |
+| `--term-bright-black` on `--code-bg` | 4.5 | 5.72 |
+| `--term-bright-red` on `--code-bg` | 4.5 | 5.48 |
+| `--term-bright-green` on `--code-bg` | 4.5 | 4.81 |
+| `--term-bright-yellow` on `--code-bg` | 4.5 | 4.94 |
+| `--term-bright-blue` on `--code-bg` | 4.5 | 4.74 |
+| `--term-bright-magenta` on `--code-bg` | 4.5 | 5.53 |
+| `--term-bright-cyan` on `--code-bg` | 4.5 | 4.91 |
+| `--term-bright-white` on `--code-bg` | 4.5 | 11.38 |
+
 ## 6. Notes for DM-6, DM-7 and DM-8
 
 - **DM-6:** change values and add the new tokens: `--primary`, `--primary-hover`, `--primary-ink`, `--primary-soft`, `--ring`, `--ink-display` and `--lens`, plus the DM-3 tokens. With the names above, nothing turns crimson yet: every existing rule keeps its role, and brass text stays readable.
@@ -489,4 +661,4 @@ The ticket's pair is "on `--panel`". The other two columns are where the labels 
 5. **Awaiting checkpoint (`--attention`) becomes orchid** `#e889d0`, so "needs a person" stands apart from failed. *Alternative:* keep salmon, which sits on the crimson hue.
 6. **Two crimsons:** the deep hood tone `#b51a1f` for fills (hover brightens to `#c51e21`), and the lit rim `#ea4134` for the focus ring and other lines, so they meet 3:1.
 7. **Surfaces take the gunmetal hue** (a subtle warm shift, contrast unchanged). *Alternative:* keep today's surfaces exactly.
-8. **The app is no longer dark-only.** `:root[data-theme='light']` in `styles.css` is a second full token set (section 3, "Light theme"), held to the same 5.1–5.5 pairs by `theme.contrast.test.ts`. Theme choice and custom themes stay out of scope; terminal ANSI, the Antics, Shrine and Cult chamber scene tokens keep one value in both themes.
+8. **The app is no longer dark-only.** `:root[data-theme='light']` in `styles.css` is a second full token set (section 3, "Light theme"), held to the same 5.1–5.5 pairs by `theme.contrast.test.ts`. Mechanicus stays the default. Only the Antics art and the Shrine and Cult chamber scene tokens keep one value in both themes.

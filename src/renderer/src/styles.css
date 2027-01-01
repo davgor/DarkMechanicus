@@ -1,11 +1,13 @@
 /*
  * Dark Mechanicus — global theme: the Mechanicus palette, sampled from the tech-priest app icon.
  *
- * Dark only. Crimson (the hood) is the primary accent: --primary for fills, --ring for focus and
- * selection lines. Brass (the fittings) is the secondary accent and the only accent used as text.
- * Bone (the cog trim) is the display ink. Gunmetal (the respirator) tints every surface and line.
- * Lens green is kept for the brand glow and the running state. Values and roles come from
- * docs/design/palette.md; theme.contrast.test.ts holds these tokens to that doc and its contrast table.
+ * Two themes, one token block each: the dark Mechanicus palette in the bare :root (the default) and the
+ * light theme in :root[data-theme='light'], which overrides every color token. Roles are the same in both.
+ * Crimson (the hood) is the primary accent: --primary for fills, --ring for focus and selection lines.
+ * Brass (the fittings) is the secondary accent and the only accent used as text. Bone (the cog trim) is
+ * the display ink. Gunmetal (the respirator) tints every surface and line. Lens green is kept for the
+ * brand glow and the running state. Values and roles come from docs/design/palette.md;
+ * theme.contrast.test.ts holds both blocks to that doc and its contrast tables.
  *
  * Tokens first, then generic utilities shared by every view (buttons, pills, cards, dialogs,
  * toasts), then the app shell, sidebar, onboarding and folder home. The epic workspace agent
@@ -28,6 +30,7 @@
   --code-bg: #100d0c;
   --overlay: rgba(9, 7, 6, 0.72);
   --hover-wash: rgba(236, 230, 218, 0.04);
+  --hover-wash-strong: rgba(236, 230, 218, 0.06);
 
   /* Lines */
   --line: #3d332d;
@@ -105,6 +108,8 @@
   --danger: #e5547c;
   --danger-ink: #350000;
   --btn-danger-hover: #f07894;
+  /* The danger rose as text or a thin line on a surface; --danger itself is only ever a button fill. */
+  --danger-text: #e5547c;
   --tone-ok: #84d6be;
   --tone-edited: #e8b86a;
   /* Desktop control on: the header badge's light red (border, fill, ink) and the chat tree's lock on dark ground. */
@@ -175,6 +180,7 @@
   --code-bg: #faf7f1;
   --overlay: rgba(9, 7, 6, 0.5);
   --hover-wash: rgba(31, 26, 22, 0.05);
+  --hover-wash-strong: rgba(31, 26, 22, 0.08);
 
   /* Lines */
   --line: #d3c9b8;
@@ -208,14 +214,16 @@
   /* Techmarine role colour, darkened for text on paper */
   --role-techmarine: #a3401c;
 
-  /* Antics scene tokens keep the dark scene's values */
-  --antics-bubble: #2e2419;
+  /* Antics speech bubble: warm paper a shade browner than the panels, so dark --ink reads on it. */
+  --antics-bubble: #f3e8d3;
 
-  /* Glass over paper: frosted light panels over the brass and crimson glows */
+  /* Glass over paper: frosted light panels over the brass and crimson glows. The Antics scene keeps its own dark art,
+     so the two tints over it are --bg at the lowest two-decimal alpha that keeps --ink, --muted and --accent at 4.5:1
+     even over solid black (theme.contrast.test.ts). */
   --glass-bg: rgba(251, 249, 244, 0.72);
-  --glass-bg-strong: rgba(244, 240, 232, 0.92);
+  --glass-bg-strong: rgba(244, 240, 232, 0.94);
   --glass-bg-pane: rgba(244, 240, 232, 0.6);
-  --glass-bg-pane-antics: rgba(21, 18, 17, 0.86);
+  --glass-bg-pane-antics: rgba(244, 240, 232, 0.94);
   --glass-edge: rgba(90, 52, 16, 0.14);
   --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   --glow-brass: rgba(138, 90, 26, 0.18);
@@ -234,9 +242,11 @@
   --st-failed: #b0264d;
   --st-blocked: #9a4a10;
   --attention: #86207a;
-  --danger: #b8284a;
-  --danger-ink: #fff5f7;
-  --btn-danger-hover: #9a1f3b;
+  /* The danger button keeps its polarity on paper: dark ink on a pale rose, which deepens on hover. */
+  --danger: #f2a9b8;
+  --danger-ink: #350000;
+  --btn-danger-hover: #e88ea2;
+  --danger-text: #a8233f;
   --tone-ok: #1d6b55;
   --tone-edited: #8a5a1a;
   --desktop-badge-border: #f2a6a6;
@@ -249,23 +259,24 @@
   --edge-waiting: #8c8072;
   --node-bg: #fdfbf7;
 
-  /* Chat terminals keep the dark ANSI palette: terminals following the theme is out of scope */
+  /* Chat terminals: each ANSI color at 4.5:1 or more on the light --code-bg, white and bright white included,
+     because a CLI prints them as text on the terminal's own background. */
   --term-black: #2c2520;
-  --term-red: #e0574f;
-  --term-green: #84c20a;
-  --term-yellow: #d69b4a;
-  --term-blue: #6aa7ff;
-  --term-magenta: #c78bd8;
-  --term-cyan: #4cc7a8;
-  --term-white: #c9c1b2;
-  --term-bright-black: #797165;
-  --term-bright-red: #f07068;
-  --term-bright-green: #a5dc3a;
-  --term-bright-yellow: #f2d7ae;
-  --term-bright-blue: #93c0ff;
-  --term-bright-magenta: #e0a8ee;
-  --term-bright-cyan: #84d6be;
-  --term-bright-white: #f5f0e6;
+  --term-red: #b3261e;
+  --term-green: #3d6b00;
+  --term-yellow: #8a5a1a;
+  --term-blue: #1f5fbf;
+  --term-magenta: #86207a;
+  --term-cyan: #0b6e58;
+  --term-white: #5a5046;
+  --term-bright-black: #6b6056;
+  --term-bright-red: #c0282d;
+  --term-bright-green: #4a7a0a;
+  --term-bright-yellow: #966010;
+  --term-bright-blue: #2a6ccf;
+  --term-bright-magenta: #a13a94;
+  --term-bright-cyan: #137a66;
+  --term-bright-white: #3d342c;
 
   /* Diff view: tinted lines with ink that holds 4.5:1 on each tint */
   --diff-add-bg: #e2f4e6;
@@ -974,7 +985,7 @@ textarea.input {
 }
 
 .epic-cleanup-chat[data-failed] {
-  border-color: var(--danger);
+  border-color: var(--danger-text);
 }
 
 .epic-cleanup-chat-title {
@@ -994,7 +1005,7 @@ textarea.input {
   grid-column: 1 / -1;
   margin: 0;
   font-size: 12px;
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .dialog-actions {
@@ -2008,7 +2019,7 @@ textarea.input {
 }
 
 .agent-chats-toggle:hover {
-  background: var(--hover-wash);
+  background: var(--hover-wash-strong);
   color: var(--ink);
 }
 

@@ -68,6 +68,6 @@
 }
 .folder-location:hover { color: var(--ink); }
 .folder-location:disabled { cursor: wait; }
-.folder-location-error { margin: .25rem 0 0; color: var(--danger); }
+.folder-location-error { margin: .25rem 0 0; color: var(--danger-text); }
 .folder-location-missing { display: flex; flex-direction: column; gap: .3rem; overflow-wrap: anywhere; }
 .repository-directions { white-space: pre-wrap; overflow-wrap: anywhere; }

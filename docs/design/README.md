@@ -24,10 +24,10 @@ The app follows the **Mechanicus palette**, taken from the tech-priest in the ap
 - **Crimson** (the hood) is the primary accent: primary buttons, the focus ring, selection and the active sidebar row. Fills use `--primary`; lines (focus, selected node, active bar) use the lit `--ring`, which keeps 3:1 on every surface.
 - **Brass** (the fittings) is the secondary accent, and the only accent used as text: links, rules, highlights and warnings (`--accent`).
 - **Bone** (the cog trim) is the display ink for screen and plan titles and the brand wordmark (`--ink-display`).
-- **Gunmetal** (the respirator) tints every surface and line. The app stays dark-only.
+- **Gunmetal** (the respirator) tints every surface and line. Dark is the default; a light theme gives every color token a second value under the same roles and contrast floors.
 - **Lens green** is kept for the brand glow and the running state.
 - Ticket and run states each have their own color and always pair it with a text label. No state sits on the crimson hue: failed and danger are a signal rose, awaiting checkpoint is orchid, accepted is jade.
-- Every renderer color is a `:root` token in `src/renderer/src/styles.css`. Tests keep it that way: `styles.test.ts` rejects hex colors outside `:root`, and `theme.contrast.test.ts` holds the tokens to `palette.md` and its contrast table.
+- Every renderer color is a token in one of the two blocks of `src/renderer/src/styles.css`: `:root` (Mechanicus) and `:root[data-theme='light']`. Tests keep it that way: `styles.test.ts` rejects hex colors outside them, and `theme.contrast.test.ts` holds both to `palette.md` and its contrast tables.
 - The tech-priest is the sidebar brand mark and greets people on the welcome and onboarding screens.
 - Type: IBM Plex Sans (UI), IBM Plex Mono (IDs, states), IBM Plex Serif (plan and screen titles).
 - The plan graph is a top-to-bottom flow on a dotted canvas: floating ticket cards, curved dependency edges (solid = prerequisite accepted, dashed = waiting), sprint checkpoints as dashed dividers, and the epic as containment at the top (no dependency edges).
