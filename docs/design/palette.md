@@ -86,6 +86,7 @@ Tokens marked (DM-3) were added by the token-consolidation ticket for colors tha
 | `--code-bg` | `#0f0e0b` | `#100d0c` | Code blocks, inputs |
 | `--overlay` | `rgba(8, 7, 5, 0.72)` | `rgba(9, 7, 6, 0.72)` | Dialog backdrop |
 | `--node-bg` (DM-3) | `#1d1a16` | `#1e1917` | Plan graph node cards |
+| `--hover-wash` (DM-1357) | — | `rgba(236, 230, 218, 0.04)` | Hover and selection wash over surfaces (dark); the light theme sets its own |
 
 ### Lines
 
@@ -249,6 +250,98 @@ The light red of desktop control: the Skitarii chat header's "Desktop control on
 | `--desktop-badge-bg` (new) | — | `#ffd6d6` | Desktop control badge fill |
 | `--desktop-badge-ink` (new) | — | `#6b0a14` | Desktop control badge text |
 | `--desktop-lock` (new) | — | `#ff9b9b` | Desktop control lock in the chat tree |
+
+### Light theme (DM-1357)
+
+The light theme (`:root[data-theme='light']` in `styles.css`) overrides every color token above with the values below. Its contrast is held to the same pairs as the dark theme in section 5. The Mechanicus `:root` values above are unchanged.
+
+| Token | Light |
+|---|---|
+| `--bg` | `#f4f0e8` |
+| `--bg-canvas` | `#ede7db` |
+| `--panel` | `#fbf9f4` |
+| `--panel-2` | `#f2ede3` |
+| `--panel-3` | `#e9e2d4` |
+| `--sidebar` | `#ece6da` |
+| `--code-bg` | `#faf7f1` |
+| `--overlay` | `rgba(9, 7, 6, 0.5)` |
+| `--hover-wash` | `rgba(31, 26, 22, 0.05)` |
+| `--line` | `#d3c9b8` |
+| `--line-soft` | `#e4ddcf` |
+| `--line-strong` | `#a69b8a` |
+| `--ink` | `#1f1a16` |
+| `--ink-display` | `#5a3410` |
+| `--ink-2` | `#3d342c` |
+| `--ink-soft` | `#5a5046` |
+| `--muted` | `#6b6056` |
+| `--faint` | `#857a6d` |
+| `--primary` | `#9e1419` |
+| `--primary-hover` | `#7f1015` |
+| `--primary-ink` | `#fff5f0` |
+| `--primary-soft` | `rgba(158, 20, 25, 0.14)` |
+| `--ring` | `#c0282d` |
+| `--accent` | `#8a5a1a` |
+| `--accent-hover` | `#6e4712` |
+| `--accent-ink` | `#fffaf0` |
+| `--accent-soft` | `rgba(138, 90, 26, 0.14)` |
+| `--lens` | `#3d6b00` |
+| `--role-techmarine` | `#a3401c` |
+| `--antics-bubble` | `#2e2419` |
+| `--glass-bg` | `rgba(251, 249, 244, 0.72)` |
+| `--glass-bg-strong` | `rgba(244, 240, 232, 0.92)` |
+| `--glass-bg-pane` | `rgba(244, 240, 232, 0.6)` |
+| `--glass-bg-pane-antics` | `rgba(21, 18, 17, 0.86)` |
+| `--glass-edge` | `rgba(90, 52, 16, 0.14)` |
+| `--glow-brass` | `rgba(138, 90, 26, 0.18)` |
+| `--glow-crimson` | `rgba(158, 20, 25, 0.12)` |
+| `--st-accepted` | `#0b6e58` |
+| `--st-review` | `#6535b8` |
+| `--st-running` | `#3d6b00` |
+| `--st-ready` | `#1f5fbf` |
+| `--st-waiting` | `#6b6056` |
+| `--st-failed` | `#b0264d` |
+| `--st-blocked` | `#9a4a10` |
+| `--attention` | `#86207a` |
+| `--danger` | `#b8284a` |
+| `--danger-ink` | `#fff5f7` |
+| `--btn-danger-hover` | `#9a1f3b` |
+| `--tone-ok` | `#1d6b55` |
+| `--tone-edited` | `#8a5a1a` |
+| `--desktop-badge-border` | `#f2a6a6` |
+| `--desktop-badge-bg` | `#ffd6d6` |
+| `--desktop-badge-ink` | `#6b0a14` |
+| `--desktop-lock` | `#b3261e` |
+| `--edge` | `#6f6259` |
+| `--edge-waiting` | `#8c8072` |
+| `--node-bg` | `#fdfbf7` |
+| `--term-black` | `#2c2520` |
+| `--term-red` | `#e0574f` |
+| `--term-green` | `#84c20a` |
+| `--term-yellow` | `#d69b4a` |
+| `--term-blue` | `#6aa7ff` |
+| `--term-magenta` | `#c78bd8` |
+| `--term-cyan` | `#4cc7a8` |
+| `--term-white` | `#c9c1b2` |
+| `--term-bright-black` | `#797165` |
+| `--term-bright-red` | `#f07068` |
+| `--term-bright-green` | `#a5dc3a` |
+| `--term-bright-yellow` | `#f2d7ae` |
+| `--term-bright-blue` | `#93c0ff` |
+| `--term-bright-magenta` | `#e0a8ee` |
+| `--term-bright-cyan` | `#84d6be` |
+| `--term-bright-white` | `#f5f0e6` |
+| `--diff-add-bg` | `#e2f4e6` |
+| `--diff-add-ink` | `#1c5f34` |
+| `--diff-del-bg` | `#fbe4e9` |
+| `--diff-del-ink` | `#8a1f3a` |
+| `--diff-hunk-bg` | `#ebe5f2` |
+| `--diff-gutter-ink` | `#6b6056` |
+| `--chamber-spark` | `#ffd27a` |
+| `--chamber-spark-glow` | `#ff9b2e` |
+| `--chamber-shade` | `#000` |
+| `--chamber-stasis-edge` | `#9fc4e0` |
+| `--chamber-stasis-ink` | `#cfe6f5` |
+| `--shrine-canvas` | `#fff` |
 
 ## 4. Collision rules
 

@@ -226,7 +226,7 @@
     var(--bg);
 
   /* State colors, deepened to hold 4.5:1 as labels on paper */
-  --st-accepted: #0d7a62;
+  --st-accepted: #0b6e58;
   --st-review: #6535b8;
   --st-running: #3d6b00;
   --st-ready: #1f5fbf;

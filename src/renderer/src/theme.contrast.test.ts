@@ -22,10 +22,16 @@ const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i
 const RGBA = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i
 const DOC_TOKEN_ROW = /^\|\s*`(--[\w-]+)`[^|]*\|[^|]*\|\s*`([^`]+)`/
 
-/** The custom properties declared in the `:root` block of a stylesheet, by name. */
-function rootTokens(css: string): Record<string, string> {
-  const block = /:root\s*\{([^}]*)\}/.exec(css.replace(COMMENT, ''))?.[1] ?? ''
-  return Object.fromEntries([...block.matchAll(DECLARATION)].map(([, name, value]) => [name, value.trim()]))
+/** The dark Mechanicus `:root` block, and the light theme's `:root[data-theme='light']` block. */
+const DARK_BLOCK = /:root\s*\{([^}]*)\}/
+const LIGHT_BLOCK = /:root\[data-theme='light'\]\s*\{([^}]*)\}/
+/** A row of the light table in section 3 of the palette doc: `| token | light value |`. */
+const LIGHT_DOC_ROW = /^\|\s*`(--[\w-]+)`\s*\|\s*`([^`]+)`\s*\|\s*$/
+
+/** The custom properties declared in one `:root` block of a stylesheet, by name. */
+function rootTokens(css: string, block: RegExp = DARK_BLOCK): Record<string, string> {
+  const body = block.exec(css.replace(COMMENT, ''))?.[1] ?? ''
+  return Object.fromEntries([...body.matchAll(DECLARATION)].map(([, name, value]) => [name, value.trim()]))
 }
 
 /** Lower case, with one space after each comma, so `rgba(1,2,3,0.5)` and `rgba(1, 2, 3, 0.5)` compare equal. */
@@ -34,9 +40,9 @@ function normalizeColor(value: string): string {
 }
 
 /** The `:root` tokens of a stylesheet whose value is a color, normalized. */
-function colorTokens(css: string): Record<string, string> {
+function colorTokens(css: string, block: RegExp = DARK_BLOCK): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(rootTokens(css))
+    Object.entries(rootTokens(css, block))
       .filter(([, value]) => COLOR_VALUE.test(value))
       .map(([name, value]) => [name, normalizeColor(value)])
   )
@@ -51,6 +57,19 @@ function paletteDocTokens(markdown: string): Record<string, string> {
     .slice(start, end)
     .split('\n')
     .map((line) => DOC_TOKEN_ROW.exec(line))
+    .filter((row): row is RegExpExecArray => row !== null)
+  return Object.fromEntries(rows.map(([, name, value]) => [name, normalizeColor(value)]))
+}
+
+/** The light values of every token in the light table (section 3) of the palette doc, normalized. */
+function lightDocTokens(markdown: string): Record<string, string> {
+  const start = markdown.search(/^### Light theme/m)
+  const end = markdown.search(/^## 4\. /m)
+  if (start < 0 || end < start) throw new Error('the palette doc has no light theme table')
+  const rows = markdown
+    .slice(start, end)
+    .split('\n')
+    .map((line) => LIGHT_DOC_ROW.exec(line))
     .filter((row): row is RegExpExecArray => row !== null)
   return Object.fromEntries(rows.map(([, name, value]) => [name, normalizeColor(value)]))
 }
@@ -237,6 +256,26 @@ describe('the Mechanicus palette in styles.css', () => {
 
   it('meets every contrast pair and threshold in sections 5.1 to 5.5 of the palette doc', () => {
     expect(contrastFailures(rootTokens(STYLES), PALETTE_CHECKS)).toEqual([])
+  })
+})
+
+describe('the light theme in styles.css', () => {
+  const light = rootTokens(STYLES, LIGHT_BLOCK)
+
+  it('overrides every color token of the dark :root block, and no other', () => {
+    expect(Object.keys(colorTokens(STYLES, LIGHT_BLOCK)).sort()).toEqual(Object.keys(colorTokens(STYLES)).sort())
+  })
+
+  it('gives every light color token the value the palette doc lists in its light table', () => {
+    expect(colorTokens(STYLES, LIGHT_BLOCK)).toEqual(lightDocTokens(PALETTE_DOC))
+  })
+
+  it('meets every contrast pair and threshold in sections 5.1 to 5.5 of the palette doc on the light theme', () => {
+    expect(contrastFailures(light, PALETTE_CHECKS)).toEqual([])
+  })
+
+  it('fails a light focus ring set to the light panel it sits on', () => {
+    expect(contrastFailures({ ...light, '--ring': light['--panel'] }, PALETTE_CHECKS)).toContain('--ring on --panel: 1.00 (needs 3)')
   })
 })
 
