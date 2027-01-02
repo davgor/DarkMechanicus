@@ -801,7 +801,9 @@ differs from a Skitarii owner.
 - **Enable.** Confirmation, hook, border, force stop, desktop helper ready, then agy on its same session with the computer
   tools. The chat's start is reserved before the helper is awaited, so no other start can run without control meanwhile.
 - **End.** The desktop helper is terminated first, in the step that closes the border, then agy's tree. The helper's own
-  exit ends control (`helper-exited`).
+  exit ends control (`helper-exited`). The bounds of §6.2 hold for it too. The 10 ms overlay bound is **UNPROVEN** for an
+  Antigravity owner on a physical Windows machine: GitHub's hosted runner misses it for both hosts, so CI records it there
+  and requires the overlay gone within 150 ms.
 - **A drag under way.** The helper says when it holds a mouse button. Once it is gone, the Escape hook helper releases that
   button, or a new desktop helper does when the hook helper is what died; either only if the button is still down.
   Nothing is sent when no drag was under way. When Dark Mechanicus itself crashes in the middle of a drag, no process is

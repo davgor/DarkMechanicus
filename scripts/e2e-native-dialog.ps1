@@ -1,7 +1,7 @@
 # Windows UI Automation helper for scripts/e2e-agent-chat.mjs. It reads one JSON request per stdin line and writes one
 # JSON answer per stdout line. It acts only on windows of the process id each request names (the harness's isolated
 # Electron app); nothing else on the desktop is captured or clicked.
-#   {"op":"watch","pid":N}      opens a handle on N so its exit time stays readable after it exits
+#   {"op":"watch","pid":N}      opens a handle on N so its exit time stays readable after it exits; answers when N started
 #   {"op":"exitTime","pid":N}   {"exited":bool,"exitMs":epoch ms|null} for a watched pid
 #   {"op":"dialog","pid":P,"title":T,"button":B,"png":F,"timeoutMs":M}
 #                               waits for P's top-level window named T, saves it (PrintWindow, not the screen) to F,
@@ -305,7 +305,7 @@ function Handle($request) {
       $process = [System.Diagnostics.Process]::GetProcessById([int]$request.pid)
       [void]$process.Handle
       $watched[[int]$request.pid] = $process
-      return @{ ok = $true; pid = $request.pid }
+      return @{ ok = $true; pid = $request.pid; startedMs = ([DateTimeOffset]$process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() }
     }
     'exitTime' {
       $process = $watched[[int]$request.pid]
