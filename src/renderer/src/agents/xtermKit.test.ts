@@ -775,7 +775,58 @@ describe('xtermKit revealing private details', () => {
     expect(key('a')).toBe(true)
     expect(covered()).toEqual([])
   })
+})
 
+describe('xtermKit Esc while the revealed detail is not on the visible rows', () => {
+  it('sends Esc to the CLI once the revealed detail has scrolled away, and covers it again when it is scrolled back', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('a@ex.com\r\n')
+    press(0, 0)
+    expect(covered()).toEqual([])
+    await print('1\r\n2\r\n3\r\n')
+    expect(key('Escape')).toBe(true)
+    terminals[0]!.screen.scrollLines(-3)
+    await settled()
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+
+  it('sends Esc to the CLI once the CLI has overwritten the revealed detail, and covers it when it is printed again', async () => {
+    openPrivate()
+    await print('a@ex.com b@ex.com')
+    press(0, 0)
+    await print('\r\x1b[2Kgone b@ex.com')
+    expect(key('Escape')).toBe(true)
+    await print('\r\na@ex.com')
+    expect(covered()).toEqual([
+      [0, 5, 8],
+      [1, 0, 8]
+    ])
+  })
+
+  it('sends Esc to the CLI on the alternate screen when the detail was revealed on the normal one', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    press(0, 0)
+    await print('\x1b[?1049h\x1b[Hb@ex.com')
+    expect(key('Escape')).toBe(true)
+    await print('\x1b[?1049l')
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+
+  it('keeps Esc from the CLI while any revealed detail is on the visible rows, and hides all of them', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('a@ex.com\r\n')
+    press(0, 0)
+    await print('1\r\n2\r\nb@ex.com')
+    press(0, 2)
+    expect(covered()).toEqual([])
+    expect(key('Escape')).toBe(false)
+    expect(covered()).toEqual([[3, 0, 8]])
+    expect(key('Escape')).toBe(true)
+    terminals[0]!.screen.scrollLines(-3)
+    await settled()
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
 })
 
 describe('xtermKit clicks on private details', () => {
