@@ -166,6 +166,12 @@ function launchModel() {
   return slash > 0 ? { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } : undefined
 }
 
+/** With FAKE_AGENT_PROMPT_LOG, one line per prompt an OMP run receives, its text exactly as the app sent it. */
+function logPrompt(message) {
+  if (!process.env.FAKE_AGENT_PROMPT_LOG || mode !== 'omp' || message.type !== 'prompt') return
+  appendFileSync(process.env.FAKE_AGENT_PROMPT_LOG, `${JSON.stringify({ pid: process.pid, at: Date.now(), text: message.message })}\n`)
+}
+
 /**
  * With FAKE_AGENT_CONTROL_LOG, one line per session control an OMP run receives (`set_model`, `set_thinking_level`,
  * `abort`), apart from the launch log: its pid, when, the control's values, and whether a turn was running.
@@ -1060,6 +1066,7 @@ class ProtocolReplay {
 
   command(message) {
     logControl(message, this.active !== null)
+    logPrompt(message)
     if (this.initialize(message)) return true
     if (message.type === 'abort' || message.request?.subtype === 'interrupt') { this.interrupt(message); return true }
     if (mode === 'omp' && this.query(message)) return true

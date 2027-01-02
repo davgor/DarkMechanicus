@@ -137,7 +137,7 @@
  */
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
@@ -515,6 +515,7 @@ export function sessionEnv(base, root, keys, rehearse = false) {
   // its approvals and questions, and the turn/interrupt and turn/steer requests with the turn then running.
   // The fake Antigravity logs its frames the same way: session/new, resume, prompt, set_model, set_mode and cancel.
   if (keys.some((key) => (STEPS[key].codex && !STEPS[key].live) || STEPS[key].antigravity)) env.FAKE_AGENT_CONTROL_LOG = join(root, 'fake-controls.jsonl')
+  if (keys.some((key) => STEPS[key].antigravity)) env.FAKE_AGENT_PROMPT_LOG = join(root, 'fake-prompts.jsonl')
   // The live run's Codex signs in as the person's own (DM-1104): their CODEX_HOME reaches the app, and from it only the
   // Codex child, which is the only agent connected. Nothing here reads it. A rehearsal runs the fake there instead.
   if (keys.some((key) => STEPS[key].live)) Object.assign(env, rehearse ? rehearsalEnv(env, root) : { CODEX_HOME: liveCodexHome(base) })
@@ -538,8 +539,15 @@ function createSession(out, exe, agent = 'claude', { keys = [], rehearse = false
     shims: null, child: null, exited: null, port: null, inspectorPort: null, page: null, main: null, version: null,
     stdout: '', stderr: '', lastProbe: null, fakePids: [], marks: [], dialogs: null, epicId: null, folderPath: null, chat: null,
     store: null, restart: null, console: [], coord: null, model: null, antics: null, browser: browser ? { servers: null } : null,
-    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null, desktop: desktopSession(keys)
+    live: keys.some((key) => STEPS[key].live) ? liveSession(root, rehearse) : null, desktop: desktopSession(keys),
+    seams: antigravitySeams(root, keys)
   }
+}
+
+/** An antigravity run's dialog and clock seams (`installSeams`); null for any other run. */
+function antigravitySeams(root, keys) {
+  if (!keys.some((key) => STEPS[key].antigravity)) return null
+  return { log: join(root, 'dialogs.jsonl'), plans: join(root, 'dialog-plans.jsonl'), waitMs: keys.includes('antigravity-wait') ? SHORT_WAIT_MS : null }
 }
 
 /** What the desktop steps share: the fixture window, the desktop chat, the owner while control is on, the second instance. */
@@ -756,10 +764,82 @@ export function endAtQuit({ app, process: main, run, fs }, { file, fixture, brid
   })
 }
 
+/** What the human wait's ten minutes last in a run with `antigravity-wait`. */
+const SHORT_WAIT_MS = 3_000
+
+/**
+ * Main side of an antigravity run, before the app loads. A native message box cannot be clicked on macOS without
+ * accessibility rights, so `dialog.showMessageBox` answers the button the harness planned for the box's title (a line of
+ * the file `plans`, read as the box opens, so a plan written before the click is always seen) and Cancel for any other;
+ * every box is logged whole in `log`. With `waitMs`, a ten-minute timer
+ * (`humanWait.ts`, TEN_MINUTES) fires after that long instead.
+ */
+export function installSeams({ dialog, fs, globals }, { log, plans, waitMs }) {
+  const used = new Set()
+  const read = () => (fs.existsSync(plans) ? fs.readFileSync(plans, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+  dialog.showMessageBox = async (...args) => {
+    const { title, message, detail, buttons, cancelId = 0 } = args.at(-1)
+    const planned = read()
+    const at = planned.findIndex((answer, index) => answer.title === title && !used.has(index))
+    used.add(at)
+    const button = planned[at]?.button
+    const response = button === undefined ? cancelId : buttons.indexOf(button)
+    fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), title, message, detail, buttons, planned: button !== undefined, answer: buttons[response] ?? null })}\n`)
+    if (response < 0) throw new Error(`The box "${title}" has no button "${button}".`)
+    return { response, checkboxChecked: false }
+  }
+  if (waitMs === null) return
+  const { setTimeout: real } = globals
+  globals.setTimeout = Object.assign((callback, ms, ...rest) => real(callback, ms === 600_000 ? waitMs : ms, ...rest), real)
+}
+
+/** `installSeams` as a wrapper line; the leading semicolon keeps it apart from the unterminated line before it. */
+export function seamSource(options) {
+  return `;(${installSeams.toString()})({ dialog: require('electron').dialog, fs: require('node:fs'), globals: globalThis }, ${JSON.stringify(options)})`
+}
+
+/** The message boxes the app showed, in order (`installSeams`). */
+function shownDialogs(session) {
+  return existsSync(session.seams.log) ? readFileSync(session.seams.log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+}
+
+/** Plans `button` for the next message box titled `title`, runs `act`, and answers the box once it showed. */
+async function answeringDialog(session, signal, { title, button }, act) {
+  const before = shownDialogs(session).length
+  appendFileSync(session.seams.plans, `${JSON.stringify({ title, button })}\n`)
+  await act()
+  const shown = await waitFor(() => shownDialogs(session)[before], signal)
+  if (shown.title !== title || shown.answer !== button) throw new Error(`Expected "${title}" answered "${button}": ${JSON.stringify(shown)}`)
+  return shown
+}
+
 /** The wrapper's forced ends of this run, in order; none when every app process exited by itself. */
 function forcedEnds(session) {
   const file = forcedEndsFile(session)
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+}
+
+/** How long the run's Electron helpers get to follow their app before they are ended. */
+const HELPER_EXIT_MS = 1_000
+
+/** The Electron helpers in a `ps` table (`leftoverProcesses`) that serve the app profile `userData`: `{pid, type}`. */
+export function runHelpers(table, userData) {
+  return table.split('\n').filter((line) => line.includes('Electron Helper') && line.includes(`--user-data-dir=${userData} `))
+    .map((line) => ({ pid: Number(line.trim().split(/\s+/)[0]), type: line.match(/--type=(\S+)/)?.[1] ?? null }))
+}
+
+/**
+ * macOS, once the app is gone: a helper may outlive it, spinning, and holds the app's output pipes, so this harness could
+ * never exit. Each of this run's own still there after `HELPER_EXIT_MS` is ended by its pid and recorded as a forced end.
+ */
+async function endHelpers(session) {
+  if (process.platform !== 'darwin') return
+  const helpers = () => runHelpers(spawnSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stdout, session.userData)
+  for (const until = Date.now() + HELPER_EXIT_MS; helpers().length > 0 && Date.now() < until;) await delay(POLL_MS)
+  for (const { pid, type } of helpers()) {
+    process.kill(pid, 'SIGKILL')
+    appendFileSync(forcedEndsFile(session), `${JSON.stringify({ forced: true, reason: `an Electron helper (${type}) outlived its app`, pid, at: new Date().toISOString() })}\n`)
+  }
 }
 
 const forcedEndsFile = (session) => join(session.root, 'forced-ends.jsonl')
@@ -817,10 +897,12 @@ function stopDialogHelper(session) {
 /** The built sources' Electron entry (`wrapperSource`), with a live run's tap; a live run never runs a packaged exe. */
 function writeWrapper(session) {
   if (session.live !== null && session.exe !== null) throw new Error('The live-codex steps run on the built sources (the tap is the wrapper\'s), not --exe.')
+  if (session.exe !== null && session.seams !== null) throw new Error('The antigravity steps run on the built sources (their dialog and clock seams are the wrapper\'s), not --exe.')
   if (session.exe !== null) return
   const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
   session.version = version
-  const prelude = session.live === null ? [] : liveTapSource({ log: session.live.tapLog, ...session.live.mask, rehearse: session.live.rehearse })
+  const prelude = session.live !== null ? liveTapSource({ log: session.live.tapLog, ...session.live.mask, rehearse: session.live.rehearse })
+    : session.seams === null ? [] : [seamSource(session.seams)]
   writeFileSync(session.wrapper, wrapperSource({ repo: REPO, main: BUILT_MAIN, home: session.env.HOME, version, prelude, forcedEnds: forcedEndsFile(session) }))
 }
 
@@ -2712,8 +2794,14 @@ async function quit(session, signal) {
   const forcedEnd = forcedEnds(session).find((end) => end.pid === child.pid) ?? null
   mark(session, forcedEnd === null ? 'app exited' : 'app ended by the wrapper after its quit event')
   if (code !== 0) throw new Error(`The app exited with code ${code}${killedBy ? ` (${killedBy})` : ''}.`)
-  if (forcedEnd !== null && forcedEnd.leftovers?.length !== 0) throw new Error(`Processes of the run outlived the app's quit: ${JSON.stringify(forcedEnd)}`)
+  assertNoLeftovers(forcedEnd)
+  await endHelpers(session)
   return { exitCode: code, forcedEnd }
+}
+
+/** Throws unless the app's forced end, when it had one, found no process of the run still alive (a failed check counts as one). */
+function assertNoLeftovers(forcedEnd) {
+  if (forcedEnd !== null && forcedEnd.leftovers?.length !== 0) throw new Error(`Processes of the run outlived the app's quit: ${JSON.stringify(forcedEnd)}`)
 }
 
 /** Cleanup for an app that can no longer be asked to quit: kills its process tree and waits for it to exit. */
@@ -7017,12 +7105,14 @@ function antigravityChatOf(session) {
 }
 
 /** A New chat of the fixture folder on the fake agy (the folder's default), its first turn ended; `session.chat` from then on. */
-async function openAntigravityChat(session, signal) {
-  const opened = await openFolderChat(session, signal, ANTIGRAVITY_KICKOFF)
+async function openAntigravityChat(session, signal, prompt = ANTIGRAVITY_KICKOFF) {
+  const opened = await openFolderChat(session, signal, prompt)
   // agy names its session only once `session/new` answered, so the record is read after the first turn.
   const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: opened.id })
   if (chat.agent !== 'antigravity') throw new Error(`The new chat runs ${chat.agent}, not antigravity.`)
-  const shown = await until(session, signal, guiShows, chat.id, ANTIGRAVITY_KICKOFF, ANTIGRAVITY_REPLY)
+  const shown = await until(session, signal, guiShows, chat.id, prompt, ANTIGRAVITY_REPLY)
+  // The fake names the chat through the bridge beside its first turn, as agy would; a switch before that would cut it off.
+  await until(session, signal, chatNamed, session.folderPath, chat.id, FAKE_CHAT_TITLE)
   session.chat = { chatId: chat.id, sessionId: chat.sessionId }
   return { chat, messages: shown.messages }
 }
@@ -7122,12 +7212,12 @@ async function antigravityStop(session, signal) {
 
 /** Clicks the open model menu's item `name`: of the chat's own host, or with `host` of the other host's group. */
 function pickMenuModel(h, chatId, name, host = null) {
-  const menu = h.chatSection(chatId)?.querySelector('.model-picker:not(.mode-chip) [role="menu"]') ?? null
-  const group = host === null ? menu : menu?.querySelector(`.model-picker-host[aria-label="${host}"]`) ?? null
-  const items = [...(group?.querySelectorAll('[data-model]') ?? [])].filter((item) => host !== null || item.closest('.model-picker-host') === null)
-  const item = items.find((entry) => entry.querySelector('.model-picker-name')?.textContent === name)
-  if (!item || item.disabled) return { ok: false, menu: !!menu, group: !!group, names: items.map((entry) => entry.querySelector('.model-picker-name')?.textContent) }
-  item.click()
+  const section = h.chatSection(chatId)
+  const items = section ? [...section.querySelectorAll('.model-picker [role="menu"] [data-model]')] : []
+  const rows = items.map((item) => ({ item, host: item.closest('.model-picker-host')?.getAttribute('aria-label') ?? null, name: item.querySelector('.model-picker-name').textContent }))
+  const row = rows.find((entry) => entry.host === host && entry.name === name)
+  if (!row || row.item.disabled) return { ok: false, found: !!row, rows: rows.map((entry) => [entry.host, entry.name]) }
+  row.item.click()
   return { ok: true }
 }
 
@@ -7148,6 +7238,235 @@ async function antigravityChips(session, signal) {
   const sent = await waitFor(() => acpFrames(readControls(session), 'session/set_model').find((frame) => frame.params.modelId === `${target.id}-high`), signal)
   if (sent.params.sessionId !== sessionId) throw new Error(`The pick sent ${JSON.stringify(sent)}.`)
   return { from: model, chip: chip.label, setModel: sent.params, screenshots: [menu, await capture(session, 'e2e-antigravity-chat.png', WINDOW)] }
+}
+
+/** The fake agy's GUI or terminal launches that served the chat: its session is named in argv, or its grant is this chat's. */
+function agyGuiPids(session, sessionId) {
+  const controls = readControls(session)
+  return [...new Set([...acpFrames(controls, 'session/prompt'), ...acpFrames(controls, 'session/resume')].filter((frame) => frame.params.sessionId === sessionId).map((frame) => frame.pid))]
+}
+
+/** The native question a terminal start asks while agy has no `darkmechanicus` entry (`bootstrap.ts`, antigravityMcpFor). */
+const MCP_DIALOG = 'Give Antigravity chats native tools?'
+
+/** Terminal: the GUI's agy exits, then `agy [flags] --conversation <session>` runs in the pane; `button` answers the native-tools question. */
+async function antigravityToTerminal(session, signal, button) {
+  const { sessionId } = session.chat
+  const gui = agyGuiPids(session, sessionId)
+  const before = antigravityLaunches(readLog(session)).terminal.length
+  const dialog = await answeringDialog(session, signal, { title: MCP_DIALOG, button }, () => until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal'))
+  const terminal = await waitFor(() => antigravityLaunches(readLog(session)).terminal[before], signal)
+  if (gui.length === 0 || gui.some((pid) => isAlive(pid))) throw new Error(`The GUI's agy (${gui.join(', ')}) still runs beside the terminal.`)
+  if (JSON.stringify(terminal.argv) !== JSON.stringify(['--mode', 'auto', '--conversation', sessionId])) throw new Error(`The terminal runs agy ${JSON.stringify(terminal.argv)}, not conversation ${sessionId} in auto.`)
+  return { dialog, gui, terminal, shown: await terminalShown(session, signal) }
+}
+
+/** Antigravity toggle 1: a new chat goes to the terminal on its conversation; the native-tools question is declined. */
+async function antigravityToggleTerminal(session, signal) {
+  const { chat } = await openAntigravityChat(session, signal, 'hello toggle')
+  const moved = await antigravityToTerminal(session, signal, 'Cancel')
+  if (moved.dialog.detail.includes('dmg_')) throw new Error('The confirmation shows a grant.')
+  return { chat, ...moved, screenshot: await capture(session, 'e2e-antigravity-terminal-toggle-terminal.png', WINDOW) }
+}
+
+/** Antigravity toggle 2: GUI (confirmed) ends the terminal, and a new `agy acp` resumes the same session, where a turn runs. */
+async function antigravityToggleBack(session, signal) {
+  const { chatId, sessionId } = session.chat
+  const terminal = antigravityLaunches(readLog(session)).terminal.at(-1)
+  const scope = 'section.terminal-pane .chat-title-row'
+  const dialog = await answeringDialog(session, signal, { title: TERMINAL_STOP_TITLE, button: 'Stop terminal and switch' }, () => until(session, signal, clickButton, scope, 'GUI'))
+  await until(session, signal, guiResumed, session.folderPath, chatId)
+  if (isAlive(terminal.pid)) throw new Error('The agy terminal still runs after the switch to the GUI.')
+  const shown = await sendInChat(session, signal, { chatId, text: 'again', reply: ANTIGRAVITY_REPLY })
+  const resumes = acpFrames(readControls(session), 'session/resume').filter((frame) => frame.params.sessionId === sessionId)
+  const again = acpFrames(readControls(session), 'session/prompt').at(-1)
+  if (resumes.length !== 1 || again.params.sessionId !== sessionId || again.pid !== resumes[0].pid) throw new Error(`The GUI did not go on with session ${sessionId}: ${JSON.stringify({ resumes, again })}`)
+  const record = await page(session, listedChat, session.folderPath, chatId)
+  if (record.sessionId !== sessionId) throw new Error(`The chat's session changed to ${record.sessionId}.`)
+  return { dialog, resumed: resumes[0].pid, sessionId, messages: shown.messages, screenshot: await capture(session, 'e2e-antigravity-terminal-toggle.png', WINDOW) }
+}
+
+function focusTerminal(_h) {
+  const input = document.querySelector('section.terminal-pane .xterm textarea')
+  input?.focus()
+  return { ok: !!input && document.activeElement === input }
+}
+
+/** Antigravity terminal tools: Add the server registers the bridge in the fake agy once, and a `dm_call` typed in its terminal answers. */
+async function antigravityTerminalTools(session, signal) {
+  const { chat } = await openAntigravityChat(session, signal, 'hello terminal tools')
+  const moved = await antigravityToTerminal(session, signal, 'Add the server')
+  const added = fakeAgentLog(readLog(session)).filter((entry) => entry.mode === 'mcp' && entry.argv[1] === 'add')
+  const bridge = join(REPO, 'out', 'main', 'chatBridge.js')
+  if (added.length !== 1 || !added[0].argv.includes('ELECTRON_RUN_AS_NODE=1') || added[0].argv.at(-1) !== bridge) throw new Error(`Expected one agy mcp add of ${bridge}: ${JSON.stringify(added)}`)
+  await until(session, signal, focusTerminal)
+  await cdp(session, 'Input.insertText', { text: '[mcp dm_call] {"command":"get_capabilities"}' })
+  await pressEnter(session)
+  const screen = await waitFor(async () => {
+    const terminal = await page(session, terminalScreen, session.folderPath, chat.id)
+    session.lastProbe = terminal
+    return terminal.ok && /fake-tui dm_call (?:ok|failed)/.test(terminal.screen) && terminal.screen
+  }, signal)
+  if (!screen.includes('fake-tui dm_call ok')) throw new Error(`The terminal's dm_call failed: ${screen}`)
+  return { chat, ...moved, added: added[0].argv, screenshot: await capture(session, 'e2e-antigravity-terminal-tools.png', WINDOW) }
+}
+
+/** Every file under `folder`, symbolic links left alone. */
+function filesUnder(folder) {
+  if (!existsSync(folder)) return []
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesUnder(join(folder, entry.name)) : entry.isFile() ? [join(folder, entry.name)] : []))
+}
+
+/** Each `dmg_` grant in `texts` (`{name, text}`), by the name of the text that holds it; the grant itself is never repeated. */
+export function grantLeaks(texts) {
+  return texts.filter(({ text }) => /dmg_[0-9A-Za-z_-]{8,}/.test(text)).map(({ name }) => name)
+}
+
+/** The run's logs and records a grant must not be in: both fakes' logs, main's output, the app's logs, chat transcripts and agy's own files. */
+function searchedLogs(session) {
+  const files = [session.env.FAKE_AGENT_LOG, session.env.FAKE_AGENT_CONTROL_LOG, session.env.FAKE_AGENT_PROMPT_LOG, ...filesUnder(join(session.env.HOME, '.gemini')),
+    ...filesUnder(session.env.HOME).filter((file) => file.endsWith('.log')), ...filesUnder(chatsRoot(session)), ...filesUnder(session.userData).filter((file) => file.endsWith('.log'))]
+  return [...[...new Set(files)].filter(existsSync).map((file) => ({ name: file, text: readFileSync(file, 'utf8') })),
+    { name: 'main stdout', text: session.stdout }, { name: 'main stderr', text: session.stderr }, { name: 'renderer console', text: session.console.join('\n') }]
+}
+
+/** Antigravity bridge: `[bridge]` has the fake start the built `chatBridge.js` as agy does and call `dm_call get_capabilities`; no log holds a grant. */
+async function antigravityBridge(session, signal) {
+  const { chat } = await openAntigravityChat(session, signal, 'hello bridge')
+  await until(session, signal, composeAndSend, chat.id, '[bridge]')
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text: '[bridge]' })
+  const turn = await until(session, signal, turnTools, session.folderPath, chat.id, '[bridge]')
+  const [tool] = turn.tools
+  if (turn.tools.length !== 1 || tool.name !== 'dm_call' || tool.status !== 'completed' || !tool.resultSummary?.includes('role')) throw new Error(`The bridge's dm_call did not answer: ${JSON.stringify(turn)}`)
+  const server = acpFrames(readControls(session), 'session/new').at(-1).params.mcpServers
+  if (server.length !== 1 || server[0].args[0] !== join(REPO, 'out', 'main', 'chatBridge.js')) throw new Error(`The session's MCP servers are ${JSON.stringify(server)}.`)
+  const launch = antigravityLaunches(readLog(session)).gui.at(-1)
+  const grant = grantOf(session, launch.grantHash)
+  const texts = searchedLogs(session)
+  const leaks = grantLeaks(texts)
+  if (leaks.length > 0) throw new Error(`A grant is in ${leaks.join(', ')}.`)
+  return { chat, tool, server: server[0], grant: grant.id, searched: texts.map(({ name, text }) => ({ name: name.replace(session.root, '<root>'), bytes: text.length })), screenshot: await capture(session, 'e2e-antigravity-bridge.png', WINDOW) }
+}
+
+/** How long antigravity-wait watches that one wake stays the only one: past a second shortened wait. */
+const ONE_WAKE_MS = 2 * SHORT_WAIT_MS
+
+/** Antigravity wait: `wait_for_human` arms at the turn's end; the shortened clock sends one wake naming the question, and no second one. */
+async function antigravityWait(session, signal) {
+  const { chat } = await openAntigravityChat(session, signal, 'hello wait')
+  const text = '[mcp wait_for_human] {"question":"Ship it?","why":"The release needs a yes."}'
+  await until(session, signal, composeAndSend, chat.id, text)
+  await until(session, signal, turnDone, session.folderPath, chat.id, { text })
+  const declared = await until(session, signal, turnTools, session.folderPath, chat.id, text)
+  const endedAt = Date.now()
+  if (declared.tools[0]?.status !== 'completed') throw new Error(`wait_for_human failed: ${JSON.stringify(declared)}`)
+  const wakes = () => acpFrames(readControls(session), 'session/prompt').filter((frame) => frame.params.prompt[0].text.startsWith('Dark Mechanicus: this conversation has an unanswered human request'))
+  const wake = await waitFor(() => wakes()[0], signal)
+  await delay(ONE_WAKE_MS, undefined, { signal })
+  const sent = wakes()
+  if (sent.length !== 1 || !wake.params.prompt[0].text.includes('Ship it?') || wake.params.sessionId !== chat.sessionId) throw new Error(`Expected one wake naming the question: ${JSON.stringify(sent)}`)
+  return { chat, declared, shortenedMs: SHORT_WAIT_MS, wakeAfterMs: wake.at - endedAt, wakes: sent.length, wake: wake.params.prompt[0].text, screenshot: await capture(session, 'e2e-antigravity-wait.png', WINDOW) }
+}
+
+/** Opens the chat's model menu and moves it to `host`'s model `name` (at `effort` when given), then waits for the move's notice. */
+async function moveChat(session, signal, { chatId, host, agent, name, shot }) {
+  const before = (await page(session, noticeStarts, chatId, `Moved to ${host}`, 0)).count
+  await until(session, signal, openModelMenu, chatId)
+  await until(session, signal, pickMenuModel, chatId, name, host)
+  const effort = await until(session, signal, effortControl, chatId)
+  const menu = await capture(session, shot, WINDOW)
+  await until(session, signal, pickEffort, chatId, 'High')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: chatId, agent })
+  const notice = await until(session, signal, noticeStarts, chatId, `Moved to ${host}`, before)
+  return { chat, effort: effort.label, notice: notice.notice, menu }
+}
+
+/** The chat's newest notice that starts with `start`, once it shows more than `before` of them. */
+function noticeStarts(h, chatId, start, before) {
+  const notices = [...(h.chatSection(chatId)?.querySelectorAll('.chat-transcript li.chat-notice') ?? [])].map((notice) => notice.textContent.trim())
+  const matching = notices.filter((entry) => entry.startsWith(start))
+  return { ok: matching.length > before, count: matching.length, notice: matching.at(-1), notices }
+}
+
+const handoffsIn = (text) => text.split('Handoff from ').length - 1
+
+/** Sends `text`, and answers the prompt the fake agy received for it. */
+async function sendToAgy(session, signal, chatId, text) {
+  await until(session, signal, composeAndSend, chatId, text)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  const frame = acpFrames(readControls(session), 'session/prompt').at(-1)
+  return { pid: frame.pid, sessionId: frame.params.sessionId, text: frame.params.prompt[0].text }
+}
+
+/** Every prompt the fake Skitarii received (FAKE_AGENT_PROMPT_LOG), in order: `{pid, at, text}`. */
+function skitariiPrompts(session) {
+  const file = session.env.FAKE_AGENT_PROMPT_LOG
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+}
+
+/** Sends `text`, and answers the prompt the fake Skitarii received for it. */
+async function sendToSkitarii(session, signal, chatId, text) {
+  await until(session, signal, composeAndSend, chatId, text)
+  await until(session, signal, turnDone, session.folderPath, chatId, { text })
+  return skitariiPrompts(session).at(-1).text
+}
+
+/** Throws unless `received` starts with exactly one handoff from `from` that holds every `has` and none of `lacks`, then the message. */
+export function assertHandoff(received, { from, has, lacks, message }) {
+  const problems = [
+    handoffsIn(received) !== 1 && `${handoffsIn(received)} handoffs`, !received.startsWith(`Handoff from ${from}.`) && `no handoff from ${from} first`,
+    ...has.map((text) => !received.includes(text) && `it lacks "${text}"`), ...lacks.map((text) => received.includes(text) && `it repeats "${text}"`),
+    !received.endsWith(message) && 'the message is not last'
+  ].filter(Boolean)
+  if (problems.length > 0) throw new Error(`The handoff is wrong (${problems.join('; ')}): ${received}`)
+  return received
+}
+
+/** Antigravity transfer 1: a Skitarii chat moves to Gemini 4 Carbon from the one dropdown; its next message alone carries the handoff. */
+async function antigravityTransferOut(session, signal) {
+  await until(session, signal, folderDefault, session.folderPath, 'omp')
+  const opened = await openFolderChat(session, signal, 'alpha words')
+  await until(session, signal, folderDefault, session.folderPath, 'antigravity')
+  const { chat } = await until(session, signal, chatRecord, session.folderPath, { id: opened.id })
+  if (chat.agent !== 'omp') throw new Error(`The chat starts on ${chat.agent}, not omp.`)
+  const moved = await moveChat(session, signal, { chatId: chat.id, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-menu.png' })
+  const first = await sendToAgy(session, signal, chat.id, 'bravo words')
+  assertHandoff(first.text, { from: 'Skitarii', has: ['User: alpha words'], lacks: [], message: 'bravo words' })
+  const second = await sendToAgy(session, signal, chat.id, 'charlie words')
+  if (second.text !== 'charlie words') throw new Error(`The second message carries more than itself: ${second.text}`)
+  session.transfer = { chatId: chat.id, omp: chat.sessionId, agy: first.sessionId }
+  return { chat, moved, first, second, screenshot: await capture(session, 'e2e-antigravity-transfer-out.png', WINDOW) }
+}
+
+/** Antigravity transfer 2: back on Skitarii, `--resume` of its kept session; the handoff holds only what it had not seen. */
+async function antigravityTransferBack(session, signal) {
+  const { chatId, omp } = session.transfer
+  const { options } = await page(session, otherModels, session.folderPath, chatId)
+  const target = options.find((option) => option.efforts.includes('high'))
+  const moved = await moveChat(session, signal, { chatId, host: 'Skitarii', agent: 'omp', name: target.name.replace(/^(?:Claude|Codex) /, ''), shot: 'e2e-antigravity-transfer-back-menu.png' })
+  if (moved.chat.sessionId !== omp) throw new Error(`Skitarii went on with session ${moved.chat.sessionId}, not its kept ${omp}.`)
+  const resumed = chatLaunches(readLog(session), omp).filter((launch) => launch.flag === '--resume')
+  if (resumed.length !== 1) throw new Error(`Expected one --resume ${omp}: ${JSON.stringify(resumed)}`)
+  const received = await sendToSkitarii(session, signal, chatId, 'delta words')
+  assertHandoff(received, { from: 'Antigravity', has: ['User: bravo words', 'User: charlie words'], lacks: ['alpha words'], message: 'delta words' })
+  return { moved, resumed: resumed[0], received, screenshot: await capture(session, 'e2e-antigravity-transfer-back.png', WINDOW) }
+}
+
+/** Antigravity transfer 3: once more to Antigravity: `session/resume` of its kept session, with the delta since. */
+async function antigravityTransferAgain(session, signal) {
+  const { chatId, agy } = session.transfer
+  const moved = await moveChat(session, signal, { chatId, host: 'Antigravity', agent: 'antigravity', name: 'Gemini 4 Carbon', shot: 'e2e-antigravity-transfer-again-menu.png' })
+  const resumes = acpFrames(readControls(session), 'session/resume').filter((frame) => frame.params.sessionId === agy)
+  if (resumes.length !== 1 || moved.chat.sessionId !== agy) throw new Error(`Antigravity did not resume ${agy}: ${JSON.stringify({ resumes, session: moved.chat.sessionId })}`)
+  const received = await sendToAgy(session, signal, chatId, 'echo words')
+  assertHandoff(received.text, { from: 'Skitarii', has: ['delta words'], lacks: ['User: alpha words\nAssistant', 'User: bravo words\nAssistant'], message: 'echo words' })
+  return { moved, resumed: resumes[0].pid, received, screenshot: await capture(session, 'e2e-antigravity-transfer.png', WINDOW) }
+}
+
+/** The other host's models in the chat's catalog. */
+async function otherModels(_h, folder, chatId) {
+  const result = await window.dm.agentChat.models({ folder, chatId })
+  return { ok: result.ok && result.data.other !== undefined, options: result.data?.other?.options.map(({ id, name, efforts }) => ({ id, name, efforts })) ?? [] }
 }
 
 const STEPS = {
@@ -7189,6 +7508,24 @@ const STEPS = {
       { name: 'antigravity-chat chips', run: antigravityChips, deadlineMs: 20_000 }
     ]
   },
+  'antigravity-terminal-toggle': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-terminal-toggle terminal', run: antigravityToggleTerminal, deadlineMs: 20_000 },
+      { name: 'antigravity-terminal-toggle back', run: antigravityToggleBack, deadlineMs: 20_000 }
+    ]
+  },
+  'antigravity-bridge': { name: 'antigravity-bridge', run: antigravityBridge, antigravity: true, deadlineMs: 20_000 },
+  'antigravity-wait': { name: 'antigravity-wait', run: antigravityWait, antigravity: true, deadlineMs: 30_000 },
+  'antigravity-transfer': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-transfer out', run: antigravityTransferOut, deadlineMs: 20_000 },
+      { name: 'antigravity-transfer back', run: antigravityTransferBack, deadlineMs: 20_000 },
+      { name: 'antigravity-transfer again', run: antigravityTransferAgain, deadlineMs: 20_000 }
+    ]
+  },
+  'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },
   // The live Codex smoke (DM-1104): run only with --live, on the person's real, signed-in Codex Desktop CLI, which
   // live-codex-find connects. Fixed bounds that together stay inside the run's 30 minutes; never raised, never retried.
   'live-codex-find': { name: 'live-codex-find', run: liveFind, codex: true, live: true, deadlineMs: 60_000 },
@@ -7361,6 +7698,8 @@ function preserveLogs(session) {
   if (existsSync(log)) copyFileSync(log, join(session.out, 'fake-agent.jsonl'))
   const controls = session.env.FAKE_AGENT_CONTROL_LOG
   if (controls && existsSync(controls)) copyFileSync(controls, join(session.out, 'fake-controls.jsonl'))
+  const prompts = session.env.FAKE_AGENT_PROMPT_LOG
+  if (prompts && existsSync(prompts)) copyFileSync(prompts, join(session.out, 'fake-prompts.jsonl'))
   // The live run's frames, masked as the tap wrote them.
   if (session.live !== null && existsSync(session.live.tapLog)) copyFileSync(session.live.tapLog, join(session.out, 'live-codex-frames.jsonl'))
 }
@@ -7477,6 +7816,7 @@ async function main(argv) {
     closeSocket(session)
     session.main?.socket.close()
     stopDialogHelper(session)
+    await endHelpers(session)
     ends = forcedEnds(session)
     preserveLogs(session)
     await session.browser?.servers?.close()

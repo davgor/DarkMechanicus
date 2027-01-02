@@ -128,40 +128,35 @@ export function mcpKeyword(text) {
   return null
 }
 
+/**
+ * The next whole token of a terminal's key stream: a bracketed paste (its text), a key, or a terminal's own query reply
+ * (no text); null while the stream holds none.
+ */
+function nextKey(buffer) {
+  if (buffer.startsWith(PASTE_START)) {
+    const end = buffer.indexOf(PASTE_END)
+    return end < 0 ? null : { size: end + PASTE_END.length, text: buffer.slice(PASTE_START.length, end).replaceAll('\r', '\n') }
+  }
+  if (buffer === '' || PASTE_START.startsWith(buffer)) return null
+  // eslint-disable-next-line no-control-regex -- an escape sequence starts with the control character
+  const reply = buffer.match(/^\x1b\[[0-9;?]*[A-Za-z]/)?.[0]
+  return reply === undefined ? { size: 1, key: buffer[0], text: buffer[0] } : { size: reply.length, text: '' }
+}
+
 /** The inputs submitted in a terminal's raw key stream: typed text or bracketed pastes, each ended by Enter. */
 export function terminalInputs(submit, interrupt) {
   let buffer = ''
   let text = ''
-  let pasting = false
-  const step = () => {
-    if (pasting) {
-      const end = buffer.indexOf(PASTE_END)
-      if (end < 0) return false
-      text += buffer.slice(0, end).replaceAll('\r', '\n')
-      buffer = buffer.slice(end + PASTE_END.length)
-      pasting = false
-      return true
-    }
-    if (buffer === '' || (buffer.length < PASTE_START.length && PASTE_START.startsWith(buffer))) return false
-    if (buffer.startsWith(PASTE_START)) {
-      pasting = true
-      buffer = buffer.slice(PASTE_START.length)
-      return true
-    }
-    // eslint-disable-next-line no-control-regex -- a terminal's own query replies are no input
-    const reply = buffer.match(/^\x1b\[[0-9;?]*[A-Za-z]/)?.[0]
-    const key = reply ?? buffer[0]
-    buffer = buffer.slice(key.length)
-    if (key === '\x03') interrupt()
-    else if (key === '\r' || key === '\n') {
-      submit(text)
-      text = ''
-    } else if (reply === undefined) text += key
-    return true
-  }
   return (chunk) => {
     buffer += chunk
-    while (step()) { /* until the stream holds no whole key */ }
+    for (let token = nextKey(buffer); token !== null; token = nextKey(buffer)) {
+      buffer = buffer.slice(token.size)
+      if (token.key === '\x03') interrupt()
+      else if (token.key === '\r' || token.key === '\n') {
+        submit(text)
+        text = ''
+      } else text += token.text
+    }
   }
 }
 

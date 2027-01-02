@@ -106,6 +106,10 @@ import {
   desktopRecords,
   endAtQuit,
   leftoverProcesses,
+  runHelpers,
+  seamSource,
+  assertHandoff,
+  grantLeaks,
   acpAnswers,
   acpFrames,
   antigravityLaunches,
@@ -493,6 +497,11 @@ describe('the macOS forced end at quit (DM-1413)', () => {
     expect(leftoverProcesses(table, ids).map((row) => row.pid)).toEqual([12, 13, 30, 50])
   })
 
+  it('finds this run\'s own Electron helpers by their profile, never another run\'s', () => {
+    const helper = (pid, profile) => ` ${pid} 1 R /x/Electron Helper (Renderer).app/Electron Helper (Renderer) --type=renderer --user-data-dir=${profile} --lang=en`
+    expect(runHelpers([helper(7, '/t/run-1/user-data'), helper(8, '/t/run-2/user-data'), ' 9 1 S Electron app.cjs --user-data-dir=/t/run-1/user-data '].join('\n'), '/t/run-1/user-data')).toEqual([{ pid: 7, type: 'renderer' }])
+  })
+
   it('records the leftovers before it ends the process, and only once quit fired', () => {
     const order = [], written = [], listeners = {}
     const run = (table) => ({ app: { on: (event, listener) => { listeners[event] = listener } }, process: { pid: 10, env: {}, reallyExit: (code) => order.push(`end ${code}`) },
@@ -510,8 +519,57 @@ describe('the macOS forced end at quit (DM-1413)', () => {
   })
 })
 
+describe('the antigravity dialog and clock seams (DM-1413)', () => {
+  /** Runs the whole generated wrapper, so a prelude that breaks the line before it fails here. */
+  const load = async (waitMs) => {
+    const folder = temp(), log = join(folder, 'dialogs.jsonl'), plans = join(folder, 'plans.jsonl')
+    const dialog = { showMessageBox: () => { throw new Error('a native box opened') } }
+    const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
+    const modules = { electron: { app, dialog, BrowserWindow: { getAllWindows: () => [] } }, 'node:fs': await import('node:fs') }
+    const timers = []
+    const globals = { setTimeout: (_callback, ms) => timers.push(ms) }
+    const source = wrapperSource({ repo: 'r', main: 'm', home: 'h', platform: 'win32', prelude: [seamSource({ log, plans, waitMs })] })
+    new Function('require', 'process', 'globalThis', source)((name) => modules[name] ?? {}, { on() {} }, globals)
+    return { dialog, globals, timers, log, plan: (answer) => writeFileSync(plans, `${JSON.stringify(answer)}\n`) }
+  }
+  const box = { title: 'Stop?', message: 'm', detail: 'd', buttons: ['Cancel', 'Stop'], cancelId: 0 }
+
+  it('answers a planned box once with its button, and every other box with Cancel, logging each', async () => {
+    const seams = await load(null)
+    seams.plan({ title: 'Stop?', button: 'Stop' })
+    expect(await seams.dialog.showMessageBox({}, { ...box, title: 'Other?' })).toMatchObject({ response: 0 })
+    expect(await seams.dialog.showMessageBox({}, box)).toMatchObject({ response: 1 })
+    expect(await seams.dialog.showMessageBox(box)).toMatchObject({ response: 0 })
+    const shown = readFileSync(seams.log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    expect(shown.map(({ title, answer, planned }) => [title, answer, planned])).toEqual([['Other?', 'Cancel', false], ['Stop?', 'Stop', true], ['Stop?', 'Cancel', false]])
+  })
+
+  it('shortens the ten-minute timer alone, and only when asked', async () => {
+    const short = await load(3_000)
+    for (const ms of [600_000, 5_000]) short.globals.setTimeout(() => {}, ms)
+    expect(short.timers).toEqual([3_000, 5_000])
+    const whole = await load(null)
+    whole.globals.setTimeout(() => {}, 600_000)
+    expect(whole.timers).toEqual([600_000])
+  })
+})
+
 describe('antigravity steps (DM-1413)', () => {
-  const STEPS = ['antigravity-chat']
+  const STEPS = ['antigravity-chat', 'antigravity-terminal-toggle', 'antigravity-bridge', 'antigravity-wait', 'antigravity-transfer', 'antigravity-terminal-tools']
+
+  it('accepts one handoff holding only what the host has not seen, and refuses any other', () => {
+    const expected = { from: 'Skitarii', has: ['User: a'], lacks: ['User: old'], message: 'next' }
+    const good = 'Handoff from Skitarii.\nUser: a\n\nnext'
+    expect(assertHandoff(good, expected)).toBe(good)
+    expect(() => assertHandoff(`Handoff from Skitarii.\n${good}`, expected)).toThrow('2 handoffs')
+    expect(() => assertHandoff('next', expected)).toThrow('0 handoffs')
+    expect(() => assertHandoff('Handoff from Skitarii.\nUser: old\nUser: a\n\nnext', expected)).toThrow('it repeats "User: old"')
+  })
+
+  it('names the logs that hold a grant, never the grant', () => {
+    const grant = `dmg_${'ab'.repeat(32)}`
+    expect(grantLeaks([{ name: 'clean', text: 'grantHash abab' }, { name: 'leaky', text: `token=${grant}` }])).toEqual(['leaky'])
+  })
 
   it('runs them with --agent antigravity, or when named, and never by default', () => {
     expect(parseArgs(['--out', 'x', '--agent', 'antigravity'])).toMatchObject({ agent: 'antigravity', keys: ['ready', ...STEPS] })
