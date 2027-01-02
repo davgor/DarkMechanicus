@@ -97,12 +97,21 @@ function faults(terminal: Terminal): string[] {
   return [...readable, ...dead]
 }
 
-/** Checks the screen holds `emails` emails, all covered, with no decoration beyond theirs. */
-function expectCovered(terminal: Terminal, emails: number): void {
-  expect(faults(terminal)).toEqual([])
-  expect(new Set(emailCells(terminal).map(([line]) => line)).size).toBe(emails)
-  expect(held(terminal)).toHaveLength(emails)
+/** What a screen holds: what is wrong on it, how many lines show an email, and how many decorations xterm holds. */
+interface Screen {
+  faults: string[]
+  emails: number
+  decorations: number
 }
+
+const screenOf = (terminal: Terminal): Screen => ({
+  faults: faults(terminal),
+  emails: new Set(emailCells(terminal).map(([line]) => line)).size,
+  decorations: held(terminal).length
+})
+
+/** A screen of `emails` emails, all covered, with no decoration beyond theirs. */
+const covered = (emails: number): Screen => ({ faults: [], emails, decorations: emails })
 
 const lines = (from: number, count: number): string => Array.from({ length: count }, (_, index) => `${from + index} mail${from + index}@ex.com`).join('\r\n')
 
@@ -110,35 +119,35 @@ describe('terminal covers in xterm, as the CLI redraws the alternate screen', ()
   it('covers every email after the screen was cleared from a row down and printed again', async () => {
     const terminal = open({ cols: 80, rows: 24 })
     await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 10)}`)
-    expectCovered(terminal, 10)
+    expect(screenOf(terminal)).toEqual(covered(10))
     await print(terminal, '\x1b[6;1H\x1b[J')
-    expectCovered(terminal, 5)
+    expect(screenOf(terminal)).toEqual(covered(5))
     await print(terminal, lines(10, 4))
-    expectCovered(terminal, 9)
+    expect(screenOf(terminal)).toEqual(covered(9))
   })
 
   it('covers every email after the whole screen was cleared and after single lines were', async () => {
     const terminal = open({ cols: 80, rows: 24 })
     await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 10)}`)
     await print(terminal, `\x1b[2J\x1b[H${lines(20, 6)}`)
-    expectCovered(terminal, 6)
+    expect(screenOf(terminal)).toEqual(covered(6))
     // Row 2, then rows 1 to 3 and the first cell of row 4: rows 4 to 6 keep their emails.
     await print(terminal, '\x1b[2;1H\x1b[2K\x1b[4;1H\x1b[1J')
-    expectCovered(terminal, 3)
+    expect(screenOf(terminal)).toEqual(covered(3))
     await print(terminal, `\x1b[H${lines(30, 3)}`)
-    expectCovered(terminal, 6)
+    expect(screenOf(terminal)).toEqual(covered(6))
   })
 
   it('covers every email after lines were inserted and deleted, and after a region was scrolled', async () => {
     const terminal = open({ cols: 80, rows: 24 })
     await print(terminal, `\x1b[?1049h\x1b[H${lines(0, 24)}`)
-    expectCovered(terminal, 24)
+    expect(screenOf(terminal)).toEqual(covered(24))
     await print(terminal, '\x1b[3;1H\x1b[2L')
-    expectCovered(terminal, 22)
+    expect(screenOf(terminal)).toEqual(covered(22))
     await print(terminal, 'new new@ex.com')
-    expectCovered(terminal, 23)
+    expect(screenOf(terminal)).toEqual(covered(23))
     await print(terminal, '\x1b[6;1H\x1b[3M')
-    expectCovered(terminal, 20)
+    expect(screenOf(terminal)).toEqual(covered(20))
     await print(terminal, `\x1b[2;8r\x1b[8;1H\n\n\nin in@ex.com\x1b[2;1H\x1bM\x1bMup up@ex.com\x1b[r`)
     expect(faults(terminal)).toEqual([])
     expect(held(terminal).length).toBeGreaterThan(10)
@@ -151,7 +160,7 @@ describe('terminal covers in xterm, as the CLI redraws the alternate screen', ()
       terminal.write(`\x1b[H${lines(redraw, 10)}\x1b[6;1H\x1b[J${lines(redraw + 50, 4)}`)
       if (redraw % 100 === 99) {
         await print(terminal, '')
-        expectCovered(terminal, 9)
+        expect(screenOf(terminal)).toEqual(covered(9))
       }
     }
   })
@@ -181,7 +190,7 @@ describe('terminal covers in xterm, as the pane is resized', () => {
       await settled()
       expect([cols, rows, faults(terminal)]).toEqual([cols, rows, []])
       await print(terminal, `\x1b[H${lines(cols, rows)}`)
-      expectCovered(terminal, rows)
+      expect(screenOf(terminal)).toEqual(covered(rows))
     }
   })
 })
@@ -195,7 +204,7 @@ describe('terminal covers in xterm, as the scrollback is trimmed', () => {
       expect(held(terminal).length).toBeLessThanOrEqual(10)
     }
     expect(terminal.buffer.active.length).toBe(60)
-    expectCovered(terminal, 9)
+    expect(screenOf(terminal)).toEqual(covered(9))
   })
 
   it('covers every email on rows scrolled back to, while the lines above them are trimmed', async () => {
@@ -203,7 +212,7 @@ describe('terminal covers in xterm, as the scrollback is trimmed', () => {
     await print(terminal, `${lines(0, 80)}\r\n`)
     terminal.scrollLines(-30)
     await settled()
-    expectCovered(terminal, 10)
+    expect(screenOf(terminal)).toEqual(covered(10))
     for (let chunk = 0; chunk < 12; chunk++) {
       await print(terminal, `${lines(100 + chunk * 3, 3)}\r\n`)
       expect([chunk, faults(terminal)]).toEqual([chunk, []])
@@ -211,7 +220,7 @@ describe('terminal covers in xterm, as the scrollback is trimmed', () => {
     }
     terminal.scrollToBottom()
     await settled()
-    expectCovered(terminal, 9)
+    expect(screenOf(terminal)).toEqual(covered(9))
   })
 })
 
@@ -221,7 +230,7 @@ describe('terminal covers in xterm, over one line that fills the buffer', () => 
     await print(terminal, `\x1b[?1049h${'x'.repeat(80 * 24 * 2 - 9)} a@ex.com`)
     const buffer = terminal.buffer.active
     expect(Array.from({ length: buffer.length }, (_, line) => buffer.getLine(line)!.isWrapped)).toEqual(Array.from({ length: 24 }, () => true))
-    expectCovered(terminal, 1)
+    expect(screenOf(terminal)).toEqual(covered(1))
   })
 
   it('covers the email at the end of a line that fills the scrollback', async () => {
@@ -230,10 +239,10 @@ describe('terminal covers in xterm, over one line that fills the buffer', () => 
     const buffer = terminal.buffer.active
     expect(buffer.length).toBe(74)
     expect(buffer.getLine(0)!.isWrapped).toBe(true)
-    expectCovered(terminal, 1)
+    expect(screenOf(terminal)).toEqual(covered(1))
     terminal.scrollLines(-10)
     await settled()
-    expectCovered(terminal, 0)
+    expect(screenOf(terminal)).toEqual(covered(0))
   })
 })
 
