@@ -1,31 +1,45 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { KEYBOARD_COMMANDS, type KeyboardCommandId } from '../../../shared/keyboard/catalog'
 import { chordLabel, chordsEqual, type KeyChord, type KeyboardSystem } from '../../../shared/keyboard/chords'
 import {
-  bindingProblem, commandFor, MAX_BINDINGS_PER_COMMAND, toSavedKeymap, withBindings, type KeyBindings, type SavedKeymap
+  bindingProblem, commandFor, MAX_BINDINGS_PER_COMMAND, resolveBindings, toSavedKeymap, withBindings, type KeyBindings, type SavedKeymap
 } from '../../../shared/keyboard/keymap'
 import { CommandError } from '../api/dm'
 import { useToasts } from '../app/toasts'
 import { Button } from '../components/Button'
 import { Dialog } from '../components/Dialog'
-import { useKeymap, useKeyRecorder, useSaveKeymap } from '../keyboard/KeyboardProvider'
+import { useKeymap, useKeyRecorder, useSaveKeymap, type KeymapUpdate } from '../keyboard/KeyboardProvider'
 import { readPress } from './keyRecorder'
 
 type Command = (typeof KEYBOARD_COMMANDS)[number]
 
-/** The installed keymap and the one way the rows change it. */
+/**
+ * What a row says about the last thing asked of it: a chord the rules refuse, its catalog keys being held by other
+ * commands when it was reset, or words about a press that changes nothing.
+ */
+type Notice = { kind: 'refused'; chord: KeyChord } | { kind: 'reset' } | { kind: 'said'; text: string }
+
+/** The installed keymap, the one notice, and the one way the rows change the keymap. */
 interface KeymapForm {
   keymap: SavedKeymap
   bindings: KeyBindings
   system: KeyboardSystem
-  /** Saves and installs `next`; a refused save is reported and changes nothing. */
-  save(next: SavedKeymap): Promise<void>
+  /** The notice of the row it is on; there is one at a time, so a refusal does not outlive work on another row. */
+  notice: { id: KeyboardCommandId; notice: Notice } | null
+  /** Shows `notice` on the row of `id`, in place of any other; null clears every row. */
+  say(id: KeyboardCommandId, notice: Notice | null): void
+  /**
+   * Clears the notice, then saves and installs what `update` makes of the installed keymap. Changes asked for in quick
+   * succession are saved in order, each on top of the one before. A refused save is reported and changes nothing.
+   */
+  change(update: KeymapUpdate): void
 }
+
+const FULL = `A command has at most ${MAX_BINDINGS_PER_COMMAND} keys. Remove one first.`
 
 /** The "Keyboard" section: every catalog command with its keys, which can be added, moved, removed and reset. */
 export function KeyboardSettings(): JSX.Element {
-  const { load, retry, bindings, system } = useKeymap()
-  const save = useReportedSave()
+  const { load, retry } = useKeymap()
   if (load.kind === 'loading') return <p className="settings-empty">Loading…</p>
   if (load.kind === 'failed') {
     return (
@@ -39,36 +53,49 @@ export function KeyboardSettings(): JSX.Element {
       </div>
     )
   }
-  return <KeymapEditor form={{ keymap: load.keymap, bindings, system, save }} />
+  return <KeymapEditor keymap={load.keymap} />
 }
 
-/** Saves one keymap at a time: each one is built from the installed keymap, so a second save in flight would undo the first. */
-function useReportedSave(): KeymapForm['save'] {
+/** Saves through the provider's queue and reports a save that main refuses or that cannot reach it. */
+function useReportedSave(): (update: KeymapUpdate) => void {
   const saveKeymap = useSaveKeymap()
   const toasts = useToasts()
-  const saving = useRef(false)
-  return async (next) => {
-    if (saving.current) return
-    saving.current = true
-    try {
-      const result = await saveKeymap(next)
+  return (update) => {
+    saveKeymap(update).then((result) => {
       if (!result.ok) toasts.reportError(new CommandError(result.error))
-    } catch (error) {
-      toasts.reportError(error)
-    } finally {
-      saving.current = false
-    }
+    }, toasts.reportError)
   }
 }
 
-function KeymapEditor({ form }: { form: KeymapForm }): JSX.Element {
+function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
+  const { bindings, system } = useKeymap()
+  const save = useReportedSave()
   const [filter, setFilter] = useState('')
+  const [notice, setNotice] = useState<KeymapForm['notice']>(null)
   const [resetting, setResetting] = useState(false)
+  const [resets, setResets] = useState(0)
+  const filterField = useRef<HTMLInputElement>(null)
+  // The dialog hands the focus back to Reset all keys, which the reset disables; the filter field stays usable.
+  useEffect(() => {
+    if (resets > 0) filterField.current?.focus()
+  }, [resets])
+  const form: KeymapForm = {
+    keymap,
+    bindings,
+    system,
+    notice,
+    say: (id, said) => setNotice(said === null ? null : { id, notice: said }),
+    change(update) {
+      setNotice(null)
+      save(update)
+    }
+  }
   const shown = KEYBOARD_COMMANDS.filter((command) => matches(command, form, filter))
   return (
     <div className="keyboard-settings">
       <div className="keyboard-toolbar">
         <input
+          ref={filterField}
           type="search"
           className="input"
           aria-label="Filter commands"
@@ -76,7 +103,7 @@ function KeymapEditor({ form }: { form: KeymapForm }): JSX.Element {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <Button size="sm" disabled={Object.keys(form.keymap.commands).length === 0} onClick={() => setResetting(true)}>
+        <Button size="sm" disabled={Object.keys(keymap.commands).length === 0} onClick={() => setResetting(true)}>
           Reset all keys
         </Button>
       </div>
@@ -92,7 +119,8 @@ function KeymapEditor({ form }: { form: KeymapForm }): JSX.Element {
           onCancel={() => setResetting(false)}
           onConfirm={() => {
             setResetting(false)
-            void form.save(toSavedKeymap({}))
+            setResets((count) => count + 1)
+            form.change(() => toSavedKeymap({}))
           }}
         />
       ) : null}
@@ -125,46 +153,90 @@ function matches(command: Command, { bindings, system }: KeymapForm, filter: str
   return filter.toLowerCase().split(/\s+/).every((word) => text.includes(word))
 }
 
-/** What a row says about the last press: a chord the rules refuse, or a press that changes nothing. */
-type Notice = { kind: 'refused'; chord: KeyChord } | { kind: 'said'; text: string }
-
-function CommandRow({ command, form }: { command: Command; form: KeymapForm }): JSX.Element {
-  const { bindings, system } = form
-  const keys = bindings[command.id]
-  const labelId = useId()
-  const add = useRef<HTMLDivElement>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
-  // The pressed Remove, Move or Reset button goes away with its change, so the focus returns to Add key.
-  const change = (next: SavedKeymap): void => {
-    setNotice(null)
-    add.current?.querySelector('button')?.focus()
-    void form.save(next)
+/**
+ * The changes a row asks for. Each is decided on the keymap installed when its turn to be saved comes, not on the keys
+ * the row showed when it was asked: one that no longer applies saves nothing and says why on the row.
+ */
+function rowChanges(command: Command, { system, say }: KeymapForm) {
+  const { id } = command
+  const refuse = (current: SavedKeymap, notice: Notice): SavedKeymap => {
+    say(id, notice)
+    return current
   }
-  const onChord = (chord: KeyChord): void => {
+  const add = (chord: KeyChord): KeymapUpdate => (current) => {
+    const bindings = resolveBindings(current, system)
+    const keys = bindings[id]
     if (keys.some((key) => chordsEqual(key, chord))) {
-      setNotice({ kind: 'said', text: `${chordLabel(chord, system)} is already a key of ${command.label}.` })
-    } else if (bindingProblem(chord, command.id, bindings, system) !== undefined) {
-      setNotice({ kind: 'refused', chord })
-    } else {
-      void form.save(withBindings(form.keymap, command.id, [...keys, chord]))
+      return refuse(current, { kind: 'said', text: `${chordLabel(chord, system)} is already a key of ${command.label}.` })
+    }
+    if (keys.length >= MAX_BINDINGS_PER_COMMAND) return refuse(current, { kind: 'said', text: FULL })
+    if (bindingProblem(chord, id, bindings, system) !== undefined) return refuse(current, { kind: 'refused', chord })
+    return withBindings(current, id, [...keys, chord])
+  }
+  return {
+    add,
+    remove: (chord: KeyChord): KeymapUpdate => (current) => {
+      const keys = resolveBindings(current, system)[id]
+      return keys.some((key) => chordsEqual(key, chord)) ? withBindings(current, id, without(keys, [chord])) : current
+    },
+    /**
+     * Takes `chord` from the command that holds it and gives it to this one, so it is never held twice or lost. When
+     * nothing is left to move it from, it is added as a new key would be.
+     */
+    move: (chord: KeyChord): KeymapUpdate => (current) => {
+      const bindings = resolveBindings(current, system)
+      const holder = holderToMoveFrom(chord, id, bindings, system)
+      if (holder === undefined) return add(chord)(current)
+      return withBindings(withBindings(current, holder.id, without(bindings[holder.id], [chord])), id, [...bindings[id], chord])
+    },
+    reset: (): KeymapUpdate => (current) => {
+      if (catalogKeyHolders(command, resolveBindings(current, system), system).length > 0) return refuse(current, { kind: 'reset' })
+      return toSavedKeymap({ ...current.commands, [id]: undefined })
+    },
+    /** Resets the row and takes its catalog keys from the commands that hold them, all in one keymap. */
+    resetAndMove: (): KeymapUpdate => (current) => {
+      const bindings = resolveBindings(current, system)
+      const commands: Partial<Record<KeyboardCommandId, readonly KeyChord[] | null>> = { ...current.commands, [id]: undefined }
+      for (const holder of catalogKeyHolders(command, bindings, system)) commands[holder.id] = without(bindings[holder.id], command.keys[system])
+      return toSavedKeymap(commands)
     }
   }
-  const reset = (): void => {
-    const taken = command.keys[system].find((chord) => bindingProblem(chord, command.id, bindings, system) !== undefined)
-    if (taken === undefined) change(toSavedKeymap({ ...form.keymap.commands, [command.id]: undefined }))
-    else setNotice({ kind: 'refused', chord: taken })
+}
+
+function CommandRow({ command, form }: { command: Command; form: KeymapForm }): JSX.Element {
+  const labelId = useId()
+  const actions = useRef<HTMLDivElement>(null)
+  const changes = rowChanges(command, form)
+  const notice = form.notice?.id === command.id ? form.notice.notice : null
+  // The pressed Remove, Move or Reset button goes away or is disabled by its change; Add key never is, so it takes the focus.
+  const change = (update: KeymapUpdate): void => {
+    actions.current?.querySelector('button')?.focus()
+    form.change(update)
   }
   return (
     <li className="keyboard-command" aria-labelledby={labelId}>
       <span id={labelId} className="keyboard-command-label">{command.label}</span>
-      <KeyChips command={command} form={form} onRemove={(chord) => change(withBindings(form.keymap, command.id, without(keys, chord)))} />
-      <div ref={add} className="keyboard-command-actions">
-        <AddKey command={command} form={form} onStart={() => setNotice(null)} onChord={onChord} onSaid={(text) => setNotice({ kind: 'said', text })} />
-        <Button size="sm" variant="ghost" aria-label={`Reset ${command.label}`} disabled={form.keymap.commands[command.id] === undefined} onClick={reset}>
+      <KeyChips command={command} form={form} onRemove={(chord) => change(changes.remove(chord))} />
+      <div ref={actions} className="keyboard-command-actions">
+        <AddKey command={command} form={form} onChord={(chord) => form.change(changes.add(chord))} />
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Reset ${command.label}`}
+          disabled={form.keymap.commands[command.id] === undefined}
+          onClick={() => change(changes.reset())}
+        >
           Reset
         </Button>
       </div>
-      {notice === null ? null : <RowNotice notice={notice} command={command} form={form} onMove={change} />}
+      {notice === null ? null : (
+        <RowNotice
+          notice={notice}
+          command={command}
+          form={form}
+          onMove={() => change(notice.kind === 'refused' ? changes.move(notice.chord) : changes.resetAndMove())}
+        />
+      )}
     </li>
   )
 }
@@ -189,38 +261,33 @@ function KeyChips({ command, form, onRemove }: { command: Command; form: KeymapF
   )
 }
 
-interface AddKeyProps {
-  command: Command
-  form: KeymapForm
-  onStart(): void
-  onChord(chord: KeyChord): void
-  onSaid(text: string): void
-}
-
-/** Add key: once pressed, the next key press is recorded. Esc, a second press of the button or leaving it cancels. */
-function AddKey({ command, form, onStart, onChord, onSaid }: AddKeyProps): JSX.Element {
+/**
+ * Add key: once pressed, the next key press is recorded. Esc, a second press of the button or the focus leaving it
+ * cancels. It is never disabled, so the focus stays on it through the save of a fourth key; a full command says so.
+ */
+function AddKey({ command, form, onChord }: { command: Command; form: KeymapForm; onChord(chord: KeyChord): void }): JSX.Element {
   const [recording, setRecording] = useState(false)
+  const say = (notice: Notice | null): void => form.say(command.id, notice)
   useKeyRecorder(recording, (event) => {
     const press = readPress(event, form.system)
     if (press === undefined) return
     setRecording(false)
     if (press.kind === 'chord') onChord(press.chord)
-    else if (press.kind === 'unsupported') onSaid('That key cannot be used. Press a letter, a digit, punctuation or F1 to F12 with a modifier key.')
+    else if (press.kind === 'unsupported') say({ kind: 'said', text: 'That key cannot be used. Press a letter, a digit, punctuation or F1 to F12 with a modifier key.' })
   })
-  const full = form.bindings[command.id].length >= MAX_BINDINGS_PER_COMMAND
+  const start = (): void => {
+    if (form.bindings[command.id].length >= MAX_BINDINGS_PER_COMMAND) return say({ kind: 'said', text: FULL })
+    say(null)
+    setRecording(true)
+  }
   return (
     <>
       {recording ? <span role="status" className="keyboard-recording">Press the new key. Esc cancels.</span> : null}
       <Button
         size="sm"
         aria-label={recording ? `Cancel adding a key to ${command.label}` : `Add key to ${command.label}`}
-        title={full ? `A command has at most ${MAX_BINDINGS_PER_COMMAND} keys.` : undefined}
-        disabled={full}
         onBlur={() => setRecording(false)}
-        onClick={() => {
-          onStart()
-          setRecording(!recording)
-        }}
+        onClick={recording ? () => setRecording(false) : start}
       >
         {recording ? 'Cancel' : 'Add key'}
       </Button>
@@ -232,40 +299,61 @@ interface RowNoticeProps {
   notice: Notice
   command: Command
   form: KeymapForm
-  onMove(next: SavedKeymap): void
+  onMove(): void
 }
 
-/** Why the key was refused, by the keys installed now; a key that only clashes with another command can be moved here. */
+/**
+ * Why the row refused, by the keys installed now, so a reason that no longer holds is not shown. A key that only
+ * clashes with another command can be moved here; a reset can take the catalog keys back from the commands holding them.
+ */
 function RowNotice({ notice, command, form, onMove }: RowNoticeProps): JSX.Element | null {
-  const text = notice.kind === 'said' ? notice.text : bindingProblem(notice.chord, command.id, form.bindings, form.system)
-  if (text === undefined) return null
-  const holder = notice.kind === 'said' ? undefined : holderToMoveFrom(notice.chord, command.id, form)
+  const { bindings, system } = form
+  if (notice.kind === 'said') return <NoticeLine text={notice.text} />
+  if (notice.kind === 'refused') {
+    const text = bindingProblem(notice.chord, command.id, bindings, system)
+    if (text === undefined) return null
+    return <NoticeLine text={text} moveFrom={holderToMoveFrom(notice.chord, command.id, bindings, system)?.label} onMove={onMove} />
+  }
+  const holders = catalogKeyHolders(command, bindings, system)
+  if (holders.length === 0) return null
+  const problems = command.keys[system].map((chord) => bindingProblem(chord, command.id, bindings, system))
+  return (
+    <NoticeLine
+      text={problems.filter((problem) => problem !== undefined).join(' ')}
+      moveFrom={new Intl.ListFormat('en', { type: 'conjunction' }).format(holders.map((holder) => holder.label))}
+      onMove={onMove}
+    />
+  )
+}
+
+function NoticeLine({ text, moveFrom, onMove }: { text: string; moveFrom?: string | undefined; onMove?(): void }): JSX.Element {
   return (
     <div className="keyboard-notice">
       <p className="form-error" role="alert">{text}</p>
-      {notice.kind === 'refused' && holder !== undefined ? (
-        <Button size="sm" onClick={() => onMove(movedKeymap(notice.chord, holder.id, command.id, form))}>
-          {`Move from ${holder.label}`}
+      {moveFrom === undefined ? null : (
+        <Button size="sm" onClick={onMove}>
+          {`Move from ${moveFrom}`}
         </Button>
-      ) : null}
+      )}
     </div>
   )
 }
 
 /** The command to move `chord` from, when being used there is all that keeps it from `id`. */
-function holderToMoveFrom(chord: KeyChord, id: KeyboardCommandId, { bindings, system }: KeymapForm): Command | undefined {
+function holderToMoveFrom(chord: KeyChord, id: KeyboardCommandId, bindings: KeyBindings, system: KeyboardSystem): Command | undefined {
   const holder = commandFor(chord, bindings)
   if (holder === undefined || bindings[id].length >= MAX_BINDINGS_PER_COMMAND) return undefined
-  const freed = { ...bindings, [holder]: without(bindings[holder], chord) }
+  const freed = { ...bindings, [holder]: without(bindings[holder], [chord]) }
   if (bindingProblem(chord, id, freed, system) !== undefined) return undefined
   return KEYBOARD_COMMANDS.find((command) => command.id === holder)
 }
 
-/** One keymap that takes `chord` from one command and gives it to the other, so it is never held twice or lost. */
-function movedKeymap(chord: KeyChord, from: KeyboardCommandId, to: KeyboardCommandId, { keymap, bindings }: KeymapForm): SavedKeymap {
-  return withBindings(withBindings(keymap, from, without(bindings[from], chord)), to, [...bindings[to], chord])
+/** The other commands that hold a catalog key of `command`, which keeps it from being reset until they give it up. */
+function catalogKeyHolders(command: Command, bindings: KeyBindings, system: KeyboardSystem): Command[] {
+  const catalog = command.keys[system]
+  return KEYBOARD_COMMANDS.filter((other) => other.id !== command.id && bindings[other.id].some((key) => catalog.some((chord) => chordsEqual(key, chord))))
 }
 
-function without(keys: readonly KeyChord[], chord: KeyChord): KeyChord[] {
-  return keys.filter((key) => !chordsEqual(key, chord))
+function without(keys: readonly KeyChord[], chords: readonly KeyChord[]): KeyChord[] {
+  return keys.filter((key) => !chords.some((chord) => chordsEqual(key, chord)))
 }

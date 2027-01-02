@@ -5,9 +5,15 @@ type RecordedPress = { kind: 'chord'; chord: KeyChord } | { kind: 'cancel' } | {
 
 const MODIFIER_KEYS: readonly string[] = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']
 
-/** Reads a key press for the recorder: Esc alone cancels, and a modifier on its own (undefined) keeps it listening. */
+/** The `keyCode` of a key press an input method (IME) took for the text it is composing. */
+const IME_KEY_CODE = 229
+
+/**
+ * Reads a key press for the recorder: Esc alone cancels. A modifier on its own, and a key an input method took for its
+ * own text, are no press (undefined) and keep it listening.
+ */
 export function readPress(event: KeyboardEvent, system: KeyboardSystem): RecordedPress | undefined {
-  if (MODIFIER_KEYS.includes(event.key)) return undefined
+  if (MODIFIER_KEYS.includes(event.key) || event.key === 'Process' || event.keyCode === IME_KEY_CODE) return undefined
   const chord = chordOfEvent(event, system)
   if (chord === undefined) return { kind: 'unsupported' }
   const plain = !chord.meta && !chord.ctrl && !chord.alt && !chord.shift
