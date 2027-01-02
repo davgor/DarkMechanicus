@@ -60,6 +60,7 @@ import { Sidebar } from './sidebar/Sidebar'
 import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
+import { useThemeCommand } from './settings/useThemeCommand'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
 import { UntrackDialog } from './sidebar/UntrackDialog'
@@ -606,6 +607,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const provisionRecovery = useRef<ForgeProvisionAttempt | null>(null)
   const { actions } = shell
   useCommand('settings.open', actions.openSettings)
+  useThemeCommand()
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>

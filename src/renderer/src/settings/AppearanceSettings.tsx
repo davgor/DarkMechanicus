@@ -1,9 +1,10 @@
 import { useId, useState } from 'react'
 import type { AppearanceSettings as Settings, Backdrop } from '../../../shared/desktop/appearanceSettings'
 import { Button } from '../components/Button'
-import { CommandError } from '../api/dm'
+import { errorMessage } from '../api/dm'
 import { useToasts } from '../app/toasts'
 import { useAppearance } from './appearance'
+import { ThemePicker } from './ThemePicker'
 
 const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string }[] = [
   {
@@ -15,8 +16,8 @@ const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string 
 ]
 
 /**
- * The "Appearance" section: the backdrop behind folder GUI chats and the epic Agent tab. A choice saves at once through
- * main and switches every open chat.
+ * The "Appearance" section: the window's theme, and the backdrop behind folder GUI chats and the epic Agent tab. A
+ * choice saves at once through main and switches every open chat.
  */
 export function AppearanceSettings(): JSX.Element {
   const { load, retry, save } = useAppearance()
@@ -35,20 +36,25 @@ export function AppearanceSettings(): JSX.Element {
       </div>
     )
   }
-  const choose = async (backdrop: Backdrop): Promise<void> => {
+  const commit = async (next: Settings): Promise<string | null> => {
     setSaving(true)
     try {
-      const result = await save({ ...load.settings, backdrop })
-      if (!result.ok) toasts.reportError(new CommandError(result.error))
+      const result = await save(next)
+      return result.ok ? null : result.error.message
     } catch (error) {
-      toasts.reportError(error)
+      return errorMessage(error)
     } finally {
       setSaving(false)
     }
   }
+  const change = async (next: Settings): Promise<void> => {
+    const refusal = await commit(next)
+    if (refusal !== null) toasts.push('error', refusal)
+  }
   return (
     <div className="appearance-settings">
-      <BackdropGroup settings={load.settings} saving={saving} choose={(backdrop) => void choose(backdrop)} />
+      <ThemePicker settings={load.settings} saving={saving} change={change} save={commit} />
+      <BackdropGroup settings={load.settings} saving={saving} choose={(backdrop) => void change({ ...load.settings, backdrop })} />
     </div>
   )
 }
