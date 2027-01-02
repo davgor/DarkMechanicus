@@ -1,11 +1,13 @@
 /*
  * Dark Mechanicus — global theme: the Mechanicus palette, sampled from the tech-priest app icon.
  *
- * Dark only. Crimson (the hood) is the primary accent: --primary for fills, --ring for focus and
- * selection lines. Brass (the fittings) is the secondary accent and the only accent used as text.
- * Bone (the cog trim) is the display ink. Gunmetal (the respirator) tints every surface and line.
- * Lens green is kept for the brand glow and the running state. Values and roles come from
- * docs/design/palette.md; theme.contrast.test.ts holds these tokens to that doc and its contrast table.
+ * Two themes, one token block each: the dark Mechanicus palette in the bare :root (the default) and the
+ * light theme in :root[data-theme='light'], which overrides every color token. Roles are the same in both.
+ * Crimson (the hood) is the primary accent: --primary for fills, --ring for focus and selection lines.
+ * Brass (the fittings) is the secondary accent and the only accent used as text. Bone (the cog trim) is
+ * the display ink. Gunmetal (the respirator) tints every surface and line. Lens green is kept for the
+ * brand glow and the running state. Values and roles come from docs/design/palette.md;
+ * theme.contrast.test.ts holds both blocks to that doc and its contrast tables.
  *
  * Tokens first, then generic utilities shared by every view (buttons, pills, cards, dialogs,
  * toasts), then the app shell, sidebar, onboarding and folder home. The epic workspace agent
@@ -27,6 +29,8 @@
   --sidebar: #1c1816;
   --code-bg: #100d0c;
   --overlay: rgba(9, 7, 6, 0.72);
+  --hover-wash: rgba(236, 230, 218, 0.04);
+  --hover-wash-strong: rgba(236, 230, 218, 0.06);
 
   /* Lines */
   --line: #3d332d;
@@ -104,6 +108,8 @@
   --danger: #e5547c;
   --danger-ink: #350000;
   --btn-danger-hover: #f07894;
+  /* The danger rose as text or a thin line on a surface; --danger itself is only ever a button fill. */
+  --danger-text: #e5547c;
   --tone-ok: #84d6be;
   --tone-edited: #e8b86a;
   /* Desktop control on: the header badge's light red (border, fill, ink) and the chat tree's lock on dark ground. */
@@ -159,6 +165,134 @@
   --radius: 8px;
 
   font-family: var(--font-sans);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces: warm paper, the light theme's counterpart to the gunmetal hue */
+  --bg: #f4f0e8;
+  --bg-canvas: #ede7db;
+  --panel: #fbf9f4;
+  --panel-2: #f2ede3;
+  --panel-3: #e9e2d4;
+  --sidebar: #ece6da;
+  --code-bg: #faf7f1;
+  --overlay: rgba(9, 7, 6, 0.5);
+  --hover-wash: rgba(31, 26, 22, 0.05);
+  --hover-wash-strong: rgba(31, 26, 22, 0.08);
+
+  /* Lines */
+  --line: #d3c9b8;
+  --line-soft: #e4ddcf;
+  --line-strong: #a69b8a;
+
+  /* Text; the display ink is a brass-brown so titles stay warm */
+  --ink: #1f1a16;
+  --ink-display: #5a3410;
+  --ink-2: #3d342c;
+  --ink-soft: #5a5046;
+  --muted: #6b6056;
+  --faint: #857a6d;
+
+  /* Crimson primary accent: a deeper fill and a lit rim for lines */
+  --primary: #9e1419;
+  --primary-hover: #7f1015;
+  --primary-ink: #fff5f0;
+  --primary-soft: rgba(158, 20, 25, 0.14);
+  --ring: #c0282d;
+
+  /* Brass secondary accent, darkened so it reads as text on paper */
+  --accent: #8a5a1a;
+  --accent-hover: #6e4712;
+  --accent-ink: #fffaf0;
+  --accent-soft: rgba(138, 90, 26, 0.14);
+
+  /* Lens green: brand glow and the running state */
+  --lens: #3d6b00;
+
+  /* Techmarine role colour, darkened for text on paper */
+  --role-techmarine: #a3401c;
+
+  /* Antics speech bubble: warm paper a shade browner than the panels, so dark --ink reads on it. */
+  --antics-bubble: #f3e8d3;
+
+  /* Glass over paper: frosted light panels over the brass and crimson glows. The Antics scene keeps its own dark art,
+     so the two tints over it are --bg at the lowest two-decimal alpha that keeps --ink, --muted and --accent at 4.5:1
+     even over solid black (theme.contrast.test.ts). */
+  --glass-bg: rgba(251, 249, 244, 0.72);
+  --glass-bg-strong: rgba(244, 240, 232, 0.94);
+  --glass-bg-pane: rgba(244, 240, 232, 0.6);
+  --glass-bg-pane-antics: rgba(244, 240, 232, 0.94);
+  --glass-edge: rgba(90, 52, 16, 0.14);
+  --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --glow-brass: rgba(138, 90, 26, 0.18);
+  --glow-crimson: rgba(158, 20, 25, 0.12);
+  --agent-backdrop:
+    radial-gradient(ellipse 75% 85% at 85% 0%, var(--glow-brass), transparent 70%),
+    radial-gradient(ellipse 70% 85% at 0% 100%, var(--glow-crimson), transparent 70%),
+    var(--bg);
+
+  /* State colors, deepened to hold 4.5:1 as labels on paper */
+  --st-accepted: #0b6e58;
+  --st-review: #6535b8;
+  --st-running: #3d6b00;
+  --st-ready: #1f5fbf;
+  --st-waiting: #6b6056;
+  --st-failed: #b0264d;
+  --st-blocked: #9a4a10;
+  --attention: #86207a;
+  /* The danger button keeps its polarity on paper: dark ink on a pale rose, which deepens on hover. */
+  --danger: #f2a9b8;
+  --danger-ink: #350000;
+  --btn-danger-hover: #e88ea2;
+  --danger-text: #a8233f;
+  --tone-ok: #1d6b55;
+  --tone-edited: #8a5a1a;
+  --desktop-badge-border: #f2a6a6;
+  --desktop-badge-bg: #ffd6d6;
+  --desktop-badge-ink: #6b0a14;
+  --desktop-lock: #b3261e;
+
+  /* Plan graph */
+  --edge: #6f6259;
+  --edge-waiting: #8c8072;
+  --node-bg: #fdfbf7;
+
+  /* Chat terminals: each ANSI color at 4.5:1 or more on the light --code-bg, white and bright white included,
+     because a CLI prints them as text on the terminal's own background. */
+  --term-black: #2c2520;
+  --term-red: #b3261e;
+  --term-green: #3d6b00;
+  --term-yellow: #8a5a1a;
+  --term-blue: #1f5fbf;
+  --term-magenta: #86207a;
+  --term-cyan: #0b6e58;
+  --term-white: #5a5046;
+  --term-bright-black: #6b6056;
+  --term-bright-red: #c0282d;
+  --term-bright-green: #4a7a0a;
+  --term-bright-yellow: #966010;
+  --term-bright-blue: #2a6ccf;
+  --term-bright-magenta: #a13a94;
+  --term-bright-cyan: #137a66;
+  --term-bright-white: #3d342c;
+
+  /* Diff view: tinted lines with ink that holds 4.5:1 on each tint */
+  --diff-add-bg: #e2f4e6;
+  --diff-add-ink: #1c5f34;
+  --diff-del-bg: #fbe4e9;
+  --diff-del-ink: #8a1f3a;
+  --diff-hunk-bg: #ebe5f2;
+  --diff-gutter-ink: #6b6056;
+
+  /* Cult chamber and Shrine keep the dark theatre's values */
+  --chamber-spark: #ffd27a;
+  --chamber-spark-glow: #ff9b2e;
+  --chamber-shade: #000;
+  --chamber-stasis-edge: #9fc4e0;
+  --chamber-stasis-ink: #cfe6f5;
+  --shrine-canvas: #fff;
 }
 
 * {
@@ -851,7 +985,7 @@ textarea.input {
 }
 
 .epic-cleanup-chat[data-failed] {
-  border-color: var(--danger);
+  border-color: var(--danger-text);
 }
 
 .epic-cleanup-chat-title {
@@ -871,7 +1005,7 @@ textarea.input {
   grid-column: 1 / -1;
   margin: 0;
   font-size: 12px;
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .dialog-actions {
@@ -1193,7 +1327,7 @@ textarea.input {
 }
 
 .folder-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .folder-chevron {
@@ -1272,7 +1406,7 @@ textarea.input {
 }
 
 .status-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .buckets {
@@ -1301,7 +1435,7 @@ textarea.input {
 
 .bucket-header:hover,
 .agents-toggle:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .bucket-header .icon,
@@ -1339,7 +1473,7 @@ textarea.input {
 }
 
 .epic-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 /* The active row: a crimson wash with a 2px lit-crimson bar on its leading edge. It follows the
@@ -1641,7 +1775,7 @@ textarea.input {
 }
 
 .chat-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .chat-row-main {
@@ -1850,7 +1984,7 @@ textarea.input {
 }
 
 .agent-row:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .agent-row .icon {
@@ -1885,7 +2019,7 @@ textarea.input {
 }
 
 .agent-chats-toggle:hover {
-  background: rgba(236, 230, 218, 0.06);
+  background: var(--hover-wash-strong);
   color: var(--ink);
 }
 

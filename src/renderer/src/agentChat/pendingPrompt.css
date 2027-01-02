@@ -369,7 +369,7 @@
 }
 
 .agent-prompt-error {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .agent-prompt-spinner {

@@ -51,7 +51,7 @@ button.cult-member {
 }
 
 button.cult-member:hover {
-  background: rgba(236, 230, 218, 0.04);
+  background: var(--hover-wash);
 }
 
 .cult-member-head {

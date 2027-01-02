@@ -15,7 +15,7 @@ const SHEETS: Record<string, string> = Object.fromEntries(
 
 const THEME_SHEET = './styles.css'
 const HEX_COLOR = /#[0-9a-fA-F]{3,8}\b/g
-const ROOT_BLOCK = /:root\s*\{[^}]*\}/g
+const ROOT_BLOCK = /:root(\[data-theme='light'\])?\s*\{[^}]*\}/g
 
 /** Blanks out the `:root { … }` blocks of a stylesheet but keeps its line numbers. */
 function withoutTokenBlock(css: string): string {
@@ -77,10 +77,15 @@ describe('renderer stylesheets', () => {
     )
   })
 
-  it('keeps the palette in one :root token block in styles.css', () => {
+  it('keeps the palette in two token blocks in styles.css: the Mechanicus :root and the light theme', () => {
     const theme = SHEETS[THEME_SHEET] ?? ''
-    expect(theme.match(ROOT_BLOCK)).toHaveLength(1)
+    expect(theme.match(ROOT_BLOCK)).toHaveLength(2)
     expect(theme.match(ROOT_BLOCK)?.[0].match(HEX_COLOR)?.length).toBeGreaterThan(20)
+  })
+
+  it('reports a hex color in a third data-theme block of styles.css', () => {
+    const css = ":root {\n  --bg: #151211;\n}\n:root[data-theme='light'] {\n  --bg: #f4f0e8;\n}\n:root[data-theme='x'] {\n  --bg: #000000;\n}\n"
+    expect(hardcodedHexColors(THEME_SHEET, css)).toEqual(['./styles.css:8: #000000'])
   })
 
   it('hardcodes no hex color outside that :root block', () => {
@@ -89,6 +94,20 @@ describe('renderer stylesheets', () => {
       .flatMap(([path, css]) => hardcodedHexColors(path, css))
 
     expect(offenders).toEqual([])
+  })
+
+  it('keeps no pale translucent wash outside the token blocks: it would vanish on the light theme', () => {
+    const pale = Object.entries(SHEETS).flatMap(([path, css]) =>
+      [...(path === THEME_SHEET ? withoutTokenBlock(css) : css).matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)[^)]*\)/g)]
+        .filter(([, ...channels]) => channels.every((channel) => Number(channel) >= 128))
+        .map(([literal]) => `${path}: ${literal}`)
+    )
+    expect(pale).toEqual([])
+  })
+
+  it('sets no text in --danger, a button fill that is pale on the light theme; text uses --danger-text', () => {
+    const text = Object.entries(SHEETS).filter(([, css]) => /(?<![\w-])color:\s*var\(--danger\)/.test(css))
+    expect(text.map(([path]) => path)).toEqual([])
   })
 })
 

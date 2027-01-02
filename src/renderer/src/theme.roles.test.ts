@@ -23,15 +23,22 @@ function rule(selector: string): Record<string, string> {
   return Object.fromEntries(matching.flatMap((entry) => entry.declarations))
 }
 
-/** Every declaration in the theme sheet outside :root, as `selector { property: value }`. */
-const DECLARATIONS = RULES.filter((entry) => !entry.selectors.includes(':root')).flatMap((entry) =>
+/** The two token blocks of the theme sheet: the Mechanicus `:root` and the light theme. */
+const THEMES = [
+  ['Mechanicus', ':root'],
+  ['Light', ":root[data-theme='light']"]
+] as const
+const TOKEN_BLOCKS: string[] = THEMES.map(([, block]) => block)
+
+/** Every declaration in the theme sheet outside the token blocks, as `selector { property: value }`. */
+const DECLARATIONS = RULES.filter((entry) => !entry.selectors.some((selector) => TOKEN_BLOCKS.includes(selector))).flatMap((entry) =>
   entry.declarations.map(([property, value]) => ({ where: `${entry.selectors.join(', ')} { ${property} }`, property, value }))
 )
 
-/** The value of a `#rrggbb` token in :root. */
-function token(name: string): string {
-  const value = new RegExp(`${name}:\\s*(#[0-9a-f]{6});`, 'i').exec(STYLES)?.[1]
-  if (!value) throw new Error(`no hex token ${name}`)
+/** The value of a `#rrggbb` token in one token block. */
+function token(block: string, name: string): string {
+  const value = rule(block)[name]
+  if (!value || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`no hex token ${name} in ${block}`)
   return value
 }
 
@@ -45,6 +52,13 @@ function luminance(hex: string): number {
 }
 
 const SELECTED_ROWS = ['.folder-row.is-selected', '.status-row.is-selected', '.epic-row.is-selected']
+
+describe('the themes', () => {
+  it('differ only in their token blocks, so every role below holds in both', () => {
+    const themed = RULES.flatMap((entry) => entry.selectors).filter((selector) => selector.includes('data-theme'))
+    expect(themed).toEqual([":root[data-theme='light']"])
+  })
+})
 
 describe('crimson, the primary accent, in the shell', () => {
   it('fills primary buttons with crimson and bone ink, brightening on hover', () => {
@@ -121,10 +135,13 @@ describe('danger buttons beside primary ones', () => {
     expect(rule('.btn-danger:hover:not(:disabled)').background).toBe('var(--btn-danger-hover)')
   })
 
-  it('have the opposite polarity: dark text on a light fill against light text on a dark fill', () => {
-    expect(luminance(token('--danger-ink'))).toBeLessThan(luminance(token('--danger')))
-    expect(luminance(token('--primary-ink'))).toBeGreaterThan(luminance(token('--primary')))
-    expect(luminance(token('--danger'))).toBeGreaterThan(2 * luminance(token('--primary')))
+  it.each(THEMES)('have the opposite polarity in %s: dark text on a light fill against light text on a dark fill', (_name, block) => {
+    const danger = luminance(token(block, '--danger'))
+    const primary = luminance(token(block, '--primary'))
+    expect(luminance(token(block, '--danger-ink'))).toBeLessThan(danger)
+    expect(luminance(token(block, '--btn-danger-hover'))).toBeGreaterThan(luminance(token(block, '--danger-ink')))
+    expect(luminance(token(block, '--primary-ink'))).toBeGreaterThan(primary)
+    expect(danger).toBeGreaterThan(2 * primary)
   })
 })
 
