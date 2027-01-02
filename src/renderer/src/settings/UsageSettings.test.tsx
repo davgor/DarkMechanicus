@@ -107,7 +107,8 @@ describe('Settings → Usage: amounts', () => {
     const total = region('Total, Dec 27 – Jan 2')
     expect(within(total).getByText('$4.20')).toBeTruthy()
     expect(total.textContent).toContain('This total covers 3 of 5 records. It is a pay-as-you-go estimate, not a bill.')
-    const category = (label: string): string | null => within(total).getByText(label).nextElementSibling!.textContent
+    const categories = within(total).getByRole('group', { name: 'Tokens by category' })
+    const category = (label: string): string | null => within(categories).getByText(label).nextElementSibling!.textContent
     expect(category('Cache write tokens')).toBe('Not available')
     expect(category('Cached input tokens')).toBe('0')
   })
@@ -123,7 +124,7 @@ describe('Settings → Usage: amounts', () => {
       if (text !== 'No activity') expect(after[index], `amount ${index}`).not.toBe(text)
     })
     expect(after[0]).toBe('1,000 tokens')
-    expect(region(/^Total/).textContent).toContain('From 5 records, reported categories only.')
+    expect(region(/^Total/).textContent).toContain('This total covers 4 of 5 records, reported categories only.')
     expect(summary).toHaveBeenCalledTimes(1)
     expect(dm.settings.savedAppearance).toEqual([{ version: 1, backdrop: 'gradient', usageUnit: 'tokens' }])
   })
@@ -204,7 +205,7 @@ describe('Settings → Usage: where it went', () => {
   it('says so when the period has no records', async () => {
     dm.usage.summary = async () => ok({ ...SUMMARY, total: usageAmount({ records: 0 }), byDay: [], byFolder: [], byModel: [] })
     await mount()
-    expect(screen.getByText(/^No usage recorded for Dec 27 – Jan 2\./)).toBeTruthy()
+    expect(screen.getByText('No usage recorded for Dec 27 – Jan 2. Turns in Claude, Codex and Skitarii (OMP) chats appear here.')).toBeTruthy()
     expect(screen.queryByRole('region', { name: /^Total/ })).toBeNull()
   })
 })
@@ -274,7 +275,7 @@ describe('Settings → Usage: allowances', () => {
     await mount()
     const codex = region('Codex')
     expect(within(codex).queryByRole('meter')).toBeNull()
-    expect(codex.textContent).toContain('Sign in to OMP to read allowances.')
+    expect(codex.textContent).toContain('No current reading. Sign in to Skitarii (OMP) to read allowances.')
   })
 
   it('shows no pace or age for a fresh window without a reset, and the reason of an unavailable reading', async () => {
@@ -282,7 +283,7 @@ describe('Settings → Usage: allowances', () => {
     allowances.mockResolvedValue(ok([{ ...STALE, status: 'unavailable', windows: [] }, { provider: 'codex', account: 'Account 1', source: 'codex_stream', status: 'ok', measuredAt: NOW, windows: [window] }]))
     await mount()
     expect({ ...screen.getByRole('meter').dataset }).toEqual({ level: 'ok' })
-    expect(region('Claude').textContent).toContain('OMP reported no allowance window for this account.')
+    expect(region('Claude').textContent).toContain('Skitarii (OMP) reported no allowance window for this account.')
   })
 
   it('names the accounts of a provider with several, and a window within its pace', async () => {
@@ -318,6 +319,53 @@ describe('Settings → Usage: refreshing the allowances', () => {
     await settle()
     expect(button.disabled).toBe(false)
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('10')
+  })
+})
+
+describe('Settings → Usage: the focus of Try again', () => {
+  const tryAgain = (): HTMLElement => screen.getByRole('button', { name: 'Try again to read the usage' })
+
+  it('keeps the focus on Try again while it reads, then on the Period it leaves behind', async () => {
+    await mount()
+    summary.mockResolvedValueOnce(failed)
+    await act(async () => changed!())
+    await settle()
+    const answers = [deferred<CommandResult<UsageSummary>>(), deferred<CommandResult<UsageSummary>>()]
+    for (const { promise } of answers) summary.mockReturnValueOnce(promise)
+    const button = tryAgain()
+    button.focus()
+    await click(button)
+    expect(screen.getByRole('button', { name: 'Reading the usage again…' })).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await click(button)
+    expect(summary).toHaveBeenCalledTimes(3)
+    await act(async () => answers[0]!.resolve(failed))
+    await settle()
+    expect(tryAgain()).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBeNull()
+    expect(document.activeElement).toBe(button)
+    await click(button)
+    await act(async () => answers[1]!.resolve(ok(SUMMARY)))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Period' }))
+  })
+
+  it('moves the focus from the allowances’ Try again to Refresh, and never from elsewhere', async () => {
+    allowances.mockResolvedValueOnce(failed)
+    await mount()
+    const retry = screen.getByRole('button', { name: 'Try again to read the allowances' })
+    retry.focus()
+    await click(retry)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Refresh allowances' }))
+    const period = screen.getByRole('combobox', { name: 'Period' })
+    allowances.mockResolvedValueOnce(failed)
+    await act(async () => changed!())
+    await settle()
+    period.focus()
+    await click(screen.getByRole('button', { name: 'Try again to read the allowances' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.activeElement).toBe(period)
   })
 })
 

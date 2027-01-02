@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { AllowanceReading } from '../../../shared/usage/allowance'
 import { Button } from '../components/Button'
 import { useNow } from '../epic/clock'
@@ -12,6 +12,7 @@ const refreshAllowances = () => window.dm.usage.refreshAllowances()
 export function UsageAllowances({ read }: { read: UsageRead<AllowanceReading[]> }): JSX.Element {
   const id = useId()
   const now = useNow()
+  const head = useRef<HTMLDivElement>(null)
   const [refreshing, setRefreshing] = useState(false)
   const refresh = async (): Promise<void> => {
     setRefreshing(true)
@@ -20,7 +21,7 @@ export function UsageAllowances({ read }: { read: UsageRead<AllowanceReading[]> 
   }
   return (
     <section className="usage-allowances" aria-labelledby={id}>
-      <div className="usage-allowances-head">
+      <div ref={head} className="usage-allowances-head">
         <h3 id={id} className="usage-heading">
           Plan allowances
         </h3>
@@ -29,7 +30,14 @@ export function UsageAllowances({ read }: { read: UsageRead<AllowanceReading[]> 
         </Button>
       </div>
       {read.error === null ? null : (
-        <UsageFailure what="allowances" message={read.error} keeps={read.data === null ? null : 'the last readings'} retry={read.retry} />
+        <UsageFailure
+          what="allowances"
+          message={read.error}
+          keeps={read.data === null ? null : 'the last readings'}
+          reading={read.reading}
+          retry={read.retry}
+          controls={head}
+        />
       )}
       {read.data === null ? (
         read.error === null && <p className="settings-empty">Loading…</p>

@@ -38,8 +38,8 @@ interface AllowanceDeps {
 }
 
 export interface Allowances {
-  /** Runs the `omp` report unless one ran within the interval (or `force`). Shares a run already in flight. Never rejects. */
-  refresh(options?: { force?: boolean }): Promise<void>
+  /** Runs the `omp` report unless one ran within the interval (or `force`). Shares a run already in flight. Resolves to whether a report came in; never rejects. */
+  refresh(options?: { force?: boolean }): Promise<boolean>
   /** Merges one live CLI reading into the stored windows of its own source. */
   ingest(reading: AllowanceReading): void
   /** Calls `listener` after different readings are stored. Returns the function that removes it. */
@@ -148,11 +148,21 @@ function createChanges(initial: Stored['readings'], log: AllowanceDeps['log']) {
   }
 }
 
+/** The readings of one `omp usage` run; null when it failed or gave no report. */
+async function runReadings({ readOmpUsage, log }: AllowanceDeps): Promise<AllowanceReading[] | null> {
+  try {
+    return ompAllowances(await readOmpUsage())
+  } catch {
+    log('omp usage run failed; kept the previous allowance readings')
+    return null
+  }
+}
+
 /** Keeps the last reported allowance windows in `app_meta`, so they survive restarts with their age. */
 export function createAllowances(deps: AllowanceDeps): Allowances {
   const now = deps.now ?? Date.now
   let state = loadState(deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', KEY)?.value)
-  let inFlight: Promise<void> | null = null
+  let inFlight: Promise<boolean> | null = null
   const changes = createChanges(state.readings, deps.log)
 
   function save(): void {
@@ -168,25 +178,18 @@ export function createAllowances(deps: AllowanceDeps): Allowances {
     changes.stored(state.readings)
   }
 
-  async function runOmp(): Promise<void> {
-    let document: unknown
-    try {
-      document = await deps.readOmpUsage()
-    } catch {
-      deps.log('omp usage run failed; kept the previous allowance readings')
-      return
-    }
-    const readings = ompAllowances(document)
-    // A null document is not a report: the previous readings stay.
-    if (readings === null) return
+  async function runOmp(): Promise<boolean> {
+    const readings = await runReadings(deps)
+    if (readings === null) return false
     state = { ...state, readings: [...state.readings.filter((reading) => reading.source !== 'omp_usage'), ...readings] }
     save()
+    return true
   }
 
   return {
     refresh(options = {}) {
       if (inFlight) return inFlight
-      if (!options.force && now() - state.ompCheckedAt < OMP_REFRESH_INTERVAL_MS) return Promise.resolve()
+      if (!options.force && now() - state.ompCheckedAt < OMP_REFRESH_INTERVAL_MS) return Promise.resolve(false)
       state = { ...state, ompCheckedAt: now() }
       save()
       inFlight = runOmp().finally(() => { inFlight = null })

@@ -13,6 +13,8 @@ import { plural } from '../app/plural'
 export type UsageUnit = AppearanceSettings['usageUnit']
 
 const NOT_AVAILABLE = 'Not available'
+/** The agent whose report holds the allowances, by the app's name for it and its own. */
+const OMP = 'Skitarii (OMP)'
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
@@ -45,7 +47,8 @@ export function coverageText(amount: UsageAmount, unit: UsageUnit): string | nul
   if (measure(amount, unit) === null) return null
   const covered = unit === 'usd' ? amount.pricedRecords : amount.tokens.total.reported
   if (covered >= amount.records) return null
-  return unit === 'usd' ? `covers ${covered} of ${plural(amount.records, 'record')}` : 'reported categories only'
+  const coverage = `covers ${covered} of ${plural(amount.records, 'record')}`
+  return unit === 'usd' ? coverage : `${coverage}, reported categories only`
 }
 
 /** The sentence under the period's total: what the figure is and, when it is partial, what it covers. */
@@ -53,7 +56,7 @@ export function totalNote(amount: UsageAmount, unit: UsageUnit): string {
   const coverage = coverageText(amount, unit)
   if (unit === 'tokens') {
     if (amount.tokens.total.value === null) return 'No record reported a total.'
-    return coverage === null ? `From ${plural(amount.records, 'record')}.` : `From ${plural(amount.records, 'record')}, ${coverage}.`
+    return coverage === null ? `From ${plural(amount.records, 'record')}.` : `This total ${coverage}.`
   }
   if (amount.estimateUsd === null) return `No price is known for ${amount.records === 1 ? 'the record' : `any of the ${amount.records} records`}.`
   return coverage === null ? 'A pay-as-you-go estimate, not a bill.' : `This total ${coverage}. It is a pay-as-you-go estimate, not a bill.`
@@ -239,7 +242,7 @@ function accountView(readings: AllowanceReading[], provider: string, named: bool
   const meters = readings
     .filter((reading) => reading.status === 'ok')
     .flatMap((reading) => reading.windows.map((window) => meterView(window, now)))
-  const source = readings.some((reading) => reading.source === 'omp_usage') ? 'OMP' : `The last ${provider} GUI chat`
+  const source = readings.some((reading) => reading.source === 'omp_usage') ? OMP : `The last ${provider} GUI chat`
   return {
     key: account,
     account: named ? account : null,
@@ -258,7 +261,7 @@ export function providerCards(readings: readonly AllowanceReading[], now: number
       provider,
       name,
       accounts: accounts.map((readings) => accountView(readings, name, own.length > 1, now)),
-      reason: own.length === 0 ? `Sign in to OMP to read allowances. They are also reported while a ${name} GUI chat runs.` : null
+      reason: own.length === 0 ? `No current reading. Sign in to ${OMP} to read allowances. They are also reported while a ${name} GUI chat runs.` : null
     }
   })
 }

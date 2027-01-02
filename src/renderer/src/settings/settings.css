@@ -468,8 +468,12 @@
   background: var(--accent);
 }
 
-/* Only the old figure and its bar dim: the words that explain them stay readable. */
-.usage-meter[data-stale] .usage-left,
+/* Only the old figure and its bar dim: the words that explain them stay readable. The figure dims less, so that every
+   level keeps 4.5:1 on --panel (theme.contrast.test.ts). */
+.usage-meter[data-stale] .usage-left {
+  opacity: 0.9;
+}
+
 .usage-meter[data-stale] .usage-track {
   opacity: 0.75;
 }

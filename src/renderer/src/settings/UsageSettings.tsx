@@ -3,7 +3,7 @@
  * meters. It reads on open, when the period changes and when main says something changed, never on a timer; switching
  * the unit only shows the same summary differently. What the figures mean is worked out in `usageView.ts`.
  */
-import { useCallback, useEffect, useId, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { UsageAmount, UsageEpic, UsageFolder, UsageSummary, UsageSummaryRequest } from '../../../shared/desktop/usage'
 import { CommandError } from '../api/dm'
 import { useToasts } from '../app/toasts'
@@ -52,6 +52,7 @@ export function UsageSettings({ onOpenEpic }: UsageSettingsProps): JSX.Element {
   const readSummary = useCallback(() => window.dm.usage.summary({ period }), [period])
   const summary = useUsageRead(readSummary)
   const allowances = useUsageRead(readAllowances)
+  const controls = useRef<HTMLDivElement>(null)
   const { run: runSummary } = summary
   const { run: runAllowances } = allowances
   useEffect(
@@ -64,9 +65,16 @@ export function UsageSettings({ onOpenEpic }: UsageSettingsProps): JSX.Element {
   )
   return (
     <div className="usage-settings">
-      <Controls period={period} setPeriod={setPeriod} unit={unit} chooseUnit={chooseUnit} />
+      <Controls controls={controls} period={period} setPeriod={setPeriod} unit={unit} chooseUnit={chooseUnit} />
       {summary.error === null ? null : (
-        <UsageFailure what="usage" message={summary.error} keeps={summary.data === null ? null : rangeText(summary.data)} retry={summary.retry} />
+        <UsageFailure
+          what="usage"
+          message={summary.error}
+          keeps={summary.data === null ? null : rangeText(summary.data)}
+          reading={summary.reading}
+          retry={summary.retry}
+          controls={controls}
+        />
       )}
       {summary.data === null ? (
         summary.error === null && <p className="settings-empty">Loading…</p>
@@ -98,16 +106,17 @@ function useUsageUnit(): { unit: UsageUnit; chooseUnit: ((unit: UsageUnit) => vo
 }
 
 interface ControlsProps {
+  controls: RefObject<HTMLDivElement>
   period: Period
   setPeriod(period: Period): void
   unit: UsageUnit
   chooseUnit: ((unit: UsageUnit) => void) | null
 }
 
-function Controls({ period, setPeriod, unit, chooseUnit }: ControlsProps): JSX.Element {
+function Controls({ controls, period, setPeriod, unit, chooseUnit }: ControlsProps): JSX.Element {
   const id = useId()
   return (
-    <div className="usage-controls">
+    <div ref={controls} className="usage-controls">
       <label className="usage-period">
         Period
         <select value={period} onChange={(event) => setPeriod(event.target.value as Period)}>
@@ -147,7 +156,7 @@ function Summary({ summary, unit, onOpenEpic }: SummaryProps): JSX.Element {
   return (
     <>
       {summary.total.records === 0 ? (
-        <p className="settings-empty">No usage recorded for {rangeText(summary)}. Turns in Claude, Codex and OMP chats appear here.</p>
+        <p className="settings-empty">No usage recorded for {rangeText(summary)}. Turns in Claude, Codex and Skitarii (OMP) chats appear here.</p>
       ) : (
         <>
           <Total summary={summary} unit={unit} />
@@ -170,17 +179,19 @@ function Total({ summary, unit }: Omit<SummaryProps, 'onOpenEpic'>): JSX.Element
       </h3>
       <p className="usage-total">{amountText(summary.total, unit)}</p>
       <p className="usage-note">{totalNote(summary.total, unit)}</p>
-      <dl className="usage-categories" aria-label="Tokens by category">
-        {categoryRows(summary.total).map(({ label, value, note }) => (
-          <div key={label}>
-            <dt>{label} tokens</dt>
-            <dd>
-              {value}
-              {note === null ? null : <span className="usage-note"> {note}</span>}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <div role="group" aria-label="Tokens by category">
+        <dl className="usage-categories">
+          {categoryRows(summary.total).map(({ label, value, note }) => (
+            <div key={label}>
+              <dt>{label} tokens</dt>
+              <dd>
+                {value}
+                {note === null ? null : <span className="usage-note"> {note}</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
       <p className="usage-note">Agents count these differently (cached input can be part of input), so they are not added up.</p>
     </section>
   )

@@ -25,7 +25,7 @@ describe('amounts', () => {
   it('says what a partial amount covers, and nothing about a whole or an absent one', () => {
     const partial = usageAmount({ records: 5, estimateUsd: 2, pricedRecords: 3, tokens: { total: 9 }, reported: { total: 4 } })
     expect(coverageText(partial, 'usd')).toBe('covers 3 of 5 records')
-    expect(coverageText(partial, 'tokens')).toBe('reported categories only')
+    expect(coverageText(partial, 'tokens')).toBe('covers 4 of 5 records, reported categories only')
     const whole = usageAmount({ records: 5, estimateUsd: 2, tokens: { total: 9 } })
     expect([coverageText(whole, 'usd'), coverageText(whole, 'tokens')]).toEqual([null, null])
     const absent = usageAmount({ records: 5 })
@@ -35,7 +35,7 @@ describe('amounts', () => {
   it('qualifies the total in both units', () => {
     const partial = usageAmount({ records: 5, estimateUsd: 2, pricedRecords: 3, tokens: { total: 9 }, reported: { total: 4 } })
     expect(totalNote(partial, 'usd')).toBe('This total covers 3 of 5 records. It is a pay-as-you-go estimate, not a bill.')
-    expect(totalNote(partial, 'tokens')).toBe('From 5 records, reported categories only.')
+    expect(totalNote(partial, 'tokens')).toBe('This total covers 4 of 5 records, reported categories only.')
     const whole = usageAmount({ estimateUsd: 2, tokens: { total: 9 } })
     expect(totalNote(whole, 'usd')).toBe('A pay-as-you-go estimate, not a bill.')
     expect(totalNote(whole, 'tokens')).toBe('From 1 record.')
@@ -56,7 +56,7 @@ describe('amounts', () => {
   })
 })
 
-describe('rows', () => {
+describe('days', () => {
   it('fills the days without records over a month end, and scales the bars to the largest day', () => {
     const byDay = [{ day: '2026-12-31', amount: usageAmount({ estimateUsd: 4 }) }, { day: '2027-01-02', amount: usageAmount({ records: 2, estimateUsd: 1, pricedRecords: 1 }) }]
     expect(dayRows({ firstDay: '2026-12-30', lastDay: '2027-01-02', byDay }, 'usd')).toEqual([
@@ -65,6 +65,12 @@ describe('rows', () => {
       { day: '2027-01-01', label: 'Jan 1', value: 'No activity', note: null, percent: 0 },
       { day: '2027-01-02', label: 'Jan 2', value: '$1.00', note: 'covers 1 of 2 records', percent: 25 }
     ])
+  })
+
+  it('says how many of a day’s records a partial token amount covers', () => {
+    const byDay = [{ day: '2027-01-02', amount: usageAmount({ records: 12, tokens: { total: 92_328 }, reported: { total: 9 } }) }]
+    expect(dayRows({ firstDay: '2027-01-02', lastDay: '2027-01-02', byDay }, 'tokens'))
+      .toMatchObject([{ value: '92,328 tokens', note: 'covers 9 of 12 records, reported categories only' }])
   })
 
   it('draws no bar for a day whose amount nobody reported', () => {
@@ -82,7 +88,9 @@ describe('rows', () => {
     expect(rangeText({ firstDay: '2026-12-27', lastDay: '2027-01-02' })).toBe('Dec 27 – Jan 2')
     expect(rangeText({ firstDay: '2027-01-01', lastDay: '2027-01-01' })).toBe('Jan 1')
   })
+})
 
+describe('rows', () => {
   it('sorts by the chosen unit, zero before not available, without changing the input', () => {
     const rows = [
       { name: 'none', amount: usageAmount({ tokens: { total: 900 } }) },
@@ -158,7 +166,7 @@ describe('provider cards', () => {
     const [first, second] = providerCards([claude({ plan: 'max' })], NOW)
     expect(first).toMatchObject({ name: 'Claude', reason: null, accounts: [{ account: null, plan: 'max', reason: null }] })
     expect(second).toEqual({
-      provider: 'codex', name: 'Codex', accounts: [], reason: 'Sign in to OMP to read allowances. They are also reported while a Codex GUI chat runs.'
+      provider: 'codex', name: 'Codex', accounts: [], reason: 'No current reading. Sign in to Skitarii (OMP) to read allowances. They are also reported while a Codex GUI chat runs.'
     })
   })
 
@@ -171,7 +179,7 @@ describe('provider cards', () => {
 
   it('shows the reason and no meter for an unavailable reading', () => {
     const reasonOf = (patch: Partial<AllowanceReading>) => providerCards([claude({ status: 'unavailable', ...patch })], NOW)[0]!.accounts[0]
-    expect(reasonOf({})).toMatchObject({ meters: [], reason: 'OMP reported no allowance window for this account.' })
+    expect(reasonOf({})).toMatchObject({ meters: [], reason: 'Skitarii (OMP) reported no allowance window for this account.' })
     expect(reasonOf({ source: 'claude_stream', windows: [] })).toMatchObject({ meters: [], reason: 'The last Claude GUI chat reported no allowance window for this account.' })
   })
 })

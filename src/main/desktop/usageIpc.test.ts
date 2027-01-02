@@ -92,7 +92,9 @@ describe('usage IPC', () => {
     expect(await invoke('usage:summary', TRUSTED, { period: '7d' })).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
     expect(onUnexpectedError.mock.calls).toEqual([[failure]])
   })
+})
 
+describe('usage IPC: allowances', () => {
   it('reads the held allowances without a run, and forces one on every refresh, never answering the account email', async () => {
     const { allowances, readOmpUsage, invoke } = rig()
     await allowances.refresh()
@@ -104,6 +106,22 @@ describe('usage IPC', () => {
     expect(refreshed).toEqual(used(0.2))
     expect(readOmpUsage).toHaveBeenCalledTimes(2)
     expect(JSON.stringify([held, refreshed])).not.toContain(EMAIL)
+  })
+
+  it('answers a refresh whose run fails or gives no report as a failure without its content, and keeps the readings', async () => {
+    const { allowances, readOmpUsage, onUnexpectedError, invoke } = rig()
+    await allowances.refresh()
+    const held = await invoke('usage:allowances', TRUSTED)
+    const refused = {
+      ok: false,
+      error: { code: 'operation_unavailable', message: 'Skitarii (OMP) gave no allowance report. Check that it is connected and signed in.' }
+    }
+    readOmpUsage.mockRejectedValueOnce(new Error(`omp failed for ${EMAIL}`))
+    expect(await invoke('usage:refreshAllowances', TRUSTED)).toEqual(refused)
+    readOmpUsage.mockResolvedValueOnce(null)
+    expect(await invoke('usage:refreshAllowances', TRUSTED)).toEqual(refused)
+    expect(await invoke('usage:allowances', TRUSTED)).toEqual(held)
+    expect(onUnexpectedError).not.toHaveBeenCalled()
   })
 })
 

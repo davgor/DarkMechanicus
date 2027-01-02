@@ -4,7 +4,7 @@
  * each `?state=` at each viewport in the repo's own Electron (hidden offscreen windows, one temporary profile), waits for
  * `#root[data-ready]`, and writes `<out>/<state>@<w>x<h>.png` plus `<out>/manifest.json` with each capture's `.cult-room`,
  * `.cc-viewscreen-window` and `.cult-petitions` client rects. A state that never becomes ready within the deadline (20 s),
- * a page error or an empty image fails the run naming the state. The states are read from the preview page's own
+ * a page error, an empty image or one of another size than its viewport fails the run naming the state. The states are read from the preview page's own
  * source, so a state added to `preview/cults-page/page.tsx` needs no change here.
  */
 import { join, resolve } from 'node:path'

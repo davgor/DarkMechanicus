@@ -105,7 +105,7 @@ export interface UsageApi {
   summary(request: UsageSummaryRequest): Promise<CommandResult<UsageSummary>>
   /** The last readings, each with its age; runs nothing. */
   allowances(): Promise<CommandResult<AllowanceReading[]>>
-  /** Runs the CLI's report now, and answers the readings after it. */
+  /** Runs the CLI's report now, and answers the readings after it; `operation_unavailable` when the run gave no report. */
   refreshAllowances(): Promise<CommandResult<AllowanceReading[]>>
   /** Called when the summary or the allowances may have changed, at most once a second. Returns its unsubscribe. */
   onChanged(listener: () => void): () => void
