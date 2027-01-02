@@ -11,12 +11,12 @@ import type { DesktopEnd } from './agentChatModel'
 type DesktopHost = Extract<ChatModelCatalog, 'omp' | 'antigravity'>
 
 /**
- * The host a chat could control the desktop on, or null: a Skitarii (OMP) chat, or an Antigravity chat of a folder that
- * was not summoned and is no cult member. Main decides (`desktopControl.ts`); this only hides what it would refuse.
+ * The host a chat could control the desktop on, or null: a Skitarii (OMP) chat, or an Antigravity chat of a folder other
+ * than a Forge World (`forgeWorld`) that was not summoned and is no cult member. Main decides (`desktopControl.ts`); this only hides what it would refuse.
  */
-export function desktopHost(catalog: ChatModelCatalog | null | undefined, folder: string | null, chat: RailChat): DesktopHost | null {
+export function desktopHost(catalog: ChatModelCatalog | null | undefined, folder: string | null, chat: RailChat, forgeWorld = false): DesktopHost | null {
   if (catalog === 'omp') return catalog
-  return catalog === 'antigravity' && folder !== null && chat.parentChatId === undefined && chat.cultRunId === undefined ? catalog : null
+  return catalog === 'antigravity' && folder !== null && !forgeWorld && chat.parentChatId === undefined && chat.cultRunId === undefined ? catalog : null
 }
 
 /**

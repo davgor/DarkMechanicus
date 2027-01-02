@@ -52,6 +52,8 @@ interface Props {
   rail?: 'none' | 'toggle'
   /** The chat record's role and run, which alone can name the tree's root, and whether it was summoned or is a cult member's. */
   chat?: RailChat
+  /** The chat's folder is a Forge World, whose Antigravity chats cannot control the desktop. */
+  forgeWorld?: boolean
   /** A thread (a `thread` item's id) to open and scroll to once the chat has loaded. */
   revealThreadId?: string | null
   /** Called once the requested thread was revealed. */
@@ -174,7 +176,7 @@ function ChatStage(props: { folder: string | null; chatId: string; chat: RailCha
 
 function ChatView({
   folder, folderKey = null, chatId, agentLabel, agentChip, context, api, scheduler, rail = 'none', chat = ORDINARY_CHAT, revealThreadId, onRevealed,
-  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal
+  epic, modelCatalog, browser, shareImages, backdrop, watchOnly, terminal, forgeWorld
 }: Props): JSX.Element {
   const { state, send, stageImage, interrupt, setSurface, answer, models, setModel, setMode, transfer, setDesktopControl } = useAgentChat({ folder, chatId, api, scheduler }, { autoStart: !watchOnly })
   const transcript = useMailTranscript(folder, chatId, state.items)
@@ -194,7 +196,7 @@ function ChatView({
       <ChatStage folder={folder} chatId={chatId} chat={chat} state={state} api={api} backdrop={surface} />
       <ChatHeader state={state} agentLabel={agentLabel} acting={command.acting}
         terminal={controls.terminal} watchOnly={controls.watchOnly === true}
-        desktop={<ChatDesktopControl api={api} chatId={chatId} host={desktopHost(modelCatalog, folder, chat)} watchOnly={watchOnly === true}
+        desktop={<ChatDesktopControl api={api} chatId={chatId} host={desktopHost(modelCatalog, folder, chat, forgeWorld)} watchOnly={watchOnly === true}
           phase={state.desktopControl} ended={state.desktopEnded} set={setDesktopControl} />}
         agents={rail === 'toggle' ? { open: agentsOpen, toggle: () => agents.setCollapsed(agentsOpen), controls: railId } : null} />
       <ChatImagesContext.Provider value={images}><div className="agent-chat-body">

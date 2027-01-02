@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AppHarness } from '../__mocks__/appHarness'
+import { forgeWorld } from '../__mocks__/forgeSetup'
 import { FakeTerminals } from '../__mocks__/fakeTerminals'
 import { agentView, chatRecord, folderView } from '../__mocks__/fixtures'
 import { settle } from '../__mocks__/settle'
@@ -121,6 +122,22 @@ describe('ChatPane: an Antigravity chat', () => {
     await open('/a', 'gui', 'antigravity')
     expect(screen.getByRole('button', { name: /^Model: / })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Mode: Auto' })).toBeTruthy()
+  })
+
+  it.each([
+    ['offers desktop control in a project folder', {}, true],
+    ['hides it in a Forge World, where main refuses it', { forgeWorld: forgeWorld.forgeWorld }, false],
+    ['hides it in a Forge World whose manifest cannot be read', { forgeIssue: true }, false]
+  ])('%s', async (_case, fields, offered) => {
+    Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true })
+    try {
+      h.dm.folders = [folderView({ path: '/a', name: 'alpha', ...fields })]
+      h.dm.agents = [...h.dm.agents, agentView({ kind: 'antigravity' })]
+      h.dm.agentStatuses.antigravity = { state: 'signed_in', reason: '' }
+      await open('/a', 'gui', 'antigravity')
+      expect(screen.getByRole('textbox', { name: 'Message Antigravity' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Desktop control: Off' }) !== null).toBe(offered)
+    } finally { Reflect.deleteProperty(window.navigator, 'platform') }
   })
 })
 
