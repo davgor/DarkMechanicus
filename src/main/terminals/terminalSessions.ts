@@ -212,6 +212,8 @@ export interface TerminalSessions {
   /** Delivers advisory context only to an already live terminal. */
   pasteIfRunning(chat: ChatRef, text: string): void
   activeChats(): ChatRecord[]
+  /** The pid of each running PTY with its chat, so a process can be traced back to the chat that hosts it. */
+  processes(): { chat: ChatRef; pid: number }[]
   isRunning(chatId: string): boolean
   /** Includes a reserved start and cleanup: neither surface may overlap the other's ownership. */
   isLive(ref: ChatRef): boolean
@@ -1671,6 +1673,11 @@ function activeChats(manager: Manager): ChatRecord[] {
     entry.kind === 'live' && !entry.exited && entry.stopMessage === null ? [entry.chat] : [])
 }
 
+function processes(manager: Manager): { chat: ChatRef; pid: number }[] {
+  return Array.from(manager.entries.values()).flatMap(entry =>
+    entry.kind === 'live' && !entry.exited ? [{ chat: { folder: entry.chat.folder, id: entry.chat.id }, pid: entry.pty.pid }] : [])
+}
+
 function runningTerminal(manager: Manager, chatId: string): Live | null {
   const entry = manager.entries.get(chatId)
   return entry?.kind === 'live' && !entry.exited ? entry : null
@@ -1740,6 +1747,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
     endAgent: (id) => endAgent(manager, id),
     pasteIfRunning: (ref, text) => pasteIfRunning(manager, ref, text),
     activeChats: () => activeChats(manager),
+    processes: () => processes(manager),
     isRunning: (chatId) => runningTerminal(manager, chatId) !== null,
     isLive: ref => isLive(manager, ref),
     owner: ref => owner(manager, ref),

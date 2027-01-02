@@ -189,6 +189,8 @@ export interface AgentChatSessions {
   generationOf(chatId: string): string | null
   /** The running GUI process's pid; null while none runs. On Windows it is the owned job supervisor's (`windowsAgentJob`). */
   pidOf(chatId: string): number | null
+  /** The pid of each running process with its chat (`TerminalSessions.processes`, for the GUI owner). */
+  processes(): { chat: ChatRef; pid: number }[]
   /** True while the chat's GUI process runs (from spawn until its exit). */
   isRunning(chatId: string): boolean
   /**
@@ -1513,6 +1515,12 @@ class SessionManager {
   }
   generationOf(chatId: string): string | null { return this.running(chatId)?.generation ?? null }
   pidOf(chatId: string): number | null { return this.running(chatId)?.process?.pid ?? null }
+  processes(): { chat: ChatRef; pid: number }[] {
+    return Array.from(this.entries.keys()).flatMap(chatId => {
+      const entry = this.running(chatId), pid = this.pidOf(chatId)
+      return entry === null || pid === null ? [] : [{ chat: { folder: entry.chat.folder, id: chatId }, pid }]
+    })
+  }
   isRunning(chatId: string): boolean { return this.running(chatId) !== null }
   addComputerScreen(chatId: string, bytes: Uint8Array): boolean {
     const entry = this.running(chatId)
@@ -1623,7 +1631,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog),
     endChat: (chatId, options) => manager.endChat(chatId, options), resume: chatId => manager.resume(chatId),
-    generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), isRunning: chatId => manager.isRunning(chatId),
+    generationOf: chatId => manager.generationOf(chatId), pidOf: chatId => manager.pidOf(chatId), processes: () => manager.processes(), isRunning: chatId => manager.isRunning(chatId),
     addComputerScreen: (chatId, bytes) => manager.addComputerScreen(chatId, bytes),
     attachGrant: (chatId, grantId) => manager.attachGrant(chatId, grantId), detachGrant: (chatId, grantId) => manager.detachGrant(chatId, grantId),
     onExit: listener => manager.onExit(listener), onLaunch: listener => manager.onLaunch(listener) }

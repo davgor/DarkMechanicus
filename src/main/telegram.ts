@@ -18,8 +18,15 @@ const CATEGORIES = new Map<string, { event: keyof TelegramOptions['events']; lab
   ['run_failed', { event: 'blocking', label: 'Run failed' }],
   ['retries_exhausted', { event: 'blocking', label: 'Retries exhausted' }],
   ['card_review', { event: 'blocking', label: 'Card ready for review' }],
+  ['approval_needed', { event: 'blocking', label: 'Approval needed' }],
+  ['question', { event: 'blocking', label: 'Question waiting' }],
+  ['agent_question', { event: 'blocking', label: 'Agent waiting' }],
   ['agent_notice', { event: 'agent', label: 'Agent update' }]
 ])
+/** A masked notice's text; one of a chat without a folder ('') names none, and one may have no body. */
+function noticeText({ repo, title, body }: { repo: string; title: string; body: string }): string {
+  return (repo === '' ? '' : basename(repo).slice(0, 200) + '\n\n') + title + (body === '' ? '' : '\n' + body)
+}
 const GENERIC_QUESTION = 'An agent needs your answer. Open Dark Mechanicus or reply here.'
 
 const optionsSchema = z.strictObject({
@@ -211,7 +218,7 @@ class TelegramHost {
     try {
       const sent = await call<{ message_id: number }>(c.token, 'sendMessage', {
         chat_id: c.chat,
-        text: preview === 'generic' ? 'Dark Mechanicus: ' + pending.label : basename(pending.repo).slice(0, 200) + '\n\n' + pending.title + '\n' + pending.body
+        text: preview === 'generic' ? 'Dark Mechanicus: ' + pending.label : noticeText(pending)
       })
       this.db.run("UPDATE notices SET telegram='sent', message=? WHERE id=?", sent.message_id, pending.id)
     } catch (error) {

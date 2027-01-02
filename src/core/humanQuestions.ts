@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { openDatabase, type Db } from './db/database'
 import { fail } from './errors'
+import { enqueueNotice } from './notices'
 import { humanWaitCurrent } from '../../resources/skitarii/extension/humanWaitLease'
 
 export const HUMAN_QUESTION_GUIDANCE = 'Ask in the conversation while the human is engaging with you. Use ask_human only when you need a human response to proceed AND the human is currently not engaging with you in this conversation. When both conditions hold and Telegram is enabled and paired, send the question once and use get_human_answer to read the reply. A normal pause between turns does not establish disengagement. Keep progress and completion updates in the conversation. If Telegram is unavailable, leave the question in the conversation. Disengagement is never consent.'
@@ -22,14 +23,14 @@ export function questionStore(home: string): Db {
       id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
       category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
       telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER,
-      os TEXT NOT NULL DEFAULT 'queued', epicId TEXT, cardId TEXT, chatId TEXT
+      os TEXT NOT NULL DEFAULT 'queued', epicId TEXT, cardId TEXT, chatId TEXT, threadId TEXT, promptId TEXT
     );`)
   upgradeNotices(db)
   return db
 }
 
 /** The notice columns v0.137.0 did not have. Its processes name their columns on insert, so they keep working. */
-const ADDED_NOTICE_COLUMNS = [['os', "TEXT NOT NULL DEFAULT 'queued'"], ['epicId', 'TEXT'], ['cardId', 'TEXT'], ['chatId', 'TEXT']] as const
+const ADDED_NOTICE_COLUMNS = [['os', "TEXT NOT NULL DEFAULT 'queued'"], ['epicId', 'TEXT'], ['cardId', 'TEXT'], ['chatId', 'TEXT'], ['threadId', 'TEXT'], ['promptId', 'TEXT']] as const
 
 /**
  * Adds the missing notice columns under the write lock, looking again once it is held, so racing openers add each one
@@ -103,9 +104,21 @@ export function askHuman(home: string, repo: string, question: string, waitId?: 
       const row = db.run('INSERT OR IGNORE INTO questions(id,repo,question,state,created) VALUES (?,?,?,?,?)',
         id, repo, question, waitId === undefined ? 'queued' : 'wait_queued', Date.now())
       if (!row.changes) fail('conflict', 'This human wait already has a contact attempt. Do not send another.')
+      if (waitId === undefined) alertQuestion(db, repo, id)
       return { questionId: id, state: 'queued' as const }
     })
   } finally { db.close() }
+}
+
+/**
+ * The OS alert of a queued question; Telegram sends the question itself. A terminal wait's contact (`waitId`) gets
+ * none here: the desktop's wait watcher notices that wait, on its chat.
+ */
+function alertQuestion(db: Db, repo: string, id: string): void {
+  enqueueNotice(db, {
+    repo, source: 'workflow', category: 'agent_question', key: `question:${id}`, telegram: 'skipped',
+    title: 'An agent needs your answer', body: basename(repo)
+  })
 }
 
 export function humanAnswer(home: string, repo: string, id: string): HumanAnswer {

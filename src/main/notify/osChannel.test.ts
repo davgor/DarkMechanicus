@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { noticesAvailable } from '../../core/humanQuestions'
+import { askHuman, noticesAvailable, publishChannel, questionStore } from '../../core/humanQuestions'
 import { enqueueNotice, noticeStore } from '../../core/notices'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import { logger } from '../logger'
@@ -93,6 +93,48 @@ describe('startOsChannel: what it hands over', () => {
     expect(notify.mock.calls).toEqual([[{ kind: category, key: `notice:${id}`, title: `A ${category}`, body: 'demo', target, onFailed: expect.any(Function) }]])
     expect(shown).toEqual([{ title: `A ${category}`, body: 'demo' }])
     expect(rows()).toEqual(['sent'])
+  })
+
+})
+
+describe('startOsChannel: the switches and targets of waiting agents', () => {
+  it.each([
+    ['approval_needed', 'approval_needed'], ['question', 'question'], ['agent_question', 'question']
+  ] as const)('shows a %s notice under the %s switch', (category, event) => {
+    settings.events[event] = false
+    queue(category)
+    start()
+    vi.advanceTimersByTime(POLL)
+    expect(rows()).toEqual(['skipped'])
+
+    settings.events[event] = true
+    queue(category)
+    vi.advanceTimersByTime(POLL)
+    expect(shown).toHaveLength(1)
+  })
+
+  it.each([
+    [{ repo: REPO, chatId: 'chat-a', threadId: 't-1', promptId: 'p-1' }, { kind: 'chat', folder: REPO, chatId: 'chat-a', threadId: 't-1', promptId: 'p-1' }],
+    [{ repo: '', chatId: 'chat-a' }, { kind: 'chat', folder: null, chatId: 'chat-a' }],
+    [{ repo: '' }, undefined]
+  ])('lands a notice stored with %o on %o', (ids, target) => {
+    const db = noticeStore(home)
+    try { enqueueNotice(db, { source: 'workflow', category: 'agent_question', title: 'Waiting', body: '', ...ids }) } finally { db.close() }
+    const notify = start()
+    expect(notify.mock.calls[0]![0].target).toStrictEqual(target)
+  })
+})
+
+describe('startOsChannel: later ticks', () => {
+  it('shows one alert for an ask_human question, however many ticks follow', () => {
+    const db = questionStore(home)
+    try { publishChannel(db, true) } finally { db.close() }
+    askHuman(home, REPO, 'Which branch?')
+    const notify = start()
+    vi.advanceTimersByTime(POLL * 3)
+
+    expect(shown).toEqual([{ title: 'An agent needs your answer', body: 'demo' }])
+    expect(notify.mock.calls[0]![0].target).toEqual({ kind: 'folder', folder: REPO })
   })
 
   it('takes a notice queued after it started on a later tick', () => {

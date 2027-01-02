@@ -64,7 +64,8 @@ export interface NotificationEvent {
   key: string
   title: string
   body: string
-  target: NavigateTarget
+  /** Where a click lands; without one it only brings the app forward. */
+  target?: NavigateTarget
   /** Called if the OS reports, after it was handed over, that it could not show it. A silent refusal is not reported. */
   onFailed?(): void
 }
@@ -111,14 +112,14 @@ function logOnce(logger: NotifierDeps['logger']): (message: string) => void {
   }
 }
 
-/** Brings the first open window forward and tells its page where to land. */
-function land(deps: Pick<NotifierDeps, 'windows' | 'push'>, target: NavigateTarget): void {
+/** Brings the first open window forward and tells its page where to land, when there is somewhere. */
+function land(deps: Pick<NotifierDeps, 'windows' | 'push'>, target: NavigateTarget | undefined): void {
   const window = deps.windows().find(candidate => !candidate.isDestroyed())
   if (!window) return
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
-  deps.push([window], NOTIFICATION_CHANNELS.navigate, target)
+  if (target !== undefined) deps.push([window], NOTIFICATION_CHANNELS.navigate, target)
 }
 
 /**

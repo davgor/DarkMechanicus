@@ -15,9 +15,10 @@
 import type { MessageBoxOptions } from 'electron'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentChatEvent } from '../../shared/agents/agentChat'
+import type { AgentChatEvent, PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatPushEvent } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
+import type { NoticeRecord } from '../../core/notices'
 import { formatCallsign, rootCallsignOf } from '../../shared/agents/callsign'
 import { desktopEndNeedsPerson, desktopEndText } from '../../shared/agents/desktopControlEnd'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
@@ -63,7 +64,7 @@ interface AgentChatWiringOptions<T extends TerminalOwners> {
   /** The `chats:event` push: a surface switch tells every window the chat changed. */
   push: (event: ChatPushEvent) => void
   arbiter: ArbiterWiring
-  /** The OS notifier for escalated prompts, questions and stalled Magos chats, and the chat record it names. */
+  /** The notice queue for escalated prompts and questions, the OS notifier for the rest, and the chat record they name. */
   attention: AgentChatAttention
   /** The desktop-control owner (`DesktopControl.owner`), read at each arbitration: its chat is never arbitrated. */
   desktopControlOwner: () => DesktopControlHolder | null
@@ -236,6 +237,8 @@ function desktopControlChanged(event: DesktopControlEvent, gui: Pick<AgentChatSe
 export interface AgentChatAttention {
   /** The OS notifier's `notify` (`notifier.ts`): settings, focus and dedupe are its own. */
   notify(event: NotificationEvent): void
+  /** Queues a waiting prompt's notice for the OS and Telegram, once per chat and prompt (`queuePromptNotice`). */
+  queue(notice: NoticeRecord & { key: string; chatId: string }): void
   /** The chat's stored record, for its title and root callsign; null when it is gone. */
   chat(ref: ChatRef): ChatRecord | null
   /** A failed notification, logged by bootstrap; never thrown into the gate or the session. */
@@ -243,41 +246,51 @@ export interface AgentChatAttention {
 }
 
 /** The chat's own name: its title, else its root callsign (`Magos`, `Lexmechanic`, `Techmarine`), else a generic one. */
-function chatName(chat: ChatRecord | null): string {
+export function chatName(chat: ChatRecord | null): string {
   const title = chat?.title.trim()
   if (title) return title
   const root = chat === null ? null : rootCallsignOf(chat)
   return root === null ? 'An agent chat' : formatCallsign(root)
 }
 
+/** OMP's approval title: this line, then the call's own command, path or content. */
+const OMP_APPROVAL = /^Allow tool: ([\w.:-]+)[ \t]*(?:\r?\n|$)/
+
+/** The name of the tool an approval is for. Never its title, which an agent can fill with the call's arguments. */
+function toolName({ tool, title }: PendingPrompt): string {
+  return tool?.name ?? OMP_APPROVAL.exec(title)?.[1] ?? 'a tool'
+}
+
+/** A waiting prompt's notice, named by its callsign before the chat's title, landing on its chat, thread and prompt. */
+function promptNotice(chat: ChatRecord | null, { kind, ref, prompt }: Extract<AttentionEvent, { prompt: PendingPrompt }>): NoticeRecord & { key: string; chatId: string } {
+  const name = prompt.callsign === null ? chatName(chat) : formatCallsign(prompt.callsign)
+  return {
+    repo: ref.folder ?? '', source: 'workflow', category: kind, key: `prompt:${prompt.id}`, title: `${name} needs you`,
+    body: kind === 'question' ? 'has a question' : `wants to run: ${toolName(prompt)}`,
+    chatId: ref.id, threadId: prompt.threadId, promptId: prompt.id
+  }
+}
+
 /**
- * The one attention seam of the Magos gate and the GUI session manager: each event becomes an OS notification that
- * names the chat (a prompt's callsign before the chat's title) and lands on the chat. Only the prompt's title reaches
- * the text, never its detail or tool input; the notifier strips control characters, masks secrets and clips it.
- * A prompt's dedupe key is scoped to its chat ref (folder and chat id) as well as the prompt id: each chat's agent
- * numbers its own prompts, so two chats can hold the same prompt id and each must notify.
+ * The one attention seam of the Magos gate and the GUI session manager: a waiting prompt is queued as a notice, which
+ * reaches the OS and Telegram; a stalled chat notifies the OS directly. Neither carries a prompt's detail or tool input.
  */
 function notifiedAttention(deps: AgentChatAttention): (event: AttentionEvent) => void {
-  const translate = (event: AttentionEvent): NotificationEvent => {
+  const deliver = (event: AttentionEvent): void => {
     const chat = deps.chat(event.ref)
-    if (event.kind === 'run_stalled') {
-      const since = Date.now() - event.silentMs
-      return {
-        kind: 'run_stalled', key: `stall:${event.ref.id}:${since}`, title: `${chatName(chat)} went quiet`, body: 'No output for 5 minutes.',
-        target: { kind: 'chat', folder: event.ref.folder, chatId: event.ref.id }
-      }
+    if (event.kind !== 'run_stalled') {
+      deps.queue(promptNotice(chat, event))
+      return
     }
-    const { prompt } = event
-    const name = prompt.callsign === null ? chatName(chat) : formatCallsign(prompt.callsign)
-    return {
-      kind: event.kind, key: `prompt:${JSON.stringify([event.ref.folder, event.ref.id, prompt.id])}`, title: `${name} needs you`,
-      body: event.kind === 'question' ? `has a question: ${prompt.title}` : `wants to run: ${prompt.title}`,
-      target: { kind: 'chat', folder: event.ref.folder, chatId: event.ref.id, ...(prompt.threadId === null ? {} : { threadId: prompt.threadId }), promptId: prompt.id }
-    }
+    const since = Date.now() - event.silentMs
+    deps.notify({
+      kind: 'run_stalled', key: `stall:${event.ref.id}:${since}`, title: `${chatName(chat)} went quiet`, body: 'No output for 5 minutes.',
+      target: { kind: 'chat', folder: event.ref.folder, chatId: event.ref.id }
+    })
   }
   return event => {
     try {
-      deps.notify(translate(event))
+      deliver(event)
     } catch (error) {
       try { deps.onError(error) } catch { /* Logging never changes an outcome. */ }
     }

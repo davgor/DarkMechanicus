@@ -182,6 +182,8 @@ import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { startOsChannel } from '../notify/osChannel'
+import { startWaitWatcher } from '../notify/waitWatcher'
+import { queuePromptNotice } from '../../core/notices'
 import type { ProjectWorkspace } from './workspaceClient'
 
 /** How often each open desktop session is marked alive. */
@@ -717,9 +719,19 @@ function createChatOwners(
   return { ...context, owners }
 }
 
-/** Attention events of the Magos gate and the GUI chats go to the OS notifier, named after the stored chat. */
+/** Attention events of the Magos gate and the GUI chats are queued or notified, named after the stored chat. */
 function chatAttention(store: ChatStore, notify: (event: NotificationEvent) => void): AgentChatAttention {
-  return { notify, chat: ref => store.getChat(ref), onError: error => logger.error('Attention notification failed:', error) }
+  return {
+    notify, chat: ref => store.getChat(ref), queue: notice => queuePromptNotice(darkMechanicusHome(), notice),
+    onError: error => logger.error('Attention notification failed:', error)
+  }
+}
+
+/** Notices the terminal waits of the chats this app hosts, in their terminals and in the GUI. */
+function startWaitNotices(store: ChatStore, terminals: Pick<TerminalSessions, 'processes'>, agentChats: Pick<AgentChatSessions, 'processes'>): () => void {
+  return startWaitWatcher({
+    home: darkMechanicusHome(), processes: () => [...terminals.processes(), ...agentChats.processes()], chat: ref => store.getChat(ref)
+  })
 }
 
 /**
@@ -1793,13 +1805,13 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
-  const close = telegramLifecycle(ipc, registry, pool, appDb)
+  const close = telegramLifecycle(ipc, registry, pool, appDb), stopWaitNotices = startWaitNotices(store, terminals, agentChats)
   const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb, voiceLock: desktopControl })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins, locked: lock.locked })
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, desktopControl })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
-  const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
+  const stores = async (): Promise<void> => { stopWaitNotices(); notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
   return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled }
 }

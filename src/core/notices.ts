@@ -49,22 +49,38 @@ export function noticeStore(home: string): Db {
   return questionStore(home)
 }
 
-interface NoticeRecord {
+export interface NoticeRecord {
   repo: string; source: 'agent' | 'workflow'; category: string; key?: string; title: string; body: string
   /** Where a clicked OS alert lands. */
-  epicId?: string | null; cardId?: string | null; chatId?: string | null
+  epicId?: string | null; cardId?: string | null; chatId?: string | null; threadId?: string | null; promptId?: string | null
+  /** `skipped` for a notice Telegram must not send. */
+  telegram?: 'skipped'
 }
 
-/** Sanitizes and inserts a notice. Callers on the store from `noticeStore` own availability, dedupe and the cap. */
+/** Sanitizes and inserts a notice. A `repo` of '' means no folder; only a workflow notice may have no body. Callers on the store from `noticeStore` own availability, dedupe and the cap. */
 export function enqueueNotice(db: Db, notice: NoticeRecord): string {
   const title = cleanText(notice.title, TITLE_MAX)
   const body = cleanText(notice.body, BODY_MAX)
-  if (title === '' || body === '') fail('invalid_input', 'A notice needs a title and a body after control characters and secrets are removed.')
+  if (title === '' || (body === '' && notice.source === 'agent')) fail('invalid_input', 'A notice needs a title and a body after control characters and secrets are removed.')
   const id = randomUUID()
-  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created,epicId,cardId,chatId) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-    id, notice.repo, notice.source, notice.category, notice.key ?? null, title, body, Date.now(),
-    notice.epicId ?? null, notice.cardId ?? null, notice.chatId ?? null)
+  const ids = [notice.epicId, notice.cardId, notice.chatId, notice.threadId, notice.promptId].map(value => value ?? null)
+  db.run('INSERT INTO notices(id,repo,source,category,key,title,body,created,telegram,epicId,cardId,chatId,threadId,promptId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, notice.repo, notice.source, notice.category, notice.key ?? null, title, body, Date.now(), notice.telegram ?? 'queued', ...ids)
   return id
+}
+
+/**
+ * Queues the notice of a chat's waiting prompt once: agents number their own prompts, so the same key in another chat
+ * is another prompt.
+ */
+export function queuePromptNotice(home: string, notice: NoticeRecord & { key: string; chatId: string }): void {
+  const db = noticeStore(home)
+  try {
+    db.tx(() => {
+      const queued = db.get("SELECT 1 FROM notices WHERE source='workflow' AND repo=? AND key=? AND chatId=?", notice.repo, notice.key, notice.chatId)
+      if (!queued) enqueueNotice(db, notice)
+    })
+  } finally { db.close() }
 }
 
 interface NoticeInput { title: string; body: string; key?: string }

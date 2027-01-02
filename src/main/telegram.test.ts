@@ -208,6 +208,32 @@ it('cancels queued notices when Telegram is disabled, so enabling it again sends
   } finally { stop() }
 })
 
+it('names no folder for a notice of a chat that has none, and no body when it has none', async () => {
+  const { bot, start } = pairedBot()
+  const stop = start()
+  try {
+    const db = noticeStore(env.dir)
+    try { enqueueNotice(db, { repo: '', source: 'workflow', category: 'question', title: 'Magos needs you', body: '' }) } finally { db.close() }
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound.map(message => message.text)).toEqual(['Magos needs you'])
+  } finally { stop() }
+})
+
+it('sends an asked question once: its OS notice is never sent', async () => {
+  const { bot, start } = pairedBot()
+  const stop = start()
+  try {
+    const { questionId } = askHuman(env.dir, 'demo', 'Which branch?')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound.map(message => message.text)).toEqual(['demo\n\nWhich branch?'])
+    const db = noticeStore(env.dir)
+    try {
+      expect(db.all('SELECT category, key, telegram, os FROM notices')).toEqual([{ category: 'agent_question', key: `question:${questionId}`, telegram: 'skipped', os: 'queued' }])
+    } finally { db.close() }
+  } finally { stop() }
+})
+
 it('disables the channel on a store that has never held a notice', () => {
   env.dir = mkdtempSync(join(tmpdir(), 'telegram-fresh-'))
   const db = questionStore(env.dir)
@@ -273,11 +299,12 @@ it('sends only the category label in generic mode, and a generic question still 
   const { bot, start } = pairedBot(undefined, { preview: 'generic' })
   const stop = start()
   try {
-    for (const category of ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review', 'agent_notice']) {
+    for (const category of ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review', 'agent_notice', 'approval_needed', 'question', 'agent_question']) {
       queueNotice('Secret title', category)
       await vi.advanceTimersByTimeAsync(5_000)
     }
-    expect(bot.outbound.map(message => message.text)).toEqual(['Checkpoint ready', 'Run failed', 'Retries exhausted', 'Card ready for review', 'Agent update']
+    expect(bot.outbound.map(message => message.text)).toEqual(['Checkpoint ready', 'Run failed', 'Retries exhausted', 'Card ready for review', 'Agent update',
+      'Approval needed', 'Question waiting', 'Agent waiting']
       .map(label => 'Dark Mechanicus: ' + label))
     bot.messageId = 90
     const { questionId } = askHuman(env.dir, 'secret-project', 'Secret question?')
@@ -291,7 +318,7 @@ it('sends only the category label in generic mode, and a generic question still 
 
 it.each([
   { off: 'agent', events: { blocking: true, agent: false }, skipped: ['agent_notice'], sent: 'run_failed' },
-  { off: 'blocking', events: { blocking: false, agent: true }, skipped: ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review'], sent: 'agent_notice' },
+  { off: 'blocking', events: { blocking: false, agent: true }, skipped: ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review', 'approval_needed', 'question', 'agent_question'], sent: 'agent_notice' },
   { off: 'no', events: { blocking: true, agent: true }, skipped: ['unheard_of', 'constructor'], sent: 'run_failed' }
 ])('skips notices with $off category off or unknown and sends the next one in the same tick', async ({ events, skipped, sent }) => {
   const { bot, start } = pairedBot(undefined, { events })

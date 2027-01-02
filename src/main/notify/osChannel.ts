@@ -28,6 +28,9 @@ interface Notice {
   body: string
   epicId: string | null
   cardId: string | null
+  chatId: string | null
+  threadId: string | null
+  promptId: string | null
 }
 
 interface OsNotifier {
@@ -35,8 +38,21 @@ interface OsNotifier {
   supported(): boolean
 }
 
-/** A notice without the id its category lands by (an older process wrote it) lands on its folder. */
-function targetOf({ repo: folder, category, epicId, cardId }: Notice): NavigateTarget {
+function chatTarget({ repo, threadId, promptId }: Notice, chatId: string): NavigateTarget {
+  return {
+    kind: 'chat', folder: repo === '' ? null : repo, chatId,
+    ...(threadId === null ? {} : { threadId }), ...(promptId === null ? {} : { promptId })
+  }
+}
+
+/**
+ * A notice without the id its category lands by (an older process wrote it) lands on its folder; one of no folder and
+ * no chat lands nowhere.
+ */
+function targetOf(notice: Notice): NavigateTarget | undefined {
+  const { repo: folder, category, epicId, cardId, chatId } = notice
+  if (chatId !== null) return chatTarget(notice, chatId)
+  if (folder === '') return undefined
   if (category === 'card_review' && cardId !== null) return { kind: 'card', folder, cardId }
   if (epicId !== null) {
     if (category === 'checkpoint_ready') return { kind: 'checkpoint', folder, epicId }
@@ -45,8 +61,13 @@ function targetOf({ repo: folder, category, epicId, cardId }: Notice): NavigateT
   return { kind: 'folder', folder }
 }
 
+/** The switch that turns a category off; a question an agent asked shares the questions' one. */
+function switchOf(category: string): NotificationEvent['kind'] | undefined {
+  return category === 'agent_question' ? 'question' : NOTIFICATION_EVENTS.find(event => event === category)
+}
+
 function hand(db: Db, notifier: OsNotifier, notice: Notice, failed: () => void): void {
-  const kind = NOTIFICATION_EVENTS.find(event => event === notice.category)
+  const kind = switchOf(notice.category)
   // A category a newer process queued has no switch here, so it is not shown.
   const outcome = kind === undefined ? 'skipped' : notifier.notify({
     // Each queued notice is one alert: the queue decides what is a duplicate, not the notifier's 10 minute memory.
@@ -63,7 +84,7 @@ function deliver(db: Db, notifier: OsNotifier, failed: (id: string) => void): vo
   for (;;) {
     const notice = db.get<Notice>(`UPDATE notices SET os='sending'
       WHERE id=(SELECT id FROM notices WHERE os='queued' ORDER BY created LIMIT 1)
-      RETURNING id,repo,category,title,body,epicId,cardId`)
+      RETURNING id,repo,category,title,body,epicId,cardId,chatId,threadId,promptId`)
     if (!notice) return
     hand(db, notifier, notice, () => failed(notice.id))
   }

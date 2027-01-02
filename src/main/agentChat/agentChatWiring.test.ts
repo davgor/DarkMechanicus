@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AGENT_CHAT_CHANNELS, type AttentionItem, type PendingPrompt } from '../../shared/agents/agentChat'
 import type { ChatPushEvent, StartOrchestratorResult } from '../../shared/agents/chatApi'
 import type { ChatRecord } from '../../shared/agents/chat'
@@ -24,7 +24,8 @@ import type { ChatRef } from '../agents/chatStore'
 import { guardIpc } from '../ipcGuard'
 import type { ArbiterResult, startArbiter } from '../magos/arbiterRunner'
 import { arbitrationExclusion, exclusionText } from '../magos/arbitrationRules'
-import { createNotifier, type NotificationEvent } from '../notify/notifier'
+import { noticeStore, queuePromptNotice } from '../../core/notices'
+import { createNotifier } from '../notify/notifier'
 import { disposeBeforeQuit } from '../quitDisposal'
 import { gate, settle, startTerminal, terminalRig, type TerminalRig } from '../terminals/__mocks__/terminalSessionsRig'
 import { agentChatRig } from './__mocks__/agentChatRig'
@@ -58,8 +59,8 @@ function app(
     log: { info: vi.fn(), warn: vi.fn() },
     ...arbiterOverrides
   }
-  const notify = vi.fn<AgentChatAttention['notify']>(), onError = vi.fn<AgentChatAttention['onError']>()
-  const attention: AgentChatAttention = { notify, chat: ref => gui.store.getChat(ref), onError, ...attentionOverrides }
+  const notify = vi.fn<AgentChatAttention['notify']>(), queue = vi.fn<AgentChatAttention['queue']>(), onError = vi.fn<AgentChatAttention['onError']>()
+  const attention: AgentChatAttention = { notify, queue, chat: ref => gui.store.getChat(ref), onError, ...attentionOverrides }
   let terminalsRig: TerminalRig | undefined
   const pushes: ChatPushEvent[] = []
   let controlHolder: DesktopControlHolder | null = null
@@ -85,7 +86,7 @@ function app(
   registerAgentChatIpc(guardIpc({ handle: (channel, listener) => void listeners.set(channel, listener) }, { appUrl: APP_URL }), handlers, event => event.sender)
   const invoke = async <T>(channel: string, request: unknown, event = TRUSTED) => (await listeners.get(channel)!(event, request)) as CommandResult<T>
   const terminalChat = (): ChatRecord => gui.store.createChat({ folder: gui.repo, agent: kind, model: null, role: 'worker', allowSave: false, surface: 'terminal' })
-  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, onError, owned: () => owned!,
+  return { gui, terminals: terminalsRig!, wiring, pushes, showMessageBox, listeners, invoke, terminalChat, notify, queue, onError, owned: () => owned!,
     setControlOwner: (holder: DesktopControlHolder | null) => { controlHolder = holder } }
 }
 
@@ -114,8 +115,19 @@ function magosChat(state: ReturnType<typeof app>): ChatRef {
   return state.gui.store.createChat({ folder: state.gui.repo, agent: 'claude', role: 'orchestrator', runId: RUN, allowSave: false, model: null, surface: 'gui', firstPrompt: '[worker_approval]' })
 }
 
-/** A prompt's notification dedupe key: scoped to its chat ref as well as its id. */
-const promptKey = (chat: ChatRef, promptId: string): string => `prompt:${JSON.stringify([chat.folder, chat.id, promptId])}`
+/** The real notice queue over a throwaway home, as bootstrap wires it. */
+function noticeQueue() {
+  const home = mkdtempSync(join(tmpdir(), 'wiring-notices-'))
+  onTestFinished(() => removeScratch(home))
+  const queue = vi.fn<AgentChatAttention['queue']>(notice => queuePromptNotice(home, notice))
+  const rows = () => {
+    const db = noticeStore(home)
+    try {
+      return db.all('SELECT repo, source, category, key, title, body, chatId, threadId, promptId, telegram, os FROM notices ORDER BY rowid')
+    } finally { db.close() }
+  }
+  return { queue, rows }
+}
 
 /** The folder's workspace reads: the run's epic with a Standards section, and the worker attempt's saved ticket. */
 function projectReads() {
@@ -170,19 +182,19 @@ describe('agent chat wiring: the Magos arbiter', () => {
     const runner = stubRunner({ verdict: { decision: 'deny', reason: 'Not needed.' } })
     const state = open(undefined, { startArbiter: runner.start }), chat = magosChat(state)
     await state.wiring.agentChats.start(chat)
-    await vi.waitFor(() => expect(state.notify).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    await vi.waitFor(() => expect(state.queue).toHaveBeenCalledOnce(), { timeout: 5_000 })
     expect(state.wiring.agentChats.snapshot(chat).pending?.arbitration).toEqual({
       state: 'escalated', reason: 'The Magos could not read the ticket or the Standards for this request; decide this yourself.'
     })
     expect(runner.start).not.toHaveBeenCalled()
   })
 
-  it('settings with the arbiter off reach the gate: no arbiter runs and the OS notifier is told', async () => {
+  it('settings with the arbiter off reach the gate: no arbiter runs and the prompt is queued', async () => {
     const runner = stubRunner()
     const state = open(undefined, { settings: () => withArbitration({ enabled: false }), startArbiter: runner.start }), chat = magosChat(state)
     await state.wiring.agentChats.start(chat)
-    await vi.waitFor(() => expect(state.notify).toHaveBeenCalledOnce(), { timeout: 5_000 })
-    expect(state.notify.mock.calls[0][0]).toMatchObject({ kind: 'approval_needed', key: promptKey(chat, 'req_T1_worker_approval'), target: { kind: 'chat', folder: chat.folder, chatId: chat.id } })
+    await vi.waitFor(() => expect(state.queue).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    expect(state.queue.mock.calls[0][0]).toMatchObject({ category: 'approval_needed', key: 'prompt:req_T1_worker_approval', repo: chat.folder, chatId: chat.id })
     expect(runner.start).not.toHaveBeenCalled()
   })
 })
@@ -245,22 +257,49 @@ describe('agent chat wiring: the arbiter root', () => {
   })
 })
 
-describe('agent chat wiring: attention reaches the OS notifier', () => {
-  it('an escalated worker approval names its callsign and lands on the chat, thread and prompt', async () => {
-    const runner = stubRunner({ verdict: { decision: 'escalate', cause: 'verdict', reason: 'Needs the person.' } })
-    const state = open(undefined, { startArbiter: runner.start, arbiterReads: () => projectReads() }), chat = magosChat(state)
+describe('agent chat wiring: attention reaches the notice queue and the OS notifier', () => {
+  it('an escalated worker approval queues one notice naming the tool, never its arguments, however often it is raised', async () => {
+    const runner = stubRunner({ verdict: { decision: 'escalate', cause: 'verdict', reason: 'Needs the person.' } }), notices = noticeQueue()
+    const state = open(undefined, { startArbiter: runner.start, arbiterReads: () => projectReads() }, { queue: notices.queue }), chat = magosChat(state)
     await state.wiring.agentChats.start(chat)
-    await vi.waitFor(() => expect(state.notify).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    await vi.waitFor(() => expect(notices.queue).toHaveBeenCalledOnce(), { timeout: 5_000 })
     const prompt = state.wiring.agentChats.snapshot(chat).pending!
     expect(prompt).toMatchObject({ id: 'req_T1_worker_approval', threadId: WORKER_THREAD, arbitration: { state: 'escalated' } })
-    expect(state.notify).toHaveBeenCalledExactlyOnceWith({
-      kind: 'approval_needed', key: promptKey(chat, 'req_T1_worker_approval'), title: 'Acolyte:DM-442 needs you', body: `wants to run: ${prompt.title}`,
-      target: { kind: 'chat', folder: state.gui.repo, chatId: chat.id, threadId: WORKER_THREAD, promptId: 'req_T1_worker_approval' }
-    })
-    // Never the prompt's detail or tool input.
-    expect(JSON.stringify(state.notify.mock.calls)).not.toContain('echo tests')
+    state.owned().onAttention({ kind: 'approval_needed', ref: { folder: chat.folder, id: chat.id }, prompt } as never)
+    expect(notices.rows()).toEqual([{
+      repo: state.gui.repo, source: 'workflow', category: 'approval_needed', key: 'prompt:req_T1_worker_approval', title: 'Acolyte:DM-442 needs you',
+      body: 'wants to run: Bash', chatId: chat.id, threadId: WORKER_THREAD, promptId: 'req_T1_worker_approval', telegram: 'queued', os: 'queued'
+    }])
+    expect(JSON.stringify(notices.queue.mock.calls)).not.toContain('echo tests')
+    expect(state.notify).not.toHaveBeenCalled()
   })
 
+})
+
+describe('agent chat wiring: a queued prompt notice', () => {
+  it.each([
+    { title: 'Allow tool: bash\nCommand: curl https://example.test/secret', body: 'wants to run: bash' },
+    { title: 'Run bash: curl https://example.test/secret?', body: 'wants to run: a tool' }
+  ])("an OMP approval's title holds its arguments, so the body only names the tool: $body", ({ title, body }) => {
+    const notices = noticeQueue(), state = open(undefined, {}, { queue: notices.queue }), chat = state.terminalChat()
+    state.owned().onAttention({
+      kind: 'approval_needed', ref: { folder: chat.folder, id: chat.id },
+      prompt: { id: 'ui_1', kind: 'approval', title, detail: '', threadId: null, callsign: null, attributed: true, arbitration: { state: 'off', reason: null }, options: [] }
+    } as never)
+    expect(notices.rows()).toMatchObject([{ body }])
+    expect(JSON.stringify(notices.queue.mock.calls)).not.toContain('curl')
+  })
+
+  it('a project-less chat queues its notice under no folder, and the same prompt id in another chat queues its own', () => {
+    const notices = noticeQueue(), state = open(undefined, {}, { queue: notices.queue })
+    const prompt = { id: 'p-1', kind: 'question', title: 'Which?', detail: '', threadId: null, callsign: null, attributed: true, arbitration: { state: 'off', reason: null }, options: [] }
+    for (const id of ['chat-a', 'chat-a', 'chat-b']) state.owned().onAttention({ kind: 'question', ref: { folder: null, id }, prompt } as never)
+    expect(notices.rows()).toMatchObject([{ repo: '', chatId: 'chat-a', title: 'An agent chat needs you' }, { repo: '', chatId: 'chat-b' }])
+  })
+
+})
+
+describe('agent chat wiring: a stall, a question and a failure', () => {
   it("a stalled Magos chat goes quiet under its title, keyed by its chat and the silent span's start", () => {
     const state = open(), chat = state.gui.store.createChat({ folder: state.gui.repo, agent: 'claude', role: 'orchestrator', runId: RUN, allowSave: false, model: null, surface: 'gui' })
     state.gui.store.updateChat(chat, { title: 'Sprint 1 Magos' })
@@ -277,17 +316,18 @@ describe('agent chat wiring: attention reaches the OS notifier', () => {
     })
   })
 
-  it("a question in the Magos chat's own thread names it by its root callsign, before the chat's title", async () => {
-    const state = open(), chat = state.gui.store.createChat({ folder: state.gui.repo, agent: 'claude', role: 'orchestrator', runId: RUN, allowSave: false, model: null, surface: 'gui', firstPrompt: '[question]' })
+  it("a question in the Magos chat's own thread queues one notice without its text, under its root callsign", async () => {
+    const notices = noticeQueue(), state = open(undefined, {}, { queue: notices.queue })
+    const chat = state.gui.store.createChat({ folder: state.gui.repo, agent: 'claude', role: 'orchestrator', runId: RUN, allowSave: false, model: null, surface: 'gui', firstPrompt: '[question]' })
     state.gui.store.updateChat(chat, { title: 'Sprint 1 Magos' })
     await state.wiring.agentChats.start(chat)
-    await vi.waitFor(() => expect(state.notify).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    await vi.waitFor(() => expect(notices.queue).toHaveBeenCalledOnce(), { timeout: 5_000 })
     const prompt = state.wiring.agentChats.snapshot(chat).pending!
     expect(prompt).toMatchObject({ kind: 'question', threadId: null, callsign: { role: 'Magos' } })
-    expect(state.notify).toHaveBeenCalledExactlyOnceWith({
-      kind: 'question', key: promptKey(chat, prompt.id), title: 'Magos needs you', body: `has a question: ${prompt.title}`,
-      target: { kind: 'chat', folder: state.gui.repo, chatId: chat.id, promptId: prompt.id }
-    })
+    expect(notices.rows()).toEqual([{
+      repo: state.gui.repo, source: 'workflow', category: 'question', key: `prompt:${prompt.id}`, title: 'Magos needs you', body: 'has a question',
+      chatId: chat.id, threadId: null, promptId: prompt.id, telegram: 'queued', os: 'queued'
+    }])
   })
 
   it('a failing notifier never throws into the gate or the session; the failure is logged', () => {
@@ -298,30 +338,14 @@ describe('agent chat wiring: attention reaches the OS notifier', () => {
   })
 })
 
-describe('agent chat wiring: the prompt dedupe key is scoped to the chat', () => {
-  it('the same prompt id waiting in two chats shows two OS notifications: the dedupe key is scoped to the chat', async () => {
-    const shown: { title: string; body: string }[] = []
-    class ShownNotification {
-      static isSupported(): boolean { return true }
-      constructor(readonly options: { title: string; body: string; silent: boolean }) {}
-      on(): this { return this }
-      show(): void { shown.push({ title: this.options.title, body: this.options.body }) }
-    }
-    const notifier = createNotifier({
-      Notification: ShownNotification, windows: () => [], settings: () => DEFAULT_NOTIFICATION_SETTINGS,
-      push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000
-    })
-    const notify = vi.fn((event: NotificationEvent) => notifier.notify(event))
-    const state = open(undefined, { settings: () => withArbitration({ enabled: false }) }, { notify })
+describe('agent chat wiring: a prompt is queued once per chat', () => {
+  it('the same prompt id waiting in two chats queues a notice for each', async () => {
+    const notices = noticeQueue()
+    const state = open(undefined, { settings: () => withArbitration({ enabled: false }) }, { queue: notices.queue })
     const first = magosChat(state), second = magosChat(state)
     await Promise.all([state.wiring.agentChats.start(first), state.wiring.agentChats.start(second)])
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2), { timeout: 5_000 })
-    // Both chats' fake CLIs raise the same prompt id; each reaches the person.
-    expect(notify.mock.calls.map(([event]) => event.key).sort()).toEqual([promptKey(first, 'req_T1_worker_approval'), promptKey(second, 'req_T1_worker_approval')].sort())
-    expect(shown).toHaveLength(2)
-    // The same prompt of the same chat still shows once.
-    notifier.notify(notify.mock.calls[0][0])
-    expect(shown).toHaveLength(2)
+    await vi.waitFor(() => expect(notices.queue).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+    expect(notices.rows().map(row => (row as { chatId: string }).chatId).sort()).toEqual([first.id, second.id].sort())
   })
 })
 
