@@ -6569,13 +6569,26 @@ export function splitReusedPids(launches, startedMs) {
   return { running: launches.filter((launch) => startedMs.has(launch.pid) && !later(launch)), reused: launches.filter(later) }
 }
 
-/** The run's one running `agy acp` fake, which serves its one GUI chat (agy's argv names no chat): any other is a leftover. */
-async function agyOwnerLaunch(session) {
-  const launches = antigravityLaunches(readLog(session)).gui, startedMs = new Map()
-  for (const { pid } of launches.filter((launch) => isAlive(launch.pid))) {
-    const answer = await session.dialogs.request({ op: 'watch', pid }).catch(() => null)
+/**
+ * When the process behind each of `pids` started, by pid, as `watch` answers it. One that cannot be watched has ended only
+ * when it is no longer `alive`; else its error is thrown, so a leftover never drops out of the count.
+ */
+export async function startTimes(pids, watch, alive = isAlive) {
+  const startedMs = new Map()
+  for (const pid of pids.filter((candidate) => alive(candidate))) {
+    const answer = await watch(pid).catch((error) => {
+      if (alive(pid)) throw new Error(`Process ${pid} still runs and could not be watched: ${messageOf(error)}`)
+      return null
+    })
     if (answer !== null) startedMs.set(pid, answer.startedMs)
   }
+  return startedMs
+}
+
+/** The run's one running `agy acp` fake, which serves its one GUI chat (agy's argv names no chat): any other is a leftover. */
+async function agyOwnerLaunch(session) {
+  const launches = antigravityLaunches(readLog(session)).gui
+  const startedMs = await startTimes(launches.map(({ pid }) => pid), (pid) => session.dialogs.request({ op: 'watch', pid }))
   const { running, reused } = splitReusedPids(launches, startedMs)
   if (running.length !== 1) throw new Error(`Expected one running agy acp: ${JSON.stringify({ running, reused })}`)
   return { ...running[0], reusedPids: reused.map(({ pid, at }) => ({ pid, launchedAt: at, startedMs: startedMs.get(pid) })) }

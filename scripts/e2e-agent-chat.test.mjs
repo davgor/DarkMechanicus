@@ -130,6 +130,7 @@ import {
   overlayBound,
   ownerProcesses,
   splitReusedPids,
+  startTimes,
   unrefused
 } from './e2e-agent-chat.mjs'
 
@@ -1764,6 +1765,13 @@ describe('the Antigravity desktop step (DM-1249)', () => {
     expect(splitReusedPids(launches, new Map([[1, 250], [3, 290]]))).toEqual({ running: [launches[2]], reused: [launches[0]] })
     // A leftover that still runs started before its own log entry: it stays in the count.
     expect(splitReusedPids(launches, new Map([[1, 90], [3, 290]])).running).toEqual([launches[0], launches[2]])
+  })
+
+  it('never drops a process that runs but cannot be watched; one that ended meanwhile is left out', async () => {
+    const watch = async (pid) => { if (pid !== 1) throw new Error('Access is denied'); return { startedMs: 90 } }
+    await expect(startTimes([1, 2], watch, () => true)).rejects.toThrow('Process 2 still runs and could not be watched: Access is denied')
+    let asked = 0
+    expect(await startTimes([1, 2, 3], watch, (pid) => pid === 1 || (pid === 2 && asked++ === 0))).toEqual(new Map([[1, 90]]))
   })
 
   it('judges the 10 ms overlay bound unless told not to, only for this step, and says so in the verdict', () => {
