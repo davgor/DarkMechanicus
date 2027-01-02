@@ -33,8 +33,7 @@ function rig(options: { folders?: number; agents?: number; stored?: string } = {
     db,
     folders: { list: () => folders },
     agents: { list: () => agents },
-    logger,
-    now: () => '2027-01-01T00:00:00.000Z'
+    logger
   })
   return { db, first, logger, folders }
 }
@@ -99,6 +98,12 @@ describe('firstLaunch', () => {
     expect(first.get().state).toBe('skipped')
     expect(logger.warn).toHaveBeenCalledTimes(1)
     expect(storedRecord(db)).toMatchObject({ state: 'skipped' })
+  })
+
+  it('reads a row of the wrong shape as damaged, so skipped', () => {
+    const { first, logger } = rig({ stored: '{"state":"maybe"}' })
+    expect(first.get().state).toBe('skipped')
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a finish state that is not done or skipped, and keeps the pending record', () => {

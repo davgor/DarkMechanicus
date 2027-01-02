@@ -64,6 +64,20 @@ describe('chooseView with an agents pane', () => {
     })
   })
 
+  it('shows the cult page, carrying the member chat when one is given', () => {
+    const cult = { loaded: true, folder: ready, epicId: null, agents: [] } as const
+    expect(chooseView({ ...cult, agentPane: { kind: 'cult', cultId: 'c_1' } })).toEqual({
+      kind: 'cult',
+      cultId: 'c_1',
+      memberChatId: null
+    })
+    expect(chooseView({ ...cult, agentPane: { kind: 'cult', cultId: 'c_1', memberChatId: 'ch_1' } })).toEqual({
+      kind: 'cult',
+      cultId: 'c_1',
+      memberChatId: 'ch_1'
+    })
+  })
+
   it('shows loading while the agents are still being listed', () => {
     const pane = { kind: 'agent', agent: 'claude' } as const
     expect(chooseView({ loaded: true, folder: ready, epicId: null, agentPane: pane, agents: null })).toEqual({ kind: 'loading', what: 'agents' })

@@ -33,14 +33,11 @@ interface FirstLaunchDeps {
   folders: Pick<FolderRegistry, 'list'>
   agents: Pick<AgentRegistry, 'list'>
   logger: { warn(message: string, ...details: unknown[]): void }
-  now?: () => string
 }
 
 export function createFirstLaunch(deps: FirstLaunchDeps): FirstLaunch {
-  const now = deps.now ?? (() => new Date().toISOString())
-
   const save = (state: FirstLaunchRecord['state']): FirstLaunchRecord => {
-    const record: FirstLaunchRecord = { version: 1, state, decidedAt: now() }
+    const record: FirstLaunchRecord = { version: 1, state, decidedAt: new Date().toISOString() }
     deps.db.run(
       'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
       KEY,
