@@ -103,8 +103,8 @@ const EMAIL = /@(?<=([\p{L}\p{N}._%+-]+)@)(?:[\p{L}\p{N}-]+\.)+\p{L}[\p{L}\p{N}-
 const OCTET = String.raw`(?:25[0-5]|2[0-4]\d|[01]?\d?\d)`
 /** Four numbers and no more: `1.2.3.4.5` and `v1.2.3.4` are versions. */
 const IPV4 = new RegExp(String.raw`(?:(?<![\p{L}\p{N}_.])|${AFTER_BREAK})${OCTET}(?:\.${OCTET}){3}(?!${WORD}|\.\d)`, 'gu')
-/** A whole run of hex digits and colons, which `ipv6In` then checks. */
-const HEX_RUN = /(?<![0-9a-f:])[0-9a-f]*:[0-9a-f:]+/gi
+/** A whole run of hex digits and colons, which `ipv6In` then checks. Read from its first colon; the digits before are captured. */
+const HEX_RUN = /:(?<=(?<![0-9a-f:])([0-9a-f]*):)[0-9a-f:]+/gi
 /** Eight groups of four and the seven colons between them. */
 const LONGEST_IPV6 = 39
 
@@ -232,7 +232,10 @@ function patternsOf(context: PrivacyContext): PersonPatterns {
 }
 
 function addMatches(finds: PrivateDetail[], text: string, kind: PrivateDetailKind, pattern: RegExp): void {
-  for (const match of text.matchAll(pattern)) finds.push({ start: match.index, end: match.index + match[0].length, kind })
+  pattern.lastIndex = 0
+  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+    finds.push({ start: match.index, end: pattern.lastIndex, kind })
+  }
 }
 
 function addEmails(finds: PrivateDetail[], text: string): void {
@@ -258,7 +261,8 @@ function addPaths(finds: PrivateDetail[], text: string, { pattern, piece }: Path
   pattern.lastIndex = 0
   for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
     const end = pathEnd(text, pattern.lastIndex, piece)
-    finds.push({ start: match.index - (match[1]?.length ?? 0), end, kind: 'path' })
+    const before = match[1]
+    finds.push({ start: before === undefined ? match.index : match.index - before.length, end, kind: 'path' })
     pattern.lastIndex = end
   }
 }
@@ -300,17 +304,31 @@ function ipv6In(text: string, run: string, at: number): PrivateDetail | null {
 function addAddresses(finds: PrivateDetail[], text: string): void {
   addMatches(finds, text, 'ip', IPV4)
   for (const match of text.matchAll(HEX_RUN)) {
-    const found = ipv6In(text, match[0], match.index)
+    const digits = match[1]!
+    const found = ipv6In(text, digits + match[0], match.index - digits.length)
     if (found !== null) finds.push(found)
   }
 }
 
-/** `finds` in text order, those that overlap as one that covers them all and has the strongest one's kind. */
+/** Whether each find ends before the next one starts. */
+function areApart(finds: readonly PrivateDetail[]): boolean {
+  let end = 0
+  let apart = 0
+  while (apart < finds.length && finds[apart]!.start >= end) end = finds[apart++]!.end
+  return apart === finds.length
+}
+
+/**
+ * `finds` in text order, those that overlap as one that covers them all and has the strongest one's kind. A text can hold
+ * hundreds of thousands, most often one kind in order, which one comparison each then tells.
+ */
 function merged(finds: PrivateDetail[]): PrivateDetail[] {
+  if (areApart(finds)) return finds
   const result: PrivateDetail[] = []
+  let last: PrivateDetail | undefined
   for (const find of finds.sort((a, b) => a.start - b.start)) {
-    const last = result.at(-1)
     if (last === undefined || find.start >= last.end) {
+      last = find
       result.push(find)
       continue
     }
@@ -366,15 +384,14 @@ function readOnce(written: string): string {
 }
 
 /**
- * A text with its encoded characters as they read. Each of its `count` parts starts at `starts` in it and at `written` in
- * the text it was read from, where each of the part's characters takes `steps`.
+ * A text with its encoded characters as they read, in parts: each starts at `starts` in it and at `written` in the text it
+ * was read from, where each of the part's characters takes `steps`. A start past every text ends them.
  */
 interface Decoded {
   text: string
   starts: Uint32Array
   written: Uint32Array
   steps: Uint8Array
-  count: number
 }
 
 /**
@@ -384,7 +401,7 @@ interface Decoded {
 function decoded(text: string, encoded: RegExp): Decoded | null {
   if (text.search(encoded) === -1) return null
   // The shortest writing takes three characters and adds one part; a run takes fifteen or more and adds two.
-  const most = Math.ceil(text.length / 3) + 1
+  const most = Math.ceil(text.length / 3) + 2
   const starts = new Uint32Array(most)
   const written = new Uint32Array(most)
   const steps = new Uint8Array(most).fill(1)
@@ -409,33 +426,35 @@ function decoded(text: string, encoded: RegExp): Decoded | null {
     return read
   })
   if (saved === 0) return null
-  return { text: result, starts, written, steps, count }
+  starts[count] = 0xffffffff
+  return { text: result, starts, written, steps }
 }
 
-/** Moves `finds` from the decoded text to the one it was read from. Each pattern's are nearly in order, so the next part is near. */
-function inWritten(finds: PrivateDetail[], { starts, written, steps, count }: Decoded): PrivateDetail[] {
+/**
+ * Moves the finds after the first `from` from the decoded text to the one it was read from. Each pattern's are nearly in
+ * order, so the next part is near.
+ */
+function moveToWritten(finds: readonly PrivateDetail[], from: number, { starts, written, steps }: Decoded): void {
   let part = 0
-  const at = (index: number): number => {
-    while (starts[part]! > index) part--
-    while (part + 1 < count && starts[part + 1]! <= index) part++
-    return written[part]! + (index - starts[part]!) * steps[part]!
+  for (let index = from; index < finds.length; index++) {
+    const find = finds[index]!
+    const { start, end } = find
+    while (starts[part]! > start) part--
+    while (starts[part + 1]! <= start) part++
+    find.start = written[part]! + (start - starts[part]!) * steps[part]!
+    while (starts[part + 1]! <= end) part++
+    find.end = written[part]! + (end - starts[part]!) * steps[part]!
   }
-  for (const find of finds) {
-    find.start = at(find.start)
-    find.end = at(find.end)
-  }
-  return finds
 }
 
-function search(text: string, context: PrivacyContext): PrivateDetail[] {
+/** Adds what each pattern finds in `text` to `finds`. */
+function search(finds: PrivateDetail[], text: string, context: PrivacyContext): void {
   const { paths, names } = patternsOf(context)
-  const finds: PrivateDetail[] = []
   for (const pattern of [GRANT_TOKEN, CLAIM_TOKEN, KEY_FORMATS]) addMatches(finds, text, 'token', pattern)
   addEmails(finds, text)
   for (const start of paths) addPaths(finds, text, start)
   if (names !== null) addMatches(finds, text, 'user', names)
   addAddresses(finds, text)
-  return finds
 }
 
 function isGap(text: string, gap: RegExp, at: number): boolean {
@@ -473,12 +492,16 @@ function readAgain(text: string, gap: RegExp): string | null {
  */
 export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
   const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
-  const finds = [search(read, context)]
+  const finds: PrivateDetail[] = []
+  search(finds, read, context)
   const again = readAgain(read, patternsOf(context).gap)
   for (const plain of [decoded(read, ENCODED), again === null ? null : decoded(again, ENCODED_AGAIN)]) {
-    if (plain !== null) finds.push(inWritten(search(plain.text, context), plain))
+    if (plain === null) continue
+    const from = finds.length
+    search(finds, plain.text, context)
+    moveToWritten(finds, from, plain)
   }
-  return merged(finds.flat())
+  return merged(finds)
 }
 
 /** `text` with words in place of every private detail, for where nothing can cover it, such as a notification. */
