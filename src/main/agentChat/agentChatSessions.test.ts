@@ -3491,6 +3491,20 @@ describe('antigravity permission mode refusals', () => {
   })
 })
 
+describe('antigravity permission mode of a cult member', () => {
+  it('never restarts a cult member for unattended, which its cult would read as the member leaving, and still switches the asking modes', async () => {
+    const r = rig('antigravity'), chat = acpChat(r, {}, { role: 'orchestrator', cultRunId: 'cr_gui', cultRole: 'magos' })
+    await writeCultRules(r.userData, chat.id, 'Magos rules.', 'antigravity')
+    expect(await r.sessions.start(chat)).toMatchObject({ status: 'idle' })
+    const exits: string[] = []
+    r.sessions.onExit(chatId => exits.push(chatId))
+    await expect(r.sessions.setMode(chat, 'unattended')).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('cult member') })
+    expect([exits, r.sessions.isLive(chat), r.store.getChat(chat)!.permissionMode]).toEqual([[], true, undefined])
+    expect(await r.sessions.setMode(chat, 'plan')).toMatchObject({ mode: 'plan' })
+    expect(r.children).toHaveLength(1)
+  })
+})
+
 describe('antigravity permission mode: concurrent, redundant and elsewhere', () => {
   it('refuses a second mode switch while one restarts the process, and the first still completes', async () => {
     const r = rig('antigravity'), chat = acpChat(r)

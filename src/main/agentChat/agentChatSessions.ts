@@ -1029,9 +1029,11 @@ class SessionManager {
   }
   /**
    * Unattended is agy's skip-permissions flag on argv: the chat, idle and with nothing pending or queued, stores the mode,
-   * stops its process and starts it again, which resumes the same session (and applies the stored model).
+   * stops its process and starts it again, which resumes the same session (and applies the stored model). A cult member
+   * is never restarted: its supervisor reads the exit as the member leaving, and a Magos leaving fails the run.
    */
   private async relaunchForMode(entry: Entry, mode: ChatPermissionMode): Promise<void> {
+    if (entry.chat.cultRunId !== undefined) throw new DomainError('unsupported', 'A cult member cannot switch to or from Unattended: that restarts it, which would end its service.')
     const { acp } = entry
     if (acp.turnActive || acp.queue.length > 0 || acp.pending.size > 0 || entry.status !== 'idle') {
       throw new DomainError('busy', 'Switching to or from Unattended restarts Antigravity: wait for the chat to be idle, or stop it first.')
