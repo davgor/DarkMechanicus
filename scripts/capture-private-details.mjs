@@ -9,10 +9,11 @@
  * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
  * there again with the cursor put on a covered cell, whose letter a block cursor would draw in its own accent color,
  * and with the mode off. The covers must be exactly the six expected ones, each on its row, from its column and as wide
- * as its detail. Each image is read back: every cover must be one flat color in it, and the same cells must show
+ * as its detail. Each image is read back: every cover must be exactly one color in it, since a difference of one level
+ * in the shape of the letters can be amplified into text again, and the same cells must show
  * letters once the mode is off. The same is then captured in the Light theme, on the normal screen and on the alternate
  * one after the same redraw: there xterm lifts each cell's text to 4.5:1 against its background, which would make a
- * cover's text readable again where no element lies over it, so each cover must be one flat color on a light ground too.
+ * cover's text readable again where no element lies over it, so each cover must be one color on a light ground too.
  * Then a chat named with an email asks for an approval, and what the app handed the system's notification is written to
  * `observations.json`; the step fails if any notification still holds the email.
  *
@@ -193,14 +194,20 @@ function decodePng(file) {
   return { width: header.width, bytes, stride, data: unfilter(inflateSync(Buffer.concat(parts)), { height: header.height, stride, bytes }) }
 }
 
-/** Whether the page rectangle is one color in the image, two pixels in from its edges: a cover, or empty cells. */
-function flat(image, scale, { x, y, width, height }) {
+/** How far a channel must be from a rectangle's first pixel for the rectangle to show letters, not just an imprint of them. */
+const LETTERS = 8
+
+/**
+ * Whether no pixel of the page rectangle, two pixels in from its edges, is more than `within` levels from its first
+ * one in any channel: with 0, exactly one color, as a cover or empty cells are.
+ */
+function flat(image, scale, { x, y, width, height }, within) {
   const [left, top, right, bottom] = [x * scale + 2, y * scale + 2, (x + width) * scale - 2, (y + height) * scale - 2].map(Math.round)
   const first = top * image.stride + left * image.bytes
   for (let row = top; row < bottom; row++) {
     for (let column = left; column < right; column++) {
       const at = row * image.stride + column * image.bytes
-      if ([0, 1, 2].some((channel) => Math.abs(image.data[at + channel] - image.data[first + channel]) > 8)) return false
+      if ([0, 1, 2].some((channel) => Math.abs(image.data[at + channel] - image.data[first + channel]) > within)) return false
     }
   }
   return true
@@ -210,13 +217,13 @@ function flat(image, scale, { x, y, width, height }) {
 const onPage = (session, rect) => ({ ...rect, x: rect.x + session.view.x, y: rect.y + session.view.y })
 
 /**
- * Fails unless each rectangle of the terminal is covered in the saved image (one flat color) or, with `covered` false,
- * shows letters.
+ * Fails unless each rectangle of the terminal is covered in the saved image (exactly one color) or, with `covered`
+ * false, shows letters.
  */
 function assertDrawn(session, name, rects, covered) {
   const image = decodePng(join(session.out, name))
-  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, onPage(session, rect)) !== covered)
-  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
+  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, onPage(session, rect), covered ? 0 : LETTERS) !== covered)
+  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not exactly one color' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
 }
 
 /** The color of the image two pixels inside the corner of a page rectangle, as `#rrggbb`. */
