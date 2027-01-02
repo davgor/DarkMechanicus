@@ -1,5 +1,5 @@
 # Temporary, on evidence branches only: never merged. Captures DM-1362's private-details states with made-up data.
-# Each system captures twice: as the runner comes, then with what keeps the notification away changed on the runner.
+# Windows captures as the runner comes, then with do not disturb off; then once more without the app id's registration.
 name: Window UX evidence
 
 on:
@@ -26,7 +26,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node node_modules/electron/install.js
-      - name: Capture on the runner as it comes
+      - name: Capture on the runner as it comes (Windows)
+        if: runner.os == 'Windows'
         continue-on-error: true
         run: node scripts/capture-private-details.mjs --out out/private-details/as-found --show-notification
       - name: Turn do not disturb off (Windows)
@@ -62,6 +63,9 @@ jobs:
           }
           '@
           [Quiet]::Off()
+          # Banners stay 20 s instead of 5 (Settings, Accessibility, "Dismiss notifications after this amount of time").
+          Add-Type -Namespace Native -Name Parameters -MemberDefinition '[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint value, IntPtr data, uint update);'
+          if (-not [Native.Parameters]::SystemParametersInfo(0x2017, 0, [IntPtr]20, 3)) { throw 'The notification duration was not set.' }
       - name: Install a signed copy of Electron (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -74,10 +78,37 @@ jobs:
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Applications/Electron.app"
           echo "ELECTRON_OVERRIDE_DIST_PATH=$HOME/Applications" >> "$GITHUB_ENV"
       - name: Capture private details
+        id: capture
         run: node scripts/capture-private-details.mjs --out out/private-details --show-notification
+      - name: Capture after the shell restarted (Windows, only when the capture failed)
+        if: always() && runner.os == 'Windows' && steps.capture.outcome == 'failure'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          Get-Process explorer, ShellExperienceHost, ShellHost -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.ProcessName, $_.StartTime }
+          # The policy "Turn off Quiet Hours", for this runner's user.
+          $policy = 'HKCU:\Software\Policies\Microsoft\Windows\CurrentVersion\QuietHours'
+          $null = New-Item $policy -Force
+          Set-ItemProperty $policy -Name Enable -Value 0 -Type DWord
+          Stop-Process -Name ShellExperienceHost, explorer -Force -ErrorAction SilentlyContinue
+          Start-Sleep 8
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+          node scripts/capture-private-details.mjs --out out/private-details/shell-restarted --show-notification
+      - name: Capture without the app id's registration (Windows)
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          sed "s/^  await run('reg.exe', \['add'.*$//" scripts/capture-private-details.mjs > scripts/capture-unregistered.mjs
+          ! cmp -s scripts/capture-private-details.mjs scripts/capture-unregistered.mjs
+          node scripts/capture-unregistered.mjs --out out/private-details/unregistered --show-notification
       - name: What the notification service logged (macOS)
         if: always() && runner.os == 'macOS'
-        run: log show --last 8m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR (process == "Electron" AND subsystem == "com.apple.UserNotifications")' | grep -i electron > out/private-details/usernoted.log || true
+        run: |
+          log show --last 4m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR (process == "Electron" AND subsystem == "com.apple.UserNotifications")' > "$RUNNER_TEMP/all.log" || true
+          grep -iE ' NotificationCenter\[|electron|askpermissions|focus|mirror|shar|suppress' "$RUNNER_TEMP/all.log" | head -c 3000000 > out/private-details/usernoted.log || true
+          pgrep -fl 'NotificationCenter|usernoted' > out/private-details/notification-processes.txt || true
+          defaults read com.apple.ncprefs 2>&1 | grep -B6 -A10 -i 'github.Electron' > out/private-details/ncprefs.txt || true
       - name: What the notification platform logged (Windows)
         if: always() && runner.os == 'Windows'
         shell: powershell
