@@ -252,8 +252,8 @@ function plainShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   return { name, input: Object.keys(raw).length ? raw : fallback }
 }
 /**
- * A read of an offloaded image is shown by its file name. Everything else a call says of itself stays as agy sent it: a
- * person approves it by that text.
+ * The tool card of a read names an offloaded image by its file alone. Only the card: an approval shows the call as agy
+ * sent it.
  */
 function shownCall(call: JsonObject): JsonObject {
   const raw = object(call.rawInput) ?? {}
@@ -413,6 +413,8 @@ interface Shown { category: ApprovalCategory; tool: string; input?: JsonObject }
 function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: Shown): void {
   const { prompt } = held
   if (context.state.pending.has(prompt.id)) return
+  // The person reads what was said so far, held-back text too, before answering.
+  closeStreams(context)
   context.state.pending.set(prompt.id, { ...held, prompt: mask(prompt) })
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, requestId: prompt.id, category, tool, summary: prompt.title,
     ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
@@ -428,7 +430,7 @@ function category(call: JsonObject, name: string): ApprovalCategory {
 }
 /** `session/request_permission` (D6, synthetic): held until answered. Without an allow-once option nothing could be allowed: refused. */
 function permissionRequest(context: Reduction, id: RequestId, params: JsonObject): void {
-  const call = shownCall(object(params.toolCall) ?? {}), offered = objects(params.options)
+  const call = object(params.toolCall) ?? {}, offered = objects(params.options)
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }

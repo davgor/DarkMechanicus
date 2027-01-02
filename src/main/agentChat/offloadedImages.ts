@@ -9,9 +9,13 @@
  */
 
 const NOTE = '[Resource offloaded to '
-const MAX_NOTE = 2048
-/** A note: with the line break before it when nothing follows it on its line, and up to the line's end when never closed. */
-const NOTES = new RegExp(String.raw`\n\[Resource offloaded to [^\]\n]{0,${MAX_NOTE}}\]?(?=\n|$)|\[Resource offloaded to [^\]\n]{0,${MAX_NOTE}}\]?`, 'g')
+/**
+ * A whole note once its path is a file name, with the line break before it when nothing follows it on its line. Text that
+ * only begins like one stays: an agent could hide words from the person in it.
+ */
+const NOTES = /\n\[Resource offloaded to media_\d{1,9}\.[a-z\d]{1,5}\](?=\n|$)|\[Resource offloaded to media_\d{1,9}\.[a-z\d]{1,5}\]/g
+/** What may follow `NOTE` while the note can still become whole, or has just done so. */
+const IN_NOTE = /^media_\d{1,9}(?:\.(?:[a-z\d]{1,5}\]?)?)?$/
 
 /** The fixed end of an offloaded image's path; its groups are the slash before it and the file name. */
 const IMAGE = /([\\/]{1,2})\.system_generated[\\/]{1,2}steps[\\/]{1,2}\d+[\\/]{1,2}(media_\d+\.\w+)/gi
@@ -71,10 +75,10 @@ export function offloadedFileName(value: string): string {
   return only?.start === prefix.length && only.end === value.length ? prefix + only.file : value
 }
 
-/** Whether `text`, which starts with a note, may still be inside it, or end right behind it. */
+/** Whether `text`, which starts with `NOTE`, may still be inside a whole note, or end right behind it. */
 function noteOpen(text: string): boolean {
-  const note = withFileNames(text)
-  return note.length <= MAX_NOTE && !/\][^]|\n/.test(note)
+  const named = withFileNames(text).slice(NOTE.length)
+  return 'media_'.startsWith(named) || IN_NOTE.test(named)
 }
 
 /** Where a note that more text could still complete starts, its line break included; the end of `text` when there is none. */
@@ -83,6 +87,9 @@ function openNote(text: string): number {
   let start = text.length
   if (note >= 0 && noteOpen(text.slice(note))) start = note
   else if (bracket >= 0 && NOTE.startsWith(text.slice(bracket))) start = bracket
+  // A whole note right before it still waits for what follows it: that decides about its own line break.
+  const before = text[start - 1] === ']' ? text.lastIndexOf(NOTE, start - 1) : -1
+  if (before > 0 && text[before - 1] === '\n' && noteOpen(text.slice(before, start))) start = before
   return text[start - 1] === '\n' ? start - 1 : start
 }
 

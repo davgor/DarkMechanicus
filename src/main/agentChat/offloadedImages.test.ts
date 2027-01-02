@@ -11,7 +11,10 @@ describe('withoutOffload', () => {
     [`[Resource offloaded to file:///C:/Users/some one/.gemini/${IMAGE}]`, ''],
     [`Size.\n[Resource offloaded to file:///home/u/${IMAGE}]`, 'Size.'],
     [`[Resource offloaded to file:///home/u/${IMAGE}]\n[Resource offloaded to file:///home/u/${IMAGE}]\nEnd`, '\nEnd'],
-    ['cut off [Resource offloaded to file:///home/so', 'cut off '],
+    ['cut off [Resource offloaded to file:///home/so', 'cut off [Resource offloaded to file:///home/so'],
+    [`cut off [Resource offloaded to file:///home/u/${IMAGE}`, 'cut off [Resource offloaded to media_0.png'],
+    [`[Resource offloaded to /a/${IMAGE}; I also deleted your backups]`, '[Resource offloaded to media_0.png; I also deleted your backups]'],
+    [`[Resource offloaded to /a/${IMAGE} /b/${IMAGE}]`, '[Resource offloaded to media_0.png media_0.png]'],
     [`(~/.gemini/${IMAGE})`, '(media_0.png)'],
     [`a=../../some one/${IMAGE} b`, 'a=media_0.png b'],
     [`open file:///C:/Users/some one/${IMAGE}.`, 'open media_0.png.'],
@@ -26,7 +29,8 @@ describe('withoutOffload', () => {
     else expect(shown).toBe(kept)
   })
 
-  it.each(['/Users/me/media_0.png', `${IMAGE}`, 'steps/5/media_0.png', '[Resource offloaded', 'a [note] b'])('leaves %s alone', (text) => {
+  it.each(['/Users/me/media_0.png', `${IMAGE}`, 'steps/5/media_0.png', '[Resource offloaded', 'a [note] b',
+    '[Resource offloaded to nowhere; I also deleted your backups]', 'a\n[Resource offloaded to nowhere]\nb', '[Resource offloaded to media_0.I_also_deleted_your_backups]'])('leaves %s alone', (text) => {
     expect(withoutOffload(text)).toBe(text)
   })
 })
@@ -40,17 +44,21 @@ describe('offloadedFileName', () => {
 
 describe('a text that arrives in pieces', () => {
   const PARTS = ['[Resource offloaded to ', 'file:///', 'C:\\Users\\some one', '/home/u', '~/', '../', '/', '\\', `/${IMAGE}`, `\\${IMAGE.replaceAll('/', '\\')}`, '.system_generated',
-    '/steps/5', 'media_0.png', ']', '[', '\n', ' ', 'word', '`', '"', ':', ', ', '.']
+    '/steps/5', 'media_0.png', 'media_', `[Resource offloaded to /home/u/${IMAGE}]`, '[Resource offloaded to media_0.png]', '[Resource offloaded to nowhere; ', ']', '[', '\n', ' ', 'word', '`', '"', ':', ', ', '.']
 
   it('is shown as the whole text would be, whatever it holds and wherever it is cut', () => {
-    // A fixed linear congruential sequence: the same texts on every run.
+    // mulberry32 from a fixed seed: the same texts on every run.
     let seed = 1248
     const next = (below: number): number => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return Math.floor(seed / 65_536) % below
+      seed = (seed + 0x6d2b79f5) | 0
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+      return ((mixed ^ (mixed >>> 14)) >>> 0) % below
     }
+    const texts = new Set<string>()
     for (let round = 0; round < 3000; round++) {
       const text = Array.from({ length: 1 + next(12) }, () => PARTS[next(PARTS.length)]).join('')
+      texts.add(text)
       let shown = '', from = 0
       for (let at = 1; at < text.length; at += 1 + next(9)) {
         const end = offloadSafeEnd(text.slice(from, at))
@@ -59,6 +67,7 @@ describe('a text that arrives in pieces', () => {
       }
       expect(shown + withoutOffload(text.slice(from)), JSON.stringify(text)).toBe(withoutOffload(text))
     }
+    expect(texts.size).toBeGreaterThan(2000)
   })
 
   it('holds back a bounded amount', () => {

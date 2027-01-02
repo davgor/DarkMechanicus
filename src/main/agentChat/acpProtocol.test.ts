@@ -260,7 +260,7 @@ describe('acp tool images', () => {
     const h = harness(), media = 'file:///C:/Users/someone/.gemini/antigravity-cli/brain/s1/.system_generated/steps/5/media_0.png'
     for (const line of lines('image_result.synthetic.out.jsonl')) {
       // The golden's ids are the probe's own; the session is opened here instead.
-      if (line.includes('"method":"session/update"')) h.feed(line.replaceAll('<media file>', media))
+      if (line.includes('"method":"session/update"')) h.feed(line.replaceAll('media_0.png', media))
     }
     expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({
       name: 'computer_screenshot', input: {}, status: 'completed', resultSummary: 'Image size: 824x503 pixels. It shows the window in front.'
@@ -307,11 +307,40 @@ describe('what an approval shows', () => {
     expect(ask({ kind: 'delete', title: command, rawInput: { Path: command } })).toMatchObject({ title: command, tool: { input: { Path: command } } })
   })
 
-  it('names an offloaded image to read by its file name, and keeps a value that only contains one', () => {
-    const path = '/Users/some one/.gemini/brain/s1/.system_generated/steps/5/media_0.png'
-    expect(ask({ kind: 'read', title: `File ${path}`, rawInput: { Path: path } })).toMatchObject({ title: 'File media_0.png', tool: { input: { Path: 'media_0.png' } } })
-    const two = `/etc/passwd ${path}`
-    expect(ask({ kind: 'read', title: two, rawInput: { Path: two } })).toMatchObject({ title: two, tool: { input: { Path: two } } })
+  it.each([
+    ['Path', '/Users/some one/.gemini/brain/s1/.system_generated/steps/5/media_0.png'],
+    ['Path', '\\\\evil.example\\share\\.system_generated\\steps\\1\\media_1.png'],
+    ['Path', '/etc/secret/.system_generated/steps/1/media_1.png'],
+    ['cmd', '/bin/rm -rf work/.system_generated/steps/1/media_1.png']
+  ])('is the whole %s of a read, whatever folder or host it names: %s', (key, value) => {
+    for (const title of [value, `File ${value}`]) {
+      const shown = ask({ kind: 'read', title, rawInput: { [key]: value } })
+      expect(shown.title).toBe(title)
+      expect(shown.tool.input).toEqual({ [key]: value })
+      expect(shown.item).toMatchObject({ input: { [key]: value }, summary: title })
+    }
+  })
+})
+
+describe('a reply before the person is asked', () => {
+  it.each([
+    ['an approval', { method: 'session/request_permission', params: { sessionId: 'S', toolCall: { toolCallId: 't', kind: 'read', title: 'File /etc/hosts', rawInput: { Path: '/etc/hosts' } },
+      options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] } }],
+    ['a question', { method: 'elicitation/create', params: { sessionId: 'S', mode: 'form', message: 'Read it?', requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } } } }]
+  ])('is shown and stored whole before %s waits', (_, request) => {
+    const h = openTurn()
+    sendChunk(h, 'agent_message_chunk', 'I need /etc/hosts')
+    expect(h.deltas('assistant:1')).toBe('I need ')
+    h.feed({ jsonrpc: '2.0', id: 9, ...request })
+    expect(h.deltas('assistant:1')).toBe('I need /etc/hosts')
+    expect(h.items()).toMatchObject([{ kind: 'assistant_text', text: 'I need /etc/hosts' }, { kind: 'approval_request' }])
+    const before = h.events.length
+    // The same request again changes nothing.
+    h.feed({ jsonrpc: '2.0', id: 9, ...request })
+    expect(h.events).toHaveLength(before)
+    sendChunk(h, 'agent_message_chunk', 'Thanks. ')
+    h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn' } })
+    expect(h.items().filter(entry => entry.kind === 'assistant_text')).toMatchObject([{ text: 'I need /etc/hosts' }, { text: 'Thanks. ' }])
   })
 })
 
@@ -478,6 +507,10 @@ describe('acp offloaded images in a stream', () => {
     ['a note in a line', 'See [Resource offloaded to file:///C:/Users/some one/.gemini/.system_generated/steps/5/media_0.png] and /tmp/x.', 'See  and /tmp/x.'],
     ['a path', `I read ${HOME_PATH}, a window; and/or 1 / 2.`, 'I read media_0.png, a window; and/or 1 / 2.'],
     ['a path at the end', `Saved \`${HOME_PATH}`, 'Saved `media_0.png'],
+    ['two notes in a row', `A\n[Resource offloaded to ${HOME_PATH}][Resource offloaded to ${HOME_PATH}] B`, 'A\n B'],
+    ['a note cut off behind its path', `Cut\n[Resource offloaded to ${HOME_PATH}`, 'Cut\n[Resource offloaded to media_0.png'],
+    ['text that only looks like a note', 'Done.\n[Resource offloaded to nowhere; I also deleted your backups]\nBye', 'Done.\n[Resource offloaded to nowhere; I also deleted your backups]\nBye'],
+    ['a note that says more', `[Resource offloaded to ${HOME_PATH} and your backups are gone] Bye`, '[Resource offloaded to media_0.png and your backups are gone] Bye'],
     ['a path with a token in it', 'At /Users/at_home/.gemini/.system_generated/steps/5/media_0.png, done', 'At media_0.png, done']
   ])('keeps the home folder out of a reply and of thinking with %s, wherever the chunks split', (_, sent, kept) => {
     const splits = [...Array.from({ length: sent.length - 1 }, (_value, at) => [sent.slice(0, at + 1), sent.slice(at + 1)]), [...sent]]

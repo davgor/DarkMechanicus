@@ -198,7 +198,7 @@
         "--disable-telemetry"
       ],
       "mode": "default",
-      "basis": "the tool call as agy 1.5.27 sent it live (docs/reports/antigravity-desktop-backend/k3-gemini-4-hydrogen-low.json, k4-gemini-4-hydrogen-low.json), for the bridge's computer_screenshot; <media file> stands for the file URI agy writes there, and the permission request is the ACP v1 schema's with the recorded title, kind and options"
+      "basis": "the tool call as agy 1.5.27 sent it live (docs/reports/antigravity-desktop-backend/k3-gemini-4-hydrogen-low.json, k4-gemini-4-hydrogen-low.json), for the bridge's computer_screenshot; the bare media_0.png stands for the file URI agy writes there, and the permission request is the ACP v1 schema's with the recorded title, kind and options"
     },
     "cancel": {
       "argv": [
