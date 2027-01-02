@@ -156,8 +156,7 @@ describe('storage migration preflight and staging failures', () => {
   })
 })
 
-describe('storage migration cutover and purge recovery', () => {
-
+describe('storage migration durability', () => {
   it('flushes the rebuilt database once, after releasing the write lock and before publishing it', async () => {
     const original = await populated()
     original.close()
@@ -165,16 +164,21 @@ describe('storage migration cutover and purge recovery', () => {
     const workspace = harness.open('desktop', { transport: 'desktop', fs: {
       ...nodeFs,
       fsyncFile(path) {
-        if (path.endsWith('state.sqlite')) events.push(workspace.ctx().db.inTransaction() ? 'flush under lock' : 'flush')
+        if (path.endsWith('state.sqlite')) events.push(source.inTransaction() ? 'flush under lock' : 'flush')
       },
       rename(from, to) {
         if (from.endsWith('.switch-staging')) events.push('publish')
         nodeFs.rename(from, to)
       }
     } })
+    // Held from before the switch, which refuses every new use of the workspace until it is done.
+    const source = workspace.ctx().db
     await switchTo(workspace, 'repo')
     expect(events).toEqual(['flush', 'publish'])
   })
+})
+
+describe('storage migration cutover and purge recovery', () => {
 
   it('rolls back a failed cutover after publishing the export, keeping the original usable', async () => {
     const original = await populated()
