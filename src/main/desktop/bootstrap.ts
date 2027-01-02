@@ -39,6 +39,7 @@ import { DomainError } from '../../core/errors'
 import { nodeFs } from '../../core/repo/nodeFs'
 import { resolveHomeDir } from '../../core/repo/storageMode'
 import { startTelegram } from '../telegram'
+import { startAttentionFeed } from '../notify/attentionFeed'
 import { boundForgeRoot, currentForgeTransfer } from '../../core/repo/forgeBinding'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentDownloadProgress, AgentId, AgentView, BuiltInAgentKind, McpConfigView } from '../../shared/desktop/api'
@@ -1581,10 +1582,15 @@ function openFolderRegistry(): FolderRegistry {
  * `terminals:*`, `git:*` and `github:*` IPC handlers on `ipc` (the sender-guarded registrar from `guardIpc`) and the
  * background heartbeat/shutdown for open workspaces.
  */
-function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, pool: WorkspacePool, appDb: Db) {
+function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool, appDb: Db) {
   const stopTelegram = startTelegram(ipc, darkMechanicusHome())
+  // Polls as background work, so it never takes a workspace process from the screen.
+  const stopAttentionFeed = startAttentionFeed({
+    folders: () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
+    workspace: folder => desktopWorkspace(registry, pool, folder, true), home: darkMechanicusHome()
+  })
   const closeStores = runLifecycle(pool, appDb)
-  return async () => { stopTelegram(); await closeStores() }
+  return async () => { stopAttentionFeed(); stopTelegram(); await closeStores() }
 }
 
 type ForgeBridgeOptions = Pick<ChatProcesses, 'chats' | 'store' | 'terminals' | 'agentChats' | 'contextDelivery' | 'suspendChatMail'> & {
@@ -1794,7 +1800,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
-  const close = telegramLifecycle(ipc, pool, appDb)
+  const close = telegramLifecycle(ipc, registry, pool, appDb)
   const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb, voiceLock: desktopControl })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins, locked: lock.locked })
