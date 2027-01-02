@@ -222,6 +222,11 @@
   gap: 6px;
 }
 
+/* On a narrow window the buttons wrap under the keys and stay at the row's end. */
+.keyboard-command-actions {
+  margin-left: auto;
+}
+
 .keyboard-key {
   display: inline-flex;
   align-items: center;

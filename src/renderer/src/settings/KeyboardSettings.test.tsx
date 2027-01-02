@@ -130,7 +130,9 @@ describe('Settings → Keyboard: recording a key', () => {
     fireEvent.keyDown(window, press)
     expect(opened[id]).toHaveBeenCalledTimes(1)
   })
+})
 
+describe('Settings → Keyboard: what the recorder ignores, refuses and cancels on', () => {
   it('waits while only a modifier or a repeat comes in, and refuses a key no command can have', async () => {
     await mount()
     await click('Add key to New chat')
