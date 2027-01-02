@@ -377,6 +377,9 @@ describe('NotificationSettings Telegram subsection (DM-997)', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false')
   })
 
+})
+
+describe('NotificationSettings Telegram failures (DM-997)', () => {
   it("shows the host's issue, and reports a failed load, pairing or switch", async () => {
     dm.telegramStatus = async () => ({ ...STORED, issue: 'Notification sync failed. Retrying.' })
     dm.pairTelegram = async () => { throw new Error('no token') }
