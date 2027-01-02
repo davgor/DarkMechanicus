@@ -3,8 +3,8 @@
  * each `omp-computer-*.png` becomes a tool image of the running `eval` item; the folder is gone after every kill reason;
  * and the startup sweep removes every chat's leftover folder. The ingest runs over the real GUI session manager and
  * the fake OMP computer persona (DM-1167), whose `[computer]` turn writes `omp-computer-1.png` into its TEMP during
- * the recorded `eval` call. The persona drives only a fixture window titled by the test, which never exists here, so
- * it sends no input.
+ * the recorded `eval` call. The persona's desktop input is off (FAKE_AGENT_NO_DRIVE): these tests are about the
+ * screenshot, and the turn must not also wait for the PowerShell process that drives the fixture.
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -30,10 +30,10 @@ afterEach(async () => {
 })
 
 /** Real child processes report over stdout and exit, which a fake clock cannot advance: poll the condition, bounded. */
-async function eventually(check: () => boolean): Promise<void> {
+async function eventually(check: () => boolean, state?: () => string): Promise<void> {
   const deadline = Date.now() + 10_000
   while (!check()) {
-    if (Date.now() > deadline) throw new Error('Timed out waiting for the condition.')
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for the condition.${state ? ` ${state()}` : ''}`)
     await new Promise(resolve => setTimeout(resolve, 20))
   }
 }
@@ -74,6 +74,7 @@ async function afterComputerTurn() {
   const { r, control } = controlled()
   // POSIX tmpdir() prefers an inherited TMPDIR over the Windows launcher's per-chat TMP and TEMP.
   if (process.platform !== 'win32') delete r.env['TMPDIR']
+  r.env['FAKE_AGENT_NO_DRIVE'] = '1'
   const chat = r.newChat('hello')
   await r.sessions.start(chat)
   await eventually(() => r.sessions.snapshot(chat).status === 'idle' && r.store.getChat(chat)!.sessionId !== null)
@@ -81,7 +82,12 @@ async function afterComputerTurn() {
   const since = Date.now()
   await r.sessions.send(chat, { text: `[computer title="dm-screens ${randomUUID()}"]` })
   const evalItem = (): ToolCall | undefined => r.store.readTranscript(chat)!.items.find((item): item is ToolCall => item.kind === 'tool_call' && item.name === 'eval')
-  await eventually(() => r.sessions.snapshot(chat).status === 'idle' && (evalItem()?.images?.length ?? 0) > 0)
+  // A failure names which half is missing: the turn's end, or the screenshot.
+  await eventually(
+    () => r.sessions.snapshot(chat).status === 'idle' && (evalItem()?.images?.length ?? 0) > 0,
+    () => `status ${r.sessions.snapshot(chat).status}, eval images ${evalItem()?.images?.length ?? 0}, in TEMP: ${readdirSync(computerFolder(r.userData, chat.id)).join()}`
+  )
+  expect(JSON.stringify(r.store.readTranscript(chat)!.items)).toContain('desktop input is off')
   return { r, control, chat, since, evalItem, folder: computerFolder(r.userData, chat.id) }
 }
 
