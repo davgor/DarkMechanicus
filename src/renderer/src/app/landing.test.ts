@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { epicLandingFor, settingsSectionOf, sourceFileLandingFor, threadLandingFor, type Landing } from './landing'
+import { epicLandingFor, settingsLandingFor, sourceFileLandingFor, threadLandingFor, type Landing } from './landing'
 
 const TICKET: Landing = { kind: 'ticket', epicId: 'ep_1', ticketId: 'tk_1', attemptId: null }
 const THREAD: Landing = { kind: 'thread', chatId: 'chat_1', threadId: 'th_1' }
@@ -45,12 +45,14 @@ describe('sourceFileLandingFor', () => {
   })
 })
 
-describe('settingsSectionOf', () => {
-  it('gives the section to Settings only, and no other request to Settings', () => {
-    const settings: Landing = { kind: 'settings', section: 'appearance' }
-    expect(settingsSectionOf(settings)).toBe('appearance')
+describe('settingsLandingFor', () => {
+  it('gives only a settings request to the Settings screen, and that request to no other screen', () => {
+    const settings: Landing = { kind: 'settings', section: 'keyboard' }
+    expect(settingsLandingFor(settings)).toBe(settings)
+    expect(settingsLandingFor(TICKET)).toBeNull()
+    expect(settingsLandingFor(null)).toBeNull()
     expect(epicLandingFor(settings, 'ep_1')).toBeNull()
-    expect(settingsSectionOf(TICKET)).toBeNull()
-    expect(settingsSectionOf(null)).toBeNull()
+    expect(threadLandingFor(settings, 'chat_1')).toBeNull()
+    expect(sourceFileLandingFor(settings, 'C:/Repo')).toBeNull()
   })
 })

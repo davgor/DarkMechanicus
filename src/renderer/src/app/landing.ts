@@ -64,8 +64,8 @@ interface SourceFileLanding {
   absolutePath: string
 }
 
-/** Open Settings at one of its sections. */
-interface SettingsLanding {
+/** Open the Settings screen scrolled to one of its sections. */
+export interface SettingsLanding {
   kind: 'settings'
   section: string
 }
@@ -87,7 +87,7 @@ export function sourceFileLandingFor(landing: Landing | null, folderPath: string
   return landing?.kind === 'sourceFile' && sameFolder(landing.folderPath, folderPath) ? landing : null
 }
 
-/** The section Settings was opened at, until it is shown. */
-export function settingsSectionOf(landing: Landing | null): string | null {
-  return landing?.kind === 'settings' ? landing.section : null
+/** The request for the Settings screen: the section to show. */
+export function settingsLandingFor(landing: Landing | null): SettingsLanding | null {
+  return landing?.kind === 'settings' ? landing : null
 }

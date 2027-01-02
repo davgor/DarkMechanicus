@@ -119,7 +119,7 @@ export interface ShellActions {
   openAddAgent(): void
   /** Opens the app Settings screen in place of the folder or epic view. */
   openSettings(): void
-  /** Opens the app Settings screen at one of its sections. */
+  /** Opens the Settings screen scrolled to one section. */
   openSettingsSection(section: string): void
   /** Opens one connected agent's page in place of the folder or epic view. */
   openAgent(id: AgentId): void
@@ -181,6 +181,10 @@ function showChat(deps: ShellDeps, path: string, chatId: string): void {
   deps.revealAgents(path)
 }
 
+function showSettings(deps: ShellDeps): void {
+  deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
+}
+
 /** Going anywhere the person chose forgets a request no screen has taken yet. */
 function selectionActions(deps: ShellDeps): SelectionActions {
   return {
@@ -223,7 +227,7 @@ function selectionActions(deps: ShellDeps): SelectionActions {
     },
     openSettings: () => {
       deps.land(null)
-      deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
+      showSettings(deps)
     },
     openCult: (cultId, memberChatId) => {
       deps.land(null)
@@ -233,7 +237,7 @@ function selectionActions(deps: ShellDeps): SelectionActions {
   }
 }
 
-type LinkActions = 'openTicket' | 'openSettingsSection' | 'openThread' | 'openSourceFile' | 'openEpicScorecard' | 'openEpicAgent' | 'openEpicCheckpoint' | 'openTicketScorecard' | 'landed'
+type LinkActions = 'openTicket' | 'openThread' | 'openSourceFile' | 'openEpicScorecard' | 'openEpicAgent' | 'openEpicCheckpoint' | 'openTicketScorecard' | 'openSettingsSection' | 'landed'
 
 /** Links from one screen to another: the screen is opened, then asked for what the link points at. */
 function linkActions(deps: ShellDeps): Pick<ShellActions, LinkActions> {
@@ -243,10 +247,6 @@ function linkActions(deps: ShellDeps): Pick<ShellActions, LinkActions> {
       deps.select({ folderPath, epicId: null })
       deps.reveal(folderPath, null)
       deps.land({ kind: 'sourceFile', folderPath, absolutePath })
-    },
-    openSettingsSection: (section) => {
-      deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
-      deps.land({ kind: 'settings', section })
     },
     openTicket: (path, link) => {
       showEpic(deps, path, link.epicId)
@@ -271,6 +271,10 @@ function linkActions(deps: ShellDeps): Pick<ShellActions, LinkActions> {
     openTicketScorecard: (path, link) => {
       showEpic(deps, path, link.epicId)
       deps.land({ kind: 'ticketScorecard', ...link })
+    },
+    openSettingsSection: (section) => {
+      showSettings(deps)
+      deps.land({ kind: 'settings', section })
     },
     landed: () => deps.land(null)
   }

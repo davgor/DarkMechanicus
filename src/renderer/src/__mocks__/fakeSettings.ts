@@ -51,7 +51,7 @@ export class FakeSettings implements SettingsApi {
   }
 
   keymap: SavedKeymap = toSavedKeymap({})
-  /** Every value passed to `setKeymap`, oldest first, including refused ones. */
+  /** Every value passed to `setKeymap`, oldest first, including refused ones; `keymap` holds it in main's stored form. */
   readonly savedKeymap: SavedKeymap[] = []
 
   getKeymap(): Promise<CommandResult<SavedKeymap>> {
@@ -62,7 +62,7 @@ export class FakeSettings implements SettingsApi {
     this.savedKeymap.push(structuredClone(next))
     const error = this.failures.shift()
     if (error !== undefined) return Promise.resolve({ ok: false, error })
-    this.keymap = structuredClone(next)
+    this.keymap = toSavedKeymap(next.commands)
     return this.getKeymap()
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KEYBOARD_COMMANDS } from './catalog'
-import { chordOfEvent, chordLabel, keyChord, systemOf, type KeyChord } from './chords'
+import { ariaKeyShortcut, chordOfEvent, chordLabel, keyChord, systemOf, type KeyChord } from './chords'
 import {
   bindingProblem,
   commandFor,
@@ -123,22 +123,29 @@ describe('readSavedKeymap', () => {
 
   it.each([
     ['a malformed chord', [{ ...keyChord('J', { meta: true }), key: 'NotAKey' }]],
-    ['five keys', ['1', '2', '3', '4', '5'].map((key) => keyChord(key, { ctrl: true }))],
-    ['a chord with no Cmd, Ctrl or Alt', [keyChord('J', { shift: true })]]
+    ['five keys', ['1', '2', '3', '4', '5'].map((key) => keyChord(key, { ctrl: true }))]
   ])('falls back to the catalog keys for a command stored with %s', (_case, keys) => {
     const { keymap, problems } = readSavedKeymap({ version: 1, commands: { 'commands.palette': keys } }, 'mac')
     expect(resolveBindings(keymap, 'mac')).toEqual(MAC)
     expect(problems).toEqual(["The stored keys for 'commands.palette' are malformed; its default keys are used."])
   })
 
+  it('says that a dropped chord has no Cmd, Ctrl or Alt', () => {
+    const stored = { version: 1, commands: { 'commands.palette': [keyChord('J', { shift: true })] } }
+    expect(readSavedKeymap(stored, 'mac')).toEqual({
+      keymap: EMPTY,
+      problems: ["The stored keys for 'commands.palette' cannot be used; its default keys are used. ⇧J needs a modifier key (⌘, Ctrl or Alt)."]
+    })
+  })
+
   it.each([
-    ['mac', 'other', keyChord('C', { meta: true })],
-    ['other', 'mac', keyChord('C', { ctrl: true })]
-  ] as const)('drops a chord that is reserved on %s, and keeps it on %s', (reservedOn, freeOn, chord) => {
+    ['mac', 'other', keyChord('C', { meta: true }), '⌘C'],
+    ['other', 'mac', keyChord('C', { ctrl: true }), 'Ctrl+C']
+  ] as const)('drops a chord that is reserved on %s and says so, and keeps it on %s', (reservedOn, freeOn, chord, label) => {
     const stored = { version: 1, commands: { 'commands.palette': [chord], 'chat.new': [keyChord('J', { alt: true })] } }
     expect(readSavedKeymap(stored, reservedOn)).toEqual({
       keymap: { version: 1, commands: { 'chat.new': [keyChord('J', { alt: true })] } },
-      problems: ["The stored keys for 'commands.palette' are malformed; its default keys are used."]
+      problems: [`The stored keys for 'commands.palette' cannot be used; its default keys are used. ${label} is reserved for Copy.`]
     })
     expect(readSavedKeymap(stored, freeOn)).toEqual({ keymap: stored, problems: [] })
   })
@@ -215,6 +222,13 @@ describe('chordLabel', () => {
     expect(chordLabel(keyChord('P', { meta: true, alt: true }), 'mac')).toBe('⌥⌘P')
     expect(chordLabel(keyChord('K', { meta: true, ctrl: true, alt: true, shift: true }), 'mac')).toBe('⌃⌥⌘⇧K')
     expect(chordLabel(keyChord('K', { ctrl: true, shift: true }), 'other')).toBe('Ctrl+Shift+K')
+  })
+})
+
+describe('ariaKeyShortcut', () => {
+  it('names the modifiers as aria-keyshortcuts does', () => {
+    expect(ariaKeyShortcut(keyChord(',', { meta: true }))).toBe('Meta+,')
+    expect(ariaKeyShortcut(keyChord('K', { ctrl: true, alt: true, shift: true }))).toBe('Control+Alt+Shift+K')
   })
 })
 

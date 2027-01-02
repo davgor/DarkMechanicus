@@ -85,6 +85,11 @@ export function chordLabel(chord: KeyChord, system: KeyboardSystem): string {
   return parts.filter(Boolean).join('+')
 }
 
+/** The chord in `aria-keyshortcuts` form (Control+Shift+K); several are joined by a space. */
+export function ariaKeyShortcut(chord: KeyChord): string {
+  return [chord.ctrl && 'Control', chord.alt && 'Alt', chord.shift && 'Shift', chord.meta && 'Meta', chord.key].filter(Boolean).join('+')
+}
+
 /** Equal for two chords exactly when they are the same keystroke. */
 function chordId(chord: KeyChord): string {
   return `${chord.key}|${chord.meta ? 1 : 0}${chord.ctrl ? 1 : 0}${chord.alt ? 1 : 0}${chord.shift ? 1 : 0}`

@@ -4,7 +4,7 @@ import { rootCallsignOf } from '../../shared/agents/callsign'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentId, TrackedFolderView } from '../../shared/desktop/api'
 import { folderIdentity } from './app/folderList'
-import { epicLandingFor, settingsSectionOf, sourceFileLandingFor, threadLandingFor } from './app/landing'
+import { epicLandingFor, settingsLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
 import { findFolder } from './app/selection'
 import type { Selection } from './app/selection'
 import { listFor } from './app/useEpicLists'
@@ -63,6 +63,7 @@ import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
+import { ShortcutHelp } from './keyboard/ShortcutHelp'
 import { CommandPalette } from './palette/CommandPalette'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
@@ -320,7 +321,7 @@ function FirstLaunchPane({ shell, onClone, onCreateForgeWorld }: PaneProps): JSX
 
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView section={settingsSectionOf(props.shell.landing)} onSectionShown={props.shell.actions.landed} />
+  if (view.kind === 'settings') return <SettingsView landing={settingsLandingFor(props.shell.landing)} onLanded={props.shell.actions.landed} />
   if (view.kind === 'first-launch') return <FirstLaunchPane {...props} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
@@ -622,6 +623,16 @@ function useRetainedViews(folders: readonly TrackedFolderView[]): void {
   }, [views, folders])
 }
 
+/** The overlays the keyboard opens over any screen: the shortcut help and the command palette. */
+function KeyboardOverlays({ shell }: { shell: ShellModel }): JSX.Element {
+  return (
+    <>
+      <ShortcutHelp onOpenKeyboardSettings={() => shell.actions.openSettingsSection('keyboard')} />
+      <CommandPalette shell={shell} />
+    </>
+  )
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
@@ -665,7 +676,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             setPending(null)
           }} />}
           <EpicCleanupHost shell={shell} scheduler={scheduler} />
-          <CommandPalette shell={shell} />
+          <KeyboardOverlays shell={shell} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>

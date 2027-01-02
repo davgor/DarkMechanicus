@@ -3,21 +3,27 @@
  * against the installed keymap (`resolveBindings`, `commandFor`) and runs the command's handler. Components register a
  * handler with `useCommand(id, handler, { enabled })`; a command with no registered handler, and a chord no command
  * holds, leave the event untouched. The keymap is read from main once and replaced by each save (`useSaveKeymap`), so
- * a rebinding takes effect at once; `useCommandKeys` gives a command's installed keys for its key hint. A command that
- * cannot run now may say why (`refusal`), for the command palette, which reads the registered handlers through
- * `useCommandHandlers`.
+ * a rebinding takes effect at once; `useCommandKeys` gives a command's installed keys for its key hint. While a key is
+ * being recorded (`useKeyRecorder`) every key press goes to the recorder and runs no command. The listener and the
+ * handlers are registered in layout effects, so a key pressed right after the first DOM commit already runs its command.
+ * A command that cannot run now may say why (`refusal`), for the command palette, which reads the registered handlers
+ * through `useCommandHandlers`.
  *
  * A focused chat terminal (`.xterm`) keeps every key the CLI needs, except the chords `leavesTerminal` hands to the
  * app (Cmd chords, and terminal-safe commands other than plain Ctrl+letter). The terminal asks the same rule through
  * `useWindowChord`. Under a modal dialog no command runs.
  */
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type MutableRefObject, type ReactNode
+} from 'react'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { KeyboardCommandId } from '../../../shared/keyboard/catalog'
 import { chordOfEvent, type KeyboardEventLike, type KeyboardSystem, type KeyChord } from '../../../shared/keyboard/chords'
 import {
   commandFor, leavesTerminal, resolveBindings, toSavedKeymap, type KeyBindings, type SavedKeymap
 } from '../../../shared/keyboard/keymap'
+import { CommandError, errorMessage } from '../api/dm'
 import { useLatest } from '../app/useLatest'
 
 /** A registered command: what it runs, or why it refuses to run now. */
@@ -36,22 +42,28 @@ interface HandlerStore {
   subscribe(listener: () => void): () => void
 }
 
+/**
+ * Of the handlers registered for one command the newest that can run answers; one that only says why it cannot run
+ * answers when none can, so it never takes the place of another component's enabled handler.
+ */
 function createHandlerStore(): HandlerStore {
+  let registered: ReadonlyArray<readonly [KeyboardCommandId, CommandHandler]> = []
   let handlers: CommandHandlers = new Map()
   const listeners = new Set<() => void>()
-  const replace = (next: CommandHandlers): void => {
-    handlers = next
+  const replace = (next: typeof registered): void => {
+    registered = next
+    const answering = new Map<KeyboardCommandId, CommandHandler>()
+    for (const [id, handler] of registered) {
+      if (handler.refusal === null || answering.get(id)?.refusal !== null) answering.set(id, handler)
+    }
+    handlers = answering
     for (const listener of listeners) listener()
   }
   return {
     add(id, handler) {
-      replace(new Map(handlers).set(id, handler))
-      return () => {
-        if (handlers.get(id) !== handler) return
-        const next = new Map(handlers)
-        next.delete(id)
-        replace(next)
-      }
+      const entry = [id, handler] as const
+      replace([...registered, entry])
+      return () => replace(registered.filter((other) => other !== entry))
     },
     current: () => handlers,
     subscribe(listener) {
@@ -63,17 +75,42 @@ function createHandlerStore(): HandlerStore {
   }
 }
 
+type Recorder = (event: KeyboardEvent) => void
+
 /** What stays the same while the provider is mounted, so a rebinding re-registers nothing and remounts no terminal. */
 interface Keyboard {
   system: KeyboardSystem
   handlers: HandlerStore
   /** Whether a focused terminal leaves this key to the app, by the keymap installed when it is asked. */
   windowChord(event: KeyboardEventLike): boolean
-  save(next: SavedKeymap): Promise<CommandResult<SavedKeymap>>
+  /**
+   * Saves the keymap `update` makes of the installed one. Saves run one at a time in the order asked, each on the
+   * keymap the one before it installed, so changes made in quick succession all hold. An `update` that returns the
+   * keymap it was given saves nothing. A save that is refused or fails changes nothing and the ones after it still run.
+   */
+  save(update: KeymapUpdate): Promise<CommandResult<SavedKeymap>>
+  /** Sends every key press to `recorder`, and to no command, until the returned function is called. */
+  record(recorder: Recorder): () => void
 }
 
+/** The keymap to save, made from the one installed when the save's turn comes. */
+export type KeymapUpdate = (current: SavedKeymap) => SavedKeymap
+
+/** Main's keymap as read so far; the catalog keys are installed until it is loaded. */
+type KeymapLoad = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'loaded'; keymap: SavedKeymap }
+
+interface InstalledKeymap {
+  load: KeymapLoad
+  /** Reads the keymap again after a failure. */
+  retry(): void
+  bindings: KeyBindings
+  system: KeyboardSystem
+}
+
+const NO_OVERRIDES = toSavedKeymap({})
+
 const KeyboardContext = createContext<Keyboard | null>(null)
-const BindingsContext = createContext<KeyBindings | null>(null)
+const KeymapContext = createContext<InstalledKeymap | null>(null)
 
 /** The handler of the command the chord is bound to, when it can run now. */
 function runnableHandler(chord: KeyChord, bindings: KeyBindings, handlers: CommandHandlers): CommandHandler | undefined {
@@ -97,28 +134,107 @@ function dispatch(event: KeyboardEvent, system: KeyboardSystem, bindings: KeyBin
   handler.run()
 }
 
-export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Element {
-  // The running system: Cmd is the command key on macOS, Ctrl elsewhere.
-  const system = useMemo<KeyboardSystem>(() => (navigator.userAgent.includes('Mac') ? 'mac' : 'other'), [])
-  const [bindings, setBindings] = useState<KeyBindings>(() => resolveBindings(toSavedKeymap({}), system))
-  const installed = useLatest(bindings)
-  const [handlers] = useState(createHandlerStore)
+/** Hands the key press to the recorder alone; a held key's repeats are swallowed, not recorded again. */
+function recordPress(event: KeyboardEvent, recorder: Recorder): void {
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.isComposing && !event.repeat) recorder(event)
+}
 
+interface StoredKeymap {
+  load: KeymapLoad
+  retry(): void
+  install(keymap: SavedKeymap): void
+  /** The installed keymap, set the moment it is installed and not at the redraw that shows it. */
+  current: MutableRefObject<SavedKeymap>
+}
+
+/**
+ * Main's keymap: read once, again on `retry`, and replaced by `install` after a save. A read that answers after a save
+ * succeeded is older than that save, so it is dropped.
+ */
+function useStoredKeymap(): StoredKeymap {
+  const [attempt, setAttempt] = useState(0)
+  const [load, setLoad] = useState<KeymapLoad>({ kind: 'loading' })
+  const current = useRef<SavedKeymap>(NO_OVERRIDES)
+  const saved = useRef(false)
   useEffect(() => {
     let live = true
-    void window.dm.settings.getKeymap().then((result) => {
-      if (live && result.ok) setBindings(resolveBindings(result.data, system))
-    })
+    const settle = (next: KeymapLoad): void => {
+      if (!live || saved.current) return
+      if (next.kind === 'loaded') current.current = next.keymap
+      setLoad(next)
+    }
+    window.dm.settings
+      .getKeymap()
+      .then((result) => {
+        if (!result.ok) throw new CommandError(result.error)
+        settle({ kind: 'loaded', keymap: result.data })
+      })
+      .catch((error: unknown) => settle({ kind: 'failed', message: errorMessage(error) }))
     return () => {
       live = false
     }
-  }, [system])
+  }, [attempt])
+  const retry = useCallback((): void => {
+    setLoad({ kind: 'loading' })
+    setAttempt((count) => count + 1)
+  }, [])
+  const install = useCallback((keymap: SavedKeymap): void => {
+    saved.current = true
+    current.current = keymap
+    setLoad({ kind: 'loaded', keymap })
+  }, [])
+  return { load, retry, install, current }
+}
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => dispatch(event, system, installed.current, handlers.current())
+/** `save` of the provider: one save at a time, in the order asked. */
+function useQueuedSave({ current, install }: Pick<StoredKeymap, 'current' | 'install'>): Keyboard['save'] {
+  const last = useRef<Promise<unknown>>(Promise.resolve())
+  return useCallback((update) => {
+    const saved = last.current.then(async (): Promise<CommandResult<SavedKeymap>> => {
+      const next = update(current.current)
+      if (next === current.current) return { ok: true, data: next }
+      const result = await window.dm.settings.setKeymap(next)
+      if (result.ok) install(result.data)
+      return result
+    })
+    // A save that throws is its caller's to report; the next one runs all the same.
+    last.current = saved.catch(() => undefined)
+    return saved
+  }, [current, install])
+}
+
+/**
+ * The window's one keydown listener: a listening recorder takes the key press, else its command runs. It is added in a
+ * layout effect, in the task that commits the DOM, so no key can arrive between the first paint and the listener.
+ */
+function useKeyListener(
+  system: KeyboardSystem,
+  installed: MutableRefObject<KeyBindings>,
+  handlers: HandlerStore,
+  recorder: MutableRefObject<Recorder | null>
+): void {
+  useLayoutEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (recorder.current !== null) recordPress(event, recorder.current)
+      else dispatch(event, system, installed.current, handlers.current())
+    }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [installed, handlers, system])
+  }, [system, installed, handlers, recorder])
+}
+
+export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Element {
+  // The running system: Cmd is the command key on macOS, Ctrl elsewhere.
+  const system = useMemo<KeyboardSystem>(() => (navigator.userAgent.includes('Mac') ? 'mac' : 'other'), [])
+  const { load, retry, install, current } = useStoredKeymap()
+  const save = useQueuedSave({ current, install })
+  const bindings = useMemo(() => resolveBindings(load.kind === 'loaded' ? load.keymap : NO_OVERRIDES, system), [load, system])
+  const installed = useLatest(bindings)
+  const [handlers] = useState(createHandlerStore)
+  const recorder = useRef<Recorder | null>(null)
+  useKeyListener(system, installed, handlers, recorder)
 
   const keyboard = useMemo<Keyboard>(() => ({
     system,
@@ -127,16 +243,19 @@ export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Ele
       const chord = chordOfEvent(event, system)
       return chord !== undefined && leavesTerminal(chord, installed.current)
     },
-    async save(next) {
-      const result = await window.dm.settings.setKeymap(next)
-      if (result.ok) setBindings(resolveBindings(result.data, system))
-      return result
+    save,
+    record(next) {
+      recorder.current = next
+      return () => {
+        recorder.current = null
+      }
     }
-  }), [installed, handlers, system])
+  }), [save, installed, handlers, system])
+  const keymap = useMemo(() => ({ load, retry, bindings, system }), [load, retry, bindings, system])
 
   return (
     <KeyboardContext.Provider value={keyboard}>
-      <BindingsContext.Provider value={bindings}>{children}</BindingsContext.Provider>
+      <KeymapContext.Provider value={keymap}>{children}</KeymapContext.Provider>
     </KeyboardContext.Provider>
   )
 }
@@ -152,7 +271,8 @@ export function useCommand(id: KeyboardCommandId, handler: () => void, { enabled
   const keyboard = useContext(KeyboardContext)
   if (keyboard === null) throw new Error(`useCommand('${id}') needs a KeyboardProvider above it.`)
   const latest = useLatest(handler)
-  useEffect(() => {
+  // With the listener: a layout effect, so the command answers its key from the commit that shows it.
+  useLayoutEffect(() => {
     if (!enabled && refusal === undefined) return undefined
     return keyboard.handlers.add(id, { run: () => latest.current(), refusal: enabled ? null : refusal ?? null })
   }, [keyboard, id, enabled, refusal, latest])
@@ -174,12 +294,27 @@ export function useKeyboardSystem(): KeyboardSystem {
 
 /** The installed keys of a command, for its key hint (`chordLabel`); empty when it has none. */
 export function useCommandKeys(id: KeyboardCommandId): readonly KeyChord[] {
-  const bindings = useContext(BindingsContext)
-  if (bindings === null) throw new Error(`useCommandKeys('${id}') needs a KeyboardProvider above it.`)
-  return bindings[id]
+  const keymap = useContext(KeymapContext)
+  if (keymap === null) throw new Error(`useCommandKeys('${id}') needs a KeyboardProvider above it.`)
+  return keymap.bindings[id]
 }
 
-/** Saves a keymap through main and installs the one main answers; a refused save changes nothing and answers why. */
+/** The whole installed keymap, for the screens that list or change it. */
+export function useKeymap(): InstalledKeymap {
+  const keymap = useContext(KeymapContext)
+  if (keymap === null) throw new Error('useKeymap needs a KeyboardProvider above it.')
+  return keymap
+}
+
+/** While `recording`, sends every key press to `onPress` and to no command. */
+export function useKeyRecorder(recording: boolean, onPress: Recorder): void {
+  const keyboard = useContext(KeyboardContext)
+  if (keyboard === null) throw new Error('useKeyRecorder needs a KeyboardProvider above it.')
+  const latest = useLatest(onPress)
+  useLayoutEffect(() => (recording ? keyboard.record((event) => latest.current(event)) : undefined), [keyboard, recording, latest])
+}
+
+/** Saves a change to the installed keymap through main and installs the one main answers (`Keyboard.save`). */
 export function useSaveKeymap(): Keyboard['save'] {
   const keyboard = useContext(KeyboardContext)
   if (keyboard === null) throw new Error('useSaveKeymap needs a KeyboardProvider above it.')

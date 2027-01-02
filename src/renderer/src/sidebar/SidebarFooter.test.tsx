@@ -6,6 +6,9 @@ import type { GithubKit } from '../__mocks__/githubKit'
 import { settle } from '../__mocks__/settle'
 import { storageStatus } from '../__mocks__/fixtures'
 import type { StorageStatusView } from '../../../shared/domain/views'
+import { keyChord } from '../../../shared/keyboard/chords'
+import { toSavedKeymap } from '../../../shared/keyboard/keymap'
+import { KeyboardProvider, useSaveKeymap } from '../keyboard/KeyboardProvider'
 import { SidebarFooter } from './SidebarFooter'
 
 let kit: GithubKit
@@ -15,6 +18,11 @@ beforeEach(() => {
 })
 
 afterEach(cleanup)
+
+/** The footer under the providers the app gives it. */
+function renderInApp(under: GithubKit, footer: JSX.Element): void {
+  renderWithGithub(under, <KeyboardProvider>{footer}</KeyboardProvider>)
+}
 
 interface Calls {
   flush: number
@@ -29,7 +37,7 @@ interface Options {
 
 function renderFooter(options: Options): Calls {
   const calls: Calls = { flush: 0, reconcile: 0 }
-  renderWithGithub(
+  renderInApp(
     kit,
     <SidebarFooter
       status={options.status}
@@ -176,7 +184,7 @@ describe('SidebarFooter GitHub line', () => {
 
 function renderMetricsLink(options: { ready: boolean; open: boolean }): { opened: number } {
   const calls = { opened: 0 }
-  renderWithGithub(
+  renderInApp(
     kit,
     <SidebarFooter
       status={sessions({ desktop: 1, orchestrator: 1 })}
@@ -256,7 +264,7 @@ describe('sidebar footer disclosure', () => {
 
 function renderSettingsLink(open: boolean): { opened: number } {
   const calls = { opened: 0 }
-  renderWithGithub(
+  renderInApp(
     kit,
     <SidebarFooter
       status={sessions({ desktop: 1, orchestrator: 1 })}
@@ -291,5 +299,34 @@ describe('DM-828 c1: the Settings link', () => {
     cleanup()
     renderSettingsLink(false)
     expect(screen.getByRole('button', { name: 'Settings' }).hasAttribute('aria-current')).toBe(false)
+  })
+})
+
+describe('DM-1356: the Settings link shows its key', () => {
+  let save: ReturnType<typeof useSaveKeymap>
+
+  function Saver(): null {
+    save = useSaveKeymap()
+    return null
+  }
+
+  it('follows a rebinding in its tooltip and aria-keyshortcuts, and shows none for a command without keys', async () => {
+    renderInApp(
+      kit,
+      <>
+        <Saver />
+        <SidebarFooter status={null} folderReady={false} busy={{ flush: false, reconcile: false }} metricsOpen={false} onOpenMetrics={() => undefined}
+          settingsOpen={false} onOpenSettings={() => undefined} onFlush={() => undefined} onReconcile={() => undefined} />
+      </>
+    )
+    await settle()
+    const link = screen.getByRole('button', { name: 'Settings' })
+    const hint = (): Array<string | null> => [link.getAttribute('title'), link.getAttribute('aria-keyshortcuts')]
+    expect(hint()).toEqual(['Settings (Ctrl+,)', 'Control+,'])
+    const rebound = [keyChord('S', { ctrl: true, alt: true }), keyChord('O', { alt: true })]
+    await act(async () => void (await save(() => toSavedKeymap({ 'settings.open': rebound }))))
+    expect(hint()).toEqual(['Settings (Ctrl+Alt+S or Alt+O)', 'Control+Alt+S Alt+O'])
+    await act(async () => void (await save(() => toSavedKeymap({ 'settings.open': null }))))
+    expect(hint()).toEqual([null, null])
   })
 })
