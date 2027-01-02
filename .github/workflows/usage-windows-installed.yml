@@ -15,9 +15,9 @@ jobs:
     env:
       RESULTS: ${{ github.workspace }}\usage-results
     steps:
+      # Default credentials, as in the other workflows: `persist-credentials: false` runs `git submodule foreach` within the
+      # step, which fails on the `delivery-standards-checkout` gitlink (it has no .gitmodules entry). The token only reads.
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
