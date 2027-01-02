@@ -260,33 +260,33 @@ describe('failure policy — continue_independent and grants', () => {
   })
 })
 
+const EXHAUSTED = 'ticket.retries_exhausted'
+
+function exhaustions(ctx: ReturnType<typeof createTestCtx>) {
+  return ctx.db
+    .all<{ run_id: string; ticket_id: string; epic_id: string; payload_json: string }>(
+      'SELECT run_id, ticket_id, epic_id, payload_json FROM events WHERE kind = ? ORDER BY seq', EXHAUSTED
+    )
+    .map((row) => ({ runId: row.run_id, ticketId: row.ticket_id, epicId: row.epic_id, payload: JSON.parse(row.payload_json) as unknown }))
+}
+
+const exhaust = {
+  reject: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+    const claimed = claim(ctx, runId, 1)
+    submitClaim(ctx, claimed)
+    rejectAttempt(ctx, { attemptId: claimed.attempt.id, reasons: ['No tests'] })
+  },
+  fail: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+    failAttempt(ctx, { attemptId: claim(ctx, runId, 1).attempt.id, failure: { reason: 'x' } })
+  },
+  abandon: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
+    const claimed = claim(ctx, runId, 1, { leaseSeconds: 60 })
+    ctx.clock.advanceSeconds(61)
+    reconcileAttempt(ctx, { attemptId: claimed.attempt.id, resolution: 'abandon' })
+  }
+}
+
 describe('failure policy — the exhausted ticket event', () => {
-  const EXHAUSTED = 'ticket.retries_exhausted'
-
-  function exhaustions(ctx: ReturnType<typeof createTestCtx>) {
-    return ctx.db
-      .all<{ run_id: string; ticket_id: string; epic_id: string; payload_json: string }>(
-        'SELECT run_id, ticket_id, epic_id, payload_json FROM events WHERE kind = ? ORDER BY seq', EXHAUSTED
-      )
-      .map((row) => ({ runId: row.run_id, ticketId: row.ticket_id, epicId: row.epic_id, payload: JSON.parse(row.payload_json) as unknown }))
-  }
-
-  const exhaust = {
-    reject: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
-      const claimed = claim(ctx, runId, 1)
-      submitClaim(ctx, claimed)
-      rejectAttempt(ctx, { attemptId: claimed.attempt.id, reasons: ['No tests'] })
-    },
-    fail: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
-      failAttempt(ctx, { attemptId: claim(ctx, runId, 1).attempt.id, failure: { reason: 'x' } })
-    },
-    abandon: (ctx: ReturnType<typeof createTestCtx>, runId: string) => {
-      const claimed = claim(ctx, runId, 1, { leaseSeconds: 60 })
-      ctx.clock.advanceSeconds(61)
-      reconcileAttempt(ctx, { attemptId: claimed.attempt.id, resolution: 'abandon' })
-    }
-  }
-
   it.each(Object.entries(exhaust))('records one event once %s uses the last try under continue_independent', (_name, use) => {
     const ctx = createTestCtx()
     const { runId, epicId } = startedRun(ctx, { bundle: bundleWith([[1, 2]], [], { retryLimit: 2 }) })
