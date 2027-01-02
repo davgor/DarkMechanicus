@@ -1,0 +1,38 @@
+# Temporary, on evidence branches only: never merged. Measures what two slow test files wait for on GitHub's Windows
+# runners, on three fresh machines, as machines of one kind differ.
+name: Window UX evidence
+
+on:
+  push:
+    branches: ['evidence/window-ux-**']
+
+permissions:
+  contents: read
+
+jobs:
+  forge-stall:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Measure
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/stall"
+          node evidence/measure-forge-stall.mjs --runs 10 --out "$RUNNER_TEMP/stall/raw.json" 2>&1 | tee "$RUNNER_TEMP/stall/summary.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-stall-${{ matrix.machine }}
+          path: ${{ runner.temp }}/stall/
+          if-no-files-found: error
