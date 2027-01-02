@@ -28,7 +28,7 @@ function withoutCovered(text: string): string {
   let at = 0
   for (const { start, end, kind } of findCovered(text)) {
     if (!isCovered(text.slice(start, end), kind)) continue
-    result += text.slice(at, start) + (kind === 'unread' ? '[hidden text]' : PLACEHOLDERS[kind])
+    result += text.slice(at, start) + (kind === 'unread' || kind === 'cut' ? '[hidden text]' : PLACEHOLDERS[kind])
     at = end
   }
   return result + text.slice(at)

@@ -11,6 +11,16 @@
   background-color: transparent;
 }
 
+/* No bar can be drawn: nothing shows but the mode's own notice. */
+:root[data-private-blind] body * {
+  visibility: hidden !important;
+}
+
+:root[data-private-blind] body [data-private-own],
+:root[data-private-blind] body [data-private-own] * {
+  visibility: visible !important;
+}
+
 /* A field that holds a detail draws dots until it has the focus. */
 [data-private-field] {
   -webkit-text-security: disc;

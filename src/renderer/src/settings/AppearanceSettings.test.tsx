@@ -9,6 +9,7 @@ import { agentChatScenarios } from '../agentChat/__mocks__/agentChatScenario'
 import { AgentChat } from '../agentChat/AgentChat'
 import { ToastProvider } from '../app/toasts'
 import { KeyboardProvider } from '../keyboard/KeyboardProvider'
+import { installHighlights } from '../privacy/__mocks__/fakeHighlights'
 import { PrivateBadge, PrivateDetails } from '../privacy/PrivateDetails'
 import { AppearanceProvider } from './appearance'
 import { SettingsView } from './SettingsView'
@@ -153,6 +154,7 @@ describe('Settings → Appearance: a stored choice, reduced motion and failures'
 
 /** The Settings screen with the mode running and the sidebar's badge, as the app mounts them. */
 async function mountPrivate(): Promise<HTMLInputElement> {
+  installHighlights()
   render(
     <ToastProvider scheduler={new ManualScheduler()}>
       <AppearanceProvider>

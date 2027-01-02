@@ -10,6 +10,8 @@ const findNothing: FindDetails = () => []
 
 let state: PrivateMode['state'] = 'off'
 let find = findNothing
+/** The covers failed, so the whole window is hidden instead. */
+let failed = false
 const revealed = new Set<string>()
 const listeners = new Set<() => void>()
 let version = 0
@@ -21,6 +23,8 @@ function changed(): void {
 
 export const privateState = (): PrivateMode['state'] => state
 
+export const coversFailed = (): boolean => failed
+
 /** Finds what the mode covers: nothing while it is off. */
 export const findCovered: FindDetails = (text) => find(text)
 
@@ -30,8 +34,9 @@ export function isCovered(text: string, kind: ScreenDetailKind): boolean {
 }
 
 /** Changes the mode and hides every detail a click showed. */
-export function setState(mode: PrivateMode): void {
+export function setState(mode: PrivateMode, coversFail = false): void {
   state = mode.state
+  failed = coversFail
   if (mode.state === 'on') find = screenFinder(mode.context)
   else find = mode.state === 'off' ? findNothing : coverAll
   revealed.clear()
