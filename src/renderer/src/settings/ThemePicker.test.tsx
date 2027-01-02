@@ -504,6 +504,24 @@ describe('appearance saves in a row', () => {
 
 })
 
+describe('a usage unit chosen beside a theme', () => {
+  it.each([
+    ['during the theme save', ['Light', 'Tokens']],
+    ['just before the theme', ['Tokens', 'Light']]
+  ])('loses neither when it is chosen %s', async (_, picks) => {
+    await mount({ backdrop: 'gradient' })
+    const main = holdSaves()
+    // The second pick comes while main still holds the first save.
+    for (const pick of picks) await click(pick === 'Tokens' ? screen.getByRole('radio', { name: 'Tokens' }) : tile(pick))
+    expect(main.save).toHaveBeenCalledTimes(1)
+    await main.answer()
+    await main.answer()
+    expect(dm.settings.appearance).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, backdrop: 'gradient', theme: 'light', usageUnit: 'tokens' })
+    expect(root.dataset.theme).toBe('light')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Tokens' }).checked).toBe(true)
+  })
+})
+
 describe('appearance saves that have nothing to save', () => {
   it('saves nothing for a pick of the theme already worn once the saves before it are done', async () => {
     await mount()

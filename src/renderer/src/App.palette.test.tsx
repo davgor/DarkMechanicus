@@ -70,7 +70,7 @@ describe('App command palette: screens', () => {
 
   it('opens Settings at the section chosen, and again after another screen', async () => {
     await start()
-    for (const title of ['Notifications & approvals', 'Appearance']) {
+    for (const title of ['Notifications & approvals', 'Usage', 'Keyboard', 'Appearance']) {
       await go(title)
       expect(document.activeElement).toBe(workspace().getByRole('heading', { level: 2, name: title }))
     }
