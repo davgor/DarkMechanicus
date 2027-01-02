@@ -1,4 +1,5 @@
 # Temporary, on evidence branches only: never merged. Captures DM-1362's private-details states with made-up data.
+# Each system captures twice: as the runner comes, then with what keeps the notification away changed on the runner.
 name: Window UX evidence
 
 on:
@@ -15,7 +16,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +25,61 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node node_modules/electron/install.js
+      - name: Capture on the runner as it comes
+        continue-on-error: true
+        run: node scripts/capture-private-details.mjs --out out/private-details/as-found --show-notification
+      - name: Turn do not disturb off (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("b0217783-87b7-422c-b902-5c148c14f150"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IQuietMomentsManager { void GetAllQuietMomentModes(); void GetQuietMoment(); void TurnOffCurrentlyActiveQuietMoment(); uint GetActiveQuietMoment(); }
+          [ComImport, Guid("6bff4732-81ec-4ffb-ae67-b6c1bc29631f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IQuietHoursSettings {
+            [return: MarshalAs(UnmanagedType.LPWStr)] string GetUserSelectedProfile();
+            void PutUserSelectedProfile([MarshalAs(UnmanagedType.LPWStr)] string id);
+            void GetProfile(); void GetAllProfileData(); void GetDisplayNameForProfile();
+            IQuietMomentsManager GetQuietMomentsManager();
+            [return: MarshalAs(UnmanagedType.LPWStr)] string GetOffProfileId();
+            [return: MarshalAs(UnmanagedType.LPWStr)] string GetActiveQuietMomentProfile();
+            void PutActiveQuietMomentProfile([MarshalAs(UnmanagedType.LPWStr)] string id);
+            [return: MarshalAs(UnmanagedType.LPWStr)] string GetActiveProfile();
+          }
+          public static class Quiet {
+            static string Try(Func<string> read) { try { return read(); } catch (Exception error) { return "error: " + error.Message; } }
+            static string State(IQuietHoursSettings s) { return "selected=" + Try(s.GetUserSelectedProfile) + " active=" + Try(s.GetActiveProfile) + " automatic=" + Try(s.GetActiveQuietMomentProfile); }
+            public static void Off() {
+              var s = (IQuietHoursSettings)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("f53321fa-34f8-4b7f-b9a3-361877cb94cf")));
+              Console.WriteLine("before: " + State(s));
+              s.PutUserSelectedProfile(s.GetOffProfileId());
+              Console.WriteLine("selected off: " + State(s));
+              Console.WriteLine("turn off automatic: " + Try(() => { s.GetQuietMomentsManager().TurnOffCurrentlyActiveQuietMoment(); return "ok"; }));
+              System.Threading.Thread.Sleep(2000);
+              Console.WriteLine("after: " + State(s));
+            }
+          }
+          '@
+          [Quiet]::Off()
+      - name: Install a signed copy of Electron (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          codesign -dv node_modules/electron/dist/Electron.app 2>&1 || true
+          mkdir -p "$HOME/Applications"
+          ditto node_modules/electron/dist/Electron.app "$HOME/Applications/Electron.app"
+          codesign --force --deep --sign - "$HOME/Applications/Electron.app"
+          codesign -dv "$HOME/Applications/Electron.app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Applications/Electron.app"
+          echo "ELECTRON_OVERRIDE_DIST_PATH=$HOME/Applications" >> "$GITHUB_ENV"
       - name: Capture private details
         run: node scripts/capture-private-details.mjs --out out/private-details --show-notification
+      - name: What the notification service logged (macOS)
+        if: always() && runner.os == 'macOS'
+        run: log show --last 8m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter" OR (process == "Electron" AND subsystem == "com.apple.UserNotifications")' | grep -i electron > out/private-details/usernoted.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
