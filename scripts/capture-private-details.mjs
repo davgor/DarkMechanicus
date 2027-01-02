@@ -7,12 +7,17 @@
  * A custom agent runs the system's own shell (zsh, or PowerShell on Windows) as a chat. The shell prints its home folder, an
  * email, a key and the user name; the terminal is captured with the mode on, after a click revealed the email, after
  * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
- * there again with the cursor put on a covered cell, whose letter a block cursor would draw in its own accent color,
+ * there again with a red block cursor put on a covered cell, which the cover must hide and a click on it must show,
  * and with the mode off. The covers must be exactly the six expected ones, each on its row, from its column and as wide
- * as its detail. Each image is read back: every cover must be one flat color in it, and the same cells must show
+ * as its detail. Each image is read back: every cover must be exactly one color in it, since a difference of one level
+ * in the shape of the letters can be amplified into text again, and the same cells must show
  * letters once the mode is off. The same is then captured in the Light theme, on the normal screen and on the alternate
  * one after the same redraw: there xterm lifts each cell's text to 4.5:1 against its background, which would make a
- * cover's text readable again where no element lies over it, so each cover must be one flat color on a light ground too.
+ * cover's text readable again where no element lies over it, so each cover must be one color on a light ground too.
+ * Still in Light, the alternate screen is then changed as a full-screen program changes it: a line deleted and one
+ * inserted, the screen and a region of it scrolled, the pane made smaller and larger again, the mode turned off and on
+ * with its key, and the normal screen shown again. After each, the page must hold a cover element exactly over each
+ * email and no other element, shown or hidden; with the mode off it must hold none.
  * Then a chat named with an email asks for an approval, and what the app handed the system's notification is written to
  * `observations.json`; the step fails if any notification still holds the email.
  *
@@ -68,10 +73,33 @@ const REDRAW = WINDOWS
   ? '$e=[char]27; [Console]::Write("${e}[?1049h${e}[H"); 0..9 | % { "$_ mail${_}@ex.com" }; Start-Sleep 2; [Console]::Write("${e}[6;1H${e}[J"); 10..13 | % { "$_ mail${_}@ex.com" }'
   : `printf '\\e[?1049h\\e[H'; for i in 0 1 2 3 4 5 6 7 8 9; do echo "$i mail$i@ex.com"; done; sleep 2; printf '\\e[6;1H\\e[J'; for i in 10 11 12 13; do echo "$i mail$i@ex.com"; done`
 const LEAVE = WINDOWS ? '[Console]::Write("$([char]27)[?1049l")' : `printf '\\e[?1049l'`
-/** Puts the cursor on the first letter of the second email of that screen, and keeps the shell from moving it for `ms`. */
-const CURSOR_HOLD = WINDOWS
-  ? { line: '[Console]::Write("$([char]27)[2;3H"); Start-Sleep 10', ms: 10_000 }
-  : { line: `printf '\\e[2;3H'; sleep 6`, ms: 6_000 }
+/** The numbers of the email lines that `ENTER` prints on the alternate screen, from its first row down. */
+const CHANGED = [0, 1, 2, 3, 4, 5, 6, 7]
+const ENTER = WINDOWS
+  ? '$e=[char]27; [Console]::Write("${e}[?1049h${e}[H"); 0..7 | % { "$_ mail${_}@ex.com" }'
+  : `printf '\\e[?1049h\\e[H'; for i in 0 1 2 3 4 5 6 7; do echo "$i mail$i@ex.com"; done`
+/** The shell line that writes `sequence` to the terminal. */
+const written = (sequence) => WINDOWS
+  ? `[Console]::Write("${sequence.replaceAll('\x1b', '$([char]27)').replaceAll('\x07', '$([char]7)').replaceAll('\n', '$([char]10)')}")`
+  : `printf '${sequence.replaceAll('\x1b', '\\e').replaceAll('\x07', '\\a').replaceAll('\n', '\\n')}'`
+/**
+ * Has the CLI ask for a red cursor (OSC 12) and put it on the first letter of the second email of that screen, keeps
+ * the shell from moving it for `ms`, and gives the cursor its own color back (OSC 112).
+ */
+const CURSOR_HOLD = { line: `${written('\x1b]12;#ff0000\x07\x1b[2;3H')}; ${WINDOWS ? 'Start-Sleep 10' : 'sleep 6'}; ${written('\x1b]112\x07')}`, ms: WINDOWS ? 10_000 : 6_000 }
+/** Where the prompt goes after each change to the alternate screen: a row below every line it holds. */
+const PARK = '\x1b[14;1H'
+/**
+ * What a full-screen program does to its screen, as what it writes and what becomes of the rows (each the number of its
+ * email, or null): xterm moves a cover's marker with its row for some of these, and leaves or disposes it for others.
+ */
+const CHANGES = [
+  ['line-deleted', '\x1b[1;1H\x1b[M', (rows) => rows.slice(1)],
+  ['line-inserted', '\x1b[1;1H\x1b[L', (rows) => [null, ...rows]],
+  ['scrolled', '\x1b[S', (rows) => rows.slice(1)],
+  // Rows 2 to 5 as the scroll region, and a line feed on its last row.
+  ['region-scrolled', '\x1b[2;5r\x1b[5;1H\n\x1b[r', (rows) => [rows[0], ...rows.slice(2, 5), null, ...rows.slice(5)]]
+]
 
 /**
  * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
@@ -130,12 +158,16 @@ function wears(_h, theme) {
   return { ok: worn === theme, worn }
 }
 
-/** The covers xterm drew, in pixels from the terminal's own corner: the chat's header above it may change its height. */
+/**
+ * The covers xterm drew, in pixels from the terminal's own corner: the chat's header above it may change its height.
+ * `elements` counts every cover element the page holds, shown or not.
+ */
 function covers(_h, count) {
   const origin = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
-  const shown = [...document.querySelectorAll('.xterm-decoration')].filter((element) => element.style.display !== 'none')
+  const all = [...document.querySelectorAll('.xterm-decoration')]
+  const shown = all.filter((element) => element.style.display !== 'none')
   const rects = shown.map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x: x - origin.x, y: y - origin.y, width, height })).sort((a, b) => a.y - b.y || a.x - b.x)
-  return { ok: rects.length === count, rects }
+  return { ok: rects.length === count && all.length === count, rects, elements: all.length }
 }
 
 async function key(session, name, code) {
@@ -193,14 +225,20 @@ function decodePng(file) {
   return { width: header.width, bytes, stride, data: unfilter(inflateSync(Buffer.concat(parts)), { height: header.height, stride, bytes }) }
 }
 
-/** Whether the page rectangle is one color in the image, two pixels in from its edges: a cover, or empty cells. */
-function flat(image, scale, { x, y, width, height }) {
+/** How far a channel must be from a rectangle's first pixel for the rectangle to show letters, not just an imprint of them. */
+const LETTERS = 8
+
+/**
+ * Whether no pixel of the page rectangle, two pixels in from its edges, is more than `within` levels from its first
+ * one in any channel: with 0, exactly one color, as a cover or empty cells are.
+ */
+function flat(image, scale, { x, y, width, height }, within) {
   const [left, top, right, bottom] = [x * scale + 2, y * scale + 2, (x + width) * scale - 2, (y + height) * scale - 2].map(Math.round)
   const first = top * image.stride + left * image.bytes
   for (let row = top; row < bottom; row++) {
     for (let column = left; column < right; column++) {
       const at = row * image.stride + column * image.bytes
-      if ([0, 1, 2].some((channel) => Math.abs(image.data[at + channel] - image.data[first + channel]) > 8)) return false
+      if ([0, 1, 2].some((channel) => Math.abs(image.data[at + channel] - image.data[first + channel]) > within)) return false
     }
   }
   return true
@@ -210,13 +248,13 @@ function flat(image, scale, { x, y, width, height }) {
 const onPage = (session, rect) => ({ ...rect, x: rect.x + session.view.x, y: rect.y + session.view.y })
 
 /**
- * Fails unless each rectangle of the terminal is covered in the saved image (one flat color) or, with `covered` false,
- * shows letters.
+ * Fails unless each rectangle of the terminal is covered in the saved image (exactly one color) or, with `covered`
+ * false, shows letters.
  */
 function assertDrawn(session, name, rects, covered) {
   const image = decodePng(join(session.out, name))
-  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, onPage(session, rect)) !== covered)
-  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
+  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, onPage(session, rect), covered ? 0 : LETTERS) !== covered)
+  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not exactly one color' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
 }
 
 /** The color of the image two pixels inside the corner of a page rectangle, as `#rrggbb`. */
@@ -284,65 +322,96 @@ function expectedPlaces(home) {
 }
 
 /**
- * The covers once they are exactly the expected ones, each at its place; null until then. The second is the email's,
- * whose width gives a cell's: were it another's, the places would not match.
+ * The covers once they are exactly the expected ones, each at its place, and the page holds no other cover element,
+ * shown or hidden; null until then. The second is the email's, whose width gives a cell's: were it another's, the
+ * places would not match.
  */
 async function expectedCovers(session) {
   const found = await harness.page(session, covers, -1)
   const expected = expectedPlaces(session.env.HOME)
   const cell = { width: found.rects[1]?.width / 'you@example.com'.length, height: found.rects[1]?.height }
   const places = found.rects.map(({ x, y, width }) => [Math.round(y / cell.height), Math.round(x / cell.width), Math.round(width / cell.width)])
-  session.lastProbe = { expected, places, rects: found.rects }
-  return JSON.stringify(places) === JSON.stringify(expected) ? { rects: found.rects, places, cell } : null
+  session.lastProbe = { expected, places, rects: found.rects, elements: found.elements }
+  return JSON.stringify(places) === JSON.stringify(expected) && found.elements === expected.length ? { rects: found.rects, places, cell } : null
 }
 
-/** Whether two `#rrggbb` colors are clearly not the same one. */
-const apart = (one, other) => [1, 3, 5].some((at) => Math.abs(parseInt(one.slice(at, at + 2), 16) - parseInt(other.slice(at, at + 2), 16)) > 24)
+/** The cells of the emails on the alternate screen, as row, first column and number of cells: `rows` holds each row's number, or null. */
+const emailPlaces = (rows) => rows.flatMap((number, row) => (number === null ? [] : [[row, `${number} `.length, `mail${number}@ex.com`.length]]))
+
+const rectOf = ([row, column, width], cell) => ({ x: column * cell.width, y: row * cell.height, width: width * cell.width, height: cell.height })
 
 /**
- * The cursor on a covered cell of the alternate screen, where nothing but the cell's own colors hides its letter: a
- * block cursor draws the letter in the cursor's accent color. The image is taken once the cell has another color than
- * the cover beside it, which is the block cursor on it; the cell must then be one flat color, and so must the rest of
- * the email. The page is told it has the focus for this, as xterm draws an outline instead in a window without it.
- * Answers the image's name and the cell's color.
+ * The rectangles of `places` once the page holds a cover element for each and no other, every one shown and within a
+ * pixel of its cells; null until then.
+ */
+async function coversAt(session, cell, places) {
+  const found = await harness.page(session, covers, places.length)
+  const expected = places.map((place) => rectOf(place, cell))
+  session.lastProbe = { expected, ...found }
+  const within = (rect, index) => ['x', 'y', 'width', 'height'].every((side) => Math.abs(rect[side] - expected[index][side]) <= 1)
+  return found.ok && found.rects.every(within) ? expected : null
+}
+
+/**
+ * Saves the alternate screen as `name` once its covers lie exactly over the emails of `rows`: each must be exactly one
+ * color in the image, and the number before each must show as letters, which shows the cells are the right ones.
+ */
+async function shotOfEmails(session, signal, cell, { name, rows }) {
+  const emails = await waitFor(() => coversAt(session, cell, emailPlaces(rows)), signal)
+  await shot(session, signal, name)
+  assertDrawn(session, name, emails, true)
+  assertDrawn(session, name, emailPlaces(rows).map(([row, column]) => rectOf([row, 0, column - 1], cell)), false)
+  return emails
+}
+
+/**
+ * The cursor on a covered cell of the alternate screen, as a red block: the page is told it has the focus, as xterm
+ * draws an outline in a window without it. The cover's element lies over the cell, so the cell must be exactly the
+ * cover's color. A click on the cover then reveals the email, and the cell shows the cursor; Esc covers it again.
+ * Answers the image's name, and the cell's color under the cover and revealed.
  */
 async function cursorOnCover(session, signal, cell, file) {
-  const at = (from, length) => ({ x: from * cell.width, y: cell.height, width: length * cell.width, height: cell.height })
-  const [cursor, rest] = [at('1 '.length, 1), at('1 m'.length, 'ail1@ex.com'.length)]
+  const [cursor, rest] = [rectOf([1, '1 '.length, 1], cell), rectOf([1, '1 m'.length, 'ail1@ex.com'.length], cell)]
   await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: true })
   const started = Date.now()
   await typeLine(session, CURSOR_HOLD.line)
-  const taken = await waitFor(async () => {
-    const name = await shot(session, signal, file)
-    const [color] = colorsIn(session, name, [cursor])
-    session.lastProbe = { shot: name, cursorCell: color, cover: colorsIn(session, name, [rest]) }
-    return apart(color, session.lastProbe.cover[0]) && { name, color }
-  }, signal)
-  assertDrawn(session, taken.name, [cursor, rest], true)
+  const name = await shot(session, signal, `${file}-cursor.png`)
+  assertDrawn(session, name, [cursor, rest], true)
+  const colors = { covered: colorsIn(session, name, [cursor])[0], cover: colorsIn(session, name, [rest])[0] }
+  if (colors.covered !== colors.cover) throw new Error(`${name}: the cursor's cell is ${colors.covered} under a cover of ${colors.cover}.`)
+  await click(session, onPage(session, rest))
+  await harness.until(session, signal, covers, REDRAWN.length - 1)
+  const revealed = await shot(session, signal, `${file}-cursor-revealed.png`)
+  assertDrawn(session, revealed, [rest], false)
+  colors.revealed = colorsIn(session, revealed, [cursor])[0]
+  if (colors.revealed === colors.cover) throw new Error(`${revealed}: the revealed cell shows no cursor: it is ${colors.revealed}, as the cover was.`)
+  await key(session, 'Escape', 27)
+  await harness.until(session, signal, covers, REDRAWN.length)
   await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: false })
   // The shell reads the next line once its wait is over.
   await delay(Math.max(CURSOR_HOLD.ms - (Date.now() - started), 0) + 500, undefined, { signal })
-  return taken
+  return { files: [name, revealed], colors }
+}
+
+/** Has the shell draw the alternate screen again in part, and waits out the pause in the middle of it. */
+async function redraw(session, signal) {
+  await typeLine(session, REDRAW)
+  await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
 }
 
 /**
- * The alternate screen after a partial redraw, where xterm draws no element for a cover: the image must show every
- * email left on it as one flat color, and the number before each as letters, which shows the cells are the right ones.
- * Then the cursor is put on a covered cell. Answers the images' names, the colors of the covers and of the cursor's
- * cell; `file` names the images, and `inLight` says the ground must be Light's.
+ * The alternate screen after a partial redraw: xterm hides a cover's element on this screen, and the covers show it
+ * again. Then the cursor is put on a covered cell. Answers the images' names, the colors of the covers and of the
+ * cursor's cell; `file` names the images, and `inLight` says the ground must be Light's.
  */
 async function redrawn(session, signal, cell, { file, inLight }) {
-  await typeLine(session, REDRAW)
-  await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
-  const name = await shot(session, signal, `${file}-redrawn.png`)
-  const row = (number, index, from, length) => ({ x: from * cell.width, y: index * cell.height, width: length * cell.width, height: cell.height })
-  const emails = REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length))
-  assertDrawn(session, name, emails, true)
-  assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
+  await redraw(session, signal)
+  const name = `${file}-redrawn.png`
+  const emails = await shotOfEmails(session, signal, cell, { name, rows: REDRAWN })
   if (inLight) assertLightGround(session, name, cell)
-  const cursor = await cursorOnCover(session, signal, cell, `${file}-cursor.png`)
+  const cursor = await cursorOnCover(session, signal, cell, file)
   await typeLine(session, LEAVE)
-  return { files: [name, cursor.name], colors: colorsIn(session, name, emails), cursorCell: cursor.color }
+  return { files: [name, ...cursor.files], colors: colorsIn(session, name, emails), cursorCell: cursor.colors }
 }
 
 /** Saves `change` to the Appearance settings and reloads the page, which reads them as it starts; the shell runs on in main. */
@@ -405,6 +474,67 @@ async function terminalInLight(session, signal) {
   files.push(await shot(session, signal, 'terminal-light-off.png'))
   assertDrawn(session, 'terminal-light-off.png', on.rects, false)
   return { places: on.places, colors: { ground, covers: covered, alternateCovers: alternate.colors, cursorCell: alternate.cursorCell }, files }
+}
+
+function screenWidth(_h, other) {
+  const width = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect().width
+  return { ok: width !== undefined && width !== other, width }
+}
+
+/** Presses the key of "Toggle private details" as the app ships it: Alt and Cmd with P on macOS, Ctrl and Alt with P elsewhere. */
+async function toggleMode(session) {
+  const [alt, ctrl, cmd] = [1, 2, 4]
+  const modifiers = process.platform === 'darwin' ? alt | cmd : ctrl | alt
+  for (const type of ['rawKeyDown', 'keyUp']) await session.page.call('Input.dispatchKeyEvent', { type, key: 'p', code: 'KeyP', windowsVirtualKeyCode: 80, modifiers })
+}
+
+/**
+ * Makes the page narrower, which narrows the pane and its terminal, checks the covers with `check`, and makes it as
+ * wide as it was. The page's size is set through DevTools: the window cannot be narrower than it is here.
+ */
+async function narrowed(session, signal, check) {
+  const { width } = await harness.until(session, signal, screenWidth, -1)
+  await session.page.call('Emulation.setDeviceMetricsOverride', { width: WINDOW.width - 140, height: WINDOW.height, deviceScaleFactor: 0, mobile: false })
+  const narrow = await harness.until(session, signal, screenWidth, width)
+  if (narrow.width >= width) throw new Error(`The terminal is ${narrow.width} px wide in a narrower page, and was ${width}.`)
+  await check('narrowed')
+  await session.page.call('Emulation.clearDeviceMetricsOverride')
+  await harness.until(session, signal, screenWidth, narrow.width)
+  await check('widened')
+}
+
+/**
+ * The alternate screen in Light as a full-screen program changes it, with the mode on: after each change the page must
+ * hold a cover element exactly over each email, shown, and no other. Then the mode is turned off with its key, which
+ * must leave no element at all and the emails readable, and on again; and the normal screen is shown again, which
+ * must hold exactly its own six covers.
+ */
+async function alternateChanges(session, signal) {
+  await reloadWith(session, signal, { privateDetails: true, theme: 'light' })
+  const { cell } = await printed(session, signal)
+  let rows = CHANGED
+  const files = []
+  const check = async (state) => {
+    files.push(`alternate-${state}.png`)
+    return shotOfEmails(session, signal, cell, { name: files.at(-1), rows })
+  }
+  await typeLine(session, ENTER)
+  await check('entered')
+  for (const [state, sequence, change] of CHANGES) {
+    await typeLine(session, written(sequence + PARK))
+    rows = change(rows)
+    await check(state)
+  }
+  await narrowed(session, signal, check)
+  await toggleMode(session)
+  await harness.until(session, signal, covers, 0)
+  files.push(await shot(session, signal, 'alternate-mode-off.png'))
+  assertDrawn(session, 'alternate-mode-off.png', emailPlaces(rows).map((place) => rectOf(place, cell)), false)
+  await toggleMode(session)
+  await check('mode-on-again')
+  await typeLine(session, LEAVE)
+  await printed(session, signal)
+  return { rows, files }
 }
 
 async function rename(_h, folder, chatId, title) {
@@ -520,6 +650,7 @@ async function main(argv) {
     if (show && WINDOWS) await step('register the app id', async () => { appId = await registerAppId(log); return { appId } })
     await step('terminal', (signal) => terminal(session, signal))
     await step('terminal in Light', (signal) => terminalInLight(session, signal))
+    await step('alternate screen changes', (signal) => alternateChanges(session, signal))
     await step('notification', (signal) => notification(session, signal, { log, show }), 240_000)
     if (harness.isRunning(session.child)) steps.push(await runStep('quit', (signal) => harness.quit(session, signal), { deadlineMs: 30_000 }))
   } finally {

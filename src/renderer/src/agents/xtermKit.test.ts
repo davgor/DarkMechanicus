@@ -40,9 +40,10 @@ class FakeDecoration {
     return { dispose: () => undefined }
   }
 
-  /** Draws it, as xterm does on its next frame. */
-  render(): HTMLElement {
+  /** Draws it, as xterm does on its next frame: shown (`block`), or hidden (`none`) off the visible rows and on the alternate screen. */
+  render(display: 'block' | 'none' = 'block'): HTMLElement {
     const element = document.createElement('div')
+    element.style.display = display
     for (const listener of this.rendered) listener(element)
     return element
   }
@@ -795,35 +796,45 @@ describe('xtermKit private details as the screen changes', () => {
   })
 })
 
-describe('xtermKit cursor on a covered cell', () => {
-  const LIGHT = { background: '#faf7f1', cursor: '#8a5a1c', cursorAccent: '#faf7f1' }
+describe('xtermKit covers on the alternate screen, where xterm hides a decoration’s element and no longer moves it', () => {
+  /** Where the element of the one live cover is drawn, once xterm has rendered it hidden. */
+  const drawn = (): Partial<CSSStyleDeclaration> => {
+    const { display, top, left, width, height } = terminals[0]!.decorations.find(({ disposed }) => !disposed)!.render('none').style
+    return { display, top, left, width, height }
+  }
 
-  it('draws the block cursor’s character in the cursor’s own color while it is on a covered cell, and as the theme says once it has left', async () => {
-    const view = openPrivate()
-    await print('to sam@ex.com ok')
-    expect(terminals[0]!.options.theme).toBe(THEME)
-    await print('\x1b[1;6H')
-    // The theme names no cursor color, so it is xterm's own.
-    expect(terminals[0]!.options.theme).toEqual({ ...THEME, cursor: '#ffffff', cursorAccent: '#ffffff' })
-    view.setTheme({ theme: LIGHT, minimumContrast: 4.5 })
-    expect(terminals[0]!.options.theme).toEqual({ ...LIGHT, cursorAccent: '#8a5a1c' })
-    await print('\x1b[1;1H')
-    expect(terminals[0]!.options.theme).toBe(LIGHT)
+  it('shows the element over the cover’s cells, so that nothing of the letters drawn under it is left', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[5;1Hxx b@ex.com')
+    expect(covered()).toEqual([[4, 3, 8]])
+    expect(drawn()).toEqual({ display: 'block', top: '20%', left: '3.75%', width: '10%', height: '5%' })
   })
 
-  it('counts a cursor past the last column as on the last, where xterm draws it', async () => {
+  it('moves the element with its row as a line above it is deleted, and places it again after a resize', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[5;1Hxx b@ex.com\x1b[1;1H\x1b[M')
+    expect(covered()).toEqual([[3, 3, 8]])
+    expect(drawn()).toMatchObject({ display: 'block', top: '15%' })
+    Object.assign(terminals[0]!, { cols: 40, rows: 10 })
+    terminals[0]!.screen.resize(40, 10)
+    await settled()
+    expect(drawn()).toEqual({ display: 'block', top: '30%', left: '7.5%', width: '20%', height: '10%' })
+  })
+
+  it('leaves the element to xterm on the normal screen, shown or scrolled out of view', async () => {
     openPrivate()
-    await print(`${'x'.repeat(69)} sam@ex.com`)
-    expect(terminals[0]!.buffer.active.cursorX).toBe(80)
-    expect(terminals[0]!.options.theme).toMatchObject({ cursorAccent: '#ffffff' })
+    await print('a@ex.com')
+    const [cover] = terminals[0]!.decorations
+    expect(cover!.render('block').style).toMatchObject({ display: 'block', top: '', left: '', width: '', height: '' })
+    expect(cover!.render('none').style).toMatchObject({ display: 'none', top: '' })
   })
 
-  it('gives the theme’s cursor back when the mode is turned off with the cursor on a covered cell', async () => {
-    const view = openPrivate()
-    await print('sam@ex.com\x1b[1;2H')
-    expect(terminals[0]!.options.theme).not.toBe(THEME)
-    view.setPrivate(null)
-    expect(terminals[0]!.options.theme).toBe(THEME)
+  it('leaves the element hidden while its row is one the shortened screen no longer has, as xterm does', async () => {
+    openPrivate({ cols: 80, rows: 20 })
+    await print('\x1b[?1049h\x1b[15;1Hb@ex.com')
+    // The screen is shorter, and the covers have not yet swept it.
+    terminals[0]!.rows = 10
+    expect(drawn()).toEqual({ display: 'none', top: '', left: '', width: '', height: '' })
   })
 })
 
