@@ -37,6 +37,8 @@ it.each([
   ['JWT starts', filled('eyJhbGci-')],
   ['dotted labels after an @', `a@${filled('a1.')}`],
   ['backslashes', filled('\\')],
+  ['encoded slashes', filled('%2F')],
+  ['one percent sign encoded again and again', `%${filled('25')}`],
   ['color starts', filled('\u001b[1;')],
   ['one long path', `/Users/sam/${filled('a/')}`],
   ['names', filled('sam ')],

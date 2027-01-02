@@ -163,3 +163,36 @@ describe('withoutPrivateDetails', () => {
     expect(withoutPrivateDetails('', SAM)).toBe('')
   })
 })
+
+describe('details written encoded', () => {
+  const TOKEN = `ghp_${REST}`
+
+  it.each([
+    ['https://x.dev/open?file=%2FUsers%2Fsam%2Fnotes.md', 'path:%2FUsers%2Fsam%2Fnotes.md'],
+    ['?file=%2fUsers%2fsam%2fmy%20notes.md', 'path:%2fUsers%2fsam%2fmy%20notes.md'],
+    ['?next=%252FUsers%252Fsam', 'path:%252FUsers%252Fsam'],
+    [String.raw`{"at":"\u002fUsers\u002fsam\u002fa"}`, String.raw`path:\u002fUsers\u002fsam\u002fa`],
+    [`?q=token%3D${TOKEN}&page=2`, `token:${TOKEN}`],
+    [`?q=key%20${TOKEN}`, `token:${TOKEN}`],
+    [String.raw`\u003c${TOKEN}\u003e`, `token:${TOKEN}`],
+    [String.raw`\\u003c${TOKEN}`, `token:${TOKEN}`],
+    [String.raw`\x3d${TOKEN}`, `token:${TOKEN}`],
+    ['?to=jo%40example.com', 'email:jo%40example.com'],
+    ['?by=Sam%20Vimes&x=1', 'user:Sam%20Vimes']
+  ])('finds the detail in %s', (text, detail) => {
+    expect(found(text)).toEqual([detail])
+  })
+
+  it('finds a Windows home folder and a name whose letters are encoded as bytes', () => {
+    expect(found('?file=C%3A%5CUsers%5Cdgorden%5Capp.log', WINDOWS)).toEqual(['path:C%3A%5CUsers%5Cdgorden%5Capp.log'])
+    expect(found('%2FUsers%2Fjos%C3%A9%2Fa', { homeDir: '/Users/josé', userName: 'josé' })).toEqual(['path:%2FUsers%2Fjos%C3%A9%2Fa'])
+  })
+
+  it('leaves percentages, broken bytes and other encoded text alone', () => {
+    expect(found(String.raw`50% of 100%25, %C3%28 %ED%A0%80 and a%2Fb\u003cdiv\u003e`)).toEqual([])
+  })
+
+  it('names the detail in its place and keeps the text around it', () => {
+    expect(withoutPrivateDetails('a%2Fb?at=%2FUsers%2Fsam%2Fx;ok', SAM)).toBe('a%2Fb?at=[hidden path];ok')
+  })
+})
