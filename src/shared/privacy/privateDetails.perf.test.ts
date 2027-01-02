@@ -1,6 +1,8 @@
 /**
  * The finder is linear: 1 MB built to make a pattern start, or read a run again, at every character stays under 100 ms.
- * The fastest of three samples counts, in the processor time it uses, which a busy machine does not stretch.
+ * The fastest of three samples counts, in the processor time of the thread that searches, as that is what blocks a window.
+ * Waiting for a processor and the work of other threads, such as the garbage collector's, are no part of it. A slower
+ * processor does stretch it.
  */
 import { expect, it } from 'vitest'
 import { findPrivateDetails } from './privateDetails'
@@ -11,7 +13,7 @@ const filled = (piece: string) => piece.repeat(Math.ceil(MEGABYTE / piece.length
 /** A character that may be encoded again, which has the text around it read a second time. */
 const AGAIN = '%25C3%25A9'
 
-/** The fewest milliseconds of processor time that one of three searches of `text` takes. */
+/** The fewest milliseconds of this thread's processor time that one of three searches of `text` takes. */
 function fastest(text: string): number {
   return Math.min(...[1, 2, 3].map(() => {
     const started = processorTime()
@@ -21,7 +23,7 @@ function fastest(text: string): number {
 }
 
 function processorTime(): number {
-  const { user, system } = process.cpuUsage()
+  const { user, system } = process.threadCpuUsage()
   return (user + system) / 1000
 }
 
