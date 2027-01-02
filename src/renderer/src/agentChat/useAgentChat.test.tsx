@@ -145,6 +145,15 @@ afterEach(cleanup)
     expect(view.result.current.state).toMatchObject({ status: 'idle', transfer: { allowed: true, reason: null } })
   })
 
+  it('follows desktop control for the chat, and keeps its state through a folder attention push', async () => {
+    const view = mount()
+    await settle()
+    act(() => view.api.emit({ ...ref, type: 'desktop_control', phase: 'active' }))
+    expect(view.result.current.state.desktopControl).toBe('active')
+    act(() => view.api.emit({ ...ref, type: 'attention', items: [] }))
+    expect(view.result.current.state.desktopControl).toBe('active')
+  })
+
   it('starts an exited GUI session once on mount, retaining snapshot todos', async () => {
     const api = new FakeAgentChat()
     const todos = [{ threadId: null, phases: [{ name: 'Work', tasks: [] }] }]
