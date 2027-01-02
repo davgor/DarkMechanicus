@@ -761,7 +761,7 @@ decision record is [`0012-desktop-control.md`](../decisions/0012-desktop-control
 - **Allow is locked in every chat, the owner's included** (DM-1161 refuses an approving answer in main; DM-1163 locks
   it in the renderer).
 - **The border note is exactly the person's text**, "A Skitarii agent is controlling the desktop", with no Esc hint
-  (`OVERLAY_NOTE`, DM-1158).
+  (`OVERLAY_NOTES.omp`, DM-1158).
 - **Content protection is off** (`OVERLAY_CONTENT_PROTECTION = false`, DM-1158).
 
 **Additions beyond the original design.**
@@ -788,3 +788,26 @@ decision record is [`0012-desktop-control.md`](../decisions/0012-desktop-control
 
 **Known limit found while building.** A fresh instance reads the desktop as held until its mutex probe first reports
 (fail closed, `machineOwner.ts`), so a brief lock note can show at startup.
+
+## 12. Antigravity chats (DM-1249)
+
+The person's request of 2026-12-05 extends control to Antigravity GUI chats. Sections 4 to 6 hold unchanged; this is what
+differs from a Skitarii owner.
+
+- **Who acts.** agy has no computer use Dark Mechanicus can turn on, so the chat bridge offers computer tools and main runs
+  them in a desktop helper of its own (`desktopHelper.cs`; [`antigravity-desktop-backend.md`](../reports/antigravity-desktop-backend.md)).
+- **Eligibility.** A GUI chat of one project folder, any role. Main refuses a summoned chat, a cult member, and a
+  project-less or Forge World chat, whose launch has no chat bridge. The header hides the toggle where it can tell.
+- **Enable.** Confirmation, hook, border, force stop, desktop helper ready, then agy on its same session with the computer
+  tools. The chat's start is reserved before the helper is awaited, so no other start can run without control meanwhile.
+- **End.** The desktop helper is terminated first, in the step that closes the border, then agy's tree. The helper's own
+  exit ends control (`helper-exited`).
+- **A drag under way.** The helper says when it holds a mouse button. Once it is gone, the Escape hook helper releases that
+  button, or a new desktop helper does when the hook helper is what died; either only if the button is still down.
+  Nothing is sent when no drag was under way. When Dark Mechanicus itself crashes in the middle of a drag, no process is
+  left to release it: one click does.
+- **No per-action approval.** agy asks permission for each MCP call, and Allow is locked while control is on (§5.6). Main
+  answers allow-once itself for exactly the computer tools, for the active owner's own launch (`DesktopControl.allowsTool`).
+  Every other request waits for the person, who can only deny it until control ends.
+- **Refused while control is on:** the terminal, a move to another host (either host), and a change to or from Unattended.
+- **OMP 19.4.4.** Its `/computer status` answers only its usage; the state is then read from `/session info`.
