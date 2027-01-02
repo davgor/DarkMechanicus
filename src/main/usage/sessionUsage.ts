@@ -10,9 +10,6 @@
 import { createHash } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { claimAt } from '../../core/space/hostAttribution'
-import { claudeSession, ompSession } from '../../core/space/hostSessionFiles'
-import type { UsageBreakdown } from '../../core/space/hostUsage'
 import { textProblem } from '../../core/space/ledger'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentView } from '../../shared/desktop/api'
@@ -21,35 +18,7 @@ import { scratchFolderPath } from '../agents/scratchFolder'
 import { claudeSessionFiles } from '../terminals/claudeSession'
 import { ompFilePaths } from '../terminals/ompSession'
 import type { UsageLedger } from './usageLedger'
-
-/** The model Claude Code names on a message it wrote itself (an error shown in the chat): no model was asked. */
-const SYNTHETIC_MODEL = '<synthetic>'
-
-type SessionHost = 'claude' | 'omp'
-
-interface SessionRead {
-  host: SessionHost
-  /** The session's main file. */
-  file: string
-  /** The read time, in epoch milliseconds. */
-  asOf: number
-}
-
-/** One finished model request of a session, as plain data. */
-export interface SessionSample {
-  host: SessionHost
-  sessionId: string
-  /** `main`, or the subagent's name. */
-  thread: string
-  /** The host's id for the request. */
-  key: string
-  /** When the request completed, in epoch milliseconds. */
-  at: number
-  model: string | null
-  breakdown: UsageBreakdown
-  /** The attempt whose claim token the subagent held then. */
-  attemptId: string | null
-}
+import { readSessionSamples, type SessionHost, type SessionRead, type SessionSample } from './sessionSamples'
 
 interface SessionUsageOptions {
   ledger: Pick<UsageLedger, 'record'>
@@ -64,6 +33,8 @@ interface SessionUsageOptions {
   log: { warn: (line: string) => void }
   /** Reads one session. Default: `readSessionSamples`, in this thread. */
   read?: (session: SessionRead) => SessionSample[] | Promise<SessionSample[]>
+  /** True once nothing more may be recorded (the app is quitting); the next collect finds the rest again. */
+  stopped?: () => boolean
 }
 
 interface CollectResult {
@@ -76,19 +47,6 @@ interface CollectResult {
 interface SessionUsage {
   /** Records the chat's finished requests that are not in the ledger yet. Collects of one chat run one after another. */
   collect: (chat: ChatRecord) => Promise<CollectResult>
-}
-
-/** Reads one session's finished requests from its files. */
-export function readSessionSamples({ host, file, asOf }: SessionRead): SessionSample[] {
-  const { sessionId, threads } = host === 'omp' ? ompSession(file) : claudeSession(file, asOf, true)
-  const byName = new Map(threads.map((thread) => [thread.name, thread]))
-  // A forked OMP session starts with a copy of the history it was forked from, which the first session's file records.
-  const since = host === 'omp' ? (byName.get('main')?.startedAt ?? 0) : 0
-  return threads.flatMap((thread) =>
-    thread.usage
-      .filter(({ at, model }) => at >= since && model !== SYNTHETIC_MODEL)
-      .map(({ key, at, model, breakdown }) => ({ host, sessionId, thread: thread.name, key, at, model, breakdown, attemptId: claimAt(thread, at, byName) }))
-  )
 }
 
 function namesIn(folder: string): string[] {
@@ -127,7 +85,7 @@ function dedupeKeyOf({ host, sessionId, thread, key }: SessionSample): string {
   return `${host}:${sessionId}:${createHash('sha256').update(thread).digest('hex').slice(0, 16)}:${key}`
 }
 
-function rowOf(chat: ChatRecord, sample: SessionSample, ticketKey: string | null): UsageRecordInput {
+function rowOf(chat: ChatRecord, sample: SessionSample, ticketKeys: ReadonlyMap<string, string>): UsageRecordInput {
   return {
     ...usageFieldsOf(sample.breakdown),
     at: new Date(sample.at).toISOString(),
@@ -136,7 +94,7 @@ function rowOf(chat: ChatRecord, sample: SessionSample, ticketKey: string | null
     epicId: chat.epicId ?? null,
     runId: chat.runId ?? null,
     attemptId: sample.attemptId,
-    ticketKey,
+    ticketKey: sample.attemptId === null ? null : (ticketKeys.get(sample.attemptId) ?? null),
     cardId: chat.cardId ?? null,
     host: sample.host,
     source: 'session_file',
@@ -191,15 +149,19 @@ async function resolveTicketKeys(options: SessionUsageOptions, known: Map<string
   }
 }
 
-/** Records every sample; one the ledger refuses does not stop the rest. */
-function recordAll({ ledger, log }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): CollectResult {
+/** Rows recorded between two yields to the event loop: about 13 ms of ledger work each on a typical machine. */
+const RECORD_BATCH = 100
+
+/** Records every sample, yielding to the event loop between batches so one long chat does not hold the main thread; one the ledger refuses does not stop the rest. */
+async function recordAll({ ledger, log, stopped }: SessionUsageOptions, ticketKeys: ReadonlyMap<string, string>, chat: ChatRecord, samples: readonly SessionSample[]): Promise<CollectResult> {
   let recorded = 0
   let refused = 0
   let refusal = ''
-  for (const sample of samples) {
-    const ticketKey = sample.attemptId === null ? null : (ticketKeys.get(sample.attemptId) ?? null)
+  for (const [index, sample] of samples.entries()) {
+    if (index > 0 && index % RECORD_BATCH === 0) await new Promise(resolve => setImmediate(resolve))
+    if (stopped?.()) break
     try {
-      if (ledger.record(rowOf(chat, sample, ticketKey)).recorded) recorded += 1
+      if (ledger.record(rowOf(chat, sample, ticketKeys)).recorded) recorded += 1
     } catch (error) {
       refused += 1
       refusal = codeOf(error)
@@ -230,7 +192,7 @@ export function createSessionUsage(options: SessionUsageOptions): SessionUsage {
     const { samples, problem } = await samplesOf(options, host, chat)
     report(chat, problem)
     await resolveTicketKeys(options, ticketKeys, chat.folder, samples)
-    return recordAll(options, ticketKeys, chat, samples)
+    return await recordAll(options, ticketKeys, chat, samples)
   }
 
   return {
