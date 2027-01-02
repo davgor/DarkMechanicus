@@ -265,3 +265,16 @@ describe('App initialization progress', () => {
     expect(screen.getAllByText('Could not refresh epics').length).toBeGreaterThan(0)
   })
 })
+
+it('imports an old-style board from the home of a folder that is set up already', async () => {
+  h.dm.folders = [ready]
+  h.dm.responses.previewBoardImport = boardImport()
+  h.dm.responses.importBoard = boardImport({ open: [boardOpenEpic({ state: 'created', epicId: EPIC_A })] })
+  h.mount()
+  await settle()
+  fireEvent.click(screen.getByRole('button', { name: 'Import 1 epic as a draft' }))
+  await settle()
+  expect(h.dm.callsOf('importBoard').map((call) => call.folder)).toEqual([ready.path])
+  expect(screen.getByText('Imported 1 epic from board/ as a draft. Review it and press Save.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Import 1 epic as a draft' })).toBeNull()
+})

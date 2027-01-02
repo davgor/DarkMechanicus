@@ -202,3 +202,25 @@ describe('AgentPage: removing a custom agent', () => {
     expect(errors).toEqual([])
   })
 })
+
+it('reports an edit whose call failed, and keeps the form open with what was typed', async () => {
+  await mount()
+  press('Edit')
+  fireEvent.change(editForm().getByLabelText('Name'), { target: { value: 'Codex (work)' } })
+  dm.updateCustomAgent = () => Promise.reject(new Error('ipc closed'))
+  fireEvent.click(editForm().getByRole('button', { name: 'Save' }))
+  await settle()
+  expect(errors).toEqual(['ipc closed'])
+  expect((editForm().getByLabelText('Name') as HTMLInputElement).value).toBe('Codex (work)')
+  expect((editForm().getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.getByRole('heading', { level: 1, name: 'My Codex' })).toBeTruthy()
+})
+
+it('sends no edit when the form is submitted with a blank name', async () => {
+  await mount()
+  press('Edit')
+  fireEvent.change(editForm().getByLabelText('Name'), { target: { value: '  ' } })
+  fireEvent.submit(screen.getByRole('form', { name: 'Edit My Codex' }))
+  await settle()
+  expect(dm.agentCallsOf('updateCustomAgent')).toEqual([])
+})

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keyChord } from '../../../shared/keyboard/chords'
 import { toSavedKeymap } from '../../../shared/keyboard/keymap'
 import { AppHarness } from '../__mocks__/appHarness'
@@ -8,6 +8,8 @@ import { deferred } from '../__mocks__/deferred'
 import { agentView, folderView } from '../__mocks__/fixtures'
 import { fakeForgeSetup } from '../__mocks__/forgeSetup'
 import { settle } from '../__mocks__/settle'
+import { useFirstLaunch } from '../app/useFirstLaunch'
+import { useAgentDetection } from './useAgentDetection'
 
 let h: AppHarness
 
@@ -307,5 +309,67 @@ describe('First-launch wizard: opened again', () => {
     expect(wizard()).toBeNull()
     expect(screen.getByRole('tab', { name: 'Source control' }).getAttribute('aria-selected')).toBe('true')
     expect(h.dm.firstLaunch.finished).toEqual([])
+  })
+})
+
+describe('First-launch wizard: answers still on their way', () => {
+  it('shows an agent signed in once Check again says so', async () => {
+    h.dm.agents = [agentView()]
+    h.dm.agentStatuses.claude = { state: 'unknown', reason: 'The status command did not answer.' }
+    await start()
+    expect(agent('Claude Code').getByText('The status command did not answer.')).toBeTruthy()
+    h.dm.agentStatuses.claude = { state: 'signed_in', reason: 'Ready' }
+    fireEvent.click(agent('Claude Code').getByRole('button', { name: 'Check again' }))
+    await settle()
+    expect(agent('Claude Code').getByText('Signed in')).toBeTruthy()
+    expect(agent('Claude Code').queryByRole('button', { name: 'Check again' })).toBeNull()
+  })
+
+  it('offers no GitHub sign-in until the account is known', async () => {
+    const hold = deferred()
+    h.github.getAccount = async () => {
+      await hold.promise
+      return { ok: true, data: { login: 'octocat', name: null } }
+    }
+    await start()
+    await press('Next')
+    expect(main().getByText('Checking the GitHub account…')).toBeTruthy()
+    expect(main().queryByRole('button', { name: 'Sign in to GitHub' })).toBeNull()
+    hold.resolve()
+    await settle()
+    expect(main().getByText('Signed in as @octocat')).toBeTruthy()
+  })
+})
+
+describe('First-launch wizard: answers that come too late', () => {
+  it('keeps the newest search when an older one answers after it', async () => {
+    const [older, newer] = [h.dm.holdAgent('detectAgents'), h.dm.holdAgent('detectAgents')]
+    const { result } = renderHook(() => useAgentDetection())
+    act(() => result.current.lookAgain())
+    const found = { status: 'ready', found: [{ kind: 'claude', version: '2.1.0', source: 'path' }] }
+    h.dm.detections = [{ kind: 'claude', version: '2.1.0', source: 'path' }]
+    newer.resolve()
+    await settle()
+    expect(result.current.detection).toEqual(found)
+    h.dm.detections = []
+    older.resolve()
+    await settle()
+    expect(result.current.detection).toEqual(found)
+  })
+
+  it.each(['refused', 'rejected'])('reports no error for a record whose read is %s after the window closed', async (outcome) => {
+    const hold = deferred()
+    const get = vi.spyOn(h.dm.firstLaunch, 'get').mockImplementation(async () => {
+      await hold.promise
+      if (outcome === 'rejected') throw new Error('channel closed')
+      return { ok: false, error: { code: 'internal', message: 'record unreadable' } }
+    })
+    const errors: unknown[] = []
+    const { unmount } = renderHook(() => useFirstLaunch((error) => errors.push(error)))
+    unmount()
+    hold.resolve()
+    await settle()
+    expect(get).toHaveBeenCalledOnce()
+    expect(errors).toEqual([])
   })
 })

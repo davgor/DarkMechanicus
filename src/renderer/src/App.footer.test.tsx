@@ -220,3 +220,32 @@ describe('footer notification controls', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false')
   })
 })
+
+describe('App folder home storage card', () => {
+  const storage = (): ReturnType<typeof within> => within(within(screen.getByRole('main', { name: 'Workspace' })).getByRole('region', { name: 'Storage' }))
+
+  it('flushes and reconciles the open folder, and says what came of each', async () => {
+    h.dm.responses.flushPortableState = { flushed: 2, failed: 0, errors: [] }
+    h.dm.responses.reconcileRepository = { imported: ['a'], unchanged: [], conflicts: [], profileConflicts: [], rejected: [], branchChanged: false, pausedRuns: [] }
+    await start()
+    fireEvent.click(storage().getByRole('button', { name: 'Flush' }))
+    await settle()
+    expect(h.dm.callsOf('flushPortableState').map((call) => call.folder)).toEqual(['/a'])
+    expect(h.dm.callsOf('reconcileRepository')).toEqual([])
+    expect(screen.getByText('Exported 2 pending changes.')).toBeTruthy()
+    fireEvent.click(storage().getByRole('button', { name: 'Reconcile' }))
+    await settle()
+    expect(h.dm.callsOf('reconcileRepository').map((call) => call.folder)).toEqual(['/a'])
+    expect(screen.getByText('Reconciled. 1 record imported.')).toBeTruthy()
+  })
+
+  it('settles an epic records conflict on the side the person keeps', async () => {
+    h.statuses['/a'] = storageStatus({ conflicts: [{ epicId: EPIC_A, message: 'edited on two machines', resolvable: true }] })
+    h.dm.responses.resolveEpicConflict = { epicId: EPIC_A, kept: 'local', abandonedRevisionIds: [], error: null }
+    await start()
+    fireEvent.click(storage().getByRole('button', { name: 'Write local' }))
+    await settle()
+    expect(h.dm.callsOf('resolveEpicConflict').map(({ folder, input }) => [folder, input])).toEqual([['/a', { epicId: EPIC_A, keep: 'local' }]])
+    expect(screen.getByText("Wrote this machine's records of the epic over the tracked ones.")).toBeTruthy()
+  })
+})

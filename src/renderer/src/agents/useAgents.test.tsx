@@ -297,3 +297,27 @@ describe('useAgents sign-in changes', () => {
     expect(dm.agentCallsOf('agentStatus')).toHaveLength(1)
   })
 })
+
+describe('useAgents calls that fail', () => {
+  it('says why a detected agent was not connected when the list cannot be read again either', async () => {
+    dm.agents = [codex]
+    dm.connectRefusal = 'Claude Code is no longer found on this computer.'
+    const view = await mount()
+    dm.listAgents = () => Promise.reject(new Error('registry unreadable'))
+    await act(() => model(view).connectDetected('claude'))
+    expect(model(view).activity('claude')).toMatchObject({
+      connecting: false, busy: false, outcome: { tone: 'error', title: 'Not connected', detail: 'Claude Code is no longer found on this computer.' }
+    })
+    expect(model(view).agents).toEqual([codex])
+  })
+
+  it('keeps an agent that could not be removed, and reports why', async () => {
+    dm.agents = [claude]
+    const view = await mount()
+    dm.removeAgent = () => Promise.reject(new Error('registry locked'))
+    await act(() => model(view).remove('claude'))
+    expect(errors).toEqual(['registry locked'])
+    expect(model(view).agents).toEqual([claude])
+    expect(model(view).activity('claude').busy).toBe(false)
+  })
+})

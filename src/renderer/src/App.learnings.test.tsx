@@ -111,3 +111,15 @@ describe('Learning source links', () => {
     expect(stored()).toEqual({ folderPath: '/a', epicId: null, kanban: true, kanbanCardId: SOURCE.cardId })
   })
 })
+
+it('forgets a source link once the epic view took it', async () => {
+  await openLearning()
+  fireEvent.click(workspace().getByRole('button', { name: 'DM-77 attempt #2' }))
+  await settle()
+  const landing = () => JSON.parse(screen.getByTestId('epic-landing').textContent ?? '')
+  expect(landing()).toMatchObject({ kind: 'ticket', ticketId: 'tk_src' })
+  fireEvent.click(screen.getByRole('button', { name: 'stub landed' }))
+  await settle()
+  expect(landing()).toBeNull()
+  expect(stored()).toEqual({ folderPath: '/a', epicId: 'ep_src' })
+})

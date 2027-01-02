@@ -92,3 +92,21 @@ it('removes a world through the shared folder actions menu without deleting its 
   expect(screen.queryByRole('button', { name: 'Actions for Mars' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Add a Forge World' })).toBeTruthy()
 })
+
+it('sets a folder up from Ticket source control with the storage chosen there, and writes nothing else', async () => {
+  const fresh = folderView({ path: '/n', name: 'newbie', initialized: false })
+  h.dm.folders = [fresh]
+  h.dm.handlers.initializeRepository = () => {
+    h.dm.folders = [{ ...fresh, initialized: true }]
+    return { projectId: 'pj_1', name: 'newbie', keyPrefix: 'DM', createdFiles: [], alreadyInitialized: false }
+  }
+  window.localStorage.setItem('dm.folderTabs', JSON.stringify({ '/n': 'tickets' }))
+  h.mount()
+  await settle()
+  fireEvent.click(screen.getByRole('button', { name: 'Start with SQLite only' }))
+  await settle()
+  expect(h.dm.callsOf('initializeRepository').map(({ folder, input }) => [folder, input])).toEqual([['/n', { mode: 'db' }]])
+  expect(h.dm.claudeConnects).toEqual([])
+  expect(h.dm.callsOf('importBoard')).toEqual([])
+  expect(screen.queryByRole('button', { name: 'Start with SQLite only' })).toBeNull()
+})
