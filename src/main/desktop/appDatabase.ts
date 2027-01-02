@@ -501,7 +501,8 @@ CREATE INDEX usage_events_folder_at ON usage_events (folder, at);
 
 /**
  * v13 lets `kind` be `antigravity`. The `agents` rebuild is V4's, with the same columns and checks and the new kind in
- * the CHECK; `folder_agent_defaults` rows are held in a temp table and put back, since dropping `agents` cascades to them.
+ * the CHECK. Dropping `agents` empties `folder_agent_defaults` only while foreign keys are on, and a file from v5 on
+ * migrates with them off (`openAppDatabase`), so its rows are held in a temp table, cleared and put back.
  */
 const V13 = `
 CREATE TEMP TABLE folder_agent_defaults_keep AS SELECT folder, agent_id, updated_at FROM folder_agent_defaults;
@@ -523,6 +524,7 @@ INSERT INTO agents_v13 (id, kind, display_name, executable_path, args_json, vers
   SELECT id, kind, display_name, executable_path, args_json, version, connected_via, connected_at, last_probed, needs_review FROM agents;
 DROP TABLE agents;
 ALTER TABLE agents_v13 RENAME TO agents;
+DELETE FROM folder_agent_defaults;
 INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) SELECT folder, agent_id, updated_at FROM folder_agent_defaults_keep;
 DROP TABLE folder_agent_defaults_keep;
 `

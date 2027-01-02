@@ -552,6 +552,27 @@ describe('the job board tables (DM-1129)', () => {
   })
 })
 
+describe.each([11, 12])('upgrading an app.sqlite at v%i: antigravity becomes a kind', (version) => {
+  it('keeps every agent and folder default, accepts an antigravity row, and still cascades deletes to the defaults', () => {
+    const dir = tempDir()
+    const raw = openDatabase(join(dir, 'app.sqlite'))
+    migrate(raw, APP_MIGRATIONS.filter((migration) => migration.version <= version))
+    insertAgent(raw, 'omp', 'omp')
+    insertAgent(raw, 'claude', 'claude')
+    raw.run("INSERT INTO folder_agent_defaults (folder, agent_id, updated_at) VALUES ('/repos/a', 'omp', 't1'), ('/repos/b', 'claude', 't2')")
+    raw.close()
+    const db = open(dir)
+    expect(db.all('SELECT id FROM agents ORDER BY id')).toEqual([{ id: 'claude' }, { id: 'omp' }])
+    expect(db.all('SELECT folder, agent_id, updated_at FROM folder_agent_defaults ORDER BY folder')).toEqual([
+      { folder: '/repos/a', agent_id: 'omp', updated_at: 't1' }, { folder: '/repos/b', agent_id: 'claude', updated_at: 't2' }
+    ])
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([])
+    insertAgent(db, 'antigravity', 'antigravity')
+    db.run("DELETE FROM agents WHERE id = 'omp'")
+    expect(db.all('SELECT folder FROM folder_agent_defaults')).toEqual([{ folder: '/repos/b' }])
+  })
+})
+
 describe('upgrading an app.sqlite at v13: the cult host (DM-1242)', () => {
   const INSERT = "INSERT INTO cults (id, name, charter, scope, folder_path, archetype, magos_name, default_cap, acolyte_grace_ms, magos_window_ms, created_at, updated_at) VALUES (?, 'C', 'c', 'folder', '/f', 'general', 'M', 6, 60000, 60000, 't', 't')"
 
