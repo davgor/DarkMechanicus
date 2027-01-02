@@ -203,11 +203,11 @@ describe('usage allowances across restarts', () => {
 })
 
 describe('usage allowances: sparse updates, failed saves and several accounts', () => {
-  it('does not carry a reset that has passed into a newer sparse update', () => {
+  it('keeps a reset duration into a newer sparse update once the reset has passed, but not the reset', () => {
     const allowances = store(async () => null, () => T0 + 10 * MINUTE)
     allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.1, resetsAt: T0 + 5 * MINUTE, durationMs: 604800000, measuredAt: T0 }], T0))
     allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, measuredAt: T0 + 10 * MINUTE }], T0 + 10 * MINUTE))
-    expect(allowances.read()[0].windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, measuredAt: T0 + 10 * MINUTE })
+    expect(allowances.read()[0].windows[0]).toEqual({ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.4, durationMs: 604800000, measuredAt: T0 + 10 * MINUTE })
   })
 
   it('does not let refresh or ingest reject when the database write fails, and logs without content', async () => {
@@ -220,7 +220,7 @@ describe('usage allowances: sparse updates, failed saves and several accounts', 
     for (const call of log.mock.calls) expect(call[0]).not.toContain(EMAIL)
   })
 
-  it('keeps every OMP account window when a live stream reports one of the accounts', async () => {
+  it('keeps every OMP account window beside a live stream, which is labelled as the current session', async () => {
     const codexReport = (usedFraction: number) => ({
       provider: 'openai-codex', fetchedAt: T0,
       limits: [{ id: 'openai-codex:7d', label: 'Codex 7 Day', window: { resetsAt: CODEX_RESET, durationMs: 604800000 }, amount: { usedFraction } }]
@@ -230,8 +230,9 @@ describe('usage allowances: sparse updates, failed saves and several accounts', 
     allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }], T0 + MINUTE))
     const codex = allowances.read().filter(reading => reading.provider === 'codex')
     expect(codex.map(reading => [reading.account, reading.source, reading.windows.map(window => window.usedFraction)])).toEqual([
+      ['Account 1', 'omp_usage', [0.2]],
       ['Account 2', 'omp_usage', [0.6]],
-      ['Account 1', 'codex_stream', [0.3]]
+      ['Current session', 'codex_stream', [0.3]]
     ])
   })
 })

@@ -6,6 +6,7 @@ import type { AgentAuthStatus, AgentView, BuiltInAgentKind } from '../../shared/
 import { builtInAgent } from '../agents/__mocks__/chatFixtures'
 import { DOCTOR_NO_PROFILE, DOCTOR_SIGNED_OUT } from './__mocks__/autonomousDoctor'
 import { createAgentAuthHandlers, getAgentAuthStatus, readOmpUsageDocument } from './agentAuth'
+import { ompAllowances } from '../usage/allowanceSources'
 import type { FileCheck, ProbeLaunch, ProcessOutcome } from './agentProbe'
 
 /**
@@ -644,5 +645,12 @@ describe('readOmpUsageDocument', () => {
   ])('returns null when %s', async (_name, outcome) => {
     const { deps } = statusWorld(outcome)
     await expect(readOmpUsageDocument(POSIX_PATHS.omp, deps)).resolves.toBeNull()
+  })
+
+  it('reads the redacted 18.18.0 recording through ompAllowances into the Claude 7-day window', async () => {
+    const { deps } = statusWorld(exited(0, OMP_SIGNED_IN_RECORDED))
+    const readings = ompAllowances(await readOmpUsageDocument(POSIX_PATHS.omp, deps))
+    const claude = readings?.find((reading) => reading.provider === 'claude')
+    expect(claude?.windows.find((window) => window.id === 'anthropic:7d')?.usedFraction).toBe(0.12)
   })
 })

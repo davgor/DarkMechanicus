@@ -64,12 +64,14 @@ const codexSnapshot = z.object({
 })
 
 /** A named Codex window: the id and label `omp usage` would give it, and its length. */
-export interface CodexSlot { id: string; label: string; durationMs: number }
+interface CodexSlot { id: string; label: string; durationMs: number }
 /**
  * The last named window of each Codex limit slot, keyed `<limit id>:<primary|secondary>`. An update that leaves the
  * duration out takes its name from here, and is left out when its slot was never named.
  */
 export type CodexSlots = Map<string, CodexSlot>
+/** What one codexAllowance call needs of its snapshot: the limit, its measurement time and the slot memory. */
+interface CodexContext { limit: { id: string; name: string | null }; measuredAt: number; slots: CodexSlots }
 
 /**
  * The Codex reading of an `account/rateLimits/updated` snapshot: the `primary` and `secondary` windows of each limit
@@ -78,16 +80,17 @@ export type CodexSlots = Map<string, CodexSlot>
 export function codexAllowance(rateLimits: unknown, measuredAt: number, slots: CodexSlots): AllowanceReading | null {
   const snapshot = codexSnapshot.safeParse(rateLimits)
   if (!snapshot.success) return null
-  const limit = { id: snapshot.data.limitId ?? 'codex', name: snapshot.data.limitName ?? null }
-  const windows = (['primary', 'secondary'] as const).flatMap((slot) => codexWindowAt(limit, slot, snapshot.data[slot], measuredAt, slots))
+  const context: CodexContext = { limit: { id: snapshot.data.limitId ?? 'codex', name: snapshot.data.limitName ?? null }, measuredAt, slots }
+  const windows = (['primary', 'secondary'] as const).flatMap((slot) => codexWindowAt(context, slot, snapshot.data[slot]))
   if (windows.length === 0) return null
   const plan = snapshot.data.planType
   return { provider: 'codex', account: 'Account 1', plan: present(plan) ? plan : undefined, source: 'codex_stream', status: 'ok', measuredAt, windows }
 }
 
 function codexWindowAt(
-  limit: { id: string; name: string | null }, slot: string, raw: unknown, measuredAt: number, slots: CodexSlots
+  context: CodexContext, slot: 'primary' | 'secondary', raw: unknown
 ): AllowanceWindow[] {
+  const { limit, measuredAt, slots } = context
   const parsed = codexWindow.safeParse(raw)
   if (!parsed.success) return []
   const key = `${limit.id}:${slot}`

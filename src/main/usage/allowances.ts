@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { Db } from '../../core/db/database'
-import type { AllowanceReading } from '../../shared/usage/allowance'
+import type { AllowanceReading, AllowanceWindow } from '../../shared/usage/allowance'
 import { ompAllowances } from './allowanceSources'
 
 const KEY = 'usageAllowances'
@@ -64,17 +64,18 @@ function keyOf(reading: Pick<AllowanceReading, 'provider' | 'account' | 'source'
   return `${reading.provider}|${reading.account}|${reading.source}`
 }
 
+/** A sparse window keeps its reset while that is still in effect at the new measurement, and its duration always. */
+function mergeWindow(previous: AllowanceWindow | undefined, window: AllowanceWindow, measuredAt: number): AllowanceWindow {
+  const carried = previous?.resetsAt !== undefined && previous.resetsAt > measuredAt ? previous.resetsAt : undefined
+  return { ...window, resetsAt: window.resetsAt ?? carried, durationMs: window.durationMs ?? previous?.durationMs }
+}
+
 /** Merges one live reading into the held ones. A sparse update keeps the window fields it leaves out. */
 function mergeReading(held: Stored['readings'], reading: AllowanceReading): Stored['readings'] {
   const key = keyOf(reading)
   const existing = held.find((item) => keyOf(item) === key)
   const windows = new Map((existing?.windows ?? []).map((window) => [window.id, window]))
-  for (const window of reading.windows) {
-    const previous = windows.get(window.id)
-    const carried = previous?.resetsAt !== undefined && previous.resetsAt > reading.measuredAt ? previous : undefined
-    const resetsAt = window.resetsAt ?? carried?.resetsAt
-    windows.set(window.id, { ...window, resetsAt, durationMs: window.durationMs ?? (resetsAt === undefined ? undefined : carried?.durationMs) })
-  }
+  for (const window of reading.windows) windows.set(window.id, mergeWindow(windows.get(window.id), window, reading.measuredAt))
   const next: Stored['readings'][number] = {
     provider: reading.provider,
     account: reading.account,
@@ -87,12 +88,25 @@ function mergeReading(held: Stored['readings'], reading: AllowanceReading): Stor
   return [...held.filter((item) => keyOf(item) !== key), next]
 }
 
-/** The windows still in effect at `at`, each shown once, from the source that measured it last. */
+const CURRENT_SESSION = 'Current session'
+
+/** Providers whose `omp usage` report holds two or more accounts. */
+function multiAccountProviders(held: Stored['readings']): Set<string> {
+  const accounts = new Map<string, Set<string>>()
+  for (const reading of held) {
+    if (reading.source !== 'omp_usage') continue
+    accounts.set(reading.provider, (accounts.get(reading.provider) ?? new Set<string>()).add(reading.account))
+  }
+  return new Set([...accounts].filter(([, names]) => names.size > 1).map(([provider]) => provider))
+}
+
+/** The windows still in effect at `at`, each shown once, from the source that measured it last. A live stream beside several OMP accounts is labelled as the current session. */
 function liveReadings(held: Stored['readings'], at: number): AllowanceReading[] {
-  const live = held.map((reading) => ({
-    ...reading,
-    windows: reading.windows.filter((window) => window.resetsAt === undefined || window.resetsAt > at)
-  }))
+  const multi = multiAccountProviders(held)
+  const live = held.map((stored) => {
+    const reading = stored.source !== 'omp_usage' && multi.has(stored.provider) ? { ...stored, account: CURRENT_SESSION } : stored
+    return { ...reading, windows: reading.windows.filter((window) => window.resetsAt === undefined || window.resetsAt > at) }
+  })
   const newest = new Map<string, { source: string; measuredAt: number }>()
   for (const reading of live) {
     for (const window of reading.windows) {
