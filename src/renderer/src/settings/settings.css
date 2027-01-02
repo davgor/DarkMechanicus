@@ -210,8 +210,35 @@
   border-top: 1px solid var(--line-soft);
 }
 
-.keyboard-command-label {
+/* The label's cell is as tall as the buttons plus the line under the label where the recorder's words go. */
+.keyboard-command-name {
+  position: relative;
+  display: flex;
   flex: 1 1 170px;
+  align-items: center;
+  min-height: 32px;
+}
+
+/* Out of the flow, so starting or ending a recording moves no control in this row or the rows below. */
+.keyboard-command-name .keyboard-recording {
+  position: absolute;
+  bottom: -6px;
+  left: 0;
+  line-height: 13px;
+  white-space: nowrap;
+}
+
+/* Both words share one cell, so the button is as wide with either. */
+.keyboard-add-words {
+  display: inline-grid;
+}
+
+.keyboard-add-words > span {
+  grid-area: 1 / 1;
+}
+
+.keyboard-add-words > [data-shown='false'] {
+  visibility: hidden;
 }
 
 .keyboard-keys,

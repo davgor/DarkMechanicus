@@ -5,7 +5,8 @@
  *
  * The app runs from the built sources with a temporary profile and `DARKMECHANICUS_HOME`, so it holds no person's
  * data. Real key events (CDP `Input.dispatchKeyEvent`) press the shortcuts. In one launch it opens the help, follows
- * "Change keys…", shows the recorder listening, a reserved key refused and a clash offering Move, then gives
+ * "Change keys…", checks that recording a key moves no control at either width and that a click on a key's × while its
+ * row records removes that key, shows the recorder listening, a reserved key refused and a clash offering Move, then gives
  * "Show keyboard shortcuts" a new key and in the same breath removes a key of another command, before the new key is
  * saved or shown, checks the row keeps the new key, and removes its old one; a second launch on the same profile checks that only the new key opens the
  * help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
@@ -42,7 +43,9 @@ const KEYS = {
   newHelp: { key: 'j', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: COMMAND | ALT },
   escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, modifiers: 0 }
 }
-const LABELS = MAC ? { help: '⌘/', copy: '⌘C', newHelp: '⌥⌘J', palette: '⌘K' } : { help: 'Ctrl+/', copy: 'Ctrl+C', newHelp: 'Ctrl+Alt+J', palette: 'Ctrl+K' }
+const LABELS = MAC
+  ? { help: '⌘/', copy: '⌘C', newHelp: '⌥⌘J', palette: '⌘K', privacy: '⌥⌘P' }
+  : { help: 'Ctrl+/', copy: 'Ctrl+C', newHelp: 'Ctrl+Alt+J', palette: 'Ctrl+K', privacy: 'Ctrl+Alt+P' }
 
 function outDir(argv) {
   if (argv.length === 0) return join(REPO, 'out', 'keyboard-evidence')
@@ -189,7 +192,7 @@ function pageDriver({ call }, out, steps) {
     listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).some(({ useCapture }) => useCapture)),
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
-      await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')
+      await evaluate(FRAMES)
       const file = `${String(steps.length + 1).padStart(2, '0')}-${state}-${process.platform}.png`
       await capture(file)
       steps.push({ state, file, viewport })
@@ -245,6 +248,73 @@ const helpKeys = (...labels) => `[...document.querySelectorAll('.keyboard-comman
 const paletteHasKey = `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Command palette') && row.querySelector('kbd')?.textContent === ${JSON.stringify(LABELS.palette)})`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
 
+const RECORDER = `${text('.keyboard-recording')}.includes('Esc cancels')`
+const FRAMES = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))'
+/** Where every control of the Keyboard section is, from the section's corner, in document order. */
+const CONTROLS = `(() => {
+  const origin = document.querySelector('.keyboard-settings').getBoundingClientRect()
+  return [...document.querySelectorAll('.keyboard-settings button, .keyboard-settings input')].map((control) => {
+    const r = control.getBoundingClientRect()
+    return { name: control.getAttribute('aria-label') ?? control.textContent.trim(), at: [r.x - origin.x, r.y - origin.y, r.width, r.height].map(Math.round).join(' ') }
+  })
+})()`
+/** What is wrong with the recorder's words: cut short, or lying over a control. Empty when nothing is. */
+const RECORDER_WORDS = `(() => {
+  const words = document.querySelector('.keyboard-recording')
+  const w = words.getBoundingClientRect()
+  const under = [...document.querySelectorAll('.keyboard-settings button, .keyboard-settings input')].filter((control) => {
+    const r = control.getBoundingClientRect()
+    return r.left < w.right && w.left < r.right && r.top < w.bottom && w.top < r.bottom
+  })
+  return [
+    ...(w.width === 0 || words.scrollWidth > words.clientWidth ? ['the words are cut short'] : []),
+    ...under.map((control) => 'the words cover ' + (control.getAttribute('aria-label') ?? control.textContent.trim()))
+  ]
+})()`
+
+/** The controls that are somewhere else in `now` than in `before`. */
+function moved(before, now, when) {
+  const names = before.flatMap(({ name, at }, index) => (now[index]?.at === at ? [] : [`${name} (${at} → ${now[index]?.at})`]))
+  if (before.length !== now.length) names.push(`${before.length} controls became ${now.length}`)
+  return names.length === 0 ? [] : [`${when}: ${names.length} controls moved, first ${names.slice(0, 3).join('; ')}`]
+}
+
+/** Recording a key for `command` at this width: no control may move when it starts or ends, and its words must read. */
+async function recordingMoves(page, viewport, command) {
+  const where = `${command} at ${viewport.width} px`
+  await page.resize(viewport)
+  await page.evaluate(FRAMES)
+  const before = await page.evaluate(CONTROLS)
+  await page.click(`Add key to ${command}`)
+  await page.shows('the recorder', RECORDER)
+  const during = (await page.evaluate(CONTROLS)).map((control) => ({ ...control, name: control.name.replace('Cancel adding a key to', 'Add key to') }))
+  const words = (await page.evaluate(RECORDER_WORDS)).map((problem) => `${where}: ${problem}`)
+  await page.press(KEYS.escape)
+  await page.shows('the recorder closed', `!document.querySelector('.keyboard-recording')`)
+  const after = await page.evaluate(CONTROLS)
+  return [...moved(before, during, `Recording for ${where}`), ...words, ...moved(before, after, `After recording for ${where}`)]
+}
+
+/** A real click on a key's × while its row records must remove that key: the button may not move under the pointer. */
+async function removeWhileRecording(page, command, label) {
+  const hasKey = `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith(${JSON.stringify(command)}) && row.querySelector('kbd'))`
+  await page.click(`Add key to ${command}`)
+  await page.shows('the recorder', RECORDER)
+  await page.click(`Remove ${label} from ${command}`)
+  await delay(1_000)
+  return (await page.evaluate(hasKey)) ? [`A click on × of ${label} while ${command} records did not remove the key`] : []
+}
+
+async function checkRecordingLayout(page) {
+  const problems = []
+  for (const viewport of [VIEWPORT, NARROW]) {
+    for (const command of ['Command palette', 'Next agent tab']) problems.push(...await recordingMoves(page, viewport, command))
+  }
+  await page.resize(VIEWPORT)
+  problems.push(...await removeWhileRecording(page, 'Toggle private details', LABELS.privacy))
+  if (problems.length > 0) throw new Error(`Recording a key moves controls:\n${problems.join('\n')}`)
+}
+
 async function firstLaunch(page) {
   await page.listening()
   await page.press(KEYS.help)
@@ -255,9 +325,11 @@ async function firstLaunch(page) {
   await page.shows('Settings at Keyboard', `!${HELP} && document.activeElement?.id === 'settings-keyboard'`)
   await page.shows('the Keyboard heading in view', `(() => { const y = document.getElementById('settings-keyboard').getBoundingClientRect().y; return y >= 0 && y < innerHeight / 2 })()`)
   await page.shot('settings-keyboard')
+  await checkRecordingLayout(page)
   await page.click('Add key to Command palette')
-  await page.shows('the recorder', `${text('.keyboard-recording')}.includes('Esc cancels')`)
+  await page.shows('the recorder', RECORDER)
   await page.shot('recording')
+  await page.shot('recording-narrow', NARROW)
   await page.press(KEYS.copy)
   await page.shows('the refusal', `${text('.keyboard-notice [role="alert"]')} === ${JSON.stringify(`${LABELS.copy} is reserved for Copy.`)}`)
   await page.shot('refused-reserved')
@@ -267,7 +339,7 @@ async function firstLaunch(page) {
   await page.shows('Move for a clash', `!${HELP} && ${text('.keyboard-notice button')} === 'Move from Show keyboard shortcuts'`)
   await page.shot('clash-offers-move')
   await page.click('Add key to Show keyboard shortcuts')
-  await page.shows('the recorder', `${text('.keyboard-recording')}.includes('Esc cancels')`)
+  await page.shows('the recorder', RECORDER)
   // A key of the row above is removed before the new key has been saved or shown: the removal must be made of the keymap
   // that has the new key. That row does not move when the recorder closes, so the click lands on its button.
   await page.pressThenClick(KEYS.newHelp, `Remove ${LABELS.palette} from Command palette`)
