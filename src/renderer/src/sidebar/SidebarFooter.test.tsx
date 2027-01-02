@@ -324,9 +324,9 @@ describe('DM-1356: the Settings link shows its key', () => {
     const hint = (): Array<string | null> => [link.getAttribute('title'), link.getAttribute('aria-keyshortcuts')]
     expect(hint()).toEqual(['Settings (Ctrl+,)', 'Control+,'])
     const rebound = [keyChord('S', { ctrl: true, alt: true }), keyChord('O', { alt: true })]
-    await act(async () => void (await save(toSavedKeymap({ 'settings.open': rebound }))))
+    await act(async () => void (await save(() => toSavedKeymap({ 'settings.open': rebound }))))
     expect(hint()).toEqual(['Settings (Ctrl+Alt+S or Alt+O)', 'Control+Alt+S Alt+O'])
-    await act(async () => void (await save(toSavedKeymap({ 'settings.open': null }))))
+    await act(async () => void (await save(() => toSavedKeymap({ 'settings.open': null }))))
     expect(hint()).toEqual([null, null])
   })
 })

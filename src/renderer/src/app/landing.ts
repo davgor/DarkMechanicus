@@ -6,7 +6,6 @@
  */
 
 import { sameFolder } from '../../../shared/git/paths'
-import type { SettingsSectionId } from '../settings/SettingsView'
 
 /** Open a ticket in its epic's workspace, on its Activity tab for the attempt when one is named. */
 export interface TicketLanding {
@@ -68,7 +67,7 @@ interface SourceFileLanding {
 /** Open the Settings screen scrolled to one of its sections. */
 export interface SettingsLanding {
   kind: 'settings'
-  section: SettingsSectionId
+  section: string
 }
 
 export type Landing = EpicLanding | ThreadLandingRequest | SourceFileLanding | SettingsLanding

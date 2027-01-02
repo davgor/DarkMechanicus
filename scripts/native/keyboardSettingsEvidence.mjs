@@ -6,8 +6,9 @@
  * The app runs from the built sources with a temporary profile and `DARKMECHANICUS_HOME`, so it holds no person's
  * data. Real key events (CDP `Input.dispatchKeyEvent`) press the shortcuts. In one launch it opens the help, follows
  * "Change keys…", shows the recorder listening, a reserved key refused and a clash offering Move, then gives
- * "Show keyboard shortcuts" a new key and removes the old one; a second launch on the same profile checks that only
- * the new key opens the help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
+ * "Show keyboard shortcuts" a new key and in the same breath removes a key of another command, before the new key is
+ * saved or shown, checks the row keeps the new key, and removes its old one; a second launch on the same profile checks that only the new key opens the
+ * help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
  * lists the steps; a failed step leaves `failed-<platform>.png` and what the page showed. Exits 1 unless all passed.
  */
 import { spawn } from 'node:child_process'
@@ -41,7 +42,7 @@ const KEYS = {
   newHelp: { key: 'j', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: COMMAND | ALT },
   escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, modifiers: 0 }
 }
-const LABELS = MAC ? { help: '⌘/', copy: '⌘C', newHelp: '⌥⌘J' } : { help: 'Ctrl+/', copy: 'Ctrl+C', newHelp: 'Ctrl+Alt+J' }
+const LABELS = MAC ? { help: '⌘/', copy: '⌘C', newHelp: '⌥⌘J', palette: '⌘K' } : { help: 'Ctrl+/', copy: 'Ctrl+C', newHelp: 'Ctrl+Alt+J', palette: 'Ctrl+K' }
 
 function outDir(argv) {
   if (argv.length === 0) return join(REPO, 'out', 'keyboard-evidence')
@@ -123,7 +124,7 @@ const PAGE_STATE = `({
 
 /**
  * The window's keydown listeners, as Chromium lists them. React adds the app's one, and every command's handler before
- * it, in the effects that run after the commit that puts the footer in the DOM; a key pressed between the two is lost.
+ * it, in the layout effects of the commit that puts the footer in the DOM.
  */
 async function windowKeyListeners(call) {
   const { result } = await call('Runtime.evaluate', { expression: 'window' })
@@ -131,7 +132,42 @@ async function windowKeyListeners(call) {
   return listeners.filter(({ type }) => type === 'keydown')
 }
 
-/** The page's controls: every check reads the real DOM, every key and click is a real input event. */
+/** The mouse events of one click at a point. */
+const clickEvents = (point) => ['mousePressed', 'mouseReleased'].map((type) => ({ type, ...point, button: 'left', clickCount: 1 }))
+
+/** The key and mouse input of the page: every key and click is a real input event. */
+function pageInput(call, evaluate, shows) {
+  /** The centre of the button with this accessible name (or text), scrolled into view. */
+  const centreOf = async (name) => {
+    const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
+    await shows(`the button ${name}`, find)
+    return evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  }
+  return {
+    async press(key) {
+      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+    },
+    /** Clicks the button with this accessible name (or text) at its centre. */
+    async click(name) {
+      for (const event of clickEvents(await centreOf(name))) await call('Input.dispatchMouseEvent', event)
+    },
+    /**
+     * Presses the key and clicks the button with nothing in between: the four input events are sent together, so the
+     * click arrives before the page has answered the key, let alone redrawn for it.
+     */
+    async pressThenClick(key, name) {
+      const point = await centreOf(name)
+      await Promise.all([
+        call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key }),
+        call('Input.dispatchKeyEvent', { type: 'keyUp', ...key }),
+        ...clickEvents(point).map((event) => call('Input.dispatchMouseEvent', event))
+      ])
+    }
+  }
+}
+
+/** The page's controls: every check reads the real DOM. */
 function pageDriver({ call }, out, steps) {
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
@@ -149,18 +185,8 @@ function pageDriver({ call }, out, steps) {
     shows,
     resize,
     capture,
+    ...pageInput(call, evaluate, shows),
     listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).some(({ useCapture }) => useCapture)),
-    async press(key) {
-      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
-      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
-    },
-    /** Clicks the button with this accessible name (or text) at its centre. */
-    async click(name) {
-      const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
-      await shows(`the button ${name}`, find)
-      const point = await evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
-      for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
-    },
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
       await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')
@@ -215,6 +241,8 @@ const SETTINGS_LINK = `[...document.querySelectorAll('.footer-link')].find((b) =
 const HELP = `document.querySelector('[role="dialog"] .shortcut-help-group')`
 /** Whether the row of "Show keyboard shortcuts" shows exactly these keys. */
 const helpKeys = (...labels) => `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Show keyboard shortcuts') && [...row.querySelectorAll('kbd')].map((key) => key.textContent).join(' ') === ${JSON.stringify(labels.join(' '))})`
+/** Whether the row of "Command palette" still shows its first key. */
+const paletteHasKey = `[...document.querySelectorAll('.keyboard-command')].some((row) => row.textContent.startsWith('Command palette') && row.querySelector('kbd')?.textContent === ${JSON.stringify(LABELS.palette)})`
 const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '')`
 
 async function firstLaunch(page) {
@@ -239,9 +267,15 @@ async function firstLaunch(page) {
   await page.shows('Move for a clash', `!${HELP} && ${text('.keyboard-notice button')} === 'Move from Show keyboard shortcuts'`)
   await page.shot('clash-offers-move')
   await page.click('Add key to Show keyboard shortcuts')
-  await page.press(KEYS.newHelp)
-  // A removal is built from the keys the row shows, so the new key must show first, as a person would see it.
-  await page.shows('both keys', helpKeys(LABELS.help, LABELS.newHelp))
+  await page.shows('the recorder', `${text('.keyboard-recording')}.includes('Esc cancels')`)
+  // A key of the row above is removed before the new key has been saved or shown: the removal must be made of the keymap
+  // that has the new key. That row does not move when the recorder closes, so the click lands on its button.
+  await page.pressThenClick(KEYS.newHelp, `Remove ${LABELS.palette} from Command palette`)
+  await page.shows('the removal', `!${paletteHasKey}`)
+  await page.shows('the new key beside the old one', helpKeys(LABELS.help, LABELS.newHelp))
+  // Every save has answered by now; a late one must not have taken the new key away.
+  await delay(1_000)
+  if (!(await page.evaluate(helpKeys(LABELS.help, LABELS.newHelp)))) throw new Error('The row lost the new key after a quick add and remove')
   await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
   await page.shows('the rebound row', helpKeys(LABELS.newHelp))
   await page.shot('rebound')

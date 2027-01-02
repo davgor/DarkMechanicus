@@ -20,7 +20,6 @@ import {
   describeReconcile
 } from './shellMessages'
 import type { ToastTone } from './toastState'
-import type { SettingsSectionId } from '../settings/SettingsView'
 
 export type BusyKey = 'initialize' | 'flush' | 'reconcile'
 
@@ -119,7 +118,7 @@ export interface ShellActions {
   /** Opens the app Settings screen in place of the folder or epic view. */
   openSettings(): void
   /** Opens the Settings screen scrolled to one section. */
-  openSettingsSection(section: SettingsSectionId): void
+  openSettingsSection(section: string): void
   /** Opens one connected agent's page in place of the folder or epic view. */
   openAgent(id: AgentId): void
   /** Opens a cult's page in place of the folder or epic view; with a member, its comms pane shows that member's terminal. */
