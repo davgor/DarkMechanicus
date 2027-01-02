@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHarness, type Harness } from '../../test/workspaceHarness'
+import { openDatabase } from '../db/database'
 import { withForgeTransfer } from './forgeBinding'
 import { archiveRetiredForgeStore, retireForcedStore } from './forgeRetirement'
 import { nodeFs } from './nodeFs'
@@ -47,6 +49,50 @@ it('flushes the rebuilt backup database before it moves any original record', as
   const moved = events.findIndex(event => event.startsWith('move ' + join(h.root, '.darkmechanicus/kanban')))
   expect(flushed).toBeGreaterThanOrEqual(0)
   expect(moved).toBeGreaterThan(flushed)
+})
+
+/** Stops a retirement at the backup's flush, or after the cards moved and before the project record does. */
+function interrupt(f: Awaited<ReturnType<typeof exported>>, point: 'flush' | 'move') {
+  const { fsyncFile, rename } = nodeFs
+  vi.spyOn(nodeFs, 'fsyncFile').mockImplementation(path => {
+    if (point === 'flush' && path === join(f.backup, 'local/state.sqlite')) throw new Error('Injected power loss')
+    fsyncFile(path)
+  })
+  vi.spyOn(nodeFs, 'rename').mockImplementation((from, to) => {
+    if (point === 'move' && from === join(h.root, '.darkmechanicus/project.json')) throw new Error('Injected power loss')
+    rename(from, to)
+  })
+  expect(() => retireForcedStore(h.homeDir, h.root, f.member, 'repo')).toThrow('Injected power loss')
+  vi.restoreAllMocks()
+  expect(existsSync(join(f.backup, 'kanban', f.card.id, 'card.json'))).toBe(point === 'move')
+  expect(existsSync(join(h.root, '.darkmechanicus/project.json'))).toBe(true)
+}
+
+it.each([['flush', 'zero-filled'], ['flush', 'torn'], ['move', 'zero-filled'], ['move', 'torn']] as const)('resumes a retirement interrupted at the %s that left a %s backup database', async (point, damage) => {
+  const f = await exported()
+  interrupt(f, point)
+  const dbFile = join(f.backup, 'local/state.sqlite')
+  // Torn: only the first page, with the header and schema version, reached the disk.
+  writeFileSync(dbFile, readFileSync(dbFile).fill(0, damage === 'torn' ? 4096 : 0))
+  retireForcedStore(h.homeDir, h.root, f.member, 'repo')
+  const db = openDatabase(dbFile, { readOnly: true })
+  try { expect(db.all('SELECT id, title FROM kanban_cards')).toEqual([{ id: f.card.id, title: f.card.title }]) }
+  finally { db.close() }
+  expect(existsSync(join(f.backup, 'kanban', f.card.id, 'card.json'))).toBe(true)
+  expect(existsSync(join(f.backup, 'project.json'))).toBe(true)
+  expect(existsSync(join(h.root, '.darkmechanicus/project.json'))).toBe(false)
+})
+
+it('moves no original record when the backup database cannot be checkpointed', async () => {
+  const f = await exported()
+  const exec = DatabaseSync.prototype.exec
+  vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+    if (sql === 'PRAGMA wal_checkpoint(TRUNCATE)') throw new Error('Injected checkpoint failure')
+    exec.call(this, sql)
+  })
+  expect(() => retireForcedStore(h.homeDir, h.root, f.member, 'repo')).toThrow('Injected checkpoint failure')
+  expect(existsSync(join(h.root, '.darkmechanicus/kanban', f.card.id, 'card.json'))).toBe(true)
+  expect(existsSync(join(h.root, '.darkmechanicus/project.json'))).toBe(true)
 })
 
 it('preserves both copies when a portable backup path already exists', async () => {
