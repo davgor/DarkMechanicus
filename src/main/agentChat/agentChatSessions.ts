@@ -160,6 +160,11 @@ export interface AgentChatSessions {
    */
   desktopControlEnded(event: DesktopControlEnd): void
   /**
+   * A chat's desktop control is off and no chat holds it, whatever ended it: whether the chat may move is pushed again,
+   * even when it is what was last pushed, since a snapshot read meanwhile said the chat held control.
+   */
+  desktopControlReleased(ref: { folder: string | null; chatId: string }): void
+  /**
    * A live terminal switches to the GUI only after `confirmTerminalStop` (Main-only, per call) resolves true for the
    * same owner generation; omitted, it refuses `busy`. Nothing renderer-supplied can stand in for it.
    */
@@ -668,6 +673,13 @@ class SessionManager {
     if (event.reason !== null) this.desktopEnds.set(event.chatId, { folder: event.folder, chatId: event.chatId, reason: event.reason, id: `desktop-control:${++this.desktopEndCount}` })
     else if (!this.desktopEnds.delete(event.chatId)) return
     this.pushChatItems(event)
+  }
+  desktopControlReleased({ folder, chatId }: { folder: string | null; chatId: string }): void {
+    const chat = this.deps.store.getChat({ folder, id: chatId }), entry = this.entries.get(chatId)
+    const transfer = chat === null ? undefined : this.transferOf(chat).transfer
+    if (transfer === undefined) return
+    if (entry !== undefined) entry.transferTold = JSON.stringify(transfer)
+    this.deps.push(mask({ type: 'transfer', folder, chatId, ...transfer }))
   }
   /** The chat's whole attention list again after one of its chat-level items changed. */
   private pushChatItems(ref: { folder: string | null; chatId: string }): void {
@@ -2327,6 +2339,7 @@ export function createAgentChatSessions(deps: AgentChatSessionsDeps): AgentChatS
     setSurface: (ref, surface, confirm) => manager.setSurface(ref, surface, confirm),
     busy: () => manager.busy(), dispose: () => manager.dispose(), attention: folder => manager.attention(folder),
     siteChanged: event => manager.siteChanged(event), desktopControlEnded: event => manager.desktopControlEnded(event),
+    desktopControlReleased: ref => manager.desktopControlReleased(ref),
     ompRequest: (ref, type) => manager.ompRequest(ref, type), codexModelList: ref => manager.codexModelList(ref),
     antigravityModelList: ref => manager.antigravityModelList(ref), setMode: (ref, mode) => manager.setMode(ref, mode),
     setModel: (ref, choice, catalog) => manager.setModel(ref, choice, catalog), transfer: (ref, target, checkModel) => manager.transfer(ref, target, checkModel), otherHost: ref => manager.otherHost(ref),

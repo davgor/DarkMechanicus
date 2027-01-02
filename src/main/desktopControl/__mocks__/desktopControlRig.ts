@@ -105,6 +105,8 @@ interface DesktopControlRigOptions {
   startHelper?: () => DesktopHelper
   /** The machine-wide owner instead of the one over a fake probe and hooks. */
   machine?: MachineOwner
+  /** Also gets each phase change, as the chat wiring does. */
+  changed?: (event: Extract<AgentChatEvent, { type: 'desktop_control' }>) => void
 }
 
 /**
@@ -145,7 +147,10 @@ export function desktopControlRig(
       if (options.holdHelper !== true) fake.readied()
       return fake.helper
     }),
-    push: event => { pushes.push(event) }
+    push: event => {
+      pushes.push(event)
+      if (event.type === 'desktop_control') options.changed?.(event)
+    }
   })
   return {
     control, machine, probe, kills, hooks, helpers, dialogs, pushes, ownerDir, overlay,

@@ -393,13 +393,15 @@ describe('moving a chat and desktop control (DM-1249)', () => {
 
   it('refuses a chat that holds it on either host, and its snapshot says so', async () => {
     const r = hostRig(), chat = await idleSkitariiChat(r)
+    const held = { allowed: false, reason: expect.stringMatching(HOLDS.message) }
     r.deps.holdsDesktopControl = () => true
     await expectRefused(r, chat, { agent: 'antigravity' }, HOLDS)
+    expect(r.sessions.snapshot(chat).transfer).toEqual(held)
     r.deps.holdsDesktopControl = () => false
     await r.move(chat, { agent: 'antigravity' })
     r.deps.holdsDesktopControl = () => true
     await expectRefused(r, record(r, chat), { agent: 'omp' }, HOLDS)
-    expect(record(r, chat).agent).toBe('antigravity')
+    expect([record(r, chat).agent, r.sessions.snapshot(chat).transfer]).toEqual(['antigravity', held])
   })
 
   it('refuses it when control starts while the move checks the target', async () => {

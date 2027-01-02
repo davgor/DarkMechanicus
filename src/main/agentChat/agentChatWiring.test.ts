@@ -21,6 +21,7 @@ import { removeScratch } from '../../test/removeScratch'
 import { createChatHandlers } from '../agents/chatHandlers'
 import { createChatRecords } from '../agents/chatRecords'
 import type { ChatRef } from '../agents/chatStore'
+import { SENDER as DESKTOP_SENDER, desktopControlRig } from '../desktopControl/__mocks__/desktopControlRig'
 import { guardIpc } from '../ipcGuard'
 import type { ArbiterResult, startArbiter } from '../magos/arbiterRunner'
 import { arbitrationExclusion, exclusionText } from '../magos/arbitrationRules'
@@ -42,7 +43,7 @@ const TRUSTED = { sender: SENDER, senderFrame: { url: `${APP_URL}/`, parent: nul
 function app(
   dialog: (window: unknown, options: MessageBoxOptions) => Promise<{ response: number }> = async () => ({ response: 0 }),
   arbiterOverrides: Partial<ArbiterWiring> = {}, attentionOverrides: Partial<AgentChatAttention> = {},
-  { kind = 'claude', fixture }: { kind?: 'claude' | 'codex' | 'antigravity'; fixture?: string } = {}
+  { kind = 'claude', fixture }: { kind?: 'claude' | 'codex' | 'omp' | 'antigravity'; fixture?: string } = {}
 ) {
   // The rig builds the GUI manager; it reaches the terminals and the Magos gate only through what `wireAgentChats` hands its factory.
   let owned: AgentChatOwnerDeps | undefined
@@ -894,6 +895,28 @@ describe('agent chat wiring: a desktop-control end (DM-1165 c2)', () => {
     expect(state.notify).not.toHaveBeenCalled()
     expect(state.wiring.agentChats.attention(folder)).toEqual([])
     expect(attentionPushes(state)).toEqual([])
+  })
+})
+
+describe('agent chat wiring: whether a chat may move once its desktop control ended (DM-1249)', () => {
+  for (const host of ['omp', 'antigravity'] as const) it.each(['stop', 'hook-exited'] as const)(`tells the window of an ${host} chat what a new snapshot says after %s`, async reason => {
+    const { gui, wiring } = open(undefined, {}, {}, { kind: host }), chat = gui.newChat()
+    const desktop = desktopControlRig(gui, wiring.agentChats, { changed: event => wiring.desktopControl(event) })
+    gui.deps.holdsDesktopControl = id => desktop.control.holds(id)
+    try {
+      await wiring.agentChats.start(chat)
+      expect(await desktop.control.set(DESKTOP_SENDER, chat, true)).toEqual({ phase: 'active' })
+      expect(wiring.agentChats.snapshot(chat).transfer).toEqual({ allowed: false, reason: expect.stringContaining('holds desktop control') })
+      if (reason === 'stop') await desktop.control.set(DESKTOP_SENDER, chat, false)
+      else {
+        desktop.kills.at(-1)!({ reason, atMs: 0 })
+        await desktop.control.endDesktopControl('stop')
+      }
+      expect(desktop.pushes.at(-1)).toMatchObject({ phase: 'off', reason })
+      const told = gui.pushes.filter(event => event.type === 'transfer' && event.chatId === chat.id).at(-1)
+      expect(told).toEqual({ type: 'transfer', folder: gui.repo, chatId: chat.id, ...wiring.agentChats.snapshot(chat).transfer })
+      expect(told).toMatchObject({ allowed: true, reason: null })
+    } finally { await desktop.dispose() }
   })
 })
 
