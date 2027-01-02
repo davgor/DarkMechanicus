@@ -1,0 +1,30 @@
+# Temporary, on evidence branches only: never merged. Captures DM-1359's themes.
+name: Window UX evidence
+
+on:
+  push:
+    branches: ['evidence/window-ux-**']
+
+permissions:
+  contents: read
+
+jobs:
+  themes:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Capture the themes
+        run: node scripts/capture-themes.mjs --out out/theme-captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: themes-windows-latest
+          path: out/theme-captures/
+          if-no-files-found: error
