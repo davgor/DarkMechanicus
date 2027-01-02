@@ -236,8 +236,9 @@ const SCHEMA_FINGERPRINTS: Record<string, string> = {
   get_run: '404c90791e4f466b',
   get_ready_tickets: 'd481e0f29f2ca1c1',
   claim_ticket: '4e01c7293527281d',
-  // Changed on purpose: the optional `worktree` diff counts for no-diff detection (DM-999).
-  heartbeat_attempt: '85700ff36a92fb10',
+  // Changed on purpose: the optional `worktree` diff counts for no-diff detection (DM-999), then the leaseSeconds
+  // description says a smaller value shortens the lease, so workers omit it (DM-1421).
+  heartbeat_attempt: '4c2506a432cc5ea9',
   // Changed on purpose: acceptance nodes in a folder of repositories submit `increments`, one per touched repository.
   submit_attempt: '0f5c29bf69e7ecfa',
   accept_attempt: 'ab2483e798caa59b',

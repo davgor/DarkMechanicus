@@ -17,6 +17,7 @@ describe('contract test selection', () => {
         'src/mcp/roles.test.ts',
         'src/core/authz.test.ts',
         'src/mcp/skills.test.ts',
+        'src/mcp/validation.test.ts',
         'src/main/desktop/ipc.test.ts',
         'src/main/desktopControl/lockClassification.test.ts',
         'src/core/knowledge/builtin.test.ts',

@@ -15,6 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const CONTRACT_TESTS = [
   'src/mcp/roles.test.ts',
   'src/mcp/skills.test.ts',
+  'src/mcp/validation.test.ts',
   'src/core/authz.test.ts',
   'src/core/commands/capabilities.test.ts',
   'src/core/schemas.test.ts',
