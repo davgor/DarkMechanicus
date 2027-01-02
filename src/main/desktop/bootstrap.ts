@@ -1581,10 +1581,8 @@ function openFolderRegistry(): FolderRegistry {
  * `terminals:*`, `git:*` and `github:*` IPC handlers on `ipc` (the sender-guarded registrar from `guardIpc`) and the
  * background heartbeat/shutdown for open workspaces.
  */
-function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, registry: FolderRegistry, pool: WorkspacePool, appDb: Db) {
-  const stopTelegram = startTelegram(ipc,
-    () => registry.list().filter(folder => folder.initialized && folder.available).map(folder => folder.path),
-    folder => desktopWorkspace(registry, pool, folder), darkMechanicusHome())
+function telegramLifecycle(ipc: Pick<IpcMain, 'handle'>, pool: WorkspacePool, appDb: Db) {
+  const stopTelegram = startTelegram(ipc, darkMechanicusHome())
   const closeStores = runLifecycle(pool, appDb)
   return async () => { stopTelegram(); await closeStores() }
 }
@@ -1796,7 +1794,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startAttachmentProtocol(ipc, registry, pool)
   startChatImageProtocol(registry, chatImages)
   refreshClaudeCodeEntries(registry)
-  const close = telegramLifecycle(ipc, registry, pool, appDb)
+  const close = telegramLifecycle(ipc, pool, appDb)
   const ompModels = skitariiModels(agentChats, agents, store), chatModels = chatModelCatalogs(agentChats, agents, store, ompModels)
   startChats(ipc, { folders: gates, agents, chats, store, terminals, agentChats, workspaces: pool, activity, mail, folderDefaults, deliveries, contextDelivery, resumeChat, ompModels, chatModels, suspendChatMail, appDb, voiceLock: desktopControl })
   startTerminals(ipc, { folders: gates, agents, store, terminals, logins, locked: lock.locked })
