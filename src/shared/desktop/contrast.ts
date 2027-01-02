@@ -65,16 +65,12 @@ export function describeCheck({ fg, bg, tint }: ContrastCheck): string {
 
 /** The contrast ratio of one check, its tokens read through `colorOf`, or why it cannot be measured. */
 export function measureCheck(colorOf: (token: string) => Rgba | undefined, { fg, bg, tint }: ContrastCheck): number | string {
-  const color = colorOf(fg)
-  if (color === undefined) return `${fg} is not a color token`
-  let ground: Rgba | undefined
-  for (const token of bg) {
-    const layer = colorOf(token)
-    if (layer === undefined) return `${token} is not a color token`
-    if (ground === undefined && layer.a !== 1) return `${token} is translucent; name the surface under it`
-    ground = ground === undefined ? layer : over(layer, ground)
-  }
-  if (ground === undefined) return `${fg} has no surface under it`
+  const missing = [fg, ...bg].find((token) => colorOf(token) === undefined)
+  if (missing !== undefined) return `${missing} is not a color token`
+  const color = colorOf(fg) as Rgba
+  let ground = colorOf(bg[0]) as Rgba
+  if (ground.a !== 1) return `${bg[0]} is translucent; name the surface under it`
+  for (const token of bg.slice(1)) ground = over(colorOf(token) as Rgba, ground)
   if (tint !== undefined) ground = over({ ...color, a: tint }, ground)
   return contrastRatio(over(color, ground), ground)
 }

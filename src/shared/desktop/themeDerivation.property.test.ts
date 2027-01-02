@@ -30,22 +30,22 @@ function randomSeed(random: () => number): Pick<OwnTheme, 'base' | 'colors'> {
 }
 
 describe('deriveTheme over random seeds', () => {
-  it(`passes every pair or carries a fault for each of ${SEEDS} seeds, never a silent failure`, () => {
-    const random = prng(1358)
+  const random = prng(1358)
+  const seeds = Array.from({ length: SEEDS }, () => randomSeed(random))
+
+  it.each([0, 1, 2, 3, 4])(`passes every pair or carries a fault, never a silent failure: fifth %i of ${SEEDS} seeds`, (fifth) => {
+    const batch = seeds.slice((fifth * SEEDS) / 5, ((fifth + 1) * SEEDS) / 5)
     const silent: unknown[] = []
     let passed = 0
-    let refused = 0
-    for (let index = 0; index < SEEDS; index++) {
-      const seed = randomSeed(random)
+    for (const seed of batch) {
       const { tokens, faults } = deriveTheme(seed)
       const failures = contrastFailures({ ...tokens, ...ART_TOKENS }, OWN_THEME_CHECKS)
       if (failures.length > 0 && faults.length === 0) silent.push({ seed, failures })
-      if (faults.length > 0) refused++
-      else passed++
+      if (faults.length === 0) passed++
     }
     expect(silent).toEqual([])
     // Both outcomes happen, so neither half of the rule holds only because it was never tried.
-    expect(passed).toBeGreaterThan(SEEDS / 4)
-    expect(refused).toBeGreaterThan(SEEDS / 10)
+    expect(passed).toBeGreaterThan(batch.length / 4)
+    expect(passed).toBeLessThan(batch.length * 0.9)
   })
 })

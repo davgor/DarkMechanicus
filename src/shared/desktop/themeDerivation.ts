@@ -79,15 +79,18 @@ const LEAST_DISTANCE = 0.05
 const DARKEST_STEP = 0.1
 /** The lightness step of the primary button's hover. */
 const HOVER_STEP = 0.05
-/** Halvings of the lightness range of a move; 2^-12 is below one 8-bit step. */
-const MOVE_STEPS = 12
+/** Halvings of the lightness range of a move; 2^-10 is below one 8-bit step. */
+const MOVE_STEPS = 10
 
 const TOKENS = Object.keys(BASE_TOKENS.dark) as ColorToken[]
 
 const checksWhere = (matches: (check: ContrastCheck) => boolean): readonly ContrastCheck[] => OWN_THEME_CHECKS.filter(matches)
-const CHECKS_OF = new Map(TOKENS.map((token) => [token, checksWhere(({ fg }) => fg === token)]))
+const CHECKS_OF = new Map<string, readonly ContrastCheck[]>(OWN_THEME_CHECKS.map(({ fg }) => [fg, checksWhere((check) => check.fg === fg)]))
 const INK_ON_PRIMARY = checksWhere(({ fg, bg }) => fg === '--primary-ink' && bg[0] === '--primary')
 const INK_ON_PRIMARY_HOVER = checksWhere(({ fg, bg }) => fg === '--primary-ink' && bg[0] === '--primary-hover')
+
+/** The pairs whose text or line is `token`; none for a surface or a tint. */
+const checksOf = (token: ColorToken): readonly ContrastCheck[] => CHECKS_OF.get(token) ?? []
 
 /** The tokens of a theme while it is worked out, each with its parsed color and its tints kept in step. */
 class Palette {
@@ -107,33 +110,27 @@ class Palette {
   }
 
   paint(token: ColorToken, value: string): void {
-    const color = parseColor(value)
+    const color = parseColor(value) as Rgba
     this.tokens[token] = value
     this.colors.set(token, color)
-    if (color === undefined) return
     for (const tint of TINTS[token] ?? []) {
-      const a = this.colors.get(tint)?.a ?? 1
+      const { a } = this.colors.get(tint) as Rgba
       this.tokens[tint] = `rgba(${color.r}, ${color.g}, ${color.b}, ${a})`
       this.colors.set(tint, { ...color, a })
     }
   }
 
-  /** How much of its floor a check reaches: 1 or more passes, and a check that cannot be measured is 0. */
-  reach(check: ContrastCheck): number {
-    const ratio = this.ratio(check)
-    return typeof ratio === 'number' ? ratio / check.min : 0
-  }
-
-  ratio(check: ContrastCheck): number | string {
-    return measureCheck((token) => this.colors.get(token), check)
+  /** The ratio of a check, whose tokens a base always declares as colors; NaN, which passes nothing, if one did not. */
+  ratio(check: ContrastCheck): number {
+    return Number(measureCheck((token) => this.colors.get(token), check))
   }
 
   passes(checks: readonly ContrastCheck[]): boolean {
-    return checks.every((check) => this.reach(check) >= 1)
+    return checks.every((check) => this.ratio(check) >= check.min)
   }
 
   /** Paints `wanted`, moved toward `end` (lightness 0 or 1) just until `checks` pass, or all the way when they cannot. */
-  hold(token: ColorToken, wanted: string, end: 0 | 1, checks = CHECKS_OF.get(token) ?? []): void {
+  hold(token: ColorToken, wanted: string, end: 0 | 1, checks = checksOf(token)): void {
     this.held.add(token)
     this.paint(token, wanted)
     if (this.passes(checks)) return
@@ -168,7 +165,7 @@ export function deriveTheme({ base, colors }: Pick<OwnTheme, 'base' | 'colors'>)
   paintText(palette, colors, lighter)
   // What is left starts at the base's value: states, tones, diff inks, terminal colors, and the edges stepped above.
   for (const token of TOKENS) {
-    if (!palette.held.has(token) && CHECKS_OF.get(token)?.length) palette.hold(token, palette.tokens[token], lighter)
+    if (!palette.held.has(token) && checksOf(token).length > 0) palette.hold(token, palette.tokens[token], lighter)
   }
   return { base, tokens: palette.tokens, moved: palette.moved, faults: [...seedFaults(colors), ...pairFaults(palette, base)] }
 }
@@ -230,12 +227,11 @@ function seedFaults(colors: OwnTheme['colors']): string[] {
 
 /** The pair furthest below its floor after every move. Its token is already black or white, so only the background can give. */
 function pairFaults(palette: Palette, base: ThemeBase): string[] {
-  const failing = OWN_THEME_CHECKS.filter((check) => palette.reach(check) < 1)
+  const failing = OWN_THEME_CHECKS.filter((check) => !palette.passes([check]))
   if (failing.length === 0) return []
-  const worst = failing.reduce((low, check) => (palette.reach(check) < palette.reach(low) ? check : low))
-  const ratio = palette.ratio(worst)
-  const reached = typeof ratio === 'number' ? `reaches only ${ratio.toFixed(2)}:1` : `cannot be measured (${ratio})`
+  const reach = (check: ContrastCheck): number => palette.ratio(check) / check.min
+  const worst = failing.reduce((low, check) => (reach(check) < reach(low) ? check : low))
   return [
-    `${describeCheck(worst)} ${reached} and needs ${worst.min}:1. Choose a ${base === 'dark' ? 'darker' : 'lighter'} background for a ${base} theme.`
+    `${describeCheck(worst)} reaches only ${palette.ratio(worst).toFixed(2)}:1 and needs ${worst.min}:1. Choose a ${base === 'dark' ? 'darker' : 'lighter'} background for a ${base} theme.`
   ]
 }

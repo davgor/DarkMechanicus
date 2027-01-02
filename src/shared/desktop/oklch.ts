@@ -1,5 +1,5 @@
 /** OKLCH for `#rrggbb` colors, so a theme can step or move a color's lightness and keep its hue. */
-import { linearChannel, parseColor } from './contrast'
+import { linearChannel, parseColor, type Rgba } from './contrast'
 
 /** Lightness 0–1, chroma, and hue in radians (as `atan2` gives it). */
 export interface Lch {
@@ -10,13 +10,13 @@ export interface Lch {
 
 type Triple = [number, number, number]
 
-/** Halvings of the chroma when a color falls outside sRGB; 2^-16 is far below one 8-bit step. */
-const GAMUT_STEPS = 16
-const GAMUT_SLACK = 0.0005
+/** Halvings of the chroma when a color falls outside sRGB; 2^-12 is far below one 8-bit step. */
+const GAMUT_STEPS = 12
+/** How far outside 0–1 linear light a channel may fall and still clamp unseen. */
+const GAMUT_SLACK = 0.0001
 
 function toOklab(hex: string): Triple {
-  const color = parseColor(hex)
-  if (color === undefined) throw new Error(`not a #rrggbb color: ${hex}`)
+  const color = parseColor(hex) as Rgba
   const r = linearChannel(color.r / 255)
   const g = linearChannel(color.g / 255)
   const b = linearChannel(color.b / 255)
@@ -30,19 +30,26 @@ function toOklab(hex: string): Triple {
   ]
 }
 
-/** The sRGB channels, 0–1, of an OKLCH color; outside that range when the screen cannot show it. */
-function toSrgb({ L, C, H }: Lch): Triple {
-  const a = C * Math.cos(H)
-  const b = C * Math.sin(H)
+/** The linear-light sRGB channels of an OKLab color; outside 0–1 when the screen cannot show it. */
+function toLinear(L: number, a: number, b: number): Triple {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
-  const gamma = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
   return [
-    gamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    gamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    gamma(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
   ]
+}
+
+const isShown = ([r, g, b]: Triple): boolean =>
+  Math.min(r, g, b) >= -GAMUT_SLACK && Math.max(r, g, b) <= 1 + GAMUT_SLACK
+
+/** One linear-light channel as two hex digits of its sRGB value. */
+function hexChannel(linear: number): string {
+  const v = Math.min(1, Math.max(0, linear))
+  const srgb = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055
+  return Math.round(srgb * 255).toString(16).padStart(2, '0')
 }
 
 export function toLch(hex: string): Lch {
@@ -53,22 +60,23 @@ export function toLch(hex: string): Lch {
 /** The `#rrggbb` at this lightness and hue, its chroma lowered only as far as sRGB needs. */
 export function fromLch(color: Lch): string {
   const L = Math.min(1, Math.max(0, color.L))
-  const shown = (rgb: Triple): boolean => rgb.every((v) => v >= -GAMUT_SLACK && v <= 1 + GAMUT_SLACK)
-  let rgb = toSrgb({ ...color, L })
-  if (!shown(rgb)) {
+  const cos = Math.cos(color.H)
+  const sin = Math.sin(color.H)
+  let rgb = toLinear(L, color.C * cos, color.C * sin)
+  if (!isShown(rgb)) {
     let low = 0
     let high = color.C
-    rgb = toSrgb({ L, C: 0, H: color.H })
+    rgb = toLinear(L, 0, 0)
     for (let step = 0; step < GAMUT_STEPS; step++) {
       const C = (low + high) / 2
-      const tried = toSrgb({ L, C, H: color.H })
-      if (shown(tried)) {
+      const tried = toLinear(L, C * cos, C * sin)
+      if (isShown(tried)) {
         low = C
         rgb = tried
       } else high = C
     }
   }
-  return `#${rgb.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('')}`
+  return `#${rgb.map(hexChannel).join('')}`
 }
 
 /** The OKLab distance of two colors: about 0.02 is just noticeable, above 0.1 is clearly different. */
