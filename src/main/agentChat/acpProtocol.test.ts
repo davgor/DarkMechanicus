@@ -239,7 +239,9 @@ describe('acp tools (tool_command, edit_file, image_result are synthetic)', () =
     update('completed', 'z'.repeat(9000))
     expect((long.items()[0] as { resultSummary: string }).resultSummary).toHaveLength(4000)
   })
+})
 
+describe('acp tool images', () => {
   it('lifts an image a tool returned to a blob and keeps it out of the item', () => {
     const h = harness()
     h.init()

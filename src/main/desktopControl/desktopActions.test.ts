@@ -74,7 +74,9 @@ describe('who may act', () => {
     expect(await r.send('b', named)).toMatchObject(refused('invalid_request'))
     expect(r.requests).toEqual([])
   })
+})
 
+describe('control that ends during an operation', () => {
   it('runs one action at a time, and refuses the waiting one once control has ended', async () => {
     const r = await rigged()
     let finish = (): void => {}
@@ -137,7 +139,9 @@ describe('what the helper is asked', () => {
     ] as const) expect(await r.send('a', operation)).toMatchObject(refused('outside_image'))
     expect(r.requests).toEqual(sent)
   })
+})
 
+describe('the last screenshot and the keyboard', () => {
   it('has no coordinates before the first screenshot of a turn of control', async () => {
     const r = await rigged()
     expect(await r.send('a', { op: 'computer_click', args: { x: 1, y: 1 } })).toMatchObject(refused('no_screenshot'))

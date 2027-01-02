@@ -33,72 +33,76 @@ interface FixtureState {
   bounds: { scaleFactor: number }
 }
 
-describe.skipIf(process.platform !== 'win32')('the real desktop helper', () => {
-  let scratch: string
-  let temp: string
-  let fixture: ChildProcess
-  let helper: DesktopHelper
-  let rig: Awaited<ReturnType<typeof desktopActionsRig>>
+const WINDOWS = process.platform === 'win32'
 
-  /** The fixture's record once `test` holds; the last one read when it never does, for the assertion to show. */
-  async function recorded(test: (state: FixtureState) => boolean, ms = 5000): Promise<FixtureState | null> {
-    const deadline = Date.now() + ms
-    for (;;) {
-      let state: FixtureState | null = null
-      // The fixture rewrites the file in place: a read can meet it missing or half written.
-      try { state = JSON.parse(readFileSync(join(scratch, 'state.json'), 'utf8')) as FixtureState } catch { /* Read again. */ }
-      if ((state !== null && test(state)) || Date.now() > deadline) return state
-      await new Promise((done) => setTimeout(done, 50))
-    }
+let scratch: string
+let temp: string
+let fixture: ChildProcess
+let helper: DesktopHelper
+let rig: Awaited<ReturnType<typeof desktopActionsRig>>
+
+/** The fixture's record once `test` holds; the last one read when it never does, for the assertion to show. */
+async function recorded(test: (state: FixtureState) => boolean, ms = 5000): Promise<FixtureState | null> {
+  const deadline = Date.now() + ms
+  for (;;) {
+    let state: FixtureState | null = null
+    // The fixture rewrites the file in place: a read can meet it missing or half written.
+    try { state = JSON.parse(readFileSync(join(scratch, 'state.json'), 'utf8')) as FixtureState } catch { /* Read again. */ }
+    if ((state !== null && test(state)) || Date.now() > deadline) return state
+    await new Promise((done) => setTimeout(done, 50))
   }
+}
 
-  async function run<Data>(operation: ComputerOperation): Promise<Data> {
-    const reply = await rig.send('a', operation)
-    expect(reply, JSON.stringify(operation)).toMatchObject({ ok: true })
-    return (reply as unknown as { data: Data }).data
+async function run<Data>(operation: ComputerOperation): Promise<Data> {
+  const reply = await rig.send('a', operation)
+  expect(reply, JSON.stringify(operation)).toMatchObject({ ok: true })
+  return (reply as unknown as { data: Data }).data
+}
+
+/** The middle of the named element, in pixels of a fresh screenshot of the fixture. */
+async function find(name: string): Promise<{ x: number; y: number }> {
+  const shot = await run<ComputerScreenshot>({ op: 'computer_screenshot', args: {} })
+  expect(shot.window?.title).toBe(TITLE)
+  const tree = await run<ComputerTree>({ op: 'computer_tree', args: {} })
+  const element = tree.elements.find((entry) => entry.name === name && entry.type !== 'Text')
+  expect(element, JSON.stringify(tree.elements)).toBeDefined()
+  return { x: element!.x + Math.floor(element!.width / 2), y: element!.y + Math.floor(element!.height / 2) }
+}
+
+beforeAll(async () => {
+  if (!WINDOWS) return
+  scratch = mkdtempSync(join(tmpdir(), 'dm-desktop-helper-'))
+  temp = join(scratch, 'temp')
+  mkdirSync(temp)
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+  fixture = spawn(createRequire(import.meta.url)('electron') as string, [
+    resolve('scripts/desktop-fixture.electron.cjs'), `--state=${join(scratch, 'state.json')}`, `--title=${TITLE}`, `--profile=${join(scratch, 'profile')}`, '--force-a11y'
+  ], { env, stdio: 'ignore' })
+  expect(await recorded((state) => state.ready, 40_000)).toMatchObject({ ready: true })
+  // Anything the helper wrote to a temporary file would be here.
+  vi.stubEnv('TEMP', temp)
+  vi.stubEnv('TMP', temp)
+  const started = performance.now()
+  helper = await startDesktopHelper()
+  console.log(`desktop helper ready in ${(performance.now() - started).toFixed(0)} ms`)
+  vi.unstubAllEnvs()
+  rig = await desktopActionsRig(helper)
+}, 75_000)
+
+afterAll(async () => {
+  if (!WINDOWS) return
+  await rig?.close()
+  await helper?.terminate()
+  if (fixture?.exitCode === null) {
+    const exited = once(fixture, 'exit')
+    fixture.kill()
+    await exited
   }
+  removeScratch(scratch)
+})
 
-  /** The middle of the named element, in pixels of a fresh screenshot of the fixture. */
-  async function find(name: string): Promise<{ x: number; y: number }> {
-    const shot = await run<ComputerScreenshot>({ op: 'computer_screenshot', args: {} })
-    expect(shot.window?.title).toBe(TITLE)
-    const tree = await run<ComputerTree>({ op: 'computer_tree', args: {} })
-    const element = tree.elements.find((entry) => entry.name === name && entry.type !== 'Text')
-    expect(element, JSON.stringify(tree.elements)).toBeDefined()
-    return { x: element!.x + Math.floor(element!.width / 2), y: element!.y + Math.floor(element!.height / 2) }
-  }
-
-  beforeAll(async () => {
-    scratch = mkdtempSync(join(tmpdir(), 'dm-desktop-helper-'))
-    temp = join(scratch, 'temp')
-    mkdirSync(temp)
-    const env = { ...process.env }
-    delete env.ELECTRON_RUN_AS_NODE
-    fixture = spawn(createRequire(import.meta.url)('electron') as string, [
-      resolve('scripts/desktop-fixture.electron.cjs'), `--state=${join(scratch, 'state.json')}`, `--title=${TITLE}`, `--profile=${join(scratch, 'profile')}`, '--force-a11y'
-    ], { env, stdio: 'ignore' })
-    expect(await recorded((state) => state.ready, 40_000)).toMatchObject({ ready: true })
-    // Anything the helper wrote to a temporary file would be here.
-    vi.stubEnv('TEMP', temp)
-    vi.stubEnv('TMP', temp)
-    const started = performance.now()
-    helper = await startDesktopHelper()
-    console.log(`desktop helper ready in ${(performance.now() - started).toFixed(0)} ms`)
-    vi.unstubAllEnvs()
-    rig = await desktopActionsRig(helper)
-  }, 75_000)
-
-  afterAll(async () => {
-    await rig?.close()
-    await helper?.terminate()
-    if (fixture?.exitCode === null) {
-      const exited = once(fixture, 'exit')
-      fixture.kill()
-      await exited
-    }
-    removeScratch(scratch)
-  })
-
+describe.skipIf(!WINDOWS)('the real desktop helper: screenshots and clicks', () => {
   it('clicks a point of a whole-desktop screenshot, which brings the window to the front', async () => {
     const request = vi.spyOn(helper, 'request')
     const shot = await run<ComputerScreenshot>({ op: 'computer_screenshot', args: { area: 'desktop' } })
@@ -124,7 +128,9 @@ describe.skipIf(process.platform !== 'win32')('the real desktop helper', () => {
     await run({ op: 'computer_click', args: button })
     expect(await recorded((state) => state.clicks === 2)).toMatchObject({ clicks: 2 })
   })
+})
 
+describe.skipIf(!WINDOWS)('the real desktop helper: keyboard, wheel and drag', () => {
   it('types text of any script, and presses a key combination and a key', async () => {
     await run({ op: 'computer_click', args: await find('Probe input') })
     await run({ op: 'computer_type', args: { text: 'replaced' } })
@@ -151,7 +157,9 @@ describe.skipIf(process.platform !== 'win32')('the real desktop helper', () => {
     expect(Math.abs((to.x - from.x) * scaleFactor - 200)).toBeLessThanOrEqual(2)
     expect(Math.abs((to.y - from.y) * scaleFactor - 10)).toBeLessThanOrEqual(2)
   })
+})
 
+describe.skipIf(!WINDOWS)('the real desktop helper: its end', () => {
   it('ends at once when terminated, in the middle of typing, and leaves no process and no image file', async () => {
     await run({ op: 'computer_click', args: await find('Probe input') })
     await run({ op: 'computer_key', args: { keys: 'ctrl+a' } })

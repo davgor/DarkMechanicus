@@ -64,7 +64,9 @@ describe('startDesktopHelper', () => {
     await expect(r.helper.request('key', { codes: [13] })).rejects.toMatchObject({ code: 'computer_off' })
     expect(r.sent().requests).toHaveLength(1)
   })
+})
 
+describe('a desktop helper that does not start', () => {
   it('fails the start with what the process said when it ends before it is ready', async () => {
     const fake = fakeProcess()
     const starting = expect(startDesktopHelper(() => fake.child)).rejects.toThrow('(exit 1): desktop helper setup failed: no assembly')
