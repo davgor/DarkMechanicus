@@ -621,14 +621,14 @@
   background: var(--accent);
 }
 
-/* Only the old figure and its bar dim: the words that explain them stay readable. The figure dims less, so that every
-   level keeps 4.5:1 on --panel (theme.contrast.test.ts). */
+/* Only the old figure and its bar dim: the words that explain them stay readable. In every theme the figure keeps 4.5:1
+   on --panel at each level, and the bar 3:1 on its track (theme.contrast.test.ts). */
 .usage-meter[data-stale] .usage-left {
-  opacity: 0.9;
+  opacity: 0.95;
 }
 
 .usage-meter[data-stale] .usage-track {
-  opacity: 0.75;
+  opacity: 0.85;
 }
 
 .usage-age {

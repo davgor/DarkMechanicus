@@ -134,6 +134,10 @@ export const PALETTE_CHECKS: readonly ContrastCheck[] = [
   { fg: '--tone-ok', bg: ['--panel'], min: BODY },
   { fg: '--accent', bg: ['--panel', '--accent-soft'], min: BODY },
   { fg: '--lens', bg: ['--sidebar'], min: BODY },
+  // Settings → Usage: a link under the pointer, a meter's reset over the page, and its bar on the track.
+  { fg: '--accent-hover', bg: ['--panel'], min: BODY },
+  { fg: '--ink', bg: ['--panel-3'], min: BODY },
+  ...['--tone-ok', '--accent'].map((fg) => ({ fg, bg: ['--panel-3'], min: NON_TEXT })),
   // Diff view: text and gutter on each line tint, and the code surface.
   ...['--ink', '--diff-gutter-ink'].flatMap((fg) => DIFF_SURFACES.map((surface) => ({ fg, bg: [surface], min: BODY }))),
   { fg: '--diff-add-ink', bg: ['--diff-add-bg'], min: BODY },

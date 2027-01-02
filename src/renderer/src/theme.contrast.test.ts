@@ -16,6 +16,7 @@ import {
   parseColor,
   type Rgba
 } from '../../shared/desktop/contrast'
+import { deriveTheme } from '../../shared/desktop/themeDerivation'
 
 const RENDERER_DIR = fileURLToPath(new URL('.', import.meta.url))
 const STYLES = readFileSync(join(RENDERER_DIR, 'styles.css'), 'utf8')
@@ -234,13 +235,20 @@ describe('the light theme over the Antics scene, and its ratios in the doc', () 
 })
 
 describe('an old allowance reading in Settings → Usage', () => {
-  it.each(['--st-failed', '--accent', '--ink'])('keeps its dimmed share left at 4.5:1 in %s', (token) => {
-    const css = readFileSync(join(RENDERER_DIR, 'settings', 'settings.css'), 'utf8')
-    const opacity = Number(/\.usage-meter\[data-stale\] \.usage-left \{\s*opacity: ([\d.]+);/.exec(css)?.[1])
-    const tokens = rootTokens(STYLES)
+  const css = readFileSync(join(RENDERER_DIR, 'settings', 'settings.css'), 'utf8')
+  const opacityOf = (part: string): number => Number(new RegExp(`\\.usage-meter\\[data-stale\\] \\.${part} \\{\\s*opacity: ([\\d.]+);`).exec(css)?.[1])
+  // An own theme's accent moves no further than 4.5:1, so it is the first to miss when it dims.
+  const own = deriveTheme({ base: 'light', colors: { background: '#ffffff', text: '#222222', accent: '#e0a040', primary: '#9e1419' } })
+
+  it.each([['Mechanicus', rootTokens(STYLES)], ['Light', light], ['an own theme', own.tokens]])('keeps its dimmed figure at 4.5:1 and its dimmed bar at 3:1 in %s', (_, tokens: Record<string, string>) => {
     const panel = color(tokens['--panel']!)
-    const ratio = contrastRatio(over({ ...color(tokens[token]!), a: opacity }, panel), panel)
-    expect(ratio).toBeGreaterThanOrEqual(4.5)
+    const dimmed = (token: string, part: string): Rgba => over({ ...color(tokens[token]!), a: opacityOf(part) }, panel)
+    for (const token of ['--st-failed', '--accent', '--ink']) {
+      expect(contrastRatio(dimmed(token, 'usage-left'), panel), token).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const token of ['--accent', '--tone-ok']) {
+      expect(contrastRatio(dimmed(token, 'usage-track'), dimmed('--panel-3', 'usage-track')), token).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 
@@ -281,7 +289,8 @@ describe('the contrast guard', () => {
     const withoutLens = Object.fromEntries(Object.entries(tokens).filter(([name]) => name !== '--lens'))
     expect(contrastFailures(withoutLens, PALETTE_CHECKS)).toEqual(['--lens on --sidebar: --lens is not a color token'])
     expect(contrastFailures({ ...tokens, '--tone-ok': 'var(--st-accepted)' }, PALETTE_CHECKS)).toEqual([
-      '--tone-ok on --panel: --tone-ok is not a color token'
+      '--tone-ok on --panel: --tone-ok is not a color token',
+      '--tone-ok on --panel-3: --tone-ok is not a color token'
     ])
     expect(contrastFailures({ ...tokens, '--sidebar': 'rgba(28, 24, 22, 0.5)' }, PALETTE_CHECKS)).toContain(
       '--lens on --sidebar: --sidebar is translucent; name the surface under it'

@@ -478,6 +478,10 @@ The ticket's pair is "on `--panel`". The other two columns are where the labels 
 | `--tone-ok` on `--panel` | 10.00 |
 | `--accent` on `--accent-soft` over `--panel` (search hit) | 5.49 |
 | `--lens` on `--sidebar` | 8.14 |
+| `--accent-hover` on `--panel` (link under the pointer) | 9.31 |
+| `--ink` on `--panel-3` (allowance reset) | 11.63 |
+| `--tone-ok` on `--panel-3` (allowance bar, min 3) | 8.49 |
+| `--accent` on `--panel-3` (allowance bar, min 3) | 5.95 |
 
 ### 5.6 Recommended checks
 
@@ -587,6 +591,10 @@ The light values of section 3 measured by the same method, as the guard computes
 | `--tone-ok` on `--panel` | 4.5 | 6.07 |
 | `--accent` on `--accent-soft` over `--panel` | 4.5 | 4.63 |
 | `--lens` on `--sidebar` | 4.5 | 5.12 |
+| `--accent-hover` on `--panel` | 4.5 | 7.76 |
+| `--ink` on `--panel-3` | 4.5 | 13.38 |
+| `--tone-ok` on `--panel-3` | 3 | 4.96 |
+| `--accent` on `--panel-3` | 3 | 4.58 |
 
 **Diff view**
 
