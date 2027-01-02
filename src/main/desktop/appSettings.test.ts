@@ -402,7 +402,9 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     expect(settings.appearance()).toEqual(GRADIENT)
     expect(logger.warn).toHaveBeenCalledTimes(1)
   })
+})
 
+describe('app settings: own themes as stored', () => {
   it('falls back to Mechanicus for an own theme that is not stored, and keeps the rest', () => {
     const stored = { ...GRADIENT, theme: 'own-gone', ownThemes: [PHOSPHOR], privateDetails: true }
     const { settings, logger } = appearanceRig(JSON.stringify(stored))

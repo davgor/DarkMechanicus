@@ -124,7 +124,9 @@ describe('ThemePicker: choosing a theme', () => {
     expect(ownProperties()).toEqual([])
     expect(root.dataset.theme).toBeUndefined()
   })
+})
 
+describe('ThemePicker: the arrows and a refused choice', () => {
   it('moves the pick and the focus with the arrows, around both ends, and leaves other keys alone', async () => {
     await mount({ ownThemes: [GREEN] })
     act(() => tile('Mechanicus').focus())
@@ -139,6 +141,25 @@ describe('ThemePicker: choosing a theme', () => {
     await press('a')
     expect(dm.settings.savedAppearance.map(({ theme }) => theme)).toEqual(['light', GREEN.id, 'mechanicus', GREEN.id, 'light'])
     expect(worn()).toEqual(['AaLight'])
+  })
+
+  it('takes no second pick while the first is being saved', async () => {
+    await mount()
+    let answer = (): void => undefined
+    const saved = dm.settings.setAppearance.bind(dm.settings)
+    const save = vi.spyOn(dm.settings, 'setAppearance').mockImplementation(async (next) => {
+      await new Promise<void>((done) => { answer = done })
+      return saved(next)
+    })
+    act(() => tile('Mechanicus').focus())
+    await press('ArrowRight')
+    expect(group().getAttribute('aria-busy')).toBe('true')
+    await press('ArrowRight')
+    await click(tile('Mechanicus'))
+    expect(save).toHaveBeenCalledTimes(1)
+    await perform(() => answer())
+    expect(root.dataset.theme).toBe('light')
+    expect(group().getAttribute('aria-busy')).toBe('false')
   })
 
   it('keeps the worn theme and says why when main refuses the choice or cannot be reached', async () => {
@@ -170,6 +191,20 @@ describe('ThemePicker: the first paint', () => {
     await mount()
     expect(root.dataset.appearance).toBeUndefined()
     expect(root.dataset.theme).toBeUndefined()
+  })
+})
+
+describe('ThemePicker: a window closed before main answers', () => {
+  it.each(['answers', 'fails'])('changes nothing on <html> when main then %s', async (outcome) => {
+    let settleRead = (): void => undefined
+    vi.spyOn(dm.settings, 'getAppearance').mockImplementationOnce(() => new Promise((done, fail) => {
+      settleRead = () => outcome === 'answers' ? done({ ok: true, data: { ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light' } }) : fail(new Error('gone'))
+    }))
+    await mount()
+    cleanup()
+    await perform(() => settleRead())
+    expect(root.dataset.theme).toBeUndefined()
+    expect(root.dataset.appearance).toBe('pending')
   })
 })
 
@@ -239,7 +274,9 @@ describe('ThemePicker: Make your own', () => {
     expect(dm.settings.appearance.ownThemes).toEqual([{ id: 'own-paper', name: 'Paper', base: 'light', colors: { ...seeds('light'), accent: '#2f7de0' } }])
     expect(root.dataset.theme).toBe('light')
   })
+})
 
+describe('ThemePicker: Make your own, refused, renamed or left', () => {
   it('warns of a fault before the save, and shows main\u2019s refusal without applying the theme', async () => {
     await mount({ theme: 'light' })
     await click(screen.getByRole('button', { name: 'Make your own' }))

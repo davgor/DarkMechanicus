@@ -153,9 +153,7 @@ function startDesktop(): void {
     const openMainWindow = followTheme(bridge.appearance)
     openMainWindowOnceLockSettles(bridge.lockSettled(), openMainWindow)
 
-    app.on('activate', () => {
-      onActivateCreateWindow(BrowserWindow.getAllWindows().length, openMainWindow)
-    })
+    app.on('activate', () => void onActivateCreateWindow(BrowserWindow.getAllWindows().length, openMainWindow))
   })
 
   app.on('window-all-closed', () => {

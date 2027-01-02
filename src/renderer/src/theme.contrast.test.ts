@@ -166,9 +166,10 @@ describe('the Mechanicus palette in styles.css', () => {
   })
 })
 
-describe('the light theme in styles.css', () => {
-  const light: Record<string, string> = { ...rootTokens(STYLES, LIGHT_BLOCK), ...ART_TOKENS }
+/** The light theme's tokens, with the extremes of the Antics art. */
+const light: Record<string, string> = { ...rootTokens(STYLES, LIGHT_BLOCK), ...ART_TOKENS }
 
+describe('the light theme in styles.css', () => {
   it('overrides every color token of the dark :root block, and no other', () => {
     expect(Object.keys(colorTokens(STYLES, LIGHT_BLOCK)).sort()).toEqual(Object.keys(colorTokens(STYLES)).sort())
   })
@@ -212,7 +213,9 @@ describe('the light theme in styles.css', () => {
     )
     expect(failures.filter((failure) => failure.includes('on --glass-bg-pane-antics over'))).toHaveLength(3)
   })
+})
 
+describe('the light theme over the Antics scene, and its ratios in the doc', () => {
   it('fails when the plate under text on the Antics scene is clear, as Mechanicus has it', () => {
     const failures = contrastFailures({ ...light, '--antics-plate': 'transparent' }, LIGHT_CHECKS)
     expect(failures).toHaveLength(5)

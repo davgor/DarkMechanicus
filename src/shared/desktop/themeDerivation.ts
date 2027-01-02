@@ -89,7 +89,7 @@ const checksByToken = (checks: readonly ContrastCheck[]): ReadonlyMap<string, re
 /** The pairs whose text or line is a token, by base; none for a surface or a tint. */
 const CHECKS_OF = { dark: checksByToken(OWN_THEME_CHECKS.dark), light: checksByToken(OWN_THEME_CHECKS.light) }
 /** The primary button's pairs are the same on both bases. */
-const PRIMARY_INK = CHECKS_OF.dark.get('--primary-ink') ?? []
+const PRIMARY_INK = OWN_THEME_CHECKS.dark.filter(({ fg }) => fg === '--primary-ink')
 const INK_ON_PRIMARY = PRIMARY_INK.filter(({ bg }) => bg[0] === '--primary')
 const INK_ON_PRIMARY_HOVER = PRIMARY_INK.filter(({ bg }) => bg[0] === '--primary-hover')
 

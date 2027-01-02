@@ -95,7 +95,9 @@ describe('deriveTheme: where the tokens come from', () => {
     expect(tokens['--term-red']).toBe(BASE_TOKENS.dark['--term-red'])
     expect(tokens['--danger']).toBe(BASE_TOKENS.dark['--danger'])
   })
+})
 
+describe('deriveTheme: what each base keeps', () => {
   it('keeps ANSI black and bright black dark on a dark base, so text on them reads, and both readable on a light one', () => {
     for (const seed of [PHOSPHOR, NEAR_BLACK, DIM]) {
       const { tokens } = deriveTheme(seed)
