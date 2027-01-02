@@ -96,8 +96,9 @@ const atRow = (dice: Dice, { rows }: Terminal): string => `\x1b[${1 + dice.below
 const atRowEnd = (dice: Dice, { rows, cols }: Terminal): string => `\x1b[${1 + dice.below(rows)};${Math.max(cols - dice.below(12), 1)}H`
 
 /**
- * Another size for the pane. The alternate screen keeps its height: xterm 6.0.0 loses rows of it when it is made
- * shorter with the cursor on its last row and then taller, and its own `print` then throws on a row that is not there.
+ * Another size for the pane. The alternate screen keeps its height: after changes of it xterm 6.0.0 was seen to hold
+ * fewer lines than the screen has rows (12 for 14), and its own `print` then throws on a row that is not there, with
+ * no covers on the terminal. `terminalCovers.test.ts` changes the alternate screen's height in a fixed order.
  */
 function resized(dice: Dice, terminal: Terminal): Step {
   const [cols, rows] = [20 + dice.below(41), 5 + dice.below(10)]
