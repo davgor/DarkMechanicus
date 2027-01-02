@@ -1,6 +1,6 @@
 /* The theme picker in Settings → Appearance. A tile's art and the form's preview set a theme's tokens on themselves, so
    every var() below them reads that theme; everything else here reads the worn one. */
-.theme-legend {
+.settings-group > .theme-legend {
   margin: 0;
   padding: 0;
 }
@@ -16,6 +16,10 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.theme-slot > .btn {
+  align-self: flex-start;
 }
 
 .theme-tile {

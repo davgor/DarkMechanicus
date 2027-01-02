@@ -314,10 +314,10 @@ describe('ThemePicker: an open chat terminal', () => {
 })
 
 describe('the Next theme command', () => {
-  const next = (): Promise<void> => perform(() => void fireEvent.keyDown(document.body, { key: 'F8', code: 'F8' }))
+  const next = (): Promise<void> => perform(() => void fireEvent.keyDown(document.body, { key: 'F8', code: 'F8', ctrlKey: true }))
 
   it('walks Mechanicus, Light and the own themes, and round again', async () => {
-    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8')] })
+    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8', { ctrl: true })] })
     await mount({ ownThemes: [GREEN] })
     for (let count = 0; count < 4; count++) await next()
     expect(dm.settings.savedAppearance.map(({ theme }) => theme)).toEqual(['light', GREEN.id, 'mechanicus', 'light'])
@@ -325,7 +325,7 @@ describe('the Next theme command', () => {
   })
 
   it('reports a refused save and keeps the theme', async () => {
-    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8')] })
+    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8', { ctrl: true })] })
     await mount()
     dm.settings.failures.push({ code: 'internal', message: 'The disk is full.' })
     await next()
