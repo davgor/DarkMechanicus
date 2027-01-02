@@ -121,6 +121,7 @@ import { agentDialogOptions, probeAgent, type AgentProbeDeps } from './agentProb
 import { inspectExecutable, runProcess } from './agentProbeNode'
 import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
+import { createUsageLedger, type UsageLedger } from '../usage/usageLedger'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
 import { importLegacyAgents } from './agentRegistryImport'
@@ -392,6 +393,8 @@ interface DesktopBridge {
   chats: { busy: () => boolean; dispose: () => Promise<void> }
   close: () => Promise<void>
   github: GithubBridge
+  /** The app-wide usage ledger: the one recorder of every token and cost row. */
+  usage: UsageLedger
   /** True while desktop control is on in this or any other Dark Mechanicus window: the IPC guard's lock (D §5.6). */
   locked: () => boolean
   /** Resolves once `locked` rests on a check; the guard waits for it before refusing a locked call at startup. */
@@ -1822,5 +1825,5 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
   const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, locked: lock.locked, lockSettled: lock.settled }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, usage: createUsageLedger({ db: appDb, log: logger }), locked: lock.locked, lockSettled: lock.settled }
 }
