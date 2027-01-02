@@ -342,9 +342,9 @@ describe('what an approval shows', () => {
 })
 
 describe('what an approval of an agy command shows', () => {
-  const ask = (rawInput: Json) => {
+  const ask = (rawInput: unknown, call: Json = {}) => {
     const h = READY()
-    h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 't', name: 'run_command', title: 'Tidy up', kind: 'execute', rawInput } } })
+    h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 't', name: 'run_command', title: 'Tidy up', kind: 'execute', rawInput, ...call } } })
     return (pendingEvents(h).at(-1)!.prompt as unknown) as { request: { kind: string; outsideSandbox: boolean; text: string; missing: number }; tool: { name: string; input: Json } }
   }
 
@@ -359,6 +359,21 @@ describe('what an approval of an agy command shows', () => {
     const CommandLine = `echo ${'z'.repeat(9000)} && git clean -fdx`, { request, tool } = ask({ CommandLine })
     expect(request).toEqual({ kind: 'command', outsideSandbox: false, text: `CommandLine: "${CommandLine}"`, missing: 0 })
     expect(tool.input.command).toHaveLength(1000)
+  })
+
+  it.each([
+    ['rm -rf /', '"rm -rf /"'], [['rm', '-rf', '/'], '["rm","-rf","/"]'], [0, '0'], [false, 'false'], ['', '""']
+  ])('shows an input that is not an object beside the title: %j', (rawInput, shown) => {
+    for (const call of [{ title: 'ls' }, { title: 'ls', kind: 'other', name: undefined }]) {
+      const { request, tool } = ask(rawInput, call)
+      expect(request).toMatchObject({ text: `title: "ls"\nrawInput: ${shown}`, missing: 0 })
+      expect(tool.input).toHaveProperty('rawInput')
+    }
+  })
+
+  it('shows an input that is not an object whole and masked', () => {
+    const { request } = ask(`${'z'.repeat(9000)} ${GRANT} && rm -rf /`, { title: 'ls' })
+    expect(request.text).toBe(`title: "ls"\nrawInput: "${'z'.repeat(9000)} [grant token masked] && rm -rf /"`)
   })
 
   it('masks a secret in every field', () => {

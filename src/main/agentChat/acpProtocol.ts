@@ -301,14 +301,21 @@ function mcpApproval(raw: JsonObject, mcp: NonNullable<ReturnType<typeof mcpCall
   const shown = own ? { name: mcp.tool, input, text: fieldLines(fields) } : { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole, text: fieldLines(raw) }
   return { kind: 'mcp', outsideSandbox: false, ...shown }
 }
+/** The input of a call to approve. One that is no object names no field, but the person still reads it. */
+function askedInput({ rawInput }: JsonObject): JsonObject {
+  return object(rawInput) ?? (rawInput === undefined || rawInput === null ? {} : { rawInput })
+}
+/** Whether the input itself says what the call does; one that names no command, or that is missing or no object, leaves that to the title. */
+function inputTells(call: JsonObject, name: string): boolean {
+  const raw = object(call.rawInput) ?? {}
+  return name === 'shell' ? Boolean(string(raw.CommandLine) || string(raw.command)) : Object.keys(raw).length > 0
+}
 /** What an approval shows: the tool, its input, and as `text` every field agy sent. */
 function approvalShape(call: JsonObject, state: AcpProtocolState): ApprovalShape {
-  const raw = object(call.rawInput) ?? {}, mcp = mcpCall(raw)
+  const raw = askedInput(call), mcp = mcpCall(raw)
   if (mcp) return mcpApproval(raw, mcp, mcp.server === state.session?.computerServer)
   const { name, input } = toolShape(call, state), asked = category(call, name)
-  // A call whose input names no command, or that has no input, says what it does in its title alone.
-  const told = name === 'shell' ? string(raw.CommandLine) || string(raw.command) : Object.keys(raw).length
-  const fields = told ? [raw] : [{ title: string(call.title) || name }, raw]
+  const fields = inputTells(call, name) ? [raw] : [{ title: string(call.title) || name }, raw]
   return { kind: asked === 'other' ? 'tool' : asked, name, input: { ...raw, ...input }, text: [...fields, ...diffs(call)].map(fieldLines).filter(Boolean).join('\n'),
     outsideSandbox: name === 'shell' && Boolean(raw.BypassSandbox) }
 }

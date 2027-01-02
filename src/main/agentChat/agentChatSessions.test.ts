@@ -3725,17 +3725,30 @@ describe('the computer server of a launch with control (DM-1249, DM-1414)', () =
   })
 })
 
+/** The screenshot turn with its permission request edited. */
+const edited = (edit: (params: { toolCall: Record<string, unknown>; options: unknown[] }) => void) => editedFixtures(directory => {
+  const file = join(directory, 'antigravity', 'image_result.out.jsonl')
+  writeFileSync(file, readFileSync(file, 'utf8').split('\n').map(line => {
+    if (!line.includes('session/request_permission')) return line
+    const request = JSON.parse(line)
+    edit(request.params)
+    return JSON.stringify(request)
+  }).join('\n'))
+})
+
 describe('a computer tool agy asks permission for: what decides it (DM-1249)', () => {
+  it('leaves an input that is not an object to the person, even one that spells out a computer call', async () => {
+    const text = JSON.stringify({ ServerName: COMPUTER_SERVER, ToolName: 'computer_screenshot', Arguments: {} })
+    const r = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => isComputerToolCall(rawInput, COMPUTER_SERVER) }, edited(params => { params.toolCall.rawInput = text }))
+    const chat = acpChat(r, { permissionMode: 'default' })
+    await r.sessions.start(chat, { computer })
+    await r.sessions.send(chat, { text: SCREENSHOT_TURN })
+    await eventually(() => r.sessions.snapshot(chat).pending !== null)
+    expect(answers(r)).toEqual([])
+    expect(r.sessions.snapshot(chat).pending).toMatchObject({ request: { text: expect.stringContaining(`rawInput: ${JSON.stringify(text.replace(COMPUTER_SERVER, 'dm_computer'))}`) } })
+  })
+
   it('asks desktop control about what the call carries, never its title, and refuses one with no allow-once option', async () => {
-    const edited = (edit: (params: { toolCall: Record<string, unknown>; options: unknown[] }) => void) => editedFixtures(directory => {
-      const file = join(directory, 'antigravity', 'image_result.out.jsonl')
-      writeFileSync(file, readFileSync(file, 'utf8').split('\n').map(line => {
-        if (!line.includes('session/request_permission')) return line
-        const request = JSON.parse(line)
-        edit(request.params)
-        return JSON.stringify(request)
-      }).join('\n'))
-    })
     const shell = { command: 'del /q C:\\' }, asked: unknown[] = []
     const titled = rig('antigravity', { desktopAllowsTool: ({ rawInput }) => { asked.push(rawInput); return false } }, edited(params => { params.toolCall.rawInput = shell }))
     const chat = acpChat(titled, { permissionMode: 'default' })
