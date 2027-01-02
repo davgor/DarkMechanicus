@@ -78,7 +78,7 @@ function seed(runs: CultRunDetail[], cult: CultView = cultView()): void {
 function page(openMember: { chatId: string } | null = null): JSX.Element {
   return (
     <ClockContext.Provider value={createManualClock(T0)}>
-      <CultPage cultId="cult_1" agentName="OMP" scheduler={new ManualScheduler()} openMember={openMember} />
+      <CultPage cultId="cult_1" agentName={(agent) => (agent === 'omp' ? 'OMP' : 'Antigravity')} scheduler={new ManualScheduler()} openMember={openMember} />
     </ClockContext.Provider>
   )
 }

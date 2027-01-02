@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { CultRunDetail } from '../../../shared/cults/cultApi'
-import type { CultView } from '../../../shared/cults/cult'
+import type { CultAgent, CultView } from '../../../shared/cults/cult'
 import type { Scheduler } from '../app/scheduler'
 import { CultChamber, type ChamberMember } from './chamber/CultChamber'
 import type { ChamberEvent } from './chamber/chamberState'
@@ -30,8 +30,8 @@ import './cultPage.css'
 
 interface CultPageProps {
   cultId: string
-  /** The display name of the agent the members run on (OMP's). */
-  agentName: string
+  /** The display name of the host a cult's members run on. */
+  agentName(agent: CultAgent): string
   scheduler: Scheduler
   /** The comms tab to open when the page shows a member's terminal asked for from elsewhere (the sidebar). */
   openMember?: { chatId: string } | null
@@ -164,7 +164,7 @@ function CultPageBody({ cult, runs, agentName, scheduler, openMember, onOpenEpic
             : <RunStage cult={cult} run={run} roster={roster} selected={selected} onSelect={setSelected} onWatch={watch} scheduler={scheduler} />}
         </div>
         <CultComms run={run ?? ended} jobHunt={cult.archetype === 'job_hunt'} watched={comms.watched} tab={comms.tab} onTab={comms.setTab} onCloseWatch={comms.close}
-          agentName={agentName} scheduler={scheduler} onOpenEpic={onOpenEpic} />
+          host={{ agent: cult.agent, name: agentName(cult.agent) }} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
       {pastOpen ? <PastRunsDrawer runs={runs.filter((candidate) => candidate.run.state === 'ended')} jobHunt={cult.archetype === 'job_hunt'} onClose={() => setPastOpen(false)} /> : null}
     </div>
