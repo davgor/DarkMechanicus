@@ -430,7 +430,7 @@ describe('acp sign-in (auth_required is synthetic)', () => {
   })
 })
 
-const started = () => {
+const openTurn = () => {
   const h = harness()
   h.init()
   h.feed({ jsonrpc: '2.0', id: 1, result: {} })
@@ -442,7 +442,7 @@ const sendChunk = (h: Harness, kind: string, text: string) => h.feed({ jsonrpc: 
 
 describe('acp secrets', () => {
   it.each([['grant token', GRANT], ['claim token', CLAIM]])('masks a %s split across two chunks in the deltas and the stored item', (_, secret) => {
-    const h = started()
+    const h = openTurn()
     sendChunk(h, 'agent_message_chunk', `use ${secret.slice(0, 11)}`)
     sendChunk(h, 'agent_message_chunk', `${secret.slice(11)} now`)
     h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn' } })
@@ -455,7 +455,7 @@ describe('acp secrets', () => {
   })
 
   it('masks a token split across two thinking chunks', () => {
-    const h = started()
+    const h = openTurn()
     sendChunk(h, 'agent_thought_chunk', `a ${GRANT.slice(0, 9)}`)
     sendChunk(h, 'agent_thought_chunk', GRANT.slice(9))
     h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn' } })
@@ -463,7 +463,7 @@ describe('acp secrets', () => {
   })
 
   it('masks tokens in tool input and output', () => {
-    const h = started()
+    const h = openTurn()
     h.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'tool_call', toolCallId: 't', title: 'x', kind: 'execute', status: 'completed',
       rawInput: { command: `echo ${GRANT}` }, content: [{ type: 'content', content: { type: 'text', text: `out ${CLAIM}` } }] } } })
     expect(JSON.stringify(h.events)).not.toMatch(/dmg_a|at_01j/)
@@ -483,7 +483,7 @@ describe('acp offloaded images in a stream', () => {
     const splits = [...Array.from({ length: sent.length - 1 }, (_value, at) => [sent.slice(0, at + 1), sent.slice(at + 1)]), [...sent]]
     for (const kind of ['agent_message_chunk', 'agent_thought_chunk']) {
       for (const pieces of splits) {
-        const h = started()
+        const h = openTurn()
         for (const piece of pieces) sendChunk(h, kind, piece)
         h.feed({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn' } })
         const live = h.events.filter(event => event.type === 'delta').map(event => (event as { text: string }).text)
@@ -495,7 +495,7 @@ describe('acp offloaded images in a stream', () => {
   })
 
   it('streams a line with a path once the path cannot be an offloaded image any more', () => {
-    const h = started()
+    const h = openTurn()
     sendChunk(h, 'agent_message_chunk', 'Look in `/usr/local/bin` for it')
     // The last word may still become a path.
     expect(h.deltas('assistant:1')).toBe('Look in `/usr/local/bin` for ')
