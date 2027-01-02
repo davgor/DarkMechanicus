@@ -179,7 +179,7 @@ const advanced: RunBody = (event) => ({
   policy: event.payload.policy === 'auto' || event.payload.policy === 'human' ? event.payload.policy : null
 })
 
-/** The events of the run itself that a run timeline lists, keyed by event kind. */
+/** The events of the run itself, not of one attempt, that a run timeline lists, keyed by event kind. */
 export const RUN_BODIES: Readonly<Record<string, RunBody>> = {
   'run.queued': runChange('queued'),
   'run.started': runChange('started'),
@@ -193,5 +193,6 @@ export const RUN_BODIES: Readonly<Record<string, RunBody>> = {
   'run.revision_adopted': runChange('revision_adopted', adoptionOf),
   'report.submitted': reported,
   'checkpoint.approved': approved,
-  'checkpoint.advanced': advanced
+  'checkpoint.advanced': advanced,
+  'ticket.retries_exhausted': runChange('retries_exhausted', (event) => `${text(event.payload.key)} used all its attempts`)
 }
