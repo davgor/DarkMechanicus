@@ -43,10 +43,11 @@ export interface ChatWindow {
   webContents: { isDestroyed(): boolean; send(channel: string, ...args: unknown[]): void }
 }
 
-export function sendToWindows(windows: readonly ChatWindow[], channel: string, event: unknown): void {
+/** Sends a push to every open window; `event` is its one payload, absent for a push that carries none. */
+export function sendToWindows(windows: readonly ChatWindow[], channel: string, ...event: [event?: unknown]): void {
   for (const window of windows) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
-      window.webContents.send(channel, event)
+      window.webContents.send(channel, ...event)
     }
   }
 }

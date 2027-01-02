@@ -100,6 +100,11 @@ describe('DM-173 c1: cumulative updates count each token once', () => {
     expect(restarted.map((item) => item.total)).toEqual([100, 150, 40])
   })
 
+  it('a repeated app-server total adds nothing and a dropped one starts a new base (DM-1383)', () => {
+    const totals = [100, 100, 150, 40].map((value) => breakdownOf('codex_app_server', { inputTokens: value, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: value }))
+    expect(cumulativeDeltas(totals).map((item) => item.total)).toEqual([100, 0, 50, 40])
+  })
+
   it('unknown fields keep their latest value through running totals, not a sum', () => {
     const totals = [3, 5, 8].map((calls, index) =>
       breakdownOf('codex', { input_tokens: 100 * (index + 1), cached_input_tokens: 0, output_tokens: 10 * (index + 1), reasoning_output_tokens: 0, total_tokens: 110 * (index + 1), tool_calls: calls })

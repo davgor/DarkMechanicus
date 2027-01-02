@@ -662,3 +662,14 @@ it('answers one multiSelect question with several options and its own text, and 
   expect(answer(form, { fields: [{ fieldId: 'field_0', optionIds: ['text'] }, letters] } as never)).toEqual([])
   expect(answer(form, { fields: [{ fieldId: 'field_0', optionIds: ['option_0'] }, letters] } as never)).toHaveLength(1)
 })
+
+it('reads a rate_limit_event into an allowance reading, and does not count it as skipped', () => {
+  const REPORTED = '2026-11-01T10:00:00.000Z'
+  const line = JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.12, resetsAt: 1794261599 } })
+  const result = translateClaudeLine(line, createClaudeProtocolState(), REPORTED)
+  expect(result.allowances).toEqual([{
+    provider: 'claude', account: 'Account 1', source: 'claude_stream', status: 'ok', measuredAt: Date.parse(REPORTED),
+    windows: [{ id: 'anthropic:7d', label: 'Claude 7 Day', usedFraction: 0.12, resetsAt: 1794261599000, durationMs: 604800000, measuredAt: Date.parse(REPORTED) }]
+  }])
+  expect(result.state.skipped).toBe(0)
+})

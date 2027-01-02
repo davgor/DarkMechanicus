@@ -252,6 +252,10 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'settings:getAppearance': OPEN,
   'settings:setAppearance': OPEN,
 
+  'usage:summary': OPEN,
+  'usage:allowances': OPEN,
+  'usage:refreshAllowances': OPEN,
+
   'sourceCheckout:get': OPEN,
   'sourceCheckout:pick': OPEN,
   'sourceCheckout:associate': OPEN,

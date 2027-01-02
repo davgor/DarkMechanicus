@@ -365,7 +365,7 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
   it('defaults to Antics when nothing is stored (a profile from before the setting), without a warning', () => {
     const { settings, logger } = appearanceRig()
     expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'antics' })
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'antics', usageUnit: 'usd' })
     expect(logger.warn).not.toHaveBeenCalled()
   })
 
@@ -380,22 +380,34 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
 
   it('keeps a valid backdrop next to an unknown key from a later version', () => {
     const { settings, logger } = appearanceRig('{"version":1,"backdrop":"gradient","sky":"blue"}')
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient', usageUnit: 'usd' })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('defaults the usage unit to dollars for a value stored before it, keeping the backdrop and without a warning', () => {
+    const { settings, logger } = appearanceRig('{"version":1,"backdrop":"gradient"}')
+    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient', usageUnit: 'usd' })
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('keeps the valid one of the backdrop and the usage unit when the other is invalid', () => {
+    expect(appearanceRig('{"version":1,"backdrop":"gradient","usageUnit":"euro"}').settings.appearance()).toEqual({ version: 1, backdrop: 'gradient', usageUnit: 'usd' })
+    expect(appearanceRig('{"version":1,"backdrop":"video","usageUnit":"tokens"}').settings.appearance()).toEqual({ version: 1, backdrop: 'antics', usageUnit: 'tokens' })
   })
 })
 
 describe('app settings: saving the appearance', () => {
   it('round-trips a save, keeps it after the database is reopened and never asks to confirm', () => {
     const { dir, settings, confirm, storedAppearance, db } = appearanceRig()
-    expect(settings.setAppearance({ version: 1, backdrop: 'gradient' })).toEqual({ version: 1, backdrop: 'gradient' })
-    expect(settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    const chosen = { version: 1, backdrop: 'gradient', usageUnit: 'tokens' }
+    expect(settings.setAppearance(chosen)).toEqual(chosen)
+    expect(settings.appearance()).toEqual(chosen)
     expect(Object.isFrozen(settings.appearance())).toBe(true)
-    expect(JSON.parse(storedAppearance()!)).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(JSON.parse(storedAppearance()!)).toEqual(chosen)
     expect(confirm).not.toHaveBeenCalled()
     db.close()
     openDbs.splice(openDbs.indexOf(db), 1)
-    expect(appearanceRig(undefined, dir).settings.appearance()).toEqual({ version: 1, backdrop: 'gradient' })
+    expect(appearanceRig(undefined, dir).settings.appearance()).toEqual(chosen)
   })
 
   it('refuses an invalid shape strictly as invalid_input and changes nothing', () => {

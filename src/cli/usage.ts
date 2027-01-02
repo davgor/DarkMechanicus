@@ -14,12 +14,13 @@
  * usage metric as `missing` (`host_unavailable`) for the run and for every executing attempt that reported nothing,
  * so the gap reads as unavailable instead of unreported, and never as an estimate.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { DomainError } from '../core/errors'
 import { attributeHostUsage, type ThreadShare } from '../core/space/hostAttribution'
 import { withChildSessions } from '../core/space/hostChildren'
-import { detectHost, type HostTranscript, readAntigravityTranscript, readClaudeTranscript, readOmpTranscript, type TranscriptFile } from '../core/space/hostTranscripts'
+import { claudeSession, ompSession, readText, SETTLE_MS } from '../core/space/hostSessionFiles'
+import { detectHost, type HostTranscript, readAntigravityTranscript } from '../core/space/hostTranscripts'
 import { type HostSessions, parseHostSessions } from '../shared/agents/hostSessions'
 import type { CommandApi } from '../shared/domain/api'
 import { HOST_USAGE_SUPPORT, type HostUsageSupport } from '../shared/domain/hostUsage'
@@ -27,8 +28,6 @@ import { type MetricReport, USAGE_METRICS } from '../shared/domain/metrics'
 import { METRIC_DEFINITIONS } from '../shared/domain/space'
 import type { UsageMode } from './args'
 
-/** How long a thread must be quiet, with nothing running, before its last span (or Claude message) counts. */
-const SETTLE_MS = 15 * 60_000
 /** Activity intervals closer than this are one span (the host's own gap between a request and its tools). */
 const GAP_TOLERANCE_MS = 5_000
 const PER_CALL = 500
@@ -47,57 +46,6 @@ interface UsageReportView {
   /** Observation ids stored by this run of the command, and ids that were already stored (repeated deliveries). */
   created: number
   unchanged: number
-}
-
-function readText(path: string): string {
-  return readFileSync(path, 'utf8')
-}
-
-/** Every `.jsonl` file under `folder`, nested folders included (a subagent's own subagents). */
-function jsonlFiles(folder: string): TranscriptFile[] {
-  if (!existsSync(folder)) return []
-  return readdirSync(folder, { recursive: true, encoding: 'utf8' })
-    .filter((name) => name.toLowerCase().endsWith('.jsonl'))
-    .map((name) => ({ name: basename(name), text: readText(join(folder, name)) }))
-}
-
-/** Whether an OMP session file is a subagent's: its `session` header names the session that started it. */
-function isOmpSubagent(text: string): boolean {
-  for (const line of text.split(/\r?\n/, 20)) {
-    if (!line.includes('"session"')) continue
-    try {
-      const header: unknown = JSON.parse(line)
-      if (header !== null && typeof header === 'object' && 'type' in header && header.type === 'session') {
-        return 'parentSession' in header && typeof header.parentSession === 'string' && header.parentSession !== ''
-      }
-    } catch {
-      return false
-    }
-  }
-  return false
-}
-
-/**
- * An OMP session from any of its files. OMP keeps a session's subagent files in the folder named after the file of the
- * session that started them (`<parent>/<name>.jsonl`), so the main file is found by walking up that layout; the
- * absolute `parentSession` paths are not followed, so a session folder read where it was copied still reads whole.
- */
-function ompSession(path: string): HostTranscript {
-  let main = path
-  while (isOmpSubagent(readText(main)) && existsSync(`${dirname(main)}.jsonl`)) {
-    main = `${dirname(main)}.jsonl`
-  }
-  const folder = main.replace(/\.jsonl$/i, '')
-  const subagents = jsonlFiles(folder).filter((file) => detectHost(file.text) === 'omp')
-  return readOmpTranscript({ name: basename(main), text: readText(main) }, subagents)
-}
-
-/** A Claude Code session from its main file (or a subagent's, under `<session>/subagents/`). */
-function claudeSession(path: string, asOf: number): HostTranscript {
-  const inSubagents = basename(dirname(path)) === 'subagents'
-  const main = inSubagents ? `${dirname(dirname(path))}.jsonl` : path
-  const subagents = jsonlFiles(join(main.replace(/\.jsonl$/i, ''), 'subagents'))
-  return readClaudeTranscript({ name: basename(main), text: readText(main) }, subagents, { asOf, settleMs: SETTLE_MS })
 }
 
 interface Totals {
