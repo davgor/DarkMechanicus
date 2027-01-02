@@ -2,6 +2,8 @@
 
 import { createHash } from 'node:crypto'
 import { relative, win32 } from 'node:path'
+import { wornTheme, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
+import { BASE_TOKENS } from '../shared/desktop/baseTokens'
 
 /** Route legacy packaged MCP invocations before touching the desktop singleton or focus. */
 export function routeAppLaunch(entry: string | undefined, mcpEntry: string, actions: {
@@ -58,6 +60,12 @@ export function removeWindowMenuBar(platform: NodeJS.Platform, clearMenu: () => 
     return true
   }
   return false
+}
+
+/** The saved theme's `--bg`, which the window shows until the page paints; an own theme keeps its background color as picked. */
+export function windowBackground(appearance: AppearanceSettings): string {
+  const { base, own } = wornTheme(appearance)
+  return own?.colors.background ?? BASE_TOKENS[base]['--bg']
 }
 
 /**

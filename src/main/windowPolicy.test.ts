@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch } from './windowPolicy'
+import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch, windowBackground } from './windowPolicy'
+import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
+import { deriveTheme, type OwnTheme } from '../shared/desktop/themeDerivation'
 
 describe('loadRendererContent', () => {
   it('loads the dev-server URL when provided', () => {
@@ -106,6 +108,25 @@ describe('removeWindowMenuBar', () => {
     clears = 0
     expect(removeWindowMenuBar('linux', clearMenu)).toBe(true)
     expect(clears).toBe(1)
+  })
+})
+
+describe('windowBackground', () => {
+  const own: OwnTheme = {
+    id: 'own-forge-green', name: 'Forge green', base: 'dark', colors: { background: '#0b1a0b', text: '#33ff66', accent: '#33ff66', primary: '#2a8f3a' }
+  }
+  const wearing = (theme: string): AppearanceSettings => ({ ...DEFAULT_APPEARANCE_SETTINGS, theme, ownThemes: [own] })
+
+  it.each([
+    ['mechanicus', '#151211'],
+    ['light', '#f4f0e8'],
+    ['own-forge-green', '#0b1a0b']
+  ])('gives the window the background of %s before the page paints', (theme, background) => {
+    expect(windowBackground(wearing(theme))).toBe(background)
+  })
+
+  it('matches the --bg the page then paints for an own theme, so nothing shifts', () => {
+    expect(windowBackground(wearing(own.id))).toBe(deriveTheme(own).tokens['--bg'])
   })
 })
 

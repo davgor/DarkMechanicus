@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, shell, type IpcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, shell, type IpcMain } from 'electron'
 import { join } from 'node:path'
 import appIcon from '../../build/icon.png?asset'
 import { resolveHomeDir } from '../core/repo/storageMode'
 import { SKILLS } from '../mcp/skills'
+import { wornTheme, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
 import { initAutoUpdate, registerAutoUpdateHandlers } from './autoUpdate'
 import { registerShrineScheme } from './cults/shrineProtocol'
 import { registerAttachmentScheme } from './desktop/attachmentProtocol'
@@ -12,7 +13,7 @@ import { guardLockVerdict, type GuardLock } from './desktopControl/lockClassific
 import { guardIpc } from './ipcGuard'
 import { logger, setupGlobalErrorLogging } from './logger'
 import { disposeBeforeQuit } from './quitDisposal'
-import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch } from './windowPolicy'
+import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch, windowBackground } from './windowPolicy'
 
 /** The dev server in development (electron-vite sets it); otherwise the packaged page beside this bundle. */
 const rendererUrl = process.env['ELECTRON_RENDERER_URL']
@@ -28,14 +29,20 @@ function openLinkInBrowser(url: string): void {
   })
 }
 
-function createMainWindow(): BrowserWindow {
+/** Puts the theme on what the page does not paint: the native frame, dialogs and scrollbars, and each window's background. */
+function wearNatively(appearance: AppearanceSettings): void {
+  nativeTheme.themeSource = wornTheme(appearance).base
+  for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(windowBackground(appearance))
+}
+
+function createMainWindow(appearance: AppearanceSettings): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    // The theme's --bg (renderer styles.css), so nothing else shows before the page paints.
-    backgroundColor: '#151211',
+    // The saved theme's --bg, so nothing else shows before the page paints.
+    backgroundColor: windowBackground(appearance),
     title: 'Dark Mechanicus',
     icon: appIcon,
     webPreferences: {
@@ -68,9 +75,18 @@ function createMainWindow(): BrowserWindow {
   return mainWindow
 }
 
+/** Dresses the native side in the saved theme, now and after each save, and answers how to open a window in it. */
+function followTheme({ appearance, onAppearanceChange }: ReturnType<typeof startDesktopBridge>['appearance']): () => void {
+  wearNatively(appearance())
+  onAppearanceChange(wearNatively)
+  return () => {
+    createMainWindow(appearance())
+  }
+}
+
 /** Opens the first window once the desktop lock rests on the probe's first check, so no lock reader sees the unchecked moment. */
-function openMainWindowOnceLockSettles(lockSettled: Promise<void>): void {
-  void lockSettled.then(() => createMainWindow())
+function openMainWindowOnceLockSettles(lockSettled: Promise<void>, open: () => void): void {
+  void lockSettled.then(open)
 }
 
 function registerAppVersionHandler(ipc: Pick<IpcMain, 'handle'>): void {
@@ -134,10 +150,11 @@ function startDesktop(): void {
     removeWindowMenuBar(process.platform, () => {
       Menu.setApplicationMenu(null)
     })
-    openMainWindowOnceLockSettles(bridge.lockSettled())
+    const openMainWindow = followTheme(bridge.appearance)
+    openMainWindowOnceLockSettles(bridge.lockSettled(), openMainWindow)
 
     app.on('activate', () => {
-      onActivateCreateWindow(BrowserWindow.getAllWindows().length, createMainWindow)
+      onActivateCreateWindow(BrowserWindow.getAllWindows().length, openMainWindow)
     })
   })
 
