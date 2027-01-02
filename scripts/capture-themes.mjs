@@ -310,7 +310,15 @@ async function captureScreens(session) {
   await newChat(session, 'Check the build')
   await click(session, '.agent-chat-header button', 'Terminal')
   await shows(session, '.xterm canvas')
-  await until(() => inPage(session, () => document.querySelector('.chat-live-dot') !== null))
+  // xterm draws on a canvas, so main's copy of the screen tells when the CLI has printed its page and its last line.
+  await until(() => inPage(session, async () => {
+    const { path } = (await window.dm.listFolders())[0]
+    const chat = (await window.dm.chats.list(path)).data.find(({ surface }) => surface === 'terminal')
+    if (chat === undefined) return false
+    const attached = await window.dm.terminals.attach(path, chat.id)
+    attached.data?.terminal?.close()
+    return attached.data?.snapshot?.includes('fake-tui ready') === true
+  }))
   await captureThemes(session, 'terminal-chat')
 }
 
