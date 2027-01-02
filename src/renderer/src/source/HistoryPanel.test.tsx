@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileDiff } from '../../../shared/git/diff'
 import type { CommitSummary } from '../../../shared/git/history'
@@ -12,6 +12,8 @@ import { folderView } from '../__mocks__/fixtures'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
 import { ToastProvider } from '../app/toasts'
+import { covered, installHighlights } from '../privacy/__mocks__/fakeHighlights'
+import { setPrivateMode } from '../privacy/privateOnScreen'
 import { SourceControlView } from './SourceControlView'
 
 const FOLDER = '/work/alpha'
@@ -262,5 +264,31 @@ describe('a commit diff', () => {
     const table = screen.getByRole('table', { name: 'Diff of README.md' })
     expect(within(table).queryAllByRole('checkbox')).toHaveLength(0)
     expect(table.querySelectorAll('.diff-check, .diff-excluded')).toHaveLength(0)
+  })
+})
+
+describe('History with private details hidden', () => {
+  afterEach(() => {
+    act(() => setPrivateMode({ state: 'off' }))
+    vi.unstubAllGlobals()
+  })
+
+  it('draws the author as stand-ins, covers the email and a home path, and changes no text', async () => {
+    const highlights = installHighlights()
+    git.setState(FOLDER, repoState(FOLDER))
+    git.setHistory(FOLDER, [commit(1, { authorName: 'Sam', authorEmail: 'sam@ex.com', body: 'Moved /Users/sam/notes here' })])
+    await mount()
+    await openHistory()
+    fireEvent.click(screen.getByRole('button', { name: /^Commit number 1/ }))
+    await settle()
+    const panel = screen.getByRole('region', { name: 'Commit' })
+    const text = panel.textContent
+    expect(text).toContain('Sam <sam@ex.com>')
+    // The observer reads the stand-ins React draws before the next frame, so the test waits for it.
+    await act(async () => setPrivateMode({ state: 'on', context: { homeDir: '/Users/sam', userName: 'sam' } }))
+    const standIns = [...panel.querySelectorAll('.history-byline [data-private-stand-in]')].map((element) => element.getAttribute('data-private-stand-in'))
+    expect(standIns).toEqual(['User 1', 'Email 1'])
+    expect(covered(highlights)).toEqual(expect.arrayContaining(['sam@ex.com', '/Users/sam/notes']))
+    expect(panel.textContent).toBe(text)
   })
 })

@@ -12,7 +12,7 @@ import { FakeTerminals } from '../__mocks__/fakeTerminals'
 import { chatRecord } from '../__mocks__/fixtures'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import { settle } from '../__mocks__/settle'
-import { AppearanceProvider, useAppearance } from '../settings/appearance'
+import { AppearanceProvider, useAppearance, type AppearanceUpdate } from '../settings/appearance'
 import { SignInView } from './SignInView'
 import { TerminalPane } from './TerminalPane'
 
@@ -21,7 +21,7 @@ const REFUSED = { ok: false, error: { code: 'internal', message: 'no account' } 
 
 let settings: FakeSettings
 let kit: FakeTerminalKit
-let save: (next: AppearanceSettings) => Promise<CommandResult<AppearanceSettings>>
+let save: (update: AppearanceUpdate) => Promise<CommandResult<AppearanceSettings>>
 
 beforeEach(() => {
   const dm = new FakeDm()
@@ -51,7 +51,7 @@ async function show(terminal: JSX.Element): Promise<void> {
 
 const pane = (): JSX.Element => <TerminalPane folder="/a" chat={CHAT} agentName="Claude Code" kit={kit} scheduler={new ManualScheduler()} />
 const turn = async (privateDetails: boolean): Promise<void> => {
-  await act(() => save({ ...settings.appearance, privateDetails }))
+  await act(() => save((current) => ({ ...current, privateDetails })))
   await settle()
 }
 const current = (): unknown => kit.latest().privacy.at(-1)?.privacy

@@ -5,7 +5,11 @@ import type { StorageStatusView } from '../../../shared/domain/views'
 import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
 import { Menu } from '../components/Menu'
+import { ariaKeyShortcut, chordLabel } from '../../../shared/keyboard/chords'
+import { useCommandKeys, useKeymap } from '../keyboard/KeyboardProvider'
 import { useGithub } from '../github/GithubAccount'
+import { PrivateText } from '../privacy/PrivateText'
+import { isCovered, usePrivateVersion } from '../privacy/privateState'
 import { branchWarning, mcpFooterLine, storageFooterLine } from './footerStatus'
 
 interface SidebarFooterProps {
@@ -30,6 +34,7 @@ const GITHUB_APPLICATIONS_URL = 'https://github.com/settings/applications'
 function GithubLine(): JSX.Element | null {
   const { account, loaded, openSignIn, signOut } = useGithub()
   const [menuOpen, setMenuOpen] = useState(false)
+  usePrivateVersion()
   if (!loaded) {
     return null
   }
@@ -42,7 +47,9 @@ function GithubLine(): JSX.Element | null {
         </Button>
       ) : (
         <>
-          <span className="footer-text footer-grow" title={account.name ?? account.login}>{`@${account.login}`}</span>
+          <span className="footer-text footer-grow" title={isCovered(account.login, 'user') ? undefined : account.name ?? account.login}>
+            @<PrivateText kind="user">{account.login}</PrivateText>
+          </span>
           <Menu
             label="GitHub account"
             open={menuOpen}
@@ -92,18 +99,31 @@ export function SidebarFooter(props: SidebarFooterProps): JSX.Element {
           </Button>
         ) : null}
       </div>
-      <div className="footer-line">
-        <Icon name="settings" size={15} />
-        <button type="button" className="footer-link" aria-current={props.settingsOpen ? 'page' : undefined} onClick={props.onOpenSettings}>
-          Settings
-        </button>
-      </div>
+      <SettingsLink open={props.settingsOpen} onOpen={props.onOpenSettings} />
       <Notifications />
       <GithubLine />
       <BranchWarning warning={warning} props={props} />
       {props.children}
       </>}
     </footer>
+  )
+}
+
+/** The Settings link, with the installed keys of its command in its tooltip and for assistive technology. */
+function SettingsLink({ open, onOpen }: { open: boolean; onOpen(): void }): JSX.Element {
+  const { system } = useKeymap()
+  const keys = useCommandKeys('settings.open')
+  const hint = keys.length === 0 ? {} : {
+    title: `Settings (${keys.map((chord) => chordLabel(chord, system)).join(' or ')})`,
+    'aria-keyshortcuts': keys.map(ariaKeyShortcut).join(' ')
+  }
+  return (
+    <div className="footer-line">
+      <Icon name="settings" size={15} />
+      <button type="button" className="footer-link" aria-current={open ? 'page' : undefined} {...hint} onClick={onOpen}>
+        Settings
+      </button>
+    </div>
   )
 }
 

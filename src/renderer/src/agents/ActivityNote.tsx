@@ -61,5 +61,8 @@ export function ActivityNote({ name, activity }: ActivityNoteProps): JSX.Element
   if (activity.finding) {
     return <WorkingNote text="Choose the program in the file dialog…" />
   }
+  if (activity.connecting) {
+    return <WorkingNote text={`Connecting ${name}…`} />
+  }
   return activity.outcome === null ? null : <OutcomeNote outcome={activity.outcome} />
 }

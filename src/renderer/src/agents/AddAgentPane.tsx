@@ -20,7 +20,7 @@ interface AgentCardProps {
   connected: AgentView | undefined
 }
 
-function ConnectedLine({ agent }: { agent: AgentView }): JSX.Element {
+export function ConnectedLine({ agent }: { agent: AgentView }): JSX.Element {
   return (
     <p className="agent-card-state tone-ok">
       <Icon name="check" size={14} />
@@ -34,7 +34,7 @@ function ConnectedLine({ agent }: { agent: AgentView }): JSX.Element {
  * Sign in (so the person learns it here, not from a failed chat), an unknown one gives its reason and
  * Check again.
  */
-function SignInLine({ agent, status, onStatus }: { agent: AgentView; status: AgentAuthStatus | undefined; onStatus(status: AgentAuthStatus): void }): JSX.Element {
+export function SignInLine({ agent, status, onStatus }: { agent: AgentView; status: AgentAuthStatus | undefined; onStatus(status: AgentAuthStatus): void }): JSX.Element {
   const name = agent.displayName
   switch (status?.state) {
     case undefined:
@@ -59,7 +59,7 @@ function SignInLine({ agent, status, onStatus }: { agent: AgentView; status: Age
 }
 
 /** Find opens a native file dialog; Download (Update once connected) runs the vendor's installer after a confirmation, for a kind the app can download. */
-function CardActions({ kind, agents, connected }: AgentCardProps): JSX.Element {
+export function CardActions({ kind, agents, connected }: AgentCardProps): JSX.Element {
   const name = AGENT_DEFINITIONS[kind].displayName
   const activity = agents.activity(kind)
   return (
@@ -124,7 +124,7 @@ function CustomCliCard({ agents }: AddAgentPaneProps): JSX.Element {
 }
 
 /** OMP leads the built-in cards as the recommended agent; the rest keep their `AGENT_KINDS` order. */
-const CARD_KINDS: readonly BuiltInAgentKind[] = ['omp', ...AGENT_KINDS.filter((kind) => kind !== 'omp')]
+export const CARD_KINDS: readonly BuiltInAgentKind[] = ['omp', ...AGENT_KINDS.filter((kind) => kind !== 'omp')]
 
 /** Replaces the main pane when + is pressed: one card per supported agent to find or download, then the Custom CLI card. */
 export function AddAgentPane({ agents }: AddAgentPaneProps): JSX.Element {

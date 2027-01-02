@@ -29,6 +29,8 @@ type CsiParams = readonly (number | number[])[]
 
 /** What the kit uses of xterm's `Terminal`. */
 interface XtermTerminal extends CoveredTerminal {
+  /** What can change while the terminal is open. */
+  readonly options: Pick<ITerminalOptions, 'theme' | 'minimumContrastRatio'>
   loadAddon(addon: ITerminalAddon): void
   open(parent: HTMLElement): void
   write(data: string): void
@@ -170,6 +172,10 @@ function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeo
       fit.fit()
       return { cols: terminal.cols, rows: terminal.rows }
     },
+    setTheme: ({ theme, minimumContrast }) => {
+      terminal.options.minimumContrastRatio = minimumContrast
+      terminal.options.theme = theme
+    },
     focus: () => terminal.focus(),
     setPrivate: (privacy) => covers.setPrivate(privacy),
     dispose: () => {
@@ -186,9 +192,10 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
     }
   }
   return {
-    create: (host, { theme, fontFamily, windowChord }) => {
+    create: (host, { theme, minimumContrast, fontFamily, windowChord }) => {
       const terminal = new parts.Terminal({
         theme,
+        minimumContrastRatio: minimumContrast,
         fontFamily,
         fontSize: FONT_SIZE,
         // The grapheme addon's Unicode version is proposed API.

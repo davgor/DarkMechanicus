@@ -1,0 +1,45 @@
+/* ---------- First-launch wizard ---------- */
+
+.first-launch {
+  gap: 24px;
+}
+
+.first-launch-step,
+.first-launch-forge {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.first-launch-forge {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.first-launch-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--ink-display);
+}
+
+.first-launch-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.first-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.first-launch-skip {
+  margin-left: auto;
+}

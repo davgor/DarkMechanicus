@@ -60,6 +60,8 @@ interface ShellDeps {
     untrack(path: string): Promise<void>
     reload(): Promise<void>
   }
+  /** A folder was just picked or cloned; told before it is selected. */
+  arrived(folder: TrackedFolderView): void
   select(selection: Selection): void
   setFolderTab(folderPath: string, tab: 'source'): void
   /** Sets the request the screen opened next should take (a link from a chat), or forgets it (null). */
@@ -117,6 +119,8 @@ export interface ShellActions {
   openAddAgent(): void
   /** Opens the app Settings screen in place of the folder or epic view. */
   openSettings(): void
+  /** Opens the Settings screen scrolled to one section. */
+  openSettingsSection(section: string): void
   /** Opens one connected agent's page in place of the folder or epic view. */
   openAgent(id: AgentId): void
   /** Opens a cult's page in place of the folder or epic view; with a member, its comms pane shows that member's terminal. */
@@ -177,6 +181,10 @@ function showChat(deps: ShellDeps, path: string, chatId: string): void {
   deps.revealAgents(path)
 }
 
+function showSettings(deps: ShellDeps): void {
+  deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
+}
+
 /** Going anywhere the person chose forgets a request no screen has taken yet. */
 function selectionActions(deps: ShellDeps): SelectionActions {
   return {
@@ -219,7 +227,7 @@ function selectionActions(deps: ShellDeps): SelectionActions {
     },
     openSettings: () => {
       deps.land(null)
-      deps.select({ folderPath: deps.selectedPath, epicId: null, agentPane: { kind: 'settings' } })
+      showSettings(deps)
     },
     openCult: (cultId, memberChatId) => {
       deps.land(null)
@@ -229,7 +237,7 @@ function selectionActions(deps: ShellDeps): SelectionActions {
   }
 }
 
-type LinkActions = 'openTicket' | 'openThread' | 'openSourceFile' | 'openEpicScorecard' | 'openEpicAgent' | 'openEpicCheckpoint' | 'openTicketScorecard' | 'landed'
+type LinkActions = 'openTicket' | 'openThread' | 'openSourceFile' | 'openEpicScorecard' | 'openEpicAgent' | 'openEpicCheckpoint' | 'openTicketScorecard' | 'openSettingsSection' | 'landed'
 
 /** Links from one screen to another: the screen is opened, then asked for what the link points at. */
 function linkActions(deps: ShellDeps): Pick<ShellActions, LinkActions> {
@@ -264,6 +272,10 @@ function linkActions(deps: ShellDeps): Pick<ShellActions, LinkActions> {
       showEpic(deps, path, link.epicId)
       deps.land({ kind: 'ticketScorecard', ...link })
     },
+    openSettingsSection: (section) => {
+      showSettings(deps)
+      deps.land({ kind: 'settings', section })
+    },
     landed: () => deps.land(null)
   }
 }
@@ -274,12 +286,14 @@ function folderActions(deps: ShellDeps, selectFolder: (path: string) => void): P
       await guarded(deps, async () => {
         const { folder, added } = await deps.folders.pick(mode)
         if (folder === null) return
+        deps.arrived(folder)
         selectFolder(folder.path)
         if (!added) deps.toasts.push('info', `${folder.name} is already tracked.`)
       })
     },
     cloned: async (folder) => {
       await guarded(deps, () => deps.folders.reload())
+      deps.arrived(folder)
       selectFolder(folder.path)
     },
     untrack: async (path) => {

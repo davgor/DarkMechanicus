@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppHarness } from './__mocks__/appHarness'
+import { deferred } from './__mocks__/deferred'
 import { boardImport, boardOpenEpic, EPIC_A, folderView } from './__mocks__/fixtures'
 import { settle } from './__mocks__/settle'
 
@@ -56,6 +57,58 @@ describe('App first run', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }))
     await settle()
     expect(screen.getAllByRole('heading', { level: 1 })[0]?.textContent).toContain('new-service')
+  })
+})
+
+describe('App first run: the first-launch wizard', () => {
+  const wizard = (): HTMLElement | null => screen.queryByRole('heading', { name: 'Set up Dark Mechanicus' })
+  const welcome = (): HTMLElement | null => screen.queryByRole('heading', { name: 'Track a folder to get started' })
+
+  it('opens for a new profile, with no flash of the welcome view while the record loads', async () => {
+    h.dm.firstLaunch.state = 'pending'
+    const hold = deferred()
+    h.dm.firstLaunch.getHold = hold
+    h.mount()
+    await settle()
+    expect(screen.getByText('Loading folders…')).toBeTruthy()
+    expect(welcome()).toBeNull()
+    hold.resolve()
+    await settle()
+    expect(wizard()).toBeTruthy()
+    expect(welcome()).toBeNull()
+  })
+
+  it('never opens for an existing profile, not even while the record loads', async () => {
+    h.dm.folders = [ready]
+    h.dm.firstLaunch.state = 'skipped'
+    const hold = deferred()
+    h.dm.firstLaunch.getHold = hold
+    h.mount()
+    await settle()
+    expect(wizard()).toBeNull()
+    hold.resolve()
+    await settle()
+    expect(wizard()).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'new-service' })).toBeTruthy()
+    expect(h.dm.agentCallsOf('detectAgents')).toEqual([])
+    expect(h.dm.firstLaunch.finished).toEqual([])
+  })
+
+  it('falls back to the welcome view and says why when the record cannot be read', async () => {
+    h.dm.firstLaunch.failure = { code: 'internal', message: 'record unreadable' }
+    h.mount()
+    await settle()
+    expect(wizard()).toBeNull()
+    expect(welcome()).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('record unreadable')
+  })
+
+  it('falls back to the welcome view when the read is rejected', async () => {
+    h.dm.firstLaunch.get = () => Promise.reject(new Error('channel closed'))
+    h.mount()
+    await settle()
+    expect(welcome()).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('channel closed')
   })
 })
 

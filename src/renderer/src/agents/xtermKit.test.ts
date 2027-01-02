@@ -286,7 +286,21 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo', windowChord })
+const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, minimumContrast: 1, fontFamily: 'Menlo', windowChord })
+
+describe('xtermKit setTheme', () => {
+  it('gives the open terminal the new background, ANSI colors and contrast, without opening another', () => {
+    const view = create()
+    expect(terminals[0].options).toMatchObject({ theme: THEME, minimumContrastRatio: 1 })
+    const light = { background: '#faf7f1', foreground: '#1f1a16', red: '#b3261e', brightWhite: '#3d342c' }
+    view.setTheme({ theme: light, minimumContrast: 4.5 })
+    expect(terminals).toHaveLength(1)
+    expect(terminals[0].options).toMatchObject({ theme: light, minimumContrastRatio: 4.5, fontFamily: 'Menlo' })
+    expect(log).not.toContain('dispose terminal')
+    view.setTheme({ theme: THEME, minimumContrast: 1 })
+    expect(terminals[0].options).toMatchObject({ theme: THEME, minimumContrastRatio: 1 })
+  })
+})
 
 describe('xtermKit create', () => {
   it('opens a terminal in the host with the theme and face, the WebGL renderer loaded before open, and xterm’s styles inert', () => {
@@ -408,7 +422,7 @@ describe('xtermKit following the pane’s size', () => {
   function mount(): { pty: FakeTerminalHandle; scheduler: ManualScheduler; resizeHost(size: TerminalSize): void } {
     const pty = new FakeTerminalHandle()
     const scheduler = new ManualScheduler()
-    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, privacy: null, windowChord, onExit: () => undefined })
+    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, look: { theme: THEME, minimumContrast: 1 }, privacy: null, windowChord, onExit: () => undefined })
     return {
       pty,
       scheduler,

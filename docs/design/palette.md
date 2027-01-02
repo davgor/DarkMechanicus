@@ -208,6 +208,7 @@ The Agent surface's frosted panels. `--agent-backdrop` lays the two glows over `
 | `--glass-bg-strong` (new) | — | `rgba(21, 18, 17, 0.9)` | Near-solid reading surface: `--bg` at 90% |
 | `--glass-bg-pane` (new) | — | `rgba(21, 18, 17, 0.5)` | Transcript pane tint: `--bg` at 50% |
 | `--glass-bg-pane-antics` (new, DM-1079; DM-1174) | — | `rgba(21, 18, 17, 0.86)` | Transcript pane tint while Antics is on: `--bg` at 86%, the lowest alpha that keeps `--ink` and `--muted` at 4.5:1 by the blurred-display rule over every scene layer, actor atlas and the bubble fill (derivation in docs/antics/art-bible.md) |
+| `--antics-plate` (new, DM-1359) | — | `transparent` | Plate under text that stands on the Antics scene with no glass of its own: the to-do card, the chat's status detail, an answered prompt's line and the epic's terminal and no-agents notes. Light ink reads on the dark art, so it is clear here |
 | `--glass-edge` (new) | — | `rgba(242, 215, 174, 0.12)` | Glass 1 px light edge: `--ink-display` at 12% |
 | `--glow-brass` (new) | — | `rgba(214, 155, 74, 0.28)` | Backdrop glow: `--accent` at 28% |
 | `--glow-crimson` (new) | — | `rgba(181, 26, 31, 0.3)` | Backdrop glow: `--primary` at 30% |
@@ -256,8 +257,8 @@ The light red of desktop control: the Skitarii chat header's "Desktop control on
 The light theme (`:root[data-theme='light']` in `styles.css`) overrides every color token above with the values below. The roles of section 2 and the rules of section 4 stay the same, and its contrast is held to the same pairs as the dark theme (section 5.7). The Mechanicus values above are unchanged.
 
 - **Danger keeps its polarity:** the destructive button is dark ink on a pale rose (`--danger`), beside the light-on-deep-crimson primary button. That rose is too pale to read as text on paper, so error text uses `--danger-text`.
-- **Antics:** the scene's art is the same in both themes, so the light pane tint (`--glass-bg-pane-antics`) and the light menu tint (`--glass-bg-strong`) are `--bg` at 94%, the lowest two-decimal alpha that keeps `--ink`, `--muted` and `--accent` at 4.5:1 even over solid black. The speech bubble (`--antics-bubble`) is warm paper.
-- **Chat terminals:** every ANSI color, white and bright white included, reads at 4.5:1 or more on the light `--code-bg`, because a CLI prints them as text on the terminal's own background.
+- **Antics:** the scene's art is the same in both themes, so the light pane tint (`--glass-bg-pane-antics`) and the light menu tint (`--glass-bg-strong`) are `--bg` at 94%, the lowest two-decimal alpha that keeps `--ink`, `--muted` and `--accent` at 4.5:1 even over solid black. The speech bubble (`--antics-bubble`) is warm paper. Text that Mechanicus leaves straight on the scene gets a plate in that pane tint (`--antics-plate`), because dark ink on the dark art does not read. The plate is held to every text color painted on it: `--ink`, `--ink-2` (the epic's no-agents note), `--muted`, `--accent`, `--danger-text` and `--st-failed`.
+- **Chat terminals:** every ANSI color, white and bright white included, reads at 4.5:1 or more on the light `--code-bg`, because a CLI prints them as text on the terminal's own background. So that text on a colored ANSI background reads too, a terminal on a light `--code-bg` lifts each cell's text to 4.5:1 against the cell it sits on (xterm's `minimumContrastRatio`). Dark themes, and a Skitarii chat in OMP's own colors, print every color as it is.
 - The Cult chamber and Shrine tokens keep one value in both themes: they light a scene or back a published page, and carry no text on an app surface.
 
 | Token | Light |
@@ -297,6 +298,7 @@ The light theme (`:root[data-theme='light']` in `styles.css`) overrides every co
 | `--glass-bg-strong` | `rgba(244, 240, 232, 0.94)` |
 | `--glass-bg-pane` | `rgba(244, 240, 232, 0.6)` |
 | `--glass-bg-pane-antics` | `rgba(244, 240, 232, 0.94)` |
+| `--antics-plate` | `rgba(244, 240, 232, 0.94)` |
 | `--glass-edge` | `rgba(90, 52, 16, 0.14)` |
 | `--glow-brass` | `rgba(138, 90, 26, 0.18)` |
 | `--glow-crimson` | `rgba(158, 20, 25, 0.12)` |
@@ -357,7 +359,8 @@ A person's own theme is four colors (background, text, accent, primary) on a dar
 - **Surfaces and lines** step from the background as far as the base's own do, in the background's hue. **Text greys** sit as far between background and text as the base's do. Titles (`--ink-display`) take the accent's hue.
 - **`--accent`, `--primary` and `--ring`** are the person's colors. The primary button stays light ink on a deep fill, so a pale primary darkens; the danger button keeps the opposite polarity.
 - **States, tones, diff tints and terminal colors** start at the base's values.
-- A token that misses a contrast pair moves in OKLCH lightness only, no further than it must, and the move is listed. An own theme is held to every pair of sections 5.1–5.5 and 5.7 on either base, so in a dark own theme ANSI black and bright black also read at 4.5:1.
+- A token that misses a contrast pair moves in OKLCH lightness only, no further than it must, and the move is listed. An own theme is held to every pair of sections 5.1–5.5 and 5.7, and to the pairs other checks hold the built-in themes to: the Antics panes and menus (and, on a light base, the text plates) over solid white as well as solid black; `--ink` and `--muted` on menus (`--glass-bg-strong`) where both backdrop glows overlap; `--role-techmarine` on every panel and on each glass tint over those glows, at 4.5:1; `--edge` and `--edge-waiting` on `--bg` and `--desktop-lock` on `--sidebar`, at 3:1.
+- A dark base is not held to two kinds of pair in 5.7, as Mechanicus is not. `--antics-plate` stays clear. `--term-black` and `--term-bright-black` keep the base's values instead of reading on `--code-bg`: a CLI also paints them as backgrounds, and lifting both to one grey hides the text on them.
 - A color that is the background again, or a background no text can read on, is a fault, and the theme is refused with the failing pair named.
 
 The base values live as data in `src/shared/desktop/baseTokens.ts`, which `theme.contrast.test.ts` holds equal to `styles.css`: a token change edits both, and this doc.
@@ -609,7 +612,7 @@ The light values of section 3 measured by the same method, as the guard computes
 | `--danger-text` on `--panel-2` | 4.5 | 6.05 |
 | `--danger-text` on `--sidebar` | 4.5 | 5.68 |
 
-**Antics panes, menus and bubble**
+**Antics panes, menus, text plates and bubble**
 
 | Pair | Min | Light |
 |---|---|---|
@@ -619,6 +622,12 @@ The light values of section 3 measured by the same method, as the guard computes
 | `--ink` on `--glass-bg-strong` over `--black-art` | 4.5 | 13.30 |
 | `--muted` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.72 |
 | `--accent` on `--glass-bg-strong` over `--black-art` | 4.5 | 4.55 |
+| `--ink` on `--antics-plate` over `--black-art` | 4.5 | 13.30 |
+| `--ink-2` on `--antics-plate` over `--black-art` | 4.5 | 9.38 |
+| `--muted` on `--antics-plate` over `--black-art` | 4.5 | 4.72 |
+| `--accent` on `--antics-plate` over `--black-art` | 4.5 | 4.55 |
+| `--danger-text` on `--antics-plate` over `--black-art` | 4.5 | 5.44 |
+| `--st-failed` on `--antics-plate` over `--black-art` | 4.5 | 5.01 |
 | `--ink` on `--antics-bubble` | 4.5 | 14.20 |
 | `--muted` on `--antics-bubble` | 4.5 | 5.04 |
 

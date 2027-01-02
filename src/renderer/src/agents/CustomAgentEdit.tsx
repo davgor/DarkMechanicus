@@ -4,7 +4,7 @@ import type { AgentView, CustomAgentUpdate } from '../../../shared/desktop/api'
 import { Button } from '../components/Button'
 import { Field } from '../components/Field'
 import { ActivityNote } from './ActivityNote'
-import { describeActivity } from './agentActivity'
+import { describeActivity, IDLE_ACTIVITY } from './agentActivity'
 import type { AgentOutcome } from './agentOutcomes'
 import { editOutcome } from './agentOutcomes'
 import { ArgumentRows, CUSTOM_NAME_MAX, cleanArgs } from './CustomAgentForm'
@@ -78,7 +78,7 @@ export function CustomAgentEdit(props: CustomAgentEditProps): JSX.Element {
         <span>Choose another executable</span>
         <span className="field-hint">A file dialog opens when you save.</span>
       </label>
-      <ActivityNote name={props.agent.displayName} activity={describeActivity({ finding: busy && form.repick, download: null, outcome: form.outcome })} />
+      <ActivityNote name={props.agent.displayName} activity={describeActivity({ ...IDLE_ACTIVITY, finding: busy && form.repick, outcome: form.outcome })} />
       <div className="button-row">
         <Button variant="primary" type="submit" busy={busy} disabled={draft.name.trim() === ''}>
           {review ? 'Confirm arguments' : 'Save'}

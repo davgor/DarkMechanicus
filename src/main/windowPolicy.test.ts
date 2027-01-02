@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { applyAppUserModelId, applyColorProfile, loadRendererContent, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch } from './windowPolicy'
+import { applyAppUserModelId, applyColorProfile, loadRendererContent, mainWindowBackgrounds, onActivateCreateWindow, onLastWindowClosed, removeWindowMenuBar, routeAppLaunch, windowBackground } from './windowPolicy'
+import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../shared/desktop/appearanceSettings'
+import { deriveTheme, type OwnTheme } from '../shared/desktop/themeDerivation'
 
 describe('loadRendererContent', () => {
   it('loads the dev-server URL when provided', () => {
@@ -109,6 +111,25 @@ describe('removeWindowMenuBar', () => {
   })
 })
 
+describe('windowBackground', () => {
+  const own: OwnTheme = {
+    id: 'own-forge-green', name: 'Forge green', base: 'dark', colors: { background: '#0b1a0b', text: '#33ff66', accent: '#33ff66', primary: '#2a8f3a' }
+  }
+  const wearing = (theme: string): AppearanceSettings => ({ ...DEFAULT_APPEARANCE_SETTINGS, theme, ownThemes: [own] })
+
+  it.each([
+    ['mechanicus', '#151211'],
+    ['light', '#f4f0e8'],
+    ['own-forge-green', '#0b1a0b']
+  ])('gives the window the background of %s before the page paints', (theme, background) => {
+    expect(windowBackground(wearing(theme))).toBe(background)
+  })
+
+  it('matches the --bg the page then paints for an own theme, so nothing shifts', () => {
+    expect(windowBackground(wearing(own.id))).toBe(deriveTheme(own).tokens['--bg'])
+  })
+})
+
 describe('applyColorProfile', () => {
   it('appends force-color-profile=srgb to the command line', () => {
     const switches: Array<[string, string | undefined]> = []
@@ -197,5 +218,40 @@ describe('applyAppUserModelId', () => {
       }
     }
     expect(set).toEqual([])
+  })
+})
+
+describe('mainWindowBackgrounds', () => {
+  const LIGHT: AppearanceSettings = { ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light' }
+  /** A window that records each background it is given. */
+  const fakeWindow = (): { colors: string[]; setBackgroundColor(color: string): void } => {
+    const colors: string[] = []
+    return { colors, setBackgroundColor: (color) => void colors.push(color) }
+  }
+
+  it('recolors every open main window and never a window that is not one, such as the desktop-control overlay', () => {
+    const windows = mainWindowBackgrounds()
+    const [first, second, overlay] = [fakeWindow(), fakeWindow(), fakeWindow()]
+    windows.wear(LIGHT)
+    windows.opened(first)
+    windows.wear(LIGHT)
+    expect([first.colors, overlay.colors]).toEqual([['#f4f0e8'], []])
+
+    windows.opened(second)
+    windows.wear(DEFAULT_APPEARANCE_SETTINGS)
+    expect([first.colors, second.colors, overlay.colors]).toEqual([['#f4f0e8', '#151211'], ['#151211'], []])
+  })
+
+  it('leaves a closed main window alone, and still never recolors the other window', () => {
+    const windows = mainWindowBackgrounds()
+    const [first, second, overlay] = [fakeWindow(), fakeWindow(), fakeWindow()]
+    windows.opened(first)
+    windows.opened(second)
+    windows.closed(first)
+    windows.wear(LIGHT)
+    expect([first.colors, second.colors, overlay.colors]).toEqual([[], ['#f4f0e8'], []])
+    windows.closed(second)
+    windows.wear(DEFAULT_APPEARANCE_SETTINGS)
+    expect([first.colors, second.colors, overlay.colors]).toEqual([[], ['#f4f0e8'], []])
   })
 })

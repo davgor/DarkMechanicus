@@ -13,7 +13,7 @@ const NEAR_WHITE: Seed = { base: 'light', colors: { background: '#fdfdfb', text:
 const DIM: Seed = { base: 'dark', colors: { background: '#1a1b26', text: '#4a5580', accent: '#8a3030', primary: '#30408a' } }
 
 const ratio = (a: string, b: string): number => contrastRatio(parseColor(a) as Rgba, parseColor(b) as Rgba)
-const failures = ({ tokens }: DerivedTheme): string[] => contrastFailures({ ...tokens, ...ART_TOKENS }, OWN_THEME_CHECKS)
+const failures = ({ base, tokens }: DerivedTheme): string[] => contrastFailures({ ...tokens, ...ART_TOKENS }, OWN_THEME_CHECKS[base])
 const withColors = (seed: Seed, colors: Partial<Seed['colors']>): Seed => ({ ...seed, colors: { ...seed.colors, ...colors } })
 const movedTokens = ({ moved }: DerivedTheme): ColorToken[] => moved.map(({ token }) => token)
 
@@ -40,7 +40,17 @@ describe('deriveTheme: every pair passes', () => {
   })
 
   it('holds an own theme to every pair the palette guard holds the built-in themes to', () => {
-    expect(OWN_THEME_CHECKS).toEqual(expect.arrayContaining([...PALETTE_CHECKS, ...LIGHT_CHECKS]))
+    expect(OWN_THEME_CHECKS.light).toEqual(expect.arrayContaining([...PALETTE_CHECKS, ...LIGHT_CHECKS]))
+  })
+
+  it('leaves out on a dark base only the text plates and ANSI black and bright black on the terminal background', () => {
+    const left = OWN_THEME_CHECKS.light.filter((check) => !OWN_THEME_CHECKS.dark.includes(check))
+    const terminal = left.filter(({ bg }) => !bg.includes('--antics-plate'))
+    expect(terminal).toEqual([
+      { fg: '--term-black', bg: ['--code-bg'], min: 4.5 },
+      { fg: '--term-bright-black', bg: ['--code-bg'], min: 4.5 }
+    ])
+    expect(left.length).toBeGreaterThan(terminal.length)
   })
 
   it.each([['dark', PHOSPHOR], ['light', NEAR_WHITE]] as const)('returns every color token the %s base declares, and no other', (base, seed) => {
@@ -85,6 +95,42 @@ describe('deriveTheme: where the tokens come from', () => {
     expect(tokens['--term-red']).toBe(BASE_TOKENS.dark['--term-red'])
     expect(tokens['--danger']).toBe(BASE_TOKENS.dark['--danger'])
   })
+})
+
+describe('deriveTheme: what each base keeps', () => {
+  it('keeps ANSI black and bright black dark on a dark base, so text on them reads, and both readable on a light one', () => {
+    for (const seed of [PHOSPHOR, NEAR_BLACK, DIM]) {
+      const { tokens } = deriveTheme(seed)
+      expect(tokens['--term-black']).toBe(BASE_TOKENS.dark['--term-black'])
+      expect(tokens['--term-bright-black']).toBe(BASE_TOKENS.dark['--term-bright-black'])
+      expect(ratio(tokens['--term-red'], tokens['--term-black'])).toBeGreaterThan(3)
+    }
+    const light = deriveTheme(NEAR_WHITE).tokens
+    for (const token of ['--term-black', '--term-bright-black'] as const) expect(ratio(light[token], light['--code-bg'])).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('leaves the Antics text plate clear on a dark base and fills it with the background at the pane tint on a light one', () => {
+    expect(parseColor(deriveTheme(NEAR_BLACK).tokens['--antics-plate'])?.a).toBe(0)
+    const light = deriveTheme(NEAR_WHITE).tokens
+    expect(light['--antics-plate']).toBe(light['--glass-bg-pane-antics'])
+    expect(parseColor(light['--antics-plate'])).toEqual({ ...parseColor(light['--bg']), a: 0.94 })
+  })
+
+  it('moves the secondary text of a light own theme until it reads on the text plate over the scene', () => {
+    const lilac = deriveTheme(withColors(NEAR_WHITE, { background: '#f7e9fa', text: '#435441' }))
+    const move = lilac.moved.find(({ token }) => token === '--ink-2')
+    const onPlate = OWN_THEME_CHECKS.light.filter(({ fg, bg }) => fg === '--ink-2' && bg.includes('--antics-plate'))
+    const onSurfaces = OWN_THEME_CHECKS.light.filter(({ fg, bg }) => fg === '--ink-2' && !bg.includes('--antics-plate'))
+    expect(onPlate.map(({ bg }) => bg[0])).toEqual(['--black-art', '--white-art'])
+    expect(move).toBeDefined()
+    // As first derived it read on every surface and missed only the plate over black art.
+    const unmoved = { ...lilac.tokens, ...ART_TOKENS, '--ink-2': move?.from ?? '' }
+    expect(contrastFailures(unmoved, onSurfaces)).toEqual([])
+    expect(contrastFailures(unmoved, onPlate)).toHaveLength(1)
+    expect(lilac.faults).toEqual([])
+    expect(failures(lilac)).toEqual([])
+    expect(OWN_THEME_CHECKS.dark.filter(({ bg }) => bg.includes('--antics-plate'))).toEqual([])
+  })
 
   it('keeps the primary button light ink on a deep fill and the danger button the opposite, and shows a hover', () => {
     for (const seed of [PHOSPHOR, NEAR_WHITE, withColors(NEAR_BLACK, { primary: '#ffe600' }), withColors(NEAR_WHITE, { primary: '#050505' })]) {
@@ -116,7 +162,7 @@ describe('deriveTheme: moves', () => {
     )
     const fromBase = (Object.keys(tokens) as ColorToken[]).filter((token) => /^--(st-|term-|tone-|diff-|attention|lens|danger|role-)/.test(token))
     const changed = fromBase.filter((token) => tokens[token] !== BASE_TOKENS.dark[token])
-    expect(changed).toContain('--term-bright-black')
+    expect(changed.length).toBeGreaterThan(0)
     expect(movedTokens(theme).filter((token) => fromBase.includes(token)).sort()).toEqual(changed.sort())
     for (const move of moved) {
       expect(move.to, move.token).toBe(tokens[move.token])
