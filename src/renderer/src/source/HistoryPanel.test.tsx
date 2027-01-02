@@ -284,7 +284,8 @@ describe('History with private details hidden', () => {
     const panel = screen.getByRole('region', { name: 'Commit' })
     const text = panel.textContent
     expect(text).toContain('Sam <sam@ex.com>')
-    act(() => setPrivateMode({ state: 'on', context: { homeDir: '/Users/sam', userName: 'sam' } }))
+    // The observer reads the stand-ins React draws before the next frame, so the test waits for it.
+    await act(async () => setPrivateMode({ state: 'on', context: { homeDir: '/Users/sam', userName: 'sam' } }))
     const standIns = [...panel.querySelectorAll('.history-byline [data-private-stand-in]')].map((element) => element.getAttribute('data-private-stand-in'))
     expect(standIns).toEqual(['User 1', 'Email 1'])
     expect(covered(highlights)).toEqual(expect.arrayContaining(['sam@ex.com', '/Users/sam/notes']))

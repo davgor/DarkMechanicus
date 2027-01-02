@@ -88,7 +88,7 @@ describe('private details that cannot be read', () => {
     vi.spyOn(h.dm.settings, 'getAppearance').mockResolvedValue({ ok: false, error: { code: 'internal', message: 'no' } })
     await start()
     expect(unread()).toBe(true)
-    expect(covered(highlights).join('|')).toContain('Folders')
+    expect(covered(highlights).join('|')).toContain('FOLDERS')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await settle()
     expect(unread()).toBe(true)
@@ -111,7 +111,7 @@ describe('private details whose owner cannot be read', () => {
     await settle()
     expect(unread()).toBe(false)
     expect(covered(highlights)).toContain('sam')
-    expect(covered(highlights).join('|')).not.toContain('Folders')
+    expect(covered(highlights).join('|')).not.toContain('FOLDERS')
   })
 
   it('can be turned off when the home folder cannot be read', async () => {

@@ -53,7 +53,7 @@ export function clearRevealed(): boolean {
   return true
 }
 
-export function subscribePrivate(listener: () => void): () => void {
+function subscribePrivate(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
