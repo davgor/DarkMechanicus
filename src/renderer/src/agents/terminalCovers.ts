@@ -2,6 +2,7 @@
  * Private-details mode in a terminal: covers the emails, keys, home paths and names on the visible rows with xterm
  * decorations, since xterm draws on a canvas that no DOM highlight reaches. The rendered screen is searched, never the
  * raw output, so a color change inside a detail hides nothing from the search, and a wrapped line is searched as one.
+ * Which rows are one line is read from the screen as well as from xterm's wrap flags: see EDGE_ROWS.
  *
  * Each sweep runs in a microtask after what changed the screen, so a detail is covered before the frame that would
  * have drawn it. A line that cannot be searched, or has no known person to search for, is covered whole.
@@ -34,13 +35,15 @@ interface DrawnCover {
   color: string
 }
 
-/** A row of a line that may be wrapped over several: its text is at `start` in the line's. */
+/** A row on or near the visible ones: its text is at `start` in the text of them all. */
 interface Row {
   line: number
   start: number
   text: string
-  /** The row above surely ended its own line, though this row is still flagged as its next. */
-  apart: boolean
+  /** Flagged as the next row of the line the row above is of. */
+  wrapped: boolean
+  /** The row above is full to its last cell, so it may go on in this row, whatever the flag says. */
+  joined: boolean
 }
 
 interface Range {
@@ -56,13 +59,15 @@ interface TerminalCovers {
 }
 
 /**
- * The rows near the visible ones that are searched from each row's edge. A row keeps its wrap flag when the CLI
- * overwrites it or the row above, so a full row above a detail may or may not be the start of its line: the screen
- * looks the same either way. So every run of up to this many rows of a line is searched by itself as well, which finds
- * any detail that lies within that many rows, whatever is left of the line around it: one that starts at a row's edge
- * may be EDGE_ROWS × columns long.
+ * How many rows a detail may take and still be found whatever the wrap flags say. xterm's flag proves nothing either
+ * way: a row keeps it when the CLI overwrites that row or the one above (set, though nothing wraps), and loses it when
+ * a line feed moves the cursor onto it (cleared, though the text still wraps). The screen looks the same each time. So
+ * besides every flagged line, each run of up to this many rows is searched by itself, as long as every row of it but
+ * the last is full to its last cell, which a wrap needs. That finds any detail that lies within EDGE_ROWS rows,
+ * whatever is left of other lines around it: up to EDGE_ROWS × columns characters (640 at 80 columns) when it starts at
+ * a row's edge. A longer detail is found only where the flags are right.
  */
-const EDGE_ROWS = 4
+const EDGE_ROWS = 8
 
 /**
  * Whether `above` surely ended its line: xterm fills a row to its last cell before it wraps, except before a wide
@@ -74,22 +79,28 @@ function endsLine(above: IBufferLine, below: IBufferLine, cell: IBufferCell): bo
   return below.getCell(0, cell)?.getWidth() !== 2
 }
 
-/**
- * The rows of the unwrapped line that `line` is a part of. Past the last row of a full buffer xterm answers its first
- * rows again, so the end of the buffer ends the line too.
- */
-function rowsAround(buffer: IBuffer, line: number): Row[] {
-  let first = line
+/** The lines from the first row of the line that `top` is a part of, or EDGE_ROWS - 1 rows above it, to as far below `bottom`. */
+function linesNear(buffer: IBuffer, top: number, bottom: number): Run {
+  let first = top
   while (first > 0 && buffer.getLine(first)?.isWrapped === true) first--
+  // Past the last row of a full buffer xterm answers its first rows again, so the end of the buffer ends a line too.
+  let end = bottom
+  while (end < buffer.length && buffer.getLine(end)?.isWrapped === true) end++
+  return [Math.min(first, Math.max(top - EDGE_ROWS + 1, 0)), Math.max(end, Math.min(bottom + EDGE_ROWS - 1, buffer.length)) - 1]
+}
+
+/** The rows that may hold a part of what the lines from `top` to before `bottom` show. */
+function rowsNear(buffer: IBuffer, top: number, bottom: number): Row[] {
+  const [first, last] = linesNear(buffer, top, bottom)
   const rows: Row[] = []
   const cell = buffer.getNullCell()
   let start = 0
   let above: IBufferLine | undefined
-  for (let at = first; at < buffer.length; at++) {
+  for (let at = first; at <= last; at++) {
     const cells = buffer.getLine(at)
-    if (at > first && cells?.isWrapped !== true) break
     const text = cells?.translateToString(true) ?? ''
-    rows.push({ line: at, start, text, apart: above !== undefined && cells !== undefined && endsLine(above, cells, cell) })
+    const below = above !== undefined && cells !== undefined
+    rows.push({ line: at, start, text, wrapped: below && cells.isWrapped, joined: below && !endsLine(above!, cells, cell) })
     start += text.length
     above = cells
   }
@@ -98,53 +109,57 @@ function rowsAround(buffer: IBuffer, line: number): Row[] {
 
 type Run = [first: number, last: number]
 
-/** The parts of a line's rows, by index, that no join known to be stale runs through. */
-function partsOf(rows: readonly Row[]): Run[] {
-  const parts: Run[] = []
+/** The longest runs of `rows`, by index, in which each row after the first `goesOn`. */
+function runsBy(rows: readonly Row[], goesOn: (row: Row) => boolean): Run[] {
+  const runs: Run[] = []
   let first = 0
   for (let at = 1; at <= rows.length; at++) {
-    if (at < rows.length && !rows[at]!.apart) continue
-    parts.push([first, at - 1])
+    if (at < rows.length && goesOn(rows[at]!)) continue
+    runs.push([first, at - 1])
     first = at
   }
-  return parts
+  return runs
 }
 
-/** The runs of up to EDGE_ROWS rows of the part `first` to `last` that hold a row from `shown.first` to `shown.last`. */
-function edgeRuns([first, last]: Run, shown: { first: number; last: number }): Run[] {
+/** The runs of up to EDGE_ROWS rows of the run `first` to `last` that hold a row from `shown[0]` to `shown[1]`. */
+function edgeRuns([first, last]: Run, shown: Run): Run[] {
   const runs: Run[] = []
-  for (let from = Math.max(first, shown.first - EDGE_ROWS + 1); from <= Math.min(last, shown.last); from++) {
+  for (let from = Math.max(first, shown[0] - EDGE_ROWS + 1); from <= Math.min(last, shown[1]); from++) {
     const end = Math.min(last, from + EDGE_ROWS - 1)
-    for (let to = Math.max(from, shown.first); to <= end; to++) runs.push([from, to])
+    for (let to = Math.max(from, shown[0]); to <= end; to++) runs.push([from, to])
   }
   return runs
 }
 
 /**
- * The runs of a line's rows to search, by index: the whole line, each part of it between stale joins that shows on the
- * lines from `top` to before `bottom`, and the short runs of those parts from each row's edge.
+ * The runs of `rows` to search, by index, each of which holds a row from `shown[0]` to `shown[1]`: the flagged lines,
+ * their parts between the rows that surely ended a line, and the short runs of rows that are full to their last cell.
  */
-function runsOf(rows: readonly Row[], top: number, bottom: number): Run[] {
-  const shown = { first: Math.max(top - rows[0]!.line, 0), last: Math.min(bottom - 1 - rows[0]!.line, rows.length - 1) }
-  const runs = new Map<string, Run>([['0 ' + (rows.length - 1), [0, rows.length - 1]]])
-  for (const part of partsOf(rows)) {
-    if (part[1] < shown.first || part[0] > shown.last) continue
-    for (const run of [part, ...edgeRuns(part, shown)]) runs.set(run.join(' '), run)
+function runsOf(rows: readonly Row[], shown: Run): Run[] {
+  const lines = runsBy(rows, (row) => row.wrapped)
+  const parts = runsBy(rows, (row) => row.wrapped && row.joined)
+  const short = runsBy(rows, (row) => row.joined).flatMap((run) => edgeRuns(run, shown))
+  const runs = new Map<number, Run>()
+  for (const run of [...lines, ...parts, ...short]) {
+    if (run[1] >= shown[0] && run[0] <= shown[1]) runs.set(run[0] * rows.length + run[1], run)
   }
   return [...runs.values()]
 }
 
-/** `ranges` in order, with those that overlap or touch as one, so that a cell has one cover. */
-function merged(ranges: Range[]): Range[] {
+/**
+ * `ranges` in order, with those that overlap as one, so that a cell has one cover. Those that touch are one too, but
+ * for where `apart` has their place: there the text of a row that ended its line meets the next row's.
+ */
+function merged(ranges: Range[], apart: ReadonlySet<number>): Range[] {
   const all: Range[] = []
   for (const range of ranges.sort((a, b) => a.start - b.start)) {
     const last = all.at(-1)
-    if (last !== undefined && range.start <= last.end) last.end = Math.max(last.end, range.end)
-    else all.push({ ...range })
+    if (last !== undefined && (range.start < last.end || (range.start === last.end && !apart.has(range.start)))) {
+      last.end = Math.max(last.end, range.end)
+    } else all.push({ ...range })
   }
   return all
 }
-
 
 /** The cells that show `range` of a row's text: a wide character takes two, a combined one holds several code units. */
 function cellsOf(buffer: IBuffer, line: number, range: Range): Pick<Cover, 'x' | 'width'> {
@@ -173,7 +188,7 @@ function privateRanges(text: string, privacy: Exclude<TerminalPrivacy, null>): r
   }
 }
 
-/** The parts of `rows` between lines `top` and `bottom` that show `range` of their line. */
+/** The parts of `rows` between lines `top` and `bottom` that show `range` of their joined text. */
 function coversOf(buffer: IBuffer, rows: readonly Row[], range: Range, view: { top: number; bottom: number; words: string }): Cover[] {
   const covers: Cover[] = []
   for (const { line, start, text } of rows) {
@@ -234,38 +249,34 @@ class Covers {
     for (const cover of missing.values()) this.drawn.push(draw(this.terminal, cover, color))
   }
 
-  /** What to cover in the line of `rows`, at its joined text's positions, searching each text once. */
-  private rangesIn(rows: readonly Row[], text: string, view: { top: number; bottom: number; privacy: Exclude<TerminalPrivacy, null>; found: Map<string, readonly Range[]> }): Range[] {
+  /** What to cover in `rows`, at the places of their joined `text`, searching each text once. */
+  private rangesIn(rows: readonly Row[], text: string, view: { shown: Run; privacy: Exclude<TerminalPrivacy, null> }): Range[] {
+    const found = new Map<string, readonly Range[]>()
     const finds: Range[] = []
-    for (const [first, last] of runsOf(rows, view.top, view.bottom)) {
+    for (const [first, last] of runsOf(rows, view.shown)) {
       const from = rows[first]!.start
       const part = text.slice(from, rows[last]!.start + rows[last]!.text.length)
-      const ranges = view.found.get(part) ?? this.found.get(part) ?? privateRanges(part, view.privacy)
-      view.found.set(part, ranges)
+      const ranges = found.get(part) ?? this.found.get(part) ?? privateRanges(part, view.privacy)
+      found.set(part, ranges)
       for (const { start, end } of ranges) finds.push({ start: start + from, end: end + from })
     }
-    return merged(finds)
+    this.found = found
+    return merged(finds, new Set(rows.filter((row) => !row.joined).map((row) => row.start)))
   }
-
   private find(privacy: Exclude<TerminalPrivacy, null>): Cover[] {
     const buffer = this.terminal.buffer.active
     const top = buffer.viewportY
     const bottom = Math.min(top + this.terminal.rows, buffer.length)
-    const found = new Map<string, readonly Range[]>()
+    const rows = rowsNear(buffer, top, bottom)
+    const text = rows.map((row) => row.text).join('')
     const covers: Cover[] = []
     this.revealedShown = false
-    for (let line = top; line < bottom; ) {
-      const rows = rowsAround(buffer, line)
-      const text = rows.map((row) => row.text).join('')
-      for (const range of this.rangesIn(rows, text, { top, bottom, privacy, found })) {
-        const words = text.slice(range.start, range.end)
-        const parts = coversOf(buffer, rows, range, { top, bottom, words })
-        if (!this.revealed.has(words)) covers.push(...parts)
-        else if (parts.length > 0) this.revealedShown = true
-      }
-      line = rows.at(-1)!.line + 1
+    for (const range of this.rangesIn(rows, text, { shown: [top - rows[0]!.line, bottom - 1 - rows[0]!.line], privacy })) {
+      const words = text.slice(range.start, range.end)
+      const parts = coversOf(buffer, rows, range, { top, bottom, words })
+      if (!this.revealed.has(words)) covers.push(...parts)
+      else if (parts.length > 0) this.revealedShown = true
     }
-    this.found = found
     return covers
   }
 

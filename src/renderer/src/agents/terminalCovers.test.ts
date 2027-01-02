@@ -290,3 +290,52 @@ describe.each(SCREENS)('terminal covers in xterm on the %s screen, below a row w
     expect(held(terminal)).toHaveLength(2)
   })
 })
+
+/** The key wrapped from column 31 of the first row, and then a line feed from that row, which clears the flag below. */
+const SPLIT = '\x1b[1;1H\n'
+
+describe.each(SCREENS)('terminal covers in xterm on the %s screen, above a row whose wrap flag a line feed cleared', (_screen, enter) => {
+  it('covers a key that wraps onto a row no longer flagged, each cell once', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(30)} ${KEY}${SPLIT}`)
+    expect(flags(terminal, 2)).toEqual([false, false])
+    expect([wrong(terminal, 0, 31, 9), wrong(terminal, 1, 0, 19)]).toEqual([[], []])
+    expect(held(terminal)).toHaveLength(2)
+  })
+
+  it('covers a user name and a full name split over two rows the same way', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(38)} sam${SPLIT}\r\n\r\n${'y'.repeat(34)} Sam Vimes\x1b[4;1H\n`)
+    expect(flags(terminal, 5)).toEqual([false, false, false, false, false])
+    expect([wrong(terminal, 0, 39, 1), wrong(terminal, 1, 0, 2)]).toEqual([[], []])
+    expect([wrong(terminal, 3, 35, 5), wrong(terminal, 4, 0, 4)]).toEqual([[], []])
+    expect(held(terminal)).toHaveLength(4)
+  })
+
+  it('covers a key whose row above ends before a wide character that did not fit', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(30)} abcdefgh名@ex.com${SPLIT}`)
+    expect(flags(terminal, 2)).toEqual([false, false])
+    expect(terminal.buffer.active.getLine(0)!.getCell(39)!.getChars()).toBe('')
+    expect([wrong(terminal, 0, 31, 8), wrong(terminal, 1, 0, 8)]).toEqual([[], []])
+  })
+
+  it('covers nothing of two full rows of ordinary words, and a key in one of them alone', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    const boxed = (words: string): string => `| ${words.padEnd(36)} |`
+    await print(terminal, `${enter}${boxed('status of the build: it passed')}\r\n${boxed('made by a person, then reviewed')}`)
+    expect(flags(terminal, 2)).toEqual([false, false])
+    expect(held(terminal)).toEqual([])
+    await print(terminal, `\r\n${boxed(`key ${KEY}`)}\r\n${boxed('nothing else to hide in here')}`)
+    expect(wrong(terminal, 2, 6, KEY.length)).toEqual([])
+    expect(held(terminal)).toHaveLength(1)
+  })
+
+  it('covers a key that takes eight rows, whatever the flags say', async () => {
+    const terminal = open({ cols: 40, rows: 12 })
+    const long = `ghp_${'a1B2c3D4e5'.repeat(31)}`
+    await print(terminal, `${enter}${'x'.repeat(6)} ${long}\x1b[1;1H\n\n\n\n\n\n\n`)
+    expect(flags(terminal, 8)).toEqual(Array.from({ length: 8 }, () => false))
+    expect(Array.from({ length: 8 }, (_, line) => wrong(terminal, line, line === 0 ? 7 : 0, line === 0 ? 33 : line === 7 ? 1 : 40))).toEqual(Array.from({ length: 8 }, () => []))
+  })
+})

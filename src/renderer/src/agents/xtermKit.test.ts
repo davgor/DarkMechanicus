@@ -858,3 +858,43 @@ describe('xtermKit clicks on private details', () => {
     expect(covered()).toEqual([[0, 0, 8]])
   })
 })
+
+describe('xtermKit private details on rows whose wrap flags are wrong', () => {
+  const KEY = `ghp_${'a1B2c3D4'.repeat(3)}`
+  /** The key wraps at column 40; the line feed from the first row then clears the flag of the second. */
+  const SPLIT_KEY = `\x1b[H${'x'.repeat(30)} ${KEY}\x1b[1;1H\n`
+
+  it('reveals a key on both of its rows at one click, keeps it revealed as it is redrawn, and Esc hides both', async () => {
+    openPrivate({ cols: 40, rows: 10 })
+    await print(SPLIT_KEY)
+    expect(terminals[0]!.buffer.active.getLine(1)!.isWrapped).toBe(false)
+    expect(covered()).toEqual([[0, 31, 9], [1, 0, 19]])
+    expect(press(3, 1)).toBe(false)
+    expect(covered()).toEqual([])
+    await print(SPLIT_KEY)
+    expect(covered()).toEqual([])
+
+    expect(key('Escape')).toBe(false)
+    expect(covered()).toEqual([[0, 31, 9], [1, 0, 19]])
+    expect(terminals[0]!.inputs).toEqual([])
+    await print(SPLIT_KEY)
+    expect(covered()).toEqual([[0, 31, 9], [1, 0, 19]])
+    expect(key('Escape')).toBe(true)
+  })
+
+  it('covers what two searches found as one: a click on either row reveals all of it, and Esc hides it', async () => {
+    openPrivate({ cols: 40, rows: 10 })
+    // The second row keeps its flag: with the row above it reads `bobsam@ex.com`, on its own `sam@ex.com`.
+    const drawn = `\x1b[H${'x'.repeat(60)}\x1b[1;1H${'='.repeat(37)}bob\x1b[2;1Hsam@ex.com\x1b[K`
+    await print(drawn)
+    expect(terminals[0]!.buffer.active.getLine(1)!.isWrapped).toBe(true)
+    expect(covered()).toEqual([[0, 37, 3], [1, 0, 10]])
+    expect(press(8, 1)).toBe(false)
+    expect(covered()).toEqual([])
+    await print(drawn)
+    expect(covered()).toEqual([])
+    expect(key('Escape')).toBe(false)
+    expect(covered()).toEqual([[0, 37, 3], [1, 0, 10]])
+    expect(terminals[0]!.inputs).toEqual([])
+  })
+})
