@@ -8,6 +8,8 @@ import { findPrivateDetails } from './privateDetails'
 const CONTEXT = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
 const MEGABYTE = 1024 * 1024
 const filled = (piece: string) => piece.repeat(Math.ceil(MEGABYTE / piece.length)).slice(0, MEGABYTE)
+/** A character that may be encoded again, which has the text around it read a second time. */
+const AGAIN = '%25C3%25A9'
 
 /** The fewest milliseconds of processor time that one of three searches of `text` takes. */
 function fastest(text: string): number {
@@ -32,6 +34,8 @@ it.each([
   ['dotted labels after an @', `a@${filled('a1.')}`],
   ['backslashes', filled('\\')],
   ['encoded slashes', filled('%2F')],
+  ['encoded slashes after a character encoded again', `${AGAIN} ${filled('%2F')}`],
+  ['encoded paths after a character encoded again', `${AGAIN} ${filled('~%2Fab longer ')}`],
   ['one percent sign encoded again and again', `%${filled('25')}`],
   ['color starts', filled('\u001b[1;')],
   ['one long path', `/Users/sam/${filled('a/')}`],
