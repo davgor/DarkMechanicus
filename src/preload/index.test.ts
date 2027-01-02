@@ -253,14 +253,15 @@ describe('preload bridge forge', () => {
 })
 
 describe('preload bridge settings', () => {
-  it('exposes the notification, appearance and keymap settings through exactly their six settings channels', async () => {
+  it('exposes the notification, appearance and keymap settings and the privacy context through exactly their seven settings channels', async () => {
     const dm = bridge.exposed.get('dm') as { settings: Record<string, Listener> }
     const next = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: false }
     const appearance = { version: 1, backdrop: 'gradient' }
 
     const keymap = { version: 1, commands: {} }
 
-    expect(Object.keys(dm.settings).sort()).toEqual(['getAppearance', 'getKeymap', 'getNotifications', 'setAppearance', 'setKeymap', 'setNotifications'])
+    expect(Object.keys(dm.settings).sort()).toEqual(['getAppearance', 'getKeymap', 'getNotifications', 'getPrivacyContext',
+      'setAppearance', 'setKeymap', 'setNotifications'])
     bridge.calls.length = 0
     handled.length = 0
     await expect(dm.settings.getNotifications()).resolves.toBe('result:getNotifications')
@@ -269,12 +270,13 @@ describe('preload bridge settings', () => {
     await expect(dm.settings.setAppearance(appearance)).resolves.toBe('result:setAppearance')
     await expect(dm.settings.getKeymap()).resolves.toBe('result:getKeymap')
     await expect(dm.settings.setKeymap(keymap)).resolves.toBe('result:setKeymap')
+    await expect(dm.settings.getPrivacyContext()).resolves.toBe('result:getPrivacyContext')
 
     expect(bridge.calls).toEqual([['settings:getNotifications'], ['settings:setNotifications', next], ['settings:getAppearance'],
-      ['settings:setAppearance', appearance], ['settings:getKeymap'], ['settings:setKeymap', keymap]])
+      ['settings:setAppearance', appearance], ['settings:getKeymap'], ['settings:setKeymap', keymap], ['settings:getPrivacyContext']])
     expect(handled).toEqual([{ method: 'getNotifications', args: [] }, { method: 'setNotifications', args: [next] },
       { method: 'getAppearance', args: [] }, { method: 'setAppearance', args: [appearance] },
-      { method: 'getKeymap', args: [] }, { method: 'setKeymap', args: [keymap] }])
+      { method: 'getKeymap', args: [] }, { method: 'setKeymap', args: [keymap] }, { method: 'getPrivacyContext', args: [] }])
   })
 })
 

@@ -1,6 +1,7 @@
 /**
  * The `settings:*` channels, the only way the renderer reads or edits the app-wide settings: `*Notifications` for the
- * notification and approval settings, `*Appearance` for the Appearance settings. `ipc` is the sender-guarded
+ * notification and approval settings, `*Appearance` for the Appearance settings, and `getPrivacyContext` for whose
+ * details private-details mode hides. `ipc` is the sender-guarded
  * registrar; `next` arrives untrusted and each setter validates it strictly (`setNotifications` before main decides
  * whether the person must confirm it). All answer `{ ok, data }` or `{ ok: false, error }` like `chats:*`, so the
  * renderer sees `cancelled` and `invalid_input` by their codes.
@@ -10,6 +11,7 @@ import type { CommandResult } from '../../shared/desktop/api'
 import { SETTINGS_CHANNELS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import type { AppearanceSettings } from '../../shared/desktop/appearanceSettings'
 import type { SavedKeymap } from '../../shared/keyboard/keymap'
+import type { PrivacyContext } from '../../shared/privacy/privateDetails'
 import { answer } from '../agents/chatHandlers'
 import type { AppSettings } from './appSettings'
 
@@ -21,10 +23,12 @@ export interface SettingsHandlers {
   setAppearance(next: unknown): Promise<CommandResult<AppearanceSettings>>
   getKeymap(): Promise<CommandResult<SavedKeymap>>
   setKeymap(next: unknown): Promise<CommandResult<SavedKeymap>>
+  getPrivacyContext(): Promise<CommandResult<PrivacyContext>>
 }
 
 interface SettingsHandlerDeps {
   settings: AppSettings
+  privacyContext: () => Promise<PrivacyContext>
   /** Told about every failure that is not a `DomainError`, which the renderer sees as `internal`. */
   onUnexpectedError?: (error: unknown) => void
 }
@@ -36,7 +40,8 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
     getAppearance: () => answer(deps, () => deps.settings.appearance()),
     setAppearance: (next) => answer(deps, () => deps.settings.setAppearance(next)),
     getKeymap: () => answer(deps, () => deps.settings.keymap()),
-    setKeymap: (next) => answer(deps, () => deps.settings.setKeymap(next))
+    setKeymap: (next) => answer(deps, () => deps.settings.setKeymap(next)),
+    getPrivacyContext: () => answer(deps, deps.privacyContext)
   }
 }
 
@@ -47,4 +52,5 @@ export function registerSettingsIpc(ipc: Pick<IpcMain, 'handle'>, handlers: Sett
   ipc.handle(SETTINGS_CHANNELS.setAppearance, (_event, next: unknown) => handlers.setAppearance(next))
   ipc.handle(SETTINGS_CHANNELS.getKeymap, () => handlers.getKeymap())
   ipc.handle(SETTINGS_CHANNELS.setKeymap, (_event, next: unknown) => handlers.setKeymap(next))
+  ipc.handle(SETTINGS_CHANNELS.getPrivacyContext, () => handlers.getPrivacyContext())
 }

@@ -11,6 +11,7 @@ import {
   type SettingsApi
 } from '../../../shared/desktop/notificationSettings'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
+import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
 import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../../../shared/desktop/appearanceSettings'
 import { toSavedKeymap, type SavedKeymap } from '../../../shared/keyboard/keymap'
 
@@ -63,5 +64,11 @@ export class FakeSettings implements SettingsApi {
     if (error !== undefined) return Promise.resolve({ ok: false, error })
     this.keymap = structuredClone(next)
     return this.getKeymap()
+  }
+
+  privacyContext: PrivacyContext = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+
+  getPrivacyContext(): Promise<CommandResult<PrivacyContext>> {
+    return Promise.resolve({ ok: true, data: { ...this.privacyContext } })
   }
 }

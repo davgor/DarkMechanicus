@@ -1,6 +1,6 @@
 /**
- * The `settings:*` channels: exactly six (`*Notifications`, `*Appearance`, `*Keymap`), all registered through the
- * sender guard, each forwarding only its payload to the real settings store on a temp app database and answering `{ ok, data }` or
+ * The `settings:*` channels: exactly seven (`*Notifications`, `*Appearance`, `*Keymap`, `getPrivacyContext`), all registered
+ * through the sender guard, each forwarding only its payload to the real settings store on a temp app database and answering `{ ok, data }` or
  * `{ ok: false, error }`, so a declined confirmation reaches the renderer as `cancelled` and a refused shape as
  * `invalid_input`. An untrusted sender never reaches the store.
  */
@@ -26,7 +26,7 @@ const frame = (url: string, parent: object | null = null) => ({ url, parent, det
 const TRUSTED = { sender: {}, senderFrame: frame(`${APP_URL}/`) } as unknown as IpcMainInvokeEvent
 const FOREIGN = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
 const CHANNELS = [
-  'settings:getAppearance', 'settings:getKeymap', 'settings:getNotifications',
+  'settings:getAppearance', 'settings:getKeymap', 'settings:getNotifications', 'settings:getPrivacyContext',
   'settings:setAppearance', 'settings:setKeymap', 'settings:setNotifications'
 ]
 
@@ -35,6 +35,8 @@ const RESTRICTIVE: NotificationSettings = {
   ...DEFAULT_NOTIFICATION_SETTINGS,
   arbitration: { enabled: false, alwaysAsk: ['bash:rm'], autoHandleNotes: '' }
 }
+
+const PERSON = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -58,6 +60,7 @@ function rig(options: { confirm?: boolean; settings?: AppSettings; locked?: () =
   const locked = options.locked
   const settings = options.settings ?? createAppSettings({ db: openDb(), confirm: locked === undefined ? confirm : confirmUnlessLocked(locked, confirm), logger: { warn: vi.fn() } })
   const onUnexpectedError = vi.fn()
+  const privacyContext = vi.fn(async () => PERSON)
   const listeners = new Map<string, Listener>()
   const unguarded: string[] = []
   const refused: string[] = []
@@ -73,21 +76,21 @@ function rig(options: { confirm?: boolean; settings?: AppSettings; locked?: () =
       guarded.handle(channel, listener)
     }
   }
-  registerSettingsIpc(stub, createSettingsHandlers({ settings, onUnexpectedError }))
+  registerSettingsIpc(stub, createSettingsHandlers({ settings, privacyContext, onUnexpectedError }))
   const invoke = async (channel: string, event: IpcMainInvokeEvent, ...args: unknown[]) =>
     (await listeners.get(channel)!(event, ...args)) as CommandResult<NotificationSettings>
-  return { settings, confirm, onUnexpectedError, listeners, unguarded, refused, invoke }
+  return { settings, confirm, privacyContext, onUnexpectedError, listeners, unguarded, refused, invoke }
 }
 
 describe('settings IPC registration', () => {
-  it('registers exactly the six settings channels, each once, through the guard', () => {
+  it('registers exactly the seven settings channels, each once, through the guard', () => {
     const { listeners, unguarded } = rig()
     expect([...listeners.keys()].sort()).toEqual(CHANNELS)
     expect(unguarded.sort()).toEqual(CHANNELS)
   })
 
   it('refuses an untrusted sender on every channel before the settings are reached', async () => {
-    const { settings, confirm, invoke, refused } = rig({ confirm: true })
+    const { settings, confirm, privacyContext, invoke, refused } = rig({ confirm: true })
     const read = vi.spyOn(settings, 'notifications')
     const readAppearance = vi.spyOn(settings, 'appearance')
     const saveAppearance = vi.spyOn(settings, 'setAppearance')
@@ -98,6 +101,7 @@ describe('settings IPC registration', () => {
     expect(read).not.toHaveBeenCalled()
     expect(readAppearance).not.toHaveBeenCalled()
     expect(saveAppearance).not.toHaveBeenCalled()
+    expect(privacyContext).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
   })
 })
@@ -211,5 +215,16 @@ describe('settings IPC keymap', () => {
     expect(result).toEqual({ ok: false, error: { code: 'invalid_input', message: 'F5 needs a modifier key (⌘, Ctrl or Alt).' } })
     expect(settings.keymap()).toEqual(empty)
     expect(onUnexpectedError).not.toHaveBeenCalled()
+  })
+})
+
+describe('settings IPC privacy context', () => {
+  it('answers the home folder, user name and full name, and a failed read as internal', async () => {
+    const { privacyContext, invoke, onUnexpectedError } = rig()
+    expect(await invoke('settings:getPrivacyContext', TRUSTED, { userName: 'other' })).toEqual({ ok: true, data: PERSON })
+    const failure = new Error('no account')
+    privacyContext.mockRejectedValueOnce(failure)
+    expect(await invoke('settings:getPrivacyContext', TRUSTED)).toEqual({ ok: false, error: { code: 'internal', message: 'no account' } })
+    expect(onUnexpectedError.mock.calls).toEqual([[failure]])
   })
 })
