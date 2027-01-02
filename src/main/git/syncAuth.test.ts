@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGitRepo, type GitRepo } from '../../test/gitRepo'
 import { gitIn, scratchDir } from '../../test/gitScratch'
 import { GitError } from './errors'
-import { type ChildLike, createGitRunner, type SpawnFn } from './runner'
+import { type ChildLike, createGitRunner, type GitRunner, type SpawnFn } from './runner'
 import { createSync } from './sync'
 
 const LOGIN = 'octo-cat'
@@ -124,11 +124,28 @@ describe('no prompt ever waits (c3)', () => {
     vi.stubEnv('SSH_ASKPASS', askpass.path)
     gitIn(home, 'config', '--file', globalConfig, 'core.askPass', askpass.path)
     const r = repoWithOrigin(server.url)
-    const sync = createSync({ runner: createGitRunner(), session: signedOut, onProgress: () => undefined, env: {} })
+    // A slow run has to say where the time went: each git's wall time as the runner saw it, and git's own trace of the
+    // time inside it (its git-remote-http child included). The difference between the two is process start.
+    const real = createGitRunner()
+    const timings: string[] = []
+    const runner: GitRunner = {
+      run: async (request) => {
+        const from = Date.now()
+        try {
+          return await real.run(request)
+        } finally {
+          timings.push(`${from - started}+${Date.now() - from} ms git ${request.args.join(' ')}`)
+        }
+      }
+    }
+    const trace = join(home, 'trace2')
+    vi.stubEnv('GIT_TRACE2_PERF', trace)
+    const sync = createSync({ runner, session: signedOut, onProgress: () => undefined, env: {} })
     const started = Date.now()
     const error = await failureOf(sync.run('fetch', r.root, 'op'))
+    const elapsed = Date.now() - started
     expect(error.code).toBe('auth_required')
-    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(elapsed, elapsed < 10_000 ? undefined : `${timings.join('\n')}\n${readFileSync(trace, 'utf8')}`).toBeLessThan(10_000)
     expect(server.requests()).toBeGreaterThan(0)
     expect(askpass.ran()).toBe(false)
   })

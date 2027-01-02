@@ -701,6 +701,7 @@ function computerTurnFrames(message) {
  * `foreground` is `fixture`, `other` or (off Windows, or when the check itself failed) `unknown`.
  */
 function driveFixture(title) {
+  if (process.env.FAKE_AGENT_NO_DRIVE) return Promise.resolve({ foreground: 'unknown', sent: [], detail: 'desktop input is off' })
   if (process.platform !== 'win32') return Promise.resolve({ foreground: 'unknown', sent: [], detail: 'not Windows' })
   return new Promise((resolveDrive) => {
     const script = join(root, 'computerDrive.ps1')
@@ -719,7 +720,9 @@ function driveFixture(title) {
 /**
  * The `[computer]` turn's work, as OMP's `eval` cell did it: one screenshot, COMPUTER_SCREENSHOT in this run's TEMP
  * (`os.tmpdir()`, which reads TEMP on Windows), then the fixture's click, "hello" and an injected Escape, each only
- * after a foreground check that names the fixture (`driveFixture`). Answers the turn's reply. A run whose overlay
+ * after a foreground check that names the fixture (`driveFixture`; FAKE_AGENT_NO_DRIVE skips the check and the input,
+ * for a test of the screenshot alone: on Windows the check is a PowerShell process that compiles C#, and a test that
+ * waits for it has taken 14.8 s on a loaded runner). Answers the turn's reply. A run whose overlay
  * leaves computer use off captures nothing and sends nothing.
  */
 async function computerTurn({ title }) {

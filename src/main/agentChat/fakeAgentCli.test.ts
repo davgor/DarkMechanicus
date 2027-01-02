@@ -1006,12 +1006,12 @@ const DEFAULT_OVERLAY = 'task:\n  perCallModel: "on"\n'
 const COMPUTER_OVERLAY = `${DEFAULT_OVERLAY}computer:\n  enabled: true\n  display: all\n`
 
 /** Launches the fake OMP on `overlay` as its `--config`, with its TEMP (and TMP, TMPDIR) in a folder of its own. */
-function computerPersona(overlay: string): { harness: Harness; temp: string } {
+function computerPersona(overlay: string, env: NodeJS.ProcessEnv = {}): { harness: Harness; temp: string } {
   const config = join(scratch, 'config.yml')
   const temp = join(scratch, 'temp')
   writeFileSync(config, overlay)
   mkdirSync(temp)
-  return { harness: launch(['--mode', 'rpc-ui', '--config', config], { TEMP: temp, TMP: temp, TMPDIR: temp }), temp }
+  return { harness: launch(['--mode', 'rpc-ui', '--config', config], { TEMP: temp, TMP: temp, TMPDIR: temp, ...env }), temp }
 }
 
 /**
@@ -1074,6 +1074,15 @@ it('OMP computer persona replays the recorded eval turn, leaves one omp-computer
   expect(reply).toContain('Input sent: none.')
   expect(readdirSync(temp)).toEqual(['omp-computer-1.png'])
   expect(readFileSync(join(temp, 'omp-computer-1.png'))).toEqual(readFileSync(join(fixtures, 'images', 'swatch.png')))
+})
+
+it('OMP computer persona with FAKE_AGENT_NO_DRIVE leaves the screenshot and starts no desktop input', async () => {
+  const { harness, temp } = computerPersona(COMPUTER_OVERLAY, { FAKE_AGENT_NO_DRIVE: '1' })
+  harness.send({ type: 'prompt', id: 'computer-turn', message: '[computer]' })
+  await harness.until(() => completed('omp', harness.stdout))
+  expect(await finish(harness)).toBe(0)
+  expect(replyText('omp', harness.stdout.split('\n').slice(1).join('\n'))).toContain('(desktop input is off). Input sent: none.')
+  expect(readdirSync(temp)).toEqual(['omp-computer-1.png'])
 })
 
 it('OMP computer persona whose overlay leaves computer use off captures nothing and sends no input on [computer]', async () => {
