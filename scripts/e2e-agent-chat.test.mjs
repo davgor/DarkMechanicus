@@ -530,8 +530,8 @@ describe('the macOS forced end at quit (DM-1413)', () => {
 
 describe('the antigravity dialog and clock seams (DM-1413)', () => {
   /** Runs the whole generated wrapper, so a prelude that breaks the line before it fails here. */
-  const load = async (waitMs) => {
-    const folder = temp(), log = join(folder, 'dialogs.jsonl'), plans = join(folder, 'plans.jsonl')
+  const load = async (waitMs, folder = temp()) => {
+    const log = join(folder, 'dialogs.jsonl'), plans = join(folder, 'plans.jsonl')
     const dialog = { showMessageBox: () => { throw new Error('a native box opened') } }
     const app = { commandLine: { appendSwitch() {} }, setAppPath() {}, setPath() {}, setVersion() {}, quit() {} }
     const modules = { electron: { app, dialog, BrowserWindow: { getAllWindows: () => [] } }, 'node:fs': await import('node:fs') }
@@ -539,7 +539,7 @@ describe('the antigravity dialog and clock seams (DM-1413)', () => {
     const globals = { setTimeout: (_callback, ms) => timers.push(ms) }
     const source = wrapperSource({ repo: 'r', main: 'm', home: 'h', platform: 'win32', prelude: [seamSource({ log, plans, waitMs })] })
     new Function('require', 'process', 'globalThis', source)((name) => modules[name] ?? {}, { on() {} }, globals)
-    return { dialog, globals, timers, log, plan: (answer) => writeFileSync(plans, `${JSON.stringify(answer)}\n`) }
+    return { dialog, globals, timers, log, folder, plan: (answer) => writeFileSync(plans, `${JSON.stringify(answer)}\n`) }
   }
   const box = { title: 'Stop?', message: 'm', detail: 'd', buttons: ['Cancel', 'Stop'], cancelId: 0 }
 
@@ -551,6 +551,15 @@ describe('the antigravity dialog and clock seams (DM-1413)', () => {
     expect(await seams.dialog.showMessageBox(box)).toMatchObject({ response: 0 })
     const shown = readFileSync(seams.log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
     expect(shown.map(({ title, answer, planned }) => [title, answer, planned])).toEqual([['Other?', 'Cancel', false], ['Stop?', 'Stop', true], ['Stop?', 'Cancel', false]])
+  })
+
+  it('never answers with a plan used before the app restarted', async () => {
+    const first = await load(null)
+    first.plan({ title: 'Stop?', button: 'Cancel' })
+    await first.dialog.showMessageBox(box)
+    const restarted = await load(null, first.folder)
+    writeFileSync(join(first.folder, 'plans.jsonl'), ['Cancel', 'Stop'].map((button) => `${JSON.stringify({ title: 'Stop?', button })}\n`).join(''))
+    expect(await restarted.dialog.showMessageBox(box)).toMatchObject({ response: 1 })
   })
 
   it('shortens the ten-minute timer alone, and only when asked', async () => {

@@ -791,18 +791,15 @@ const SHORT_WAIT_MS = 3_000
  * Main side of an antigravity run, before the app loads. A native message box cannot be clicked on macOS without
  * accessibility rights, so `dialog.showMessageBox` answers the button the harness planned for the box's title (a line of
  * the file `plans`, read as the box opens, so a plan written before the click is always seen) and Cancel for any other;
- * every box is logged whole in `log`. With `waitMs`, a ten-minute timer
- * (`humanWait.ts`, TEN_MINUTES) fires after that long instead.
+ * every box is logged whole in `log`, which also tells how many of a title's plans are used, across an app restart too.
+ * With `waitMs`, a ten-minute timer (`humanWait.ts`, TEN_MINUTES) fires after that long instead.
  */
 export function installSeams({ dialog, fs, globals }, { log, plans, waitMs }) {
-  const used = new Set()
-  const read = () => (fs.existsSync(plans) ? fs.readFileSync(plans, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
   dialog.showMessageBox = async (...args) => {
     const { title, message, detail, buttons, cancelId = 0 } = args.at(-1)
-    const planned = read()
-    const at = planned.findIndex((answer, index) => answer.title === title && !used.has(index))
-    used.add(at)
-    const button = planned[at]?.button
+    const used = read(log).filter((box) => box.title === title && box.planned).length
+    const button = read(plans).filter((answer) => answer.title === title)[used]?.button
     const response = button === undefined ? cancelId : buttons.indexOf(button)
     fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), title, message, detail, buttons, planned: button !== undefined, answer: buttons[response] ?? null })}\n`)
     if (response < 0) throw new Error(`The box "${title}" has no button "${button}".`)
@@ -7284,15 +7281,18 @@ function agyGuiPids(session, sessionId) {
 /** The native question a terminal start asks while agy has no `darkmechanicus` entry (`bootstrap.ts`, antigravityMcpFor). */
 const MCP_DIALOG = 'Give Antigravity chats native tools?'
 
-/** Terminal: the GUI's agy exits, then `agy [flags] --conversation <session>` runs in the pane; `button` answers the native-tools question. */
+/** Terminal: the GUI's agy exits, then `agy [flags] --conversation <session>` runs in the pane; `button` answers the native-tools question, null when none may be asked. */
 async function antigravityToTerminal(session, signal, button) {
   const { sessionId } = session.chat
   const gui = agyGuiPids(session, sessionId)
   const before = antigravityLaunches(readLog(session)).terminal.length
-  const dialog = await answeringDialog(session, signal, { title: MCP_DIALOG, button }, () => until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal'))
+  const asked = shownDialogs(session).length
+  const press = () => until(session, signal, clickButton, 'section.agent-chat header.agent-chat-header', 'Terminal')
+  const dialog = button === null ? await press().then(() => null) : await answeringDialog(session, signal, { title: MCP_DIALOG, button }, press)
   const terminal = await waitFor(() => antigravityLaunches(readLog(session)).terminal[before], signal)
   if (gui.length === 0 || gui.some((pid) => isAlive(pid))) throw new Error(`The GUI's agy (${gui.join(', ')}) still runs beside the terminal.`)
   if (JSON.stringify(terminal.argv) !== JSON.stringify(['--mode', 'auto', '--conversation', sessionId])) throw new Error(`The terminal runs agy ${JSON.stringify(terminal.argv)}, not conversation ${sessionId} in auto.`)
+  if (button === null && shownDialogs(session).length !== asked) throw new Error(`The terminal start asked again: ${JSON.stringify(shownDialogs(session).at(-1))}`)
   return { dialog, gui, terminal, shown: await terminalShown(session, signal) }
 }
 
@@ -7301,6 +7301,7 @@ async function antigravityToggleTerminal(session, signal) {
   const { chat } = await openAntigravityChat(session, signal, 'hello toggle')
   const moved = await antigravityToTerminal(session, signal, 'Cancel')
   if (moved.dialog.detail.includes('dmg_')) throw new Error('The confirmation shows a grant.')
+  session.mcpDeclined = true
   return { chat, ...moved, screenshot: await capture(session, 'e2e-antigravity-terminal-toggle-terminal.png', WINDOW) }
 }
 
@@ -7327,10 +7328,27 @@ function focusTerminal(_h) {
   return { ok: !!input && document.activeElement === input }
 }
 
-/** Antigravity terminal tools: Add the server registers the bridge in the fake agy once, and a `dm_call` typed in its terminal answers. */
+function openAgentPage(_h, name) {
+  const row = [...document.querySelectorAll('button.agent-row')].find((button) => button.querySelector('.agent-name')?.textContent === name)
+  row?.click()
+  return { ok: row?.getAttribute('aria-current') === 'true', row: !!row }
+}
+
+/** Register on Antigravity's agent page, confirmed: the person's way back after declining the terminal's question. */
+async function registerNativeTools(session, signal) {
+  await until(session, signal, openAgentPage, 'Antigravity')
+  return answeringDialog(session, signal, { title: MCP_DIALOG, button: 'Add the server' }, () => until(session, signal, clickButton, 'body', 'Register'))
+}
+
+/**
+ * Antigravity terminal tools: Add the server registers the bridge in the fake agy once, and a `dm_call` typed in its
+ * terminal answers. The app remembers a decline (`antigravityMcp.ts`), so after antigravity-terminal-toggle declined, the
+ * server is added on the agent page and the terminal start asks nothing.
+ */
 async function antigravityTerminalTools(session, signal) {
+  const registered = session.mcpDeclined ? await registerNativeTools(session, signal) : null
   const { chat } = await openAntigravityChat(session, signal, 'hello terminal tools')
-  const moved = await antigravityToTerminal(session, signal, 'Add the server')
+  const moved = await antigravityToTerminal(session, signal, registered === null ? 'Add the server' : null)
   const added = fakeAgentLog(readLog(session)).filter((entry) => entry.mode === 'mcp' && entry.argv[1] === 'add')
   const bridge = join(REPO, 'out', 'main', 'chatBridge.js')
   if (added.length !== 1 || !added[0].argv.includes('ELECTRON_RUN_AS_NODE=1') || added[0].argv.at(-1) !== bridge) throw new Error(`Expected one agy mcp add of ${bridge}: ${JSON.stringify(added)}`)
@@ -7343,7 +7361,7 @@ async function antigravityTerminalTools(session, signal) {
     return terminal.ok && /fake-tui dm_call (?:ok|failed)/.test(terminal.screen) && terminal.screen
   }, signal)
   if (!screen.includes('fake-tui dm_call ok')) throw new Error(`The terminal's dm_call failed: ${screen}`)
-  return { chat, ...moved, added: added[0].argv, screenshot: await capture(session, 'e2e-antigravity-terminal-tools.png', WINDOW) }
+  return { chat, registered, ...moved, added: added[0].argv, screenshot: await capture(session, 'e2e-antigravity-terminal-tools.png', WINDOW) }
 }
 
 /** Every file under `folder`, symbolic links left alone. */
@@ -7517,10 +7535,18 @@ async function callTool(session, signal, chatId, [tool, args]) {
   return reply.slice(`${tool} ok: `.length)
 }
 
-/** Starts the seeded epic's run from its dialog on the folder's default agent; the Magos's chat, its tab selected. */
+/**
+ * Starts the seeded epic's run from its dialog on the folder's default agent; the Magos's chat, its tab selected. An epic
+ * has one active run, so a later step of the same app run goes on with the Magos an earlier one started.
+ */
 async function startEpicMagos(session, signal) {
   await until(session, signal, openEpic, EPIC_TITLE)
   await until(session, signal, agentToggle)
+  if (session.epicMagos !== undefined) {
+    await selectTab(session, signal, session.epicMagos.id, 'Magos')
+    await until(session, signal, turnDone, session.folderPath, session.epicMagos.id, { text: '', prefix: true })
+    return session.epicMagos
+  }
   await until(session, signal, startRunDialog)
   await until(session, signal, clickButton, '.dialog[role="dialog"] .dialog-actions', 'Run with agent')
   const { chat } = await until(session, signal, chatRecord, session.folderPath, { role: 'orchestrator', epicId: session.epicId })
@@ -7529,6 +7555,7 @@ async function startEpicMagos(session, signal) {
   await tabsWhere(session, signal, (strip) => tabOf(strip, chat.id)?.selected)
   if (chat.agent !== 'antigravity' || chat.surface !== 'gui') throw new Error(`The Magos is ${chat.agent} on ${chat.surface}, not antigravity on gui.`)
   await until(session, signal, turnDone, session.folderPath, chat.id, { text: '', prefix: true })
+  session.epicMagos = chat
   return chat
 }
 
@@ -7643,10 +7670,15 @@ function childOpen(h, childId, host, reply) {
   return { ok: on === host && messages.some((message) => message.who !== 'You' && message.text === reply), on, back: bar.querySelector('button').textContent, label: section.getAttribute('aria-label'), messages }
 }
 
-/** The pid of the summoned agent's one live process: an OMP launch names the chat, agy's is the one that got its prompt. */
-function childPid(session, child, prompt) {
-  const pids = child.agent === 'omp' ? coordLaunches(readLog(session), child.id).map((launch) => launch.pid)
-    : acpFrames(readControls(session), 'session/prompt').filter((frame) => frame.params.prompt[0].text === prompt).map((frame) => frame.pid)
+/**
+ * The pid of the summoned agent's one live process: an OMP launch names the chat, agy's is the one that got its prompt,
+ * which no other chat of the run sends. `summon_agent` may answer before that prompt arrived, so it is waited for.
+ */
+async function childPid(session, signal, child, prompt) {
+  const pids = await waitFor(() => {
+    const found = child.agent === 'omp' ? coordLaunches(readLog(session), child.id).map((launch) => launch.pid) : promptPids(session, prompt)
+    return found.length > 0 && found
+  }, signal)
   const live = [...new Set(pids)].filter((pid) => isAlive(pid))
   if (live.length !== 1) throw new Error(`The summoned agent has ${live.length} live processes: ${JSON.stringify(pids)}`)
   return live[0]
@@ -7658,7 +7690,7 @@ const SUMMONS = {
     await until(session, signal, dockedPrompt, chatId, 'Approve Once')
     return 'Approve Once'
   } },
-  antigravity: { parent: 'omp', child: 'antigravity', host: 'Antigravity', prompt: '[question]', answer: async (session, signal) => {
+  antigravity: { parent: 'omp', child: 'antigravity', host: 'Antigravity', prompt: 'Ask which colour. [question]', answer: async (session, signal) => {
     await until(session, signal, chooseAnswer, 'blue')
     return 'Submit'
   } }
@@ -7685,7 +7717,7 @@ async function antigravitySummon(session, signal, key) {
   const [, id, host] = summoned.match(/^child (\S+) state running host (\S+) /) ?? []
   if (host !== direction.child) throw new Error(`summon_agent answered ${summoned}, not a running ${direction.child} child.`)
   const child = { id, agent: host }
-  const pid = childPid(session, child, direction.prompt)
+  const pid = await childPid(session, signal, child, direction.prompt)
   const node = await childNode(session, signal, parent.id, { host: direction.host, open: false })
   const button = await direction.answer(session, signal, parent.id)
   const docked = await until(session, signal, promptHeading)
@@ -7798,8 +7830,9 @@ async function claimAndSummon(session, signal) {
 }
 
 /** The claim token the worker's one packet carried; throws unless it is the attempt's, and when a chat's file holds it. */
-function workerToken(session, { key, attempt }) {
-  const received = acpFrames(readControls(session), 'session/prompt').map((frame) => frame.params.prompt[0].text).filter((text) => text.startsWith(`Work ticket ${key},`))
+async function workerToken(session, signal, { key, attempt }) {
+  const packets = () => acpFrames(readControls(session), 'session/prompt').map((frame) => frame.params.prompt[0].text).filter((text) => text.startsWith(`Work ticket ${key},`))
+  const received = await waitFor(() => packets().length > 0 && packets(), signal)
   const token = received[0]?.match(/Claim token: (\S+)$/)?.[1] ?? ''
   if (received.length !== 1 || !token.startsWith(`${attempt.id}.`)) throw new Error(`The worker received ${received.length} packets, the first ${token === '' ? 'without a' : 'with another'} claim token.`)
   const shown = filesUnder(chatsRoot(session)).filter((file) => readFileSync(file, 'utf8').includes(token))
@@ -7817,7 +7850,7 @@ async function antigravityMagosWorker(session, signal) {
   await until(session, signal, openEpicTree)
   const row = await until(session, signal, epicAgentRow, name, false)
   if (row.host !== 'Antigravity' || row.chip !== 'Acolyte') throw new Error(`The worker's row is ${JSON.stringify(row)}.`)
-  const packet = workerToken(session, worker)
+  const packet = await workerToken(session, signal, worker)
   const tree = await capture(session, 'e2e-antigravity-magos.png', WINDOW)
   await until(session, signal, openEpicTree)
   await until(session, signal, epicAgentRow, name, true)
@@ -7829,6 +7862,8 @@ const CULT_NAME = 'E2E Antigravity cult'
 const CULT_CHRONICLE = 'Two acolytes served; the e2e cult is complete.'
 /** The first acolyte's whole mission: it concludes its own service with a report. */
 const SCRIBE_MISSION = '[mcp cult_conclude_service] {"report":"The page is written."}'
+/** The second acolyte's mission, which runs until it is cancelled; worded apart from antigravity-chat's own `[cancel]`. */
+const VIGIL_MISSION = 'Keep vigil. [cancel]'
 /** The charter is the Magos's first prompt: the fake summons the first acolyte with it. */
 const CULT_CHARTER = `Serve briefly. [mcp cult_summon_acolyte] ${JSON.stringify({ mission: SCRIBE_MISSION, name: 'Scribe' })}`
 
@@ -7906,9 +7941,9 @@ function memberWatched(_h, name) {
 /** Antigravity cult 2: the Magos, from its composer, summons a second acolyte, whose running chat is watched, and dismisses it. */
 async function antigravityCultWatch(session, signal) {
   const { id, magos } = session.cult
-  await callTool(session, signal, magos.chatId, ['cult_summon_acolyte', { mission: '[cancel]', name: 'Vigil' }])
+  await callTool(session, signal, magos.chatId, ['cult_summon_acolyte', { mission: VIGIL_MISSION, name: 'Vigil' }])
   await until(session, signal, cultRun, id, { state: 'running', members: { Vigil: 'active' } })
-  const [pid] = await waitFor(() => promptPids(session, '[cancel]').length === 1 && promptPids(session, '[cancel]'), signal)
+  const [pid] = await waitFor(() => promptPids(session, VIGIL_MISSION).length === 1 && promptPids(session, VIGIL_MISSION), signal)
   await until(session, signal, selectMember, 'Vigil')
   await until(session, signal, clickButton, '.cult-inspector', 'Watch chat')
   const watched = await until(session, signal, memberWatched, 'Vigil')
