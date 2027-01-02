@@ -57,9 +57,7 @@ jobs:
               Console.WriteLine("before: " + State(s));
               s.PutUserSelectedProfile(s.GetOffProfileId());
               Console.WriteLine("selected off: " + State(s));
-              Console.WriteLine("turn off automatic: " + Try(() => { s.GetQuietMomentsManager().TurnOffCurrentlyActiveQuietMoment(); return "ok"; }));
-              System.Threading.Thread.Sleep(2000);
-              Console.WriteLine("after: " + State(s));
+              if (s.GetActiveProfile() != s.GetOffProfileId()) throw new Exception("Do not disturb is still on.");
             }
           }
           '@
