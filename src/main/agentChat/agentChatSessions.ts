@@ -8,6 +8,7 @@ import type { ApprovalRequestItem, ChatImageRef, ChatItem, ChatRecord, DarkMecha
 import type { ChatModelOption } from '../../shared/agents/models'
 import type { AgentId, AgentView } from '../../shared/desktop/api'
 import { SIGNED_OUT_PAUSE_REASON } from '../../shared/domain/status'
+import type { AllowanceReading } from '../../shared/usage/allowance'
 import type { ActivityBinding, ActivityBindings } from '../agents/activityBindings'
 import { reachTargets, type ReachTarget } from '../agents/chatReach'
 import { mailboxChat } from '../agents/chatMailboxOperations'
@@ -53,6 +54,10 @@ export interface AgentChatSessionsDeps extends Pick<TerminalSessionsDeps,
    * prompt. `inputClipped`: the translator cut the prompt's tool input for display, so it shows less than the CLI runs.
    */
   arbitrate?: (input: { ref: ChatRef; chat: ChatRecord; agent: AgentView; prompt: PendingPrompt; inputClipped: boolean }) => ArbitrationGate
+  /** Plan allowance readings the CLIs report in their own stream (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). */
+  allowances?: { ingest(reading: AllowanceReading): void }
+  /** One line with no reading content. */
+  log?: (message: string) => void
   /** Verified worker attempts of a chat's threads, kept next to the chats; never a claim token. */
   bindings: Pick<ActivityBindings, 'bind' | 'threadsOf'>
   /**
@@ -908,6 +913,15 @@ class SessionManager {
     if (!events.some(event => event.type === 'queued')) this.emit(entry, { type: 'queued', count: entry.queued - 1 })
     if (!ended) this.emit(entry, { type: 'status', status: 'busy' })
   }
+  private ingestAllowances(readings: readonly AllowanceReading[]): void {
+    for (const reading of readings) {
+      try {
+        this.deps.allowances?.ingest(reading)
+      } catch {
+        this.deps.log?.('allowance reading was not recorded')
+      }
+    }
+  }
   private claudeLine(entry: Entry, raw: string): void {
     const result = translateClaudeLine(raw, entry.claude, this.now())
     const mainStarted = result.state.activeMessages.get(null) !== entry.claude.activeMessages.get(null)
@@ -915,6 +929,7 @@ class SessionManager {
     entry.claude = result.state
     this.consumeClaudeQueue(entry, result.events, mainStarted)
     for (const event of result.events) this.emit(entry, event)
+    this.ingestAllowances(result.allowances)
     entry.prompts?.update(this.stampedPrompts(entry))
     for (const claim of result.internalEvents) this.claim(entry, claim)
     this.storeToolImages(entry, result.blobs.map(blob => ({ itemId: blob.itemId, bytes: Buffer.from(blob.base64, 'base64') })))
@@ -933,6 +948,7 @@ class SessionManager {
     this.settleCodexModels(entry)
     this.write(entry, result.lines)
     for (const event of result.events) this.emit(entry, event)
+    this.ingestAllowances(result.allowances)
     entry.prompts?.update(this.stampedPrompts(entry))
     const { threadId } = entry.codex
     if (entry.codex.ready && threadId !== null && threadId !== entry.chat.sessionId) this.update(entry, { sessionId: threadId, sessionStarted: true })

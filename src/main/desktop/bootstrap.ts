@@ -103,7 +103,8 @@ import { DesktopOverlay } from '../desktopControl/overlayWindows'
 import { confirmUnlessLocked, type VoiceLock } from '../desktopControl/lockClassification'
 import { setBeforeInstall } from '../autoUpdate'
 import { createWorktreeRoots } from '../magos/worktreeRoots'
-import { getAgentAuthStatus, getCurrentAgentAuthStatus } from './agentAuth'
+import { getAgentAuthStatus, getCurrentAgentAuthStatus, readOmpUsageDocument } from './agentAuth'
+import { createAllowances, type Allowances } from '../usage/allowances'
 import {
   createAgentInstaller,
   installDialogOptions,
@@ -523,6 +524,8 @@ interface ChatProcessOptions {
   chatImages: ChatImages
   /** The sender-guarded registrar (`guardIpc`) the browser panel's `browser:*` channels are registered on. */
   ipc: Pick<IpcMain, 'handle'>
+  /** The plan allowance store: the `omp usage` report and the CLIs' own streams. */
+  allowances: Allowances
 }
 interface ChatQuitOptions {
   grants: ChatGrants
@@ -620,7 +623,7 @@ function desktopChatGamedev(folders: ChatProcessOptions['folders'], workspaces: 
  * terminals and the sign-in terminals load node-pty at the first start, so an app where it cannot run still opens.
  * Deleting a chat forgets the bindings old chats stored (`activity`).
  */
-function createChatProcesses({ folders, sanctums, agents, workspaces, activity, settings, notify, sourceCheckouts, assertForgeSetupLaunch, chatImages, ipc }: ChatProcessOptions): ChatProcesses {
+function createChatProcesses({ folders, sanctums, agents, workspaces, activity, settings, notify, sourceCheckouts, assertForgeSetupLaunch, chatImages, ipc, allowances }: ChatProcessOptions): ChatProcesses {
   const yoloRuntime = createYoloDesktopRuntime(join(app.getPath('userData'), 'yolo-desktop-instance.json'))
   const browser = createChatBrowser({ folders, workspaces, activity, chatImages, ipc }, { store: () => store, grants: () => grants, owners: () => owners })
   // One store for all: it keeps each folder's index in memory, so two would write over each other's records.
@@ -652,7 +655,7 @@ function createChatProcesses({ folders, sanctums, agents, workspaces, activity, 
     folders: { trackedFolder: (path) => folders.resolve(path) }, gamedevFor, reachFolders, forgeResolverFolders, agents,
     assertRecoveryLaunch: chat => recovery.assertLaunch(chat), assertForgeSetupLaunch
   }, push, { claims: guiClaims(folders, workspaces), arbiter: arbiterWiring(folders, workspaces, activity, settings), attention: chatAttention(store, notify), chatImages,
-    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve() })
+    holdsDesktopControl: chatId => desktopControl?.holds(chatId) ?? false, desktopControlOwner: () => desktopControl?.owner() ?? null, endDesktopControl: (reason, selects) => desktopControl?.endDesktopControl(reason, selects) ?? Promise.resolve(), allowances })
   desktopControl = startDesktopControl(store, agents, owners.agentChats, event => owners.desktopControl(event))
   recovery = startToolingRecovery(ipc, folders, {
     source: { requireAvailable: sourceCheckouts.requireRecoveryCheckout }, store, agents, terminals, agentChats: owners.agentChats,
@@ -696,7 +699,7 @@ interface ChatOwners extends ContextTerminals {
 /** The terminals first, with a lazy GUI liveness check, then the one GUI session manager over their ownership. */
 function createChatOwners(
   store: ChatStore, options: Omit<TerminalDeps, 'beforeContextPaste' | 'agentChatLive'>, push: ReturnType<typeof createChatPush>,
-  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: { claims: GuiClaimDeps; arbiter: ArbiterWiring; attention: AgentChatAttention; chatImages: ChatImages; desktopControlOwner: () => DesktopControlHolder | null } & Pick<AgentChatSessionsDeps, 'holdsDesktopControl' | 'endDesktopControl'> & { allowances: Allowances }
 ): ChatOwners {
   let context: ContextTerminals | undefined
   let agentChats: AgentChatSessions | undefined
@@ -708,7 +711,7 @@ function createChatOwners(
       })
       return context.terminals
     },
-    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl }),
+    agentChatsFactory: owned => createGuiChats(store, { grants: options.grants, folders: options.folders, gamedevFor: options.gamedevFor, reachFolders: options.reachFolders, agents: options.agents, assertRecoveryLaunch: options.assertRecoveryLaunch }, owned, { ...gui.claims, chatImages: gui.chatImages, holdsDesktopControl: gui.holdsDesktopControl, endDesktopControl: gui.endDesktopControl, allowances: gui.allowances }),
     push,
     arbiter: gui.arbiter,
     attention: gui.attention,
@@ -753,7 +756,7 @@ function createGuiChats(
   deps: Pick<TerminalDeps, 'grants' | 'folders' | 'gamedevFor' | 'reachFolders' | 'agents' | 'assertRecoveryLaunch'>,
   owned: AgentChatOwnerDeps,
   /** The thread claim checks, the one chat image store (`startDesktopBridge`) and desktop control's hold on a chat and its kill. */
-  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'>
+  gui: GuiClaimDeps & Pick<AgentChatSessionsDeps, 'chatImages' | 'holdsDesktopControl' | 'endDesktopControl'> & { allowances: Allowances }
 ): AgentChatSessions {
   const awake = createKeepAwake(powerSaveBlocker)
   return createAgentChatSessions({
@@ -761,6 +764,7 @@ function createGuiChats(
     ...owned,
     ...gui,
     store,
+    log: message => { logger.warn(message) },
     agentFor: (id) => deps.agents.get(id),
     assertRecoveryLaunch: deps.assertRecoveryLaunch,
     folders: deps.folders,
@@ -1759,13 +1763,27 @@ function desktopLock(): { locked: () => boolean; settled: () => Promise<void>; b
   }
 }
 
+/** Keeps the OMP usage allowance readings in the app database and refreshes them once at start. */
+function startAllowances(db: Db, agents: AgentRegistry): Allowances {
+  const allowances = createAllowances({
+    db,
+    readOmpUsage: async () => {
+      const executablePath = agents.list().find(agent => agent.kind === 'omp')?.executablePath ?? null
+      return executablePath === null ? null : readOmpUsageDocument(executablePath, agentRunDeps())
+    },
+    log: message => { logger.warn(message) }
+  })
+  void allowances.refresh()
+  return allowances
+}
+
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
   const appDb = openAppDatabase(app.getPath('userData'))
   const registry = openFolderRegistry()
   // Cult sanctums pass the untracked-folder gates through `gates.resolve`; Folders, reach and forge lists stay registry-only.
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
   const sanctums = createSanctumRegistry({ userData: app.getPath('userData') }), gates = withSanctums(registry, sanctums)
-  const agents = openAgentRegistry(appDb)
+  const agents = openAgentRegistry(appDb), allowances = startAllowances(appDb, agents)
   const lock = desktopLock()
   const installer = createInstaller(agents, lock.locked)
   const pool = openDesktopPool(), folderDefaults = createFolderAgentDefaults({ db: appDb })
@@ -1777,7 +1795,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
   const { chats, quit, store, terminals, agentChats, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
-    folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc,
+    folders: gates, sanctums, agents, workspaces: pool, activity, settings, notify: event => notifier.notify(event), sourceCheckouts, chatImages, ipc, allowances,
     assertForgeSetupLaunch: (chat, authorization) => {
       if (verifySetup === undefined) throw new Error('Forge setup launch authority is unavailable.')
       return verifySetup(chat, authorization)
