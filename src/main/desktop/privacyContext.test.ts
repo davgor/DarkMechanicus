@@ -1,7 +1,7 @@
 import type * as ChildProcess from 'node:child_process'
 import { userInfo } from 'node:os'
 import { expect, it, vi } from 'vitest'
-import { createPrivacyContext } from './privacyContext'
+import { createPrivacyContext, keepPrivacyContext } from './privacyContext'
 
 const system = vi.hoisted(() => ({ script: '' }))
 
@@ -50,6 +50,19 @@ it('reads the account it runs under from the system', async () => {
   const logger = { warn: vi.fn() }
   const context = await createPrivacyContext({ homeDir: '/home/sam', logger, platform: 'linux', run: async () => '' })()
   expect(context.userName).toBe(userInfo().username)
+})
+
+it('keeps the last context read for those who cannot wait, and asks for it until it is there', async () => {
+  const logger = { warn: vi.fn() }
+  const sam = { homeDir: '/home/sam', userName: 'sam', fullName: '' }
+  const named = { ...sam, fullName: 'Sam Vimes' }
+  const read = vi.fn(async () => named).mockRejectedValueOnce(new Error('no account')).mockResolvedValueOnce(sam)
+  const privacy = keepPrivacyContext(read, logger)
+  expect(privacy.known()).toBeNull()
+  await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(1))
+  expect(await privacy.read()).toEqual(sam)
+  expect(privacy.known()).toEqual(sam)
+  await vi.waitFor(() => expect(privacy.known()).toEqual(named))
 })
 
 it('answers the full name the system program prints', async () => {

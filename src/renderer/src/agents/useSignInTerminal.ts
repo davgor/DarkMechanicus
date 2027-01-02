@@ -14,8 +14,9 @@ import type { Scheduler } from '../app/scheduler'
 import { useLatest } from '../app/useLatest'
 import { useWindowChord } from '../keyboard/KeyboardProvider'
 import { appTerminalLook, rootTokens } from './terminalTheme'
-import type { TerminalKit, TerminalView, TerminalViewOptions } from './terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalView, TerminalViewOptions } from './terminalView'
 import { NOT_SHOWN, showTerminal, useThemeFollowing, type Shown } from './useTerminal'
+import { useTerminalPrivacy } from './useTerminalPrivacy'
 
 /** Where the sign-in is: `checking` once the login has ended and the status is being asked. */
 export type SignInPhase =
@@ -60,6 +61,7 @@ interface Place {
   element: HTMLDivElement | null
   kit: TerminalKit
   scheduler: Scheduler
+  privacy: TerminalPrivacy
   windowChord: TerminalViewOptions['windowChord']
 }
 
@@ -110,6 +112,7 @@ function answerSignIn(result: CommandResult<TerminalAttachment>, showing: Showin
     ...running,
     kit: place.kit,
     scheduler: place.scheduler,
+    privacy: place.privacy,
     windowChord: place.windowChord,
     // A login main stopped (the agent removed, quit) says why; one that ended on its own is checked.
     onExit: (exit) => (exit.message === null ? checkStatus(place.agent, showing) : showing.setPhase({ state: 'ended', message: exit.message }))
@@ -120,6 +123,7 @@ function answerSignIn(result: CommandResult<TerminalAttachment>, showing: Showin
 export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn }: UseSignInTerminalOptions): SignInTerminalModel {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<TerminalView | null>(null)
+  const privacy = useTerminalPrivacy(view)
   const [phase, setPhase] = useState<SignInPhase>(STARTING)
   const [attempt, setAttempt] = useState(0)
   const windowChord = useWindowChord()
@@ -130,7 +134,7 @@ export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn 
     setPhase(STARTING)
     window.dm.terminals.signIn(agent).then(
       (result) => {
-        answerSignIn(result, showing, { agent, element: host.current, kit, scheduler, windowChord })
+        answerSignIn(result, showing, { agent, element: host.current, kit, scheduler, privacy: privacy.current, windowChord })
         if (showing.shown !== null) view.current = showing.shown.view
       },
       (error: unknown) => {
@@ -143,7 +147,7 @@ export function useSignInTerminal({ agent, kit, scheduler, onStatus, onSignedIn 
       view.current = null
       showing.terminal?.close()
     }
-  }, [agent, kit, scheduler, windowChord, handlers, attempt])
+  }, [agent, kit, scheduler, privacy, windowChord, handlers, attempt])
   const focus = useCallback(() => view.current?.focus(), [])
   const again = useCallback(() => setAttempt((count) => count + 1), [])
   return { host, phase, focus, again }

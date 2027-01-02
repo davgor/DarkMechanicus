@@ -186,7 +186,7 @@ import { discoverGithubForgeSetup } from './forgeSetupGithub'
 import { createWorkspacePool, type WorkspacePool } from './workspacePool'
 import { openUtilityWorkspace } from './utilityWorkspace'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
-import { createPrivacyContext } from './privacyContext'
+import { createPrivacyContext, keepPrivacyContext, type KnownPrivacyContext } from './privacyContext'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
 import { createUsageHandlers, registerUsageIpc, startUsageChangedPush } from './usageIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
@@ -749,10 +749,17 @@ function chatAttention(store: ChatStore, notify: (event: NotificationEvent) => v
  * `notifications:raise` channel the renderer reports run events on.
  */
 function startNotifications(
-  ipc: Pick<IpcMain, 'handle'>, registry: Pick<FolderRegistry, 'resolve'>, pool: Pick<WorkspacePool, 'get'>, settings: Pick<AppSettings, 'notifications'>
+  ipc: Pick<IpcMain, 'handle'>, registry: Pick<FolderRegistry, 'resolve'>, pool: Pick<WorkspacePool, 'get'>,
+  { settings, privacy }: { settings: Pick<AppSettings, 'notifications' | 'appearance'>; privacy: Pick<KnownPrivacyContext, 'known'> }
 ): ReturnType<typeof createNotifier> {
+  const privateDetails = (): ReturnType<Parameters<typeof createNotifier>[0]['privateDetails']> => {
+    const on = settings.appearance().privateDetails
+    return { on, context: on ? privacy.known() : null }
+  }
+  // Has the context read by the time the first notification needs it.
+  privateDetails()
   const notifier = createNotifier({
-    Notification, windows: () => BrowserWindow.getAllWindows(), settings: () => settings.notifications(), push: sendToWindows,
+    Notification, windows: () => BrowserWindow.getAllWindows(), settings: () => settings.notifications(), privateDetails, push: sendToWindows,
     logger, now: () => Date.now()
   })
   registerNotifyIpc(ipc, createNotifyHandlers({
@@ -1765,14 +1772,19 @@ function startRestartResume({ registry, pool, store, terminals, agentChats, reco
   void resumeOpenRepairs({ recovery, sessions: agentChats, terminals, log: logger })
 }
 
+/** Whose details private-details mode hides, for the windows and the notifications. */
+function openPrivacyContext(): KnownPrivacyContext {
+  return keepPrivacyContext(createPrivacyContext({ homeDir: app.getPath('home'), logger }), logger)
+}
+
 /**
  * The settings channels over the main store's settings and the person's account, where an unexpected failure is logged,
  * and the first-launch channels over the same store.
  */
-function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings, firstLaunch: Omit<Parameters<typeof createFirstLaunch>[0], 'logger'>): void {
+function startSettings(ipc: Pick<IpcMain, 'handle'>, settings: AppSettings, privacy: Pick<KnownPrivacyContext, 'read'>, firstLaunch: Omit<Parameters<typeof createFirstLaunch>[0], 'logger'>): void {
   registerSettingsIpc(ipc, createSettingsHandlers({
     settings,
-    privacyContext: createPrivacyContext({ homeDir: app.getPath('home'), logger }),
+    privacyContext: privacy.read,
     onUnexpectedError: (error) => {
       logger.error('Settings request failed:', error)
     }
@@ -1831,13 +1843,13 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   // Cult sanctums pass the untracked-folder gates through `gates.resolve`; Folders, reach and forge lists stay registry-only.
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
   const sanctums = createSanctumRegistry({ userData: app.getPath('userData') }), gates = withSanctums(registry, sanctums)
-  const agents = openAgentRegistry(appDb), allowances = startAllowances(appDb, agents)
-  const lock = desktopLock(), installer = createInstaller(agents, lock.locked)
+  const agents = openAgentRegistry(appDb), allowances = startAllowances(appDb, agents), lock = desktopLock(), installer = createInstaller(agents, lock.locked)
   const pool = openDesktopPool(), folderDefaults = createFolderAgentDefaults({ db: appDb })
   // Which threads of old chats acted on which runs and attempts, as they stored it next to the chats.
   const activity = createActivityBindings({ file: join(app.getPath('userData'), 'agents', 'activity-bindings.jsonl') })
   const sourceCheckouts = startSourceCheckout(ipc, registry)
-  const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger }), notifier = startNotifications(ipc, registry, pool, settings)
+  const settings = createAppSettings({ db: appDb, confirm: confirmUnlessLocked(lock.locked, confirmNotificationSettings), logger })
+  const privacy = openPrivacyContext(), notifier = startNotifications(ipc, registry, pool, { settings, privacy })
   let verifySetup: TerminalSessionsDeps['assertForgeSetupLaunch']
   const chatImages = createChatImages({ root: join(app.getPath('userData'), 'agents', 'chat-images') })
   const { chats, quit, store, terminals, agentChats, desktopControl, logins, mail, mailboxes, grants, deliveries, contextDelivery, resumeChat, recovery, releaseFolder, endAgent, suspendChatMail, setCultDispatcher, setCultWake } = createChatProcesses({
@@ -1856,7 +1868,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
     releaseFolder(folder, async () => { await approvals.release([folder, ...related]); await forget() }, related)
   const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
-  startSettings(ipc, settings, { db: appDb, folders: registry, agents })
+  startSettings(ipc, settings, privacy, { db: appDb, folders: registry, agents })
   const stopUsagePush = startUsage(ipc, { ledger: usage, allowances, agents, folders: gates, pool })
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)

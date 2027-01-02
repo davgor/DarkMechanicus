@@ -95,6 +95,16 @@ export function useAppearance(): AppearanceContextValue {
 }
 
 /**
+ * Whether private details are hidden. True as well while main's value is being read or could not be, since it may say
+ * so; false without a provider.
+ */
+export function useHidesPrivateDetails(): boolean {
+  const value = useContext(AppearanceContext)
+  if (value === null) return DEFAULT_APPEARANCE_SETTINGS.privateDetails
+  return value.load.kind !== 'loaded' || value.load.settings.privateDetails
+}
+
+/**
  * What an Agent surface draws behind its glass: the saved backdrop, the default (Antics) without a provider or when
  * main's value could not be read, and `null` while it is being read.
  */

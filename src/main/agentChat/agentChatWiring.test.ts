@@ -308,7 +308,7 @@ describe('agent chat wiring: the prompt dedupe key is scoped to the chat', () =>
       show(): void { shown.push({ title: this.options.title, body: this.options.body }) }
     }
     const notifier = createNotifier({
-      Notification: ShownNotification, windows: () => [], settings: () => DEFAULT_NOTIFICATION_SETTINGS,
+      Notification: ShownNotification, windows: () => [], settings: () => DEFAULT_NOTIFICATION_SETTINGS, privateDetails: () => ({ on: false, context: null }),
       push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000
     })
     const notify = vi.fn((event: NotificationEvent) => notifier.notify(event))
@@ -373,7 +373,7 @@ describe('agent chat wiring: a pending browser origin through the real notifier 
       show(): void { shown.push(`${this.options.title} | ${this.options.body}`) }
     }
     let settings = DEFAULT_NOTIFICATION_SETTINGS
-    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
+    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, privateDetails: () => ({ on: false, context: null }), push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
     const state = open(undefined, {}, { notify: event => notifier.notify(event) }), chat = state.terminalChat(), folder = state.gui.repo
     const raise = (promptId: string) => state.wiring.sitePrompt({ kind: 'site', folder, chatId: chat.id, promptId, origin: 'https://new.example', requestedBy: 'page' })
     raise('p-1')
@@ -899,7 +899,7 @@ describe('agent chat wiring: a desktop-control end until control starts again (D
       show(): void { shown.push(`${this.options.title} | ${this.options.body}`) }
     }
     let settings = DEFAULT_NOTIFICATION_SETTINGS
-    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
+    const notifier = createNotifier({ Notification: ShownNotification, windows: () => [], settings: () => settings, privateDetails: () => ({ on: false, context: null }), push: vi.fn(), logger: { info: vi.fn() }, now: () => 1_000_000 })
     const state = open(undefined, {}, { notify: event => notifier.notify(event) }), chat = state.terminalChat(), folder = state.gui.repo
     const end = (): void => state.wiring.desktopControl({ folder, chatId: chat.id, type: 'desktop_control', phase: 'off', reason: 'hook-exited' })
     end()

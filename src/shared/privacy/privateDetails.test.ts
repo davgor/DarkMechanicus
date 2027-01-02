@@ -164,6 +164,11 @@ describe('withoutPrivateDetails', () => {
   })
 })
 
+it('finds a full name kept as "Last, First" in either order', () => {
+  const context = { ...SAM, userName: 'svimes', fullName: 'Vimes, Sam' }
+  expect(withoutPrivateDetails('by Sam Vimes, or Vimes, Sam', context)).toBe('by [hidden user name], or [hidden user name]')
+})
+
 describe('details written encoded', () => {
   const TOKEN = `ghp_${REST}`
 

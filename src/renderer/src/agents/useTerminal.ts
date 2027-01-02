@@ -19,7 +19,8 @@ import { useWornTheme } from '../settings/appearance'
 import { LiveTerminalsContext, type LiveTerminals } from './liveTerminals'
 import { inputChunks } from './terminalInput'
 import { appTerminalLook, chatTerminalTheme, rootTokens, TERMINAL_FONT_TOKEN, type TerminalLook } from './terminalTheme'
-import type { TerminalKit, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
+import { useTerminalPrivacy } from './useTerminalPrivacy'
 
 /** How long the pane's size must hold still before the grid is fitted again and the PTY resized. */
 const RESIZE_SETTLE_MS = 80
@@ -84,6 +85,8 @@ interface ShowContext {
   scheduler: Scheduler
   /** The look of the theme the pane shows; the app's when absent. */
   look?: TerminalLook
+  /** Whose details to cover from the first paint on. */
+  privacy: TerminalPrivacy
   windowChord: TerminalViewOptions['windowChord']
   onExit(exit: TerminalExit): void
   /** Called whenever the CLI prints something after the snapshot (not for the snapshot itself). */
@@ -137,7 +140,7 @@ function keepFitted(context: ShowContext, view: TerminalView): () => void {
 export function showTerminal(context: ShowContext): Shown {
   const { element, terminal, snapshot, kit, look, windowChord, onExit, onActivity, onTitle } = context
   const read = rootTokens(element.ownerDocument)
-  const view = kit.create(element, { ...(look ?? appTerminalLook(read)), fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
+  const view = kit.create(element, { ...(look ?? appTerminalLook(read)), privacy: context.privacy, fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
   const stopFitting = keepFitted(context, view)
   if (snapshot !== '') {
     view.write(snapshot)
@@ -310,6 +313,7 @@ export function useThemeFollowing(view: RefObject<TerminalView>, lookNow: () => 
 export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTerminalOptions): TerminalModel {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<TerminalView | null>(null)
+  const privacy = useTerminalPrivacy(view)
   const live = useContext(LiveTerminalsContext)
   const [phase, setPhase] = useState<TerminalPhase>(CHECKING)
   const { background, take, clear } = usePaneLook(view, agent)
@@ -334,13 +338,11 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
           return
         }
         const look = take(omp)
-        shown = showTerminal({ element, ...answer.show, kit, scheduler, look, windowChord, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
+        shown = showTerminal({ element, ...answer.show, kit, scheduler, look, privacy: privacy.current, windowChord, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
         view.current = shown.view
         setPhase(RUNNING)
       },
-      (error: unknown) => {
-        if (!gone) setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
-      }
+      (error: unknown) => void (gone || setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) }))
     )
     return () => {
       gone = true
@@ -349,7 +351,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
       view.current = null
       owned?.close()
     }
-  }, [folder, chatId, agent, kit, scheduler, live, start, newSession, windowChord, take, clear, noteActivity, noteTitle, resetActivity])
+  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, windowChord, take, clear, noteActivity, noteTitle, resetActivity])
   const focus = useCallback(() => view.current?.focus(), [])
   return { host, phase, background, working, title, focus, startAgain }
 }

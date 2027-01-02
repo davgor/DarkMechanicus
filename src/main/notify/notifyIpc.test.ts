@@ -114,7 +114,7 @@ describe('notifications:raise through the notifier', () => {
       show(): void {}
     }
     const notifier = createNotifier({
-      Notification: FakeNotification, windows: () => [], settings: () => DEFAULT_NOTIFICATION_SETTINGS, push: vi.fn(),
+      Notification: FakeNotification, windows: () => [], settings: () => DEFAULT_NOTIFICATION_SETTINGS, privateDetails: () => ({ on: false, context: null }), push: vi.fn(),
       logger: { info: vi.fn() }, now: () => 1_000_000
     })
     const state = rig()

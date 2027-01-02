@@ -188,7 +188,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs') }}
+          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs', 'scripts/xtermSortedListPatch.mjs') }}
       - if: steps.deps.outputs.cache-hit != 'true'
         run: npm ci
       # Sizes the grading matrix from this diff's own work (flake runs, graded test files, mutants
@@ -244,7 +244,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs') }}
+          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs', 'scripts/xtermSortedListPatch.mjs') }}
       - if: steps.deps.outputs.cache-hit != 'true'
         run: npm ci
       - name: Grade disjoint flake runs and production modules
@@ -287,7 +287,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs') }}
+          key: fireguard-node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'scripts/ptyHelperMode.mjs', 'scripts/xtermGraphemesPatch.mjs', 'scripts/xtermSortedListPatch.mjs') }}
       - if: steps.deps.outputs.cache-hit != 'true'
         run: npm ci
       - uses: actions/download-artifact@v4
