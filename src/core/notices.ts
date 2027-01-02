@@ -19,14 +19,23 @@ const BODY_MAX = 500
 // BEL and the C1 forms of that terminator are controls, removed below. No repeat overlaps what follows it, so it is linear.
 // oxlint-disable-next-line no-control-regex -- matches the ESC and C1 introducers of escape sequences themselves
 const ANSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[^\p{Cc}]*|\u001b[ -/]*[0-~]/gu
-const LINE_BREAKS = /[\t\n\v\f\r]/g
-const CONTROL = /\p{Cc}/gu
+const LINE_BREAKS = /\r\n|[\t\n\v\f\r]/g
+/** Every control character except the line feed `maskedText` keeps when asked to. */
+const CONTROL = /(?!\n)\p{Cc}/gu
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/g
 
-/** Strips escapes, controls and bidi overrides before masking, so a secret split by them is still masked; then bounds the length. */
+/**
+ * Strips escapes, controls and bidi overrides before masking, so a secret split by them is still masked. Each line break
+ * becomes `lineBreak`, and a tab a space.
+ */
+export function maskedText(text: string, lineBreak: ' ' | '\n'): string {
+  const stripped = text.replace(ANSI, '').replace(LINE_BREAKS, found => found === '\t' ? ' ' : lineBreak).replace(CONTROL, '').replace(BIDI, '')
+  return maskSecretText(stripped)
+}
+
+/** One line of masked text, bounded in length. */
 function cleanText(text: string, max: number): string {
-  const stripped = text.replace(ANSI, '').replace(LINE_BREAKS, ' ').replace(CONTROL, '').replace(BIDI, '')
-  return Array.from(maskSecretText(stripped).replace(/\s+/g, ' ').trim()).slice(0, max).join('')
+  return Array.from(maskedText(text, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('')
 }
 
 /** The store that holds notices; `questionStore` creates their table. */
