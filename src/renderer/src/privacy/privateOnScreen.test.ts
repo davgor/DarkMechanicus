@@ -205,3 +205,36 @@ describe('what the browser draws from attributes and fields', () => {
     expect(area.hasAttribute('data-private-field')).toBe(true)
   })
 })
+
+describe('the edges of the covers', () => {
+  it('draws the tooltip above a bar at the bottom of the window', () => {
+    draw('<p>jo@ex.com</p>')
+    on()
+    Range.prototype.getClientRects = () => [new DOMRect(40, innerHeight - 20, 100, 20)] as unknown as DOMRectList
+    get('p').dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 50, clientY: innerHeight - 10 }))
+    expect(get('.private-tip').style.top).toBe(`${innerHeight - 26}px`)
+    expect(get('.private-tip').style.left).toBe('40px')
+  })
+
+  it('names a group of options without its detail', () => {
+    draw('<select><optgroup label="/Users/sam/a"><option>one</option></optgroup></select>')
+    on()
+    expect(get('optgroup').getAttribute('label')).toBe('[hidden path]')
+    expect(get('optgroup').getAttribute('aria-label')).toBe('/Users/sam/a')
+  })
+
+  it('leaves a description the element already has', () => {
+    draw('<p title="/Users/sam/a" aria-description="A folder">a</p>')
+    on()
+    expect(get('p').title).toBe('[hidden path]')
+    setPrivateMode({ state: 'off' })
+    expect([get('p').title, get('p').getAttribute('aria-description')]).toEqual(['/Users/sam/a', 'A folder'])
+  })
+
+  it('leaves the field a terminal reads its keys from alone', () => {
+    draw('<div class="xterm"><textarea>jo@ex.com</textarea></div>')
+    on()
+    get('textarea').dispatchEvent(new Event('input', { bubbles: true }))
+    expect(get('textarea').hasAttribute('data-private-field')).toBe(false)
+  })
+})
