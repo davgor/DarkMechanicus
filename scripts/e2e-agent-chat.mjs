@@ -7484,8 +7484,8 @@ async function otherModels(_h, folder, chatId) {
 /** The body the Antigravity Magos mails the Lexmechanic in antigravity-mail. */
 const AGY_MAIL_BODY = 'Antigravity coordination mail for the planner.'
 
-/** Sends `[mcp <tool>] <args>` in an Antigravity chat; the tool's answer as the fake replied it, or a throw when it failed. */
-async function agyTool(session, signal, chatId, [tool, args]) {
+/** Sends `[mcp <tool>] <args>` in an Antigravity or Skitarii chat; the tool's answer as the fake replied it, or a throw when it failed. */
+async function callTool(session, signal, chatId, [tool, args]) {
   const text = `[mcp ${tool}] ${JSON.stringify(args)}`
   await until(session, signal, composeAndSend, chatId, text)
   await until(session, signal, turnDone, session.folderPath, chatId, { text })
@@ -7544,10 +7544,10 @@ async function antigravityMailSend(session, signal) {
   const toMagos = coordMailBody('orchestrator')
   await waitFor(() => mailArrivals(session, { magos, lex, toMagos, toLex: AGY_MAIL_BODY }).agyPrompts > 0, signal)
   await selectTab(session, signal, magos.id, 'Magos')
-  const peers = await agyTool(session, signal, magos.id, ['dm_agent_peers', { epicId: session.epicId, role: 'planner' }])
+  const peers = await callTool(session, signal, magos.id, ['dm_agent_peers', { epicId: session.epicId, role: 'planner' }])
   const [to] = peers.match(/me_[a-z0-9]+/) ?? []
   if (to === undefined) throw new Error(`dm_agent_peers lists no planner: ${peers}`)
-  await agyTool(session, signal, magos.id, ['dm_message_send', { to, body: AGY_MAIL_BODY, clientMessageId: 'e2e-antigravity-mail' }])
+  await callTool(session, signal, magos.id, ['dm_message_send', { to, body: AGY_MAIL_BODY, clientMessageId: 'e2e-antigravity-mail' }])
   session.mail = { magos, lex, toMagos, toLex: AGY_MAIL_BODY }
   const arrivals = mailArrivals(session, session.mail)
   if (!sameCounts(arrivals, { agyPrompts: 1, agyRecorded: 0, skitariiDelivered: 0 })) throw new Error(`A receipt came before the restart: ${JSON.stringify(arrivals)}`)
@@ -7582,6 +7582,123 @@ async function antigravityMailOnce(session, signal) {
   await until(session, signal, turnDone, session.folderPath, magos.id, { text: '', prefix: true })
   if (lexCard.cards !== 1 || magosCard.cards !== 1) throw new Error(`Expected one received card each: ${JSON.stringify({ lexCard, magosCard })}`)
   return { delivered: delivered.map(({ delivery }) => delivery), arrivals, watchedMs: NO_RESEND_MS, lexCard, magosCard, screenshots: [lexShot, await capture(session, 'e2e-antigravity-mail.png', WINDOW)] }
+}
+
+/** Opens the chat's agents rail from its header, and its tree's closed groups (a finished agent's). */
+function openRail(h, chatId) {
+  const section = h.chatSection(chatId)
+  section?.querySelector('button.agent-chat-agents[aria-pressed="false"]')?.click()
+  const closed = [...(section?.querySelectorAll('.agent-chat-rail li[role="treeitem"][aria-expanded="false"] > .at-row > .at-chevron') ?? [])]
+  for (const chevron of closed) chevron.click()
+  return { ok: !!section?.querySelector('.agent-chat-rail li[role="treeitem"]') && closed.length === 0 }
+}
+
+/** The one tree row on `host` in the chat's open rail: a summoned agent; with `open`, clicks it. */
+function childRow(h, chatId, host, open) {
+  const rows = [...(h.chatSection(chatId)?.querySelectorAll('.agent-chat-rail li[role="treeitem"]') ?? [])]
+  const found = rows.filter((item) => item.querySelector(':scope > .at-row .at-host')?.textContent === host)
+  if (found.length !== 1) return { ok: false, rows: rows.map((item) => item.getAttribute('aria-label')) }
+  const [item] = found
+  const status = item.querySelector(':scope > .at-row .at-status').getAttribute('aria-label')
+  if (open) item.querySelector(':scope > .at-row').click()
+  return { ok: true, name: item.getAttribute('aria-label'), level: item.getAttribute('aria-level'), host, status }
+}
+
+/** The summoned agent's tree node in its parent's rail, opened first; with `open`, its click opens the agent's chat. */
+async function childNode(session, signal, chatId, { host, open }) {
+  await until(session, signal, openRail, chatId)
+  return until(session, signal, childRow, chatId, host, open)
+}
+
+/** The summoned agent's own chat, open in its parent's pane: its bar and the bubble `reply`. */
+function childOpen(h, childId, host, reply) {
+  const section = h.chatSection(childId)
+  const bar = section?.closest('.agent-chat-child')?.querySelector('.agent-chat-child-bar')
+  if (!bar) return { ok: false, section: !!section }
+  const messages = h.messages(section)
+  const on = bar.querySelector('.chat-chip')?.textContent
+  return { ok: on === host && messages.some((message) => message.who !== 'You' && message.text === reply), on, back: bar.querySelector('button').textContent, label: section.getAttribute('aria-label'), messages }
+}
+
+/** The pid of the summoned agent's one live process: an OMP launch names the chat, agy's is the one that got its prompt. */
+function childPid(session, child, prompt) {
+  const pids = child.agent === 'omp' ? coordLaunches(readLog(session), child.id).map((launch) => launch.pid)
+    : acpFrames(readControls(session), 'session/prompt').filter((frame) => frame.params.prompt[0].text === prompt).map((frame) => frame.pid)
+  const live = [...new Set(pids)].filter((pid) => isAlive(pid))
+  if (live.length !== 1) throw new Error(`The summoned agent has ${live.length} live processes: ${JSON.stringify(pids)}`)
+  return live[0]
+}
+
+/** Each direction of antigravity-summon: the parent's and the child's host, the child's prompt, and how its docked prompt is answered. */
+const SUMMONS = {
+  skitarii: { parent: 'antigravity', child: 'omp', host: 'Skitarii', prompt: '[approval]', answer: async (session, signal, chatId) => {
+    await until(session, signal, dockedPrompt, chatId, 'Approve Once')
+    return 'Approve Once'
+  } },
+  antigravity: { parent: 'omp', child: 'antigravity', host: 'Antigravity', prompt: '[question]', answer: async (session, signal) => {
+    await until(session, signal, chooseAnswer, 'blue')
+    return 'Submit'
+  } }
+}
+
+/** The docked prompt card's heading, which names the summoned agent. */
+function promptHeading(_h) {
+  const heading = document.querySelector('section.agent-chat section.agent-prompt[role="alertdialog"]')?.getAttribute('aria-label') ?? null
+  return { ok: heading !== null, heading }
+}
+
+/**
+ * Antigravity summon, one direction: the parent's `summon_agent` starts one child chat on the other host; its tree node
+ * names that host, its prompt docks in the parent's view under its callsign and is answered there, `wait_agent` reads
+ * its reply, and its node opens its own chat.
+ */
+async function antigravitySummon(session, signal, key) {
+  const direction = SUMMONS[key]
+  await until(session, signal, folderDefault, session.folderPath, direction.parent)
+  const parent = await openFolderChat(session, signal, `hello summon ${key}`)
+  if (parent.agent !== direction.parent) throw new Error(`The parent runs ${parent.agent}, not ${direction.parent}.`)
+  const summoned = await callTool(session, signal, parent.id, ['summon_agent', { host: direction.child, label: 'check the release notes', prompt: direction.prompt }])
+  // The chat list leaves summoned chats out (`chatHandlers.ts`): the tool's answer names the child.
+  const [, id, host] = summoned.match(/^child (\S+) state running host (\S+) /) ?? []
+  if (host !== direction.child) throw new Error(`summon_agent answered ${summoned}, not a running ${direction.child} child.`)
+  const child = { id, agent: host }
+  const pid = childPid(session, child, direction.prompt)
+  const node = await childNode(session, signal, parent.id, { host: direction.host, open: false })
+  const button = await direction.answer(session, signal, parent.id)
+  const docked = await until(session, signal, promptHeading)
+  if (!docked.heading.startsWith(node.name)) throw new Error(`The docked prompt reads "${docked.heading}", not under ${node.name}.`)
+  const shots = [await capture(session, `e2e-antigravity-summon-${key}-prompt.png`, WINDOW)]
+  await until(session, signal, clickButton, 'section.agent-chat section.agent-prompt', button)
+  await until(session, signal, turnDone, session.folderPath, child.id, { text: direction.prompt })
+  const waited = await callTool(session, signal, parent.id, ['wait_agent', { child: child.id, timeoutSeconds: 10 }])
+  const { reply } = await until(session, signal, turnItems, session.folderPath, child.id, direction.prompt)
+  if (!waited.startsWith('state idle') || !waited.includes(JSON.stringify(reply))) throw new Error(`wait_agent answered ${waited}, not idle with "${reply}".`)
+  await childNode(session, signal, parent.id, { host: direction.host, open: true })
+  const opened = await until(session, signal, childOpen, child.id, direction.host, reply)
+  shots.push(await capture(session, key === 'skitarii' ? 'e2e-antigravity-summon.png' : `e2e-antigravity-summon-${key}.png`, WINDOW))
+  session.summon = { parent, child, pid }
+  return { parent, child, pid, summoned, node, docked, waited, opened, screenshots: shots }
+}
+
+/** Ends the chat's process as its tab's Stop does (`AgentTabStrip.tsx`). */
+async function stopChat(_h, folder, chatId) {
+  const result = await window.dm.agentChat.stop({ folder, chatId })
+  return { ok: result.ok, error: result.error?.message ?? null }
+}
+
+/** Antigravity summon, closing: the parent is stopped; its summoned agent's process and every other agent process are gone. */
+async function antigravitySummonClose(session, signal) {
+  const { parent, child, pid } = session.summon
+  if (!isAlive(pid)) throw new Error('The summoned agent ended before its parent was closed.')
+  await until(session, signal, stopChat, session.folderPath, parent.id)
+  await waitFor(() => !isAlive(pid), signal)
+  const left = [...coordLaunches(readLog(session), child.id), ...coordLaunches(readLog(session), parent.id)].map((launch) => launch.pid).filter((entry) => isAlive(entry))
+  const table = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stdout
+  const agents = leftoverProcesses(table, { pid: session.child.pid, fakePids: fakeAgentPids(readLog(session)), fixture: FAKE_AGENT_CLI, bridge: join(REPO, 'out', 'main', 'chatBridge.js') })
+    .filter(({ command }) => / acp$|--mode rpc/.test(command) || command.includes('chatBridge.js'))
+  session.lastProbe = { left, agents }
+  if (left.length > 0 || agents.some((agent) => agent.pid === pid)) throw new Error(`A child CLI outlived its parent: ${JSON.stringify(session.lastProbe)}`)
+  return { closed: parent.id, childPid: pid, childAlive: false, agentProcesses: agents }
 }
 
 const STEPS = {
@@ -7646,6 +7763,15 @@ const STEPS = {
       { name: 'antigravity-transfer out', run: antigravityTransferOut, deadlineMs: 20_000 },
       { name: 'antigravity-transfer back', run: antigravityTransferBack, deadlineMs: 20_000 },
       { name: 'antigravity-transfer again', run: antigravityTransferAgain, deadlineMs: 20_000 }
+    ]
+  },
+  'antigravity-summon': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-summon skitarii', run: (session, signal) => antigravitySummon(session, signal, 'skitarii'), deadlineMs: 30_000 },
+      { name: 'antigravity-summon skitarii closed', run: antigravitySummonClose, deadlineMs: 10_000 },
+      { name: 'antigravity-summon antigravity', run: (session, signal) => antigravitySummon(session, signal, 'antigravity'), deadlineMs: 30_000 },
+      { name: 'antigravity-summon antigravity closed', run: antigravitySummonClose, deadlineMs: 10_000 }
     ]
   },
   'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },

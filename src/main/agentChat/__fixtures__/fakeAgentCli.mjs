@@ -10,8 +10,10 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
 import { antigravityLog, antigravityMode, antigravityRun } from './fakeAntigravity.mjs'
+import { mcpKeyword } from './fakeAgyHost.mjs'
 import { codexMode, codexPersona, codexRun } from './fakeCodex.mjs'
 import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
+import { nativeSummon } from './nativeSummon.mjs'
 
 const argv = process.argv.slice(2)
 const option = (name) => argv[argv.indexOf(name) + 1]
@@ -607,6 +609,11 @@ const BROWSER_TURNS = {
   }
 }
 
+/** `[mcp <tool>] <arguments JSON>` on OMP: one of the extension's own summon tools (`nativeSummon.mjs`). */
+function summonTurn(call) {
+  return nativeSummon(call, option('-e')).catch((error) => `${call.tool} failed: ${error}`)
+}
+
 /** Text with this run's grant token, if any, replaced: a tool result never shows it. */
 function withoutToken(text) {
   const token = process.env.DM_SESSION_TOKEN
@@ -876,8 +883,10 @@ class ProtocolReplay {
     this.pump()
   }
 
-  /** Starts a turn that runs `dm` calls (`[browser…]`, `[repair-*]`, `[mail]`) or drives the desktop (`[computer]`) and answers true; false for any other prompt. */
+  /** Starts a turn that runs `dm` calls (`[browser…]`, `[repair-*]`, `[mail]`, `[mcp …]`) or drives the desktop (`[computer]`) and answers true; false for any other prompt. */
   startDm(message, text, prompt) {
+    const call = mode === 'omp' ? mcpKeyword(text) : null
+    if (call !== null) { this.held(message, 'mcp', () => summonTurn(call)); return true }
     const browser = browserKeyword(text)
     if (browser !== null) { this.browser(message, browser); return true }
     const computer = mode === 'omp' ? computerKeyword(text) : null

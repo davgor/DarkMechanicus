@@ -564,7 +564,7 @@ describe('the antigravity dialog and clock seams (DM-1413)', () => {
 })
 
 describe('antigravity steps (DM-1413)', () => {
-  const STEPS = ['antigravity-chat', 'antigravity-terminal-toggle', 'antigravity-bridge', 'antigravity-mail', 'antigravity-wait', 'antigravity-transfer', 'antigravity-terminal-tools']
+  const STEPS = ['antigravity-chat', 'antigravity-terminal-toggle', 'antigravity-bridge', 'antigravity-mail', 'antigravity-wait', 'antigravity-transfer', 'antigravity-summon', 'antigravity-terminal-tools']
 
   it('accepts one handoff holding only what the host has not seen, and refuses any other', () => {
     const expected = { from: 'Skitarii', has: ['User: a'], lacks: ['User: old'], message: 'next' }
