@@ -151,7 +151,7 @@ export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Ele
     record(next) {
       recorder.current = next
       return () => {
-        if (recorder.current === next) recorder.current = null
+        recorder.current = null
       }
     }
   }), [install, installed, system])

@@ -14,7 +14,7 @@ import { settle } from '../__mocks__/settle'
 import { SignInTerminal } from '../agents/SignInTerminal'
 import { TerminalPane } from '../agents/TerminalPane'
 import { FakeBackend } from '../epic/__mocks__/fakeBackend'
-import { KeyboardProvider, useCommand, useCommandKeys, useSaveKeymap } from './KeyboardProvider'
+import { KeyboardProvider, useCommand, useCommandKeys, useKeymap, useKeyRecorder, useSaveKeymap } from './KeyboardProvider'
 
 function Command({ id, run, enabled = true }: { id: KeyboardCommandId; run: () => void; enabled?: boolean }): JSX.Element {
   useCommand(id, run, { enabled })
@@ -48,6 +48,16 @@ let save: ReturnType<typeof useSaveKeymap>
 
 function Saver(): null {
   save = useSaveKeymap()
+  return null
+}
+
+function Keymap(): null {
+  useKeymap()
+  return null
+}
+
+function Recorder(): null {
+  useKeyRecorder(true, () => undefined)
   return null
 }
 
@@ -184,10 +194,14 @@ describe('KeyboardProvider: keymap and registration', () => {
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
   })
+})
 
-  it('refuses to register a command, read its keys or save a keymap outside a KeyboardProvider', () => {
+describe('KeyboardProvider: hooks outside it', () => {
+  it('refuses to register a command, read or save the keymap or record a key outside a KeyboardProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     expect(() => render(<Keys id="settings.open" />)).toThrow("useCommandKeys('settings.open') needs a KeyboardProvider above it.")
+    expect(() => render(<Keymap />)).toThrow('useKeymap needs a KeyboardProvider above it.')
+    expect(() => render(<Recorder />)).toThrow('useKeyRecorder needs a KeyboardProvider above it.')
     expect(() => render(<Saver />)).toThrow('useSaveKeymap needs a KeyboardProvider above it.')
     expect(() => render(<Command id="settings.open" run={vi.fn()} />)).toThrow("useCommand('settings.open') needs a KeyboardProvider above it.")
   })
@@ -328,6 +342,18 @@ describe('KeyboardProvider: an open terminal', () => {
     expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(false)
     expect(kit.views).toHaveLength(1)
     expect(kit.latest().disposed).toBe(false)
+  })
+})
+
+describe('a terminal without a KeyboardProvider', () => {
+  it('keeps every key, the app chords too, as nothing would answer them', async () => {
+    const dm = new FakeDm()
+    dm.terminals = new FakeTerminals()
+    window.dm = dm
+    const kit = new FakeTerminalKit()
+    render(<TerminalPane folder="/a" chat={chatRecord({ id: 'chat_a', folder: '/a', agent: 'claude' })} agentName="Claude Code" kit={kit} scheduler={new ManualScheduler()} />)
+    await settle()
+    expect(kit.latest().leavesToApp(CTRL_TAB)).toBe(false)
   })
 })
 

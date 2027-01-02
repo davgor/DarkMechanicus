@@ -200,6 +200,38 @@ describe('Settings → Keyboard: refusals', () => {
     expect(dm.settings.keymap).toEqual(toSavedKeymap({ 'settings.open': null, 'chat.new': [keyChord(',', { ctrl: true })] }))
   })
 
+  it('drops the refusal once the other command gave the key up', async () => {
+    await mount()
+    await record('New chat', CTRL_COMMA)
+    await click('Remove Ctrl+, from Open settings')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('offers no Move while two other commands hold the key, as moving it from one would not free it', async () => {
+    await mount({ 'chat.new': [ALT_K], 'theme.next': [ALT_K] })
+    await record('Track a folder', CTRL_ALT_K)
+    expect(within(row('Track a folder')).getByRole('alert').textContent).toContain('Ctrl+Alt+K is already used by')
+    expect(screen.queryByRole('button', { name: /^Move from/ })).toBeNull()
+  })
+})
+
+describe('Settings → Keyboard: saving', () => {
+  it('makes one change at a time, so a second press cannot undo the first', async () => {
+    await mount()
+    let answer: () => void = () => undefined
+    const set = vi.spyOn(dm.settings, 'setKeymap').mockImplementationOnce((next) => new Promise((resolve) => {
+      answer = () => resolve({ ok: true, data: next })
+    }))
+    await click('Remove Ctrl+K from Command palette')
+    await click('Remove Ctrl+, from Open settings')
+    expect(set).toHaveBeenCalledTimes(1)
+    await act(async () => answer())
+    expect(keysOf('Command palette')).toEqual(['Ctrl+Shift+K'])
+    expect(keysOf('Open settings')).toEqual(['Ctrl+,'])
+    await click('Remove Ctrl+, from Open settings')
+    expect(dm.settings.keymap).toEqual(toSavedKeymap({ 'commands.palette': [PALETTE_KEYS[1]!], 'settings.open': null }))
+  })
+
   it('keeps the old keys and reports when main refuses the save or cannot be reached', async () => {
     await mount()
     dm.settings.failures.push({ code: 'internal', message: 'The disk is full.' })

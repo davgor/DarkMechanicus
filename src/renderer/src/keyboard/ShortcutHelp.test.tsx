@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KEYBOARD_COMMANDS } from '../../../shared/keyboard/catalog'
 import { keyChord } from '../../../shared/keyboard/chords'
 import { toSavedKeymap } from '../../../shared/keyboard/keymap'
 import { AppHarness } from '../__mocks__/appHarness'
 import { settle } from '../__mocks__/settle'
+import { KeyboardProvider, useSaveKeymap } from './KeyboardProvider'
+import { ShortcutHelp } from './ShortcutHelp'
 
 const CTRL_SLASH = { key: '/', code: 'Slash', ctrlKey: true }
 
@@ -85,6 +88,24 @@ describe('the shortcut help overlay', () => {
     await press(CTRL_SLASH)
     fireEvent.click(within(help()!).getByRole('button', { name: 'Close' }))
     expect(help()).toBeNull()
+  })
+})
+
+describe('the shortcut help overlay while the keymap changes', () => {
+  let save: ReturnType<typeof useSaveKeymap>
+
+  function Saver(): null {
+    save = useSaveKeymap()
+    return null
+  }
+
+  it('says so once no command has a key', async () => {
+    render(<KeyboardProvider><Saver /><ShortcutHelp onOpenKeyboardSettings={() => undefined} /></KeyboardProvider>)
+    await settle()
+    await press(CTRL_SLASH)
+    await act(async () => void (await save(toSavedKeymap(Object.fromEntries(KEYBOARD_COMMANDS.map(({ id }) => [id, null]))))))
+    expect(within(help()!).getByText('No command has a key.')).toBeTruthy()
+    expect(within(help()!).queryByRole('region')).toBeNull()
   })
 })
 
