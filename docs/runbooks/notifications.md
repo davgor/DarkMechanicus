@@ -31,7 +31,8 @@ Masking does not cover API keys, passwords, other services' tokens or private te
 ## Limits and repeats
 
 - Agent notices are capped at 6 per repository in a rolling hour. Further calls are refused, and the agent keeps the update in its conversation. Blocking events do not count toward the cap.
-- A `notify_human` call with a `key` is sent once per 24 hours for that repository; a repeat answers `duplicate`. Each blocking event queues one notice.
+- A `notify_human` `key` is used once per 24 hours for that repository, even if that notice was not delivered; a repeat answers `duplicate`, which does not mean the first one reached you. A key that contains a Dark Mechanicus claim or grant token is refused. Each blocking event queues one notice.
+- A send that fails is not retried.
 - A notice title holds at most 80 characters and its body at most 500.
 - A notice still unsent after one hour is dropped.
 

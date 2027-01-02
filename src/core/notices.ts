@@ -4,7 +4,7 @@ import { fail } from './errors'
 import { available, questionStore } from './humanQuestions'
 import { holdsSecretText, maskSecretText } from './storedSecrets'
 
-export const NOTICE_GUIDANCE = 'Send a one-way notice to the person only for a milestone they would want to hear about while away: a release published, an epic or sprint delivered, or a long requested task finished. Never send routine progress, and never a notice that needs an answer; use ask_human for that. Keep routine progress updates in the conversation. A notice with a key is sent once per 24 hours. The person cannot reply to a notice.'
+export const NOTICE_GUIDANCE = 'Send a one-way notice to the person only for a milestone they would want to hear about while away: a release published, an epic or sprint delivered, or a long requested task finished. Never send routine progress, and never a notice that needs an answer; use ask_human for that. Keep routine progress updates in the conversation. A key is used once per 24 hours per repository, even if that notice was not delivered; a repeat answers duplicate. The person cannot reply to a notice.'
 
 const UNAVAILABLE = 'No notification channel is available. Leave the update in the conversation.'
 const HOUR = 60 * 60 * 1000

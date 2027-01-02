@@ -236,7 +236,7 @@ export const COMMAND_SCHEMAS = {
   notifyHuman: z.strictObject({
     title: z.string().trim().min(1).max(80),
     body: z.string().trim().min(1).max(500),
-    key: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/).optional().describe('Repeat notices with the same key are sent once per 24 hours.')
+    key: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/).optional().describe('A key is used once per 24 hours per repository, even if that notice was not delivered; a repeat answers duplicate.')
   }),
   nameChat: nameChatArgsSchema,
   recoverTooling: toolingRecoveryInputSchema,
