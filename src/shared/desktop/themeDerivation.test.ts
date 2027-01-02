@@ -116,6 +116,22 @@ describe('deriveTheme: what each base keeps', () => {
     expect(parseColor(light['--antics-plate'])).toEqual({ ...parseColor(light['--bg']), a: 0.94 })
   })
 
+  it('moves the secondary text of a light own theme until it reads on the text plate over the scene', () => {
+    const lilac = deriveTheme(withColors(NEAR_WHITE, { background: '#f7e9fa', text: '#435441' }))
+    const move = lilac.moved.find(({ token }) => token === '--ink-2')
+    const onPlate = OWN_THEME_CHECKS.light.filter(({ fg, bg }) => fg === '--ink-2' && bg.includes('--antics-plate'))
+    const onSurfaces = OWN_THEME_CHECKS.light.filter(({ fg, bg }) => fg === '--ink-2' && !bg.includes('--antics-plate'))
+    expect(onPlate.map(({ bg }) => bg[0])).toEqual(['--black-art', '--white-art'])
+    expect(move).toBeDefined()
+    // As first derived it read on every surface and missed only the plate over black art.
+    const unmoved = { ...lilac.tokens, ...ART_TOKENS, '--ink-2': move?.from ?? '' }
+    expect(contrastFailures(unmoved, onSurfaces)).toEqual([])
+    expect(contrastFailures(unmoved, onPlate)).toHaveLength(1)
+    expect(lilac.faults).toEqual([])
+    expect(failures(lilac)).toEqual([])
+    expect(OWN_THEME_CHECKS.dark.filter(({ bg }) => bg.includes('--antics-plate'))).toEqual([])
+  })
+
   it('keeps the primary button light ink on a deep fill and the danger button the opposite, and shows a hover', () => {
     for (const seed of [PHOSPHOR, NEAR_WHITE, withColors(NEAR_BLACK, { primary: '#ffe600' }), withColors(NEAR_WHITE, { primary: '#050505' })]) {
       const { tokens } = deriveTheme(seed)

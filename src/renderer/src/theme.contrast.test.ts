@@ -218,7 +218,8 @@ describe('the light theme in styles.css', () => {
 describe('the light theme over the Antics scene, and its ratios in the doc', () => {
   it('fails when the plate under text on the Antics scene is clear, as Mechanicus has it', () => {
     const failures = contrastFailures({ ...light, '--antics-plate': 'transparent' }, LIGHT_CHECKS)
-    expect(failures).toHaveLength(5)
+    expect(failures).toHaveLength(6)
+    expect(failures.some((failure) => failure.startsWith('--ink-2 on --antics-plate over --black-art: '))).toBe(true)
     expect(failures).toContain('--ink on --antics-plate over --black-art: 1.22 (needs 4.5)')
   })
 
