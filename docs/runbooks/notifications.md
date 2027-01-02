@@ -21,8 +21,11 @@ The token is stored encrypted with your operating system's credential store; pai
 Once paired, the dialog has two settings:
 
 - **Preview**
-  - **Masked preview** (default): the message names the folder and carries the title and body. A question carries its text. Text shaped like a secret is masked and control characters are removed. Masking is a safeguard, not a guarantee.
+  - **Masked preview** (default): the message names the folder and carries the title and body. A question carries its text. Control characters are removed, and only Dark Mechanicus claim tokens and grant tokens (`dmg_…`) are masked.
   - **Generic only**: a notice reads only `Dark Mechanicus: <category>`, for example `Dark Mechanicus: Checkpoint ready` or `Dark Mechanicus: Agent update`, with no folder, title or body. A question reads `An agent needs your answer. Open Dark Mechanicus or reply here.` and you can still reply to it.
+
+Masking does not cover API keys, passwords, other services' tokens or private text: anything else in a title, body or question is sent to Telegram as written. A Dark Mechanicus token broken across lines is not masked either. Choose **Generic only** if you want no content sent.
+
 - **Categories:** **Blocking events** and **Agent notices** can each be turned off. Questions are not affected.
 
 ## Limits and repeats
