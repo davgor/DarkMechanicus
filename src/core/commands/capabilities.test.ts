@@ -6,7 +6,7 @@ import type { SessionRole } from '../../shared/domain/views'
 import { createHarness, type Harness, TEST_STORAGE } from '../../test/workspaceHarness'
 import { capabilitiesForRole, HUMAN_ONLY_CAPABILITIES } from '../authz'
 import { DomainError } from '../errors'
-import { publishChannel, questionStore } from '../humanQuestions'
+import { publishChannel, publishOsChannel, questionStore } from '../humanQuestions'
 import { encodeBase32, ID_PREFIXES, type IdKind } from '../ids'
 import { NOTICE_GUIDANCE } from '../notices'
 import { openWorkspace, type OpenWorkspaceOptions, type Workspace } from '../workspace'
@@ -447,5 +447,10 @@ describe('get_capabilities server', () => {
     const db = questionStore(harness.homeDir)
     try { publishChannel(db, true) } finally { db.close() }
     expect((await workspace.getCapabilities()).notifications).toEqual({ available: true, guidance: NOTICE_GUIDANCE })
+
+    const osOnly = questionStore(harness.homeDir)
+    try { publishChannel(osOnly, false); publishOsChannel(osOnly, true) } finally { osOnly.close() }
+    const capabilities = await workspace.getCapabilities()
+    expect([capabilities.notifications?.available, capabilities.humanQuestions?.available]).toEqual([true, false])
   })
 })

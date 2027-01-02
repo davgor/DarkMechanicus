@@ -6,7 +6,6 @@ import { AGENT_CHAT_CHANNELS as gui, type AgentChatSnapshot } from '../../shared
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { CommandResult, YoloStatus } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, SETTINGS_CHANNELS } from '../../shared/desktop/notificationSettings'
-import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
 import { pdfBytes, pngBytes } from '../../test/images'
 import { createChatStore } from '../agents/chatStore'
 import { bridgeFixture, cleanup, data, desktop, logged, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
@@ -181,16 +180,8 @@ it('opens a stored document in the system viewer only from its own folder and re
   expect(desktop.openPath).toHaveBeenCalledTimes(2)
 })
 
-it('answers an internal failure for a settings or notification request that cannot be served, and keeps the saved settings', async () => {
+it('answers an internal failure for a settings request that cannot be served, and keeps the saved settings', async () => {
   const f = await bridgeFixture()
-  const folder = await track(f, 'notify-project')
-  const failure = new Error('Project utility is unavailable')
-  desktop.fork.mockImplementationOnce(() => { throw failure })
-  const request = { folder: folder.path, kind: 'run_failed', epicId: 'ep_01j0000000000000000000000e', runId: 'rn_01j0000000000000000000000e' }
-  expect(await f.invoke(NOTIFICATION_CHANNELS.raise, request)).toMatchObject({ ok: false, error: { code: 'internal' } })
-  expect(logged.error).toContainEqual(['Notification request failed:', failure])
-  expect(desktop.showNotification).not.toHaveBeenCalled()
-
   const loosened = { ...DEFAULT_NOTIFICATION_SETTINGS, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, autoHandleNotes: 'Routine formatting fixes.' } }
   const dialogFailure = new Error('The native dialog is unavailable')
   desktop.showMessageBox.mockRejectedValueOnce(dialogFailure)

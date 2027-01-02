@@ -26,9 +26,8 @@ export function notificationDecision(
 
 /** What the notifier needs of Electron's `Notification` instance. */
 interface NativeNotification {
-  on(event: 'click' | 'close', listener: () => void): unknown
-  /** macOS reports a refused show here, after `show()` returned. */
-  on(event: 'failed', listener: (event: unknown, error: string) => void): unknown
+  /** `failed` carries the OS's error text, and arrives after `show()` returned. */
+  on(event: 'click' | 'close' | 'failed', listener: (event?: unknown, error?: string) => void): unknown
   show(): void
 }
 
@@ -66,6 +65,8 @@ export interface NotificationEvent {
   title: string
   body: string
   target: NavigateTarget
+  /** Called if the OS reports, after it was handed over, that it could not show it. A silent refusal is not reported. */
+  onFailed?(): void
 }
 
 const DEDUPE_MS = 10 * 60_000
@@ -101,6 +102,15 @@ function createDedupe(): { seen(key: string, at: number): boolean; clear(): void
   }
 }
 
+/** Logs the first message it is given and no later one. */
+function logOnce(logger: NotifierDeps['logger']): (message: string) => void {
+  let logged = false
+  return (message) => {
+    if (!logged) logger.info(message)
+    logged = true
+  }
+}
+
 /** Brings the first open window forward and tells its page where to land. */
 function land(deps: Pick<NotifierDeps, 'windows' | 'push'>, target: NavigateTarget): void {
   const window = deps.windows().find(candidate => !candidate.isDestroyed())
@@ -111,7 +121,10 @@ function land(deps: Pick<NotifierDeps, 'windows' | 'push'>, target: NavigateTarg
   deps.push([window], NOTIFICATION_CHANNELS.navigate, target)
 }
 
-/** What became of an event: `duplicate` is a key shown in the last 10 minutes, `skipped` focus or a switched-off event. */
+/**
+ * What became of an event: `shown` was handed to the OS (not proof that the person saw it), `duplicate` is a key handed
+ * over in the last 10 minutes, `skipped` focus or a switched-off event.
+ */
 export type NotifyOutcome = 'shown' | 'duplicate' | 'skipped' | 'unsupported'
 
 interface Notifier {
@@ -127,8 +140,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   const dedupe = createDedupe()
   /** Held until click, close or failure: on Windows an unreferenced notification can be collected before its click arrives. */
   const live = new Set<NativeNotification>()
-  let loggedUnsupported = false
-  let loggedFailure = false
+  const logUnsupported = logOnce(deps.logger)
+  const logFailure = logOnce(deps.logger)
   let disposed = false
 
   const show = (event: NotificationEvent, sound: boolean): void => {
@@ -146,8 +159,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     notification.on('close', release)
     notification.on('failed', (_event, error) => {
       release()
-      if (!loggedFailure) deps.logger.info(`An OS notification could not be shown: ${error}`)
-      loggedFailure = true
+      logFailure(`An OS notification could not be shown: ${error}`)
+      event.onFailed?.()
     })
     notification.show()
   }
@@ -159,8 +172,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       const focused = deps.windows().some(window => !window.isDestroyed() && window.isFocused())
       if (notificationDecision(event, settings, focused).action === 'skip') return 'skipped'
       if (!deps.Notification.isSupported()) {
-        if (!loggedUnsupported) deps.logger.info('OS notifications are not supported on this system; skipping them.')
-        loggedUnsupported = true
+        logUnsupported('OS notifications are not supported on this system; skipping them.')
         return 'unsupported'
       }
       if (dedupe.seen(event.key, deps.now())) return 'duplicate'

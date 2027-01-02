@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { askHuman, humanAnswer, telegramAvailable } from '../../core/humanQuestions'
+import { askHuman, humanAnswer, noticesAvailable, telegramAvailable } from '../../core/humanQuestions'
+import { enqueueNotice, noticeStore } from '../../core/notices'
 import type { SendConversationResult } from '../../shared/agents/chatApi'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, SETTINGS_CHANNELS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
-import { NOTIFICATION_CHANNELS, type NotificationsApi } from '../../shared/desktop/notifications'
+import { NOTIFICATION_CHANNELS } from '../../shared/desktop/notifications'
 import type { KanbanMessageView } from '../../shared/domain/kanban'
 import { bridgeFixture, cleanup, data, desktop, track, type BridgeFixture } from './__mocks__/desktopBridgeFixture'
 
@@ -19,8 +20,13 @@ async function savedRun(f: BridgeFixture) {
   return { folder, epicId, runId }
 }
 
-function raise(f: BridgeFixture, request: Parameters<NotificationsApi['raise']>[0]) {
-  return data(f.invoke<CommandResult<null>>(NOTIFICATION_CHANNELS.raise, request))
+/** Queues a notice as the attention feed does, then lets the OS channel take it. */
+async function deliver(f: BridgeFixture, saved: Awaited<ReturnType<typeof savedRun>>, category: 'checkpoint_ready' | 'run_failed') {
+  const db = noticeStore(join(f.root, 'state'))
+  try {
+    enqueueNotice(db, { repo: saved.folder, source: 'workflow', category, title: titles[category], body: 'notification-project', epicId: saved.epicId })
+  } finally { db.close() }
+  await vi.advanceTimersByTimeAsync(5_000)
 }
 
 function notificationWindow(destroyed = false) {
@@ -51,14 +57,13 @@ async function captureShownNotifications() {
   return shown
 }
 
-const checkpoint = {
-  title: 'Checkpoint ready: Release checklist', body: 'A sprint checkpoint waits for your review.', silent: false
-}
-const failure = {
-  title: 'Run failed: Release checklist', body: 'Open the epic to see what failed.', silent: false
-}
+const titles = { checkpoint_ready: 'Checkpoint ready: Release checklist', run_failed: 'Run failed: Release checklist' }
+const checkpoint = { title: titles.checkpoint_ready, body: 'notification-project', silent: false }
+const failure = { title: titles.run_failed, body: 'notification-project', silent: false }
 
-it('uses the saved epic title, rejects untrusted notification content, and navigates only the first live window', async () => {
+it('shows queued notices with only the OS channel up, navigates the first live window, and withdraws the channel on close', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  desktop.notifySupported.mockReturnValue(true)
   const f = await bridgeFixture()
   const saved = await savedRun(f)
   const shown = await captureShownNotifications()
@@ -67,20 +72,12 @@ it('uses the saved epic title, rejects untrusted notification content, and navig
   const other = notificationWindow()
   closed.state.focused = true
   desktop.getAllWindows.mockReturnValue([closed.window, live.window, other.window])
-  desktop.notifySupported.mockReturnValue(true)
+  const home = join(f.root, 'state')
+  expect(noticesAvailable(home)).toBe(true)
+  expect(telegramAvailable(home)).toBe(false)
 
-  const request = { ...saved, kind: 'checkpoint_ready' } as const
-  await expect(f.invoke(NOTIFICATION_CHANNELS.raise, { ...request, title: 'Renderer text' }))
-    .resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } })
-  await expect(f.invoke(NOTIFICATION_CHANNELS.raise, { ...request, folder: join(f.root, 'untracked') }))
-    .resolves.toMatchObject({ ok: false, error: { code: 'unauthorized' } })
-  await expect(f.invoke(NOTIFICATION_CHANNELS.raise, { ...request, epicId: 'ep_01j0000000000000000000000e' }))
-    .resolves.toMatchObject({ ok: false, error: { code: 'not_found' } })
-  expect(desktop.showNotification.mock.calls).toEqual([])
-
-  await raise(f, request)
-  await raise(f, request)
-  await raise(f, { ...saved, kind: 'run_failed' })
+  await deliver(f, saved, 'checkpoint_ready')
+  await deliver(f, saved, 'run_failed')
   expect(desktop.showNotification.mock.calls).toEqual([[checkpoint], [failure]])
   const navigation = [[NOTIFICATION_CHANNELS.navigate, { kind: 'checkpoint', folder: saved.folder, epicId: saved.epicId }]]
   shown[0]!.emit('click')
@@ -90,43 +87,43 @@ it('uses the saved epic title, rejects untrusted notification content, and navig
   expect(other.received).toEqual([])
 
   await f.finish()
+  expect(noticesAvailable(home)).toBe(false)
   shown[1]!.emit('click')
   expect(live.received).toEqual(navigation)
 })
 
 it('applies saved notification settings immediately and after a restart without applying a declined change', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  desktop.notifySupported.mockReturnValue(true)
   const f = await bridgeFixture()
   const saved = await savedRun(f)
   const live = notificationWindow()
   desktop.getAllWindows.mockReturnValue([live.window])
-  desktop.notifySupported.mockReturnValue(true)
   const disabledFailure = {
     ...DEFAULT_NOTIFICATION_SETTINGS, events: { ...DEFAULT_NOTIFICATION_SETTINGS.events, run_failed: false },
     sound: false, arbitration: { ...DEFAULT_NOTIFICATION_SETTINGS.arbitration, enabled: false }
   }
-  const checkpointRequest = { ...saved, kind: 'checkpoint_ready' } as const
-  const failureRequest = { ...saved, kind: 'run_failed' } as const
   expect(await data(f.invoke<CommandResult<NotificationSettings>>(SETTINGS_CHANNELS.setNotifications, disabledFailure))).toEqual(disabledFailure)
 
   live.state.focused = true
-  await raise(f, checkpointRequest)
+  await deliver(f, saved, 'checkpoint_ready')
   live.state.focused = false
-  await raise(f, failureRequest)
+  await deliver(f, saved, 'run_failed')
   expect(desktop.showNotification.mock.calls).toEqual([])
 
   desktop.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
   await expect(f.invoke(SETTINGS_CHANNELS.setNotifications, DEFAULT_NOTIFICATION_SETTINGS))
     .resolves.toMatchObject({ ok: false, error: { code: 'cancelled' } })
-  await raise(f, failureRequest)
-  await raise(f, checkpointRequest)
+  await deliver(f, saved, 'run_failed')
+  await deliver(f, saved, 'checkpoint_ready')
   const silentCheckpoint = { ...checkpoint, silent: true }
   expect(desktop.showNotification.mock.calls).toEqual([[silentCheckpoint]])
 
   await f.finish()
   const restarted = await bridgeFixture({ home: f.root })
   expect(await data(restarted.invoke<CommandResult<NotificationSettings>>(SETTINGS_CHANNELS.getNotifications))).toEqual(disabledFailure)
-  await raise(restarted, failureRequest)
-  await raise(restarted, checkpointRequest)
+  await deliver(restarted, saved, 'run_failed')
+  await deliver(restarted, saved, 'checkpoint_ready')
   expect(desktop.showNotification.mock.calls).toEqual([[silentCheckpoint], [silentCheckpoint]])
 })
 

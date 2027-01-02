@@ -13,7 +13,7 @@ let dm: FakeDm
 
 const stored: Settings = {
   version: 1,
-  events: { approval_needed: true, question: false, checkpoint_ready: true, run_failed: false, run_stalled: true, browser_site: false, desktop_control: true },
+  events: { approval_needed: true, question: false, checkpoint_ready: true, run_failed: false, run_stalled: true, browser_site: false, desktop_control: true, card_review: true, retries_exhausted: true, agent_notice: true },
   sound: false,
   whenFocused: 'notify',
   arbitration: { enabled: true, alwaysAsk: ['Bash', 'mcp__github__*'], autoHandleNotes: 'npm test is routine.' }
@@ -92,7 +92,7 @@ describe('NotificationSettings (DM-829 c1)', () => {
         control.textContent
       expect(name?.trim(), control.outerHTML).toBeTruthy()
     }
-    expect(screen.getAllByRole('checkbox')).toHaveLength(8)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(11)
     expect(screen.getAllByRole('radio')).toHaveLength(2)
     expect(screen.getAllByRole('switch')).toHaveLength(1)
   })

@@ -2,6 +2,9 @@
  * The OS side of the notice queue: while the app runs it publishes the `os` channel heartbeat and hands each notice
  * with `os='queued'` to the notifier, once. The row records what the notifier did with it; the notifier alone decides
  * on focus and settings. The Telegram side of a row is separate (`telegram.ts`).
+ *
+ * `sent` means handed to the OS, not seen by the person: the OS can hide a notification without saying so (macOS
+ * without permission). A failure the OS does report marks the row `failed`. No state is ever queued again.
  */
 import { publishOsChannel } from '../../core/humanQuestions'
 import type { Db } from '../../core/db/database'
@@ -42,25 +45,27 @@ function targetOf({ repo: folder, category, epicId, cardId }: Notice): NavigateT
   return { kind: 'folder', folder }
 }
 
-function show(db: Db, notifier: OsNotifier, notice: Notice): void {
+function hand(db: Db, notifier: OsNotifier, notice: Notice, failed: () => void): void {
   const kind = NOTIFICATION_EVENTS.find(event => event === notice.category)
   // A category a newer process queued has no switch here, so it is not shown.
   const outcome = kind === undefined ? 'skipped' : notifier.notify({
     // Each queued notice is one alert: the queue decides what is a duplicate, not the notifier's 10 minute memory.
-    kind, key: `notice:${notice.id}`, title: notice.title, body: notice.body, target: targetOf(notice)
+    kind, key: `notice:${notice.id}`, title: notice.title, body: notice.body, target: targetOf(notice),
+    onFailed: failed
   })
-  db.run('UPDATE notices SET os=? WHERE id=?', STATES[outcome], notice.id)
+  // A failure reported during the call has already marked the row.
+  db.run("UPDATE notices SET os=? WHERE id=? AND os='sending'", STATES[outcome], notice.id)
 }
 
 /** Takes the queued notices oldest first, each claimed in one statement so that it is handed over at most once. */
-function deliver(db: Db, notifier: OsNotifier): void {
+function deliver(db: Db, notifier: OsNotifier, failed: (id: string) => void): void {
   db.run("UPDATE notices SET os='expired' WHERE os='queued' AND created<?", Date.now() - NOTICE_TTL)
   for (;;) {
     const notice = db.get<Notice>(`UPDATE notices SET os='sending'
       WHERE id=(SELECT id FROM notices WHERE os='queued' ORDER BY created LIMIT 1)
       RETURNING id,repo,category,title,body,epicId,cardId`)
     if (!notice) return
-    show(db, notifier, notice)
+    hand(db, notifier, notice, () => failed(notice.id))
   }
 }
 
@@ -70,10 +75,20 @@ export function startOsChannel(home: string, notifier: OsNotifier): () => void {
   // Claimed by a run that ended before it recorded the outcome: it may have been shown, so it is not shown again.
   db.run("UPDATE notices SET os='delivery_unknown' WHERE os='sending'")
   let failing = false
+  let closed = false
+  const failed = (id: string): void => {
+    // The OS can report it after the app stopped the channel.
+    if (closed) return
+    try {
+      db.run("UPDATE notices SET os='failed' WHERE id=?", id)
+    } catch (error) {
+      logger.warn('Could not record a failed OS notification.', error)
+    }
+  }
   const tick = (): void => {
     try {
       publishOsChannel(db, notifier.supported())
-      deliver(db, notifier)
+      deliver(db, notifier, failed)
       failing = false
     } catch (error) {
       if (!failing) logger.warn('Could not deliver OS notifications.', error)
@@ -85,6 +100,7 @@ export function startOsChannel(home: string, notifier: OsNotifier): () => void {
   timer.unref()
   return () => {
     clearInterval(timer)
+    closed = true
     try { publishOsChannel(db, false) } finally { db.close() }
   }
 }

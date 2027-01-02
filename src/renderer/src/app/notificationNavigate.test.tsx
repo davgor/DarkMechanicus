@@ -116,6 +116,30 @@ describe('DM-825: checkpoint, epic, unknown and untracked targets, and the subsc
     expect(epicLanding()).toBeNull()
   })
 
+})
+
+describe('DM-995: card and folder targets', () => {
+  it('opens the card a card target names on its folder’s board, even one that no longer exists', async () => {
+    h.dm.failures.getKanbanCard = { code: 'not_found', message: 'Unknown card.' }
+    await mount()
+    await click({ kind: 'card', folder: '/a', cardId: 'kc_01j0000000000000000000000c' })
+
+    expect(selection()).toEqual({ folderPath: '/a', epicId: null, kanban: true, kanbanCardId: 'kc_01j0000000000000000000000c' })
+    expect(workspace().getByRole('heading', { level: 1, name: 'Kanban' })).toBeTruthy()
+    expect(workspace().getByRole('alert').textContent).toBe('Could not read the card: Unknown card.')
+  })
+
+  it('opens the folder a folder target names', async () => {
+    await mount()
+    await click({ kind: 'folder', folder: '/a' })
+
+    expect(selection()).toEqual({ folderPath: '/a', epicId: null })
+    expect(workspace().getByRole('heading', { level: 1, name: 'alpha' })).toBeTruthy()
+  })
+
+})
+
+describe('DM-825: a chat no list holds, untracked folders and the subscription', () => {
   it('falls back to the named folder for a chat no loaded list holds', async () => {
     await mount()
     await click({ kind: 'chat', folder: '/a', chatId: 'chat_gone' })
@@ -132,6 +156,8 @@ describe('DM-825: checkpoint, epic, unknown and untracked targets, and the subsc
     await click({ kind: 'chat', folder: null, chatId: 'chat_gone' })
     await click({ kind: 'checkpoint', folder: '/untracked', epicId: EPIC })
     await click({ kind: 'epic', folder: '/untracked', epicId: EPIC })
+    await click({ kind: 'card', folder: '/untracked', cardId: 'kc_01j0000000000000000000000c' })
+    await click({ kind: 'folder', folder: '/untracked' })
 
     expect(window.localStorage.getItem('dm.selection')).toBe(before)
     expect(workspace().getByRole('heading', { level: 1, name: 'beta' })).toBeTruthy()
