@@ -4,6 +4,7 @@
  * `{ ok: false, error }` like `settings:*`.
  */
 import type { IpcMain } from 'electron'
+import { DomainError } from '../../core/errors'
 import { parseInput } from '../../core/schemas'
 import type { CommandResult } from '../../shared/desktop/api'
 import { USAGE_CHANGED_CHANNEL, USAGE_CHANNELS, type UsageSummary, usageSummaryRequestSchema } from '../../shared/desktop/usage'
@@ -36,7 +37,9 @@ export function createUsageHandlers(deps: UsageHandlerDeps): UsageHandlers {
     summary: (request) => answer(deps, () => report.summary(parseInput(usageSummaryRequestSchema, request, 'usage request'))),
     allowances: () => answer(deps, () => allowances.read()),
     refreshAllowances: () => answer(deps, async () => {
-      await allowances.refresh({ force: true })
+      if (!(await allowances.refresh({ force: true }))) {
+        throw new DomainError('operation_unavailable', 'Skitarii (OMP) gave no allowance report. Check that it is connected and signed in.')
+      }
       return allowances.read()
     })
   }

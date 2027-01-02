@@ -142,18 +142,18 @@ describe('usage allowances from omp usage --json: refresh and expiry', () => {
     expect(remaining[0].windows[0].measuredAt).toBe(T0)
   })
 
-  it('keeps the previous readings when a run returns no document or throws, and logs the throw without its content', async () => {
+  it('keeps the previous readings and tells its caller when a run returns no document or throws, and logs the throw without its content', async () => {
     let now = T0
     let next: () => Promise<unknown> = async () => OMP_USAGE
     const log = vi.fn()
     const allowances = store(() => next(), () => now, log)
-    await allowances.refresh()
+    expect(await allowances.refresh()).toBe(true)
     now = T0 + 6 * MINUTE
     next = async () => null
-    await allowances.refresh()
+    expect(await allowances.refresh()).toBe(false)
     now = T0 + 12 * MINUTE
     next = async () => { throw new Error(`failed for ${EMAIL}`) }
-    await allowances.refresh()
+    expect(await allowances.refresh()).toBe(false)
     expect(allowances.read().find(reading => reading.provider === 'claude')?.windows).toHaveLength(2)
     expect(log).toHaveBeenCalledTimes(1)
     expect(log.mock.calls[0][0]).not.toContain(EMAIL)
@@ -162,7 +162,7 @@ describe('usage allowances from omp usage --json: refresh and expiry', () => {
   it('shares one run between two refresh calls made at the same time', async () => {
     let runs = 0
     const allowances = store(async () => { runs++; return OMP_USAGE }, () => T0)
-    await Promise.all([allowances.refresh(), allowances.refresh()])
+    expect(await Promise.all([allowances.refresh(), allowances.refresh()])).toEqual([true, true])
     expect(runs).toBe(1)
   })
 })
@@ -214,7 +214,7 @@ describe('usage allowances: sparse updates, failed saves and several accounts', 
     const log = vi.fn()
     const allowances = createAllowances({ db, readOmpUsage: async () => OMP_USAGE, log, now: () => T0 })
     vi.spyOn(db, 'run').mockImplementation(() => { throw new Error(`write failed for ${EMAIL}`) })
-    await expect(allowances.refresh()).resolves.toBeUndefined()
+    await expect(allowances.refresh()).resolves.toBe(true)
     expect(() => allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 }], T0))).not.toThrow()
     expect(log).toHaveBeenCalledWith('allowance readings were not saved')
     for (const call of log.mock.calls) expect(call[0]).not.toContain(EMAIL)

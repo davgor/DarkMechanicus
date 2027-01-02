@@ -183,7 +183,7 @@ function lenientArbitration(stored: unknown): NotificationSettings['arbitration'
 
 /**
  * The stored Appearance settings, read leniently like the notification settings: nothing stored (a profile from before
- * the Appearance settings), text that is not a JSON object, or a missing or invalid backdrop takes the default, Antics on.
+ * the Appearance settings), text that is not a JSON object, or a missing or invalid value takes the default, each on its own.
  */
 function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
   const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', APPEARANCE_KEY)
@@ -202,8 +202,12 @@ function readStoredAppearance(deps: AppSettingsDeps): AppearanceSettings {
 }
 
 function lenientAppearance(stored: Record<string, unknown>): AppearanceSettings {
-  const backdrop = appearanceSettingsSchema.shape.backdrop.safeParse(stored.backdrop)
-  return { version: 1, backdrop: backdrop.success ? backdrop.data : DEFAULT_APPEARANCE_SETTINGS.backdrop }
+  const { backdrop, usageUnit } = appearanceSettingsSchema.shape
+  return {
+    version: 1,
+    backdrop: backdrop.catch(DEFAULT_APPEARANCE_SETTINGS.backdrop).parse(stored.backdrop),
+    usageUnit: usageUnit.catch(DEFAULT_APPEARANCE_SETTINGS.usageUnit).parse(stored.usageUnit)
+  }
 }
 
 /** A deeply frozen copy, so no consumer can change the cache (or the shared defaults) in place. */

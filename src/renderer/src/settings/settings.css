@@ -160,3 +160,344 @@
   display: block;
   font-size: 12px;
 }
+
+/* ---------- Usage ---------- */
+
+.usage-settings,
+.usage-summary,
+.usage-allowances {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.usage-controls,
+.usage-allowances-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.usage-period {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.usage-period select {
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.usage-units {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--panel);
+}
+
+.usage-unit {
+  position: relative;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.usage-unit span {
+  display: block;
+  padding: 5px 12px;
+  border-radius: 6px;
+}
+
+.usage-unit input:checked + span {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+.usage-unit input:focus-visible + span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.usage-unit input:disabled + span {
+  cursor: default;
+  color: var(--muted);
+}
+
+.usage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.usage-heading,
+.usage-provider {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.usage-total {
+  margin: 0;
+  color: var(--ink-display);
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.usage-categories {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.usage-categories dt {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.usage-categories dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-categories dd .usage-note {
+  display: block;
+}
+
+.usage-bars {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 120px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.usage-day {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  min-width: 0;
+}
+
+.usage-bar {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+}
+
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.usage-details > summary {
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.usage-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  font-weight: 400;
+}
+
+.usage-table thead th {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.usage-table th:last-child,
+.usage-table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-row,
+.usage-folder > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 13px;
+}
+
+.usage-list > li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* A flex summary drops its native marker, so the row draws one like it. */
+.usage-folder > summary::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 9px;
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.usage-folder[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.usage-folder > summary::-webkit-details-marker {
+  display: none;
+}
+
+.usage-epics {
+  margin: 0 0 8px 19px;
+}
+
+.usage-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.usage-amount {
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-link {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.usage-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+
+.usage-account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.usage-meter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.usage-meter-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.usage-left {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-meter[data-level='low'] .usage-left {
+  color: var(--accent);
+}
+
+.usage-meter[data-level='critical'] .usage-left {
+  color: var(--st-failed);
+}
+
+.usage-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--panel-3);
+}
+
+.usage-fill {
+  height: 100%;
+  background: var(--tone-ok);
+}
+
+.usage-meter[data-pace='ahead'] .usage-fill {
+  background: var(--accent);
+}
+
+/* Only the old figure and its bar dim: the words that explain them stay readable. The figure dims less, so that every
+   level keeps 4.5:1 on --panel (theme.contrast.test.ts). */
+.usage-meter[data-stale] .usage-left {
+  opacity: 0.9;
+}
+
+.usage-meter[data-stale] .usage-track {
+  opacity: 0.75;
+}
+
+.usage-age {
+  flex: none;
+}
+
+/* Over the content, so showing the reset shifts nothing. */
+.usage-reset {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel-3);
+  color: var(--ink);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.usage-meter:hover .usage-reset,
+.usage-meter:focus .usage-reset {
+  opacity: 1;
+}

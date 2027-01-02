@@ -1,0 +1,4 @@
+body { margin: 0; }
+#root, .app-shell { height: 100vh; }
+/* Stands in for the sidebar, so the screen gets the width it has in the app. */
+.preview-sidebar { background: var(--sidebar); border-right: 1px solid var(--line); }
