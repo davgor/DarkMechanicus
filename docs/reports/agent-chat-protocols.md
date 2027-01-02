@@ -400,7 +400,7 @@ Every `turn/start` carries `{ threadId, input, disabledPluginIds, approvalsRevie
 | `error` (not `willRetry`) | An error item |
 | `turn/completed` | Open streams closed and running tools cancelled; `interrupted` adds `turn_stopped`, `failed` an error item; then the next queued turn starts or the chat goes idle |
 
-`userMessage` items are not echoed (main already stored the person's message), and `thread/tokenUsage/updated` and the other notifications are ignored. An unknown notification or malformed line is counted as skipped, never thrown.
+`userMessage` items are not echoed (main already stored the person's message). `thread/tokenUsage/updated` of the chat's own thread goes to the usage ledger only, never to the transcript or the window; the other notifications are ignored. An unknown notification or malformed line is counted as skipped, never thrown.
 
 ### Prompts
 

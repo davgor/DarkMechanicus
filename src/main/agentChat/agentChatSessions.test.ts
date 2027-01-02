@@ -29,6 +29,8 @@ import { DM_CLIENT_DESCRIPTOR_ENV, parseDmClientDescriptor } from '../../../reso
 import { skitariiMailGuidance } from '../agents/cliInstructions'
 import { dmClientDescriptorPath, terminalFilePaths } from '../terminals/terminalFiles'
 import { writeCultRules } from '../cults/cultRules'
+import { openAppDatabase } from '../desktop/appDatabase'
+import { createUsageLedger } from '../usage/usageLedger'
 import { OMP_WORKER_MODELS_ROLE, ompWorkerCatalogPath } from '../terminals/ompSession'
 import { parse } from 'yaml'
 
@@ -3075,5 +3077,122 @@ describe('plan allowance lines (DM-1384)', () => {
     feed.deliver(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.5, resetsAt: 1794261599 } }))
     expect(log).toHaveBeenCalledWith('allowance reading was not recorded')
     expect(r.sessions.isRunning(chat.id)).toBe(true)
+  })
+})
+
+/** A recorded Codex conversation's stdout lines. */
+const codexGolden = (name: string) => readFileSync(join(import.meta.dirname, '__fixtures__', 'codex', `${name}.out.jsonl`), 'utf8').split(/\r?\n/).filter(line => line.trim())
+const codexMethod = (line: string) => (JSON.parse(line) as { method?: string }).method
+
+const CODEX_RESUMED = '01a237c7-a863-7f73-9160-82ca45e22707', USAGE_AT = '2027-01-02T03:04:05.000Z'
+const codexTurnStarted = (threadId: string, turnId = 'U1') => JSON.stringify({ method: 'turn/started', params: { threadId, turn: { id: turnId } } })
+const codexUsageLine = (threadId: string, total: number, parts: Record<string, number> = {}, turnId = 'U1') => JSON.stringify({ method: 'thread/tokenUsage/updated', params: {
+  threadId, turnId, tokenUsage: { total: { totalTokens: total, inputTokens: total, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, ...parts } } } })
+
+/** A started Codex chat recording into the real ledger; `feed.deliver` hands it a stdout line. */
+async function recordingCodex(overrides: Parameters<typeof agentChatRig>[1] = {}, open = (r: Rig): ChatRecord => codexChat(r)) {
+  const r = rig('codex', { now: () => USAGE_AT, ...overrides })
+  const db = openAppDatabase(r.userData)
+  cleanups.unshift(async () => { await r.sessions.dispose(); db.close() })
+  const ledger = createUsageLedger({ db, log: { error: () => undefined } })
+  r.deps.usage ??= ledger
+  const feed = capturedStdout(r), chat = open(r)
+  await r.sessions.start(chat)
+  return { r, chat, feed, threadId: r.store.getChat(chat)!.sessionId!, rows: () => ledger.rows({}), totals: () => ledger.rows({}).map(row => row.totalTokens) }
+}
+
+describe('codex usage rows (DM-1383)', () => {
+  it('records totals 100, 100 and 150 as deltas of 100 and 50, and replaying them records nothing more', async () => {
+    const { feed, threadId, rows, totals } = await recordingCodex()
+    feed.deliver(codexTurnStarted(threadId))
+    for (const total of [100, 100, 150]) feed.deliver(codexUsageLine(threadId, total))
+    expect(totals()).toEqual([100, 50])
+    expect(rows().map(row => row.dedupeKey)).toEqual([`codex:${threadId}:U1:100`, `codex:${threadId}:U1:150`])
+    for (const total of [100, 100, 150]) feed.deliver(codexUsageLine(threadId, total))
+    expect(totals()).toEqual([100, 50])
+  })
+
+  it('after a prior total of 100, totals 100 and 150 record one delta of 50', async () => {
+    const { feed, threadId, totals } = await recordingCodex()
+    feed.deliver(codexUsageLine(threadId, 100, {}, 'U0'))
+    feed.deliver(codexTurnStarted(threadId))
+    feed.deliver(codexUsageLine(threadId, 100))
+    feed.deliver(codexUsageLine(threadId, 150))
+    expect(totals()).toEqual([50])
+  })
+
+  it('a total that drops starts a new base', async () => {
+    const { feed, threadId, totals } = await recordingCodex()
+    feed.deliver(codexTurnStarted(threadId))
+    for (const total of [100, 150, 40, 60]) feed.deliver(codexUsageLine(threadId, total))
+    expect(totals()).toEqual([100, 50, 40, 20])
+  })
+})
+
+describe('codex usage rows from recorded and live turns (DM-1383)', () => {
+  it('a turn with several recorded totals adds up to the last one in every category', async () => {
+    const { feed, threadId, rows } = await recordingCodex()
+    const recorded = codexGolden('approval_file').filter(line => ['turn/started', 'thread/tokenUsage/updated'].includes(codexMethod(line) ?? ''))
+    const own = (JSON.parse(recorded[0]) as { params: { threadId: string } }).params.threadId
+    for (const line of recorded) feed.deliver(line.replaceAll(own, threadId))
+    const sum = (key: 'inputTokens' | 'cachedInputTokens' | 'cacheWriteTokens' | 'outputTokens' | 'reasoningTokens' | 'totalTokens') => rows().reduce((total, row) => total + row[key]!, 0)
+    expect(rows()).toHaveLength(3)
+    expect([sum('inputTokens'), sum('cachedInputTokens'), sum('cacheWriteTokens'), sum('outputTokens'), sum('reasoningTokens'), sum('totalTokens')])
+      .toEqual([56184, 51328, 0, 94, 0, 56278])
+  })
+
+  it('a resumed thread’s replayed total is only the base: the real resume records one row of 20562', async () => {
+    const { feed, threadId, rows } = await recordingCodex({}, r => codexChat(r, undefined, { sessionId: CODEX_RESUMED, sessionStarted: true }))
+    expect(threadId).toBe(CODEX_RESUMED)
+    for (const line of codexGolden('resume')) if (codexMethod(line) !== undefined) feed.deliver(line)
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toMatchObject({ inputTokens: 20557, cachedInputTokens: 18048, cacheWriteTokens: 0, outputTokens: 5, reasoningTokens: 0, totalTokens: 20562,
+      dedupeKey: `codex:${CODEX_RESUMED}:01a237e7-7100-7450-9349-d94d946b6774:38695` })
+  })
+
+  it('a live turn is stored once with the chat’s folder, epic, run, card and model, and an estimated cost', async () => {
+    const { r, chat, threadId, rows } = await recordingCodex({}, rigged => rigged.store.createChat({ folder: rigged.repo, agent: 'codex', model: null, role: 'worker', allowSave: false,
+      surface: 'gui', firstPrompt: '[text] hello', epicId: 'ep_usage', runId: RUN, cardId: 'kc_usage' }))
+    await eventually(() => r.sessions.snapshot(chat).status === 'idle' && codexKinds(r, chat).includes('assistant_text'))
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toMatchObject({ at: USAGE_AT, folder: r.repo, chatId: chat.id, epicId: 'ep_usage', runId: RUN, cardId: 'kc_usage', attemptId: null, ticketKey: null,
+      host: 'codex', source: 'chat_stream', model: 'gpt-6.2-astra', totalTokens: 18133, costSource: 'price_table', billing: 'unknown' })
+    expect(rows()[0].dedupeKey).toMatch(new RegExp(`^codex:${threadId}:[0-9a-f-]{36}:18133$`))
+    // 4176 plain input at $8, 13952 cached at $0.40 and 5 output at $40 per million.
+    expect(rows()[0].costUsd).toBeCloseTo(0.0391888, 10)
+    expect(codexKinds(r, chat)).toEqual(['user_message', 'assistant_text'])
+  })
+
+  it('prices cache reads and writes apart from the input that includes them', async () => {
+    const { feed, threadId, rows } = await recordingCodex()
+    feed.deliver(codexTurnStarted(threadId))
+    feed.deliver(codexUsageLine(threadId, 1050, { inputTokens: 1000, cachedInputTokens: 200, cacheWriteInputTokens: 300, outputTokens: 50 }))
+    expect(rows()).toEqual([expect.objectContaining({ inputTokens: 1000, cachedInputTokens: 200, cacheWriteTokens: 300, outputTokens: 50, costSource: 'price_table' })])
+    expect(rows()[0].costUsd).toBeCloseTo(0.00908, 10)
+  })
+})
+
+describe('codex usage rows stay out of the chat (DM-1383)', () => {
+  it('ignores another thread, and keeps usage out of the transcript and the window', async () => {
+    const { r, chat, feed, threadId, totals } = await recordingCodex()
+    feed.deliver(codexTurnStarted(threadId))
+    const pushed = r.pushes.length, items = r.store.readTranscript(chat)?.items ?? []
+    feed.deliver(codexUsageLine('another-thread', 70))
+    expect(totals()).toEqual([])
+    feed.deliver(codexUsageLine(threadId, 100))
+    expect(totals()).toEqual([100])
+    expect(r.pushes).toHaveLength(pushed)
+    expect(r.store.readTranscript(chat)?.items ?? []).toEqual(items)
+  })
+
+  it('a refused row is logged without its content, the chat stays running, and the next total makes up for it', async () => {
+    const log = vi.fn(), record = vi.fn().mockImplementationOnce(() => { throw new Error('disk full') }).mockReturnValue({ recorded: true })
+    const { r, chat, feed, threadId } = await recordingCodex({ usage: { record }, log })
+    feed.deliver(codexTurnStarted(threadId))
+    feed.deliver(codexUsageLine(threadId, 100))
+    expect(log.mock.calls).toEqual([['codex usage was not recorded']])
+    expect(r.sessions.isRunning(chat.id)).toBe(true)
+    feed.deliver(codexUsageLine(threadId, 150))
+    expect(record.mock.lastCall).toEqual([expect.objectContaining({ totalTokens: 150 })])
   })
 })

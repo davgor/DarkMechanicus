@@ -373,7 +373,7 @@ part; this is the whole picture.
 |---------------|------------------------|
 | OMP (in-app or as the orchestrating host) | Read from its session files by `dm usage` (tokens per request; request and tool spans) |
 | Claude Code (in-app or as the orchestrating host) | Read from its session JSONL and subagent files by `dm usage` (message usage and line times) |
-| Codex (in-app) | Unavailable: the chat does not know its rollout file. Only numbers an orchestrator relays over MCP count |
+| Codex (in-app) | Unavailable to `dm usage`: the chat does not know its rollout file. Only numbers an orchestrator relays over MCP count here; the tokens of GUI chats are recorded in Settings → Usage |
 | Cursor Agent | Unavailable: it writes no token usage |
 | Autonomous | Unavailable: it exposes no usage |
 | Custom agents and other MCP hosts | Unavailable unless the host relays real numbers with `record_attempt_metrics` / `record_run_metrics` |

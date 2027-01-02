@@ -110,6 +110,20 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
     includesCachedInput: true,
     includesReasoning: true
   },
+  codex_app_server: {
+    paths: {
+      input: 'inputTokens',
+      cachedInput: 'cachedInputTokens',
+      cacheWrite: 'cacheWriteInputTokens',
+      output: 'outputTokens',
+      reasoning: 'reasoningOutputTokens',
+      total: 'totalTokens',
+      listPrice: null
+    },
+    knownPrefixes: [],
+    includesCachedInput: true,
+    includesReasoning: true
+  },
   omp: {
     paths: {
       input: 'input',

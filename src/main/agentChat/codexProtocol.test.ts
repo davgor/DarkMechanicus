@@ -8,6 +8,7 @@ import {
   encodeCodexCommand, translateCodexLine, type CodexCommand, type CodexProtocolEvent, type CodexProtocolState
 } from './codexProtocol'
 import type { AgentChatLaunchSpec } from './agentChatLaunch'
+import type { CodexUsageEvent } from './translatorEvents'
 
 const at = '2026-12-02T00:00:00.000Z'
 const root = join(import.meta.dirname, '__fixtures__', 'codex')
@@ -86,10 +87,11 @@ const RESPONSES: Record<string, string> = {
 
 function harness(namespace = '') {
   let state: CodexProtocolState = createCodexProtocolState(namespace)
-  const events: CodexProtocolEvent[] = [], written: Json[] = [], serverRequests = new Map<unknown, string>()
-  const take = (result: { state: CodexProtocolState; events: CodexProtocolEvent[]; lines: string[] }) => {
+  const events: CodexProtocolEvent[] = [], usage: CodexUsageEvent[] = [], written: Json[] = [], serverRequests = new Map<unknown, string>()
+  const take = (result: { state: CodexProtocolState; events: CodexProtocolEvent[]; lines: string[]; internalEvents: CodexUsageEvent[] }) => {
     state = result.state
     events.push(...result.events)
+    usage.push(...result.internalEvents)
     const frames = result.lines.map(line => JSON.parse(line) as Json)
     for (const frame of frames) checkWritten(frame, serverRequests)
     written.push(...frames)
@@ -97,7 +99,7 @@ function harness(namespace = '') {
   }
   return {
     get state() { return state },
-    events, written,
+    events, usage, written,
     init: (thread: CodexThread = THREAD) => take(codexInitLines(state, { clientVersion: '1.2.3', thread })),
     feed(frame: unknown) {
       const value = frame as Json
@@ -624,5 +626,45 @@ describe('codex allowance report', () => {
       provider: 'codex', account: 'Account 1', plan: 'pro', source: 'codex_stream', status: 'ok', measuredAt: Date.parse(REPORTED),
       windows: [{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0, resetsAt: 1796836965000, durationMs: 604800000, measuredAt: Date.parse(REPORTED) }]
     }])
+  })
+})
+
+describe('codex token usage (DM-1383)', () => {
+  const THREAD_ID = '01a237c7-a863-7f73-9160-82ca45e22707', TURN_ID = '01a237c7-a924-7493-9968-a5a1e0fefdba'
+  const usageFrame = (params: Json): Json => ({ method: 'thread/tokenUsage/updated', params: { threadId: 'T1', turnId: 'U1', ...params } })
+
+  it('turn_text: the running total becomes one internal usage event and adds no event, item or stdin line', () => {
+    const { h } = replay('turn_text', { act: sendOnReady('turn_text') })
+    expect(h.usage).toEqual([{ type: 'usage', threadId: THREAD_ID, turnId: TURN_ID, total: {
+      format: 'codex_app_server', input: 18128, cachedInput: 13952, cacheWrite: 0, output: 5, reasoning: 0, total: 18133, totalBasis: 'reported', listPriceUsd: null, unknown: {} } }])
+    expect(kinds(h.items())).toEqual(['user_message', 'assistant_text'])
+    const line = JSON.stringify(golden('turn_text', 'out').find(frame => frame.method === 'thread/tokenUsage/updated'))
+    const result = translateCodexLine(line, h.state, at)
+    expect(result.internalEvents).toHaveLength(1)
+    expect([result.events, result.lines]).toEqual([[], []])
+  })
+
+  it('ignores another thread, and an update that states no total', () => {
+    const h = running()
+    h.feed(usageFrame({ threadId: 'T2', tokenUsage: { total: { inputTokens: 5, outputTokens: 1, totalTokens: 6 } } }))
+    h.feed(usageFrame({ tokenUsage: { total: null } }))
+    h.feed(usageFrame({}))
+    expect(h.usage).toEqual([])
+    expect(h.events).toEqual([])
+  })
+
+  it('names the model the running turn uses: the thread’s own, then a switched one only from the next turn', () => {
+    const h = harness()
+    h.init()
+    h.feed({ id: 1, result: {} })
+    expect(h.state.model).toBeNull()
+    h.feed({ id: 2, result: { thread: { id: 'T1', turns: [] }, model: 'gpt-6.2-astra' } })
+    h.send({ type: 'send', id: 'm1', text: 'hello' })
+    expect(h.state.model).toBe('gpt-6.2-astra')
+    h.send({ type: 'set_model', model: 'gpt-6-luna' })
+    expect(h.state.model).toBe('gpt-6.2-astra')
+    h.feed({ method: 'turn/completed', params: { turn: { id: 'U1', status: 'completed' } } })
+    h.send({ type: 'send', id: 'm2', text: 'again' })
+    expect(h.state.model).toBe('gpt-6-luna')
   })
 })
