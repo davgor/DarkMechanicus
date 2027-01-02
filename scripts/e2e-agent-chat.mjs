@@ -1464,6 +1464,16 @@ function headerVersion() {
   return document.querySelector('.app-version-label')?.getAttribute('aria-label')?.replace(/^Application version /, '') ?? null
 }
 
+/** Installs the steps' helpers in the window's page. */
+async function installPage(session) {
+  await page(session, installHelpers)
+  await page(session, installAnticsHelpers)
+  await page(session, installAnticsRecorder)
+  await page(session, installAnticsGeometry)
+  // The matchers the unit tests cover run in the page as they are, serialized from this module.
+  await evaluate(session, `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} }), true`)
+}
+
 async function appReady(session, signal) {
   await launch(session, signal)
   await attach(session, signal)
@@ -1478,12 +1488,7 @@ async function appReady(session, signal) {
     session.lastProbe = { header: await evaluate(session, `(${headerVersion.toString()})()`), expected: session.version }
     return session.lastProbe.header === session.version && session.lastProbe.header
   }, signal)
-  await page(session, installHelpers)
-  await page(session, installAnticsHelpers)
-  await page(session, installAnticsRecorder)
-  await page(session, installAnticsGeometry)
-  // The matchers the unit tests cover run in the page as they are, serialized from this module.
-  await evaluate(session, `Object.assign(window.__e2e, { turnEnded: ${turnEnded.toString()}, replyAfter: ${replyAfter.toString()} }), true`)
+  await installPage(session)
   await resizeWindow(session, signal, WINDOW)
   return {
     ...probe, app: session.exe ?? BUILT_MAIN, headerVersion: header, cdpPort: session.port,
@@ -7802,6 +7807,136 @@ async function antigravityMagosWorker(session, signal) {
   return { ...worker, row, packet, opened, screenshots: [tree, await capture(session, 'e2e-antigravity-magos-worker.png', WINDOW)] }
 }
 
+const CULT_NAME = 'E2E Antigravity cult'
+const CULT_CHRONICLE = 'Two acolytes served; the e2e cult is complete.'
+/** The first acolyte's whole mission: it concludes its own service with a report. */
+const SCRIBE_MISSION = '[mcp cult_conclude_service] {"report":"The page is written."}'
+/** The charter is the Magos's first prompt: the fake summons the first acolyte with it. */
+const CULT_CHARTER = `Serve briefly. [mcp cult_summon_acolyte] ${JSON.stringify({ mission: SCRIBE_MISSION, name: 'Scribe' })}`
+
+async function foundCult(_h, folderPath, name, charter) {
+  const created = await window.dm.cults.create({
+    scope: 'folder', folderPath, name, charter, archetype: 'general', agent: 'antigravity', magosName: 'Magos Testa', magosModelId: null,
+    defaultTimeLimitMs: 10 * 60_000, defaultCap: 2, acolyteGraceMs: 30_000, magosWindowMs: 30_000
+  })
+  return { ok: created.ok, error: created.error?.message ?? null, cult: created.data }
+}
+
+/** Reloads the window and installs the page helpers again: the sidebar lists a cult founded over the bridge only after a reload. */
+async function reloadPage(session, signal) {
+  await evaluate(session, 'window.__beforeReload = true, location.reload(), true')
+  // While the page is replaced an evaluation fails: it is asked again until the new page answers.
+  await waitFor(() => evaluate(session, 'window.__beforeReload === undefined && document.readyState === "complete" && !!window.dm').catch(() => false), signal)
+  await installPage(session)
+}
+
+function openCult(_h, name) {
+  const row = [...document.querySelectorAll('button.cult-row')].find((button) => button.textContent.includes(name))
+  row?.click()
+  return { ok: document.querySelector('.cult-page-name')?.textContent === name, row: !!row }
+}
+
+/** The cult's latest run, once it is in `state` and its members named in `members` are in theirs. */
+async function cultRun(_h, cultId, { state, members }) {
+  const result = await window.dm.cults.runs(cultId)
+  if (!result.ok) return { ok: false, error: result.error.message }
+  const detail = result.data[0]
+  if (!detail) return { ok: false, reason: 'no run' }
+  const seen = Object.fromEntries(detail.members.map((member) => [member.displayName, member.state]))
+  const { id, endReason, workDir, chronicle } = detail.run
+  return {
+    ok: detail.run.state === state && Object.entries(members).every(([name, wanted]) => seen[name] === wanted),
+    run: { id, state: detail.run.state, endReason, workDir, chronicle }, members: detail.members.map(({ chatId, displayName, role, state: now, model }) => ({ chatId, displayName, role, state: now, model }))
+  }
+}
+
+/** The fake agy processes that received `prompt` as a whole message, in order. */
+const promptPids = (session, prompt) => acpFrames(readControls(session), 'session/prompt').filter((frame) => frame.params.prompt[0].text === prompt).map((frame) => frame.pid)
+
+/** Antigravity cult 1: a folder cult on Antigravity is founded and started; its Magos summons an acolyte that concludes its service. */
+async function antigravityCultRun(session, signal) {
+  const { cult } = await until(session, signal, foundCult, session.folderPath, CULT_NAME, CULT_CHARTER)
+  if (cult.agent !== 'antigravity') throw new Error(`The cult runs on ${cult.agent}.`)
+  await reloadPage(session, signal)
+  await until(session, signal, openCult, CULT_NAME)
+  await until(session, signal, clickButton, '.cult-command-bar', 'Start')
+  const running = await until(session, signal, cultRun, cult.id, { state: 'running', members: { 'Magos Testa': 'active', Scribe: 'concluded' } })
+  const magos = running.members.find((member) => member.role === 'magos')
+  const shown = await until(session, signal, turnDone, session.folderPath, magos.chatId, { text: CULT_CHARTER })
+  const pids = { magos: promptPids(session, CULT_CHARTER), scribe: promptPids(session, SCRIBE_MISSION) }
+  if (pids.magos.length !== 1 || pids.scribe.length !== 1) throw new Error(`Expected one fake agy per member: ${JSON.stringify(pids)}`)
+  await waitFor(() => !isAlive(pids.scribe[0]), signal)
+  session.cult = { id: cult.id, magos, pids: [...pids.magos, ...pids.scribe] }
+  return { cult: { id: cult.id, agent: cult.agent }, run: running.run, members: running.members, pids, magosTurn: shown.status, screenshot: await capture(session, 'e2e-antigravity-cult-run.png', WINDOW) }
+}
+
+/** Selects the member's roster chip; ok once its inspector shows. */
+function selectMember(_h, name) {
+  const chip = [...document.querySelectorAll('.cult-roster-strip button.cult-chip')].find((button) => button.textContent.includes(name))
+  if (chip && chip.getAttribute('aria-pressed') !== 'true') chip.click()
+  return { ok: !!chip && document.querySelector('.cult-inspector') !== null, chip: !!chip }
+}
+
+/** The watched member's own chat in the comms pane: watch-only, without a composer, with its transcript. */
+function memberWatched(_h, name) {
+  const section = document.querySelector(`.cult-comms section.agent-chat[aria-label="${name} chat"]`)
+  if (!section) return { ok: false, section: false }
+  const seen = { watchOnly: section.getAttribute('data-watch-only'), composer: section.querySelector('textarea') !== null, rows: section.querySelectorAll('.chat-transcript li').length }
+  return { ok: seen.watchOnly === 'true' && !seen.composer && seen.rows > 0, ...seen }
+}
+
+/** Antigravity cult 2: the Magos, from its composer, summons a second acolyte, whose running chat is watched, and dismisses it. */
+async function antigravityCultWatch(session, signal) {
+  const { id, magos } = session.cult
+  await callTool(session, signal, magos.chatId, ['cult_summon_acolyte', { mission: '[cancel]', name: 'Vigil' }])
+  await until(session, signal, cultRun, id, { state: 'running', members: { Vigil: 'active' } })
+  const [pid] = await waitFor(() => promptPids(session, '[cancel]').length === 1 && promptPids(session, '[cancel]'), signal)
+  await until(session, signal, selectMember, 'Vigil')
+  await until(session, signal, clickButton, '.cult-inspector', 'Watch chat')
+  const watched = await until(session, signal, memberWatched, 'Vigil')
+  const screenshot = await capture(session, 'e2e-antigravity-cult-watch.png', WINDOW)
+  await until(session, signal, clickSelector, '#cult-tab-magos')
+  await callTool(session, signal, magos.chatId, ['cult_dismiss_acolyte', { name: 'Vigil' }])
+  const dismissed = await until(session, signal, cultRun, id, { state: 'running', members: { Vigil: 'dismissed' } })
+  await waitFor(() => !isAlive(pid), signal)
+  session.cult.pids.push(pid)
+  return { watched, pid, members: dismissed.members, screenshot }
+}
+
+/** What the cult supervisor still holds outside its store (`cultLedger.ts`); a missing file holds nothing. */
+function cultLedger(session) {
+  const file = join(session.userData, 'cults', 'ledger.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { processes: [], grants: [] }
+}
+
+/** The Magos's composer in the comms pane names the host it runs on. */
+function magosChip(_h, chatId, host) {
+  const text = document.getElementById(`agent-message-${chatId}`)?.form?.textContent ?? null
+  return { ok: text?.includes(`Magos · ${host}`) === true, text }
+}
+
+/**
+ * Antigravity cult 3: the Magos concludes the run with its chronicle: it ends completed, with no acolyte process and an
+ * empty ledger. Its Magos stays open as a conversation (`cultLauncher.ts`), which answers one more turn.
+ */
+async function antigravityCultEnd(session, signal) {
+  const { id, magos, pids: [magosPid, ...acolytes] } = session.cult
+  await until(session, signal, magosChip, magos.chatId, 'Antigravity')
+  await until(session, signal, composeAndSend, magos.chatId, `[mcp cult_conclude_run] ${JSON.stringify({ chronicle: CULT_CHRONICLE })}`)
+  const ended = await until(session, signal, cultRun, id, { state: 'ended', members: { 'Magos Testa': 'concluded' } })
+  if (ended.run.endReason !== 'completed' || ended.run.chronicle !== CULT_CHRONICLE) throw new Error(`The run ended ${JSON.stringify(ended.run)}.`)
+  const ledger = await waitFor(() => {
+    const held = cultLedger(session)
+    session.lastProbe = { alive: acolytes.filter((pid) => isAlive(pid)), held }
+    return session.lastProbe.alive.length === 0 && held.processes.length === 0 && held.grants.length === 0 && held
+  }, signal)
+  await until(session, signal, composeAndSend, magos.chatId, 'farewell')
+  await until(session, signal, turnDone, session.folderPath, magos.chatId, { text: 'farewell' })
+  const after = promptPids(session, 'farewell')
+  if (after.length !== 1 || after[0] !== magosPid || !isAlive(magosPid)) throw new Error(`The Magos did not stay open: ${JSON.stringify({ after, magosPid })}`)
+  return { run: ended.run, members: ended.members, acolytesGone: acolytes, magosStaysOpen: magosPid, ledger, screenshot: await capture(session, 'e2e-antigravity-cult.png', WINDOW) }
+}
+
 const STEPS = {
   ready: { name: 'app ready', run: appReady },
   'new-chat': { name: 'new-chat', run: newChat },
@@ -7880,6 +8015,14 @@ const STEPS = {
     phases: [
       { name: 'antigravity-magos run', run: antigravityMagosRun, deadlineMs: 30_000 },
       { name: 'antigravity-magos worker', run: antigravityMagosWorker, deadlineMs: 30_000 }
+    ]
+  },
+  'antigravity-cult': {
+    antigravity: true,
+    phases: [
+      { name: 'antigravity-cult run', run: antigravityCultRun, deadlineMs: 30_000 },
+      { name: 'antigravity-cult watch', run: antigravityCultWatch, deadlineMs: 20_000 },
+      { name: 'antigravity-cult end', run: antigravityCultEnd, deadlineMs: 20_000 }
     ]
   },
   'antigravity-terminal-tools': { name: 'antigravity-terminal-tools', run: antigravityTerminalTools, antigravity: true, deadlineMs: 20_000 },
