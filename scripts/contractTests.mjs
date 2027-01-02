@@ -2,9 +2,9 @@
  * Inventory/contract tests: `npm run test:contracts [-- <vitest args>]`.
  *
  * Each test below asserts an exact list (commands, capabilities, MCP tools per role, IPC channels, preload API,
- * schemas, recorded fixtures) or a shared read-model shape. They live far from the code a ticket changes, so a
+ * IPC lock rules, schemas, recorded fixtures), a shared read-model shape or the size limits of the shipped guides. They live far from the code a ticket changes, so a
  * targeted run never selects them; run this set for any ticket touching commands, capabilities, MCP tools,
- * IPC/preload, RunView/read models or shared domain types. This list is the single place the set is named.
+ * IPC/preload, RunView/read models, shared domain types or the guides under `skills/`. This list is the single place the set is named.
  */
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -18,7 +18,9 @@ export const CONTRACT_TESTS = [
   'src/core/authz.test.ts',
   'src/core/commands/capabilities.test.ts',
   'src/core/schemas.test.ts',
+  'src/core/knowledge/builtin.test.ts',
   'src/main/desktop/ipc.test.ts',
+  'src/main/desktopControl/lockClassification.test.ts',
   'src/preload/index.test.ts',
   'src/test/scorecardWorldRecorder.test.ts',
   'src/core/services/runs.test.ts'

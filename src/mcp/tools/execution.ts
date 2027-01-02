@@ -105,7 +105,7 @@ const HEARTBEAT_PROGRESS = z
   .describe('Optional progress note that shows what you are doing; it is stored with this attempt.')
 
 const HEARTBEAT_LEASE = leaseSeconds.describe(
-  'Lease length in seconds from now; omit to keep the length of the lease the claim holds (what claim_ticket or your last heartbeat granted).'
+  'Lease length in seconds from now; omit to keep the length of the lease the claim holds (what claim_ticket or your last heartbeat granted). A smaller value shortens the lease, so workers omit it.'
 )
 
 const HEARTBEAT_WORKTREE = worktreeDiffReport.describe(

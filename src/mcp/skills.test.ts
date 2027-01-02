@@ -1034,6 +1034,8 @@ describe('pacing, lease, notice, verification and planning-hygiene guidance', ()
   it('tells the worker the lease, notice, pacing, shared-host and verification-command rules', () => {
     const body = skillBody('worker')
     expect(body).toMatch(/at least every 4 minutes, and before any step expected to take over 3 minutes/)
+    expect(body).toContain('Do not pass `leaseSeconds`')
+    expect(body).toContain('Cite a test as evidence only when your commit contains it')
     expect(body).toMatch(/Decide retries on `error.code` alone/)
     expect(body).toMatch(/Delivery Standards notice repeating that revision number changes nothing/)
     expect(body).toMatch(/start editing within about 10 minutes.*read further only where a failing typecheck or test points/)
