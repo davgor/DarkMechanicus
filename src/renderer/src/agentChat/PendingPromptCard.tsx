@@ -37,7 +37,9 @@ function heading(prompt: PendingPrompt, from?: string): string {
   const requester = requesterOf(prompt, from)
   const command = prompt.tool?.input.command
   const action = typeof command === 'string' ? command : prompt.tool?.name || prompt.title
-  return `${requester} wants to run: ${clip(action, 160)}`
+  // In the heading, which never shrinks: the notes below it scroll out of view in a short window.
+  const where = prompt.tool?.input.BypassSandbox === true ? ' outside the sandbox' : ''
+  return `${requester} wants to run${where}: ${clip(action, 160)}`
 }
 
 /** A new prompt owns new draft/flight state; a late old reply cannot touch its replacement. */

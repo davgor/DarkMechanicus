@@ -72,15 +72,20 @@ function agyApproval(toolCall: object): PendingPrompt {
   return (pending as { prompt: PendingPrompt }).prompt
 }
 
-it('shows an agy command that leaves the sandbox with the bypass before the command, however long the command is', async () => {
+it('says in the heading that an agy command leaves the sandbox, and lists the bypass before the command, however long the command is', async () => {
   const CommandLine = `git clean -fdx && echo ${'z'.repeat(5_000)}`
   await mount(agyApproval({ name: 'run_command', title: 'Tidy up', rawInput: { toolSummary: 'Tidy up', CommandLine, BypassSandbox: true } }))
-  const card = screen.getByRole('alertdialog', { name: /wants to run: git clean -fdx && echo z+…$/ })
+  const card = screen.getByRole('alertdialog', { name: /wants to run outside the sandbox: git clean -fdx && echo z+…$/ })
   const detail = card.querySelector('.agent-prompt-detail')!.textContent!
   expect(detail.startsWith('BypassSandbox: true\nCommandLine: "git clean -fdx && echo zzz')).toBe(true)
   expect(detail.endsWith('…')).toBe(true)
   expect(detail.length).toBeLessThanOrEqual(600)
   expect(within(card).getByRole('button', { name: 'Allow' })).toBeTruthy()
+})
+
+it('says nothing of the sandbox for an agy command that stays in it', async () => {
+  await mount(agyApproval({ name: 'run_command', title: 'ls', rawInput: { CommandLine: 'ls', BypassSandbox: false } }))
+  expect(screen.getByRole('alertdialog', { name: /wants to run: ls$/ })).toBeTruthy()
 })
 
 it('shows the server, the tool and the arguments of an agy MCP call, for a server named as the bridge too', async () => {
