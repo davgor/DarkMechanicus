@@ -32,11 +32,11 @@ afterEach(() => {
   opened = []
 })
 
-/** A terminal of xterm's own, never drawn, with private-details mode on for Sam. */
-function open(options: { cols: number; rows: number; scrollback?: number }): Terminal {
+/** A terminal of xterm's own, never drawn, with private-details mode on for Sam, or for `person`. */
+function open(options: { cols: number; rows: number; scrollback?: number }, person: PrivacyContext = SAM): Terminal {
   const terminal = new Terminal({ ...options, allowProposedApi: true })
   const covers = createTerminalCovers(terminal, document.createElement('div'), () => COLOR)
-  covers.setPrivate(SAM)
+  covers.setPrivate(person)
   opened.push({ terminal, dispose: covers.dispose })
   return terminal
 }
@@ -392,5 +392,34 @@ describe.each(SCREENS)('terminal covers in xterm on the %s screen, as the pane i
     await resize(terminal, 26)
     // Wrapped again, the wide character has a row of its own that is not full, and `@ex.com` alone is no email.
     expect(placed(terminal)).toEqual(reflows ? [] : [[0, 22, 4], [1, 0, 7]])
+  })
+})
+
+const YAMADA: PrivacyContext = { homeDir: '/Users/山田', userName: '山田', fullName: '山田太郎' }
+
+describe('terminal covers in xterm on the alternate screen, over a row that keeps cells the narrowed pane no longer shows', () => {
+  /** 40 columns filled, the pane narrowed to 30, then row 1 drawn again: dashes, and a detail whose wide character does not fit in the last cell. */
+  async function redrawn(dashes: number, detail: string): Promise<Terminal> {
+    const terminal = open({ cols: 40, rows: 10 }, YAMADA)
+    await print(terminal, `\x1b[?1049h${'='.repeat(40)}`)
+    await resize(terminal, 30)
+    await print(terminal, `\x1b[1;1H${'-'.repeat(dashes)}${detail}\x1b[K`)
+    // The last cell shown is the blank the wide character left, and the ten hidden ones are still filled.
+    expect(terminal.buffer.active.getLine(0)!.translateToString(false, 29, 40)).toBe(` ${'='.repeat(10)}`)
+    return terminal
+  }
+
+  it('covers an email whose wide character went to the next row', async () => {
+    // From the row's first cell: hyphens are letters of an address's name.
+    expect(placed(await redrawn(26, 'bob名@ex.com'))).toEqual([[0, 0, 29], [1, 0, 9]])
+    expect(placed(await redrawn(25, ' bob名@ex.com'))).toEqual([[0, 26, 3], [1, 0, 9]])
+  })
+
+  it('covers a full name of wide characters split the same way', async () => {
+    expect(placed(await redrawn(27, '山田太郎'))).toEqual([[0, 27, 2], [1, 0, 6]])
+  })
+
+  it('covers a home path whose folder name is of wide characters', async () => {
+    expect(placed(await redrawn(22, '/Users/山田/src'))).toEqual([[0, 22, 7], [1, 0, 8]])
   })
 })

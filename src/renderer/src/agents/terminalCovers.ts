@@ -51,7 +51,7 @@ interface Range {
   end: number
 }
 
-interface TerminalCovers {
+export interface TerminalCovers {
   setPrivate(privacy: TerminalPrivacy): void
   /** Covers what was revealed again; true when a revealed detail was on the visible rows. */
   hide(): boolean
@@ -96,6 +96,22 @@ function linesNear(buffer: IBuffer, top: number, bottom: number): Run {
 }
 
 /**
+ * The text of the `cols` cells the screen shows of a row, up to the last of them that holds anything. xterm would trim
+ * by the whole row, and a row of the alternate screen keeps the cells it had before the pane was narrowed: with those
+ * filled, the blank that a wide character leaves at the edge as it goes to the next row would read as a space, inside
+ * the detail it is part of.
+ */
+function shownText(cells: IBufferLine, cols: number, cell: IBufferCell): string {
+  if (cells.length <= cols) return cells.translateToString(true)
+  let end = cols
+  for (; end > 0; end--) {
+    const last = cells.getCell(end - 1, cell)!
+    if (last.getChars() !== '' || last.getWidth() === 0) break
+  }
+  return cells.translateToString(false, 0, end)
+}
+
+/**
  * The rows that may hold a part of what the lines from `top` to before `bottom` show, each with the text of the `cols`
  * cells the screen shows of it.
  */
@@ -107,7 +123,7 @@ function rowsNear(buffer: IBuffer, cols: number, [top, bottom]: Run): Row[] {
   let above: IBufferLine | undefined
   for (let at = first; at <= last; at++) {
     const cells = buffer.getLine(at)
-    const text = cells?.translateToString(true, 0, cols) ?? ''
+    const text = cells === undefined ? '' : shownText(cells, cols, cell)
     const below = above !== undefined && cells !== undefined
     rows.push({ line: at, start, text, wrapped: below && cells.isWrapped, joined: below && !endsLine(above!, cells, cols, cell) })
     start += text.length
