@@ -280,6 +280,7 @@ const dm: DmApi = {
   },
   setTelegramEnabled: (enabled) => ipcRenderer.invoke('telegram:setEnabled', enabled),
   telegramStatus: () => ipcRenderer.invoke('telegram:status'),
+  setTelegramOptions: (options) => ipcRenderer.invoke('telegram:setOptions', options),
   pairTelegram: () => ipcRenderer.invoke('telegram:pair'),
   chats,
   cults,

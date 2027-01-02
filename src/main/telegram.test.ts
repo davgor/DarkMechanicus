@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
@@ -18,6 +18,8 @@ vi.mock('electron', () => ({
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(env.dir, { recursive: true, force: true }) })
 
+const DEFAULTS = { preview: 'masked', events: { blocking: true, agent: true } }
+
 function update(id: number, who: number, text: string, messageId = 81) {
   return {
     update_id: id, message: { chat: { type: 'private', id: who }, from: { id: who }, text, reply_to_message: { message_id: messageId } }
@@ -35,7 +37,7 @@ async function pairBot(handlers: Map<string, (...args: unknown[]) => unknown>, o
   queue(update(0, 18, '/start wrong'))
   await vi.advanceTimersByTimeAsync(5000)
   expect(outbound).toEqual([])
-  expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: true, paired: false, issue: '' })
+  expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: true, paired: false, issue: '', ...DEFAULTS })
   queue(update(1, 17, '/start ' + code))
   await vi.advanceTimersByTimeAsync(5000)
   expect(outbound).toEqual([])
@@ -55,7 +57,7 @@ it('pairs one private user and answers a question only from their threaded reply
   let stop = startTelegram(ipc, env.dir)
   try {
     await pairBot(handlers, outbound, u => { updates = [u] })
-    expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: true, paired: true, issue: '' })
+    expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: true, paired: true, issue: '', ...DEFAULTS })
     const { questionId } = askHuman(env.dir, 'another-project', 'Which deployment target should I use?')
     await vi.advanceTimersByTimeAsync(5000)
     expect(outbound).toEqual([{ chat_id: 17, text: 'another-project\n\nWhich deployment target should I use?', reply_markup: { force_reply: true } }])
@@ -71,7 +73,7 @@ it('pairs one private user and answers a question only from their threaded reply
     expect(() => askHuman(env.dir, 'another-project', 'Which branch?')).toThrow('Telegram is unavailable')
     stop()
     stop = startTelegram(ipc, env.dir)
-    expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: false, paired: true, issue: '' })
+    expect(await handlers.get('telegram:status')!()).toEqual({ configured: true, enabled: false, paired: true, issue: '', ...DEFAULTS })
     await handlers.get('telegram:setEnabled')!(undefined, true)
     expect(telegramAvailable(env.dir)).toBe(true)
   } finally { stop() }
@@ -119,12 +121,13 @@ it('4/5. sends the actionable guarded wait once, skips a stale queued reminder a
 })
 
 /** A paired bot whose stored config still carries the removed card reply routes. */
-function pairedBot(failing: (text: string) => boolean | Promise<boolean> = () => false) {
+function pairedBot(failing: (text: string) => boolean | Promise<boolean> = () => false, stored: object = {}) {
   env.dir = mkdtempSync(join(tmpdir(), 'telegram-notice-'))
   vi.useFakeTimers()
   writeFileSync(join(env.dir, 'telegram.enc'), JSON.stringify({
     token: 'test-only', enabled: true, chat: 17, offset: 0, since: '',
-    routes: { 77: { folder: 'folder', cardId: 'card', question: 'question' } }
+    routes: { 77: { folder: 'folder', cardId: 'card', question: 'question' } },
+    ...stored
   }))
   const bot = { outbound: [] as { text: string }[], methods: new Set<string>(), updates: [] as unknown[], messageId: 77 }
   vi.stubGlobal('fetch', async (url: string, options: { body: string }) => {
@@ -140,10 +143,10 @@ function pairedBot(failing: (text: string) => boolean | Promise<boolean> = () =>
   return { bot, handlers, start: () => startTelegram(ipc, env.dir) }
 }
 
-function queueNotice(title: string): string {
+function queueNotice(title: string, category = 'run_failed'): string {
   const db = noticeStore(env.dir)
   try {
-    return enqueueNotice(db, { repo: join('repos', 'demo'), source: 'workflow', category: 'run_failed', title, body: 'Open the epic.' })
+    return enqueueNotice(db, { repo: join('repos', 'demo'), source: 'workflow', category, title, body: 'Open the epic.' })
   } finally { db.close() }
 }
 
@@ -257,5 +260,146 @@ it('sends no notice through the previous bot when Telegram is paired again mid-d
     await vi.advanceTimersByTimeAsync(5_000)
     expect(bot.outbound).toHaveLength(1)
     expect(notice(queued).telegram).toBe('queued')
+  } finally { stop() }
+})
+
+const GENERIC = { preview: 'generic', events: { blocking: true, agent: true } }
+
+function storedConfig(): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(env.dir, 'telegram.enc'), 'utf8'))
+}
+
+it('sends only the category label in generic mode, and a generic question still takes a reply', async () => {
+  const { bot, start } = pairedBot(undefined, { preview: 'generic' })
+  const stop = start()
+  try {
+    for (const category of ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review', 'agent_notice']) {
+      queueNotice('Secret title', category)
+      await vi.advanceTimersByTimeAsync(5_000)
+    }
+    expect(bot.outbound.map(message => message.text)).toEqual(['Checkpoint ready', 'Run failed', 'Retries exhausted', 'Card ready for review', 'Agent update']
+      .map(label => 'Dark Mechanicus: ' + label))
+    bot.messageId = 90
+    const { questionId } = askHuman(env.dir, 'secret-project', 'Secret question?')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound.at(-1)).toEqual({ chat_id: 17, text: 'An agent needs your answer. Open Dark Mechanicus or reply here.', reply_markup: { force_reply: true } })
+    bot.updates = [update(1, 17, 'Yes', 90)]
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(humanAnswer(env.dir, 'secret-project', questionId)).toEqual({ state: 'answered', answer: 'Yes' })
+  } finally { stop() }
+})
+
+it.each([
+  { off: 'agent', events: { blocking: true, agent: false }, skipped: ['agent_notice'], sent: 'run_failed' },
+  { off: 'blocking', events: { blocking: false, agent: true }, skipped: ['checkpoint_ready', 'run_failed', 'retries_exhausted', 'card_review'], sent: 'agent_notice' },
+  { off: 'no', events: { blocking: true, agent: true }, skipped: ['unheard_of', 'constructor'], sent: 'run_failed' }
+])('skips notices with $off category off or unknown and sends the next one in the same tick', async ({ events, skipped, sent }) => {
+  const { bot, start } = pairedBot(undefined, { events })
+  const stop = start()
+  try {
+    const ids = skipped.map(category => queueNotice('Hidden', category))
+    vi.advanceTimersByTime(1)
+    const next = queueNotice('Wanted', sent)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(ids.map(id => notice(id).telegram)).toEqual(skipped.map(() => 'skipped'))
+    expect(notice(next).telegram).toBe('sent')
+    expect(bot.outbound.map(message => message.text)).toEqual(['demo\n\nWanted\nOpen the epic.'])
+  } finally { stop() }
+})
+
+it('masks a token in a question after removing controls, keeping line breaks and the stored question', async () => {
+  const { bot, start } = pairedBot()
+  const stop = start()
+  try {
+    const token = 'dmg_' + 'ab'.repeat(32)
+    const question = `Use \u001b[31m${token.slice(0, 20)}\u0007\u202e${token.slice(20)}\u001b[0m?\r\nSecond\tline\nThird`
+    askHuman(env.dir, 'demo', question)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(bot.outbound.map(message => message.text)).toEqual(['demo\n\nUse [grant token masked]?\nSecond line\nThird'])
+    const db = questionStore(env.dir)
+    try { expect(db.get<{ question: string }>('SELECT question FROM questions')!.question).toBe(question) } finally { db.close() }
+  } finally { stop() }
+})
+
+it('refuses options with extra keys or bad values, and any options before pairing', async () => {
+  const { handlers, start } = pairedBot()
+  const stop = start()
+  try {
+    const set = (value: unknown) => () => handlers.get('telegram:setOptions')!(undefined, value)
+    for (const bad of [undefined, null, {}, { preview: 'generic' }, { ...GENERIC, extra: 1 }, { ...GENERIC, preview: 'full' },
+      { ...GENERIC, events: { blocking: true } }, { ...GENERIC, events: { blocking: 'yes', agent: true } },
+      { ...GENERIC, events: { blocking: true, agent: true, extra: true } }]) {
+      expect(set(bad)).toThrow()
+    }
+    expect(await handlers.get('telegram:status')!()).toMatchObject(DEFAULTS)
+    expect(storedConfig()).not.toHaveProperty('preview')
+  } finally { stop() }
+  rmSync(join(env.dir, 'telegram.enc'))
+  const stopUnpaired = start()
+  try {
+    expect(() => handlers.get('telegram:setOptions')!(undefined, GENERIC)).toThrow('Pair Telegram first.')
+    expect(() => handlers.get('telegram:setEnabled')!(undefined, true)).toThrow('Pair Telegram first.')
+    expect(() => handlers.get('telegram:setEnabled')!(undefined, 'yes')).toThrow('Expected a boolean.')
+  } finally { stopUnpaired() }
+})
+
+it('reports a stored configuration it cannot read, with the default options', async () => {
+  const { handlers, start } = pairedBot()
+  writeFileSync(join(env.dir, 'telegram.enc'), 'not a config')
+  const stop = start()
+  try {
+    expect(await handlers.get('telegram:status')!()).toEqual({ configured: false, paired: false, enabled: false, issue: 'Could not read Telegram configuration.', ...DEFAULTS })
+  } finally { stop() }
+})
+
+it('treats a stored preview it does not understand as generic', async () => {
+  const { handlers, start } = pairedBot(undefined, { preview: 'full' })
+  const stop = start()
+  try {
+    expect(await handlers.get('telegram:status')!()).toMatchObject({ preview: 'generic' })
+  } finally { stop() }
+})
+
+it('keeps the chosen options through disabling, offset saves, a restart and pairing another bot', async () => {
+  const { bot, handlers, start } = pairedBot()
+  let stop = start()
+  try {
+    const chosen = { preview: 'generic', events: { blocking: true, agent: false } }
+    handlers.get('telegram:setOptions')!(undefined, chosen)
+    handlers.get('telegram:setEnabled')!(undefined, false)
+    handlers.get('telegram:setEnabled')!(undefined, true)
+    bot.updates = [update(4, 17, 'hello')]
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(storedConfig()).toMatchObject({ offset: 5, ...chosen })
+    stop()
+    stop = start()
+    env.token = '12345:' + 'b'.repeat(32)
+    await handlers.get('telegram:pair')!()
+    expect(storedConfig()).toMatchObject({ token: env.token, ...chosen })
+    expect(await handlers.get('telegram:status')!()).toMatchObject({ paired: false, ...chosen })
+  } finally { stop() }
+})
+
+it('keeps options set while a poll is in flight and goes on delivering with them', async () => {
+  const { bot, handlers, start } = pairedBot()
+  const respond = globalThis.fetch
+  let change = true
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (change && url.endsWith('getUpdates')) {
+      change = false
+      handlers.get('telegram:setOptions')!(undefined, GENERIC)
+    }
+    return respond(url, options)
+  })
+  const stop = start()
+  try {
+    const id = queueNotice('Secret title')
+    bot.updates = [update(4, 17, 'hello')]
+    await vi.advanceTimersByTimeAsync(5_000)
+    bot.updates = [update(4, 17, 'hello')]
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(notice(id).telegram).toBe('sent')
+    expect(bot.outbound.map(message => message.text)).toEqual(['Dark Mechanicus: Run failed'])
+    expect(storedConfig()).toMatchObject({ offset: 5, ...GENERIC })
   } finally { stop() }
 })

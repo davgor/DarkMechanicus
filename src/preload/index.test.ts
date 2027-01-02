@@ -175,13 +175,23 @@ beforeAll(async () => {
   registerBrowserIpc(recorder(true), recordingHandlers<BrowserIpcHandlers>())
   registerRecoveryIpc(recorder(true), recordingHandlers<RecoveryIpcHandlers>())
   registerCultIpc(recorder(true), recordingHandlers<CultHandlers>())
-  registerTelegramIpc(recorder(false), () => ({}), async () => 'code', () => {})
+  registerTelegramIpc(recorder(false), { status: () => ({}), pair: async () => 'code', setEnabled: () => {}, setOptions: () => {} })
   registerAutoUpdateHandlers(recorder(false))
   // Terminal handlers take the sender's frame, not the event, so these are checked by channel and payload only.
   registerTerminalIpc(recorder(false), recordingHandlers<TerminalHandlers>())
   // Registered inline in src/main/index.ts (app bootstrap, not importable without launching the app).
   registered.set('app:getVersion', () => 'result:app:getVersion')
 
+})
+
+describe('preload Telegram bridge', () => {
+  it('invokes telegram:setOptions with the options', async () => {
+    const dm = bridge.exposed.get('dm') as unknown as { setTelegramOptions(options: unknown): Promise<unknown> }
+    const options = { preview: 'generic', events: { blocking: true, agent: false } }
+    bridge.calls.length = 0
+    await dm.setTelegramOptions(options)
+    expect(bridge.calls).toEqual([['telegram:setOptions', options]])
+  })
 })
 
 describe('preload bridge', () => {

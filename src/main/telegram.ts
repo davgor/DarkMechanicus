@@ -3,11 +3,29 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { questionStore, publishChannel } from '../core/humanQuestions'
 import type { Db } from '../core/db/database'
+import { maskedText } from '../core/notices'
+import type { TelegramOptions, TelegramStatus } from '../shared/desktop/api'
+import { z } from 'zod'
 import { createHash, randomBytes } from 'node:crypto'
 import { humanWaitCurrent, removeHumanWait } from '../../resources/skitarii/extension/humanWaitLease'
 
 /** A notice still queued after this long is stale news and is not sent. */
 const NOTICE_TTL = 60 * 60 * 1000
+
+/** Each stored notice category: the switch that turns it off and all a generic preview says of it. */
+const CATEGORIES = new Map<string, { event: keyof TelegramOptions['events']; label: string }>([
+  ['checkpoint_ready', { event: 'blocking', label: 'Checkpoint ready' }],
+  ['run_failed', { event: 'blocking', label: 'Run failed' }],
+  ['retries_exhausted', { event: 'blocking', label: 'Retries exhausted' }],
+  ['card_review', { event: 'blocking', label: 'Card ready for review' }],
+  ['agent_notice', { event: 'agent', label: 'Agent update' }]
+])
+const GENERIC_QUESTION = 'An agent needs your answer. Open Dark Mechanicus or reply here.'
+
+const optionsSchema = z.strictObject({
+  preview: z.enum(['masked', 'generic']),
+  events: z.strictObject({ blocking: z.boolean(), agent: z.boolean() })
+})
 
 interface Config {
   token: string
@@ -15,6 +33,8 @@ interface Config {
   chat?: number
   since: string
   offset: number
+  preview?: TelegramOptions['preview']
+  events?: TelegramOptions['events']
 }
 interface Update {
   update_id: number
@@ -37,13 +57,29 @@ function recipientKey(c: Config): string {
   return createHash('sha256').update(c.token + '/' + c.chat).digest('hex')
 }
 
-export function registerTelegramIpc(ipc: Pick<IpcMain, 'handle'>, status: () => unknown, pair: () => Promise<string>, setEnabled: (enabled: boolean) => void): void {
+/** A stored config without these fields predates them. A preview value that is not understood discloses the least. */
+function optionsOf(c?: Config): TelegramOptions {
+  return {
+    preview: (c?.preview ?? 'masked') === 'masked' ? 'masked' : 'generic',
+    events: { blocking: c?.events?.blocking ?? true, agent: c?.events?.agent ?? true }
+  }
+}
+
+interface TelegramHandlers {
+  status(): unknown
+  pair(): Promise<string>
+  setEnabled(enabled: boolean): void
+  setOptions(options: TelegramOptions): void
+}
+
+export function registerTelegramIpc(ipc: Pick<IpcMain, 'handle'>, { status, pair, setEnabled, setOptions }: TelegramHandlers): void {
   ipc.handle('telegram:status', status)
   ipc.handle('telegram:pair', pair)
   ipc.handle('telegram:setEnabled', (_event, enabled: unknown) => {
     if (typeof enabled !== 'boolean') throw new Error('Expected a boolean.')
     setEnabled(enabled)
   })
+  ipc.handle('telegram:setOptions', (_event, options: unknown) => setOptions(optionsSchema.parse(options)))
 }
 
 class TelegramHost {
@@ -78,11 +114,22 @@ class TelegramHost {
     this.save({ ...this.config, enabled, since: new Date().toISOString() })
   }
 
+  setOptions(options: TelegramOptions): void {
+    if (!this.config) throw new Error('Pair Telegram first.')
+    this.save({ ...this.config, ...options })
+  }
+
+  status(): TelegramStatus {
+    const c = this.config
+    return { configured: !!c, paired: !!c?.chat, enabled: !!c && c.enabled !== false, issue: this.issue, ...optionsOf(c) }
+  }
+
   async pair(): Promise<string> {
     const token = clipboard.readText().trim()
     if (typeof token !== 'string' || !/^\d{4,20}:[\w-]{25,100}$/.test(token)) throw new Error('Invalid Telegram token.')
     await call(token, 'getMe', {})
-    this.save({ token, since: new Date().toISOString(), offset: 0 })
+    // Another bot must not loosen what the person chose to disclose.
+    this.save({ token, since: new Date().toISOString(), offset: 0, preview: this.config?.preview, events: this.config?.events })
     this.issue = ''
     this.code = randomBytes(12).toString('hex')
     this.expires = Date.now() + 600000
@@ -132,7 +179,8 @@ class TelegramHost {
     if (!pending) return
     try {
       const sent = await call<{ message_id: number }>(c.token, 'sendMessage', {
-        chat_id: c.chat, text: basename(pending.repo).slice(0, 200) + '\n\n' + pending.question,
+        chat_id: c.chat,
+        text: optionsOf(c).preview === 'generic' ? GENERIC_QUESTION : basename(pending.repo).slice(0, 200) + '\n\n' + maskedText(pending.question, '\n'),
         reply_markup: { force_reply: true }
       })
       this.db.run("UPDATE questions SET state='sent', recipient=?, message=? WHERE id=?",
@@ -145,17 +193,25 @@ class TelegramHost {
 
   private async deliverNotice(c: Config): Promise<void> {
     if (!this.current(c)) return
+    const { preview, events } = optionsOf(c)
     const pending = this.db.tx(() => {
       this.db.run("UPDATE notices SET telegram='expired' WHERE telegram='queued' AND created<?", Date.now() - NOTICE_TTL)
-      const row = this.db.get<{ id: string; repo: string; title: string; body: string }>(
-        "SELECT id,repo,title,body FROM notices WHERE telegram='queued' ORDER BY created LIMIT 1")
-      if (row) this.db.run("UPDATE notices SET telegram='sending' WHERE id=?", row.id)
-      return row
+      for (;;) {
+        const row = this.db.get<{ id: string; repo: string; category: string; title: string; body: string }>(
+          "SELECT id,repo,category,title,body FROM notices WHERE telegram='queued' ORDER BY created LIMIT 1")
+        if (!row) return undefined
+        // A switched-off or unknown category is never sent, and does not use up the tick.
+        const category = CATEGORIES.get(row.category)
+        const wanted = category !== undefined && events[category.event]
+        this.db.run('UPDATE notices SET telegram=? WHERE id=?', wanted ? 'sending' : 'skipped', row.id)
+        if (wanted) return { ...row, label: category.label }
+      }
     })
     if (!pending) return
     try {
       const sent = await call<{ message_id: number }>(c.token, 'sendMessage', {
-        chat_id: c.chat, text: basename(pending.repo).slice(0, 200) + '\n\n' + pending.title + '\n' + pending.body
+        chat_id: c.chat,
+        text: preview === 'generic' ? 'Dark Mechanicus: ' + pending.label : basename(pending.repo).slice(0, 200) + '\n\n' + pending.title + '\n' + pending.body
       })
       this.db.run("UPDATE notices SET telegram='sent', message=? WHERE id=?", sent.message_id, pending.id)
     } catch (error) {
@@ -184,7 +240,10 @@ export function startTelegram(ipc: Pick<IpcMain, 'handle'>, home: string): () =>
   db.run("UPDATE notices SET telegram='delivery_unknown' WHERE telegram='sending'")
   const host = new TelegramHost(db, home)
   host.heartbeat()
-  registerTelegramIpc(ipc, () => ({ configured: !!host.config, paired: !!host.config?.chat, enabled: !!host.config && host.config.enabled !== false, issue: host.issue }), () => host.pair(), enabled => host.setEnabled(enabled))
+  registerTelegramIpc(ipc, {
+    status: () => host.status(), pair: () => host.pair(),
+    setEnabled: enabled => host.setEnabled(enabled), setOptions: options => host.setOptions(options)
+  })
   let busy = false
   const timer = setInterval(async () => {
     host.heartbeat()
