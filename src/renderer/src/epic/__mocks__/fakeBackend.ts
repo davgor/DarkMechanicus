@@ -8,6 +8,7 @@ import { FakeAgentChat } from '../../__mocks__/fakeAgentChat'
 import { FakeBrowser } from '../../__mocks__/fakeBrowser'
 import { FakeSettings } from '../../__mocks__/fakeSettings'
 import { FakeNotifications } from '../../__mocks__/fakeNotifications'
+import { FakeFirstLaunch } from '../../__mocks__/fakeFirstLaunch'
 import type { AttemptTimelineView, RunTimelineView } from '../../../../shared/domain/activity'
 import { isGamedevActive } from '../../../../shared/domain/gamedev'
 import type { CommandName } from '../../../../shared/domain/api'
@@ -171,6 +172,7 @@ export class FakeBackend implements DmApi {
   recovery = idleRecovery()
   crossRepoCorrections = idleCrossRepoCorrections()
   settings = new FakeSettings()
+  firstLaunch = new FakeFirstLaunch()
   notifications = new FakeNotifications()
   yolo(): Promise<YoloStatus> {
     return Promise.resolve({ live: false, expiresAt: null, audit: [] })
