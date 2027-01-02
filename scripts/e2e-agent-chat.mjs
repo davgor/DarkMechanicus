@@ -297,6 +297,8 @@ export function seededAgents(shims, agent, omp = agent === 'omp') {
  */
 function runSeededAgents(session) {
   if (session.live !== null) return []
+  // The installed usage check (`usage-installed.mjs`) connects all three fakes.
+  if (session.everyAgent) return [...seededAgents(session.shims, 'claude', true), ...seededAgents(session.shims, 'codex')]
   return seededAgents(session.shims, session.agent, session.omp).map((agent) => session.agentOverrides?.[agent.kind] ?? agent)
 }
 
@@ -1287,7 +1289,9 @@ async function sendInChat(session, signal, { chatId, text, reply }) {
 }
 
 async function resizeWindow(session, signal, size) {
-  await tellApp(session, { type: 'resize', ...size })
+  // An emulated page has the size whatever the desktop allows its window (a CI runner's is 1024x768).
+  if (session.emulated) await cdp(session, 'Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false })
+  else await tellApp(session, { type: 'resize', ...size })
   await waitFor(async () => {
     const view = await evaluate(session, '({ width: innerWidth, height: innerHeight })')
     session.lastProbe = { resize: size, view }
@@ -7247,6 +7251,14 @@ export const desktopLiveHarness = Object.freeze({
   installDesktopRecorder, desktopHeaderShows, desktopPhase, requestDesktopControl, enableControl, desktopFixture,
   closeDesktopFixture, captureOverlay, captureBothSizes, desktopStop, desktopCrash, desktopProbe, quit, forceKill,
   closeSocket, stopDialogHelper, preserveLogs, removeIsolatedState, isRunning
+})
+
+/** The pieces the installed usage check (`usage-installed.mjs`, DM-1388) drives the released app with. */
+export const usageHarness = Object.freeze({
+  createSession, setup, launch, attach, appReady, page, until, cdp, evaluate, evaluateMain, resizeWindow, capture, quit, fakeProcessesExited,
+  forceKill, closeSocket, stopDialogHelper, preserveLogs, removeIsolatedState, captureFailure, installHelpers, headerVersion, readLog,
+  clickSelector, clickButton, composeAndSend, turnDone, chatRecord, openFolderChat, folderDefault, terminalShown, chooseBackdrop, clickEpic, agentToggle,
+  FOLDER_NAME, EPIC_TITLE
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

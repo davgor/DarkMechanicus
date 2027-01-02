@@ -1,0 +1,55 @@
+# Temporary (DM-1388): checks Settings → Usage in the published Windows release, with the repo's fake CLIs. Never merged.
+name: Usage on installed Windows
+
+on:
+  push:
+    branches: [work/usage-dm-1388-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RESULTS: ${{ github.workspace }}\usage-results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      # The driver's own tools (esbuild seeds the fixture folder). The app under test is never built here.
+      - run: npm ci
+
+      - name: Install v0.138.0 from its release
+        run: node scripts/usage-installed.mjs install --version 0.138.0 --out "$env:RESULTS\install-0.138.0"
+
+      - name: v0.138.0 makes a database
+        run: node scripts/usage-installed.mjs upgrade-before --exe (Get-Content "$env:RESULTS\install-0.138.0\exe.txt") --profile "$env:RUNNER_TEMP\upgrade-profile" --out "$env:RESULTS\upgrade-before"
+
+      - name: Install v0.139.0 from its release
+        id: install
+        if: ${{ !cancelled() }}
+        run: node scripts/usage-installed.mjs install --version 0.139.0 --out "$env:RESULTS\install-0.139.0"
+
+      - name: v0.139.0 opens that database
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/usage-installed.mjs upgrade-after --exe (Get-Content "$env:RESULTS\install-0.139.0\exe.txt") --profile "$env:RUNNER_TEMP\upgrade-profile" --out "$env:RESULTS\upgrade-after"
+
+      - name: Usage checks on v0.139.0
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/usage-installed.mjs usage --exe (Get-Content "$env:RESULTS\install-0.139.0\exe.txt") --out "$env:RESULTS\usage"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: usage-installed-results
+          path: usage-results
+          if-no-files-found: error

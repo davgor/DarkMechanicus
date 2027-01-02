@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
 import { codexMode, codexPersona, codexRun } from './fakeCodex.mjs'
+import { claudeTurnUsage, logUsage, ompHeader, ompTurnUsage, ompUsageReport, reportsUsage } from './fakeUsage.mjs'
 import { nativeBrowserStatus, typeScriptSiblings } from './nativeBrowser.mjs'
 
 const argv = process.argv.slice(2)
@@ -68,9 +69,10 @@ const crash = () => {
 }
 
 
-/** With FAKE_AGENT_SESSION_FILES, an OMP run's session file in its `--session-dir`; null otherwise. */
+/** With FAKE_AGENT_SESSION_FILES, an OMP run's session file in its `--session-dir` (a terminal's only with FAKE_AGENT_USAGE); null otherwise. */
 function ompSessionFile() {
-  if (mode !== 'omp' || !sessionIdentity || !argv.includes('--session-dir')) return null
+  const keeps = mode === 'omp' || (mode === 'tui' && persona === 'omp' && reportsUsage())
+  if (!keeps || !sessionIdentity || !argv.includes('--session-dir')) return null
   return join(option('--session-dir'), `2026-01-01T00-00-00Z_${sessionIdentity}.jsonl`)
 }
 
@@ -78,9 +80,9 @@ function persistSessionIdentity() {
   if (process.env.FAKE_AGENT_SESSION_FILES !== '1') return
   sessionIdentity = argv.includes('--session-id') ? option('--session-id') : argv.includes('--resume') ? option('--resume') : randomUUID()
   const file = ompSessionFile()
-  if (file !== null) {
+  if (file !== null && !(reportsUsage() && existsSync(file))) {
     mkdirSync(dirname(file), { recursive: true })
-    appendFileSync(file, `${JSON.stringify({ type: 'session', id: sessionIdentity })}\n`)
+    appendFileSync(file, `${JSON.stringify(reportsUsage() ? ompHeader(sessionIdentity) : { type: 'session', id: sessionIdentity })}\n`)
   }
 }
 
@@ -105,6 +107,25 @@ function recordedTurns(file) {
   return readFileSync(file, 'utf8').split('\n').filter((line) => line.includes('"type":"turn"')).length
 }
 
+/** With FAKE_AGENT_USAGE, one turn's requests in this run's session file; `[subagent]` in the prompt adds a subagent's. */
+function recordTurnUsage(claudeFile, prompt) {
+  if (!reportsUsage()) return
+  const subagent = prompt.includes('[subagent]')
+  if (claudeFile) claudeTurnUsage(claudeFile, sessionIdentity, subagent)
+  else if (ompSessionFile() !== null) ompTurnUsage(ompSessionFile(), sessionIdentity, subagent)
+}
+
+/** A terminal line with FAKE_AGENT_USAGE: `/exit` ends the CLI, any other is a turn. */
+function terminalTurn(line) {
+  if (line.trim() === '/exit') {
+    logUsage({ kind: 'exit', sessionId: sessionIdentity, surface: 'terminal' })
+    process.exit(0)
+  }
+  recordTurnUsage(null, line)
+  emit(`fake-tui answered ${line}`)
+  logUsage({ kind: 'turn_end', sessionId: sessionIdentity, surface: 'terminal' })
+}
+
 function runInteractive() {
   const sessionId = argv.includes('--session-id') ? option('--session-id') : argv.includes('--resume') ? option('--resume') : 'session_T1'
   persistSessionIdentity()
@@ -125,7 +146,7 @@ function runInteractive() {
   }
   if (mode === 'tui') {
     emit(`fake-tui ready ${sessionId}`)
-    input.on('line', emit)
+    input.on('line', reportsUsage() ? terminalTurn : emit)
   } else {
     new ProtocolReplay(input, stop)
     void deliverInbox()
@@ -783,6 +804,7 @@ class ProtocolReplay {
     while (this.active && !this.active.waiting) {
       if (this.active.index === this.active.lines.length) {
         this.active = null
+        if (reportsUsage()) logUsage({ kind: 'turn_end', sessionId: sessionIdentity, surface: 'gui' })
         this.next()
         return
       }
@@ -856,6 +878,7 @@ class ProtocolReplay {
     const prompt = typeof content === 'string' ? content : JSON.stringify(content)
     if (prompt?.includes('[crash]')) { crash(); this.stop(); return }
     if (this.startDm(message, promptText(content), prompt)) return
+    recordTurnUsage(this.sessionFile, prompt ?? '')
     const echo = receivedImages(message)
     const name = scenario(prompt, echo.length > 0)
     const replay = { slow: 'text', hung: 'text', leak: 'tool', multiselect: 'question_multi', echo: 'text', markdown: 'text' }[name] ?? name
@@ -1117,6 +1140,12 @@ if (mode === 'arbiter') {
   ;(codexRun({ mode, argv, env: process.env, io }) ?? runCli)()
 }
 
+/** What `omp usage --json` prints: no account signed out, the recorded report with FAKE_AGENT_USAGE, else one fixture account. */
+function ompAccounts(loggedIn) {
+  if (loggedIn && reportsUsage()) return ompUsageReport()
+  return { reports: loggedIn ? [{ provider: 'fixture', accounts: 1 }] : [], accountsWithoutUsage: [], disabledCredentials: [] }
+}
+
 /** Every run but the arbiter's and Codex's (`fakeCodex.mjs`). */
 function runCli() {
   const loggedIn = process.env.FAKE_AGENT_SIGNED_OUT !== '1'
@@ -1124,7 +1153,7 @@ function runCli() {
     emit(persona === 'omp' ? 'omp/18.16.0' : '2.1.329 (Claude Code)')
   } else if (mode === 'auth' && persona === 'omp') {
     // OMP's `usage --json` (docs/reports/omp-cli.md section 5): signed in lists an account, signed out every list is empty; both exit 0.
-    emit({ reports: loggedIn ? [{ provider: 'fixture', accounts: 1 }] : [], accountsWithoutUsage: [], disabledCredentials: [] })
+    emit(ompAccounts(loggedIn))
   } else if (mode === 'auth') {
     emit({ loggedIn })
     process.exitCode = loggedIn ? 0 : 1

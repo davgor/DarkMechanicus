@@ -9,6 +9,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { codexUsageFrame, logUsage, reportsUsage } from './fakeUsage.mjs'
 
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'codex')
 /** `codex --version` of the Codex Desktop CLI the goldens were recorded with. */
@@ -298,6 +299,8 @@ function withSecondQuestion(turn) {
 export class CodexAppServer {
   threads = new Set()
   threadParams = new Map()
+  /** Each thread's last reported token total (FAKE_AGENT_USAGE). */
+  totals = new Map()
   nextRequestId = 0
   active = null
 
@@ -384,7 +387,7 @@ export class CodexAppServer {
     // earlier turn's. Its lines carry them already, so a refusal finds the held item by the id it was asked with.
     const idSuffix = this.env.FAKE_AGENT_CONTINUE_TURNS === '1' ? `-${turnId}` : ''
     const lines = turn.lines.map((line) => ownItems(line, idSuffix))
-    this.active = { turn, lines, index: 0, requestId: id, threadId: params.threadId, turnId, idSuffix, waiting: null, serverIds: new Map() }
+    this.active = { turn, lines, index: 0, requestId: id, threadId: params.threadId, turnId, idSuffix, waiting: null, serverIds: new Map(), base: this.totals.get(params.threadId) }
     this.pump()
   }
 
@@ -407,6 +410,7 @@ export class CodexAppServer {
    */
   liveFrame(active) {
     const frame = liveLine(active.lines[active.index], active.turn, active)
+    if (reportsUsage(this.env)) this.reportUsage(frame, active)
     if (frame.method === undefined) {
       const method = active.turn.requests.get(frame.id)
       if (method !== 'turn/start') { active.waiting = { method }; return null }
@@ -420,6 +424,15 @@ export class CodexAppServer {
       frame.params.requestId = active.serverIds.get(frame.params.requestId)
     }
     return frame
+  }
+
+  /** FAKE_AGENT_USAGE: `frame`'s total goes on from the thread's earlier turns (`codexUsageFrame`), and is logged. */
+  reportUsage(frame, active) {
+    codexUsageFrame(frame, active.lines[active.index], active.base)
+    if (frame.method !== 'thread/tokenUsage/updated') return
+    const { total } = frame.params.tokenUsage
+    this.totals.set(active.threadId, total)
+    logUsage({ kind: 'codex_total', host: 'codex', threadId: active.threadId, turnId: active.turnId, total }, this.env)
   }
 
   /**
