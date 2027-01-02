@@ -7,7 +7,7 @@ import { effectiveSprint, effectiveTicket, workStandards, type AppliedStandard }
 import { checkTicketDecision } from './deliveryWorkflow'
 import { join } from 'node:path'
 import type { ClaimTicketInput, HeartbeatAttemptInput, NameSprintIncrementInput, SubmitAttemptInput } from '../../shared/domain/api'
-import { type EpicBranch, noDiffAlertMinutesOf, type ReasoningEffort, type TicketContent } from '../../shared/domain/bundle'
+import { type EpicBranch, noDiffAlertMinutesOf, type PlanBundle, type ReasoningEffort, type TicketContent } from '../../shared/domain/bundle'
 import { nextWorktreeJson, worktreeActivity } from './worktreeActivity'
 import type { DomainErrorCode } from '../../shared/domain/errors'
 import {
@@ -868,9 +868,7 @@ function mergeCriteria(evidence: AttemptEvidence, criteria: CriterionResult[]): 
 }
 
 /** For an acceptance node, the names of the Definition of Done checks it is accepted against; nothing otherwise. */
-function acceptedDefinition(ctx: Ctx, row: AttemptRow): Pick<AttemptDecision, 'requiredChecks'> {
-  const bundle = loadBundle(ctx, row.revision_id)
-  const ticket = ticketOf(bundle, row.ticket_id)
+function acceptedDefinition(ctx: Ctx, bundle: PlanBundle, ticket: TicketContent): Pick<AttemptDecision, 'requiredChecks'> {
   const sprint = bundle.sprints.find((item) => item.ticketIds.includes(ticket.id))
   if (!isAcceptanceTicket(ticket) || sprint === undefined) {
     return {}
@@ -890,6 +888,8 @@ export function acceptAttempt(
     const { row, run } = reviewable(ctx, input.attemptId)
     assertVerificationCurrent?.()
     const now = ctx.clock.nowIso()
+    const bundle = loadBundle(ctx, row.revision_id)
+    const ticket = ticketOf(bundle, row.ticket_id)
     // The reviewer's own per-criterion results are kept on the decision as well as merged into the evidence, so
     // reviewer-checked criteria stay distinguishable from the worker's claims (`core/space/verification.ts`); the
     // key is always written ([] when none were passed), so its absence marks a decision recorded before it existed.
@@ -901,10 +901,14 @@ export function acceptAttempt(
       decidedBy: ctx.session.label,
       criteria: input.criteria ?? [],
       ...(input.integration && { integration: input.integration }),
-      ...acceptedDefinition(ctx, row)
+      ...acceptedDefinition(ctx, bundle, ticket)
     }
     const evidence = mergeCriteria(parseJson<AttemptEvidence>(row.evidence_json, EMPTY_EVIDENCE), input.criteria ?? [])
-    checkTicketDecision(itemWorkflow(ctx, run.epic_id, 'ticket', row.ticket_id), decision, evidence.checks, verifiedIntegration)
+    checkTicketDecision(itemWorkflow(ctx, run.epic_id, 'ticket', row.ticket_id), decision, {
+      checks: evidence.checks,
+      integrated: verifiedIntegration,
+      acceptanceNode: isAcceptanceTicket(ticket)
+    })
     ctx.db.run(
       "UPDATE attempts SET state = 'accepted', decision_json = ?, evidence_json = ?, decided_at = ?, updated_at = ? WHERE id = ?",
       toJson(decision),

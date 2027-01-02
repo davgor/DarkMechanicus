@@ -21,16 +21,42 @@ function requirePassedChecks(checks: CheckResult[]): void {
   if (!allChecksPassed(checks)) fail('invalid_input', CHECKS_REQUIRED)
 }
 
+/** Why `check` blocks a work ticket, or null when it does not. */
+function workCheckProblem(check: CheckResult): string | null {
+  if (check.status === 'failed') return `"${check.name}" failed`
+  return check.status === 'skipped' && !check.detail.trim() ? `"${check.name}" was skipped without a reason in its detail` : null
+}
+
+/**
+ * A work ticket leaves its sprint's full gate to the acceptance node, so a check it skipped for a stated reason does
+ * not block it. A failed check always does, even beside a pass of the same name: a fix cannot be told from a rerun.
+ */
+function requireWorkChecks(checks: CheckResult[]): void {
+  const problems = checks.map(workCheckProblem).filter(problem => problem !== null)
+  if (!checks.some(check => check.status === 'passed')) problems.push('No check passed')
+  if (problems.length) {
+    fail('invalid_input', `These checks block acceptance: ${problems.join('; ')}. A work ticket needs at least one passed check, no failed check, and a reason in the detail of every skipped check.`)
+  }
+}
+
+interface TicketDelivery {
+  checks: CheckResult[]
+  integrated: boolean
+  /** A sprint's acceptance node runs the full gate, so every check it records must have passed. */
+  acceptanceNode: boolean
+}
+
 /** Keep the policy revision with the evidence, even after further project edits. */
-export function checkTicketDecision(rule: AppliedStandard | undefined, decision: AttemptDecision, checks: CheckResult[], integrated: boolean): void {
+export function checkTicketDecision(rule: AppliedStandard | undefined, decision: AttemptDecision, delivery: TicketDelivery): void {
   if (!rule?.workflow) return
   decision.standardsRevision = rule.revision
   if (rule.workflow === 'custom') {
     if (!decision.notes.trim()) fail('invalid_input', 'Record how the reviewer verified the custom Ticket standards in notes.')
     return
   }
-  requirePassedChecks(checks)
-  if (!integrated || !decision.integration) fail('invalid_input', 'Verify the submitted commits on the epic integration branch before accepting this ticket.')
+  if (delivery.acceptanceNode) requirePassedChecks(delivery.checks)
+  else requireWorkChecks(delivery.checks)
+  if (!delivery.integrated || !decision.integration) fail('invalid_input', 'Verify the submitted commits on the epic integration branch before accepting this ticket.')
 }
 
 /**
