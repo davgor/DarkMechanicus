@@ -129,6 +129,12 @@ describe('agents panes', () => {
     ])
   })
 
+  it('opens Settings at a section, over the selected folder', () => {
+    recorder.actions('/a').openSettingsSection('appearance')
+    expect(recorder.selections).toEqual([{ folderPath: '/a', epicId: null, agentPane: { kind: 'settings' } }])
+    expect(recorder.landings).toEqual([{ kind: 'settings', section: 'appearance' }])
+  })
+
   it('opens the panes with no folder selected too', () => {
     recorder.actions(null).openAddAgent()
     expect(recorder.selections).toEqual([{ folderPath: null, epicId: null, agentPane: { kind: 'add' } }])

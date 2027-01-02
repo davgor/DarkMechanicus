@@ -144,11 +144,17 @@ export function paletteRows(shell: PaletteShell, sources: PaletteSources): Palet
 }
 
 const WORD_START = 8
-/** Above `WORD_START`, so "set" ranks Settings over three words that start with s, e and t. */
+/** A little above `WORD_START`, so "set" ranks Settings over Foundry settings. */
+const TEXT_START = 9
+/** Above both, so "set" ranks Settings over three words that start with s, e and t. */
 const RUN = 10
 const WORD_CHARACTER = /[\p{L}\p{N}]/u
 
-const startsWord = (text: string, index: number): boolean => index === 0 || !WORD_CHARACTER.test(text.charAt(index - 1))
+/** What matching a character at `index` is worth for its place in `text`. */
+function startBonus(text: string, index: number): number {
+  if (index === 0) return TEXT_START
+  return WORD_CHARACTER.test(text.charAt(index - 1)) ? 0 : WORD_START
+}
 
 /**
  * One more query character: the best score with it matched at each index of `text` (-Infinity where it is not that
@@ -160,7 +166,7 @@ function extendMatch(character: string, text: string, best: readonly number[] | 
   let before = best === null ? 0 : -Infinity
   let previous = -Infinity
   for (let index = 0; index < text.length; index += 1) {
-    const matched = Math.max(before + (startsWord(text, index) ? WORD_START : 0), previous + RUN)
+    const matched = Math.max(before + startBonus(text, index), previous + RUN)
     next.push(text[index] === character ? 1 + matched : -Infinity)
     previous = best?.[index] ?? -Infinity
     before = Math.max(before, previous)

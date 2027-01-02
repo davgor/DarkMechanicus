@@ -139,7 +139,9 @@ describe('CommandPalette: searching and moving', () => {
     type('window')
     expect(active()).toBe(options()[0])
   })
+})
 
+describe('CommandPalette: the active row', () => {
   it('scrolls the active row into view', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
@@ -247,7 +249,7 @@ describe('CommandPalette: commands', () => {
     await mount()
     await open()
     const keys = (title: string): (string | null)[] =>
-      Array.from(screen.getByText(title).closest('[role="option"]')!.querySelectorAll('kbd'), (key) => key.textContent)
+      Array.from(screen.getByText(title, { selector: '.palette-title' }).closest('[role="option"]')!.querySelectorAll('kbd'), (key) => key.textContent)
     expect(keys('Open settings')).toEqual(['Ctrl+Alt+S'])
     expect(keys('Settings')).toEqual(['Ctrl+Alt+S'])
     expect(keys('Command palette')).toEqual(['Ctrl+K', 'Ctrl+Shift+K'])

@@ -134,8 +134,8 @@ describe('rankRows', () => {
 
   it('ranks a run from a word start above scattered letters, and a label above a search word', () => {
     const row = (label: string, words: string[] = []): PaletteRow => ({ id: label, kind: 'Epic', label, folder: null, words, refusal: null, run: vi.fn() })
-    const ranked = rankRows([row('Reset'), row('Other', ['set']), row('Some easy tasks'), row('Settings'), row('Kanban')], 'set', [])
-    expect(ranked.map((item) => item.label)).toEqual(['Settings', 'Some easy tasks', 'Reset', 'Other'])
+    const ranked = rankRows([row('Reset'), row('Other', ['set']), row('Some easy tasks'), row('Foundry settings'), row('Settings'), row('Kanban')], 'set', [])
+    expect(ranked.map((item) => item.label)).toEqual(['Settings', 'Foundry settings', 'Some easy tasks', 'Reset', 'Other'])
   })
 
   it('needs every term to match, in the label, the folder name or the search words', () => {

@@ -82,6 +82,18 @@ describe('KeyboardProvider: dispatch', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it('leaves the key of a command that says why it cannot run untouched', () => {
+    const run = vi.fn()
+    function Refused(): null {
+      useCommand('settings.open', run, { enabled: false, refusal: 'Not now.' })
+      return null
+    }
+    window.dm = new FakeBackend()
+    render(<KeyboardProvider><Refused /></KeyboardProvider>)
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('ignores IME composition and key repeat', () => {
     const run = vi.fn()
     mount([{ id: 'agentTabs.next', run }])
