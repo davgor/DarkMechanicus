@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../../shared/desktop/appearanceSettings'
 import { FakeDm } from '../__mocks__/fakeDm'
@@ -70,8 +70,9 @@ const radio = (name: RegExp): HTMLInputElement => screen.getByRole('radio', { na
 describe('Settings → Appearance: the backdrop choice', () => {
   it('shows the Appearance section first, with Antics chosen by default on a fresh profile', async () => {
     const chat = await mount()
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
-    expect(headings.slice(0, 3)).toEqual(['Appearance', 'Notifications & approvals', 'Usage'])
+    const settings = within(screen.getByRole('region', { name: 'Settings' }))
+    const headings = settings.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
+    expect(headings).toEqual(['Appearance', 'Notifications & approvals', 'Keyboard', 'Usage'])
     expect(screen.getByRole('radiogroup', { name: 'Backdrop behind agent chats' })).toBeTruthy()
     expect(radio(/^Antics/).checked).toBe(true)
     expect(radio(/^Gradient/).checked).toBe(false)
