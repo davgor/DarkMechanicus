@@ -31,6 +31,8 @@
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
+  /* Keeps the focus ring in view when a link scrolls to the section. */
+  scroll-margin-top: 12px;
 }
 
 .settings-empty {

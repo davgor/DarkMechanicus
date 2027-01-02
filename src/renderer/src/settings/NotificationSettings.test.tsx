@@ -343,7 +343,10 @@ describe('NotificationSettings card review, retries and agent notice toggles (DM
 })
 
 describe('NotificationSettings Telegram subsection (DM-997)', () => {
-  it('shows an unpaired bot by name, and pairs it without rendering the token', async () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('shows an unpaired bot by name, pairs it, and drops the code once paired', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     await mount()
     expect(telegram().getByText('Connect your bot to receive agent questions.')).toBeTruthy()
     const toggle = telegram().getByRole('switch', { name: 'Telegram notifications' }) as HTMLButtonElement
@@ -352,6 +355,10 @@ describe('NotificationSettings Telegram subsection (DM-997)', () => {
     await settle()
     expect(telegram().getByText('/start pair-code')).toBeTruthy()
     expect(telegram().getByText('Token configured, awaiting pairing')).toBeTruthy()
+    dm.telegramStatus = async () => STORED
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(telegram().getByText('Recipient paired')).toBeTruthy()
+    expect(telegram().queryByText('/start pair-code')).toBeNull()
   })
 
   it('shows a paired bot and turns it off and on', async () => {
