@@ -357,7 +357,7 @@ function dmCallTool(client: DmClient, { type, scope }: ToolKit): MailToolDefinit
       'Run a Dark Mechanicus command with this chat grant. Start with get_capabilities. Ask in chat while the human is engaged. ' +
       'Use ask_human only when Telegram is available, you need a response to proceed, and the human is disengaged from this chat. ' +
       'Read their reply with get_human_answer. ' +
-      'Planners and orchestrators only: notify_human sends a one-way notice for a release, delivered sprint or epic, or long requested task, never for progress or a question. ' +
+      'notify_human: milestone notices, planner/orchestrator only. ' +
       'See dm --list and dm --describe <command> for inputs.',
     parameters: type.Object(
       {
