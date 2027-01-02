@@ -11,7 +11,8 @@ import { scratchFolderPath } from '../agents/scratchFolder'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { claudeProjectName } from '../terminals/claudeSession'
 import { ompFilePaths } from '../terminals/ompSession'
-import { createSessionUsage, readSessionSamples, type SessionSample } from './sessionUsage'
+import { readSessionSamples, type SessionSample } from './sessionSamples'
+import { createSessionUsage } from './sessionUsage'
 import { createUsageLedger } from './usageLedger'
 
 const FIXTURES = fileURLToPath(new URL('../../core/space/fixtures/usage/', import.meta.url))

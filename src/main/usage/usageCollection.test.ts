@@ -37,10 +37,10 @@ function rig(options: { running?: ChatRecord[]; startup?: ChatRecord[]; collect?
   }
 }
 
-describe('usage collection', () => {
-  beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
 
+describe('usage collection: triggers', () => {
   it('collects a running terminal every five minutes, and never again once the app quits', async () => {
     const terminal = chatOf('terminal')
     const r = rig({ running: [terminal] })
@@ -73,7 +73,9 @@ describe('usage collection', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(r.collect).toHaveBeenCalledExactlyOnceWith(chat)
   })
+})
 
+describe('usage collection: ordering and startup', () => {
   it('runs a turn-end collect and an exit collect of one chat one after the other, never together', async () => {
     const chat = chatOf('gui'), events: string[] = []
     const gates: Array<{ promise: Promise<void>; resolve: () => void }> = []
@@ -105,7 +107,9 @@ describe('usage collection', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(r.collect.mock.calls.map(([chat]) => chat.id)).toEqual(['newest', 'fresh'])
   })
+})
 
+describe('usage collection: quit and failures', () => {
   it('stops the timers and starts nothing at quit, even for a turn or exit already seen', async () => {
     const chat = chatOf('gui')
     const r = rig({ running: [chat] })

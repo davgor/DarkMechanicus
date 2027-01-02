@@ -41,6 +41,18 @@ function recentChats(deps: UsageCollectionDeps): ChatRecord[] {
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 }
 
+/** Collects the recent chats one at a time, newest first, and stops once `isClosed` says so. Never rejects. */
+async function startupPass(deps: UsageCollectionDeps, queue: (chat: ChatRecord) => Promise<void>, isClosed: () => boolean): Promise<void> {
+  try {
+    for (const chat of recentChats(deps)) {
+      if (isClosed()) return
+      await queue(chat)
+    }
+  } catch (error) {
+    deps.log.warn(`The startup usage pass stopped (${codeOf(error)}).`)
+  }
+}
+
 export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection {
   let closed = false
   /** The last queued collect of each chat: a new one runs after it. Never rejects. */
@@ -76,22 +88,11 @@ export function startUsageCollection(deps: UsageCollectionDeps): UsageCollection
     if (!closed) void queue(chat)
   }
 
-  async function startupPass(): Promise<void> {
-    try {
-      for (const chat of recentChats(deps)) {
-        if (closed) return
-        await queue(chat)
-      }
-    } catch (error) {
-      deps.log.warn(`The startup usage pass stopped (${codeOf(error)}).`)
-    }
-  }
-
   const unsubscribes = [deps.onTurnEnd(onTurnEnd), deps.onExit(onExit)]
   const interval = setInterval(() => {
     if (!closed) for (const chat of deps.running()) void queue(chat)
   }, TERMINAL_INTERVAL_MS)
-  const startup = startupPass()
+  const startup = startupPass(deps, queue, () => closed)
 
   return {
     async close() {

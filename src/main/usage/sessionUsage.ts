@@ -10,9 +10,6 @@
 import { createHash } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { claimAt } from '../../core/space/hostAttribution'
-import { claudeSession, ompSession } from '../../core/space/hostSessionFiles'
-import type { UsageBreakdown } from '../../core/space/hostUsage'
 import { textProblem } from '../../core/space/ledger'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentView } from '../../shared/desktop/api'
@@ -21,35 +18,8 @@ import { scratchFolderPath } from '../agents/scratchFolder'
 import { claudeSessionFiles } from '../terminals/claudeSession'
 import { ompFilePaths } from '../terminals/ompSession'
 import type { UsageLedger } from './usageLedger'
+import { readSessionSamples, type SessionHost, type SessionRead, type SessionSample } from './sessionSamples'
 
-/** The model Claude Code names on a message it wrote itself (an error shown in the chat): no model was asked. */
-const SYNTHETIC_MODEL = '<synthetic>'
-
-type SessionHost = 'claude' | 'omp'
-
-interface SessionRead {
-  host: SessionHost
-  /** The session's main file. */
-  file: string
-  /** The read time, in epoch milliseconds. */
-  asOf: number
-}
-
-/** One finished model request of a session, as plain data. */
-export interface SessionSample {
-  host: SessionHost
-  sessionId: string
-  /** `main`, or the subagent's name. */
-  thread: string
-  /** The host's id for the request. */
-  key: string
-  /** When the request completed, in epoch milliseconds. */
-  at: number
-  model: string | null
-  breakdown: UsageBreakdown
-  /** The attempt whose claim token the subagent held then. */
-  attemptId: string | null
-}
 
 interface SessionUsageOptions {
   ledger: Pick<UsageLedger, 'record'>
@@ -78,18 +48,6 @@ interface SessionUsage {
   collect: (chat: ChatRecord) => Promise<CollectResult>
 }
 
-/** Reads one session's finished requests from its files. */
-export function readSessionSamples({ host, file, asOf }: SessionRead): SessionSample[] {
-  const { sessionId, threads } = host === 'omp' ? ompSession(file) : claudeSession(file, asOf, true)
-  const byName = new Map(threads.map((thread) => [thread.name, thread]))
-  // A forked OMP session starts with a copy of the history it was forked from, which the first session's file records.
-  const since = host === 'omp' ? (byName.get('main')?.startedAt ?? 0) : 0
-  return threads.flatMap((thread) =>
-    thread.usage
-      .filter(({ at, model }) => at >= since && model !== SYNTHETIC_MODEL)
-      .map(({ key, at, model, breakdown }) => ({ host, sessionId, thread: thread.name, key, at, model, breakdown, attemptId: claimAt(thread, at, byName) }))
-  )
-}
 
 function namesIn(folder: string): string[] {
   try {
