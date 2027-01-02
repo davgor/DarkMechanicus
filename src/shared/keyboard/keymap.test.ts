@@ -3,6 +3,7 @@ import { chordOfEvent, chordLabel, keyChord, systemOf, type KeyChord } from './c
 import {
   bindingProblem,
   commandFor,
+  leavesTerminal,
   readSavedKeymap,
   resolveBindings,
   savedKeymapSchema,
@@ -121,7 +122,8 @@ describe('readSavedKeymap', () => {
 
   it.each([
     ['a malformed chord', [{ ...keyChord('J', { meta: true }), key: 'NotAKey' }]],
-    ['five keys', ['1', '2', '3', '4', '5'].map((key) => keyChord(key, { ctrl: true }))]
+    ['five keys', ['1', '2', '3', '4', '5'].map((key) => keyChord(key, { ctrl: true }))],
+    ['a chord with no Cmd, Ctrl or Alt', [keyChord('J', { shift: true })]]
   ])('falls back to the catalog keys for a command stored with %s', (_case, keys) => {
     const { keymap, problems } = readSavedKeymap({ version: 1, commands: { 'commands.palette': keys } })
     expect(resolveBindings(keymap, 'mac')).toEqual(MAC)
@@ -138,6 +140,31 @@ describe('readSavedKeymap', () => {
   it('round-trips through toSavedKeymap', () => {
     const saved = toSavedKeymap({ 'settings.open': [keyChord(',', { meta: true, shift: true })], 'chat.new': [] })
     expect(readSavedKeymap(JSON.parse(JSON.stringify(saved)))).toEqual({ keymap: saved, problems: [] })
+  })
+})
+
+describe('leavesTerminal', () => {
+  it('hands every Cmd chord to the app', () => {
+    expect(leavesTerminal(keyChord('C', { meta: true }), MAC)).toBe(true)
+  })
+
+  it('keeps plain Ctrl+letter with the CLI, even when the app holds it', () => {
+    expect(leavesTerminal(keyChord('K', { ctrl: true }), OTHER)).toBe(false)
+    const rebound = resolveBindings({ version: 1, commands: { 'commands.palette': [keyChord('J', { ctrl: true })] } }, 'other')
+    expect(leavesTerminal(keyChord('J', { ctrl: true }), rebound)).toBe(false)
+  })
+
+  it('hands the terminal-safe app chords to the app', () => {
+    expect(leavesTerminal(keyChord('K', { ctrl: true, shift: true }), OTHER)).toBe(true)
+    expect(leavesTerminal(keyChord('Tab', { ctrl: true }), OTHER)).toBe(true)
+    expect(leavesTerminal(keyChord('Tab', { ctrl: true, shift: true }), OTHER)).toBe(true)
+    expect(leavesTerminal(keyChord('/', { ctrl: true }), OTHER)).toBe(true)
+  })
+
+  it('keeps window-scoped chords, Tab and Escape with the CLI', () => {
+    expect(leavesTerminal(keyChord(',', { ctrl: true }), OTHER)).toBe(false)
+    expect(leavesTerminal(keyChord('Tab', {}), OTHER)).toBe(false)
+    expect(leavesTerminal(keyChord('Escape', {}), OTHER)).toBe(false)
   })
 })
 

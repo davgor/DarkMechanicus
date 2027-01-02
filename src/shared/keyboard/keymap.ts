@@ -111,7 +111,8 @@ export function readSavedKeymap(stored: unknown): ReadKeymapResult {
       continue
     }
     const keys = savedKeysSchema.safeParse(value)
-    if (!keys.success) {
+    const bare = keys.success && (keys.data ?? []).some((chord) => !chord.meta && !chord.ctrl && !chord.alt)
+    if (!keys.success || bare) {
       problems.push(`The stored keys for '${id}' are malformed; its default keys are used.`)
       continue
     }
@@ -133,6 +134,18 @@ export function resolveBindings(saved: SavedKeymap, system: KeyboardSystem): Key
 /** The command a keystroke triggers, or undefined when no command holds it. Resolve `bindings` once per keymap. */
 export function commandFor(chord: KeyChord, bindings: KeyBindings): KeyboardCommandId | undefined {
   return KEYBOARD_COMMANDS.find((command) => bindings[command.id].some((bound) => chordsEqual(bound, chord)))?.id
+}
+
+/**
+ * Whether a keystroke leaves a focused chat terminal for the app's window commands. Cmd always does, so the app menu
+ * keeps it. Plain Ctrl+letter always goes to the CLI, even after a rebind. Any other chord leaves only when a
+ * terminal-safe command holds it.
+ */
+export function leavesTerminal(chord: KeyChord, bindings: KeyBindings): boolean {
+  if (chord.meta) return true
+  if (chord.ctrl && !chord.alt && !chord.shift && /^[A-Z]$/.test(chord.key)) return false
+  const id = commandFor(chord, bindings)
+  return id !== undefined && KEYBOARD_COMMANDS.find((command) => command.id === id)?.scope === 'terminal-safe'
 }
 
 /**
