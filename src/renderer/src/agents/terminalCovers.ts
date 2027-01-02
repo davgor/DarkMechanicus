@@ -69,9 +69,8 @@ interface TerminalCovers {
  * is left of other lines around it. From a row's edge that is 8 × columns characters, 640 at 80 columns; from the
  * middle of a row, what is left of that row and 7 more. A longer detail is found only where the flags are right.
  *
- * Measured with processor time, a one-character write with its sweep: into one line that fills 1,000 rows, 2.3 to
- * 2.5 ms before and 2.7 to 3.1 ms now at 80 columns; on a screen of 24 full rows of 80, 0.2 ms before and 0.3 to 0.4 ms
- * now.
+ * Measured with processor time, a one-character write with its sweep: into one line that fills 1,000 rows, about
+ * 2.4 ms before and 2.8 ms now at 80 columns; on a screen of 24 full rows of 80, about 0.15 ms before and 0.3 ms now.
  */
 const EDGE_ROWS = 8
 
