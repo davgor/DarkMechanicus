@@ -2,7 +2,7 @@ import type { TerminalColors } from '../../../shared/agents/terminalColors'
 import type { CommandName } from '../../../shared/domain/api'
 import { deferred } from './deferred'
 import { FakeChats } from './fakeChats'
-import { knowledgeStatus } from './fixtures'
+import { agentView, knowledgeStatus } from './fixtures'
 import { idleCrossRepoCorrections } from './idleCrossRepoCorrections'
 import { idleSourceCheckout } from './idleSourceCheckout'
 import { idleRecovery } from './idleRecovery'
@@ -212,6 +212,8 @@ export class FakeDm implements DmApi {
   findOutcomes: AgentFindResult[] = []
   /** What detectAgents reports; empty by default. */
   detections: AgentDetection[] = []
+  /** Main's reason for refusing every connectDetectedAgent, worded as Electron rejects an invoke; null connects what was detected. */
+  connectRefusal: string | null = null
   /** Answers to downloadAgent, in order; once used up the confirmation is declined. */
   downloadOutcomes: AgentDownloadResult[] = []
   /** What agentStatus answers per agent id; an agent with no entry is `unknown`. */
@@ -255,7 +257,12 @@ export class FakeDm implements DmApi {
 
   connectDetectedAgent(kind: BuiltInAgentKind): Promise<AgentView> {
     return this.agentCall('connectDetectedAgent', [kind], () => {
-      throw new Error(`fakeDm has no detection of ${kind}`)
+      if (this.connectRefusal !== null) throw new Error(`Error invoking remote method 'agents:connectDetected': DomainError: ${this.connectRefusal}`)
+      const found = this.detections.find((entry) => entry.kind === kind)
+      if (found === undefined) throw new Error(`fakeDm has no detection of ${kind}`)
+      const agent = agentView({ kind, version: found.version })
+      this.agents = [...this.agents, agent]
+      return agent
     })
   }
 

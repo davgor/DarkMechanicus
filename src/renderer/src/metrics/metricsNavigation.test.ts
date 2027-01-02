@@ -23,6 +23,7 @@ function shell(): Shell {
   const actions = createShellActions({
     toasts: { push: () => undefined, reportError: () => undefined },
     folders: { pick: () => Promise.reject(new Error('unused')), untrack: () => Promise.resolve(), reload: () => Promise.resolve() },
+    arrived: () => undefined,
     select: (selection) => selections.push(selection),
     setFolderTab: () => { throw new Error('Source navigation is not part of this metrics test') },
     land: (landing) => landings.push(landing),

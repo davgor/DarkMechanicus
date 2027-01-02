@@ -60,6 +60,8 @@ interface ShellDeps {
     untrack(path: string): Promise<void>
     reload(): Promise<void>
   }
+  /** A folder was just picked or cloned; told before it is selected. */
+  arrived(folder: TrackedFolderView): void
   select(selection: Selection): void
   setFolderTab(folderPath: string, tab: 'source'): void
   /** Sets the request the screen opened next should take (a link from a chat), or forgets it (null). */
@@ -280,12 +282,14 @@ function folderActions(deps: ShellDeps, selectFolder: (path: string) => void): P
       await guarded(deps, async () => {
         const { folder, added } = await deps.folders.pick(mode)
         if (folder === null) return
+        deps.arrived(folder)
         selectFolder(folder.path)
         if (!added) deps.toasts.push('info', `${folder.name} is already tracked.`)
       })
     },
     cloned: async (folder) => {
       await guarded(deps, () => deps.folders.reload())
+      deps.arrived(folder)
       selectFolder(folder.path)
     },
     untrack: async (path) => {

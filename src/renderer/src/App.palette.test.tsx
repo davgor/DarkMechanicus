@@ -90,6 +90,14 @@ describe('App command palette: commands', () => {
     expect(screen.getByRole('dialog').querySelector('textarea')).not.toBeNull()
   })
 
+  it('reopens the first-launch setup on its first step, with its heading focused and the record unchanged', async () => {
+    await startOnSettings()
+    await go('first-launch setup')
+    expect(palette()).toBeNull()
+    expect(document.activeElement).toBe(workspace().getByRole('heading', { name: 'Agents' }))
+    expect(h.dm.firstLaunch.finished).toEqual([])
+  })
+
   it('refuses New chat, and says why, with no folder that can hold one', async () => {
     h.dm.folders = []
     await start()

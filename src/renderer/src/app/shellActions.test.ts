@@ -19,6 +19,8 @@ class Recorder {
   toasts: [ToastTone, string][] = []
   errors: string[] = []
   selections: Selection[] = []
+  /** Folders picked or cloned, by path. */
+  arrivals: string[] = []
   revealed: string[] = []
   refreshed: string[] = []
   busy: string[] = []
@@ -53,6 +55,7 @@ class Recorder {
           return Promise.resolve()
         }
       },
+      arrived: (folder) => this.arrivals.push(folder.path),
       select: (selection) => this.selections.push(selection),
       setFolderTab: (path, tab) => {
         expect(this.selections).toEqual([])
