@@ -237,3 +237,56 @@ describe('terminal covers in xterm, over one line that fills the buffer', () => 
     expectCovered(terminal, 0)
   })
 })
+
+const KEY = `ghp_${'a1B2c3D4'.repeat(3)}`
+const SCREENS = [['normal', ''], ['alternate', '\x1b[?1049h']] as const
+
+/** The columns from `from` on, `length` of them, that row `line` shows readable or under more than one cover. */
+function wrong(terminal: Terminal, line: number, from: number, length: number): number[] {
+  const service = serviceOf(terminal)
+  const columns = Array.from({ length }, (_, index) => from + index)
+  return columns.filter((x) => [...service.getDecorationsAtCell(x, line, 'top')].filter(({ isDisposed }) => !isDisposed).length !== 1)
+}
+
+const flags = (terminal: Terminal, count: number): boolean[] =>
+  Array.from({ length: count }, (_, line) => terminal.buffer.active.getLine(line)!.isWrapped)
+
+describe.each(SCREENS)('terminal covers in xterm on the %s screen, below a row whose wrap flag is stale', (_screen, enter) => {
+  it('covers a key printed over the second row of a line that was wrapped', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(60)}\x1b[1;1Htoken\x1b[K\x1b[2;1H${KEY}\x1b[K`)
+    expect(flags(terminal, 2)).toEqual([false, true])
+    expect(wrong(terminal, 1, 0, KEY.length)).toEqual([])
+    expect(held(terminal)).toHaveLength(1)
+  })
+
+  it('covers the user name printed below "made by"', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(60)}\x1b[1;1Hmade by\x1b[K\x1b[2;1Hsam\x1b[K`)
+    expect(flags(terminal, 2)).toEqual([false, true])
+    expect(wrong(terminal, 1, 0, 3)).toEqual([])
+  })
+
+  it('covers a key that wraps over three rows below a full row it is no part of', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    const long = `ghp_${'a1B2c3D4e5'.repeat(9)}`
+    await print(terminal, `${enter}${'x'.repeat(100)}\x1b[1;1H${'y'.repeat(40)}\x1b[2;1H${long}\x1b[K`)
+    expect(flags(terminal, 4)).toEqual([false, true, true, true])
+    expect([1, 2, 3].map((line) => wrong(terminal, line, 0, line === 3 ? 14 : 40))).toEqual([[], [], []])
+  })
+
+  it('covers a name at the end of a full row, above a row that is no part of its line', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(60)}\x1b[1;1H${'-'.repeat(37)}sam\x1b[2;1Hnext\x1b[K`)
+    expect(flags(terminal, 2)).toEqual([false, true])
+    expect(wrong(terminal, 0, 37, 3)).toEqual([])
+  })
+
+  it('covers a key that wraps from the row above, each cell once', async () => {
+    const terminal = open({ cols: 40, rows: 10 })
+    await print(terminal, `${enter}${'x'.repeat(30)} ${KEY}`)
+    expect(flags(terminal, 2)).toEqual([false, true])
+    expect([wrong(terminal, 0, 31, 9), wrong(terminal, 1, 0, 19)]).toEqual([[], []])
+    expect(held(terminal)).toHaveLength(2)
+  })
+})

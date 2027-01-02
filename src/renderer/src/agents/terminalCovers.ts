@@ -6,7 +6,7 @@
  * Each sweep runs in a microtask after what changed the screen, so a detail is covered before the frame that would
  * have drawn it. A line that cannot be searched, or has no known person to search for, is covered whole.
  */
-import type { IBuffer, IDecoration, IDisposable, IMarker, Terminal } from '@xterm/xterm'
+import type { IBuffer, IBufferCell, IBufferLine, IDecoration, IDisposable, IMarker, Terminal } from '@xterm/xterm'
 import { findPrivateDetails } from '../../../shared/privacy/privateDetails'
 import type { TerminalPrivacy } from './terminalView'
 
@@ -39,6 +39,8 @@ interface Row {
   line: number
   start: number
   text: string
+  /** The row above surely ended its own line, though this row is still flagged as its next. */
+  apart: boolean
 }
 
 interface Range {
@@ -54,6 +56,25 @@ interface TerminalCovers {
 }
 
 /**
+ * The rows near the visible ones that are searched from each row's edge. A row keeps its wrap flag when the CLI
+ * overwrites it or the row above, so a full row above a detail may or may not be the start of its line: the screen
+ * looks the same either way. So every run of up to this many rows of a line is searched by itself as well, which finds
+ * any detail that lies within that many rows, whatever is left of the line around it: one that starts at a row's edge
+ * may be EDGE_ROWS × columns long.
+ */
+const EDGE_ROWS = 4
+
+/**
+ * Whether `above` surely ended its line: xterm fills a row to its last cell before it wraps, except before a wide
+ * character that no longer fit there.
+ */
+function endsLine(above: IBufferLine, below: IBufferLine, cell: IBufferCell): boolean {
+  const last = above.getCell(above.length - 1, cell)
+  if (last === undefined || last.getChars() !== '' || last.getWidth() === 0) return false
+  return below.getCell(0, cell)?.getWidth() !== 2
+}
+
+/**
  * The rows of the unwrapped line that `line` is a part of. Past the last row of a full buffer xterm answers its first
  * rows again, so the end of the buffer ends the line too.
  */
@@ -61,14 +82,69 @@ function rowsAround(buffer: IBuffer, line: number): Row[] {
   let first = line
   while (first > 0 && buffer.getLine(first)?.isWrapped === true) first--
   const rows: Row[] = []
+  const cell = buffer.getNullCell()
   let start = 0
-  for (let at = first; at === first || (at < buffer.length && buffer.getLine(at)?.isWrapped === true); at++) {
-    const text = buffer.getLine(at)?.translateToString(true) ?? ''
-    rows.push({ line: at, start, text })
+  let above: IBufferLine | undefined
+  for (let at = first; at < buffer.length; at++) {
+    const cells = buffer.getLine(at)
+    if (at > first && cells?.isWrapped !== true) break
+    const text = cells?.translateToString(true) ?? ''
+    rows.push({ line: at, start, text, apart: above !== undefined && cells !== undefined && endsLine(above, cells, cell) })
     start += text.length
+    above = cells
   }
   return rows
 }
+
+type Run = [first: number, last: number]
+
+/** The parts of a line's rows, by index, that no join known to be stale runs through. */
+function partsOf(rows: readonly Row[]): Run[] {
+  const parts: Run[] = []
+  let first = 0
+  for (let at = 1; at <= rows.length; at++) {
+    if (at < rows.length && !rows[at]!.apart) continue
+    parts.push([first, at - 1])
+    first = at
+  }
+  return parts
+}
+
+/** The runs of up to EDGE_ROWS rows of the part `first` to `last` that hold a row from `shown.first` to `shown.last`. */
+function edgeRuns([first, last]: Run, shown: { first: number; last: number }): Run[] {
+  const runs: Run[] = []
+  for (let from = Math.max(first, shown.first - EDGE_ROWS + 1); from <= Math.min(last, shown.last); from++) {
+    const end = Math.min(last, from + EDGE_ROWS - 1)
+    for (let to = Math.max(from, shown.first); to <= end; to++) runs.push([from, to])
+  }
+  return runs
+}
+
+/**
+ * The runs of a line's rows to search, by index: the whole line, each part of it between stale joins that shows on the
+ * lines from `top` to before `bottom`, and the short runs of those parts from each row's edge.
+ */
+function runsOf(rows: readonly Row[], top: number, bottom: number): Run[] {
+  const shown = { first: Math.max(top - rows[0]!.line, 0), last: Math.min(bottom - 1 - rows[0]!.line, rows.length - 1) }
+  const runs = new Map<string, Run>([['0 ' + (rows.length - 1), [0, rows.length - 1]]])
+  for (const part of partsOf(rows)) {
+    if (part[1] < shown.first || part[0] > shown.last) continue
+    for (const run of [part, ...edgeRuns(part, shown)]) runs.set(run.join(' '), run)
+  }
+  return [...runs.values()]
+}
+
+/** `ranges` in order, with those that overlap or touch as one, so that a cell has one cover. */
+function merged(ranges: Range[]): Range[] {
+  const all: Range[] = []
+  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+    const last = all.at(-1)
+    if (last !== undefined && range.start <= last.end) last.end = Math.max(last.end, range.end)
+    else all.push({ ...range })
+  }
+  return all
+}
+
 
 /** The cells that show `range` of a row's text: a wide character takes two, a combined one holds several code units. */
 function cellsOf(buffer: IBuffer, line: number, range: Range): Pick<Cover, 'x' | 'width'> {
@@ -135,7 +211,7 @@ class Covers {
   private readonly revealed = new Set<string>()
   private covers: Cover[] = []
   private drawn: DrawnCover[] = []
-  /** What the last sweep found in each line, so an unchanged line is not searched again. */
+  /** What the last sweep found in each text it searched, so that unchanged rows are not searched again. */
   private found = new Map<string, readonly Range[]>()
   /** Whether the last search met a revealed detail on the visible rows. */
   private revealedShown = false
@@ -158,6 +234,19 @@ class Covers {
     for (const cover of missing.values()) this.drawn.push(draw(this.terminal, cover, color))
   }
 
+  /** What to cover in the line of `rows`, at its joined text's positions, searching each text once. */
+  private rangesIn(rows: readonly Row[], text: string, view: { top: number; bottom: number; privacy: Exclude<TerminalPrivacy, null>; found: Map<string, readonly Range[]> }): Range[] {
+    const finds: Range[] = []
+    for (const [first, last] of runsOf(rows, view.top, view.bottom)) {
+      const from = rows[first]!.start
+      const part = text.slice(from, rows[last]!.start + rows[last]!.text.length)
+      const ranges = view.found.get(part) ?? this.found.get(part) ?? privateRanges(part, view.privacy)
+      view.found.set(part, ranges)
+      for (const { start, end } of ranges) finds.push({ start: start + from, end: end + from })
+    }
+    return merged(finds)
+  }
+
   private find(privacy: Exclude<TerminalPrivacy, null>): Cover[] {
     const buffer = this.terminal.buffer.active
     const top = buffer.viewportY
@@ -168,9 +257,7 @@ class Covers {
     for (let line = top; line < bottom; ) {
       const rows = rowsAround(buffer, line)
       const text = rows.map((row) => row.text).join('')
-      const ranges = this.found.get(text) ?? privateRanges(text, privacy)
-      found.set(text, ranges)
-      for (const range of ranges) {
+      for (const range of this.rangesIn(rows, text, { top, bottom, privacy, found })) {
         const words = text.slice(range.start, range.end)
         const parts = coversOf(buffer, rows, range, { top, bottom, words })
         if (!this.revealed.has(words)) covers.push(...parts)
