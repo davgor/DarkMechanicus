@@ -19,6 +19,8 @@ class Recorder {
   toasts: [ToastTone, string][] = []
   errors: string[] = []
   selections: Selection[] = []
+  /** Folders picked or cloned, by path. */
+  arrivals: string[] = []
   revealed: string[] = []
   refreshed: string[] = []
   busy: string[] = []
@@ -53,6 +55,7 @@ class Recorder {
           return Promise.resolve()
         }
       },
+      arrived: (folder) => this.arrivals.push(folder.path),
       select: (selection) => this.selections.push(selection),
       setFolderTab: (path, tab) => {
         expect(this.selections).toEqual([])
@@ -127,6 +130,12 @@ describe('agents panes', () => {
     expect(recorder.selections).toEqual([
       { folderPath: '/a', epicId: null, agentPane: { kind: 'agent', agent: 'codex' } }
     ])
+  })
+
+  it('opens Settings at a section, over the selected folder', () => {
+    recorder.actions('/a').openSettingsSection('appearance')
+    expect(recorder.selections).toEqual([{ folderPath: '/a', epicId: null, agentPane: { kind: 'settings' } }])
+    expect(recorder.landings).toEqual([{ kind: 'settings', section: 'appearance' }])
   })
 
   it('opens the panes with no folder selected too', () => {

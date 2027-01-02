@@ -33,6 +33,15 @@ export function findOutcome(name: string, result: AgentFindResult): AgentOutcome
   }
 }
 
+/** Electron's wrapping of a handler's rejection, before the handler's own message. */
+const INVOKE_PREFIX = /^Error invoking remote method '[^']*': (?:\w*Error: )?/
+
+/** Why main refused to connect a detected CLI: another connect got there first, or the CLI is gone or could not be checked. */
+export function connectRefusal(connected: boolean, message: string): AgentOutcome {
+  const reason = message.replace(INVOKE_PREFIX, '')
+  return connected ? outcome('warn', 'Already connected', reason) : outcome('error', 'Not connected', reason)
+}
+
 /** What editing a custom CLI came to; null when the person closed the file dialog of a repick, which changed nothing. */
 export function editOutcome(name: string, result: AgentFindResult): AgentOutcome | null {
   switch (result.outcome) {

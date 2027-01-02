@@ -51,6 +51,19 @@ describe('firstLaunch', () => {
     expect(storedRecord(db)).toMatchObject({ state: 'pending' })
   })
 
+  it('stores decidedAt as an ISO time, for the decision and for the finish', () => {
+    const { first, db } = rig()
+    for (const decide of [() => first.get(), () => first.finish('done')]) {
+      const before = Date.now()
+      decide()
+      const { decidedAt } = storedRecord(db) as { decidedAt: string }
+      const time = Date.parse(decidedAt)
+      expect(new Date(time).toISOString()).toBe(decidedAt)
+      expect(time).toBeGreaterThanOrEqual(before)
+      expect(time).toBeLessThanOrEqual(Date.now())
+    }
+  })
+
   it('decides a profile that already has a folder or an agent skipped, and keeps it', () => {
     expect(rig({ folders: 1 }).first.get().state).toBe('skipped')
     const withAgent = rig({ agents: 1 })
@@ -116,9 +129,9 @@ describe('firstLaunch: finishing and damaged rows', () => {
 })
 
 describe('registerFirstLaunchIpc', () => {
-  function channels(first: FirstLaunch) {
+  function channels(first: FirstLaunch, onUnexpectedError?: (error: unknown) => void) {
     const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
-    registerFirstLaunchIpc({ handle: (channel, listener) => void handlers.set(channel, listener) }, first)
+    registerFirstLaunchIpc({ handle: (channel, listener) => void handlers.set(channel, listener) }, first, onUnexpectedError)
     // The handlers never read the event, so a bare stand-in for it is enough.
     const event = {} as IpcMainInvokeEvent
     return {
@@ -133,5 +146,15 @@ describe('registerFirstLaunchIpc', () => {
     expect(await ipc.finish('done')).toMatchObject({ ok: true, data: { state: 'done' } })
     expect(await ipc.get()).toMatchObject({ ok: true, data: { state: 'done' } })
     expect(await ipc.finish('pending')).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+  })
+
+  it('reports an unexpected failure to the logger, and answers it as internal', async () => {
+    const broken = new Error('database disk image is malformed')
+    const logged = vi.fn()
+    const fail = (): never => { throw broken }
+    const ipc = channels({ get: fail, finish: fail }, logged)
+    expect(await ipc.get()).toMatchObject({ ok: false, error: { code: 'internal' } })
+    expect(await ipc.finish('done')).toMatchObject({ ok: false, error: { code: 'internal' } })
+    expect(logged.mock.calls).toEqual([[broken], [broken]])
   })
 })
