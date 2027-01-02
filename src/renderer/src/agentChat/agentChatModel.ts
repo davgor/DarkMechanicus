@@ -129,6 +129,13 @@ function desktopControlState(state: AgentChatState, event: Extract<AgentChatEven
   return { ...state, desktopControl: phase, desktopEnded }
 }
 
+/** Main's word on what the chat may do now: whether it may move to the other host, and its desktop control. */
+function controlState(state: AgentChatState, event: ChatEvent): AgentChatState {
+  if (event.type === 'transfer') return { ...state, transfer: { allowed: event.allowed, reason: event.reason } }
+  // `attention`: folder-level needs-you state; the chat's own card follows `pending`.
+  return event.type === 'desktop_control' ? desktopControlState(state, event) : state
+}
+
 /** Durable items replace their stream, never append its text a second time. */
 export function reduceAgentChat(state: AgentChatState, event: ChatEvent, at = 0): AgentChatState {
   switch (event.type) {
@@ -147,10 +154,7 @@ export function reduceAgentChat(state: AgentChatState, event: ChatEvent, at = 0)
       return { ...state, lastEventAt: at, queued: event.count }
     case 'todos':
       return { ...replaceThreadTodos(state, event.threadId, event.phases), lastEventAt: at }
-    case 'desktop_control':
-      return desktopControlState(state, event)
     default:
-      // `attention`: folder-level needs-you state; the chat's own card follows `pending`.
-      return state
+      return controlState(state, event)
   }
 }

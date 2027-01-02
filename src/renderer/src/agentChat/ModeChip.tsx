@@ -15,12 +15,15 @@ const MODES: readonly { mode: ChatPermissionMode; label: string; hint?: string }
 ]
 const LABELS = Object.fromEntries(MODES.map((entry) => [entry.mode, entry.label])) as Record<ChatPermissionMode, string>
 const RELAUNCH_REASON = 'Restarts the chat: wait until it is idle'
+const MEMBER_REASON = 'Restarts the chat, which would end its service in the cult'
 
 interface ModeChipProps {
   /** The chat's mode and the modes its live session offers (`AgentChatSnapshot`), and whether it is busy, waiting on a prompt or has turns queued. */
   state: Pick<AgentChatState, 'mode' | 'modes' | 'status' | 'pending' | 'queued'>
   /** Switches the chat's permission mode (`agentChat:setMode`). */
   choose(mode: ChatPermissionMode): Promise<CommandResult<unknown>>
+  /** Whether the chat is a cult run's member, which a restart would end. */
+  cultMember?: boolean
 }
 
 /** Auto is listed only when the session offers it (or the chat is in it); the others always are. */
@@ -28,18 +31,24 @@ function listed(state: ModeChipProps['state']): typeof MODES {
   return MODES.filter((entry) => entry.mode !== 'auto' || state.mode === 'auto' || state.modes?.includes('auto') === true)
 }
 
-/** To or from unattended is agy's skip-permissions flag on argv: the chat restarts, so it must be idle with nothing pending or queued. */
-function blocked(state: ModeChipProps['state'], to: ChatPermissionMode): boolean {
-  const relaunch = to === 'unattended' || state.mode === 'unattended'
-  return relaunch && to !== state.mode && (state.status === 'busy' || state.pending !== null || state.queued > 0)
+/**
+ * Why the chat cannot switch to `to` now; null when it can. To or from unattended is agy's skip-permissions flag on argv:
+ * the chat restarts, so it must be idle with nothing pending or queued, and never a cult member.
+ */
+function refusal({ state, cultMember }: Pick<ModeChipProps, 'state' | 'cultMember'>, to: ChatPermissionMode): string | null {
+  const relaunch = to !== state.mode && (to === 'unattended' || state.mode === 'unattended')
+  if (!relaunch) return null
+  if (cultMember === true) return MEMBER_REASON
+  return state.status === 'busy' || state.pending !== null || state.queued > 0 ? RELAUNCH_REASON : null
 }
 
 /**
  * An Antigravity chat's permission mode chip in the composer footer, left of the model chip: `Auto`, `Ask`,
  * `Accept edits`, `Plan` or `Unattended`. It opens an upward menu; a change that restarts the chat (to or from
- * Unattended) is disabled with its reason while the chat is busy or has a prompt or queued turn.
+ * Unattended) is disabled with its reason while the chat is busy or has a prompt or queued turn, and always for a cult
+ * member.
  */
-export function ModeChip({ state, choose }: ModeChipProps): JSX.Element {
+export function ModeChip({ state, choose, cultMember }: ModeChipProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -84,12 +93,12 @@ export function ModeChip({ state, choose }: ModeChipProps): JSX.Element {
         <span className="model-picker-label">{label}</span>
         <Icon name="chevron-down" size={12} />
       </button>
-      {open && <ModeMenu id={menuId} state={state} apply={(mode) => void apply(mode)} close={close} />}
+      {open && <ModeMenu id={menuId} state={state} cultMember={cultMember} apply={(mode) => void apply(mode)} close={close} />}
     </div>
   )
 }
 
-function ModeMenu({ id, state, apply, close }: { id: string; state: ModeChipProps['state']; apply(mode: ChatPermissionMode): void; close(focusChip: boolean): void }): JSX.Element {
+function ModeMenu({ id, state, cultMember, apply, close }: Pick<ModeChipProps, 'state' | 'cultMember'> & { id: string; apply(mode: ChatPermissionMode): void; close(focusChip: boolean): void }): JSX.Element {
   const menu = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const items = menu.current?.querySelectorAll<HTMLElement>('[data-mode-item]')
@@ -111,15 +120,15 @@ function ModeMenu({ id, state, apply, close }: { id: string; state: ModeChipProp
   return (
     <div ref={menu} id={id} role="menu" aria-label="Permission mode" className="model-picker-menu mode-chip-menu glass-strong" onKeyDown={onKeyDown}>
       {listed(state).map(({ mode, label, hint }) => {
-        const disabled = blocked(state, mode)
+        const reason = refusal({ state, cultMember }, mode)
         const checked = state.mode === mode
         return (
-          <button key={mode} type="button" role="menuitemradio" aria-checked={checked} aria-disabled={disabled || undefined}
-            className="model-picker-item mode-chip-item" data-mode-item tabIndex={-1} onClick={() => { if (!disabled) apply(mode) }}>
+          <button key={mode} type="button" role="menuitemradio" aria-checked={checked} aria-disabled={reason !== null || undefined}
+            className="model-picker-item mode-chip-item" data-mode-item tabIndex={-1} onClick={() => { if (reason === null) apply(mode) }}>
             <span className="model-picker-check" aria-hidden="true">{checked && <Icon name="check" size={14} strokeWidth={2} />}</span>
             <span className="mode-chip-text">
               <span className="model-picker-name">{label}</span>
-              {disabled ? <span className="mode-chip-reason">{RELAUNCH_REASON}</span> : hint !== undefined && <span className="mode-chip-reason">{hint}</span>}
+              {(reason ?? hint) !== undefined && <span className="mode-chip-reason">{reason ?? hint}</span>}
             </span>
           </button>
         )

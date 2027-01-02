@@ -10,22 +10,42 @@
  * A `bridge` prompt has no golden: the fake starts the first `mcpServers` entry of its session as agy does (its own
  * environment plus the entry's `env`), performs MCP `initialize`, `tools/list` and one `tools/call` of
  * `dm_call {command:'get_capabilities'}`, and reports that call as a `call_mcp_tool` tool call with the result's text.
+ *
+ * With FAKE_AGENT_AGY_SESSIONS=1 (an e2e run) it also keeps sessions as agy does (`fakeAgyHost.mjs`): each `session/new`
+ * gets its own UUID and transcript, a resume needs a recorded session, and every turn's tool calls and requests get ids
+ * of their own. A scenario is then named only in brackets (`[question]`, `[bridge]`), the last one in the text, since kickoffs
+ * and handoffs hold ordinary words; `[cancel]` runs until it is cancelled; `[mcp <tool>] <arguments JSON>` at the end of a
+ * prompt calls that tool of the `darkmechanicus` server and replies `<tool> ok: <result>` or `<tool> failed: <result>`;
+ * `<claim token>` in those arguments stands for the token the run's last claim returned, which the app masks everywhere;
+ * and with FAKE_AGENT_NAME_CHATS=1 a chat whose instructions ask for it is named through the same server. With
+ * FAKE_AGENT_LATE_MAIL=1 a prompt of peer mail is recorded in the session only once the run's input closes.
+ * A `fake-antigravity` shim (FAKE_AGENT_PERSONA) also answers `--version`, `models` and `mcp`, and runs the terminal.
  */
-import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { agyTerminal, createSession, knownSession, mcpCall, mcpCommand, mcpKeyword, recordInput, resultText, serverNamed } from './fakeAgyHost.mjs'
 
 const GOLDENS = join(dirname(fileURLToPath(import.meta.url)), 'antigravity')
 const DEFAULT_SCENARIO = 'turn_text'
 /** The session the goldens recorded; a resume of any other id is the `resume_unknown` golden's error. */
 const KNOWN_SESSION = 'session-0001'
 const SKIP_FLAG = '--dangerously-skip-permissions'
+/** The title an e2e's agents name their chats with (`fakeAgentCli.mjs`, FAKE_CHAT_TITLE). */
+const CHAT_TITLE = 'Fake agent conversation'
+/** How the app's peer mail turn starts (`contextDelivery.ts`, MAIL_DATA_NOTE). */
+const MAIL_NOTE = 'Skitarii mail data (JSON).'
+const SCENARIOS = ['turn_text', 'tool_command', 'edit_file', 'approval_allow', 'approval_deny', 'auto_mode', 'unattended', 'question', 'plan', 'image_in', 'image_result', 'cancel', 'steer', 'subagent']
 
-/** `acp` when argv starts with it: the only mode this persona plays. */
-export function antigravityMode(argv) {
-  return argv[0] === 'acp' ? 'acp' : undefined
+const keepsSessions = () => process.env.FAKE_AGENT_AGY_SESSIONS === '1'
+
+/** `acp` when argv starts with it; for a `fake-antigravity` shim also `version`, `auth` (`models`), `mcp` and `tui`. */
+export function antigravityMode(argv, env = {}) {
+  if (argv[0] === 'acp') return 'acp'
+  if (env.FAKE_AGENT_PERSONA !== 'antigravity') return undefined
+  if (argv.includes('--version')) return 'version'
+  return { models: 'auth', mcp: 'mcp' }[argv[0]] ?? 'tui'
 }
 
 /** What the launch log records beyond argv: whether the app asked for unattended mode. */
@@ -62,9 +82,9 @@ function turnOf(name) {
 }
 
 function scenarioIn(text) {
+  if (keepsSessions()) return [...text.matchAll(/\[([a-z_]+)\]/g)].map((match) => match[1]).findLast((name) => SCENARIOS.includes(name)) ?? DEFAULT_SCENARIO
   const words = new Set(text.match(/[a-z][a-z_]*/g) ?? [])
-  return ['turn_text', 'tool_command', 'edit_file', 'approval_allow', 'approval_deny', 'auto_mode', 'unattended', 'question', 'plan', 'image_in', 'image_result', 'cancel', 'steer', 'subagent']
-    .find((name) => words.has(name)) ?? DEFAULT_SCENARIO
+  return SCENARIOS.find((name) => words.has(name)) ?? DEFAULT_SCENARIO
 }
 
 const promptText = (params) => (Array.isArray(params?.prompt) ? params.prompt : []).map((block) => (block?.type === 'text' ? block.text : '')).join('\n')
@@ -75,13 +95,51 @@ const cancelsRequest = (message) => message.result?.outcome?.outcome === 'cancel
 /** The `acp` run: start it with `antigravityRun`. */
 class FakeAcp {
   constructor(write) {
-    this.write = write
+    this.write = (value) => write(this.identified(value))
+    /** The kept session and its turn number; null without FAKE_AGENT_AGY_SESSIONS. */
+    this.sessionId = null
+    this.turn = 0
+    this.named = false
+    /** Prompts of peer mail not recorded in the session yet (FAKE_AGENT_LATE_MAIL). */
+    this.unrecorded = []
+    /** The claim token the last tool result held, as a real agent keeps it in its context. */
+    this.claimToken = null
     /** Golden lines still to send; the turn pauses at an agent request until the client answers it. */
     this.queue = []
     this.waitingOn = null
     this.promptId = null
     /** The client's id of the running `session/prompt`; null while no turn runs. */
     this.currentId = null
+  }
+
+  /** An outgoing line with the kept session's id and its turn's own tool call ids in place of the goldens'. */
+  identified(value) {
+    if (this.sessionId === null) return value
+    const line = typeof value === 'string' ? value : JSON.stringify(value)
+    return line.replaceAll(KNOWN_SESSION, this.sessionId).replaceAll('"toolCallId":"', `"toolCallId":"T${this.turn}-`)
+  }
+
+  /** Records the prompt as the session's next input and turn; peer mail only in `close` with FAKE_AGENT_LATE_MAIL=1. */
+  record(text) {
+    if (process.env.FAKE_AGENT_LATE_MAIL !== '1' || !text.startsWith(MAIL_NOTE)) { this.turn = recordInput(this.sessionId, text); return }
+    this.unrecorded.push(text)
+    this.turn++
+  }
+
+  close() {
+    for (const text of this.unrecorded.splice(0)) recordInput(this.sessionId, text)
+  }
+
+  /** The scenario's turn; in a kept session its requests' ids are this turn's own, and `[cancel]` never ends by itself. */
+  turnLines(name) {
+    const turn = turnOf(name)
+    if (this.sessionId === null) return turn
+    const lines = turn.lines.filter((line) => name !== 'cancel' || !isResponse(line.value)).map((line) => {
+      if (!isAgentRequest(line.value)) return line
+      const value = { ...line.value, id: line.value.id + this.turn * 1000 }
+      return { raw: JSON.stringify(value), value }
+    })
+    return { ...turn, lines }
   }
 
   /** `body` is a golden line (its own key order, `id` swapped in place) or a bare result or error. */
@@ -150,59 +208,62 @@ function crash() {
   process.stderr.write(`fake-agent crash ${process.env.DM_SESSION_TOKEN ?? ''}\ncannot open "${image}"\n`, () => process.exit(3))
 }
 
-/** MCP over the server's stdio: `initialize`, `tools/list` and one `dm_call`; settles with the call's result. */
-function mcpCall(server) {
-  return new Promise((resolve) => {
-    if (server === undefined) { resolve({ isError: true, content: [{ type: 'text', text: 'The session has no mcpServers entry.' }] }); return }
-    const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map(({ name, value }) => [name, value])) }
-    const child = spawn(server.command, server.args ?? [], { env, cwd: process.cwd(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
-    const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
-    const failed = (text) => resolve({ isError: true, content: [{ type: 'text', text }] })
-    child.on('error', () => failed('The MCP server could not be started.'))
-    child.on('exit', (code) => failed(`The MCP server exited with code ${code}.`))
-    const steps = {
-      1: () => { send({ method: 'notifications/initialized' }); send({ id: 2, method: 'tools/list' }) },
-      2: (result) => {
-        if (!result?.tools?.some((tool) => tool.name === 'dm_call')) { failed('The MCP server lists no dm_call.'); child.stdin.end(); return }
-        send({ id: 3, method: 'tools/call', params: { name: 'dm_call', arguments: { command: 'get_capabilities' } } })
-      },
-      3: (result) => { resolve(result); child.stdin.end() }
-    }
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      let message
-      try { message = JSON.parse(line) } catch { return }
-      steps[message.id]?.(message.result)
-    })
-    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-agy', version: '0' } } })
-  })
-}
-
-/** The `bridge` turn: a `call_mcp_tool` tool call to the session's first MCP server, completed with its answer. */
-function bridgeTurn(acp, id, sessionId) {
-  const server = acp.mcpServers?.[0]
+/** A turn that calls `tool` of the `darkmechanicus` server (or the session's first): a `call_mcp_tool` call, completed with its answer. */
+function mcpTurn(acp, { id, sessionId, tool, args: given, reply }) {
+  const server = serverFor(acp)
+  const args = acp.claimToken === null ? given : JSON.parse(JSON.stringify(given).replaceAll('<claim token>', acp.claimToken))
   const update = (body) => acp.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: body } })
   acp.currentId = id
   update({ sessionUpdate: 'tool_call', toolCallId: 'tc-bridge', title: 'call_mcp_tool', kind: 'other', status: 'in_progress',
-    rawInput: { server_name: server?.name, tool_name: 'dm_call', arguments: { command: 'get_capabilities' } } })
-  void mcpCall(server).then((result) => {
-    const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n')
+    rawInput: { server_name: server?.name, tool_name: tool, arguments: args } })
+  void mcpCall(server, tool, args).then((result) => {
+    if (acp.currentId !== id) return
+    const text = resultText(result)
+    acp.claimToken = text.match(/"claimToken": "([^"]+)"/)?.[1] ?? acp.claimToken
     update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-bridge', status: result?.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] })
-    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'The bridge answered.' } })
-    if (acp.currentId === id) { acp.reply(id, { result: { stopReason: 'end_turn' } }); acp.currentId = null }
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply ?? `${tool} ${result?.isError ? 'failed' : 'ok'}: ${text}` } })
+    acp.reply(id, { result: { stopReason: 'end_turn' } })
+    acp.currentId = null
   })
+}
+
+const serverFor = (acp) => (acp.sessionId === null ? acp.mcpServers?.[0] : serverNamed('darkmechanicus', acp.mcpServers))
+
+/** Names the chat once, beside its first turn, when its instructions ask for it, as a real agent does. */
+function nameChat(acp) {
+  if (acp.named || process.env.FAKE_AGENT_NAME_CHATS !== '1' || !acp.instructions.includes('## First-message chat naming')) return
+  acp.named = true
+  void mcpCall(serverFor(acp), 'dm_call', { command: 'name_chat', args: { title: CHAT_TITLE } }).then((result) => {
+    if (result?.isError) process.stderr.write(`fake-agent name_chat failed: ${resultText(result)}\n`)
+  })
+}
+
+/** The prompt's MCP turn, or null for one a golden answers. */
+function mcpTurnIn(text) {
+  if (!keepsSessions()) return /\bbridge\b/.test(text) ? BRIDGE_TURN : null
+  return mcpKeyword(text) ?? (text.includes('[bridge]') ? BRIDGE_TURN : null)
+}
+const BRIDGE_TURN = { tool: 'dm_call', args: { command: 'get_capabilities' }, reply: 'The bridge answered.' }
+
+function openSession(acp, params) {
+  acp.mcpServers = params?.mcpServers ?? []
+  acp.instructions = params?._meta?.antigravity?.systemPrompt?.append ?? ''
 }
 
 /** One handler per method the fake answers. */
 const REQUESTS = {
   initialize: (acp, id) => acp.reply(id, answerFor('init', 'initialize')),
   'session/new': (acp, id, params) => {
-    acp.mcpServers = params?.mcpServers ?? []
-    acp.reply(id, signedOut() ?? answerFor('init', 'session/new'))
+    openSession(acp, params)
+    const refused = signedOut()
+    if (refused === null && keepsSessions()) acp.sessionId = createSession()
+    acp.reply(id, refused ?? answerFor('init', 'session/new'))
   },
   'session/resume': (acp, id, params) => {
-    acp.mcpServers = params?.mcpServers ?? []
-    const unknown = params?.sessionId !== KNOWN_SESSION
-    acp.reply(id, signedOut() ?? answerFor(unknown ? 'resume_unknown' : 'resume', 'session/resume'))
+    openSession(acp, params)
+    const known = keepsSessions() ? knownSession(params?.sessionId) : params?.sessionId === KNOWN_SESSION
+    if (known && keepsSessions()) acp.sessionId = params.sessionId
+    acp.reply(id, signedOut() ?? answerFor(known ? 'resume' : 'resume_unknown', 'session/resume'))
   },
   'session/set_model': (acp, id) => acp.reply(id, { result: {} }),
   'session/close': (acp, id) => acp.reply(id, { result: {} }),
@@ -213,8 +274,13 @@ const REQUESTS = {
   'session/prompt': (acp, id, params) => {
     const text = promptText(params)
     if (text.includes('[crash]')) { crash(); return }
-    if (/\bbridge\b/.test(text)) { bridgeTurn(acp, id, params?.sessionId); return }
-    const turn = turnOf(scenarioIn(text))
+    if (acp.sessionId !== null) {
+      acp.record(text)
+      nameChat(acp)
+    }
+    const call = mcpTurnIn(text)
+    if (call !== null) { mcpTurn(acp, { id, sessionId: params?.sessionId, ...call }); return }
+    const turn = acp.turnLines(scenarioIn(text))
     acp.promptId = turn.promptId
     acp.currentId = id
     acp.queue = turn.lines
@@ -222,13 +288,33 @@ const REQUESTS = {
   }
 }
 
-/** `antigravityRun({ mode, io })`: the function that serves the run, or undefined when this run is not `acp`. */
-export function antigravityRun({ mode, io }) {
-  if (mode !== 'acp') return undefined
+/** `agy models` and `agy --version`, as `agentAuth.ts` and `agentProbe.ts` read them. */
+function printModels(io) {
+  if (signedOut() !== null) { io.write('Error: authentication required'); io.exit(1); return }
+  const { availableModels } = answerFor('init', 'session/new').result.models
+  io.write(['Fetching available models...', ...availableModels.map(({ modelId, name }) => `${modelId}\t${name}`)].join('\n'))
+}
+
+function runMcp(argv, io) {
+  const { output, code } = mcpCommand(argv.slice(1))
+  io.write(output)
+  io.exit(code)
+}
+
+/**
+ * `antigravityRun({ mode, io })`: the function that serves the run, or undefined when this run is not `acp` and no
+ * `fake-antigravity` shim's (`env.FAKE_AGENT_PERSONA`).
+ */
+export function antigravityRun({ mode, io, argv = [], env = {} }) {
+  if (mode !== 'acp') {
+    if (env.FAKE_AGENT_PERSONA !== 'antigravity') return undefined
+    const { version } = answerFor('init', 'initialize').result.agentInfo
+    return { version: () => io.write(version), auth: () => printModels(io), mcp: () => runMcp(argv, io), tui: () => agyTerminal({ argv, io }) }[mode]
+  }
   return () => {
     const acp = new FakeAcp(io.write)
     createInterface({ input: io.input }).on('line', (line) => {
       try { acp.receive(JSON.parse(line)) } catch { /* not JSON: ignored, as agy does */ }
-    })
+    }).on('close', () => acp.close())
   }
 }

@@ -82,7 +82,7 @@ async function show(runs: CultRunDetail[], entries: CultPipelineEntry[] = []): P
   cults.pipelines = { run_1: entries }
   render(
     <ClockContext.Provider value={createManualClock(T0)}>
-      <CultPage cultId="cult_1" agentName="OMP" scheduler={scheduler} />
+      <CultPage cultId="cult_1" agentName={(agent) => (agent === 'omp' ? 'OMP' : 'Antigravity')} scheduler={scheduler} />
     </ClockContext.Provider>
   )
   await settle()

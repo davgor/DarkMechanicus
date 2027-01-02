@@ -8,6 +8,7 @@
  */
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { CultMemberDetail, CultRunDetail } from '../../../shared/cults/cultApi'
+import type { CultAgent } from '../../../shared/cults/cult'
 import type { Scheduler } from '../app/scheduler'
 import { AgentChat } from '../agentChat/AgentChat'
 import { Button } from '../components/Button'
@@ -19,6 +20,9 @@ import { useMemberChat } from './useCultPage'
 /** The comms tab shown: the Magos's, the Pipeline, a Job hunt's Jobs board, or a watched acolyte's by its chat id. */
 export type CommsTab = { kind: 'magos' } | { kind: 'pipeline' } | { kind: 'jobs' } | { kind: 'watch'; chatId: string }
 
+/** The host the cult's members run on, which also lists the models its Magos may switch to. */
+interface CultHost { agent: CultAgent; name: string }
+
 interface CommsProps {
   run: CultRunDetail | null
   /** A Job hunt cult: the Jobs tab follows the Pipeline. */
@@ -28,7 +32,7 @@ interface CommsProps {
   tab: CommsTab
   onTab(tab: CommsTab): void
   onCloseWatch(chatId: string): void
-  agentName: string
+  host: CultHost
   scheduler: Scheduler
   /** Open epic on a Jobs export: the shell's navigation to that epic. */
   onOpenEpic?(folder: string, epicId: string): void
@@ -47,7 +51,7 @@ function arrowTo(event: KeyboardEvent<HTMLElement>): void {
   next?.click()
 }
 
-export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, agentName, scheduler, onOpenEpic }: CommsProps): JSX.Element {
+export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, host, scheduler, onOpenEpic }: CommsProps): JSX.Element {
   // An ended run's Magos has left the run, but its chat is kept to talk with.
   const ended = run?.run.state === 'ended'
   const magos = run?.members.find((member) => member.role === 'magos' && (ended || member.leftAt === null)) ?? null
@@ -78,7 +82,7 @@ export function CultComms({ run, jobHunt, watched, tab, onTab, onCloseWatch, age
         })}
       </div>
       <div className="cult-comms-body" role="tabpanel" aria-labelledby={`cult-tab-${shown}`}>
-        <CommsBody run={run} magos={magos} tab={tab} agentName={agentName} scheduler={scheduler} onOpenEpic={onOpenEpic} />
+        <CommsBody run={run} magos={magos} tab={tab} host={host} scheduler={scheduler} onOpenEpic={onOpenEpic} />
       </div>
     </section>
   )
@@ -88,11 +92,11 @@ interface BodyProps {
   run: CultRunDetail | null
   magos: CultMemberDetail | null
   tab: CommsTab
-  agentName: string
+  host: CultHost
   scheduler: Scheduler
 }
 
-function CommsBody({ run, magos, tab, agentName, scheduler, onOpenEpic }: BodyProps & Pick<CommsProps, 'onOpenEpic'>): JSX.Element {
+function CommsBody({ run, magos, tab, host, scheduler, onOpenEpic }: BodyProps & Pick<CommsProps, 'onOpenEpic'>): JSX.Element {
   if (run === null) {
     const what = tab.kind === 'pipeline' ? 'see its pipeline' : tab.kind === 'jobs' ? 'see its job board' : 'talk to its Magos'
     return <p className="cult-empty-note">{`Start the cult to ${what}.`}</p>
@@ -101,7 +105,7 @@ function CommsBody({ run, magos, tab, agentName, scheduler, onOpenEpic }: BodyPr
   if (tab.kind === 'jobs') return <div className="cult-jobs-slot"><JobBoard key={run.run.id} runId={run.run.id} jobs={run.jobs} onOpenEpic={onOpenEpic} /></div>
   const member = tab.kind === 'watch' ? run.members.find((candidate) => candidate.chatId === tab.chatId) : magos
   if (member === undefined || member === null) return <p className="cult-empty-note">The Magos has not joined yet.</p>
-  return <MemberChat key={member.chatId} folder={run.run.workDir} member={member} watchOnly={tab.kind === 'watch'} agentName={agentName} scheduler={scheduler} />
+  return <MemberChat key={member.chatId} folder={run.run.workDir} member={member} watchOnly={tab.kind === 'watch'} host={host} scheduler={scheduler} />
 }
 
 interface MemberChatProps {
@@ -109,7 +113,7 @@ interface MemberChatProps {
   folder: string
   member: CultMemberDetail
   watchOnly: boolean
-  agentName: string
+  host: CultHost
   scheduler: Scheduler
 }
 
@@ -119,10 +123,10 @@ const ROLE_LABEL: Record<CultMemberDetail['role'], string> = { magos: 'Magos', a
  * A member's GUI chat, headed by its name: the Magos's interactive one (its model chip and Agents rail, no Terminal
  * button: a cult member cannot switch surface), or an acolyte's watch-only one.
  */
-function MemberChat({ folder, member, watchOnly, agentName, scheduler }: MemberChatProps): JSX.Element {
+function MemberChat({ folder, member, watchOnly, host, scheduler }: MemberChatProps): JSX.Element {
   const chat = useMemberChat(folder, member.chatId)
   if (chat.status === 'loading') return <p className="cult-empty-note" role="status">Opening chat…</p>
   if (chat.status === 'error') return <p className="cult-refusal" role="alert">{chat.message}</p>
-  return <AgentChat folder={chat.value.folder} chatId={chat.value.id} agentLabel={member.displayName} agentChip={`${ROLE_LABEL[member.role]} · ${agentName}`}
-    scheduler={scheduler} chat={chat.value} terminal={false} {...(watchOnly ? { watchOnly: true } : { modelCatalog: 'omp' as const, rail: 'toggle' as const })} />
+  return <AgentChat folder={chat.value.folder} chatId={chat.value.id} agentLabel={member.displayName} agentChip={`${ROLE_LABEL[member.role]} · ${host.name}`}
+    scheduler={scheduler} chat={chat.value} terminal={false} {...(watchOnly ? { watchOnly: true } : { modelCatalog: host.agent, rail: 'toggle' as const })} />
 }

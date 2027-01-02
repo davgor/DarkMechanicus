@@ -12,7 +12,7 @@ import { useNow } from '../epic/clock'
 import type { AgentChatState } from './agentChatModel'
 import { useNeedsYou } from './useNeedsYou'
 
-export type RailChat = Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId'>
+export type RailChat = Pick<ChatRecord, 'role' | 'runId' | 'repairIncidentId' | 'cultRunId'>
 
 /**
  * This chat's Agents rail state, remembered under `dm.chatRail.v1:<chatId>`. The chat's Agents toggle and the

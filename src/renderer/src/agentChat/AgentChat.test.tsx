@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentChatEvent } from '../../../shared/agents/agentChat'
+import type { AgentChatEvent, AgentChatSnapshot } from '../../../shared/agents/agentChat'
 import type { ChatMailEntry } from '../../../shared/agents/chatApi'
 import { chatImageUrl } from '../../../shared/agents/chatImageUrl'
 import { FakeAgentChat } from '../__mocks__/fakeAgentChat'
@@ -702,17 +702,18 @@ it('shows a generic error when a chat command throws something other than an Err
   expect(screen.getByText('The chat command failed.')).toBeTruthy()
 })
 
+/** An idle Antigravity chat with `patch` over its snapshot. */
+async function antigravity(patch: Partial<AgentChatSnapshot>, props: Partial<Parameters<typeof AgentChat>[0]> = {}) {
+  const api = new FakeAgentChat()
+  api.snapshotResult = { ok: true, data: { ...agentChatScenarios.streaming.snapshot, status: 'idle', pending: null, queued: 0, model: 'gemini-4-neon', thinking: 'high', ...patch } }
+  api.modelsResult = { ok: true, data: { current: [] } }
+  render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" {...props} />)
+  await settle()
+  return api
+}
+const modeChip = (): HTMLElement => screen.getByRole('button', { name: /^Mode: / })
+
 describe('an Antigravity chat: model and mode chips', () => {
-  const base = agentChatScenarios.streaming.snapshot
-  async function antigravity(patch: Partial<typeof base> & { status?: 'idle' | 'busy' }) {
-    const api = new FakeAgentChat()
-    api.snapshotResult = { ok: true, data: { ...base, status: 'idle', pending: null, queued: 0, model: 'gemini-4-neon', thinking: 'high', ...patch } }
-    api.modelsResult = { ok: true, data: { current: [] } }
-    render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
-    await settle()
-    return api
-  }
-  const modeChip = (): HTMLElement => screen.getByRole('button', { name: /^Mode: / })
   const modeItems = (): string[] => within(screen.getByRole('menu', { name: 'Permission mode' })).getAllByRole('menuitemradio').map((item) => item.querySelector('.model-picker-name')?.textContent ?? '')
 
   it('shows the model chip and the mode chip, and no mode chip for a Skitarii chat', async () => {
@@ -721,7 +722,7 @@ describe('an Antigravity chat: model and mode chips', () => {
     expect(modeChip().textContent).toContain('Auto')
     cleanup()
     const api = new FakeAgentChat()
-    api.snapshotResult = { ok: true, data: base }
+    api.snapshotResult = { ok: true, data: agentChatScenarios.streaming.snapshot }
     render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="omp" />)
     await settle()
     expect(screen.queryByRole('button', { name: /^Mode: / })).toBe(null)
@@ -749,17 +750,6 @@ describe('an Antigravity chat: model and mode chips', () => {
 })
 
 describe('an Antigravity chat: modes that restart the chat', () => {
-  const base = agentChatScenarios.streaming.snapshot
-  async function antigravity(patch: Partial<typeof base> & { status?: 'idle' | 'busy' }) {
-    const api = new FakeAgentChat()
-    api.snapshotResult = { ok: true, data: { ...base, status: 'idle', pending: null, queued: 0, model: 'gemini-4-neon', thinking: 'high', ...patch } }
-    api.modelsResult = { ok: true, data: { current: [] } }
-    render(<AgentChat {...ref} agentLabel="Magos" api={api} scheduler={new ManualScheduler()} modelCatalog="antigravity" />)
-    await settle()
-    return api
-  }
-  const modeChip = (): HTMLElement => screen.getByRole('button', { name: /^Mode: / })
-
   it('disables Unattended with its reason while busy in Ask mode, and keeps Plan enabled', async () => {
     const api = await antigravity({ status: 'busy', mode: 'default', modes: ['default', 'plan'] })
     fireEvent.click(modeChip())
@@ -781,6 +771,18 @@ describe('an Antigravity chat: modes that restart the chat', () => {
     const disabled = within(screen.getByRole('menu', { name: 'Permission mode' })).getAllByRole('menuitemradio')
       .filter((item) => item.getAttribute('aria-disabled') === 'true').map((item) => item.querySelector('.model-picker-name')?.textContent)
     expect(disabled).toEqual(['Ask', 'Accept edits', 'Plan'])
+  })
+
+  it('never offers a cult member Unattended, whose restart would end its service, and keeps its other modes', async () => {
+    const api = await antigravity({ mode: 'default', modes: ['default', 'plan'] }, { chat: { role: 'worker', cultRunId: 'cr_1' } })
+    fireEvent.click(modeChip())
+    const unattended = screen.getByRole('menuitemradio', { name: /^Unattended/ })
+    expect(unattended.getAttribute('aria-disabled')).toBe('true')
+    expect(unattended.textContent).toContain('would end its service in the cult')
+    fireEvent.click(unattended)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Plan/ }))
+    await settle()
+    expect(api.callsOf('setMode')).toEqual([[{ ...ref, mode: 'plan' }]])
   })
 
   it('shows the refusal main gives a mode change', async () => {
