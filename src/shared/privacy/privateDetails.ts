@@ -65,7 +65,7 @@ const MORE_BYTES = `(?:${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]']
 const RUN = `(?:%(?!25)${ONE_BYTE}){5,1000}`
 /** One character takes no more than this, unless its percent signs are encoded again; a `RUN` takes more. */
 const LONGEST_CHARACTER = '%F0%9F%98%80'.length
-const IN_CODE = String.raw`\\{1,4}u[0-9A-Fa-f]{4}|\\{1,4}x[0-9A-Fa-f]{2}`
+const IN_CODE = String.raw`\\{1,4}(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})`
 
 /**
  * One character written as an address (`%2F`, again encoded `%252F`, or the bytes of a longer one, `%C3%A9`) or as code
@@ -494,7 +494,8 @@ function readAgain(text: string, gap: RegExp): string | null {
  * decoded, and in both ways where a longer character may be encoded again, as either can hold a detail the other breaks.
  */
 export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
-  const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
+  // Every terminal code holds a `[`, and looking for one is far cheaper than trying the pattern at each character.
+  const read = text.includes('[') ? text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length)) : text
   const finds: PrivateDetail[] = []
   search(finds, read, context)
   const again = readAgain(read, patternsOf(context).gap)
