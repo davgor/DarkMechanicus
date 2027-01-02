@@ -168,12 +168,13 @@ export class ForgeFixtureTiming {
     this.spans.push({ name, startedMs: Math.round(endedMs - durationMs), endedMs })
   }
 
+  /** Times `call`. A promise is returned as one that settles after the span ends, so a rejection nobody handles is still reported. */
   observe<T>(name: string, call: () => T): T {
     const end = this.begin(name)
     try {
       const result = call()
-      if (result instanceof Promise) void result.then(end, end)
-      else end()
+      if (result instanceof Promise) return result.finally(end) as T
+      end()
       return result
     } catch (error) {
       end()
