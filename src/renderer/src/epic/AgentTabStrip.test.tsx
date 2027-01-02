@@ -7,6 +7,7 @@ import { chatRecord } from '../__mocks__/fixtures'
 import { FakeChatMail } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore, type AgentMailStore } from '../agents/useAgentMail'
 import { AgentTabStrip } from './AgentTabStrip'
+import { KeyboardProvider } from '../keyboard/KeyboardProvider'
 import { installDomShims } from './__mocks__/domShims'
 import { FakeBackend } from './__mocks__/fakeBackend'
 import { fakeOrchestration, readyAgent } from './__mocks__/fakeOrchestration'
@@ -98,12 +99,12 @@ describe('AgentTabStrip: selection', () => {
     expect(within(tabs).getByRole('tab', { name: /^Lexmechanic/ }).getAttribute('aria-selected')).toBe('true')
     expect((await railRow(stage, 'Lexmechanic')).getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(await within(stage).findByRole('region', { name: 'Magos chat' })).toBeTruthy()
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     expect((await railRow(stage, 'Magos')).getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })
     expect(await within(stage).findByRole('region', { name: 'Lexmechanic chat' })).toBeTruthy()
 
     // Arrow keys move within the tablist and follow with focus.
@@ -214,17 +215,17 @@ describe('AgentTabStrip: Ctrl+Tab under a dialog', () => {
     const stage = await agentStage()
     const tabs = strip(stage)
     fireEvent.click(await within(tabs).findByRole('button', { name: 'Stop Lexmechanic' }))
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Stop the Lexmechanic?' })).getByRole('button', { name: 'Cancel' }))
 
     fireEvent.click(within(stage).getByRole('button', { name: 'Start or reopen an agent' }))
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Start an agent' }), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(await within(stage).findByRole('region', { name: 'Lexmechanic chat' })).toBeTruthy()
   })
 })
@@ -308,7 +309,7 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, planner]} run={run} repairs={[]} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} />)
+    render(<KeyboardProvider><AgentTabStrip ws={ws} chats={[magos, planner]} run={run} repairs={[]} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} /></KeyboardProvider>)
     expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual(['Magos'])
     expect(screen.getByRole('tab', { name: 'Magos' }).getAttribute('title')).toMatch(/Stopped/)
   })
@@ -322,8 +323,8 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, repair]} run={run} repairs={[]} selectedId={repair.id}
-      names={new Map([['chat_orch', 'Magos'], ['chat_repair', 'Techmarine']])} needsYou={new Set()} />)
+    render(<KeyboardProvider><AgentTabStrip ws={ws} chats={[magos, repair]} run={run} repairs={[]} selectedId={repair.id}
+      names={new Map([['chat_orch', 'Magos'], ['chat_repair', 'Techmarine']])} needsYou={new Set()} /></KeyboardProvider>)
     const tab = screen.getByRole('tab', { name: 'Techmarine' }).closest<HTMLElement>('.ats-tab')!
     expect(tab.dataset.role).toBe('Techmarine')
     const art = tab.querySelector('.ats-icon > svg.role-art')!
