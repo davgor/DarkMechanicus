@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Db } from '../../core/db/database'
+import { breakdownOf } from '../../core/space/hostUsage'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentView } from '../../shared/desktop/api'
 import { removeScratch } from '../../test/removeScratch'
@@ -11,7 +12,8 @@ import { scratchFolderPath } from '../agents/scratchFolder'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { claudeProjectName } from '../terminals/claudeSession'
 import { ompFilePaths } from '../terminals/ompSession'
-import { createSessionUsage, readSessionSamples, type SessionSample } from './sessionUsage'
+import { readSessionSamples, type SessionSample } from './sessionSamples'
+import { createSessionUsage } from './sessionUsage'
 import { createUsageLedger } from './usageLedger'
 
 const FIXTURES = fileURLToPath(new URL('../../core/space/fixtures/usage/', import.meta.url))
@@ -368,6 +370,36 @@ describe('DM-1382: collects of one chat run one after another', () => {
     const second = t.usage.collect(chatOf())
     await expect(first).rejects.toThrow('no agent')
     expect(await second).toEqual({ recorded: 6, skipped: 0 })
+  })
+})
+
+describe('DM-1393: recording a long chat', () => {
+  const sample = (index: number): SessionSample => ({
+    host: 'omp', sessionId: OMP, thread: 'main', key: `e${index}`, at: T0, model: null, attemptId: null,
+    breakdown: breakdownOf('omp', { input: 1, output: 1 })
+  })
+  const samples = Array.from({ length: 250 }, (_, index) => sample(index))
+
+  it('yields to the event loop after every 100 rows and records them all', async () => {
+    const perTurn = [0]
+    const t = setup({ read: () => samples, ledger: { record: () => { perTurn[perTurn.length - 1] = (perTurn.at(-1) ?? 0) + 1; return { recorded: true } } } })
+    t.ompFixture()
+    let done = false
+    const collecting = t.usage.collect(OMP_CHAT).finally(() => { done = true })
+    while (!done) {
+      await new Promise((resolve) => setImmediate(resolve))
+      perTurn.push(0)
+    }
+    expect(await collecting).toEqual({ recorded: samples.length, skipped: 0 })
+    expect(Math.max(...perTurn)).toBe(100)
+  })
+
+  it('records no further batch once stopped', async () => {
+    let recorded = 0
+    const t = setup({ read: () => samples, stopped: () => recorded >= 100, ledger: { record: () => { recorded += 1; return { recorded: true } } } })
+    t.ompFixture()
+    await t.usage.collect(OMP_CHAT)
+    expect(recorded).toBe(100)
   })
 })
 

@@ -213,6 +213,8 @@ export interface TerminalSessions {
   pasteIfRunning(chat: ChatRef, text: string): void
   activeChats(): ChatRecord[]
   isRunning(chatId: string): boolean
+  /** Tells each listener of a chat whose terminal process has exited. */
+  onExit(listener: (chat: ChatRecord) => void): () => void
   /** Includes a reserved start and cleanup: neither surface may overlap the other's ownership. */
   isLive(ref: ChatRef): boolean
   /** The running owner's launch generation, which a confirmed surface switch must name; null when no PTY runs. */
@@ -420,6 +422,7 @@ interface Manager {
   /** Owners whose screen closed before their process-tree cleanup or grant revocation. */
   retiring: Set<Live>
   listeners: Map<string, Map<TerminalListener, Subscriber>>
+  exitListeners: Set<(chat: ChatRecord) => void>
   /** Revokes and kills not yet settled: the quit waits for them before the workspaces close. */
   pending: Set<Promise<unknown>>
   /** Chats being deleted, which nothing may start. */
@@ -940,6 +943,7 @@ function wireLive(manager: Manager, live: Live, reportEnded: () => void, reportC
   })
   const stopExit = pty.onExit((exit) => {
     live.exited = true
+    tellExit(manager, chat)
     reportEnded()
     try {
       const stored = manager.deps.store.getChat(chat)
@@ -1702,6 +1706,21 @@ function isLive(manager: Manager, ref: ChatRef): boolean {
   return chat !== null && (manager.entries.has(chat.id) || [...manager.retiring].some(live => live.chat.id === chat.id))
 }
 
+function tellExit(manager: Manager, chat: ChatRecord): void {
+  for (const listener of manager.exitListeners) {
+    try {
+      listener(chat)
+    } catch (error) {
+      manager.onError(error)
+    }
+  }
+}
+
+function listenExit(manager: Manager, listener: (chat: ChatRecord) => void): () => void {
+  manager.exitListeners.add(listener)
+  return () => { manager.exitListeners.delete(listener) }
+}
+
 export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSessions {
   const { onError, ...rest } = deps
   const manager: Manager = {
@@ -1716,6 +1735,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
     onError: onError ?? (() => {}),
     entries: new Map(),
     listeners: new Map(),
+    exitListeners: new Set(),
     retiring: new Set(),
     pending: new Set(),
     deleting: new Set(),
@@ -1741,6 +1761,7 @@ export function createTerminalSessions(deps: TerminalSessionsDeps): TerminalSess
     pasteIfRunning: (ref, text) => pasteIfRunning(manager, ref, text),
     activeChats: () => activeChats(manager),
     isRunning: (chatId) => runningTerminal(manager, chatId) !== null,
+    onExit: listener => listenExit(manager, listener),
     isLive: ref => isLive(manager, ref),
     owner: ref => owner(manager, ref),
     stop: (ref, generation) => stopTerminal(manager, ref, generation),
