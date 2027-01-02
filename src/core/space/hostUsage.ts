@@ -28,7 +28,7 @@ type RawValue = string | number | boolean | null
 const CATEGORIES = ['input', 'cachedInput', 'cacheWrite', 'output', 'reasoning'] as const
 type Category = (typeof CATEGORIES)[number]
 
-interface FormatDefinition {
+export interface FormatDefinition {
   /** The dotted path of each category in the raw usage object; null when the format has no such field. */
   paths: Record<Category, string | null> & { total: string | null; listPrice: string | null }
   /** Path prefixes that are known but carry no category (the parts of a host's list price). */
@@ -124,6 +124,11 @@ const FORMATS: Readonly<Record<UsageFormat, FormatDefinition>> = {
     includesCachedInput: false,
     includesReasoning: true
   }
+}
+
+/** The definition of one format: where each category sits in its raw usage object, and how the categories overlap. */
+export function formatDefinition(format: UsageFormat): FormatDefinition {
+  return FORMATS[format]
 }
 
 /** One raw usage object read apart into the provider's own categories. Null: the provider did not report it. */

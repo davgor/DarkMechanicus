@@ -490,6 +490,7 @@ CREATE TABLE usage_events (
   total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
   cost_usd REAL CHECK (cost_usd IS NULL OR cost_usd >= 0),
   cost_source TEXT CHECK (cost_source IS NULL OR cost_source IN ('host', 'price_table')),
+  price_version TEXT,
   billing TEXT NOT NULL CHECK (billing IN ('api_key', 'subscription', 'unknown')),
   dedupe_key TEXT NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 200),
   UNIQUE (host, dedupe_key)

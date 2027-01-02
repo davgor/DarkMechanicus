@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Db } from '../../core/db/database'
 import { DomainError } from '../../core/errors'
 import { breakdownOf } from '../../core/space/hostUsage'
+import { PRICE_TABLE } from '../../shared/usage/prices'
 import { type UsageRecordInput, usageFieldsOf } from '../../shared/usage/usage'
 import { thrownBy } from '../../test/thrownBy'
 import { openAppDatabase } from '../desktop/appDatabase'
@@ -159,7 +160,7 @@ describe('usage ledger rows', () => {
       costSource: 'host'
     }
     ledger.record(full)
-    expect(ledger.rows({})).toEqual([{ ...full, id: 1, recordedAt: NOW }])
+    expect(ledger.rows({})).toEqual([{ ...full, id: 1, recordedAt: NOW, priceVersion: null }])
     expect(ledger.rows({})).toMatchObject([{ cacheWriteTokens: null, reasoningTokens: null }])
   })
 })
@@ -235,5 +236,47 @@ describe('usage ledger listeners', () => {
     stop()
     ledger.record(base)
     expect(seen).toEqual([])
+  })
+})
+
+describe('usage ledger cost', () => {
+  it('keeps a host-reported cost as host and never prices it again', () => {
+    const { db, ledger } = setup()
+    const omp = usageFieldsOf(breakdownOf('omp', { input: 10, output: 7, totalTokens: 17, cost: { total: 0.0123 } }))
+    ledger.record({ ...base, host: 'omp', dedupeKey: 'omp:1', model: 'claude-sonnet-5-6', format: 'omp', ...omp })
+    expect(db.get('SELECT cost_usd, cost_source, price_version FROM usage_events')).toEqual({
+      cost_usd: 0.0123,
+      cost_source: 'host',
+      price_version: null
+    })
+  })
+
+  it('estimates a row the host priced not at all from the dated table and stamps its version', () => {
+    const { db, ledger } = setup()
+    const usage = { input_tokens: 1_000_000, output_tokens: 0 }
+    ledger.record({ ...base, ...usageFieldsOf(breakdownOf('anthropic_messages', usage)), model: 'claude-sonnet-5-6', format: 'anthropic_messages' })
+    expect(db.get('SELECT cost_usd, cost_source, price_version FROM usage_events')).toEqual({
+      cost_usd: 2,
+      cost_source: 'price_table',
+      price_version: PRICE_TABLE.version
+    })
+  })
+
+  it('leaves a row unpriced, with no cost and no version, when its model has no price', () => {
+    const { db, ledger } = setup()
+    const usage = { input_tokens: 1_000_000, output_tokens: 0 }
+    ledger.record({ ...base, ...usageFieldsOf(breakdownOf('anthropic_messages', usage)), model: 'claude-opus-9', format: 'anthropic_messages' })
+    expect(db.get('SELECT cost_usd, cost_source, price_version FROM usage_events')).toEqual({
+      cost_usd: null,
+      cost_source: null,
+      price_version: null
+    })
+  })
+
+  it('does not store the format of a record', () => {
+    const { db, ledger } = setup()
+    ledger.record({ ...base, format: 'openai_responses' })
+    expect(db.all('SELECT * FROM usage_events')).not.toContainEqual(expect.objectContaining({ format: 'openai_responses' }))
+    expect(ledger.rows({})[0]).not.toHaveProperty('format')
   })
 })

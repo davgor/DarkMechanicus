@@ -570,7 +570,7 @@ describe.each([
   it('arrives at user_version 12 and keeps the rows already there', () => {
     const { db } = opened()
     expect(db.get<{ user_version: number }>('PRAGMA user_version')?.user_version).toBe(12)
-    expect(columnsOf(db, 'usage_events')).toEqual(['id', 'at', 'recorded_at', 'folder', 'chat_id', 'epic_id', 'run_id', 'attempt_id', 'ticket_key', 'card_id', 'host', 'source', 'model', 'input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'total_tokens', 'cost_usd', 'cost_source', 'billing', 'dedupe_key'])
+    expect(columnsOf(db, 'usage_events')).toEqual(['id', 'at', 'recorded_at', 'folder', 'chat_id', 'epic_id', 'run_id', 'attempt_id', 'ticket_key', 'card_id', 'host', 'source', 'model', 'input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'total_tokens', 'cost_usd', 'cost_source', 'price_version', 'billing', 'dedupe_key'])
     expect(db.all('SELECT id FROM agents')).toEqual(agents)
   })
 
