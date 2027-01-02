@@ -1,8 +1,9 @@
 import { AGENT_DEFINITIONS } from '../../../shared/desktop/agentKinds'
 import type { AgentFindResult, AgentId, AgentView, BuiltInAgentKind, CustomAgentRequest, CustomAgentUpdate } from '../../../shared/desktop/api'
+import { errorMessage } from '../api/dm'
 import { IDLE_ACTIVITY } from './agentActivity'
 import type { ActivityState } from './agentActivity'
-import { downloadOutcome, findOutcome } from './agentOutcomes'
+import { connectRefusal, downloadOutcome, findOutcome } from './agentOutcomes'
 
 /** What the operations change and report to; the hook supplies it. Activity is keyed by agent id (a built-in's id is its kind). */
 interface OperationDeps {
@@ -14,6 +15,8 @@ interface OperationDeps {
 
 export interface AgentOperations {
   find(kind: BuiltInAgentKind): Promise<void>
+  /** Connects a CLI `detectAgents` found, without a dialog. A refusal becomes the kind's outcome, in words. */
+  connectDetected(kind: BuiltInAgentKind): Promise<void>
   download(kind: BuiltInAgentKind): Promise<void>
   remove(id: AgentId): Promise<void>
   /** Adds a custom CLI; main's answer, or null when another add is in flight or the call failed (reported). */
@@ -53,6 +56,23 @@ const find =
       } catch (error) {
         deps.patch(kind, { finding: false })
         deps.onError(error)
+      }
+    })
+
+/** After a refusal the list is read again: the CLI may have been connected elsewhere meanwhile. */
+const connectDetected =
+  (deps: OperationDeps, slot: Slot) =>
+  (kind: BuiltInAgentKind): Promise<void> =>
+    slot(kind, async () => {
+      deps.patch(kind, { connecting: true, outcome: null })
+      try {
+        deps.upsert(await window.dm.connectDetectedAgent(kind))
+        deps.patch(kind, { connecting: false })
+      } catch (error) {
+        const agents = await window.dm.listAgents().catch(() => null)
+        if (agents !== null) deps.replace(agents)
+        const connected = agents?.some((agent) => agent.id === kind) ?? false
+        deps.patch(kind, { connecting: false, outcome: connectRefusal(connected, errorMessage(error)) })
       }
     })
 
@@ -107,10 +127,10 @@ async function customCall(deps: OperationDeps, slot: Slot, id: AgentId, call: ()
 }
 
 /**
- * The agent actions, each naming only a built-in kind (find, download) or an agent id (remove): the file
+ * The agent actions, each naming only a built-in kind (find, connect, download) or an agent id (remove): the file
  * dialog, the installer's confirmation and the sign-in terminal all belong to the main process, so nothing
  * the renderer says picks a file or a command. A custom CLI sends only its name, protocol and arguments (or, on
- * an edit, its id, name, arguments and whether to pick the program again). Find, Download, Remove and Edit share
+ * an edit, its id, name, arguments and whether to pick the program again). Find, Connect, Download, Remove and Edit share
  * one in-flight slot per id.
  * Signing in belongs to the sign-in prompt: it starts the CLI's login and watches the status until it says signed in.
  */
@@ -118,6 +138,7 @@ export function createAgentOperations(deps: OperationDeps): AgentOperations {
   const working = exclusive(new Set())
   return {
     find: find(deps, working),
+    connectDetected: connectDetected(deps, working),
     download: download(deps, working),
     remove: remove(deps, working),
     addCustom: (request) => customCall(deps, working, NEW_CUSTOM_SLOT, () => window.dm.addCustomAgent(request)),

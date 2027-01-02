@@ -7,10 +7,14 @@
  * A custom agent runs the system's own shell (zsh, or PowerShell on Windows) as a chat. The shell prints its home folder, an
  * email, a key and the user name; the terminal is captured with the mode on, after a click revealed the email, after
  * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
+ * there again with the cursor put on a covered cell, whose letter a block cursor would draw in its own accent color,
  * and with the mode off. The covers must be exactly the six expected ones, each on its row, from its column and as wide
  * as its detail. Each image is read back: every cover must be one flat color in it, and the same cells must show
- * letters once the mode is off. Then a chat named with an email asks for an approval, and what the app handed the
- * system's notification is written to `observations.json`; the step fails if any notification still holds the email.
+ * letters once the mode is off. The same is then captured in the Light theme, on the normal screen and on the alternate
+ * one after the same redraw: there xterm lifts each cell's text to 4.5:1 against its background, which would make a
+ * cover's text readable again where no element lies over it, so each cover must be one flat color on a light ground too.
+ * Then a chat named with an email asks for an approval, and what the app handed the system's notification is written to
+ * `observations.json`; the step fails if any notification still holds the email.
  *
  * `--show-notification` also lets the system draw the notification and captures the whole screen: use it only where the
  * screen shows nothing private, such as a CI runner. Without it nothing leaves the app's window. That step passes only
@@ -64,6 +68,10 @@ const REDRAW = WINDOWS
   ? '$e=[char]27; [Console]::Write("${e}[?1049h${e}[H"); 0..9 | % { "$_ mail${_}@ex.com" }; Start-Sleep 2; [Console]::Write("${e}[6;1H${e}[J"); 10..13 | % { "$_ mail${_}@ex.com" }'
   : `printf '\\e[?1049h\\e[H'; for i in 0 1 2 3 4 5 6 7 8 9; do echo "$i mail$i@ex.com"; done; sleep 2; printf '\\e[6;1H\\e[J'; for i in 10 11 12 13; do echo "$i mail$i@ex.com"; done`
 const LEAVE = WINDOWS ? '[Console]::Write("$([char]27)[?1049l")' : `printf '\\e[?1049l'`
+/** Puts the cursor on the first letter of the second email of that screen, and keeps the shell from moving it for `ms`. */
+const CURSOR_HOLD = WINDOWS
+  ? { line: '[Console]::Write("$([char]27)[2;3H"); Start-Sleep 10', ms: 10_000 }
+  : { line: `printf '\\e[2;3H'; sleep 6`, ms: 6_000 }
 
 /**
  * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
@@ -110,10 +118,16 @@ function openChat(_h, title) {
   return { ok: !!document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen'), row: !!row }
 }
 
-async function switchMode(_h, on) {
+/** Saves `change` over the saved Appearance settings. */
+async function saveAppearance(_h, change) {
   const { data } = await window.dm.settings.getAppearance()
-  const saved = await window.dm.settings.setAppearance({ ...data, privateDetails: on })
+  const saved = await window.dm.settings.setAppearance({ ...data, ...change })
   return { ok: saved.ok, error: saved.error?.message }
+}
+
+function wears(_h, theme) {
+  const worn = document.documentElement.dataset.theme ?? 'mechanicus'
+  return { ok: worn === theme, worn }
 }
 
 /** The covers xterm drew, in pixels from the terminal's own corner: the chat's header above it may change its height. */
@@ -205,6 +219,30 @@ function assertDrawn(session, name, rects, covered) {
   if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify({ view: session.view, wrong })}`)
 }
 
+/** The color of the image two pixels inside the corner of a page rectangle, as `#rrggbb`. */
+function colorAt(image, scale, { x, y }) {
+  const at = Math.round(y * scale + 2) * image.stride + Math.round(x * scale + 2) * image.bytes
+  return `#${image.data.subarray(at, at + 3).toString('hex')}`
+}
+
+/** The colors the saved image shows at the corner of each rectangle of the terminal, each once. */
+function colorsIn(session, name, rects) {
+  const image = decodePng(join(session.out, name))
+  return [...new Set(rects.map((rect) => colorAt(image, image.width / session.view.width, onPage(session, rect))))]
+}
+
+/** A row the shell leaves empty on both screens: the prompt is on row 5 of the normal one and on row 9 of the alternate one. */
+const EMPTY_ROW = 10
+
+/** Fails unless five empty cells of the terminal are its own ground in the saved image, a light one; answers its color. */
+function assertLightGround(session, name, cell) {
+  const ground = [{ x: 0, y: EMPTY_ROW * cell.height, width: 5 * cell.width, height: cell.height }]
+  assertDrawn(session, name, ground, true)
+  const [color] = colorsIn(session, name, ground)
+  if (parseInt(color.slice(1, 3), 16) < 200) throw new Error(`${name}: the terminal's ground is ${color}, which is not Light's.`)
+  return color
+}
+
 function view(_h) {
   const screen = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
   return { ok: !!screen, width: innerWidth, x: screen?.x, y: screen?.y }
@@ -258,36 +296,76 @@ async function expectedCovers(session) {
   return JSON.stringify(places) === JSON.stringify(expected) ? { rects: found.rects, places, cell } : null
 }
 
+/** Whether two `#rrggbb` colors are clearly not the same one. */
+const apart = (one, other) => [1, 3, 5].some((at) => Math.abs(parseInt(one.slice(at, at + 2), 16) - parseInt(other.slice(at, at + 2), 16)) > 24)
+
+/**
+ * The cursor on a covered cell of the alternate screen, where nothing but the cell's own colors hides its letter: a
+ * block cursor draws the letter in the cursor's accent color. The image is taken once the cell has another color than
+ * the cover beside it, which is the block cursor on it; the cell must then be one flat color, and so must the rest of
+ * the email. The page is told it has the focus for this, as xterm draws an outline instead in a window without it.
+ * Answers the image's name and the cell's color.
+ */
+async function cursorOnCover(session, signal, cell, file) {
+  const at = (from, length) => ({ x: from * cell.width, y: cell.height, width: length * cell.width, height: cell.height })
+  const [cursor, rest] = [at('1 '.length, 1), at('1 m'.length, 'ail1@ex.com'.length)]
+  await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+  const started = Date.now()
+  await typeLine(session, CURSOR_HOLD.line)
+  const taken = await waitFor(async () => {
+    const name = await shot(session, signal, file)
+    const [color] = colorsIn(session, name, [cursor])
+    session.lastProbe = { shot: name, cursorCell: color, cover: colorsIn(session, name, [rest]) }
+    return apart(color, session.lastProbe.cover[0]) && { name, color }
+  }, signal)
+  assertDrawn(session, taken.name, [cursor, rest], true)
+  await session.page.call('Emulation.setFocusEmulationEnabled', { enabled: false })
+  // The shell reads the next line once its wait is over.
+  await delay(Math.max(CURSOR_HOLD.ms - (Date.now() - started), 0) + 500, undefined, { signal })
+  return taken
+}
+
 /**
  * The alternate screen after a partial redraw, where xterm draws no element for a cover: the image must show every
  * email left on it as one flat color, and the number before each as letters, which shows the cells are the right ones.
+ * Then the cursor is put on a covered cell. Answers the images' names, the colors of the covers and of the cursor's
+ * cell; `file` names the images, and `inLight` says the ground must be Light's.
  */
-async function redrawn(session, signal, cell) {
+async function redrawn(session, signal, cell, { file, inLight }) {
   await typeLine(session, REDRAW)
   await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
-  const name = await shot(session, signal, 'terminal-alternate-redrawn.png')
+  const name = await shot(session, signal, `${file}-redrawn.png`)
   const row = (number, index, from, length) => ({ x: from * cell.width, y: index * cell.height, width: length * cell.width, height: cell.height })
-  assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length)), true)
+  const emails = REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length))
+  assertDrawn(session, name, emails, true)
   assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
+  if (inLight) assertLightGround(session, name, cell)
+  const cursor = await cursorOnCover(session, signal, cell, `${file}-cursor.png`)
   await typeLine(session, LEAVE)
-  return name
+  return { files: [name, cursor.name], colors: colorsIn(session, name, emails), cursorCell: cursor.color }
 }
 
-/** Saves the switch and reloads the page, which reads it as it starts; the shell runs on in main. */
-async function reloadWith(session, signal, on) {
-  await harness.until(session, signal, switchMode, on)
+/** Saves `change` to the Appearance settings and reloads the page, which reads them as it starts; the shell runs on in main. */
+async function reloadWith(session, signal, change) {
+  await harness.until(session, signal, saveAppearance, change)
   await session.page.call('Page.reload')
   await delay(1_000, undefined, { signal })
+  await harness.until(session, signal, wears, change.theme ?? 'mechanicus')
   await harness.until(session, signal, openChat, SHELL_CHAT)
+}
+
+/** Has the shell print its lines on a cleared screen; answers the covers once they are exactly the six expected ones. */
+async function printed(session, signal) {
+  for (const line of SHELL_LINES) await typeLine(session, line)
+  // Each at its place: one that is missing, or one too many, fails the step at its deadline.
+  return waitFor(() => expectedCovers(session), signal)
 }
 
 async function terminal(session, signal) {
   await harness.until(session, signal, createShellChat, session.folderPath, AGENT_ID, SHELL_CHAT)
-  await reloadWith(session, signal, true)
+  await reloadWith(session, signal, { privateDetails: true })
   await delay(WINDOWS ? 4_000 : 1_000, undefined, { signal })
-  for (const line of SHELL_LINES) await typeLine(session, line)
-  // Exactly the six expected covers, each at its place: one that is missing, or one too many, fails the step at its deadline.
-  const on = await waitFor(() => expectedCovers(session), signal)
+  const on = await printed(session, signal)
   const files = [await shot(session, signal, 'terminal-on.png')]
   assertDrawn(session, 'terminal-on.png', on.rects, true)
   await click(session, onPage(session, on.rects[1]))
@@ -299,13 +377,34 @@ async function terminal(session, signal) {
   await harness.until(session, signal, covers, on.rects.length)
   files.push(await shot(session, signal, 'terminal-hidden-again.png'))
   assertDrawn(session, 'terminal-hidden-again.png', on.rects, true)
-  files.push(await redrawn(session, signal, on.cell))
-  await reloadWith(session, signal, false)
+  files.push(...(await redrawn(session, signal, on.cell, { file: 'terminal-alternate', inLight: false })).files)
+  await reloadWith(session, signal, { privateDetails: false })
   await delay(1_000, undefined, { signal })
   await harness.until(session, signal, covers, 0)
   files.push(await shot(session, signal, 'terminal-off.png'))
   assertDrawn(session, 'terminal-off.png', on.rects, false)
   return { on: on.rects, places: on.places, revealed: revealed.rects, files }
+}
+
+/**
+ * The same shell in Light with the mode on: the six covers on the normal screen, the emails on the alternate screen
+ * after the redraw, and the same cells readable once the mode is off. Answers the colors each image shows.
+ */
+async function terminalInLight(session, signal) {
+  await reloadWith(session, signal, { privateDetails: true, theme: 'light' })
+  const on = await printed(session, signal)
+  const files = [await shot(session, signal, 'terminal-light-on.png')]
+  assertDrawn(session, 'terminal-light-on.png', on.rects, true)
+  const ground = assertLightGround(session, 'terminal-light-on.png', on.cell)
+  const covered = colorsIn(session, 'terminal-light-on.png', on.rects)
+  const alternate = await redrawn(session, signal, on.cell, { file: 'terminal-light-alternate', inLight: true })
+  files.push(...alternate.files)
+  await reloadWith(session, signal, { privateDetails: false, theme: 'light' })
+  await delay(1_000, undefined, { signal })
+  await harness.until(session, signal, covers, 0)
+  files.push(await shot(session, signal, 'terminal-light-off.png'))
+  assertDrawn(session, 'terminal-light-off.png', on.rects, false)
+  return { places: on.places, colors: { ground, covers: covered, alternateCovers: alternate.colors, cursorCell: alternate.cursorCell }, files }
 }
 
 async function rename(_h, folder, chatId, title) {
@@ -366,7 +465,7 @@ async function watchMac(screens, signal) {
 
 /** Raises the approval notification of the chat named with an email, with the mode on. */
 async function notification(session, signal, { log, show }) {
-  await harness.until(session, signal, switchMode, true)
+  await harness.until(session, signal, saveAppearance, { privateDetails: true, theme: 'mechanicus' })
   await session.page.call('Page.reload')
   await delay(1_000, undefined, { signal })
   // The reload dropped the harness's page helpers.
@@ -420,6 +519,7 @@ async function main(argv) {
     await step('app ready', (signal) => harness.appReady(session, signal, WINDOW))
     if (show && WINDOWS) await step('register the app id', async () => { appId = await registerAppId(log); return { appId } })
     await step('terminal', (signal) => terminal(session, signal))
+    await step('terminal in Light', (signal) => terminalInLight(session, signal))
     await step('notification', (signal) => notification(session, signal, { log, show }), 240_000)
     if (harness.isRunning(session.child)) steps.push(await runStep('quit', (signal) => harness.quit(session, signal), { deadlineMs: 30_000 }))
   } finally {

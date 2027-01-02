@@ -12,11 +12,13 @@ import type { RefObject } from 'react'
 import type { TerminalAttachment, TerminalExit, TerminalHandle, TerminalState } from '../../../shared/agents/terminalApi'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { Scheduler } from '../app/scheduler'
+import { useLatest } from '../app/useLatest'
 import type { TerminalColors } from '../../../shared/agents/terminalColors'
 import { useWindowChord } from '../keyboard/KeyboardProvider'
+import { useWornTheme } from '../settings/appearance'
 import { LiveTerminalsContext, type LiveTerminals } from './liveTerminals'
 import { inputChunks } from './terminalInput'
-import { chatTerminalTheme, rootTokens, TERMINAL_FONT_TOKEN, terminalTheme, type TerminalTheme } from './terminalTheme'
+import { appTerminalLook, chatTerminalTheme, rootTokens, TERMINAL_FONT_TOKEN, type TerminalLook } from './terminalTheme'
 import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
 import { useTerminalPrivacy } from './useTerminalPrivacy'
 
@@ -81,8 +83,8 @@ interface ShowContext {
   snapshot: string
   kit: TerminalKit
   scheduler: Scheduler
-  /** The colors of the theme the pane shows; the app's palette when absent. */
-  theme?: TerminalTheme
+  /** The look of the theme the pane shows; the app's when absent. */
+  look?: TerminalLook
   /** Whose details to cover from the first paint on. */
   privacy: TerminalPrivacy
   windowChord: TerminalViewOptions['windowChord']
@@ -136,11 +138,10 @@ function keepFitted(context: ShowContext, view: TerminalView): () => void {
  * it.
  */
 export function showTerminal(context: ShowContext): Shown {
-  const { element, terminal, snapshot, kit, theme, windowChord, onExit, onActivity, onTitle } = context
+  const { element, terminal, snapshot, kit, look, windowChord, onExit, onActivity, onTitle } = context
   const read = rootTokens(element.ownerDocument)
-  const view = kit.create(element, { theme: theme ?? terminalTheme(read), fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
+  const view = kit.create(element, { ...(look ?? appTerminalLook(read)), privacy: context.privacy, fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
   const stopFitting = keepFitted(context, view)
-  view.setPrivate(context.privacy)
   if (snapshot !== '') {
     view.write(snapshot)
   }
@@ -248,10 +249,15 @@ async function openChat(request: { folder: string | null; chatId: string; agent:
   return { result, omp: theme }
 }
 
-/** The colors to show, and the background of the frame around the terminal when it is not the app's. */
-function paneTheme(element: HTMLElement, agent: string, omp: TerminalColors | null): { theme: TerminalTheme; background: string | null } {
-  const theme = chatTerminalTheme(rootTokens(element.ownerDocument), agent, omp)
-  return { theme, background: agent === 'omp' && omp !== null ? (theme.background ?? null) : null }
+/**
+ * The look to show, and the background of the frame around the terminal when it is not the app's. OMP's theme is used as
+ * OMP made it, without the contrast a light app theme adds.
+ */
+function paneLook(agent: string, omp: TerminalColors | null): { look: TerminalLook; background: string | null } {
+  const read = rootTokens(document)
+  if (agent !== 'omp' || omp === null) return { look: appTerminalLook(read), background: null }
+  const theme = chatTerminalTheme(read, agent, omp)
+  return { look: { theme, minimumContrast: 1 }, background: theme.background ?? null }
 }
 
 /**
@@ -280,13 +286,37 @@ function useOutputActivity(
   return { working, title, noteActivity, noteTitle, resetActivity }
 }
 
+/** The pane's look as `useTerminal` keeps it: `take` OMP's colors (null for none) as a chat opens, and follow the window's theme after. */
+function usePaneLook(view: RefObject<TerminalView>, agent: string): { background: string | null; take(omp: TerminalColors | null): TerminalLook; clear(): void } {
+  const [background, setBackground] = useState<string | null>(null)
+  const ompColors = useRef<TerminalColors | null>(null)
+  const take = useCallback((omp: TerminalColors | null): TerminalLook => {
+    ompColors.current = omp
+    const { look, background: frame } = paneLook(agent, omp)
+    setBackground(frame)
+    return look
+  }, [agent])
+  const clear = useCallback(() => setBackground(null), [])
+  useThemeFollowing(view, () => take(ompColors.current))
+  return { background, take, clear }
+}
+
+/** Repaints the shown terminal each time the window takes another theme, in the look `lookNow` reads from it. */
+export function useThemeFollowing(view: RefObject<TerminalView>, lookNow: () => TerminalLook): void {
+  const worn = useWornTheme()
+  const latest = useLatest(lookNow)
+  useEffect(() => {
+    view.current?.setTheme(latest.current())
+  }, [worn, view, latest])
+}
+
 export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTerminalOptions): TerminalModel {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<TerminalView | null>(null)
   const privacy = useTerminalPrivacy(view)
   const live = useContext(LiveTerminalsContext)
   const [phase, setPhase] = useState<TerminalPhase>(CHECKING)
-  const [background, setBackground] = useState<string | null>(null)
+  const { background, take, clear } = usePaneLook(view, agent)
   const { working, title, noteActivity, noteTitle, resetActivity } = useOutputActivity(scheduler, agent === 'omp')
   const { start, newSession, startAgain } = useStartAgain(chatId)
   const windowChord = useWindowChord()
@@ -296,24 +326,20 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
     /** The terminal this pane closes when it goes: its own, when no shell keeps the page's terminals. */
     let owned: TerminalHandle | null = null
     setPhase(CHECKING)
-    setBackground(null)
+    clear()
     openChat({ folder, chatId, agent, newSession }).then(
       ({ result, omp }) => {
         owned = heldOrOwned(live, chatId, result.ok ? result.data.terminal : null)
-        if (gone) {
-          owned?.close()
-          return
-        }
+        if (gone) return owned?.close()
         const answer = answered(result)
         const element = host.current
         if ('phase' in answer || element === null) {
           setPhase('phase' in answer ? answer.phase : { state: 'failed', message: NOT_SHOWN })
           return
         }
-        const { theme, background: frame } = paneTheme(element, agent, omp)
-        shown = showTerminal({ element, ...answer.show, kit, scheduler, theme, privacy: privacy.current, windowChord, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
+        const look = take(omp)
+        shown = showTerminal({ element, ...answer.show, kit, scheduler, look, privacy: privacy.current, windowChord, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
         view.current = shown.view
-        setBackground(frame)
         setPhase(RUNNING)
       },
       (error: unknown) => void (gone || setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) }))
@@ -325,7 +351,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
       view.current = null
       owned?.close()
     }
-  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, windowChord, noteActivity, noteTitle, resetActivity])
+  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, windowChord, take, clear, noteActivity, noteTitle, resetActivity])
   const focus = useCallback(() => view.current?.focus(), [])
   return { host, phase, background, working, title, focus, startAgain }
 }

@@ -32,6 +32,8 @@ import { useToasts } from './toasts'
 import { useEpicLists, listFor } from './useEpicLists'
 import type { EpicListState } from './useEpicLists'
 import { useEventFeed } from './useEventFeed'
+import { useFirstLaunch } from './useFirstLaunch'
+import type { FirstLaunchModel } from './useFirstLaunch'
 import { useFolders } from './useFolders'
 import { usePersistentState } from './usePersistentState'
 import { useRefreshTick } from './useRefreshTick'
@@ -66,6 +68,10 @@ export interface ShellModel {
    * show, until that screen took it (`actions.landed`) or the person went somewhere else.
    */
   landing: Landing | null
+  /** Shows the first-launch wizard again, over whatever pane is open; the record stays as it is. */
+  openFirstLaunch(): void
+  /** Ends the open wizard, recording the state when the profile's record is still pending. */
+  finishFirstLaunch: FirstLaunchModel['finish']
   /** Remembers which tab the folder page opens on for a folder. */
   setFolderTab(folderPath: string, tab: FolderTab): void
   /** Refresh token for an epic view: changes whenever events touch that epic. */
@@ -124,10 +130,12 @@ function shellView(input: {
   projectless: readonly ChatRecord[] | null
   agents: readonly AgentView[] | null
   folderTabs: FolderTabs
+  firstLaunch: FirstLaunchModel
 }): MainView {
-  const { folders, selected, selection, chats, projectless, agents, folderTabs } = input
+  const { folders, selected, selection, chats, projectless, agents, folderTabs, firstLaunch } = input
   return chooseView({
-    loaded: folders.loaded,
+    loaded: folders.loaded && firstLaunch.loaded,
+    firstLaunch: firstLaunch.open,
     folder: selected,
     epicId: selection.epicId,
     chatId: selection.chatId,
@@ -196,6 +204,33 @@ function useFolderData(
   return { feed, lists, kanbanCounts, sections, setSection }
 }
 
+/**
+ * The wizard beside the selection. Going to a folder (or anything in it) ends an open wizard as `done`, so the sidebar
+ * never leads nowhere; a folder picked or cloned from it opens on its onboarding, which is on the Epics tab.
+ */
+function useWizard(
+  selection: Selection,
+  select: (selection: Selection) => void,
+  setFolderTab: (folderPath: string, tab: FolderTab) => void,
+  onError: (error: unknown) => void
+) {
+  const firstLaunch = useFirstLaunch(onError)
+  return {
+    firstLaunch,
+    openFirstLaunch: () => {
+      if (selection.agentPane !== undefined) select({ folderPath: selection.folderPath, epicId: null })
+      firstLaunch.reopen()
+    },
+    navigate: (next: Selection) => {
+      select(next)
+      if (next.agentPane === undefined) void firstLaunch.finish('done')
+    },
+    arrived: (folder: TrackedFolderView) => {
+      if (firstLaunch.isOpen() && !folder.forgeWorld) setFolderTab(folder.path, 'epics')
+    }
+  }
+}
+
 /** The refresh tokens views read from the event feed, and a poll of a folder's events on demand. */
 function tokenAccessors(feed: { tokens: Tokens; pollNow(path: string): void }): Pick<ShellModel, 'epicToken' | 'kanbanToken' | 'refreshKanban' | 'learningsToken'> {
   return {
@@ -221,6 +256,7 @@ export function useShell(scheduler: Scheduler): ShellModel {
   const [folderTabs, setFolderTab] = useFolderTabs()
   const { allChats, projectless } = useEveryChat(folders.folders, toasts.reportError)
   const { selection, select, chats } = useSelection(folders, { agents: connected, projectless }, expansion, toasts.reportError)
+  const { firstLaunch, openFirstLaunch, navigate, arrived } = useWizard(selection, select, setFolderTab, toasts.reportError)
   const selected = findFolder(folders.folders, selection.folderPath)
   const { feed, lists, kanbanCounts, sections, setSection } = useFolderData({ folders: folders.folders, selection, expansion }, scheduler, toasts.reportError)
   const mail = useAgentMail(activeFolderPaths(folders.folders, selection.folderPath, expansion.isFolderExpanded))
@@ -229,7 +265,8 @@ export function useShell(scheduler: Scheduler): ShellModel {
   const actions = createShellActions({
     toasts,
     folders,
-    select, setFolderTab, land: setLanding,
+    arrived,
+    select: navigate, setFolderTab, land: setLanding,
     ...navigationExpansion(folders.folders, expansion),
     chats: { create: chats.create },
     bucketOf: (path, epicId) => bucketOfEpic(listFor(lists, path).epics, epicId),
@@ -243,7 +280,7 @@ export function useShell(scheduler: Scheduler): ShellModel {
   return {
     folders: folders.folders, reloadFolders: folders.reload,
     selection,
-    view: shellView({ folders, selected, selection, chats: knownChats(chats, selection.folderPath), projectless, agents: connected, folderTabs }),
+    view: shellView({ folders, selected, selection, chats: knownChats(chats, selection.folderPath), projectless, agents: connected, folderTabs, firstLaunch }),
     lists,
     kanbanCounts,
     status,
@@ -254,7 +291,7 @@ export function useShell(scheduler: Scheduler): ShellModel {
     allChats,
     busy,
     actions,
-    landing,
+    landing, openFirstLaunch, finishFirstLaunch: firstLaunch.finish,
     setFolderTab,
     ...tokenAccessors(feed),
     sections,

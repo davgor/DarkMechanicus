@@ -402,12 +402,31 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     expect(settings.appearance()).toEqual(GRADIENT)
     expect(logger.warn).toHaveBeenCalledTimes(1)
   })
+})
 
+describe('app settings: own themes as stored', () => {
   it('falls back to Mechanicus for an own theme that is not stored, and keeps the rest', () => {
     const stored = { ...GRADIENT, theme: 'own-gone', ownThemes: [PHOSPHOR], privateDetails: true }
     const { settings, logger } = appearanceRig(JSON.stringify(stored))
     expect(settings.appearance()).toEqual({ ...stored, theme: 'mechanicus' })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('names no own theme in the warning when every stored one is kept', () => {
+    const { settings, logger } = appearanceRig(JSON.stringify({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR], privateDetails: 'yes' }))
+    expect(settings.appearance().ownThemes).toEqual([PHOSPHOR])
+    expect(logger.warn.mock.calls[0]?.[0]).not.toContain('left out')
+  })
+
+  it('tells its listeners each saved value, a refused one never, until they unsubscribe', () => {
+    const { settings } = appearanceRig()
+    const heard: string[] = []
+    const stop = settings.onAppearanceChange(({ theme }) => heard.push(theme))
+    settings.setAppearance({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light' })
+    expect(() => settings.setAppearance({ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'own-faulty', ownThemes: [FAULTY] })).toThrow()
+    stop()
+    settings.setAppearance(DEFAULT_APPEARANCE_SETTINGS)
+    expect(heard).toEqual(['light'])
   })
 
   it('drops stored own themes that are malformed, repeated or faulty, and the choice of one, so the rest can be saved again', () => {
@@ -416,6 +435,7 @@ describe('app settings: reading the appearance (the Antics backdrop)', () => {
     const read = settings.appearance()
     expect(read).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [PHOSPHOR] })
     expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn.mock.calls[0]?.[0]).toMatch(/ Own themes left out: one without a name, "Faulty", "Again"\.$/)
     expect(settings.setAppearance({ ...read, theme: 'own-phosphor' }).theme).toBe('own-phosphor')
   })
 
@@ -555,6 +575,28 @@ describe('app settings: the keyboard keymap', () => {
   })
 })
 
+describe('app settings: moving a key between commands', () => {
+  const palette = resolveBindings({ version: 1, commands: {} }, SYSTEM)['commands.palette']
+
+  it('frees a key from one command and gives it to another in one save', () => {
+    const { settings, saved } = keymapRig()
+    const moved = { version: 1, commands: { 'commands.palette': null, 'chat.new': [palette[0]] } }
+    expect(settings.setKeymap(moved)).toEqual(moved)
+    expect(JSON.parse(saved()!)).toEqual(moved)
+    const bindings = resolveBindings(settings.keymap(), SYSTEM)
+    expect(bindings['commands.palette']).toEqual([])
+    expect(bindings['chat.new']).toEqual([palette[0]])
+  })
+
+  it('refuses the same key for the other command while its holder keeps it, and changes nothing', async () => {
+    const { settings, saved } = keymapRig()
+    const save = async () => settings.setKeymap({ version: 1, commands: { 'chat.new': [palette[0]] } })
+    await expect(save()).rejects.toMatchObject({ code: 'invalid_input', message: expect.stringContaining('is already used by Command palette.') })
+    expect(settings.keymap()).toEqual({ version: 1, commands: {} })
+    expect(saved()).toBeUndefined()
+  })
+})
+
 describe('app settings: reading a stored keymap', () => {
   it('reads a stored keymap leniently: keeps the valid entry, drops the unknown id and the malformed chords, logs once', () => {
     const palette = keyChord('J', { meta: true, shift: true })
@@ -571,7 +613,7 @@ describe('app settings: reading a stored keymap', () => {
     const { settings, logger } = keymapRig(JSON.stringify({ version: 1, commands: { 'commands.palette': [COPY], 'help.shortcuts': null } }))
     expect(settings.keymap().commands).toEqual({ 'help.shortcuts': null })
     expect(logger.warn).toHaveBeenCalledTimes(1)
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("'commands.palette'"))
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/'commands\.palette' cannot be used.* is reserved for Copy\./))
   })
 
   it('reads a stored keymap that is not JSON as no overrides, logged once', () => {

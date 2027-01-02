@@ -462,9 +462,8 @@ describe('main-process IPC registration', () => {
     // The guard refuses the classified calls while desktop control is on in any window (D §5.6 rule 1).
     expect(index).toContain('locked: (channel, args) => guardLockVerdict(desktopLock, channel, args)')
     expect(index).toContain('desktopLock = { locked: bridge.locked, settled: bridge.lockSettled }')
-    // The first window opens only once the lock rests on the probe's first check, never before it.
-    expect(index).toContain('void lockSettled.then(() => createMainWindow())')
-    expect(index).toContain('openMainWindowOnceLockSettles(bridge.lockSettled())')
+    // That the first window opens only once `bridge.lockSettled()` has settled, never before, is run in index.test.ts:
+    // "opens no window until the desktop lock has settled, then exactly one".
     expect(sources.filter(([, text]) => /\.ipc\.(?:handle|handleOnce|on|once)\(/.test(text))).toEqual([])
   })
 })

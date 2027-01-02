@@ -2,8 +2,8 @@
  * A person's own theme: four colors on a base, from which `deriveTheme` works out every color token the base declares.
  * Surfaces and lines step from the background and text greys from the text as far as the base's own do, `--accent`,
  * `--primary` and `--ring` come from their seeds, and everything else (states, diff tints, terminal colors) starts at
- * the base's value. A token that misses one of `OWN_THEME_CHECKS` then moves in OKLCH lightness only, away from what it
- * sits on and no further than it must.
+ * the base's value. A token that misses one of its base's `OWN_THEME_CHECKS` then moves in OKLCH lightness only, away
+ * from what it sits on and no further than it must.
  *
  * A new token needs nothing here when the base's value suits every theme. One that should follow a seed goes into
  * `SURFACES`, `TEXT_GREYS` or `TINTS`; its contrast pairs go into contrast.ts.
@@ -58,7 +58,7 @@ const TEXT_GREYS: readonly ColorToken[] = ['--ink-2', '--ink-soft', '--muted', '
 
 /** Translucent tokens that are another token at the base's alpha. */
 const TINTS: Partial<Record<ColorToken, readonly ColorToken[]>> = {
-  '--bg': ['--glass-bg-strong', '--glass-bg-pane', '--glass-bg-pane-antics'],
+  '--bg': ['--glass-bg-strong', '--glass-bg-pane', '--glass-bg-pane-antics', '--antics-plate'],
   '--panel': ['--glass-bg'],
   '--ink': ['--hover-wash', '--hover-wash-strong'],
   '--ink-display': ['--glass-edge'],
@@ -84,13 +84,14 @@ const MOVE_STEPS = 10
 
 const TOKENS = Object.keys(BASE_TOKENS.dark) as ColorToken[]
 
-const checksWhere = (matches: (check: ContrastCheck) => boolean): readonly ContrastCheck[] => OWN_THEME_CHECKS.filter(matches)
-const CHECKS_OF = new Map<string, readonly ContrastCheck[]>(OWN_THEME_CHECKS.map(({ fg }) => [fg, checksWhere((check) => check.fg === fg)]))
-const INK_ON_PRIMARY = checksWhere(({ fg, bg }) => fg === '--primary-ink' && bg[0] === '--primary')
-const INK_ON_PRIMARY_HOVER = checksWhere(({ fg, bg }) => fg === '--primary-ink' && bg[0] === '--primary-hover')
-
-/** The pairs whose text or line is `token`; none for a surface or a tint. */
-const checksOf = (token: ColorToken): readonly ContrastCheck[] => CHECKS_OF.get(token) ?? []
+const checksByToken = (checks: readonly ContrastCheck[]): ReadonlyMap<string, readonly ContrastCheck[]> =>
+  new Map(checks.map(({ fg }) => [fg, checks.filter((check) => check.fg === fg)]))
+/** The pairs whose text or line is a token, by base; none for a surface or a tint. */
+const CHECKS_OF = { dark: checksByToken(OWN_THEME_CHECKS.dark), light: checksByToken(OWN_THEME_CHECKS.light) }
+/** The primary button's pairs are the same on both bases. */
+const PRIMARY_INK = OWN_THEME_CHECKS.dark.filter(({ fg }) => fg === '--primary-ink')
+const INK_ON_PRIMARY = PRIMARY_INK.filter(({ bg }) => bg[0] === '--primary')
+const INK_ON_PRIMARY_HOVER = PRIMARY_INK.filter(({ bg }) => bg[0] === '--primary-hover')
 
 /** The tokens of a theme while it is worked out, each with its parsed color and its tints kept in step. */
 class Palette {
@@ -107,6 +108,11 @@ class Palette {
   /** The base theme's own value of a token. */
   shipped(token: ColorToken): Lch {
     return toLch(BASE_TOKENS[this.base][token])
+  }
+
+  /** The pairs this base holds `token` to. */
+  checksOf(token: ColorToken): readonly ContrastCheck[] {
+    return CHECKS_OF[this.base].get(token) ?? []
   }
 
   paint(token: ColorToken, value: string): void {
@@ -130,7 +136,7 @@ class Palette {
   }
 
   /** Paints `wanted`, moved toward `end` (lightness 0 or 1) just until `checks` pass, or all the way when they cannot. */
-  hold(token: ColorToken, wanted: string, end: 0 | 1, checks = checksOf(token)): void {
+  hold(token: ColorToken, wanted: string, end: 0 | 1, checks = this.checksOf(token)): void {
     this.held.add(token)
     this.paint(token, wanted)
     if (this.passes(checks)) return
@@ -165,7 +171,7 @@ export function deriveTheme({ base, colors }: Pick<OwnTheme, 'base' | 'colors'>)
   paintText(palette, colors, lighter)
   // What is left starts at the base's value: states, tones, diff inks, terminal colors, and the edges stepped above.
   for (const token of TOKENS) {
-    if (!palette.held.has(token) && checksOf(token).length > 0) palette.hold(token, palette.tokens[token], lighter)
+    if (!palette.held.has(token) && palette.checksOf(token).length > 0) palette.hold(token, palette.tokens[token], lighter)
   }
   return { base, tokens: palette.tokens, moved: palette.moved, faults: [...seedFaults(colors), ...pairFaults(palette, base)] }
 }
@@ -227,7 +233,7 @@ function seedFaults(colors: OwnTheme['colors']): string[] {
 
 /** The pair furthest below its floor after every move. Its token is already black or white, so only the background can give. */
 function pairFaults(palette: Palette, base: ThemeBase): string[] {
-  const failing = OWN_THEME_CHECKS.filter((check) => !palette.passes([check]))
+  const failing = OWN_THEME_CHECKS[base].filter((check) => !palette.passes([check]))
   if (failing.length === 0) return []
   const reach = (check: ContrastCheck): number => palette.ratio(check) / check.min
   const worst = failing.reduce((low, check) => (reach(check) < reach(low) ? check : low))

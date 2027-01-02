@@ -190,6 +190,21 @@ describe('TerminalPane theme', () => {
     expect(dm.agentCalls.filter((call) => call.method === 'ompTerminalTheme')).toHaveLength(1)
   })
 
+  it('shows an OMP theme without a background on the dark terminal background with Light worn, frame included', async () => {
+    installRootTokens()
+    document.documentElement.dataset.theme = 'light'
+    try {
+      ;(window.dm as FakeDm).ompTheme = { foreground: '#e6e6e6', red: '#ff0033' }
+      await show(OMP_CHAT)
+      const { theme, minimumContrast } = kit.latest().options
+      expect(theme).toMatchObject({ background: '#100d0c', cursorAccent: '#100d0c', foreground: '#e6e6e6', red: '#ff0033' })
+      expect(minimumContrast).toBe(1)
+      expect(frame().style.background).toBe('rgb(16, 13, 12)')
+    } finally {
+      delete document.documentElement.dataset.theme
+    }
+  })
+
   it('keeps the app palette when OMP has no theme to show, and for a Claude chat without asking', async () => {
     installRootTokens()
     const dm = window.dm as FakeDm

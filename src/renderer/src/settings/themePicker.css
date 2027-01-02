@@ -1,0 +1,268 @@
+/* The theme picker in Settings → Appearance. A tile's art and the form's preview set a theme's tokens on themselves, so
+   every var() below them reads that theme; everything else here reads the worn one. */
+.settings-group > .theme-legend {
+  margin: 0;
+  padding: 0;
+}
+
+.theme-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
+}
+
+.theme-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.theme-slot > .btn {
+  align-self: flex-start;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-tile:hover {
+  background: var(--panel-2);
+}
+
+.theme-tile[aria-checked='true'] {
+  border-color: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring);
+  background: var(--primary-soft);
+}
+
+.theme-tile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-art {
+  display: flex;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+}
+
+.theme-art-side {
+  flex: 0 0 24%;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+}
+
+.theme-art-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 7px 8px;
+}
+
+.theme-art-text {
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.theme-art-line {
+  width: 70%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.theme-art-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.theme-art-primary,
+.theme-art-accent {
+  width: 20px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.theme-art-accent {
+  background: var(--accent);
+}
+
+.theme-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.theme-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+}
+
+.theme-bases {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.theme-bases legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.theme-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.theme-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.theme-color input {
+  flex: none;
+  width: 36px;
+  height: 26px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--code-bg);
+  cursor: pointer;
+}
+
+.theme-color code {
+  color: var(--muted);
+}
+
+.theme-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.theme-preview-panel,
+.theme-preview-terminal {
+  display: flex;
+  flex: 1 1 130px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.theme-preview-terminal {
+  background: var(--code-bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.theme-preview-title {
+  color: var(--ink-display);
+  font-family: var(--font-serif);
+  font-size: 15px;
+}
+
+.theme-preview-muted {
+  color: var(--muted);
+}
+
+.theme-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-preview-primary {
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+.theme-preview-link {
+  color: var(--accent);
+}
+
+.theme-preview-running {
+  color: var(--st-running);
+}
+
+.theme-preview-accepted {
+  color: var(--st-accepted);
+}
+
+.theme-preview-failed {
+  color: var(--st-failed);
+}
+
+.theme-preview-green {
+  color: var(--term-green);
+}
+
+.theme-preview-red {
+  color: var(--term-red);
+}
+
+.theme-moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 3px 16px;
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  list-style: none;
+}
+
+.theme-moves code {
+  margin-right: 4px;
+  color: var(--ink);
+}
+
+.theme-move-chip {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  vertical-align: -1px;
+}

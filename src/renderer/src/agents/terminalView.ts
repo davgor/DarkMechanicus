@@ -3,7 +3,7 @@
  * xterm needs a canvas and layout that jsdom does not have.
  */
 import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
-import type { TerminalTheme } from './terminalTheme'
+import type { TerminalLook } from './terminalTheme'
 
 /** A grid size in whole cells. */
 export interface TerminalSize {
@@ -11,8 +11,9 @@ export interface TerminalSize {
   rows: number
 }
 
-export interface TerminalViewOptions {
-  theme: TerminalTheme
+export interface TerminalViewOptions extends TerminalLook {
+  /** Whose details to cover from the first paint on. */
+  privacy: TerminalPrivacy
   fontFamily: string
   /** Whether the app takes this key instead of the CLI; asked on every key, so it follows a rebinding. */
   windowChord(event: KeyboardEvent): boolean
@@ -31,6 +32,8 @@ export interface TerminalView {
   /** Subscribes to the title the CLI sets (OSC 0 or 2), raw as xterm reports it; returns the unsubscribe function. */
   onTitleChange(listener: (title: string) => void): () => void
   fit(): TerminalSize | null
+  /** Repaints what is on the screen, and all that follows, in another look. */
+  setTheme(look: TerminalLook): void
   focus(): void
   /** Covers private details on the screen until they are clicked, or uncovers everything (null). */
   setPrivate(privacy: TerminalPrivacy): void

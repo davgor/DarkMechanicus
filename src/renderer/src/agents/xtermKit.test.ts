@@ -286,7 +286,61 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo', windowChord })
+const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, minimumContrast: 1, privacy: null, fontFamily: 'Menlo', windowChord })
+
+describe('xtermKit setTheme', () => {
+  it('gives the open terminal the new background, ANSI colors and contrast, without opening another', () => {
+    const view = create()
+    expect(terminals[0].options).toMatchObject({ theme: THEME, minimumContrastRatio: 1 })
+    const light = { background: '#faf7f1', foreground: '#1f1a16', red: '#b3261e', brightWhite: '#3d342c' }
+    view.setTheme({ theme: light, minimumContrast: 4.5 })
+    expect(terminals).toHaveLength(1)
+    expect(terminals[0].options).toMatchObject({ theme: light, minimumContrastRatio: 4.5, fontFamily: 'Menlo' })
+    expect(log).not.toContain('dispose terminal')
+    view.setTheme({ theme: THEME, minimumContrast: 1 })
+    expect(terminals[0].options).toMatchObject({ theme: THEME, minimumContrastRatio: 1 })
+  })
+})
+
+describe('xtermKit contrast under the covers', () => {
+  const LIGHT = { theme: { background: '#faf7f1', foreground: '#1f1a16' }, minimumContrast: 4.5 }
+  const open = (privacy: Parameters<TerminalView['setPrivate']>[0]): TerminalView =>
+    createXtermKit(PARTS).create(host, { ...LIGHT, privacy, fontFamily: 'Menlo', windowChord })
+  const ratio = (): number | undefined => terminals[0]!.options.minimumContrastRatio
+
+  it.each([['on', SAM], ['not known yet', 'unknown']] as const)('opens a terminal with the mode %s at ratio 1, whatever the theme asks', (_mode, privacy) => {
+    open(privacy)
+    expect(ratio()).toBe(1)
+  })
+
+  it('opens a terminal with the mode off at the theme’s ratio', () => {
+    open(null)
+    expect(ratio()).toBe(4.5)
+  })
+
+  it('keeps ratio 1 through a theme change while the mode is on, and gives the latest theme’s ratio back when it is turned off', () => {
+    const view = open(SAM)
+    view.setTheme({ theme: THEME, minimumContrast: 1 })
+    view.setTheme({ theme: LIGHT.theme, minimumContrast: 7 })
+    expect(terminals[0]!.options).toMatchObject({ theme: LIGHT.theme, minimumContrastRatio: 1 })
+    view.setPrivate(null)
+    expect(ratio()).toBe(7)
+  })
+
+  it('drops to ratio 1 as the mode is turned on after a theme change, also while it is unknown whose details to hide', () => {
+    const view = open(null)
+    view.setTheme({ theme: LIGHT.theme, minimumContrast: 7 })
+    expect(ratio()).toBe(7)
+    view.setPrivate('unknown')
+    expect(ratio()).toBe(1)
+    view.setPrivate(SAM)
+    expect(ratio()).toBe(1)
+    view.setPrivate(null)
+    expect(ratio()).toBe(7)
+    view.setPrivate(SAM)
+    expect(ratio()).toBe(1)
+  })
+})
 
 describe('xtermKit create', () => {
   it('opens a terminal in the host with the theme and face, the WebGL renderer loaded before open, and xterm’s styles inert', () => {
@@ -408,7 +462,7 @@ describe('xtermKit following the pane’s size', () => {
   function mount(): { pty: FakeTerminalHandle; scheduler: ManualScheduler; resizeHost(size: TerminalSize): void } {
     const pty = new FakeTerminalHandle()
     const scheduler = new ManualScheduler()
-    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, privacy: null, windowChord, onExit: () => undefined })
+    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, look: { theme: THEME, minimumContrast: 1 }, privacy: null, windowChord, onExit: () => undefined })
     return {
       pty,
       scheduler,
@@ -738,6 +792,38 @@ describe('xtermKit private details as the screen changes', () => {
     expect(covered()).toEqual([[1, 3, 8]])
     await print('\x1b[?1049l')
     expect(covered()).toEqual([[0, 0, 8]])
+  })
+})
+
+describe('xtermKit cursor on a covered cell', () => {
+  const LIGHT = { background: '#faf7f1', cursor: '#8a5a1c', cursorAccent: '#faf7f1' }
+
+  it('draws the block cursor’s character in the cursor’s own color while it is on a covered cell, and as the theme says once it has left', async () => {
+    const view = openPrivate()
+    await print('to sam@ex.com ok')
+    expect(terminals[0]!.options.theme).toBe(THEME)
+    await print('\x1b[1;6H')
+    // The theme names no cursor color, so it is xterm's own.
+    expect(terminals[0]!.options.theme).toEqual({ ...THEME, cursor: '#ffffff', cursorAccent: '#ffffff' })
+    view.setTheme({ theme: LIGHT, minimumContrast: 4.5 })
+    expect(terminals[0]!.options.theme).toEqual({ ...LIGHT, cursorAccent: '#8a5a1c' })
+    await print('\x1b[1;1H')
+    expect(terminals[0]!.options.theme).toBe(LIGHT)
+  })
+
+  it('counts a cursor past the last column as on the last, where xterm draws it', async () => {
+    openPrivate()
+    await print(`${'x'.repeat(69)} sam@ex.com`)
+    expect(terminals[0]!.buffer.active.cursorX).toBe(80)
+    expect(terminals[0]!.options.theme).toMatchObject({ cursorAccent: '#ffffff' })
+  })
+
+  it('gives the theme’s cursor back when the mode is turned off with the cursor on a covered cell', async () => {
+    const view = openPrivate()
+    await print('sam@ex.com\x1b[1;2H')
+    expect(terminals[0]!.options.theme).not.toBe(THEME)
+    view.setPrivate(null)
+    expect(terminals[0]!.options.theme).toBe(THEME)
   })
 })
 

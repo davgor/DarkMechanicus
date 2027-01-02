@@ -14,9 +14,9 @@ import { Terminal } from '@xterm/xterm'
 import type { IDisposable, IParser, ITerminalAddon, ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { withInertStyleElements } from './inertStyles'
-import { createTerminalCovers, hidesOnEscape, type CoveredTerminal } from './terminalCovers'
+import { createTerminalCovers, hidesOnEscape, type CoveredTerminal, type TerminalCovers } from './terminalCovers'
 import { modifiedEnter, type KeyModes } from './terminalKeys'
-import { rootTokens } from './terminalTheme'
+import { rootTokens, type TerminalLook } from './terminalTheme'
 import type { TerminalKit, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
 import { TERMINAL_COLOR } from '../../../shared/agents/terminalColors'
 import { suppressTerminalQueryResponses } from '../../../shared/agents/terminalQueryResponses'
@@ -29,6 +29,8 @@ type CsiParams = readonly (number | number[])[]
 
 /** What the kit uses of xterm's `Terminal`. */
 interface XtermTerminal extends CoveredTerminal {
+  /** What can change while the terminal is open. */
+  readonly options: Pick<ITerminalOptions, 'theme' | 'minimumContrastRatio'>
   loadAddon(addon: ITerminalAddon): void
   open(parent: HTMLElement): void
   write(data: string): void
@@ -149,8 +151,30 @@ function coverColor(doc: Document): string {
   return TERMINAL_COLOR.test(faint) ? faint : '#797165'
 }
 
-/** The terminal as the pane's view of it. */
-function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeof createTerminalCovers>): TerminalView {
+/** xterm's own cursor color, which a theme that names none gets. */
+const DEFAULT_CURSOR = '#ffffff'
+
+/** A terminal's look, and what its covers ask of it. */
+interface ShownLook extends TerminalLook {
+  /** Details are covered, or may be. */
+  covered: boolean
+  cursorCovered: boolean
+}
+
+/**
+ * Gives the terminal its look as far as its covers allow. xterm lifts a cell's text to the look's contrast against its
+ * background, a cover's text too, which it would make readable again: so while anything is covered, or may be, no text
+ * is lifted (ratio 1), and the look's ratio comes back after. And a block cursor draws its cell's character in the
+ * cursor's accent color, whatever covers the cell: on a covered cell that is the cursor's own color.
+ */
+function applyLook(terminal: XtermTerminal, { theme, minimumContrast, covered, cursorCovered }: ShownLook): void {
+  const cursor = theme.cursor ?? DEFAULT_CURSOR
+  terminal.options.minimumContrastRatio = covered ? 1 : minimumContrast
+  terminal.options.theme = cursorCovered ? { ...theme, cursor, cursorAccent: cursor } : theme
+}
+
+/** The terminal as the pane's view of it, in the look `shown`. */
+function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: TerminalCovers, shown: ShownLook): TerminalView {
   return {
     write: (data) => terminal.write(data),
     onInput: (listener) => {
@@ -170,8 +194,15 @@ function viewOf(terminal: XtermTerminal, fit: XtermFit, covers: ReturnType<typeo
       fit.fit()
       return { cols: terminal.cols, rows: terminal.rows }
     },
+    setTheme: (look) => applyLook(terminal, Object.assign(shown, look)),
     focus: () => terminal.focus(),
-    setPrivate: (privacy) => covers.setPrivate(privacy),
+    setPrivate: (privacy) => {
+      shown.covered = privacy !== null
+      // Before the covers when they come, after them when they go: no frame draws a cover's text lifted.
+      if (shown.covered) applyLook(terminal, shown)
+      covers.setPrivate(privacy)
+      applyLook(terminal, shown)
+    },
     dispose: () => {
       covers.dispose()
       terminal.dispose()
@@ -186,9 +217,10 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
     }
   }
   return {
-    create: (host, { theme, fontFamily, windowChord }) => {
+    create: (host, { theme, minimumContrast, privacy, fontFamily, windowChord }) => {
       const terminal = new parts.Terminal({
         theme,
+        minimumContrastRatio: privacy === null ? minimumContrast : 1,
         fontFamily,
         fontSize: FONT_SIZE,
         // The grapheme addon's Unicode version is proposed API.
@@ -200,12 +232,14 @@ export function createXtermKit(parts: XtermParts): TerminalKit {
       terminal.loadAddon(fit)
       loadContentAddons(parts, terminal, activate)
       suppressTerminalQueryResponses(terminal.parser)
-      const covers = createTerminalCovers(terminal, host, () => coverColor(host.ownerDocument))
+      const shown: ShownLook = { theme, minimumContrast, covered: privacy !== null, cursorCovered: false }
+      const covers = createTerminalCovers(terminal, host, () => coverColor(host.ownerDocument), (cursorCovered) => applyLook(terminal, Object.assign(shown, { cursorCovered })))
       terminal.attachCustomKeyEventHandler(hidesOnEscape(covers, keyHandler(terminal, trackKeyModes(terminal), windowChord)))
       // Loaded before `open`, the addon sets its renderer as the terminal opens, so xterm never makes a DOM renderer.
       loadWebgl(parts, terminal, host.ownerDocument)
       withInertStyleElements(host.ownerDocument, () => terminal.open(host))
-      return viewOf(terminal, fit, covers)
+      covers.setPrivate(privacy)
+      return viewOf(terminal, fit, covers, shown)
     },
     observeSize: (element, onChange) => {
       const observer = new parts.ResizeObserver(onChange)

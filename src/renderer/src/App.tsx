@@ -4,7 +4,7 @@ import { rootCallsignOf } from '../../shared/agents/callsign'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { AgentId, TrackedFolderView } from '../../shared/desktop/api'
 import { folderIdentity } from './app/folderList'
-import { epicLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
+import { epicLandingFor, settingsLandingFor, sourceFileLandingFor, threadLandingFor } from './app/landing'
 import { findFolder } from './app/selection'
 import type { Selection } from './app/selection'
 import { listFor } from './app/useEpicLists'
@@ -42,6 +42,7 @@ import type { EpicWorkspaceProps } from './epic/EpicWorkspace'
 import type { OrchestrationHost } from './epic/orchestration'
 import { CloneDialog } from './clone/CloneDialog'
 import { DeliveryStandards } from './folder/DeliveryStandards'
+import { FirstLaunchWizard } from './firstLaunch/FirstLaunchWizard'
 import { ForgeOpen } from './folder/ForgeOpen'
 import { ProjectSetupPanel } from './forge/ProjectSetupPanel'
 import { ProvisionDialog, type ForgeProvisionAttempt } from './forge/ProvisionDialog'
@@ -60,8 +61,12 @@ import { Sidebar } from './sidebar/Sidebar'
 import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
+import { useThemeCommand } from './settings/useThemeCommand'
 import { CultPage } from './cults/CultPage'
 import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
+import { ShortcutHelp } from './keyboard/ShortcutHelp'
+import { CommandPalette } from './palette/CommandPalette'
+import { PrivateDetails } from './privacy/PrivateDetails'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
 type EpicView = ComponentType<EpicWorkspaceProps>
@@ -81,7 +86,8 @@ interface PaneProps {
   EpicView: EpicView
   terminalKit: TerminalKit
   onRequestUntrack(folder: TrackedFolderView): void
-  onClone(): void
+  onClone(mode?: 'forge-world'): void
+  onCreateForgeWorld?(): void
   onProvision(world: TrackedFolderView): void
 }
 
@@ -310,9 +316,15 @@ function FolderTabContent({ shell, folder, tab, scheduler, sourceTarget, onProvi
   return <EpicsPanel shell={shell} folder={folder} />
 }
 
+function FirstLaunchPane({ shell, onClone, onCreateForgeWorld }: PaneProps): JSX.Element {
+  return <FirstLaunchWizard agents={shell.agents} hasFolders={shell.folders.length > 0} onTrack={shell.actions.track} onClone={onClone}
+    onCreateForgeWorld={onCreateForgeWorld} onFinish={(state) => void shell.finishFirstLaunch(state)} />
+}
+
 function MainPane(props: PaneProps): JSX.Element | null {
   const view = props.shell.view
-  if (view.kind === 'settings') return <SettingsView />
+  if (view.kind === 'settings') return <SettingsView landing={settingsLandingFor(props.shell.landing)} onLanded={props.shell.actions.landed} />
+  if (view.kind === 'first-launch') return <FirstLaunchPane {...props} />
   if (view.kind === 'cult') {
     return <CultPage cultId={view.cultId} agentName={agentName('omp', props.shell.agents.agents)} scheduler={props.scheduler}
       openMember={view.memberChatId === null ? null : { chatId: view.memberChatId }} onOpenEpic={props.shell.actions.selectEpic} />
@@ -355,7 +367,7 @@ function MainContent(props: PaneProps): JSX.Element | null {
     case 'loading':
       return <LoadingView what={view.what} />
     case 'welcome':
-      return <WelcomeView onTrack={() => void actions.track()} onClone={props.onClone} />
+      return <WelcomeView onTrack={() => void actions.track()} onClone={() => props.onClone()} />
     case 'add-agent':
       return <AddAgentPane agents={shell.agents} />
     case 'agent':
@@ -589,13 +601,44 @@ function EpicCleanupHost({ shell, scheduler }: { shell: ShellModel; scheduler: S
   return <EpicCleanupDialog key={current.epicId} prompt={current} cleanUp={request => window.dm.chats.cleanUpEpic(request)} onDone={cleanup.done} />
 }
 
+/** The catalog commands the shell itself runs, from any screen. */
+function useShellCommands(shell: ShellModel, signIn: SignInViewState, newChat: (folder: TrackedFolderView | null) => void, clone: () => void): void {
+  const { actions } = shell
+  const folder = findFolder(shell.folders, shell.selection.folderPath)
+  const canChat = folder !== null && folder.available && (folder.initialized || folder.forgeWorld !== undefined)
+  useCommand('settings.open', actions.openSettings)
+  useCommand('folder.track', () => void actions.track())
+  useCommand('folder.clone', clone)
+  useCommand('chat.new', () => newChat(folder), { enabled: canChat, refusal: 'Select an initialized folder first.' })
+  useCommand('firstLaunch.open', () => {
+    // The sign-in view covers the main view, so it would hide the wizard.
+    signIn.close()
+    shell.openFirstLaunch()
+  })
+}
+
+/** Forgets what the app remembers of a folder's views once the folder is no longer tracked. */
+function useRetainedViews(folders: readonly TrackedFolderView[]): void {
+  const views = useViewMemory()
+  useEffect(() => {
+    views.retain(new Set(folders.map(folderIdentity)))
+  }, [views, folders])
+}
+
+/** The overlays the keyboard opens over any screen: the shortcut help and the command palette. */
+function KeyboardOverlays({ shell }: { shell: ShellModel }): JSX.Element {
+  return (
+    <>
+      <ShortcutHelp onOpenKeyboardSettings={() => shell.actions.openSettingsSection('keyboard')} />
+      <CommandPalette shell={shell} />
+    </>
+  )
+}
+
 function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; EpicView: EpicView; terminalKit: TerminalKit }): JSX.Element {
   const update = useAppUpdate()
   const shell = useShell(scheduler)
-  const views = useViewMemory()
-  useEffect(() => {
-    views.retain(new Set(shell.folders.map(folderIdentity)))
-  }, [views, shell.folders])
+  useRetainedViews(shell.folders)
   const [pending, setPending] = useState<TrackedFolderView | null>(null)
   const startingChats = useRef(new Set<string>())
   const [firstPrompt, setFirstPrompt] = useState<FirstPromptRequest | null>(null)
@@ -605,22 +648,25 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const [provision, setProvision] = useState<{ world?: TrackedFolderView } | null>(null)
   const provisionRecovery = useRef<ForgeProvisionAttempt | null>(null)
   const { actions } = shell
-  useCommand('settings.open', actions.openSettings)
+  const newChat = (folder: TrackedFolderView | null): void => {
+    if (folder !== null && firstPrompt === null) void startNewChat(shell, folder, startingChats.current, (agent) => setFirstPrompt({ folder, agent }))
+  }
+  const openClone = (mode?: 'forge-world'): void => setCloning(mode ?? 'repository')
+  const createForgeWorld = window.dm.forgeSetup === undefined ? undefined : () => setProvision({})
+  useShellCommands(shell, signIn, newChat, () => openClone())
+  useThemeCommand()
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>
         <div className="app-shell">
-          <ShellSidebar shell={shell} version={update.currentVersion} onNewChat={(folder) => {
-              if (folder !== null && firstPrompt === null) void startNewChat(shell, folder, startingChats.current, (agent) => setFirstPrompt({ folder, agent }))
-            }} onSummon={(agent) => {
-              if (firstPrompt === null) setFirstPrompt({ folder: null, agent })
-            }} onClone={mode => setCloning(mode ?? 'repository')} onRequestUntrack={setPending}
-            onCreateForgeWorld={window.dm.forgeSetup === undefined ? undefined : () => setProvision({})} />
+          <ShellSidebar shell={shell} version={update.currentVersion} onNewChat={newChat}
+            onSummon={(agent) => { if (firstPrompt === null) setFirstPrompt({ folder: null, agent }) }} onClone={openClone} onRequestUntrack={setPending}
+            onCreateForgeWorld={createForgeWorld} />
           <main className="app-main" aria-label="Workspace">
             {signIn.request === null ? null : <SignInView request={signIn.request} kit={terminalKit} scheduler={scheduler} onBack={signIn.close} />}
             {/* Kept while the sign-in view shows, hidden, so Back returns to the screen (and any dialog on it) as it was. */}
             <div className="main-view" hidden={signingIn}>
-              <MainPane shell={shell} EpicView={EpicView} scheduler={scheduler} terminalKit={terminalKit} onRequestUntrack={setPending} onClone={() => setCloning('repository')}
+              <MainPane shell={shell} EpicView={EpicView} scheduler={scheduler} terminalKit={terminalKit} onRequestUntrack={setPending} onClone={openClone} onCreateForgeWorld={createForgeWorld}
                 onProvision={world => setProvision({ world })} />
             </div>
           </main>
@@ -633,6 +679,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
             setPending(null)
           }} />}
           <EpicCleanupHost shell={shell} scheduler={scheduler} />
+          <KeyboardOverlays shell={shell} />
         </div>
       </AgentMailContext.Provider>
     </SignInContext.Provider>
@@ -650,6 +697,7 @@ export function App({ scheduler = browserScheduler, EpicView = EpicWorkspace, te
           <ViewMemoryContext.Provider value={viewMemory}>
             <AppearanceProvider>
               <KeyboardProvider>
+                <PrivateDetails />
                 <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
               </KeyboardProvider>
             </AppearanceProvider>

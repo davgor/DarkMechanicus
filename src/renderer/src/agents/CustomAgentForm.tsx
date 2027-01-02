@@ -4,7 +4,7 @@ import type { CustomAgentRequest } from '../../../shared/desktop/api'
 import { Button } from '../components/Button'
 import { Field } from '../components/Field'
 import { ActivityNote } from './ActivityNote'
-import { describeActivity } from './agentActivity'
+import { describeActivity, IDLE_ACTIVITY } from './agentActivity'
 import type { AgentOutcome } from './agentOutcomes'
 import { findOutcome } from './agentOutcomes'
 import type { AgentsModel } from './useAgents'
@@ -112,7 +112,7 @@ export function CustomAgentForm({ agents, onClose }: CustomAgentFormProps): JSX.
     <form className="form custom-agent-form" aria-label="Custom CLI" onSubmit={(event) => void form.submit(event)}>
       <Field label="Name" value={draft.name} maxLength={CUSTOM_NAME_MAX} onChange={(name) => form.setDraft({ ...draft, name })} />
       <ArgumentRows args={draft.args} disabled={busy} onChange={(args) => form.setDraft({ ...draft, args })} />
-      <ActivityNote name={draft.name.trim() || 'Custom CLI'} activity={describeActivity({ finding: busy, download: null, outcome: form.outcome })} />
+      <ActivityNote name={draft.name.trim() || 'Custom CLI'} activity={describeActivity({ ...IDLE_ACTIVITY, finding: busy, outcome: form.outcome })} />
       <div className="button-row">
         <Button variant="primary" type="submit" icon="search" busy={busy} disabled={draft.name.trim() === ''}>
           Choose executable…
