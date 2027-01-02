@@ -7244,7 +7244,7 @@ async function main(argv) {
  */
 export const desktopLiveHarness = Object.freeze({
   createSession, setup, appReady, lockCheckFree, openFolderChat, page, until, composeAndSend, turnDone,
-  installDesktopRecorder, desktopHeaderShows, desktopPhase, requestDesktopControl, enableControl, desktopFixture,
+  installHelpers, installDesktopRecorder, desktopHeaderShows, desktopPhase, requestDesktopControl, enableControl, desktopFixture,
   closeDesktopFixture, captureOverlay, captureBothSizes, desktopStop, desktopCrash, desktopProbe, quit, forceKill,
   closeSocket, stopDialogHelper, preserveLogs, removeIsolatedState, isRunning
 })
