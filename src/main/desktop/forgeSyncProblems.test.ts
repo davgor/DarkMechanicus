@@ -5,12 +5,14 @@ import type { IpcMain } from 'electron'
 import { afterEach, expect, it } from 'vitest'
 import type { ReconcileResultView } from '../../shared/domain/views'
 import type { ForgeMemberStatus } from '../../shared/desktop/forgeWorld'
-import { gitIn, scratchDir } from '../../test/gitScratch'
+import { ForgeFixtureTiming, forgeTimingForPath, gitTimingLabel } from '../../test/forgeFixtureTiming'
+import { gitIn as realGitIn, scratchDir } from '../../test/gitScratch'
+import { copyRepositories, useTemplate } from '../../test/gitTemplate'
 import { idOf, T0 } from '../../test/repoFixtures'
 import { openWorkspace } from '../../core/workspace'
 import { TEST_STORAGE } from '../../test/workspaceHarness'
 import { createTestWorkspacePool } from './__mocks__/projectWorkspaceFixture'
-import { createGitRunner, type GitRunRequest } from '../git/runner'
+import { createGitRunner, type GitRunner, type GitRunRequest } from '../git/runner'
 import { createFolderRegistry } from './folderRegistry'
 import { createForge, updateForge } from './forgeManifest'
 import { writeAcceptedProblems } from './forgeRecordProblems'
@@ -23,6 +25,12 @@ const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()?.()
 })
+
+/** Git run by a test itself, timed in the report its fixture prints when the test fails. */
+function gitIn(path: string, ...args: string[]): string {
+  const trace = forgeTimingForPath(path)
+  return trace ? trace.observe('git:fixture:' + gitTimingLabel(args), () => realGitIn(path, ...args)) : realGitIn(path, ...args)
+}
 
 /** Like Git's own test suite, disposable fixtures need real objects, not power-loss hardware flushes. */
 function unflushed(request: GitRunRequest): GitRunRequest {
@@ -52,10 +60,8 @@ function card(root: string, id: string, content: string, folder = 'Tickets'): vo
 /** A world with one member ticket store, published to the bare repository `bare`; origin names GitHub. */
 function publishedWorld(parent: string, bare: string, world: string): void {
   gitIn(parent, 'init', '--bare', '--initial-branch=main', bare)
-  gitIn(parent, 'clone', bare, world)
   // The service commits with the checkout's own identity while no GitHub account is signed in.
-  gitIn(world, 'config', 'user.name', 'Test')
-  gitIn(world, 'config', 'user.email', 'test@example.test')
+  gitIn(parent, 'clone', '-c', 'user.name=Test', '-c', 'user.email=test@example.test', bare, world)
   createForge(world, 'owner')
   updateForge(world, manifest => manifest.projects.push({ folder: 'Tickets', repository: 'https://github.com/owner/code.git' }))
   const store = join(world, 'Tickets', '.darkmechanicus')
@@ -69,8 +75,44 @@ function publishedWorld(parent: string, bare: string, world: string): void {
   gitIn(world, 'remote', 'set-url', 'origin', ORIGIN_URL)
 }
 
+/** The published world, its bare origin and the peer's clone, built once for the file; each test copies the folder. */
+const worldTemplate = useTemplate(templateCleanups => {
+  const scratch = scratchDir('forge-sync-problems-')
+  templateCleanups.push(scratch.cleanup)
+  const bare = join(scratch.path, 'origin.git')
+  publishedWorld(scratch.path, bare, join(scratch.path, 'world'))
+  gitIn(scratch.path, 'clone', bare, join(scratch.path, 'peer'))
+  return scratch.path
+})
+
+/** A test's own copy of the template, which starts no git process, and the timing report it prints if the test fails. */
+function copiedWorld(): { root: string; trace: ForgeFixtureTiming } {
+  const removals: Array<() => void> = []
+  const started = performance.now()
+  const root = copyRepositories(worldTemplate(), removals)
+  const copied = performance.now() - started
+  const trace = new ForgeFixtureTiming(root)
+  trace.record('fixture:copy', copied)
+  cleanups.push(() => {
+    trace.observe('fixture:scratch cleanup', () => { for (const remove of removals) remove() })
+    trace.finished()
+  })
+  return { root, trace }
+}
+
+/** The production runner, unflushed and timed, with `bare` in place of the GitHub origin. */
+function fixtureRunner(bare: string, trace: ForgeFixtureTiming): GitRunner {
+  const real = createGitRunner()
+  const run = (request: GitRunRequest) =>
+    trace.observe(`git:run:${request.kind}:${gitTimingLabel(request.args)}`, () => real.run(unflushed(request)))
+  return { run: request => request.kind !== 'network' ? run(request) : run({ ...request, args: [
+    '-c', 'url.' + pathToFileURL(bare).href + '.insteadOf=' + ORIGIN_URL,
+    ...request.args.map(arg => arg === 'protocol.allow=never' ? 'protocol.file.allow=always' : arg)
+  ] }) }
+}
+
 /** Starts a Forge service syncing `world`, whose GitHub origin is the bare repository `bare`; `stop` ends it, as a quit would. */
-function startService(home: string, bare: string, world: string, realImporter: boolean) {
+function startService({ home, bare, world, trace }: { home: string; bare: string; world: string; trace: ForgeFixtureTiming }, realImporter: boolean) {
   const registry = createFolderRegistry({ file: join(home, 'folders.json'), dmHome: home, homeDir: home })
   registry.track(world)
   const realPool = realImporter ? createTestWorkspacePool((repoRoot, deferOpenReconcile) => openWorkspace({
@@ -78,21 +120,18 @@ function startService(home: string, bare: string, world: string, realImporter: b
   }), home) : undefined
   if (realPool) cleanups.push(() => realPool.closeAll())
   const pool = realPool ?? { get: () => ({ call: async () => false }), reconcile: async (path: string) => reconcileCards(path) } as unknown as WorkspacePool
-  const real = createGitRunner()
   const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>()
   const forge = startForge({ handle: (name, handler) => { handlers.set(name, handler) } }, {
     home, registry, pool, session: { getAccount: () => null, getToken: () => null },
     cleanup: () => undefined, pickDirectory: async () => null, publish: async () => undefined,
     onConflict: async () => undefined, onSynced: async () => undefined,
-    runner: { run: request => request.kind !== 'network' ? real.run(unflushed(request)) : real.run(unflushed({ ...request, args: [
-      '-c', 'url.' + pathToFileURL(bare).href + '.insteadOf=' + ORIGIN_URL,
-      ...request.args.map(arg => arg === 'protocol.allow=never' ? 'protocol.file.allow=always' : arg)
-    ] })) }
+    runner: fixtureRunner(bare, trace)
   })
   cleanups.push(() => { forge.stop() })
-  const invoke = <T>(name: string, ...args: unknown[]) => handlers.get(name)!({} as Electron.IpcMainInvokeEvent, ...args) as Promise<T>
+  const invoke = <T>(name: string, ...args: unknown[]) =>
+    trace.observe('ipc:' + name, () => handlers.get(name)!({} as Electron.IpcMainInvokeEvent, ...args) as Promise<T>)
   return {
-    ready: forge.ready,
+    ready: trace.observe('fixture:forge ready', () => forge.ready),
     stop: () => forge.stop(),
     sync: () => invoke<void>('forge:sync', world),
     status: () => invoke<{ last: number | null; error: string | null; warning: string | null }>('forge:status', world),
@@ -105,13 +144,10 @@ function startService(home: string, bare: string, world: string, realImporter: b
  * syncing `world`, and a second clone, `peer`, standing in for another computer.
  */
 function twoCheckoutWorld() {
-  const scratch = scratchDir('forge-sync-problems-')
-  cleanups.push(scratch.cleanup)
-  const bare = join(scratch.path, 'origin.git')
-  const world = join(scratch.path, 'world')
-  const peer = join(scratch.path, 'peer')
-  publishedWorld(scratch.path, bare, world)
-  gitIn(scratch.path, 'clone', bare, peer)
+  const { root, trace } = copiedWorld()
+  const bare = join(root, 'origin.git')
+  const world = join(root, 'world')
+  const peer = join(root, 'peer')
   const remoteMain = (): string => gitIn(bare, 'rev-parse', 'refs/heads/main').trim()
   /** Commits `id` with `content` on the peer and pushes it, as the other computer's own fast-forward sync would. */
   const peerPushes = (id: string, content: string, folder = 'Tickets'): string => {
@@ -124,7 +160,7 @@ function twoCheckoutWorld() {
   }
   return {
     bare, world, peerRoot: peer, peerPushes, remoteMain,
-    start: (realImporter = false) => startService(join(scratch.path, 'home'), bare, world, realImporter),
+    start: (realImporter = false) => startService({ home: join(root, 'home'), bare, world, trace }, realImporter),
     head: (): string => gitIn(world, 'rev-parse', 'HEAD').trim(),
     accepted: join(world, '.git', 'darkmechanicus', 'forge-accepted-problems.json')
   }

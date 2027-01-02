@@ -25,7 +25,8 @@ const shared = {
 
 /**
  * The test files that start the most git processes: counted per file over a whole run, these start from about 60 to
- * almost 700 each (the rest start none or a few). Started together with everything else at full parallelism, the
+ * almost 750 each (the rest start fewer than 50, but for `bootstrap.test.ts`: it starts 70 and stays in `unit`, as it
+ * also launches an agent and needs that group's warm-up). Started together with everything else at full parallelism, the
  * slowest files first, they ran three to four times slower than alone, as each git process (about 26 ms to start on
  * Windows when the machine is quiet) waited on all the others, and some took their whole 15 s timeout. They run as a
  * group of their own after the other files, on half the CPUs. A new test file that starts dozens of git processes
@@ -39,25 +40,37 @@ const GIT_HEAVY = [
   'src/main/kanban/approveLearningCard.test.ts',
   'src/main/kanban/learningWorkflow.test.ts',
   'src/core/services/learningLifecycle.test.ts',
+  'src/main/desktop/bootstrap.forgeGit.test.ts',
+  'src/main/desktop/bootstrap.sourceConsent.test.ts',
+  'src/main/desktop/forgeCommit.test.ts',
+  'src/main/desktop/forgeConflict.test.ts',
   'src/main/desktop/forgeGit.test.ts',
   'src/main/desktop/forgeGitLineEndings.test.ts',
+  'src/main/desktop/forgeHealth.test.ts',
   'src/main/desktop/forgeKanbanKeys.test.ts',
   'src/main/desktop/forgeResolver.test.ts',
   'src/main/desktop/forgeService.setup.test.ts',
+  'src/main/desktop/forgeSyncProblems.test.ts',
   'src/main/desktop/sourceCheckoutIpc.test.ts',
   'src/core/repo/git.test.ts',
   'src/core/repo/importer.targeted.test.ts',
   'src/core/repo/gitOriginConfig.test.ts',
   'src/core/services/attemptsIncrement.test.ts',
+  'src/core/services/deliveries.test.ts',
   'src/core/services/deliveryVerify.test.ts',
+  'src/core/services/epicStartCommit.test.ts',
   'src/core/services/incrementVerify.test.ts',
+  'src/core/services/kanban/learningCards.test.ts',
+  'src/core/services/learningBranches.test.ts',
   'src/core/services/learningIntegrations.test.ts',
   'src/core/workspace.gitFor.test.ts',
   'src/integration/incrementMerged.test.ts',
   'src/integration/multiRepo.test.ts',
   'src/integration/spaceCorrections.test.ts',
   'src/integration/spaceFailureMatrix.test.ts',
-  'src/integration/spaceLoop.test.ts'
+  'src/integration/spaceLoop.test.ts',
+  'src/integration/sprintDelivery.test.ts',
+  'src/test/gitRepo.test.ts'
 ]
 
 // Allow local verification to cap Git workers separately from the other Vitest projects.
