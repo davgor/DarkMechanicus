@@ -115,7 +115,7 @@ export function createUsageLedger(options: UsageLedgerOptions): UsageLedger {
       const input = parseInput(usageRecordInputSchema, raw, 'usage record')
       screen(input)
       const estimate = input.costUsd === null && input.format !== undefined ? estimateCost(input.model, input, input.format) : null
-      const row = estimate === null ? input : { ...input, costUsd: estimate, costSource: 'price_table' as const }
+      const row = estimate === null ? input : { ...input, costUsd: estimate.usd, costSource: estimate.costSource }
       const recorded = insertRow(db, row, now(), estimate === null ? null : PRICE_TABLE.version)
       if (recorded) notify(row)
       return { recorded }

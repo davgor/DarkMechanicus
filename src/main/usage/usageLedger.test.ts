@@ -262,6 +262,15 @@ describe('usage ledger cost', () => {
     })
   })
 
+  it('hands listeners the estimated cost and its source', () => {
+    const { ledger } = setup()
+    const heard: Pick<UsageRecordInput, 'costUsd' | 'costSource'>[] = []
+    ledger.onRecorded(({ costUsd, costSource }) => void heard.push({ costUsd, costSource }))
+    const usage = { input_tokens: 1_000_000, output_tokens: 0 }
+    ledger.record({ ...base, ...usageFieldsOf(breakdownOf('anthropic_messages', usage)), model: 'claude-sonnet-5-6' })
+    expect(heard).toEqual([{ costUsd: 2, costSource: 'price_table' }])
+  })
+
   it('leaves a row unpriced, with no cost and no version, when its model has no price', () => {
     const { db, ledger } = setup()
     const usage = { input_tokens: 1_000_000, output_tokens: 0 }
