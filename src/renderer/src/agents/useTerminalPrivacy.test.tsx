@@ -91,6 +91,18 @@ it('covers every line when main’s answer never comes, or the settings cannot b
   expect(current()).toBe('unknown')
 })
 
+it('asks main again whose details they are each time the mode is turned on, so a full name that came late is covered', async () => {
+  settings.privacyContext = { ...settings.privacyContext, fullName: '' }
+  await show(pane())
+  await turn(true)
+  expect(current()).toMatchObject({ fullName: '' })
+  // Main leaves the name empty when the system did not tell it in time, and asks the system again at the next read.
+  settings.privacyContext = { ...settings.privacyContext, fullName: 'Sam Vimes' }
+  await turn(false)
+  await turn(true)
+  expect(current()).toMatchObject({ fullName: 'Sam Vimes' })
+})
+
 it('covers a sign-in terminal too', async () => {
   settings.appearance = { ...settings.appearance, privateDetails: true }
   const request = { agent: 'claude', name: 'Claude Code' }
