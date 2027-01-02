@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import type { CommandResult } from './api'
 import type { AppearanceSettings } from './appearanceSettings'
+import type { SavedKeymap } from '../keyboard/keymap'
 
 /** The events that can raise an OS notification. `desktop_control`: desktop control ended without the person (D §5.4). */
 export const NOTIFICATION_EVENTS = ['approval_needed', 'question', 'checkpoint_ready', 'run_failed', 'run_stalled', 'browser_site', 'desktop_control'] as const
@@ -75,7 +76,9 @@ export const SETTINGS_CHANNELS = {
   getNotifications: 'settings:getNotifications',
   setNotifications: 'settings:setNotifications',
   getAppearance: 'settings:getAppearance',
-  setAppearance: 'settings:setAppearance'
+  setAppearance: 'settings:setAppearance',
+  getKeymap: 'settings:getKeymap',
+  setKeymap: 'settings:setKeymap'
 } as const
 
 /**
@@ -92,4 +95,8 @@ export interface SettingsApi {
   getAppearance(): Promise<CommandResult<AppearanceSettings>>
   /** Saves and returns the Appearance settings; an invalid shape is refused with `invalid_input`. No confirmation. */
   setAppearance(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>>
+  /** The saved keyboard keymap: the chord overrides per command, as stored; the catalog keys apply where none is saved. */
+  getKeymap(): Promise<CommandResult<SavedKeymap>>
+  /** Saves and returns the keymap; a reserved, modifier-less or already-used chord is refused with `invalid_input`. */
+  setKeymap(next: SavedKeymap): Promise<CommandResult<SavedKeymap>>
 }

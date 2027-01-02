@@ -1,7 +1,8 @@
 /**
  * The app-wide settings main owns, stored as JSON in the app database's `app_meta` table: the "Notifications &
  * approvals" settings under the key `notificationSettings`, where every consumer reads `notifications()` at decision
- * time and never a renderer copy, and the "Appearance" settings under `appearanceSettings`.
+ * time and never a renderer copy, the "Appearance" settings under `appearanceSettings`, and the keyboard keymap under
+ * `keymap`.
  *
  * A stored value is read leniently, section by section, so an older or partly damaged value keeps what is still
  * valid: a missing or invalid event, sound or focus setting takes its default, and an arbitration block that does
@@ -28,12 +29,23 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   type AppearanceSettings
 } from '../../shared/desktop/appearanceSettings'
+import {
+  bindingProblem,
+  readSavedKeymap,
+  resolveBindings,
+  savedKeymapSchema,
+  toSavedKeymap,
+  type SavedKeymap
+} from '../../shared/keyboard/keymap'
+import { KEYBOARD_COMMANDS } from '../../shared/keyboard/catalog'
+import { systemOf } from '../../shared/keyboard/chords'
 
 const arbitrationSettingsSchema = notificationSettingsSchema.shape.arbitration
 const alwaysAskEntrySchema = arbitrationSettingsSchema.shape.alwaysAsk.element
 
 const KEY = 'notificationSettings'
 const APPEARANCE_KEY = 'appearanceSettings'
+const KEYMAP_KEY = 'keymap'
 
 export interface AppSettings {
   /** The current settings, read from the cache (loaded from the database on first use). Frozen. */
@@ -49,6 +61,10 @@ export interface AppSettings {
   appearance(): AppearanceSettings
   /** Validates `next` strictly (`invalid_input`) and saves it; no confirmation, as it loosens nothing. */
   setAppearance(next: unknown): AppearanceSettings
+  /** The saved keyboard keymap (command ids to their chords, or null for no keys; the overrides), from the cache. */
+  keymap(): SavedKeymap
+  /** Validates `next` strictly (`invalid_input`), refuses a binding `bindingProblem` rejects and saves it. */
+  setKeymap(next: unknown): SavedKeymap
 }
 
 interface AppSettingsDeps {
@@ -104,7 +120,8 @@ export function createAppSettings(deps: AppSettingsDeps): AppSettings {
         listeners.delete(listener)
       }
     },
-    ...appearanceStore(deps)
+    ...appearanceStore(deps),
+    ...keymapStore(deps)
   }
 }
 
@@ -127,6 +144,58 @@ function appearanceStore(deps: AppSettingsDeps): Pick<AppSettings, 'appearance' 
       return appearance
     }
   }
+}
+
+/**
+ * The keyboard keymap: read once (leniently; the dropped entries are logged as one warning), then cached. A save
+ * validates strictly and refuses a binding `bindingProblem` rejects on the running platform.
+ */
+function keymapStore(deps: AppSettingsDeps): Pick<AppSettings, 'keymap' | 'setKeymap'> {
+  let keymap: SavedKeymap | undefined
+  return {
+    keymap: () => {
+      keymap ??= readStoredKeymap(deps)
+      return keymap
+    },
+    setKeymap: (next) => {
+      const saved = toSavedKeymap(parseInput(savedKeymapSchema, next, 'keyboard keymap').commands)
+      checkBindings(saved)
+      deps.db.run(
+        'INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        KEYMAP_KEY,
+        JSON.stringify(saved)
+      )
+      keymap = saved
+      return keymap
+    }
+  }
+}
+
+/** Refuses the first saved chord that `bindingProblem` rejects on the running platform (`invalid_input`). */
+function checkBindings(saved: SavedKeymap): void {
+  const system = systemOf(process.platform)
+  const bindings = resolveBindings(saved, system)
+  for (const command of KEYBOARD_COMMANDS) {
+    for (const chord of saved.commands[command.id] ?? []) {
+      const problem = bindingProblem(chord, command.id, bindings, system)
+      if (problem !== undefined) throw new DomainError('invalid_input', problem)
+    }
+  }
+}
+
+function readStoredKeymap(deps: AppSettingsDeps): SavedKeymap {
+  const row = deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', KEYMAP_KEY)
+  if (row === undefined) return toSavedKeymap({})
+  let stored: unknown
+  try {
+    stored = JSON.parse(row.value)
+  } catch (error: unknown) {
+    deps.logger.warn('The stored keymap is unreadable; using the default keys.', error)
+    return toSavedKeymap({})
+  }
+  const { keymap, problems } = readSavedKeymap(stored)
+  if (problems.length > 0) deps.logger.warn(problems.join(' '))
+  return keymap
 }
 
 const storedObjectSchema = z.record(z.string(), z.unknown())

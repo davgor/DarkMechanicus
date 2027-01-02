@@ -12,6 +12,7 @@ import {
 } from '../../../shared/desktop/notificationSettings'
 import type { DomainErrorShape } from '../../../shared/domain/errors'
 import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings } from '../../../shared/desktop/appearanceSettings'
+import { toSavedKeymap, type SavedKeymap } from '../../../shared/keyboard/keymap'
 
 export class FakeSettings implements SettingsApi {
   notifications: NotificationSettings = structuredClone(DEFAULT_NOTIFICATION_SETTINGS)
@@ -46,5 +47,21 @@ export class FakeSettings implements SettingsApi {
     if (error !== undefined) return Promise.resolve({ ok: false, error })
     this.appearance = { ...next }
     return this.getAppearance()
+  }
+
+  keymap: SavedKeymap = toSavedKeymap({})
+  /** Every value passed to `setKeymap`, oldest first, including refused ones. */
+  readonly savedKeymap: SavedKeymap[] = []
+
+  getKeymap(): Promise<CommandResult<SavedKeymap>> {
+    return Promise.resolve({ ok: true, data: structuredClone(this.keymap) })
+  }
+
+  setKeymap(next: SavedKeymap): Promise<CommandResult<SavedKeymap>> {
+    this.savedKeymap.push(structuredClone(next))
+    const error = this.failures.shift()
+    if (error !== undefined) return Promise.resolve({ ok: false, error })
+    this.keymap = structuredClone(next)
+    return this.getKeymap()
   }
 }

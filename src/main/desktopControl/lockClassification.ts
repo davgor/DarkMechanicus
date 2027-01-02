@@ -242,6 +242,8 @@ export const LOCK_CLASSIFICATION: Readonly<Record<string, LockRule>> = {
   'settings:setNotifications': OPEN,
   'settings:getAppearance': OPEN,
   'settings:setAppearance': OPEN,
+  'settings:getKeymap': OPEN,
+  'settings:setKeymap': OPEN,
 
   'sourceCheckout:get': OPEN,
   'sourceCheckout:pick': OPEN,

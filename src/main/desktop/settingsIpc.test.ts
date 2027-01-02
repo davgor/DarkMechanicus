@@ -1,6 +1,6 @@
 /**
- * The `settings:*` channels: exactly four (`*Notifications`, `*Appearance`), all registered through the sender guard,
- * each forwarding only its payload to the real settings store on a temp app database and answering `{ ok, data }` or
+ * The `settings:*` channels: exactly six (`*Notifications`, `*Appearance`, `*Keymap`), all registered through the
+ * sender guard, each forwarding only its payload to the real settings store on a temp app database and answering `{ ok, data }` or
  * `{ ok: false, error }`, so a declined confirmation reaches the renderer as `cancelled` and a refused shape as
  * `invalid_input`. An untrusted sender never reaches the store.
  */
@@ -13,6 +13,7 @@ import type { Db } from '../../core/db/database'
 import type { CommandResult } from '../../shared/desktop/api'
 import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from '../../shared/desktop/notificationSettings'
 import { DEFAULT_APPEARANCE_SETTINGS } from '../../shared/desktop/appearanceSettings'
+import { keyChord } from '../../shared/keyboard/chords'
 import { guardIpc } from '../ipcGuard'
 import { confirmUnlessLocked } from '../desktopControl/lockClassification'
 import { openAppDatabase } from './appDatabase'
@@ -24,7 +25,10 @@ const APP_URL = 'http://localhost:5173'
 const frame = (url: string, parent: object | null = null) => ({ url, parent, detached: false, isDestroyed: () => false })
 const TRUSTED = { sender: {}, senderFrame: frame(`${APP_URL}/`) } as unknown as IpcMainInvokeEvent
 const FOREIGN = { sender: {}, senderFrame: frame('https://example.com/') } as unknown as IpcMainInvokeEvent
-const CHANNELS = ['settings:getAppearance', 'settings:getNotifications', 'settings:setAppearance', 'settings:setNotifications']
+const CHANNELS = [
+  'settings:getAppearance', 'settings:getKeymap', 'settings:getNotifications',
+  'settings:setAppearance', 'settings:setKeymap', 'settings:setNotifications'
+]
 
 /** Arbitration off with one always-ask entry, so turning it on or removing the entry is a loosening change. */
 const RESTRICTIVE: NotificationSettings = {
@@ -76,7 +80,7 @@ function rig(options: { confirm?: boolean; settings?: AppSettings; locked?: () =
 }
 
 describe('settings IPC registration', () => {
-  it('registers exactly the four settings channels, each once, through the guard', () => {
+  it('registers exactly the six settings channels, each once, through the guard', () => {
     const { listeners, unguarded } = rig()
     expect([...listeners.keys()].sort()).toEqual(CHANNELS)
     expect(unguarded.sort()).toEqual(CHANNELS)
@@ -155,7 +159,9 @@ describe('settings IPC answers', () => {
       setNotifications: async () => { throw failure },
       onChange: () => () => {},
       appearance: () => { throw failure },
-      setAppearance: () => { throw failure }
+      setAppearance: () => { throw failure },
+      keymap: () => { throw failure },
+      setKeymap: () => { throw failure }
     }
     const { invoke, onUnexpectedError } = rig({ settings: broken })
     expect(await invoke('settings:getNotifications', TRUSTED)).toEqual({ ok: false, error: { code: 'internal', message: 'disk gone' } })
@@ -182,6 +188,28 @@ describe('settings IPC appearance', () => {
       expect(await invoke('settings:setAppearance', TRUSTED, next)).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
     }
     expect(settings.appearance()).toEqual(DEFAULT_APPEARANCE_SETTINGS)
+    expect(onUnexpectedError).not.toHaveBeenCalled()
+  })
+})
+
+describe('settings IPC keymap', () => {
+  const empty = { version: 1, commands: {} }
+
+  it('answers no overrides on a fresh database, then saves a keymap and answers it, never asking to confirm', async () => {
+    const { settings, confirm, invoke } = rig()
+    expect(await invoke('settings:getKeymap', TRUSTED)).toEqual({ ok: true, data: empty })
+    const next = { version: 1, commands: { 'commands.palette': [keyChord('J', { ctrl: true, alt: true })], 'help.shortcuts': null } }
+    expect(await invoke('settings:setKeymap', TRUSTED, next, empty)).toEqual({ ok: true, data: next })
+    expect(await invoke('settings:getKeymap', TRUSTED)).toEqual({ ok: true, data: next })
+    expect(settings.keymap()).toEqual(next)
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('refuses a chord without a modifier as invalid_input with the reason and keeps the keymap', async () => {
+    const { settings, invoke, onUnexpectedError } = rig()
+    const result = await invoke('settings:setKeymap', TRUSTED, { version: 1, commands: { 'commands.palette': [keyChord('F5')] } })
+    expect(result).toEqual({ ok: false, error: { code: 'invalid_input', message: 'F5 needs a modifier key (⌘, Ctrl or Alt).' } })
+    expect(settings.keymap()).toEqual(empty)
     expect(onUnexpectedError).not.toHaveBeenCalled()
   })
 })
