@@ -9,6 +9,7 @@ import { pendingPromptSchema, type AgentChatAnswer, type AgentTodoPhase, type Ch
 import type { ChatItem } from '../../shared/agents/chat'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
 import type { AgentChatLaunchSpec } from './agentChatLaunch'
+import { approvalRequest, fieldLines } from './approvalRequest'
 
 type Payload<T> = T extends unknown ? Omit<T, 'folder' | 'chatId'> : never
 export type CodexProtocolEvent = Payload<ChatEvent>
@@ -49,6 +50,8 @@ export type CodexProtocolState = {
   streams: Map<string, Stream>
   tools: Map<string, Tool>
   outputs: Map<string, string>
+  /** The whole changes of a running `fileChange` item, by its id: its approval names only the item. */
+  changes: Map<string, JsonObject[]>
   pending: Map<string, HeldPrompt>
   sequence: number
   skipped: number
@@ -83,7 +86,7 @@ export function createCodexProtocolState(idNamespace = ''): CodexProtocolState {
   return { namespace: idNamespace, nextId: 1, sent: new Map(), thread: {}, ready: false, threadId: null, turnId: null,
     turnActive: false, turnFailed: false, stopPending: false, overrides: {}, models: { done: 0, data: [], error: null, pages: null },
     queue: [], streams: new Map(), tools: new Map(),
-    outputs: new Map(), pending: new Map(), sequence: 0, skipped: 0 }
+    outputs: new Map(), changes: new Map(), pending: new Map(), sequence: 0, skipped: 0 }
 }
 
 function object(value: unknown): JsonObject | null {
@@ -166,7 +169,10 @@ function commandTool(context: Reduction, source: JsonObject, status: Tool['statu
 }
 /** One tool card per changed file, named as the Changes card reads them (`write` adds a file, `edit` changes one). */
 function fileTools(context: Reduction, source: JsonObject, status: Tool['status']): void {
-  objects(source.changes).forEach((change, index) => {
+  const changes = objects(source.changes)
+  if (status === 'running') context.state.changes.set(string(source.id), changes)
+  else context.state.changes.delete(string(source.id))
+  changes.forEach((change, index) => {
     const kind = string(object(change.kind)?.type), movePath = string(object(change.kind)?.move_path)
     upsert(context, { id: index ? `${string(source.id)}:${index}` : string(source.id), name: kind === 'add' ? 'write' : 'edit', status,
       input: summaryInput({ path: string(change.path), kind, ...(movePath ? { movePath } : {}), diff: string(change.diff) }), resultSummary: null })
@@ -248,6 +254,7 @@ function cancelTurnWork(context: Reduction): void {
   const { state } = context
   for (const tool of state.tools.values()) if (tool.status === 'running') upsert(context, { ...tool, status: 'cancelled' })
   state.outputs.clear()
+  state.changes.clear()
   if (!state.pending.size) return
   state.pending.clear()
   context.events.push({ type: 'pending', prompt: null })
@@ -323,27 +330,36 @@ function hold(context: Reduction, held: HeldPrompt, category: Category): void {
 function approvalOptions(allowChat: boolean): Extract<PendingPrompt, { kind: 'approval' }>['options'] {
   return [{ id: 'allow_once', label: 'Allow' }, ...(allowChat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
 }
+/** What a request carries besides what it asks for: ids, times, its reason (shown as the detail) and what other answers would do. */
+const NOT_ASKED = new Set(['threadId', 'turnId', 'itemId', 'approvalId', 'startedAtMs', 'kind', 'reason', 'commandActions', 'availableDecisions',
+  'proposedExecpolicyAmendment', 'proposedNetworkPolicyAmendments'])
+/** Every other field of the request, so one Codex adds later is shown too. */
+function askedFields(params: JsonObject): JsonObject {
+  return Object.fromEntries(Object.entries(params).filter(([key, value]) => value !== null && value !== '' && !NOT_ASKED.has(key)))
+}
 /** `humanCommand` takes only accept, decline and cancel: no Allow for this chat. */
 function commandApproval(context: Reduction, id: RequestId, params: JsonObject): void {
   const command = string(params.command) || objects(params.commandActions).map(action => string(action.command)).join('\n')
   const input = summaryInput({ command, cwd: string(params.cwd) })
   hold(context, { requestId: id, kind: 'decision', params, secretIds: [], prompt: { ...promptBase(context, id, params), kind: 'approval',
-    title: 'Run a command', detail: [string(params.reason), string(input.command)].filter(Boolean).join('\n'),
+    title: 'Run a command', detail: string(params.reason), request: approvalRequest('command', fieldLines({ ...(command ? { command } : {}), ...askedFields(params) })),
     tool: { name: 'shell', input }, options: approvalOptions(params.kind !== 'humanCommand') } }, 'command')
 }
 /** The request carries no paths (observation 5): they come from the `fileChange` item it names. */
 function fileApproval(context: Reduction, id: RequestId, params: JsonObject): void {
   const itemId = string(params.itemId)
+  const changes = context.state.changes.get(itemId) ?? []
+  const text = [askedFields(params), ...changes.map(change => ({ path: change.path, ...object(change.kind), diff: change.diff }))].map(fieldLines).filter(Boolean).join('\n\n')
   const paths = [...context.state.tools.values()].filter(tool => tool.id === itemId || tool.id.startsWith(`${itemId}:`)).map(tool => string(tool.input.path))
   hold(context, { requestId: id, kind: 'decision', params, secretIds: [], prompt: { ...promptBase(context, id, params), kind: 'approval',
-    title: 'Change files', detail: [string(params.reason), ...paths].filter(Boolean).join('\n'),
+    title: 'Change files', detail: string(params.reason), request: approvalRequest('file_edit', changes.length ? text : [text, 'Codex did not say which files.'].filter(Boolean).join('\n')),
     tool: { name: 'apply_patch', input: { paths } }, options: approvalOptions(true) } }, 'file_edit')
 }
 /** Its reply is a permission grant, not a decision (`PermissionsRequestApprovalResponse`). */
 function permissionsApproval(context: Reduction, id: RequestId, params: JsonObject): void {
   const permissions = object(params.permissions) ?? {}
   hold(context, { requestId: id, kind: 'permissions', params, secretIds: [], prompt: { ...promptBase(context, id, params), kind: 'approval',
-    title: 'Grant more permissions', detail: string(params.reason), tool: { name: 'request_permissions', input: summaryInput(permissions) },
+    title: 'Grant more permissions', detail: string(params.reason), request: approvalRequest('permissions', fieldLines(askedFields(params))), tool: { name: 'request_permissions', input: summaryInput(permissions) },
     options: approvalOptions(true) } }, 'other')
 }
 function questionOptions(question: JsonObject): { id: string; label: string; description?: string }[] {

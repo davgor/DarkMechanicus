@@ -152,7 +152,7 @@ export const agentChatScenarios: Record<ScenarioName, { snapshot: AgentChatSnaps
   },
   approval: {
     snapshot: { ...empty, items: conversation, pending: {
-      id: 'approval', kind: 'approval', title: 'Run tests?', detail: 'Run the targeted chat tests.', threadId: null, callsign: null,
+      id: 'approval', kind: 'approval', title: 'Run tests?', detail: 'Run the targeted chat tests.', request: { kind: 'other', outsideSandbox: false, text: 'Run tests?', missing: 0 }, threadId: null, callsign: null,
       attributed: false,
       arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }]
     } },

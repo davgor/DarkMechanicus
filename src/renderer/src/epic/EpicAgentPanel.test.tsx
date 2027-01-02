@@ -1088,7 +1088,7 @@ function summonedBackend(items: ChatItem[] = summoned): FakeBackend {
 function waitingBackend(): FakeBackend {
   const backend = summonedBackend()
   const read = backend.agentChat.snapshot.bind(backend.agentChat)
-  const approval: PendingPrompt = { id: 'approval-9', kind: 'approval', title: 'Run npm test?', detail: '', threadId: null, callsign: null, attributed: false,
+  const approval: PendingPrompt = { id: 'approval-9', kind: 'approval', title: 'Run npm test?', detail: '', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, threadId: null, callsign: null, attributed: false,
     arbitration: { state: 'off', reason: null }, tool: { name: 'Bash', input: { command: 'npm test' } },
     options: [{ id: 'allow_once', label: 'Allow' }, { id: 'deny', label: 'Deny' }] }
   backend.agentChat.snapshot = async (request) => {
@@ -1147,7 +1147,7 @@ describe('EpicAgentPanel: a summoned agent’s prompt (DM-1235)', () => {
     const backend = waitingBackend()
     const { stage, node } = await summonedNode(backend)
     expect(await within(node).findByRole('button', { name: 'Acolyte:DM-9 needs you' })).toBeTruthy()
-    const card = await within(stage).findByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run: npm test' })
+    const card = await within(stage).findByRole('alertdialog', { name: 'Acolyte:DM-9 wants to run a command' })
     expect(within(stage).getByRole('region', { name: 'Magos chat' })).toBeTruthy()
     fireEvent.click(within(card).getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(backend.agentChat.callsOf('answer')).toHaveLength(1))

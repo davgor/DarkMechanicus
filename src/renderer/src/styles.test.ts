@@ -452,6 +452,17 @@ describe('the chat composer card', () => {
   })
 })
 
+describe('the docked approval card', () => {
+  it('keeps room to read the request whatever else is docked: the transcript yields, then the column scrolls', () => {
+    const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
+    // 24 px padding, 2 px border, the heading, two gaps, 60 px (three lines) of the request and a 36 px answer row.
+    expect(parseFloat(prompt.get('.agent-prompt.agent-prompt-approval')?.['min-height'] ?? '')).toBeGreaterThanOrEqual(160)
+    expect(prompt.get('.agent-prompt > .agent-prompt-body')).toMatchObject({ 'min-height': '0', overflow: 'auto' })
+    expect(prompt.get('.agent-chat-main:has(> .agent-prompt-approval)')?.['--agent-transcript-min']).toBe('44px')
+    expect(prompt.get('.agent-chat-main:has(> .agent-prompt-approval):not(:has(.model-picker-menu))')?.['overflow-y']).toBe('auto')
+  })
+})
+
 describe('the docked multi-select card beside the transcript', () => {
   const prompt = rulesOf(SHEETS['./agentChat/pendingPrompt.css'] ?? '')
 

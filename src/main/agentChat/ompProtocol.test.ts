@@ -187,7 +187,7 @@ describe('OMP prompts and security', () => {
     const h = initialized()
     h.feed({ type: 'subagent_lifecycle', payload: { id: 'worker', agent: 'task', status: 'running' } })
     h.feed({ type: 'extension_ui_request', id: 'ui', method: 'select', title: 'Approve?', options: ['Approve Once', 'Approve permanently', 'Approve bash for this session', 'Deny'], tool: { name: 'bash', input: {} }, parentId: 'worker' })
-    expect(h.state.pending[0].prompt).toEqual({ id: 'ui', title: 'Approve?', detail: '', threadId: null, callsign: null, arbitration: { state: 'off', reason: null }, attributed: false, kind: 'approval', options: [{ id: 'allow_once', label: 'Approve Once' }, { id: 'allow_chat', label: 'Approve bash for this session' }, { id: 'deny', label: 'Deny' }] })
+    expect(h.state.pending[0].prompt).toEqual({ id: 'ui', title: 'Approve?', detail: '', request: { kind: 'other', outsideSandbox: false, text: 'Approve?', missing: 0 }, threadId: null, callsign: null, arbitration: { state: 'off', reason: null }, attributed: false, kind: 'approval', options: [{ id: 'allow_once', label: 'Approve Once' }, { id: 'allow_chat', label: 'Approve bash for this session' }, { id: 'deny', label: 'Deny' }] })
     expect(h.send({ type: 'answer', id: 'answer', promptId: 'ui', optionId: 'permanent' })).toEqual([])
   })
   it('answers multiple ask questions at once, in their original order', () => {

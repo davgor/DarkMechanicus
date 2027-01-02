@@ -420,7 +420,7 @@ describe('seededAgents', () => {
   it('connects the omp and antigravity fakes, never claude, for --agent antigravity (DM-1413)', () => {
     expect(seededAgents(shims, 'antigravity')).toEqual([
       { kind: 'omp', executablePath: shims.omp, version: '18.16.0' },
-      { kind: 'antigravity', executablePath: shims.antigravity, version: '1.5.25' }
+      { kind: 'antigravity', executablePath: shims.antigravity, version: '1.6.7' }
     ])
   })
 })

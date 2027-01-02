@@ -283,13 +283,16 @@ const GLASS_STAGE_CHECKS = [
  * question with both its defaults at 1024x768.
  */
 export const TRANSCRIPT_MIN_PX = 128
+/** The same beside an approval card (pendingPrompt.css), which takes more room so its whole request can be read (DM-1414). */
+export const APPROVAL_TRANSCRIPT_MIN_PX = 44
+const transcriptMinOf = (o) => o.dockedCard?.kind === 'approval' ? APPROVAL_TRANSCRIPT_MIN_PX : TRANSCRIPT_MIN_PX
 /**
- * A docked question or approval card (DM-1064): the transcript beside it keeps `TRANSCRIPT_MIN_PX` (and declares that
+ * A docked question or approval card (DM-1064): the transcript beside it keeps its minimum (and declares that
  * minimum), and the card's answer, its Submit or every approval button, shows inside the card and the window.
  */
 const DOCKED_CARD_CHECKS = [
-  [`the transcript keeps at least its ${TRANSCRIPT_MIN_PX} px minimum beside the docked card`, (o) => o.dockedCard?.transcriptMin === TRANSCRIPT_MIN_PX
-    && o.dockedCard.transcriptHeight >= TRANSCRIPT_MIN_PX, (o) => JSON.stringify(o.dockedCard)],
+  ['the transcript keeps at least its minimum beside the docked card', (o) => o.dockedCard?.transcriptMin === transcriptMinOf(o)
+    && o.dockedCard.transcriptHeight >= transcriptMinOf(o), (o) => JSON.stringify(o.dockedCard)],
   ['Submit in view', (o) => o.dockedCard?.submitInView === true, (o) => JSON.stringify(o.dockedCard)]
 ]
 /** The least share of a dooder's box (the lead or a sub-agent) no opaque card or pane may cover in an Antics capture. */
@@ -872,7 +875,7 @@ const STATE_CHECKS = {
     ...ROLE_CARD_CHECKS
   ],
   'agent-tool': [['the tree lists Magos and the subagent Acolyte:DM-785', (o) => rowNamed(o, 'Magos') && rowNamed(o, 'Acolyte:DM-785')]],
-  'agent-approval': [['a docked card heading', (o) => matches(o.cardHeading, /wants to run/)]],
+  'agent-approval': [['a docked card heading', (o) => matches(o.cardHeading, /wants your approval/)]],
   'agent-worker': [['Acolyte:DM-2 is selected', (o) => rowNamed(o, 'Acolyte:DM-2')?.selected === true]],
   'agent-legacy-thread': [
     ['the legacy parent Servitor-2 is selected beside its nested Servitor-3 and the stamped Servitor-1, each named once',
@@ -901,7 +904,7 @@ const STATE_CHECKS = {
     ['Inquisitor:DM-2 is selected', (o) => rowNamed(o, 'Inquisitor:DM-2')?.selected === true]
   ],
   'chat-watch-only': [
-    ['the read-only prompt heading shows', (o) => matches(o.cardHeading, /wants to run/)],
+    ['the read-only prompt heading shows', (o) => matches(o.cardHeading, /wants your approval/)],
     ['no composer', (o) => o.composerHeights?.idle === null && o.composerHeights?.busy === null, (o) => JSON.stringify(o.composerHeights)]
   ],
   'chat-rail-collapsed': [
@@ -928,7 +931,8 @@ const STATE_CHECKS = {
   'agent-stalled': [['the activity line reads No activity for 31s', (o) => matches(o.activityLine, /^No activity for 31s(?!\d)/)]],
   'agent-changes': [['the Changes header lists 2 files', (o) => o.changesHeader === 'Changes · 2 files']],
   'agent-approval-named': [
-    ['the card is headed Acolyte:DM-442 wants to run: npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run: npm test'],
+    ['the card is headed Acolyte:DM-442 wants to run a command and holds npm test', (o) => o.cardHeading === 'Acolyte:DM-442 wants to run a command'
+      && matches(o.cardRequest, /npm test/), (o) => JSON.stringify([o.cardHeading, o.cardRequest])],
     ['the card says The Magos asks you', (o) => matches(o.cardArbitration, /^The Magos asks you: \S/)]
   ],
   // The Magos's folder chat runs an Acolyte, an Inquisitor and a Servitor; the epic Magos's chat has no sub-agent, so
@@ -968,7 +972,7 @@ const STATE_CHECKS = {
     ...GLASS_STAGE_CHECKS,
     ['the Magos tab is selected and joined to the glass header', (o) => matches(o.agentTabs?.tabs?.find((tab) => tab.selected)?.name, /^Magos(?:,|$)/)
       && o.agentTabs.activeJoined === true, (o) => JSON.stringify(o.agentTabs)],
-    ['the docked approval card is frosted glass', (o) => matches(o.cardHeading, /wants to run/) && frosted(o.glass?.card),
+    ['the docked approval card is frosted glass', (o) => matches(o.cardHeading, / wants /) && frosted(o.glass?.card),
       (o) => JSON.stringify(o.glass?.card)],
     ...DOCKED_CARD_CHECKS
   ],
@@ -1176,14 +1180,14 @@ const STATE_CHECKS = {
     ...CODEX_CHAT_CHECKS,
     ['the running shell card', (o) => JSON.stringify(o.codex?.tools) === JSON.stringify([codexShell('Running')]), (o) => JSON.stringify(o.codex?.tools)],
     [`the docked card asks to run ${CODEX_COMMAND} with Allow, Allow for this chat and Deny`,
-      (o) => o.cardHeading === `The agent wants to run: ${CODEX_COMMAND}`
+      (o) => o.cardHeading === 'The agent wants to run a command' && o.cardRequest?.includes(CODEX_COMMAND)
         && JSON.stringify(o.codex?.approvalButtons) === '["Allow","Allow for this chat","Deny"]',
-      (o) => JSON.stringify([o.cardHeading, o.codex?.approvalButtons])]
+      (o) => JSON.stringify([o.cardHeading, o.cardRequest, o.codex?.approvalButtons])]
   ],
   'summoned-agent-tree': [
     ['Acolyte:DM-9 is a node labelled Antigravity', (o) => rowNamed(o, 'Acolyte:DM-9') && JSON.stringify(o.summoned?.hostLabels) === '["Antigravity"]',
       (o) => JSON.stringify([o.treeRows?.map((row) => row.name), o.summoned?.hostLabels])],
-    ['the child’s approval is docked under its callsign, in the parent’s view', (o) => JSON.stringify(o.summoned?.cardHeadings) === '["Acolyte:DM-9 wants to run: npm run lint"]'
+    ['the child’s approval is docked under its callsign, in the parent’s view', (o) => JSON.stringify(o.summoned?.cardHeadings) === '["Acolyte:DM-9 wants to run a command"]'
       && o.summoned.openChat === false, (o) => JSON.stringify(o.summoned)],
     ['the node and the tree header show it needs you', (o) => matches(o.needsYouHeader, /^1 needs you/) && o.badgedRows === 1,
       (o) => JSON.stringify([o.needsYouHeader, o.badgedRows])]
@@ -1238,7 +1242,7 @@ const STATE_CHECKS = {
       && o.techmarine.tree.selected === true, (o) => JSON.stringify(o.techmarine?.tree)],
     ['the active Techmarine tab shows its icon and the role-colour mark', (o) => matches(o.techmarine?.tab?.name, /^Techmarine\b/)
       && o.techmarine.tab.active === true && iconAt16(o.techmarine.tab.icon) && o.techmarine.tab.marked === true, (o) => JSON.stringify(o.techmarine?.tab)],
-    ['the docked approval card is headed by the Techmarine', (o) => o.techmarine?.cardHeading === 'Techmarine wants to run: npm run typecheck',
+    ['the docked approval card is headed by the Techmarine', (o) => o.techmarine?.cardHeading === 'Techmarine wants to run a command',
       (o) => JSON.stringify(o.techmarine?.cardHeading)]
   ],
   'techmarine-gui': [

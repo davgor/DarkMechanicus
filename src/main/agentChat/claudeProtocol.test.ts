@@ -429,6 +429,18 @@ it.each(['dmg_', 'DMG_'])('masks a %s grant split at every character boundary', 
   expect(result.items).toEqual([{ kind: 'assistant_text', id: 'grant-chunks:0', at, text: '[grant token masked]' }])
 })
 
+it.each([
+  ['a command', 'Bash', { command: `echo ${'z'.repeat(5_000)} && rm -rf dist`, dangerouslyDisableSandbox: true }, { kind: 'command', outsideSandbox: true }],
+  ['a file change', 'Write', { file_path: '/w/a.ts', content: `${'z'.repeat(5_000)}end` }, { kind: 'file_edit', outsideSandbox: false }],
+  ['an MCP call', 'mcp__notes__deploy', { text: 'z'.repeat(5_000), target: 'production' }, { kind: 'mcp', outsideSandbox: false }],
+  ['another tool', 'WebFetch', { url: 'https://example.invalid' }, { kind: 'tool', outsideSandbox: false }]
+])('an approval of %s holds its whole input', (_case, tool_name, input, expected) => {
+  const pending = feed([approvalRequest('whole', 'unknown', { tool_name, input })]).events.find(event => event.type === 'pending')
+  expect(pending).toMatchObject({ prompt: { request: { ...expected, missing: 0 } } })
+  const { text } = (pending as unknown as { prompt: { request: { text: string } } }).prompt.request
+  for (const [key, value] of Object.entries(input)) expect(text.split('\n')).toContain(`${key}: ${JSON.stringify(value)}`)
+})
+
 it('keeps worker claim credentials on the private channel and attributes its answered approval', () => {
   const lines = fixture('worker_approval')
   const started = feed(lines.slice(0, 3))

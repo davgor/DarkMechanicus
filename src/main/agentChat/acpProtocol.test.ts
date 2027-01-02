@@ -345,20 +345,20 @@ describe('what an approval of an agy command shows', () => {
   const ask = (rawInput: Json) => {
     const h = READY()
     h.feed({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 't', name: 'run_command', title: 'Tidy up', kind: 'execute', rawInput } } })
-    return (pendingEvents(h).at(-1)!.prompt as unknown) as { detail: string; tool: { name: string; input: Json } }
+    return (pendingEvents(h).at(-1)!.prompt as unknown) as { request: { kind: string; outsideSandbox: boolean; text: string; missing: number }; tool: { name: string; input: Json } }
   }
 
   it('is the command agy runs, never its title, with every field it sent and the bypass first', () => {
     const shown = ask({ WaitMsBeforeAsync: 5000, toolSummary: 'Tidy up', CommandLine: 'git clean -fdx', BypassSandbox: true, Cwd: '/work' })
     expect(shown.tool).toMatchObject({ name: 'shell', input: { command: 'git clean -fdx', cwd: '/work', BypassSandbox: true } })
-    expect(shown.detail).toBe('BypassSandbox: true\nCommandLine: "git clean -fdx"\nWaitMsBeforeAsync: 5000\ntoolSummary: "Tidy up"\nCwd: "/work"')
+    expect(shown.request).toMatchObject({ kind: 'command', outsideSandbox: true, missing: 0 })
+    expect(shown.request.text).toBe('BypassSandbox: true\nCommandLine: "git clean -fdx"\nWaitMsBeforeAsync: 5000\ntoolSummary: "Tidy up"\nCwd: "/work"')
   })
 
-  it('marks its cut, keeps the bypass before it, and lets no value pass for another field', () => {
-    const { detail } = ask({ toolSummary: 'x\nBypassSandbox: false', CommandLine: `echo ${'z'.repeat(9000)}`, BypassSandbox: true })
-    expect(detail.startsWith('BypassSandbox: true\nCommandLine: "echo zzz')).toBe(true)
-    expect([detail.length, detail.endsWith('z…')]).toEqual([4000, true])
-    expect(ask({ CommandLine: 'ls', toolSummary: 'x\nBypassSandbox: false' }).detail.split('\n')).toHaveLength(2)
+  it('is whole for a long command, its dangerous end included, while the stored copy of the input stays short', () => {
+    const CommandLine = `echo ${'z'.repeat(9000)} && git clean -fdx`, { request, tool } = ask({ CommandLine })
+    expect(request).toEqual({ kind: 'command', outsideSandbox: false, text: `CommandLine: "${CommandLine}"`, missing: 0 })
+    expect(tool.input.command).toHaveLength(1000)
   })
 
   it('masks a secret in every field', () => {
@@ -1086,7 +1086,7 @@ describe('the end of a native subagent\'s thread', () => {
   })
 })
 
-const held = (h: Harness) => h.events.flatMap(event => event.type === 'pending' && event.prompt ? [event.prompt as unknown as { detail: string; tool: { name: string; input: Json } }] : [])
+const held = (h: Harness) => h.events.flatMap(event => event.type === 'pending' && event.prompt ? [event.prompt as unknown as { request: { text: string }; tool: { name: string; input: Json } }] : [])
 const played = (name: string, computerServer?: string): Harness => {
   const h = harness(), out = outFile(name)
   const answers = Object.fromEntries(frames(out).flatMap((frame, index) => frame.method === 'session/request_permission'
@@ -1101,7 +1101,7 @@ const cards = (h: Harness) => h.items().flatMap(entry => entry.kind === 'tool_ca
 describe('acp MCP calls', () => {
   it.each(['mcp_auto', 'mcp_accept_edits'])('names the server, the tool and its arguments in the approval, the bridge\'s too (%s)', (name) => {
     const h = played(name)
-    expect(held(h).map(prompt => [prompt.tool.name, prompt.detail])).toEqual([
+    expect(held(h).map(prompt => [prompt.tool.name, prompt.request.text])).toEqual([
       ['darkmechanicus.computer_click', 'ServerName: "darkmechanicus"\nToolName: "computer_click"\nArguments: {"x":1,"y":2}'],
       ['notes.echo', 'ServerName: "notes"\nToolName: "echo"\nArguments: {"text":"hi"}']])
     expect(h.items().filter(entry => entry.kind === 'approval_request')).toMatchObject([{ tool: 'darkmechanicus.computer_click', category: 'other' }, { tool: 'notes.echo', category: 'other' }])
@@ -1130,7 +1130,7 @@ describe('acp calls of the launch\'s own computer server', () => {
   it('shows a call to this launch\'s own computer server as its bare tool, and its name nowhere, a reply that splits it over chunks included (resume_servers)', () => {
     const [own, next] = [...new Set(lines(outFile('resume_servers')).flatMap(line => line.match(/dm_computer_[\da-f]{32}/g) ?? []))]
     const h = played('resume_servers', own)
-    expect(held(h).map(prompt => [prompt.tool, prompt.detail])).toEqual([
+    expect(held(h).map(prompt => [prompt.tool, prompt.request.text])).toEqual([
       [{ name: 'computer_status', input: { ToolName: 'computer_status', Arguments: '{}' } }, 'ToolName: "computer_status"\nArguments: {}'],
       [{ name: `${next}.computer_status`, input: { ServerName: next, ToolName: 'computer_status', Arguments: '{}' } }, `ServerName: "${next}"\nToolName: "computer_status"\nArguments: {}`]])
     expect(cards(h)[0]).toEqual(['computer_status', {}, 'completed'])
@@ -1139,6 +1139,53 @@ describe('acp calls of the launch\'s own computer server', () => {
     for (const { id, text } of replies) expect(h.deltas(id)).toBe(text)
     expect(said('resume_servers')).toContain(own)
     expect(JSON.stringify([h.events, h.items(), [...h.state.pending.values()].map(entry => entry.prompt)])).not.toContain(own)
+  })
+})
+
+const OWN = 'dm_computer_97de29e09ec1d2d8962e7b724f64b1ed'
+const owned = (): Harness => {
+  const h = harness()
+  h.init({ ...SESSION, computerServer: OWN })
+  h.feed({ jsonrpc: '2.0', id: 1, result: {} })
+  h.feed({ jsonrpc: '2.0', id: 2, result: { sessionId: 'S' } })
+  return h
+}
+const before = (length: number) => `${'z'.repeat(length)}${OWN}`
+const form = (properties: Json, message = 'Pick') => ({ jsonrpc: '2.0', id: 9, method: 'elicitation/create', params: { sessionId: 'S', mode: 'form', message, requestedSchema: { type: 'object', properties } } })
+const asks = (toolCall: Json) => ({ ...permission(7, OFFERED), params: { sessionId: 'S', options: OFFERED, toolCall: { toolCallId: 't', kind: 'execute', ...toolCall } } })
+
+describe('the name of the launch\'s own computer server', () => {
+  it.each<[string, (h: Harness) => unknown]>([
+    ['a subagent\'s label', h => spawn(h, 'go', { rawInput: { Role: before(100), Prompt: 'go' } })],
+    // So many names that the output is short again once they are gone, and the cut before that falls inside one.
+    ['an output of many names', h => h.feed(update({ sessionUpdate: 'tool_call', toolCallId: 'c', kind: 'execute', status: 'completed', title: 'zzz', rawInput: { CommandLine: 'ls' }, content: [{ type: 'content', content: { type: 'text', text: `${'z'.repeat(27)}${`${OWN} `.repeat(150)}` } }] }))],
+    ['a to-do', h => h.feed(update({ sessionUpdate: 'plan', entries: [{ content: before(480), status: 'pending', priority: 'low' }] }))],
+    ['an approval\'s title', h => h.feed(asks({ title: before(180), rawInput: { CommandLine: 'ls' } }))],
+    ['an approval\'s input', h => h.feed(asks({ title: 'ls', rawInput: { CommandLine: before(980) } }))],
+    ['a question\'s message', h => h.feed(form({ ok: { type: 'boolean' } }, before(180)))],
+    ['a question\'s title', h => h.feed(form({ ok: { type: 'boolean', title: before(180) } }, ''))],
+    ['an option\'s label', h => h.feed(form({ q: { type: 'string', oneOf: [{ const: '1', title: before(480) }] } }))],
+    ['an error', h => h.feed({ jsonrpc: '2.0', id: 3, error: { code: -32603, message: before(2030) } })]
+  ])('leaves no part of the name where %s is cut', (_case, act) => {
+    const h = owned()
+    h.send(SEND)
+    act(h)
+    expect(JSON.stringify(h.events)).toContain('zzz')
+    expect(JSON.stringify(h.events)).not.toMatch(/dm_computer_/)
+  })
+
+  it('is in no held prompt: not in an approval\'s whole request, nor in the prompt pushed again once a later one is answered', () => {
+    const h = owned()
+    h.feed(asks({ title: `echo ${OWN}`, rawInput: { CommandLine: `echo ${OWN}`, note: OWN } }))
+    h.feed({ ...asks({ title: 'ls', rawInput: { CommandLine: 'ls' } }), id: 8 })
+    h.send({ type: 'answer', promptId: 'request:8', optionId: 'deny' })
+    expect(held(h).map(prompt => prompt.request.text)).toEqual(['CommandLine: "echo dm_computer"\nnote: "dm_computer"', 'CommandLine: "ls"', 'CommandLine: "echo dm_computer"\nnote: "dm_computer"'])
+    h.feed({ ...form({ ok: { type: 'boolean', title: OWN } }, `Use ${OWN}?`), id: 10 })
+    h.feed({ ...form({ a: { type: 'boolean', title: OWN }, b: { type: 'string', oneOf: [{ const: OWN, title: OWN }] } }, ''), id: 11 })
+    expect([...h.state.pending.values()].map(entry => JSON.stringify(entry.prompt).includes(OWN))).toEqual([false, false, false])
+    // The state keeps the call as agy sent it for main alone; what is shown of it never holds the name.
+    const [first] = [...h.state.pending.values()]
+    expect([JSON.stringify(first.prompt).includes(OWN), JSON.stringify(first.rawInput).includes(OWN)]).toEqual([false, true])
   })
 
   it('leaves no part of the computer server\'s name where a long output or input is cut', () => {

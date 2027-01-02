@@ -1933,7 +1933,7 @@ it('takes one AttentionEvent notifier for both the prompt gate and the session m
     platform: process.platform, env: r.env, arbiterRoot: join(r.root, 'arbiter'), log
   })
   cleanups.unshift(async () => arbitration.dispose())
-  const prompt: PendingPrompt = { id: 'p1', kind: 'approval', title: 'Bash p1', detail: '', threadId: null, callsign: null, attributed: true,
+  const prompt: PendingPrompt = { id: 'p1', kind: 'approval', title: 'Bash p1', detail: '', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
     tool: { name: 'Bash', input: { command: 'npm test' } } }
   const ref = { folder: chat.folder, id: chat.id }

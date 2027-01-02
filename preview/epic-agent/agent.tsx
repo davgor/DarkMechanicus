@@ -400,7 +400,7 @@ function namedApproval(): AgentChatSnapshot {
     pending: {
       ...prompt, id: 'approval-442', title: 'Run npm test?', detail: 'Run the targeted tests for DM-442.', threadId: 'th-442', callsign: DM442,
       attributed: true, arbitration: { state: 'escalated', reason: 'npm test is on your always-ask list.' },
-      tool: { name: 'Bash', input: { command: 'npm test' } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm test' } }
     }
   }
 }
@@ -427,7 +427,7 @@ function summonedChild(): AgentChatSnapshot {
       { id: 'child-say', at: AT, kind: 'assistant_text', text: 'Starting with the renderer sources. The lint run needs your approval first.' }
     ],
     pending: { ...prompt, id: 'approval-dm9', title: 'Run npm run lint?', detail: 'Lint src/renderer for DM-9.', threadId: null, callsign: null,
-      tool: { name: 'Bash', input: { command: 'npm run lint' } } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm run lint"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm run lint' } } }
   }
 }
 
@@ -484,7 +484,7 @@ function techmarineApproval(): AgentChatSnapshot {
     pending: {
       ...prompt, id: 'approval-techmarine', title: 'Run the typecheck?', detail: 'Verify the get_ticket repair before review.', threadId: null,
       callsign: TECHMARINE_CALLSIGN, attributed: true, arbitration: { state: 'off', reason: null },
-      tool: { name: 'Bash', input: { command: 'npm run typecheck' } }
+      request: { kind: 'command', outsideSandbox: false, text: 'command: "npm run typecheck"', missing: 0 }, tool: { name: 'Bash', input: { command: 'npm run typecheck' } }
     }
   }
 }
@@ -645,7 +645,7 @@ function codexApproval(): AgentChatSnapshot {
     { id: `approval:${id}`, at: AT, kind: 'approval_request', requestId: id, category: 'command', tool: 'shell', summary: 'Run a command',
       input: { command: CODEX_COMMAND, cwd: CODEX_CWD } }
   ], {
-    id, kind: 'approval', title: 'Run a command', detail: CODEX_COMMAND, threadId: null, callsign: null, attributed: true,
+    id, kind: 'approval', title: 'Run a command', detail: '', request: { kind: 'command', outsideSandbox: false, text: `command: ${JSON.stringify(CODEX_COMMAND)}\ncwd: ${JSON.stringify(CODEX_CWD)}`, missing: 0 }, threadId: null, callsign: null, attributed: true,
     arbitration: { state: 'off', reason: null }, tool: { name: 'shell', input: { command: CODEX_COMMAND, cwd: CODEX_CWD } },
     options: [{ id: 'allow_once', label: 'Allow' }, { id: 'allow_chat', label: 'Allow for this chat' }, { id: 'deny', label: 'Deny' }]
   })
@@ -3860,6 +3860,7 @@ function observe(state: string, context: Seeded | null): Record<string, unknown>
     ...todoObservations(),
     changesHeader: text($('.acc-header')),
     cardHeading: text($('.agent-prompt h3')),
+    cardRequest: text($('.agent-prompt .agent-prompt-request')),
     cardArbitration: text($('.agent-prompt .agent-prompt-arbitration')),
     questionCard: questionObservations(), formCard: formObservations(), singleCard: singleObservations(), dockedCard: dockedCardObservations(),
     approvalRecord: text($('.chat-approval-card')),

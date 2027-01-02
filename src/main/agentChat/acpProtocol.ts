@@ -12,6 +12,7 @@ import { thinkingLevelSchema, type ChatItem, type ThinkingLevel } from '../../sh
 import { antigravityModelId, antigravityModelOptions, type ChatModelOption } from '../../shared/agents/models'
 import type { AgentId } from '../../shared/desktop/api'
 import { maskAgentChatSecretsDeep as mask } from '../../shared/agents/secretMask'
+import { approvalRequest, fieldLines, type ApprovalRequest } from './approvalRequest'
 import { liftToolImages, type ToolResultBlob, type TurnImage } from './toolResultImages'
 import { offloadedFileName, offloadSafeEnd, withoutOffload } from './offloadedImages'
 import { threadClaim, type ThreadClaimEvent } from './translatorEvents'
@@ -151,9 +152,9 @@ function objects(value: unknown): JsonObject[] {
   return Array.isArray(value) ? value.map(object).filter(entry => entry !== null) : []
 }
 function string(value: unknown): string { return typeof value === 'string' ? value : '' }
-/** Masked, and at most `limit` long; a cut ends in `…`. */
-function clip(value: string, limit: number): string {
-  const text = mask(value)
+/** Masked, without the computer server's name, and only then at most `limit` long; a cut ends in `…`. */
+function clip(state: AcpProtocolState, value: string, limit: number): string {
+  const text = withoutComputerServer(state, mask(value))
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 }
 function item(events: AcpProtocolEvent[], value: ChatItem): void { events.push({ type: 'item', item: mask(value) }) }
@@ -180,13 +181,13 @@ export function withoutComputerServer<T>({ session }: AcpProtocolState, value: T
   const text = JSON.stringify(value)
   return text.includes(name) ? JSON.parse(text.replaceAll(name, COMPUTER_SERVER_SHOWN)) as T : value
 }
-function summaryValue(key: string, value: unknown): JsonObject[string] {
+function summaryValue(state: AcpProtocolState, key: string, value: unknown): JsonObject[string] {
   if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value
   const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
-  return clip(text, key === 'path' || key === 'cwd' ? 4096 : 1000)
+  return clip(state, text, key === 'path' || key === 'cwd' ? 4096 : 1000)
 }
-function summaryInput(input: JsonObject): Tool['input'] {
-  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, summaryValue(key, value)])) as Tool['input']
+function summaryInput(state: AcpProtocolState, input: JsonObject): Tool['input'] {
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, summaryValue(state, key, value)])) as Tool['input']
 }
 
 // ---- Streams -------------------------------------------------------------------------------------------------
@@ -290,28 +291,26 @@ function shellShape(call: JsonObject, raw: JsonObject): { name: string; input: J
   const cwd = raw.cwd ?? raw.Cwd, command = string(raw.CommandLine) || string(raw.command) || string(call.title)
   return { name: 'shell', input: { command, ...(cwd ? { cwd } : {}), ...(raw.BypassSandbox ? { BypassSandbox: raw.BypassSandbox } : {}) } }
 }
+interface ApprovalShape { kind: ApprovalRequest['kind']; name: string; input: JsonObject; text: string; outsideSandbox: boolean }
 /**
- * What an approval shows: the tool, its input and every field agy sent, for the detail. An MCP call names its server, the
- * bridge's too, since a configured server can hold that name; only this launch's own computer server goes unnamed. The
- * arguments stay below `Arguments`, so none of them reads as the command.
+ * An MCP call names its server, the bridge's too, since a configured server can hold that name; only this launch's own
+ * computer server goes unnamed. The arguments stay below `Arguments`, so none of them reads as the command.
  */
-function approvalShape(call: JsonObject, state: AcpProtocolState): { name: string; input: JsonObject; fields: JsonObject } {
-  const raw = object(call.rawInput) ?? {}, mcp = mcpCall(raw)
-  if (mcp && mcp.server === state.session?.computerServer) {
-    const { ServerName: _call, ...input } = mcp.whole, { ServerName: _raw, ...fields } = raw
-    return { name: mcp.tool, input, fields }
-  }
-  if (mcp) return { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole, fields: raw }
-  const { name, input } = toolShape(call, state)
-  return { name, input: { ...raw, ...input }, fields: raw }
+function mcpApproval(raw: JsonObject, mcp: NonNullable<ReturnType<typeof mcpCall>>, own: boolean): ApprovalShape {
+  const { ServerName: _call, ...input } = mcp.whole, { ServerName: _raw, ...fields } = raw
+  const shown = own ? { name: mcp.tool, input, text: fieldLines(fields) } : { name: `${mcp.server}.${mcp.tool}`, input: mcp.whole, text: fieldLines(raw) }
+  return { kind: 'mcp', outsideSandbox: false, ...shown }
 }
-/** The fields a person must see before any cut: a sandbox bypass, then the command, or the server and its tool. */
-const DETAIL_FIRST = ['BypassSandbox', 'CommandLine', 'command', 'ServerName', 'ToolName']
-const DETAIL_LIMIT = 4000
-/** One line per input field, its value as JSON, so no value can pass for another field. */
-function approvalDetail(raw: JsonObject): string {
-  const keys = [...DETAIL_FIRST.filter(key => key in raw), ...Object.keys(raw).filter(key => !DETAIL_FIRST.includes(key))]
-  return clip(keys.map(key => `${key}: ${JSON.stringify(raw[key])}`).join('\n'), DETAIL_LIMIT)
+/** What an approval shows: the tool, its input, and as `text` every field agy sent. */
+function approvalShape(call: JsonObject, state: AcpProtocolState): ApprovalShape {
+  const raw = object(call.rawInput) ?? {}, mcp = mcpCall(raw)
+  if (mcp) return mcpApproval(raw, mcp, mcp.server === state.session?.computerServer)
+  const { name, input } = toolShape(call, state), asked = category(call, name)
+  // A call whose input names no command, or that has no input, says what it does in its title alone.
+  const told = name === 'shell' ? string(raw.CommandLine) || string(raw.command) : Object.keys(raw).length
+  const fields = told ? [raw] : [{ title: string(call.title) || name }, raw]
+  return { kind: asked === 'other' ? 'tool' : asked, name, input: { ...raw, ...input }, text: [...fields, ...diffs(call)].map(fieldLines).filter(Boolean).join('\n'),
+    outsideSandbox: name === 'shell' && Boolean(raw.BypassSandbox) }
 }
 function liftImages(context: Reduction, id: string, status: Tool['status'], merged: JsonObject): ReturnType<typeof liftToolImages> {
   const { state } = context
@@ -333,7 +332,7 @@ function toolCall(context: Reduction, update: JsonObject, created: boolean): voi
   const summary = [output.slice(0, OUTPUT_KEEP), ...images.notes].filter(Boolean).join('\n')
   const previous = state.toolItems.get(id)
   const next: Tool = { kind: 'tool_call', id: `${state.namespace}tool:${id}`, at: previous?.at ?? context.at, name, status,
-    input: summaryInput(input), resultSummary: summary ? clip(summary, OUTPUT_LIMIT) : null }
+    input: summaryInput(state, input), resultSummary: summary ? clip(state, summary, OUTPUT_LIMIT) : null }
   state.toolItems.set(id, mask(next))
   item(context.events, next)
   if (name === SUBAGENT_TOOL) subagent(context, { toolId: id, parentItemId: next.id, input: object(merged.rawInput) ?? {}, raw: object(update.rawInput), status })
@@ -352,9 +351,9 @@ function cancelRunningTools(context: Reduction): void {
 // ---- Native subagents (D2) -----------------------------------------------------------------------------------
 
 const SUBAGENT_TOOL = 'invoke_subagent'
-function subagentLabel(input: JsonObject): string {
+function subagentLabel(state: AcpProtocolState, input: JsonObject): string {
   const candidates = [input.Role, input.Prompt].map(value =>
-    [...mask(withoutOffload(string(value)))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
+    [...withoutComputerServer(state, mask(withoutOffload(string(value))))].filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127).join('').trim())
   return (candidates.find(value => value.length > 0) ?? 'Subagent').slice(0, 120)
 }
 /** `raw` is the update's unmasked input: a claim is read from it, since the stored copy has its tokens masked. */
@@ -364,7 +363,7 @@ interface Spawn { toolId: string; parentItemId: string; input: JsonObject; raw: 
  * agent ends: that it works until the turn ends (`endThreads`) is an inference. A prompt with zero or two tokens claims nothing.
  */
 function subagent(context: Reduction, { toolId, parentItemId, input, raw, status }: Spawn): void {
-  const { state } = context, id = `${state.namespace}thread:${toolId}`, label = subagentLabel(input)
+  const { state } = context, id = `${state.namespace}thread:${toolId}`, label = subagentLabel(state, input)
   const previous = state.threads.get(id) ?? { at: context.at, label: null, state: 'running' as const }
   const next: Thread = { kind: 'thread', id, at: previous.at, parentItemId, label, state: status === 'running' || status === 'completed' ? previous.state : 'failed' }
   if (previous.state !== next.state || previous.label !== label) {
@@ -392,7 +391,7 @@ function endThreads(context: Reduction, ended: 'done' | 'failed'): void {
 const PLAN_STATUS: Record<string, AgentTodoPhase['tasks'][number]['status']> = { pending: 'pending', in_progress: 'in_progress', completed: 'completed' }
 function plan(context: Reduction, update: JsonObject): void {
   const tasks = objects(update.entries).filter(entry => string(entry.content).trim()).slice(0, 100)
-    .map(entry => ({ id: null, content: clip(withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
+    .map(entry => ({ id: null, content: clip(context.state, withoutOffload(string(entry.content)), 500), status: PLAN_STATUS[string(entry.status)] ?? 'pending' }))
   context.events.push({ type: 'todos', threadId: null, phases: [{ name: '', tasks }] })
 }
 /** The `configOptions` of a session result or `config_option_update`: each one present replaces what the state knew. */
@@ -453,7 +452,7 @@ function hold(context: Reduction, held: HeldPrompt, { category, tool, input }: S
   if (context.state.pending.has(prompt.id)) return
   // The person reads what was said so far, held-back text too, before answering.
   closeStreams(context)
-  context.state.pending.set(prompt.id, { ...held, prompt: withoutComputerServer(context.state, mask(prompt)) })
+  context.state.pending.set(prompt.id, { ...held, prompt: mask(prompt) })
   item(context.events, { kind: 'approval_request', id: `approval:${prompt.id}`, at: context.at, requestId: prompt.id, category, tool, summary: prompt.title,
     ...(input ? { input: input as Tool['input'] } : {}), ...(prompt.kind === 'question' ? { question: true } : {}) })
   pendingEvent(context)
@@ -478,11 +477,11 @@ function permissionRequest(context: Reduction, id: RequestId, params: JsonObject
   const pick = (...kinds: string[]) => offered.filter(option => kinds.includes(string(option.kind))).map(option => string(option.optionId)).find(Boolean)
   const choices: HeldPrompt['choices'] = { allow_once: pick('allow_once'), allow_chat: pick('allow_always'), deny: pick('reject_once', 'reject_always') }
   if (!choices.allow_once) { unsupported(context, id, 'session/request_permission'); return }
-  const { name, input, fields } = withoutComputerServer(context.state, approvalShape(call, context.state)), shown = summaryInput(input)
+  const { kind, name, input, text, outsideSandbox } = withoutComputerServer(context.state, approvalShape(call, context.state)), shown = summaryInput(context.state, input)
   const options: Extract<PendingPrompt, { kind: 'approval' }>['options'] = [{ id: 'allow_once', label: 'Allow' },
     ...(choices.allow_chat ? [{ id: 'allow_chat' as const, label: 'Allow for this chat' }] : []), { id: 'deny', label: 'Deny' }]
-  const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(string(call.title) || name, 200),
-    detail: approvalDetail(mask(fields)), tool: { name, input: shown }, options }
+  const prompt: PendingPrompt = { ...promptBase(context, id, string(call.toolCallId)), kind: 'approval', title: clip(context.state, string(call.title) || name, 200),
+    request: approvalRequest(kind, text, outsideSandbox), tool: { name, input: shown }, options }
   hold(context, { requestId: id, prompt, choices, fields: [], rawInput: call.rawInput }, { category: category(call, name), tool: name, input: shown })
 }
 
@@ -506,18 +505,18 @@ function questionField(key: string, raw: unknown, required: boolean): QuestionFi
   const scalar = SCALARS[type]
   return scalar ? { key, title, type: scalar, values, labels, text: values.length ? 'none' : 'only', required } : null
 }
-function formOptions(field: QuestionField): { id: string; label: string }[] {
-  return field.values.map((_, index) => ({ id: `option_${index}`, label: clip(field.labels[index], 500) }))
+function formOptions(state: AcpProtocolState, field: QuestionField): { id: string; label: string }[] {
+  return field.values.map((_, index) => ({ id: `option_${index}`, label: clip(state, field.labels[index], 500) }))
 }
 function elicitationPrompt(context: Reduction, id: RequestId, params: JsonObject, fields: QuestionField[]): PendingPrompt | null {
-  const message = clip(string(params.message), 200)
+  const { state } = context, message = clip(state, string(params.message), 200)
   const base = { ...promptBase(context, id, string(params.toolCallId)), kind: 'question' as const }
   const [only] = fields
   const prompt = fields.length === 1
-    ? { ...base, title: message || clip(only.title, 200), options: [...formOptions(only), ...(only.text === 'none' ? [] : [{ id: 'text', label: only.values.length ? 'Other' : 'Answer' }])],
+    ? { ...base, title: message || clip(state, only.title, 200), options: [...formOptions(state, only), ...(only.text === 'none' ? [] : [{ id: 'text', label: only.values.length ? 'Other' : 'Answer' }])],
       ...(only.type === 'array' ? { multi: true } : {}) }
     : { ...base, title: message || `Answer ${fields.length} questions`, options: [], form: { fields: fields.map((field, index) => ({
-      id: `field_${index}`, title: clip(field.title, 2000), multi: field.type === 'array', options: formOptions(field), text: field.text, required: field.required })) } }
+      id: `field_${index}`, title: clip(state, field.title, 2000), multi: field.type === 'array', options: formOptions(state, field), text: field.text, required: field.required })) } }
   const parsed = pendingPromptSchema.safeParse(prompt)
   return parsed.success ? parsed.data : null
 }
@@ -619,12 +618,12 @@ function signedOut(context: Reduction, message: string): void {
   closeStreams(context)
   cancelRunningTools(context)
   dropPending(context)
-  if (state.agent) item(context.events, { kind: 'auth_required', id: nextItemId(context, 'auth'), at: context.at, agent: state.agent, message: clip(message, 2048), cutShort })
-  context.events.push({ type: 'status', status: 'signed_out', detail: clip(message, 2048) })
+  if (state.agent) item(context.events, { kind: 'auth_required', id: nextItemId(context, 'auth'), at: context.at, agent: state.agent, message: clip(state, message, 2048), cutShort })
+  context.events.push({ type: 'status', status: 'signed_out', detail: clip(state, message, 2048) })
 }
 function failStart(context: Reduction, message: string): void {
   errorItem(context, message)
-  context.events.push({ type: 'status', status: 'failed', detail: clip(message, 2048) })
+  context.events.push({ type: 'status', status: 'failed', detail: clip(context.state, message, 2048) })
 }
 function sessionReady(context: Reduction, result: JsonObject): void {
   const { state } = context
@@ -653,7 +652,7 @@ function promptDone(context: Reduction, result: JsonObject): void {
   nextTurn(context)
 }
 function requestFailed(context: Reduction, method: string, error: JsonObject): void {
-  const { state } = context, message = clip(withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
+  const { state } = context, message = clip(state, withoutOffload(string(error.message)) || 'Antigravity reported an error.', 2048)
   if (error.code === AUTH_REQUIRED) { signedOut(context, message); return }
   if (method === 'session/resume' && error.code === -32603 && message.startsWith(MISSING_SESSION)) {
     item(context.events, { kind: 'context_reset', id: nextItemId(context, 'context_reset'), at: context.at, reason: 'session_lost', message: ACP_SESSION_LOST_MESSAGE })

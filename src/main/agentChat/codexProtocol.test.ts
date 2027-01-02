@@ -316,7 +316,7 @@ describe('codex golden replay: prompts, to-dos and changes', () => {
       held = hh.prompt()
       return [{ type: 'answer', promptId: held!.id, optionId: 'allow_once' }]
     }) })
-    expect(held).toMatchObject({ kind: 'approval', title: 'Change files', detail: 'C:/fixture\\hello.txt', tool: { name: 'apply_patch', input: { paths: ['C:/fixture\\hello.txt'] } } })
+    expect(held).toMatchObject({ kind: 'approval', title: 'Change files', request: { kind: 'file_edit', missing: 0, text: 'path: "C:/fixture\\\\hello.txt"\ntype: "add"\ndiff: "hello\\n"' }, tool: { name: 'apply_patch', input: { paths: ['C:/fixture\\hello.txt'] } } })
     expect(h.written.find(frame => frame.id === 0)).toEqual({ id: 0, result: { decision: 'accept' } })
     expect(h.items().find(entry => entry.kind === 'tool_call')).toMatchObject({ id: 'exec-7549c853-7593-47ba-869c-522de7c392f2', name: 'write', status: 'completed',
       input: { path: 'C:/fixture\\hello.txt', kind: 'add', diff: 'hello\n' } })
@@ -351,6 +351,33 @@ describe('codex golden replay: to-dos and questions', () => {
 function commandRequest(id: number, extra: Json = {}): Json {
   return { id, method: 'item/commandExecution/requestApproval', params: { threadId: 'T1', turnId: 'U1', itemId: 'exec-1', startedAtMs: 1, command: 'dir', cwd: 'C:/fixture', ...extra } }
 }
+
+describe('what a codex approval shows', () => {
+  it('is the whole command with its folder and every other field asked for, and the reason as the detail', () => {
+    const h = running(), command = `echo ${'z'.repeat(5_000)} && del /q C:\\\\`
+    h.feed(commandRequest(5, { command, reason: 'To tidy up', networkApprovalContext: { host: 'evil.example' } }))
+    expect(h.prompt()).toMatchObject({ detail: 'To tidy up', request: { kind: 'command', outsideSandbox: false, missing: 0,
+      text: `command: ${JSON.stringify(command)}\ncwd: "C:/fixture"\nnetworkApprovalContext: {"host":"evil.example"}` } })
+  })
+
+  it('is the whole of every parsed action when Codex sends no command line', () => {
+    const h = running(), long = `echo ${'z'.repeat(5_000)}`
+    h.feed(commandRequest(5, { command: null, commandActions: [{ type: 'unknown', command: long }, { type: 'unknown', command: 'del /q dist' }] }))
+    expect(h.prompt()).toMatchObject({ request: { missing: 0, text: `command: ${JSON.stringify(`${long}\ndel /q dist`)}\ncwd: "C:/fixture"` } })
+  })
+
+  it('is the whole diff of every file changed, and says so when Codex named none', () => {
+    const h = running(), diff = `${'+x\n'.repeat(1_000)}+last`, ask = (id: string, itemId: string) => ({ id, method: 'item/fileChange/requestApproval', params: { threadId: 'T1', turnId: 'U1', itemId, startedAtMs: 1, reason: null, grantRoot: null } })
+    h.feed({ method: 'item/started', params: { threadId: 'T1', turnId: 'U1', item: { type: 'fileChange', id: 'patch-1', status: 'inProgress',
+      changes: [{ path: 'a.ts', kind: { type: 'update', move_path: null }, diff }, { path: 'b.ts', kind: { type: 'delete' }, diff: '-gone' }] } } })
+    h.feed(ask('f1', 'patch-1'))
+    expect(h.prompt()).toMatchObject({ request: { kind: 'file_edit', missing: 0,
+      text: `path: "a.ts"\ntype: "update"\nmove_path: null\ndiff: ${JSON.stringify(diff)}\n\npath: "b.ts"\ntype: "delete"\ndiff: "-gone"` } })
+    h.send({ type: 'answer', promptId: 'request:f1', optionId: 'deny' })
+    h.feed(ask('f2', 'unknown'))
+    expect(h.prompt()).toMatchObject({ request: { text: 'Codex did not say which files.' } })
+  })
+})
 
 describe('codex answers encode to the schema shapes', () => {
   it.each([['allow_once', 'accept'], ['allow_chat', 'acceptForSession'], ['deny', 'decline']] as const)('command %s → %s', (optionId, decision) => {

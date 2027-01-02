@@ -27,12 +27,12 @@ observation, not a rule.
 
 | Id | Question | Decision | Recording |
 | --- | --- | --- | --- |
-| D1 | How questions arrive and are answered | `ask_question` sends `elicitation/create` in form mode: `q1` (`oneOf` with `const` "1", "2", "3" and the options as titles) and an optional free-text `q1_other`. Answer `{action: "accept", content: {q1: "3"}}`. When the client refuses the request, agy asks again as chat text and ends the turn. Both runs declared the elicitation capability, so a client without it is not recorded | `question`, `question_plain` |
+| D1 | How questions arrive and are answered | `ask_question` sends `elicitation/create` in form mode: `q1` (`oneOf` with `const` "1", "2", "3" and the options as titles) and an optional free-text `q1_other`. The recorded answer is `{action: "accept", content: {q1: "3", q1_other: "blue"}}`. When the client refuses the request, agy asks again as chat text and ends the turn. Both runs declared the elicitation capability, so a client without it is not recorded | `question`, `question_plain` |
 | D2 | What ACP shows of a native subagent | One `tool_call` named `invoke_subagent`, titled `Run invoke_subagent`, input `{Prompt, Role, TypeName}`. It completes as soon as the subagent has started. The subagent's own calls and permission requests arrive in the parent session with a `<uuid>:call_<n>` id; no frame ties that uuid to the spawn, and none says when the subagent ends | `subagent` |
 | D3 | A prompt during a running turn | agy answers the first prompt `end_turn` at once, without usage, keeps streaming its text, then answers the second prompt in the same stream. The app keeps queueing prompts itself. `session/cancel` ends the turn `cancelled` | `steer`, `cancel` |
 | D4 | Images | An image in a prompt is read. An image an MCP tool returns reaches the model, but the client gets only `[Resource offloaded to file:///…/media_0.png]` | `image_in`, `image_result` |
 | D5 | `usage_update` | `{used, size}` plus `_meta.antigravity.turnUsage {inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens}`; the prompt's answer carries the same numbers in `usage`. No cost | every turn |
-| D6 | Permission requests | Options are `allow` (`allow_once`) and `deny` (`reject_once`); no `allow_always` was offered. The request id is a string that agy counts up per process. See [What agy asks about](#what-agy-asks-about) | `approval_allow`, `approval_deny`, `mcp_*`, `auto_*` |
+| D6 | Permission requests | Options are `allow` (`allow_once`) and `deny` (`reject_once`); no `allow_always` was offered. The request id is a string. It counted up within one turn and started at `"1"` again in a new process; no recorded process asked in two turns, so whether it goes on counting over turns is not known. See [What agy asks about](#what-agy-asks-about) | `approval_allow`, `approval_deny`, `mcp_*`, `auto_*` |
 | D7 | File edits | `edit_file {Path, Target, Replacement}` and `write_file {Path, Content, Overwrite, ArtifactMetadata}`, kind `edit`; the completed update carries `{type: "diff", path, oldText, newText}` | `edit_file`, `plan` |
 | D8 | agy's own computer-use tools | **Not in the session's list.** Asked for every tool name, the model listed `run_command`, `manage_task`, `read_file`, `write_file`, `edit_file`, `update_steps`, `ask_question`, `search_web`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `schedule`, `run_workflow`, `swarm`. That is the model's own account: ACP sends no tool list a client could check. The binary still carries the `enable-agy-hub-cua-*` flag names, so the risk in `antigravity-desktop-backend.md` stands | `tool_list` |
 
@@ -92,8 +92,9 @@ it got `tool computer_status is not enabled for server …` as a failed call, wi
 
 ## What the translator does with it (`acpProtocol.ts`)
 
-- An approval names the server of every MCP call, `darkmechanicus` included, and the command from `CommandLine`. Its detail
-  lists every field agy sent, a sandbox bypass first, then the command or the server and tool; a cut is marked with `…`.
+- An approval names the server of every MCP call, `darkmechanicus` included, and the command from `CommandLine`. Its request
+  text holds every field agy sent, a sandbox bypass first, then the command or the server and tool. Only past 100,000
+  characters is it cut, and the card then says how many are missing.
   The one server left unnamed is the computer server of the launch itself: its calls show as the bare tool, and its random
   name reads `dm_computer` in everything shown or stored, since agy's model repeats server names in its replies.
 - A subagent is recognised by the call's `name`. Its thread runs until the turn ends, in whatever way, or the process exits.

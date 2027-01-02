@@ -193,7 +193,7 @@ const FAKE_OMP_VERSION = '18.16.0'
 /** What the fake's Codex persona prints for `--version` (`codex-cli 0.171.0-alpha.13.2`), as the app stores it. */
 const FAKE_CODEX_VERSION = '0.171.0-alpha.13.2'
 /** What the fake's Antigravity persona prints for `--version`, as the app stores it: the goldens' `agentInfo` version. */
-const FAKE_ANTIGRAVITY_VERSION = '1.5.25'
+const FAKE_ANTIGRAVITY_VERSION = '1.6.7'
 /** The agent kinds `--agent` takes; with `omp` only these steps run, with `codex` or `antigravity` only `ready` and that kind's own steps (see the header). */
 const AGENT_KINDS = ['claude', 'omp', 'codex', 'antigravity']
 const OMP_STEPS = ['ready', 'new-chat', 'quit']
@@ -2399,7 +2399,7 @@ async function liveTurnState(h, folder, chatId, text) {
   const allow = !!card && !!h.button(card, 'Allow')
   return {
     ok: true, ended: h.turnEnded(result.data, text).ok, status: result.data.status,
-    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, tool: pending.tool },
+    pending: pending === null ? null : { id: pending.id, kind: pending.kind, title: pending.title, detail: pending.detail, request: pending.request, tool: pending.tool },
     docked, allow, arbitrated: !!card?.querySelector('.agent-prompt-arbitration')
   }
 }
@@ -2415,7 +2415,8 @@ async function answerLiveTurn(session, signal, { chatId, text, shot }) {
   await waitFor(async () => {
     assertRunning(session)
     const state = await page(session, liveTurnState, session.folderPath, chatId, text)
-    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400) } }
+    session.lastProbe = { ...state, pending: state.pending && { ...state.pending, detail: maskLine(state.pending.detail, home, user, 400),
+      request: state.pending.request && { ...state.pending.request, text: maskLine(state.pending.request.text, home, user, 400) } } }
     if (dockedApproval(state, run.answered)) await answerApproval(session, signal, { state, run, chatId })
     return state.ended && state
   }, signal)
@@ -2452,7 +2453,7 @@ async function answerApproval(session, signal, { state, run, chatId }) {
   const button = allowedCommand(typeof command === 'string' ? command : null, allowlistContext(session, chatId)) ? 'Allow' : 'Deny'
   const clicked = await page(session, clickButton, 'section.agent-chat section.agent-prompt', button)
   if (!clicked.ok) throw new Error(`The approval's ${button} could not be clicked: ${JSON.stringify(clicked)}`)
-  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.detail, home, user, 400), docked: state.docked, answer: button })
+  run.approvals.push({ at: new Date().toISOString(), title: state.pending.title, command: maskLine(state.pending.request.text, home, user, 400), docked: state.docked, answer: button })
   mark(session, `approval ${button}`)
 }
 

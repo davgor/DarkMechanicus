@@ -15,7 +15,7 @@ import { browserScenarios, type BrowserScenarioName } from './__mocks__/browserS
 
 const ref = { folder: null, chatId: 'origin-chat' }
 const approval: PendingPrompt = {
-  id: 'approval', kind: 'approval', title: 'Run command', detail: '', threadId: null, attributed: false, callsign: null,
+  id: 'approval', kind: 'approval', title: 'Run command', detail: '', request: { kind: 'command', outsideSandbox: false, text: 'command: "npm test"', missing: 0 }, threadId: null, attributed: false, callsign: null,
   arbitration: { state: 'off', reason: null }, tool: { name: 'Bash', input: { command: 'npm test' } },
   options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }]
 }
@@ -174,7 +174,7 @@ it('keeps the card with a retry message when the answer cannot reach main at all
 it('docks below an agent approval card when both wait', async () => {
   await mount('browser-origin', approval)
   const cards = screen.getAllByRole('alertdialog')
-  expect(cards.map((node) => node.getAttribute('aria-label'))).toEqual(['The agent wants to run: npm test', 'https://api.github.com'])
+  expect(cards.map((node) => node.getAttribute('aria-label'))).toEqual(['The agent wants to run a command', 'https://api.github.com'])
 })
 
 it('shows no site card for a chat mounted without a browser', async () => {

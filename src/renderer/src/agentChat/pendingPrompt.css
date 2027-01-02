@@ -103,6 +103,40 @@
   margin-bottom: 0;
 }
 
+/*
+ * An approval must be read before it is allowed. Its card keeps room for its heading, three lines of the request and its
+ * answers, and only the request scrolls; the transcript beside it yields further than beside any other card. Where that
+ * is still too little (a low window, a to-do card, several agents' prompts) the column scrolls rather than squeeze a
+ * card, except under an open model or mode menu, which reaches above the column.
+ */
+.agent-prompt.agent-prompt-approval {
+  min-height: 164px;
+}
+
+.agent-chat-main:has(> .agent-prompt-approval) {
+  --agent-transcript-min: 44px;
+}
+
+.agent-chat-main:has(> .agent-prompt-approval):not(:has(.model-picker-menu)) {
+  overflow-y: auto;
+}
+
+.agent-prompt-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-prompt-request {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.agent-prompt-missing {
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .agent-prompt-tool,
 .agent-prompt-detail {
   color: var(--muted);

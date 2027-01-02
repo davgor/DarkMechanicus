@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { pendingPromptSchema, type PendingPrompt } from '../../shared/agents/agentChat'
+import { approvalRequest } from './approvalRequest'
 import type { FormFieldAnswer } from './pendingPrompts'
 import { maskAgentChatSecretsDeep } from '../../shared/agents/secretMask'
 
@@ -111,7 +112,9 @@ export function ompHoldPrompt(frame: ObjectValue, attributed: boolean): OmpHeldP
   const options = approval ?? (method === 'confirm' ? { yes: 'true', no: 'false' } : Object.fromEntries(offered.map((option, index) => [`option_${index}`, option])))
   const prompt = {
     id: safe(wireId), title: safe(string(frame.title)), detail: safe(string(frame.message)), threadId: null,
-    callsign: null, arbitration: { state: 'off' as const, reason: null }, attributed, ...promptChoices(approval, options, method)
+    callsign: null, arbitration: { state: 'off' as const, reason: null }, attributed, ...promptChoices(approval, options, method),
+    // OMP's approval has no structured call: its title is the whole of it.
+    ...(approval ? { request: approvalRequest('other', string(frame.title)) } : {})
   }
   // The choice builder only emits allow_once/allow_chat/deny for an approval.
   const held: OmpHeldPrompt = { wireId, method, secret: frame.secret === true, prompt: prompt as PendingPrompt, options, fields: questionFields(method, frame) }
