@@ -15,6 +15,7 @@
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps repair-restart
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps antics-cast,antics-poke,antics-hidden,antics-toggle,antics-cpu,antics-techmarine
  *   node scripts/e2e-agent-chat.mjs --out <dir> --agent codex --steps codex-new-chat,codex-stream,codex-approval,codex-question,codex-stop,codex-steer,codex-model,codex-toggle,codex-quit
+ *   node scripts/e2e-agent-chat.mjs --out <dir> --agent antigravity [--steps antigravity-chat,antigravity-terminal-toggle,antigravity-bridge,antigravity-mail,antigravity-wait,antigravity-transfer,antigravity-summon,antigravity-magos,antigravity-cult,antigravity-terminal-tools]
  *   node scripts/e2e-agent-chat.mjs --out <dir> --steps desktop-enable,desktop-drive,desktop-injected-esc,desktop-lock,desktop-stop,desktop-failclosed,desktop-overlay-lost,desktop-single-owner,desktop-untrack,desktop-quit,desktop-restart-off,desktop-crash
  *
  * `--agent` selects the kind the fixture folder's chats use (its default agent; `claude` when omitted, `omp` when a
@@ -36,6 +37,23 @@
  * native confirmation (the terminal exits, then a new app-server gets `thread/resume` on the same thread and answers a
  * turn), and `codex-quit` quits the app: every codex process ends within its quit bound. Each captures 1024x768 and
  * 1440x900.
+ *
+ * `--agent antigravity` (implied by an antigravity step, DM-1413) connects the fake agy (`fake-antigravity`) and the fake
+ * Skitarii, both signed in, and runs only `ready` and the antigravity steps (all of them without `--steps`), each phase
+ * under its own deadline. The fake agy keeps its sessions under the isolated home as agy does and logs every frame to
+ * `<out>/fake-controls.jsonl`; the fake Skitarii logs every prompt to `<out>/fake-prompts.jsonl`. A prompt ending in
+ * `[mcp <tool>] <arguments JSON>` has either fake call that tool, through the built chat bridge or the extension.
+ * `antigravity-chat` streams a reply, answers an approval and a question, stops a turn and switches model and mode;
+ * `antigravity-terminal-toggle` goes to agy's terminal and back on one session; `antigravity-bridge` calls `dm_call` and
+ * searches every log for a grant; `antigravity-mail` has an Antigravity Magos and a Skitarii Lexmechanic mail each other
+ * across an app restart that falls before either receipt, each message arriving once; `antigravity-wait` declares a human
+ * wait and gets one wake; `antigravity-transfer` moves a chat to Antigravity, back and again, one handoff per move on the
+ * resumed sessions; `antigravity-summon` summons an agent in each direction and closes the parent, which leaves no child
+ * process; `antigravity-magos` runs Start run, host registration, a claim and the summoned Acolyte; `antigravity-cult`
+ * founds, runs and concludes a cult; `antigravity-terminal-tools` calls the tools from agy's terminal. In these runs the
+ * wrapper answers native message boxes (`installSeams`: every box is logged, so the native box itself is not exercised),
+ * and with `antigravity-wait` the ten-minute wait lasts 3 s. On macOS the wrapper ends the app at Electron's `quit` event
+ * (`endAtQuit`) and the harness ends a helper that outlives it; each forced end is in the verdict's `forcedEnds`.
  *
  * The `polish-*` steps (the polished GUI chat: role picker, composer, Copy, multi-question forms, `Worked for`, untrack)
  * run only when named: `polish-picker` starts the chat the others drive, and `polish-untrack` seeds a second fixture
@@ -116,7 +134,7 @@
  * OMP pid, helper or overlay window 1 s after; a failure ends the step's own surviving pids). The fixture's state
  * record is kept as `<out>/desktop-fixture-state.json`.
  *
- * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics, codex and desktop ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
+ * Without `--steps` every step but the polish, image, coord, model, browser, repair, antics, codex, antigravity and desktop ones runs. Writes `<out>/verdict.json` ({steps: [{name, ok, ms, detail, startedAt, endedAt}], ok}), a
  * `<out>/e2e-<step>.png` per passed scenario step (size-checked), the main-process output and the fake agent's
  * invocation log; a failed step leaves `<out>/e2e-<step>-failed.png` and its detail carries the run's latest
  * wall-clock marks (quit asked, app exited, a restart launch, the no-resume window). The verdict is written even when
