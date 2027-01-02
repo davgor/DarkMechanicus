@@ -233,6 +233,11 @@ export const COMMAND_SCHEMAS = {
     waitId: z.uuid().optional().describe('Native human-wait delivery fence; supplied only by the waiting chat.')
   }),
   getHumanAnswer: z.strictObject({ questionId: z.uuid() }),
+  notifyHuman: z.strictObject({
+    title: z.string().trim().min(1).max(80),
+    body: z.string().trim().min(1).max(500),
+    key: z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/).optional().describe('A key is used once per 24 hours per repository, even if that notice was not delivered; a repeat answers duplicate.')
+  }),
   nameChat: nameChatArgsSchema,
   recoverTooling: toolingRecoveryInputSchema,
   browserStatus: BROWSER_ARGS.browser_status,

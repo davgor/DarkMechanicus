@@ -137,6 +137,7 @@ type RunChange =
   | 'failed'
   | 'taken_over'
   | 'revision_adopted'
+  | 'retries_exhausted'
 
 /** A change to the run itself. */
 interface RunChangeEntry extends EntryBase {
