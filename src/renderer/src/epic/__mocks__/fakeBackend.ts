@@ -28,6 +28,8 @@ import type {
   KnowledgeChooseResult,
   KnowledgeStatusView,
   McpConfigView,
+  TelegramOptions,
+  TelegramStatus,
   TrackedFolderView,
   YoloStatus
 } from '../../../../shared/desktop/api'
@@ -159,7 +161,10 @@ export function deliveryScenario(stage: 'draft' | 'run' | 'checkpoint'): Scenari
 
 export class FakeBackend implements DmApi {
   async setTelegramEnabled(_enabled: boolean) {}
-  async telegramStatus() { return { enabled: false, configured: false, paired: false, issue: '' } }
+  async telegramStatus(): Promise<TelegramStatus> {
+    return { enabled: false, configured: false, paired: false, issue: '', preview: 'masked', events: { blocking: true, agent: true } }
+  }
+  async setTelegramOptions(_options: TelegramOptions) {}
   async pairTelegram() { return 'pair-code' }
   /** Chat calls use the in-memory fake; tests can seed routes or replace it. */
   chats: ChatsApi

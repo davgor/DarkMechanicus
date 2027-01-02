@@ -86,6 +86,14 @@ describe('the lock classification inventory', () => {
     }
   })
 
+  it('refuses Telegram preview and category changes while locked, whether they tighten or loosen', () => {
+    for (const preview of ['generic', 'masked']) {
+      for (const on of [false, true]) {
+        expect(refusedWhileLocked('telegram:setOptions', [{ preview, events: { blocking: on, agent: on } }])).toBe(true)
+      }
+    }
+  })
+
   it('fails closed for a channel it does not classify, without reading inherited keys', () => {
     expect(refusedWhileLocked('test:unclassified', [])).toBe(true)
     expect(refusedWhileLocked('toString', [])).toBe(true)

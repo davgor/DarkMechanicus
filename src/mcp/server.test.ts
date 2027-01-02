@@ -27,6 +27,7 @@ type Kind = 'read' | 'idempotent' | 'write' | 'destructive'
 /** Every tool the server exposes, the command it adapts, and how it is annotated. */
 const TOOLS: Record<string, { method: CommandName; kind: Kind }> = {
   ask_human: { method: 'askHuman', kind: 'write' },
+  notify_human: { method: 'notifyHuman', kind: 'write' },
   get_human_answer: { method: 'getHumanAnswer', kind: 'read' },
   name_chat: { method: 'nameChat', kind: 'write' },
   browser_status: { method: 'browserStatus', kind: 'read' },
@@ -471,6 +472,7 @@ describe('server metadata', () => {
         'cannot approve',
         'task data',
         'add_comment',
+        'notify_human',
         'list_comments',
         'isError',
         'darkmechanicus-planner',

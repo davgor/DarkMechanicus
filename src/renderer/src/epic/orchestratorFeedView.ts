@@ -59,7 +59,8 @@ const RUN_CHANGES: Record<EntryOf<'run'>['change'], { label: string; tone: Tone 
   canceled: { label: 'Run canceled', tone: 'failed' },
   failed: { label: 'Run failed', tone: 'failed' },
   taken_over: { label: 'Run taken over', tone: 'attention' },
-  revision_adopted: { label: 'Revision adopted', tone: 'attention' }
+  revision_adopted: { label: 'Revision adopted', tone: 'attention' },
+  retries_exhausted: { label: 'Retries exhausted', tone: 'failed' }
 }
 
 function claimDetails(worker: EntryOf<'claim'>['worker']): FeedDetail[] {

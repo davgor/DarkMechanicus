@@ -264,8 +264,13 @@ describe('RUN_BODIES — what the run itself did', () => {
       'run.resumed',
       'run.revision_adopted',
       'run.started',
-      'run.taken_over'
+      'run.taken_over',
+      'ticket.retries_exhausted'
     ])
+  })
+
+  it('says which ticket used all its attempts', () => {
+    expect(runBody('ticket.retries_exhausted', { key: 'DM-9' })).toEqual({ kind: 'run', change: 'retries_exhausted', reason: 'DM-9 used all its attempts' })
   })
 
   it.each([
