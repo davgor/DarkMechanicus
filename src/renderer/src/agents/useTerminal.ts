@@ -13,10 +13,11 @@ import type { TerminalAttachment, TerminalExit, TerminalHandle, TerminalState } 
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { Scheduler } from '../app/scheduler'
 import type { TerminalColors } from '../../../shared/agents/terminalColors'
+import { useWindowChord } from '../keyboard/KeyboardProvider'
 import { LiveTerminalsContext, type LiveTerminals } from './liveTerminals'
 import { inputChunks } from './terminalInput'
 import { chatTerminalTheme, rootTokens, TERMINAL_FONT_TOKEN, terminalTheme, type TerminalTheme } from './terminalTheme'
-import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView } from './terminalView'
+import type { TerminalKit, TerminalPrivacy, TerminalSize, TerminalView, TerminalViewOptions } from './terminalView'
 import { useTerminalPrivacy } from './useTerminalPrivacy'
 
 /** How long the pane's size must hold still before the grid is fitted again and the PTY resized. */
@@ -84,6 +85,7 @@ interface ShowContext {
   theme?: TerminalTheme
   /** Whose details to cover from the first paint on. */
   privacy: TerminalPrivacy
+  windowChord: TerminalViewOptions['windowChord']
   onExit(exit: TerminalExit): void
   /** Called whenever the CLI prints something after the snapshot (not for the snapshot itself). */
   onActivity?(): void
@@ -134,9 +136,9 @@ function keepFitted(context: ShowContext, view: TerminalView): () => void {
  * it.
  */
 export function showTerminal(context: ShowContext): Shown {
-  const { element, terminal, snapshot, kit, theme, onExit, onActivity, onTitle } = context
+  const { element, terminal, snapshot, kit, theme, windowChord, onExit, onActivity, onTitle } = context
   const read = rootTokens(element.ownerDocument)
-  const view = kit.create(element, { theme: theme ?? terminalTheme(read), fontFamily: read(TERMINAL_FONT_TOKEN) })
+  const view = kit.create(element, { theme: theme ?? terminalTheme(read), fontFamily: read(TERMINAL_FONT_TOKEN), windowChord })
   const stopFitting = keepFitted(context, view)
   view.setPrivate(context.privacy)
   if (snapshot !== '') {
@@ -216,7 +218,7 @@ interface StartRequest {
   newSession: boolean
 }
 
-/** The latest Start again of the shown chat (a new object per click, so each one attaches once more), and the click. */
+/** The latest Start again of the shown chat (a new object per click, so each one attaches once more), whether it asked for a new session, and the click. */
 function useStartAgain(chatId: string): { start: StartRequest | null; newSession: boolean; startAgain: TerminalModel['startAgain'] } {
   const [start, setStart] = useState<StartRequest | null>(null)
   if (start !== null && start.chatId !== chatId) {
@@ -287,6 +289,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
   const [background, setBackground] = useState<string | null>(null)
   const { working, title, noteActivity, noteTitle, resetActivity } = useOutputActivity(scheduler, agent === 'omp')
   const { start, newSession, startAgain } = useStartAgain(chatId)
+  const windowChord = useWindowChord()
   useEffect(() => {
     let gone = false
     let shown: Shown | null = null
@@ -308,14 +311,12 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
           return
         }
         const { theme, background: frame } = paneTheme(element, agent, omp)
-        shown = showTerminal({ element, ...answer.show, kit, scheduler, theme, privacy: privacy.current, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
+        shown = showTerminal({ element, ...answer.show, kit, scheduler, theme, privacy: privacy.current, windowChord, onExit: (exit) => setPhase(exitPhase(exit)), onActivity: noteActivity, onTitle: noteTitle })
         view.current = shown.view
         setBackground(frame)
         setPhase(RUNNING)
       },
-      (error: unknown) => {
-        if (!gone) setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
-      }
+      (error: unknown) => void (gone || setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) }))
     )
     return () => {
       gone = true
@@ -324,7 +325,7 @@ export function useTerminal({ folder, chatId, agent, kit, scheduler }: UseTermin
       view.current = null
       owned?.close()
     }
-  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, noteActivity, noteTitle, resetActivity])
+  }, [folder, chatId, agent, kit, scheduler, live, privacy, start, newSession, windowChord, noteActivity, noteTitle, resetActivity])
   const focus = useCallback(() => view.current?.focus(), [])
   return { host, phase, background, working, title, focus, startAgain }
 }

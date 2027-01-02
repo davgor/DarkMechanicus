@@ -14,6 +14,8 @@ export interface TerminalSize {
 export interface TerminalViewOptions {
   theme: TerminalTheme
   fontFamily: string
+  /** Whether the app takes this key instead of the CLI; asked on every key, so it follows a rebinding. */
+  windowChord(event: KeyboardEvent): boolean
 }
 
 /** Whose details a terminal covers: nobody's (null), or every line while it is `unknown` whose they are. */

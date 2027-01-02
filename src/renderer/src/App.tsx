@@ -61,6 +61,7 @@ import { SidebarFooter } from './sidebar/SidebarFooter'
 import { SettingsView } from './settings/SettingsView'
 import { AppearanceProvider } from './settings/appearance'
 import { CultPage } from './cults/CultPage'
+import { KeyboardProvider, useCommand } from './keyboard/KeyboardProvider'
 import { UntrackDialog } from './sidebar/UntrackDialog'
 
 type EpicView = ComponentType<EpicWorkspaceProps>
@@ -604,6 +605,7 @@ function Shell({ scheduler, EpicView, terminalKit }: { scheduler: Scheduler; Epi
   const [provision, setProvision] = useState<{ world?: TrackedFolderView } | null>(null)
   const provisionRecovery = useRef<ForgeProvisionAttempt | null>(null)
   const { actions } = shell
+  useCommand('settings.open', actions.openSettings)
   return (
     <SignInContext.Provider value={signIn.open}>
       <AgentMailContext.Provider value={shell.mail}>
@@ -647,7 +649,9 @@ export function App({ scheduler = browserScheduler, EpicView = EpicWorkspace, te
         <GithubAccountProvider>
           <ViewMemoryContext.Provider value={viewMemory}>
             <AppearanceProvider>
-              <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+              <KeyboardProvider>
+                <Shell scheduler={scheduler} EpicView={EpicView} terminalKit={terminalKit} />
+              </KeyboardProvider>
             </AppearanceProvider>
           </ViewMemoryContext.Provider>
         </GithubAccountProvider>

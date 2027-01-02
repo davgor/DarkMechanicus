@@ -59,6 +59,11 @@ export class FakeTerminalView implements TerminalView {
     this.disposed = true
   }
 
+  /** Whether a key pressed in this terminal is left to the app, as the pane's `windowChord` answers it now. */
+  leavesToApp(init: KeyboardEventInit): boolean {
+    return this.options.windowChord(new KeyboardEvent('keydown', init))
+  }
+
   /** What the person typed or pasted. */
   type(data: string): void {
     for (const listener of this.inputs) listener(data)

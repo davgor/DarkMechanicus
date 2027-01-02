@@ -6,8 +6,10 @@
  *
  * A custom agent runs the system's own shell (zsh, or PowerShell on Windows) as a chat. The shell prints its home folder, an
  * email, a key and the user name; the terminal is captured with the mode on, after a click revealed the email, after
- * Esc, and with the mode off. Then a chat named with an email asks for an approval, and what the app handed the
- * system's notification is written to `observations.json`.
+ * Esc, on the alternate screen after a partial redraw (ten email lines, the screen cleared from row 6 down, four more),
+ * and with the mode off. Each image is read back: every cover must be one flat color in it, and the same cells must
+ * show letters once the mode is off. Then a chat named with an email asks for an approval, and what the app handed the
+ * system's notification is written to `observations.json`; the step fails if any notification still holds the email.
  *
  * `--show-notification` also lets the system draw the notification and captures the whole screen: use it only where the
  * screen shows nothing private, such as a CI runner. Without it nothing leaves the app's window. That step passes only
@@ -29,6 +31,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { inflateSync } from 'node:zlib'
 import { desktopLiveHarness as harness, replyAfter, runStep, turnEnded, waitFor } from './e2e-agent-chat.mjs'
 
 const run = promisify(execFile)
@@ -38,7 +41,8 @@ const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const WINDOW = { width: 1024, height: 648 }
 const AGENT_ID = 'cu_01k00000000000000000000000'
 const SHELL_CHAT = 'Shell'
-const EMAIL_CHAT = 'Fix sam@ex.com login'
+const EMAIL = 'sam@ex.com'
+const EMAIL_CHAT = `Fix ${EMAIL} login`
 /** What the system must show for that chat's approval with the mode on. */
 const SHOWN = { title: 'Fix [hidden email] login needs you', body: 'wants to run: Bash' }
 /** The screens taken on macOS after the notification was asked for: a banner stays about 5 s. */
@@ -50,6 +54,13 @@ const SHELL = WINDOWS
 const SHELL_LINES = WINDOWS
   ? ['Clear-Host; "home $HOME"; "mail you@example.com"', `"key ${KEY}"; "by sam"`]
   : ["PROMPT='> '; clear; echo home $HOME; echo mail you@example.com", `echo key ${KEY}; echo by sam`]
+/** The numbers of the email lines left on the alternate screen, from its first row down: 5 to 9 were cleared. */
+const REDRAWN = [0, 1, 2, 3, 4, 10, 11, 12, 13]
+/** Ten email lines on the alternate screen; then, as its own write, the screen cleared from row 6 down and four more. */
+const REDRAW = WINDOWS
+  ? '$e=[char]27; [Console]::Write("${e}[?1049h${e}[H"); 0..9 | % { "$_ mail${_}@ex.com" }; Start-Sleep 2; [Console]::Write("${e}[6;1H${e}[J"); 10..13 | % { "$_ mail${_}@ex.com" }'
+  : `printf '\\e[?1049h\\e[H'; for i in 0 1 2 3 4 5 6 7 8 9; do echo "$i mail$i@ex.com"; done; sleep 2; printf '\\e[6;1H\\e[J'; for i in 10 11 12 13; do echo "$i mail$i@ex.com"; done`
+const LEAVE = WINDOWS ? '[Console]::Write("$([char]27)[?1049l")' : `printf '\\e[?1049l'`
 
 /**
  * Run in main before the app's own code: the made-up account, and a record of the app's AppUserModelID (Windows) and of
@@ -132,6 +143,85 @@ async function shot(session, name) {
   return name
 }
 
+/** The PNG predictor of a byte from its left, upper and upper-left neighbors. */
+function paeth(left, up, corner) {
+  const toLeft = Math.abs(up - corner)
+  const toUp = Math.abs(left - corner)
+  const toCorner = Math.abs(left + up - 2 * corner)
+  if (toLeft <= toUp && toLeft <= toCorner) return left
+  return toUp <= toCorner ? up : corner
+}
+
+/** Undoes the row filters of a PNG's inflated data: each row is a filter byte and `stride` bytes. */
+function unfilter(raw, { height, stride, bytes }) {
+  const data = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    for (let x = 0; x < stride; x++) {
+      const at = y * stride + x
+      const left = x >= bytes ? data[at - bytes] : 0
+      const up = y > 0 ? data[at - stride] : 0
+      const corner = x >= bytes && y > 0 ? data[at - stride - bytes] : 0
+      data[at] = (raw[at + y + 1] + [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]) & 0xff
+    }
+  }
+  return data
+}
+
+/** The pixels of a PNG as Chromium writes one: 8 bits a channel, RGB or RGBA, not interlaced. */
+function decodePng(file) {
+  const png = readFileSync(file)
+  const header = { width: png.readUInt32BE(16), height: png.readUInt32BE(20), depth: png[24], color: png[25], interlace: png[28] }
+  if (header.depth !== 8 || ![2, 6].includes(header.color) || header.interlace !== 0) throw new Error(`${file}: a PNG this script cannot read: ${JSON.stringify(header)}`)
+  const parts = []
+  for (let at = 8; at < png.length; at += png.readUInt32BE(at) + 12) {
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)))
+  }
+  const bytes = header.color === 6 ? 4 : 3
+  const stride = header.width * bytes
+  return { width: header.width, bytes, stride, data: unfilter(inflateSync(Buffer.concat(parts)), { height: header.height, stride, bytes }) }
+}
+
+/** Whether the page rectangle is one color in the image, two pixels in from its edges: a cover, or empty cells. */
+function flat(image, scale, { x, y, width, height }) {
+  const [left, top, right, bottom] = [x * scale + 2, y * scale + 2, (x + width) * scale - 2, (y + height) * scale - 2].map(Math.round)
+  const first = top * image.stride + left * image.bytes
+  for (let row = top; row < bottom; row++) {
+    for (let column = left; column < right; column++) {
+      const at = row * image.stride + column * image.bytes
+      if ([0, 1, 2].some((channel) => Math.abs(image.data[at + channel] - image.data[first + channel]) > 8)) return false
+    }
+  }
+  return true
+}
+
+/** Fails unless each rectangle of the saved image is covered (one flat color) or, with `covered` false, shows letters. */
+function assertDrawn(session, name, rects, covered) {
+  const image = decodePng(join(session.out, name))
+  const wrong = rects.filter((rect) => flat(image, image.width / session.view.width, rect) !== covered)
+  if (wrong.length > 0) throw new Error(`${name}: ${wrong.length} of ${rects.length} places ${covered ? 'are not covered' : 'show no letters'}: ${JSON.stringify(wrong)}`)
+}
+
+function view(_h) {
+  const screen = document.querySelector('section.terminal-pane [data-testid="terminal-host"] .xterm-screen')?.getBoundingClientRect()
+  return { ok: !!screen, width: innerWidth, x: screen?.x, y: screen?.y }
+}
+
+/**
+ * The alternate screen after a partial redraw, where xterm draws no element for a cover: the image must show every
+ * email left on it as one flat color, and the number before each as letters, which shows the cells are the right ones.
+ */
+async function redrawn(session, signal, cell) {
+  await typeLine(session, REDRAW)
+  await delay(WINDOWS ? 6_000 : 4_000, undefined, { signal })
+  const name = await shot(session, 'terminal-alternate-redrawn.png')
+  const row = (number, index, from, length) => ({ x: session.view.x + from * cell.width, y: session.view.y + index * cell.height, width: length * cell.width, height: cell.height })
+  assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, `${number} `.length, `mail${number}@ex.com`.length)), true)
+  assertDrawn(session, name, REDRAWN.map((number, index) => row(number, index, 0, `${number}`.length)), false)
+  await typeLine(session, LEAVE)
+  return name
+}
+
 /** Saves the switch and reloads the page, which reads it as it starts; the shell runs on in main. */
 async function reloadWith(session, signal, on) {
   await harness.until(session, signal, switchMode, on)
@@ -151,17 +241,25 @@ async function terminal(session, signal) {
     session.lastProbe = found
     return found.rects.length >= 4 && found
   }, signal)
+  session.view = await harness.until(session, signal, view)
   const files = [await shot(session, 'terminal-on.png')]
+  assertDrawn(session, 'terminal-on.png', on.rects, true)
   await click(session, on.rects[1])
   const revealed = await harness.until(session, signal, covers, on.rects.length - 1)
   files.push(await shot(session, 'terminal-revealed.png'))
+  assertDrawn(session, 'terminal-revealed.png', [on.rects[1]], false)
+  assertDrawn(session, 'terminal-revealed.png', revealed.rects, true)
   await key(session, 'Escape', 27)
   await harness.until(session, signal, covers, on.rects.length)
   files.push(await shot(session, 'terminal-hidden-again.png'))
+  assertDrawn(session, 'terminal-hidden-again.png', on.rects, true)
+  // The second cover is the email `you@example.com`: its width gives a cell's.
+  files.push(await redrawn(session, signal, { width: on.rects[1].width / 'you@example.com'.length, height: on.rects[1].height }))
   await reloadWith(session, signal, false)
   await delay(1_000, undefined, { signal })
   await harness.until(session, signal, covers, 0)
   files.push(await shot(session, 'terminal-off.png'))
+  assertDrawn(session, 'terminal-off.png', on.rects, false)
   return { on: on.rects, revealed: revealed.rects, files }
 }
 
@@ -221,13 +319,17 @@ async function notification(session, signal, { log, show }) {
   const watch = show && WINDOWS ? await watchWindows(session, screens, signal) : () => watchMac(screens, signal)
   await harness.until(session, signal, harness.composeAndSend, chat.id, '[approval]')
   const on = await waitFor(() => {
-    session.lastProbe = { events: eventsIn(log) }
-    return session.lastProbe.events.find(({ title, body }) => title === SHOWN.title && body === SHOWN.body)
+    const events = eventsIn(log)
+    session.lastProbe = { events }
+    const leaked = events.find(({ title, body }) => `${title}\n${body}`.includes(EMAIL))
+    if (leaked) throw new Error(`A notification still holds the email: ${JSON.stringify({ title: leaked.title, body: leaked.body })}`)
+    return events.find(({ title, body }) => title === SHOWN.title && body === SHOWN.body)
   }, signal)
   if (!show) return { on }
   const screen = await watch()
   const events = eventsIn(log)
   session.lastProbe = { events, screen }
+  if (JSON.stringify(screen).includes(EMAIL)) throw new Error(`The screen still shows the email: ${JSON.stringify(screen)}`)
   const reported = events.filter((entry) => entry.notification === on.notification).map(({ event }) => event)
   if (!screen.drawn || !reported.includes('show') || reported.includes('failed')) {
     cpSync(screens, join(session.out, 'notification-missing'), { recursive: true })

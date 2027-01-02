@@ -80,7 +80,9 @@ describe('firstLaunch', () => {
     expect(first.finish('skipped').state).toBe('skipped')
     expect(first.get().state).toBe('skipped')
   })
+})
 
+describe('firstLaunch: finishing and damaged rows', () => {
   it('records finish as done or skipped while pending, and a finished record never changes', () => {
     const done = rig().first
     expect(done.finish('done').state).toBe('done')

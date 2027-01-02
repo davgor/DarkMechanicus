@@ -2,6 +2,8 @@
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { IDecoration, IDecorationOptions, IDisposable, IMarker, ITerminalOptions } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { chordOfEvent, keyChord } from '../../../shared/keyboard/chords'
+import { leavesTerminal, resolveBindings, toSavedKeymap, type KeyBindings } from '../../../shared/keyboard/keymap'
 import { FakeTerminalHandle } from '../__mocks__/fakeTerminals'
 import { ManualScheduler } from '../__mocks__/manualScheduler'
 import type { PrivacyContext } from '../../../shared/privacy/privateDetails'
@@ -256,7 +258,16 @@ const PARTS = {
 } as unknown as XtermParts
 const THEME = { background: '#100d0c', foreground: '#ece6da' }
 
+const DEFAULT_KEYS = resolveBindings(toSavedKeymap({}), 'other')
+
 let host: HTMLElement
+/** The installed keymap the terminal's `windowChord` reads on each key. */
+let bindings: KeyBindings
+
+const windowChord = (event: KeyboardEvent): boolean => {
+  const chord = chordOfEvent(event, 'other')
+  return chord !== undefined && leavesTerminal(chord, bindings)
+}
 
 beforeEach(() => {
   log = []
@@ -266,6 +277,7 @@ beforeEach(() => {
   webgls = []
   observers = []
   proposed = { cols: 120, rows: 40 }
+  bindings = DEFAULT_KEYS
   host = document.createElement('div')
   document.body.append(host)
 })
@@ -274,7 +286,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo' })
+const create = (): TerminalView => createXtermKit(PARTS).create(host, { theme: THEME, fontFamily: 'Menlo', windowChord })
 
 describe('xtermKit create', () => {
   it('opens a terminal in the host with the theme and face, the WebGL renderer loaded before open, and xterm’s styles inert', () => {
@@ -396,7 +408,7 @@ describe('xtermKit following the pane’s size', () => {
   function mount(): { pty: FakeTerminalHandle; scheduler: ManualScheduler; resizeHost(size: TerminalSize): void } {
     const pty = new FakeTerminalHandle()
     const scheduler = new ManualScheduler()
-    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, privacy: null, onExit: () => undefined })
+    showTerminal({ element: host, terminal: pty, snapshot: '', kit: createXtermKit(PARTS), scheduler, theme: THEME, privacy: null, windowChord, onExit: () => undefined })
     return {
       pty,
       scheduler,
@@ -490,6 +502,42 @@ describe('xtermKit keys', () => {
     expect(reached).toEqual(['?h', '?l', '>m'])
   })
 
+})
+
+describe('xtermKit window chords', () => {
+  /** Whether xterm keeps the key for the CLI; false leaves it to the app. */
+  const press = (code: string, init: KeyboardEventInit = {}): boolean | undefined =>
+    terminals[0]?.keyHandler?.(new KeyboardEvent('keydown', { code, ...init }))
+
+  it('leaves Ctrl+Shift+K, Ctrl+Tab and Ctrl+Shift+Tab to the app', () => {
+    create()
+    expect(press('KeyK', { key: 'K', ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true, shiftKey: true })).toBe(false)
+  })
+
+  it('hands Ctrl+K, Ctrl+C, Escape, Tab and a window-scoped chord to the CLI', () => {
+    create()
+    expect(press('KeyK', { key: 'k', ctrlKey: true })).toBe(true)
+    expect(press('KeyC', { key: 'c', ctrlKey: true })).toBe(true)
+    expect(press('Escape', { key: 'Escape' })).toBe(true)
+    expect(press('Tab', { key: 'Tab' })).toBe(true)
+    expect(press('Comma', { key: ',', ctrlKey: true })).toBe(true)
+  })
+
+  it('leaves every Cmd combination to the app, bound or not', () => {
+    create()
+    for (const [code, key] of [['KeyK', 'k'], ['KeyJ', 'j'], ['KeyC', 'c'], ['Slash', '/'], ['ArrowLeft', 'ArrowLeft']]) {
+      expect(press(code, { key, metaKey: true }), key).toBe(false)
+    }
+  })
+
+  it('follows a rebinding while the terminal is open', () => {
+    create()
+    bindings = resolveBindings(toSavedKeymap({ 'agentTabs.next': [keyChord('J', { ctrl: true, alt: true })] }), 'other')
+    expect(press('KeyJ', { key: 'j', ctrlKey: true, altKey: true })).toBe(false)
+    expect(press('Tab', { key: 'Tab', ctrlKey: true })).toBe(true)
+  })
 })
 
 describe('xtermKit title', () => {
@@ -727,7 +775,58 @@ describe('xtermKit revealing private details', () => {
     expect(key('a')).toBe(true)
     expect(covered()).toEqual([])
   })
+})
 
+describe('xtermKit Esc while the revealed detail is not on the visible rows', () => {
+  it('sends Esc to the CLI once the revealed detail has scrolled away, and covers it again when it is scrolled back', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('a@ex.com\r\n')
+    press(0, 0)
+    expect(covered()).toEqual([])
+    await print('1\r\n2\r\n3\r\n')
+    expect(key('Escape')).toBe(true)
+    terminals[0]!.screen.scrollLines(-3)
+    await settled()
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+
+  it('sends Esc to the CLI once the CLI has overwritten the revealed detail, and covers it when it is printed again', async () => {
+    openPrivate()
+    await print('a@ex.com b@ex.com')
+    press(0, 0)
+    await print('\r\x1b[2Kgone b@ex.com')
+    expect(key('Escape')).toBe(true)
+    await print('\r\na@ex.com')
+    expect(covered()).toEqual([
+      [0, 5, 8],
+      [1, 0, 8]
+    ])
+  })
+
+  it('sends Esc to the CLI on the alternate screen when the detail was revealed on the normal one', async () => {
+    openPrivate()
+    await print('a@ex.com')
+    press(0, 0)
+    await print('\x1b[?1049h\x1b[Hb@ex.com')
+    expect(key('Escape')).toBe(true)
+    await print('\x1b[?1049l')
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
+
+  it('keeps Esc from the CLI while any revealed detail is on the visible rows, and hides all of them', async () => {
+    openPrivate({ cols: 40, rows: 3 })
+    await print('a@ex.com\r\n')
+    press(0, 0)
+    await print('1\r\n2\r\nb@ex.com')
+    press(0, 2)
+    expect(covered()).toEqual([])
+    expect(key('Escape')).toBe(false)
+    expect(covered()).toEqual([[3, 0, 8]])
+    expect(key('Escape')).toBe(true)
+    terminals[0]!.screen.scrollLines(-3)
+    await settled()
+    expect(covered()).toEqual([[0, 0, 8]])
+  })
 })
 
 describe('xtermKit clicks on private details', () => {

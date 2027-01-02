@@ -31,6 +31,7 @@ import type { EpicLanding } from '../../src/renderer/src/app/landing'
 import { ToastProvider } from '../../src/renderer/src/app/toasts'
 import { ClockContext, type Clock } from '../../src/renderer/src/epic/clock'
 import { EpicWorkspace } from '../../src/renderer/src/epic/EpicWorkspace'
+import { KeyboardProvider } from '../../src/renderer/src/keyboard/KeyboardProvider'
 import { ViewMemoryContext, createViewMemory } from '../../src/renderer/src/epic/viewMemory'
 import { FakeBackend, deliveryScenario, scenario } from '../../src/renderer/src/epic/__mocks__/fakeBackend'
 import { fakeOrchestration } from '../../src/renderer/src/epic/__mocks__/fakeOrchestration'
@@ -3712,13 +3713,13 @@ function render(mount: Mount, context: Seeded, definition: Pick<StateDef, 'chatI
 /** The epic workspace over the seeded backend: the epic mount, and the main column of the Techmarine page. */
 function epicWorkspace(context: Seeded): JSX.Element {
   window.dm = context.backend
-  return <ClockContext.Provider value={context.clock}><ViewMemoryContext.Provider value={createViewMemory()}>
+  return <ClockContext.Provider value={context.clock}><KeyboardProvider><ViewMemoryContext.Provider value={createViewMemory()}>
     <AgentMailContext.Provider value={context.epicMail ? epicMailStore(context) : null}><div className="preview-epic-agent">
       <EpicWorkspace folder={context.folder} epicId="ep_1" refreshToken={0} onChanged={() => undefined} onOpenEpic={() => undefined}
         onDeleted={() => undefined} orchestration={fakeOrchestration({ chats: context.chats, agents: context.agents, statuses: context.statuses })}
         landing={context.landing} onLanded={() => undefined} />
     </div></AgentMailContext.Provider>
-  </ViewMemoryContext.Provider></ClockContext.Provider>
+  </ViewMemoryContext.Provider></KeyboardProvider></ClockContext.Provider>
 }
 
 /**

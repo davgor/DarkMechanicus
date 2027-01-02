@@ -1,6 +1,20 @@
+import type * as ChildProcess from 'node:child_process'
 import { userInfo } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { createPrivacyContext, keepPrivacyContext } from './privacyContext'
+
+const system = vi.hoisted(() => ({ script: '' }))
+
+// Whatever the system's tool is, Node runs `system.script` in its place: a real process through the real `execFile`.
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof ChildProcess>()
+  const { promisify } = await import('node:util')
+  const execFile = Object.assign(() => undefined, {
+    [promisify.custom]: (_file: string, _args: readonly string[], options: ChildProcess.ExecFileOptions) =>
+      promisify(real.execFile)(process.execPath, ['-e', system.script], options)
+  })
+  return { ...real, execFile }
+})
 
 const reader = (platform: NodeJS.Platform, run: (file: string, args: readonly string[]) => Promise<string>) => {
   const logger = { warn: vi.fn() }
@@ -49,4 +63,31 @@ it('keeps the last context read for those who cannot wait, and asks for it until
   expect(await privacy.read()).toEqual(sam)
   expect(privacy.known()).toEqual(sam)
   await vi.waitFor(() => expect(privacy.known()).toEqual(named))
+})
+
+it('answers the full name the system program prints', async () => {
+  system.script = 'process.stdout.write("Sam Vimes\\n")'
+  const logger = { warn: vi.fn() }
+  const read = createPrivacyContext({ homeDir: '/home/sam', userName: () => 'sam', platform: 'darwin', logger })
+  expect((await read()).fullName).toBe('Sam Vimes')
+  expect(logger.warn).not.toHaveBeenCalled()
+})
+
+it('leaves the full name empty and warns once when the system program fails', async () => {
+  system.script = 'process.exit(1)'
+  const logger = { warn: vi.fn() }
+  const read = createPrivacyContext({ homeDir: '/home/sam', userName: () => 'sam', platform: 'darwin', logger })
+  expect((await read()).fullName).toBe('')
+  expect(logger.warn).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['D:\\Win', 'D:\\Win'],
+  [undefined, 'C:\\Windows']
+])('runs PowerShell from the Windows folder when SystemRoot is %s', async (systemRoot, folder) => {
+  vi.stubEnv('SystemRoot', systemRoot)
+  const run = vi.fn(async (_file: string, _args: readonly string[]) => '')
+  await reader('win32', run).read()
+  vi.unstubAllEnvs()
+  expect(run.mock.calls[0]![0]).toBe(`${folder}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`)
 })

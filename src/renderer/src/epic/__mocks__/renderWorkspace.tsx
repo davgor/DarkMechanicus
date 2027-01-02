@@ -9,6 +9,7 @@ import type { Clock } from '../clock'
 import { ClockContext } from '../clock'
 import { EpicWorkspace, type EpicWorkspaceProps } from '../EpicWorkspace'
 import { ViewMemoryContext, createViewMemory } from '../viewMemory'
+import { KeyboardProvider } from '../../keyboard/KeyboardProvider'
 import type { FakeBackend } from './fakeBackend'
 import { fakeOrchestration } from './fakeOrchestration'
 import { NOW, folder } from './fixtures'
@@ -42,7 +43,7 @@ export function renderWorkspace(backend: FakeBackend, patch: Partial<EpicWorkspa
   const signIn = new SignInRecorder()
   let shown = { refreshToken: patch.refreshToken ?? 0, epicId: patch.epicId ?? 'ep_1' }
   const element = (): JSX.Element => (
-    <AgentMailContext.Provider value={mail}><ClockContext.Provider value={FIXED_CLOCK}>
+    <AgentMailContext.Provider value={mail}><ClockContext.Provider value={FIXED_CLOCK}><KeyboardProvider>
       <ViewMemoryContext.Provider value={memory}>
         <EpicWorkspace
           folder={folder()}
@@ -58,7 +59,7 @@ export function renderWorkspace(backend: FakeBackend, patch: Partial<EpicWorkspa
           {...shown}
         />
       </ViewMemoryContext.Provider>
-    </ClockContext.Provider></AgentMailContext.Provider>
+    </KeyboardProvider></ClockContext.Provider></AgentMailContext.Provider>
   )
   const result = render(signIn.wrap(element()))
   const show = (next: Partial<typeof shown>): void => {
