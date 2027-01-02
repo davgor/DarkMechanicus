@@ -124,17 +124,21 @@ describe('no prompt ever waits (c3)', () => {
     vi.stubEnv('SSH_ASKPASS', askpass.path)
     gitIn(home, 'config', '--file', globalConfig, 'core.askPass', askpass.path)
     const r = repoWithOrigin(server.url)
-    // A slow run has to say where the time went: each git's wall time as the runner saw it, and git's own trace of the
-    // time inside it (its git-remote-http child included). The difference between the two is process start.
+    // Only the network git can wait on a prompt, so only it is timed; the local reads before and after it take as long
+    // as the machine takes to run git. A slow run has to say where the time went: each git's wall time as the runner
+    // saw it, and git's own trace of the time inside it (its git-remote-http child included).
     const real = createGitRunner()
     const timings: string[] = []
+    const fetches: number[] = []
     const runner: GitRunner = {
       run: async (request) => {
         const from = Date.now()
         try {
           return await real.run(request)
         } finally {
-          timings.push(`${from - started}+${Date.now() - from} ms git ${request.args.join(' ')}`)
+          const ms = Date.now() - from
+          if (request.args.includes('fetch')) fetches.push(ms)
+          timings.push(`${from - started}+${ms} ms git ${request.args.join(' ')}`)
         }
       }
     }
@@ -143,9 +147,9 @@ describe('no prompt ever waits (c3)', () => {
     const sync = createSync({ runner, session: signedOut, onProgress: () => undefined, env: {} })
     const started = Date.now()
     const error = await failureOf(sync.run('fetch', r.root, 'op'))
-    const elapsed = Date.now() - started
     expect(error.code).toBe('auth_required')
-    expect(elapsed, elapsed < 10_000 ? undefined : `${timings.join('\n')}\n${readFileSync(trace, 'utf8')}`).toBeLessThan(10_000)
+    expect(fetches).toHaveLength(1)
+    expect(fetches[0], fetches[0] < 10_000 ? undefined : `${timings.join('\n')}\n${readFileSync(trace, 'utf8')}`).toBeLessThan(10_000)
     expect(server.requests()).toBeGreaterThan(0)
     expect(askpass.ran()).toBe(false)
   })
