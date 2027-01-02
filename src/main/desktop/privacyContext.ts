@@ -56,3 +56,25 @@ export function createPrivacyContext(deps: PrivacyContextDeps): () => Promise<Pr
     return { homeDir, userName, fullName: known ?? '' }
   }
 }
+
+/** The context for those who can wait for it, and for those who cannot. */
+export interface KnownPrivacyContext {
+  read(): Promise<PrivacyContext>
+  /** The last context read, null before the first; asks for a fresh one each time, for the next call. */
+  known(): PrivacyContext | null
+}
+
+export function keepPrivacyContext(read: () => Promise<PrivacyContext>, logger: PrivacyContextDeps['logger']): KnownPrivacyContext {
+  let last: PrivacyContext | null = null
+  const readAndKeep = async (): Promise<PrivacyContext> => {
+    last = await read()
+    return last
+  }
+  return {
+    read: readAndKeep,
+    known: () => {
+      readAndKeep().catch((error: unknown) => logger.warn('The details to hide could not be read:', error))
+      return last
+    }
+  }
+}

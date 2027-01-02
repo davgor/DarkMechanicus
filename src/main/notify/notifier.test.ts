@@ -38,7 +38,7 @@ function fakeWindow(state: { focused?: boolean; minimized?: boolean; destroyed?:
 
 const target: NavigateTarget = { kind: 'chat', folder: 'C:\\work\\repo', chatId: 'chat-1', threadId: 'thread-1', promptId: 'prompt-1' }
 
-function harness(options: { settings?: Partial<NotificationSettings>; windows?: NotifierWindow[] } = {}) {
+function harness(options: { privateDetails?: ReturnType<NotifierDeps['privateDetails']>; settings?: Partial<NotificationSettings>; windows?: NotifierWindow[] } = {}) {
   FakeNotification.supported = true
   FakeNotification.instances = []
   let clock = 1_000_000
@@ -48,6 +48,7 @@ function harness(options: { settings?: Partial<NotificationSettings>; windows?: 
     Notification: FakeNotification,
     windows: () => windows,
     settings: () => settings,
+    privateDetails: () => options.privateDetails ?? { on: false, context: null },
     push: vi.fn(sendToWindows),
     logger: { info: vi.fn() },
     now: () => clock
@@ -186,6 +187,48 @@ describe('createNotifier dedupe bound, sound and text', () => {
   })
 })
 
+describe('createNotifier private details', () => {
+  const SAM = { homeDir: '/Users/sam', userName: 'sam', fullName: 'Sam Vimes' }
+  const GRANT = `dmg_${'a1'.repeat(16)}`
+  const told = (overrides: Partial<NotificationEvent>, privateDetails: ReturnType<NotifierDeps['privateDetails']>) => {
+    harness({ privateDetails }).notifier.notify(event(overrides))
+    const { title, body } = FakeNotification.instances[0]!.options
+    return { title, body }
+  }
+
+  it('names an email, a home path, a key and the user name by their kind while on', () => {
+    expect(told({ title: 'Fix sam@ex.com login' }, { on: true, context: SAM }).title).toBe('Fix [hidden email] login')
+    const body = `rm /Users/sam/notes for Sam Vimes with ghp_${'b2'.repeat(10)}`
+    expect(told({ title: 'Tidy /Users/sam/code', body }, { on: true, context: SAM })).toEqual({
+      title: 'Tidy [hidden path]', body: 'rm [hidden path] for [hidden user name] with [hidden key]'
+    })
+  })
+
+  it('changes nothing while off, whether or not it is known whose details they are', () => {
+    const text = { title: 'Fix sam@ex.com login', body: 'rm /Users/sam/notes' }
+    expect(told(text, { on: false, context: SAM })).toEqual(text)
+    expect(told(text, { on: false, context: null })).toEqual(text)
+  })
+
+  it('masks secrets either way', () => {
+    for (const on of [true, false]) {
+      expect(told({ body: `key ${GRANT}` }, { on, context: SAM }).body).toBe('key [grant token masked]')
+    }
+  })
+
+  it('hides a detail the clip would have cut in half', () => {
+    const { title } = told({ title: `${'T'.repeat(55)} sam.vimes@example.com` }, { on: true, context: SAM })
+    expect(title).toBe(`${'T'.repeat(55)} [hidden…`)
+  })
+
+  it('tells nothing of the event while it is not known whose details to hide, or when the search gives up', () => {
+    const generic = { title: 'Dark Mechanicus', body: 'Open the app to see what this is about.' }
+    expect(told({ title: 'Fix sam@ex.com login' }, { on: true, context: null })).toEqual(generic)
+    const unsearchable = { homeDir: '/Users/sam', get userName(): string { throw new RangeError('Maximum call stack size exceeded') } }
+    expect(told({ title: 'Fix sam@ex.com login' }, { on: true, context: unsearchable })).toEqual(generic)
+  })
+})
+
 describe('createNotifier click', () => {
   it('on click restores the minimized window, shows and focuses it, then pushes the exact target to it', () => {
     const closed = fakeWindow({ destroyed: true })
@@ -266,7 +309,7 @@ describe('Electron seams', () => {
     }
     const notifier = createNotifier({
       Notification: SeamNotification, windows: () => [seamWindow], settings: () => DEFAULT_NOTIFICATION_SETTINGS,
-      push: sendToWindows, logger: { info: () => undefined }, now: () => 0
+      privateDetails: () => ({ on: false, context: null }), push: sendToWindows, logger: { info: () => undefined }, now: () => 0
     })
     notifier.notify(event())
     listeners.click?.()

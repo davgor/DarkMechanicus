@@ -168,7 +168,10 @@ function homePaths({ homeDir, userName }: PrivacyContext): PathStart[] {
 }
 
 function personNames({ userName, fullName = '' }: PrivacyContext): RegExp | null {
-  const names = [fullName.trim(), userName.trim()].filter((name) => name !== '').sort((a, b) => b.length - a.length)
+  // A Windows domain may keep the full name as `Vimes, Sam`.
+  const [last = '', first = ''] = fullName.split(',').map((part) => part.trim())
+  const inOrder = first === '' ? '' : `${first} ${last}`.trim()
+  const names = [fullName.trim(), inOrder, userName.trim()].filter((name) => name !== '').sort((a, b) => b.length - a.length)
   if (names.length === 0) return null
   const spelled = names.map((name) => name.split(/\s+/).map(escaped).join(String.raw`\s{1,4}`)).join('|')
   return new RegExp(`${WORD_START}(?:${spelled})(?!${WORD})`, 'giu')
