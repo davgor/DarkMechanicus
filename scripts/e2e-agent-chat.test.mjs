@@ -106,6 +106,9 @@ import {
   desktopRecords,
   endAtQuit,
   leftoverProcesses,
+  agentsBeyond,
+  assertWaited,
+  killIfRunning,
   probesLeft,
   runHelpers,
   seamSource,
@@ -502,7 +505,41 @@ describe('the macOS forced end at quit (DM-1413)', () => {
     const helper = (pid, profile) => ` ${pid} 1 R /x/Electron Helper (Renderer).app/Electron Helper (Renderer) --type=renderer --user-data-dir=${profile} --lang=en`
     expect(runHelpers([helper(7, '/t/run-1/user-data'), helper(8, '/t/run-2/user-data'), ' 9 1 S Electron app.cjs --user-data-dir=/t/run-1/user-data '].join('\n'), '/t/run-1/user-data')).toEqual([{ pid: 7, type: 'renderer' }])
   })
+})
 
+describe('what the harness finds left running, and when (DM-1413)', () => {
+  const ids = { pid: 10, fakePids: [30, 40], fixture: '/repo/fakeAgentCli.mjs', bridge: '/repo/out/main/chatBridge.js' }
+
+  it('finds an agy and a bridge left after a parent closed, beyond those that ran before it opened', () => {
+    const row = (pid, ppid, command) => ` ${pid} ${ppid} S ${command}`
+    const before = [row(10, 1, 'Electron app.cjs'), row(30, 10, 'node /repo/fakeAgentCli.mjs acp'), row(31, 30, 'Electron /repo/out/main/chatBridge.js')]
+    const baseline = agentsBeyond(before.join('\n'), ids, []).map(({ pid }) => pid)
+    expect(baseline).toEqual([30, 31])
+    const left = (...rows) => agentsBeyond([...before, ...rows].join('\n'), ids, baseline).map(({ pid }) => pid)
+    expect(left()).toEqual([])
+    expect(left(row(32, 10, 'node /repo/fakeAgentCli.mjs models'))).toEqual([])
+    expect(left(row(40, 1, 'node /repo/fakeAgentCli.mjs acp'))).toEqual([40])
+    expect(left(row(41, 10, 'node /repo/fakeAgentCli.mjs --mode rpc-ui --cwd /x'))).toEqual([41])
+    expect(left(row(50, 1, 'Electron /repo/out/main/chatBridge.js'))).toEqual([50])
+  })
+
+  it('tells a killed helper from one that had already exited, and hides no other failure', () => {
+    const sent = []
+    expect(killIfRunning(7, (pid, signal) => sent.push([pid, signal]))).toBe(true)
+    expect(sent).toEqual([[7, 'SIGKILL']])
+    const failing = (code) => () => { throw Object.assign(new Error(code), { code }) }
+    expect(killIfRunning(7, failing('ESRCH'))).toBe(false)
+    expect(() => killIfRunning(7, failing('EPERM'))).toThrow('EPERM')
+  })
+
+  it('refuses a wake clearly before the wait was over, and allows for the poll that saw the turn end', () => {
+    expect(() => assertWaited(0, 3_000)).toThrow('0 ms')
+    expect(() => assertWaited(2_400, 3_000)).toThrow('2400 ms')
+    for (const after of [2_900, 3_000, 9_000]) expect(() => assertWaited(after, 3_000)).not.toThrow()
+  })
+})
+
+describe('the record of the macOS forced end (DM-1413)', () => {
   it('lets only a one-shot sign-in probe finish by itself, and refuses an agent, a bridge or a failed check', () => {
     const left = (...commands) => ({ leftovers: commands.map((command, index) => ({ pid: index + 1, command })) })
     expect(probesLeft(null)).toEqual([])
