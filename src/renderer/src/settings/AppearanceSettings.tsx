@@ -3,7 +3,7 @@ import type { AppearanceSettings as Settings, Backdrop } from '../../../shared/d
 import { Button } from '../components/Button'
 import { errorMessage } from '../api/dm'
 import { useToasts } from '../app/toasts'
-import { useAppearance } from './appearance'
+import { useAppearance, type AppearanceUpdate } from './appearance'
 import { ThemePicker } from './ThemePicker'
 
 const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string }[] = [
@@ -22,7 +22,7 @@ const BACKDROP_CHOICES: readonly { value: Backdrop; label: string; help: string 
 export function AppearanceSettings(): JSX.Element {
   const { load, retry, save } = useAppearance()
   const toasts = useToasts()
-  const [saving, setSaving] = useState(false)
+  const [pending, setPending] = useState(0)
   if (load.kind === 'loading') return <p className="settings-empty">Loading…</p>
   if (load.kind === 'failed') {
     return (
@@ -36,25 +36,27 @@ export function AppearanceSettings(): JSX.Element {
       </div>
     )
   }
-  const commit = async (next: Settings): Promise<string | null> => {
-    setSaving(true)
+  const commit = async (update: AppearanceUpdate): Promise<string | null> => {
+    setPending((count) => count + 1)
     try {
-      const result = await save(next)
+      const result = await save(update)
       return result.ok ? null : result.error.message
     } catch (error) {
       return errorMessage(error)
     } finally {
-      setSaving(false)
+      setPending((count) => count - 1)
     }
   }
-  const change = async (next: Settings): Promise<void> => {
-    const refusal = await commit(next)
+  const change = async (update: AppearanceUpdate): Promise<void> => {
+    const refusal = await commit(update)
     if (refusal !== null) toasts.push('error', refusal)
   }
+  const saving = pending > 0
   return (
     <div className="appearance-settings">
       <ThemePicker settings={load.settings} saving={saving} change={change} save={commit} />
-      <BackdropGroup settings={load.settings} saving={saving} choose={(backdrop) => void change({ ...load.settings, backdrop })} />
+      <BackdropGroup settings={load.settings} saving={saving}
+        choose={(backdrop) => void change((current) => (current.backdrop === backdrop ? current : { ...current, backdrop }))} />
     </div>
   )
 }
@@ -72,7 +74,6 @@ function BackdropGroup({ settings, saving, choose }: { settings: Settings; savin
             type="radio"
             name={`${id}-backdrop`}
             checked={settings.backdrop === value}
-            disabled={saving}
             aria-describedby={`${id}-${value}-help`}
             onChange={() => choose(value)}
           />

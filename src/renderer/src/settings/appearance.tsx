@@ -4,11 +4,15 @@
  * main, which validates it, and main's answer replaces the shared value, so every open chat switches at once. Each value
  * main answers is put on `<html>` (`app/applyTheme.ts`) before anything below reads it.
  *
+ * A save is an update of the latest value main answered, and saves run one after another. So two saves started close
+ * together both apply, whoever started them (a pick in Settings, Make your own, the Next theme command), and neither
+ * writes back what the other changed.
+ *
  * Without a provider (a chat rendered on its own, as in the previews and the component tests) the backdrop is the
  * default, Antics. While the provider is still reading main's value the backdrop is `null`: a surface mounts no stage
  * and paints no gradient until it is known, so a person who chose Gradient never loads the scene.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { CommandResult } from '../../../shared/desktop/api'
 import { DEFAULT_APPEARANCE_SETTINGS, type AppearanceSettings, type Backdrop } from '../../../shared/desktop/appearanceSettings'
 import { CommandError, errorMessage } from '../api/dm'
@@ -16,11 +20,18 @@ import { applyTheme } from '../app/applyTheme'
 
 type AppearanceLoad = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'loaded'; settings: AppearanceSettings }
 
+/** What a save changes, given the latest value main answered. Answering `current` itself saves nothing. */
+export type AppearanceUpdate = (current: AppearanceSettings) => AppearanceSettings
+
 interface AppearanceContextValue {
   load: AppearanceLoad
   retry(): void
-  /** Saves `next` through main; on success the window wears its theme and every surface reading `useBackdrop` switches to it. */
-  save(next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>>
+  /**
+   * Saves `update` of the latest value through main, after every save started before it. On success the window wears
+   * the answered theme and every surface reading `useBackdrop` switches to it. A refused or failed save changes nothing
+   * and the saves behind it still run.
+   */
+  save(update: AppearanceUpdate): Promise<CommandResult<AppearanceSettings>>
 }
 
 const AppearanceContext = createContext<AppearanceContextValue | null>(null)
@@ -29,15 +40,21 @@ const AppearanceContext = createContext<AppearanceContextValue | null>(null)
 export function AppearanceProvider({ children }: { children: ReactNode }): JSX.Element {
   const [attempt, setAttempt] = useState(0)
   const [load, setLoad] = useState<AppearanceLoad>({ kind: 'loading' })
+  /** The latest value main answered, which the next save in the queue is built from. */
+  const answered = useRef<AppearanceSettings | null>(null)
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const accept = useCallback((settings: AppearanceSettings): void => {
+    answered.current = settings
+    applyTheme(document.documentElement, settings)
+    setLoad({ kind: 'loaded', settings })
+  }, [])
   useEffect(() => {
     let live = true
     window.dm.settings
       .getAppearance()
       .then((result) => {
         if (!result.ok) throw new CommandError(result.error)
-        if (!live) return
-        applyTheme(document.documentElement, result.data)
-        setLoad({ kind: 'loaded', settings: result.data })
+        if (live) accept(result.data)
       })
       .catch((error: unknown) => {
         if (!live) return
@@ -47,19 +64,25 @@ export function AppearanceProvider({ children }: { children: ReactNode }): JSX.E
     return () => {
       live = false
     }
-  }, [attempt])
+  }, [attempt, accept])
   const retry = useCallback((): void => {
     setLoad({ kind: 'loading' })
     setAttempt((count) => count + 1)
   }, [])
-  const save = useCallback(async (next: AppearanceSettings): Promise<CommandResult<AppearanceSettings>> => {
-    const result = await window.dm.settings.setAppearance(next)
-    if (result.ok) {
-      applyTheme(document.documentElement, result.data)
-      setLoad({ kind: 'loaded', settings: result.data })
-    }
-    return result
-  }, [])
+  const save = useCallback((update: AppearanceUpdate): Promise<CommandResult<AppearanceSettings>> => {
+    const saved = queue.current.then(async (): Promise<CommandResult<AppearanceSettings>> => {
+      const current = answered.current
+      if (current === null) throw new Error('The appearance settings have not been read yet.')
+      const next = update(current)
+      if (next === current) return { ok: true, data: current }
+      const result = await window.dm.settings.setAppearance(next)
+      if (result.ok) accept(result.data)
+      return result
+    })
+    // The queue goes on whatever became of this save; its caller hears of a failure.
+    queue.current = saved.catch(() => undefined)
+    return saved
+  }, [accept])
   const value = useMemo(() => ({ load, retry, save }), [load, retry, save])
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>
 }

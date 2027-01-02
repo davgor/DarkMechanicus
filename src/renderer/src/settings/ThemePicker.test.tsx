@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE_SETTINGS, OWN_THEME_LIMIT, type AppearanceSettings } from '../../../shared/desktop/appearanceSettings'
 import { BASE_TOKENS } from '../../../shared/desktop/baseTokens'
@@ -16,7 +17,7 @@ import { settle } from '../__mocks__/settle'
 import { TerminalPane } from '../agents/TerminalPane'
 import { ToastProvider } from '../app/toasts'
 import { KeyboardProvider } from '../keyboard/KeyboardProvider'
-import { AppearanceProvider } from './appearance'
+import { AppearanceProvider, useAppearance } from './appearance'
 import { SettingsView } from './SettingsView'
 import { useThemeCommand } from './useThemeCommand'
 
@@ -82,6 +83,17 @@ const click = (element: HTMLElement): Promise<void> => perform(() => void fireEv
 const press = (key: string): Promise<void> => perform(() => void fireEvent.keyDown(document.activeElement ?? document.body, { key }))
 const ownProperties = (): string[] => Array.from(root.style).filter((name) => name.startsWith('--'))
 
+/** Main answers each save only when told to, oldest first. */
+function holdSaves(): { save: ReturnType<typeof vi.spyOn>; answer(): Promise<void> } {
+  const waiting: (() => void)[] = []
+  const saved = dm.settings.setAppearance.bind(dm.settings)
+  const save = vi.spyOn(dm.settings, 'setAppearance').mockImplementation(async (next) => {
+    await new Promise<void>((done) => waiting.push(done))
+    return saved(next)
+  })
+  return { save, answer: () => perform(() => waiting.shift()?.()) }
+}
+
 describe('ThemePicker: choosing a theme', () => {
   it('offers Mechanicus, Light and each own theme, with the worn one checked and the only tab stop', async () => {
     await mount({ ownThemes: [GREEN, PAPER], theme: PAPER.id })
@@ -143,22 +155,22 @@ describe('ThemePicker: the arrows and a refused choice', () => {
     expect(worn()).toEqual(['AaLight'])
   })
 
-  it('takes no second pick while the first is being saved', async () => {
-    await mount()
-    let answer = (): void => undefined
-    const saved = dm.settings.setAppearance.bind(dm.settings)
-    const save = vi.spyOn(dm.settings, 'setAppearance').mockImplementation(async (next) => {
-      await new Promise<void>((done) => { answer = done })
-      return saved(next)
-    })
+  it('applies both of two quick picks in order, so the last one is worn', async () => {
+    await mount({ ownThemes: [GREEN] })
+    const main = holdSaves()
     act(() => tile('Mechanicus').focus())
     await press('ArrowRight')
     expect(group().getAttribute('aria-busy')).toBe('true')
-    await press('ArrowRight')
-    await click(tile('Mechanicus'))
-    expect(save).toHaveBeenCalledTimes(1)
-    await perform(() => answer())
+    await click(tile('Forge green'))
+    expect(main.save).toHaveBeenCalledTimes(1)
+    await main.answer()
     expect(root.dataset.theme).toBe('light')
+    expect(group().getAttribute('aria-busy')).toBe('true')
+    await main.answer()
+    expect(dm.settings.savedAppearance.map(({ theme }) => theme)).toEqual(['light', GREEN.id])
+    expect(root.dataset.theme).toBeUndefined()
+    expect(root.style.getPropertyValue('--bg')).toBe('#0b1a0b')
+    expect(worn()).toEqual(['AaForge green'])
     expect(group().getAttribute('aria-busy')).toBe('false')
   })
 
@@ -352,9 +364,11 @@ describe('ThemePicker: an open chat terminal', () => {
 
 describe('the Next theme command', () => {
   const next = (): Promise<void> => perform(() => void fireEvent.keyDown(document.body, { key: 'F8', code: 'F8', ctrlKey: true }))
+  beforeEach(() => {
+    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8', { ctrl: true })] })
+  })
 
   it('walks Mechanicus, Light and the own themes, and round again', async () => {
-    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8', { ctrl: true })] })
     await mount({ ownThemes: [GREEN] })
     for (let count = 0; count < 4; count++) await next()
     expect(dm.settings.savedAppearance.map(({ theme }) => theme)).toEqual(['light', GREEN.id, 'mechanicus', 'light'])
@@ -362,11 +376,96 @@ describe('the Next theme command', () => {
   })
 
   it('reports a refused save and keeps the theme', async () => {
-    dm.settings.keymap = toSavedKeymap({ 'theme.next': [keyChord('F8', { ctrl: true })] })
     await mount()
     dm.settings.failures.push({ code: 'internal', message: 'The disk is full.' })
     await next()
     expect(screen.getByText('The disk is full.')).toBeTruthy()
     expect(root.dataset.theme).toBeUndefined()
+  })
+
+  it('keeps a theme being saved by Make your own, and steps on from it', async () => {
+    await mount()
+    await click(screen.getByRole('button', { name: 'Make your own' }))
+    typeName('Forge green')
+    setColor(/^Background/, '#0b1a0b')
+    setColor(/^Text/, '#33ff66')
+    setColor(/^Accent/, '#33ff66')
+    setColor(/^Primary/, '#2a8f3a')
+    const main = holdSaves()
+    await saveTheme()
+    // The form's name field has the focus, where a command key still runs.
+    await next()
+    expect(main.save).toHaveBeenCalledTimes(1)
+    await main.answer()
+    expect(worn()).toEqual(['AaForge green'])
+    await main.answer()
+    expect(dm.settings.savedAppearance).toEqual([
+      { ...DEFAULT_APPEARANCE_SETTINGS, theme: GREEN.id, ownThemes: [GREEN] },
+      { ...DEFAULT_APPEARANCE_SETTINGS, theme: 'mechanicus', ownThemes: [GREEN] }
+    ])
+    expect(dm.settings.appearance.ownThemes).toEqual([GREEN])
+    expect(within(group()).getAllByRole('radio').map((item) => item.textContent)).toEqual(['AaMechanicus', 'AaLight', 'AaForge green'])
+    expect(worn()).toEqual(['AaMechanicus'])
+  })
+})
+
+describe('appearance saves in a row', () => {
+  it.each([
+    ['refuses', (): void => void dm.settings.failures.push({ code: 'invalid_input', message: 'The appearance settings are invalid.' })],
+    ['cannot be reached for', (): void => void vi.spyOn(dm.settings, 'setAppearance').mockRejectedValueOnce(new Error('Main is gone.'))]
+  ])('runs the next save from the unchanged value when main %s the one before it', async (_, fail) => {
+    await mount({ ownThemes: [GREEN] })
+    fail()
+    // Both start before main answers the first.
+    await perform(() => {
+      fireEvent.click(tile('Light'))
+      fireEvent.click(screen.getByRole('radio', { name: /^Gradient/ }))
+    })
+    expect(dm.settings.appearance).toEqual({ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [GREEN], backdrop: 'gradient' })
+    expect(root.dataset.theme).toBeUndefined()
+    expect(worn()).toEqual(['AaMechanicus'])
+    expect(screen.getByText(/The appearance settings are invalid\.|Main is gone\./)).toBeTruthy()
+    expect(group().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('builds each save from what main answered, so a pick and a backdrop choice made together both stay', async () => {
+    await mount()
+    const main = holdSaves()
+    await perform(() => {
+      fireEvent.click(tile('Light'))
+      fireEvent.click(screen.getByRole('radio', { name: /^Gradient/ }))
+    })
+    await main.answer()
+    await main.answer()
+    expect(dm.settings.savedAppearance).toEqual([
+      { ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light' },
+      { ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light', backdrop: 'gradient' }
+    ])
+  })
+
+  it('saves nothing for a pick of the theme already worn once the saves before it are done', async () => {
+    await mount()
+    await perform(() => {
+      fireEvent.click(tile('Light'))
+      fireEvent.click(tile('Light'))
+    })
+    expect(dm.settings.savedAppearance.map(({ theme }) => theme)).toEqual(['light'])
+    expect(group().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('fails a save started before main has answered the first read, and saves nothing', async () => {
+    vi.spyOn(dm.settings, 'getAppearance').mockImplementationOnce(() => new Promise(() => undefined))
+    let failure: unknown
+    function EarlySave(): null {
+      const { save } = useAppearance()
+      useEffect(() => {
+        save((current) => ({ ...current, theme: 'light' })).catch((error: unknown) => { failure = error })
+      }, [save])
+      return null
+    }
+    render(<AppearanceProvider><EarlySave /></AppearanceProvider>)
+    await settle()
+    expect(failure).toEqual(new Error('The appearance settings have not been read yet.'))
+    expect(dm.settings.savedAppearance).toEqual([])
   })
 })
