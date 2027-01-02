@@ -10,6 +10,12 @@ function chatOf(id: string, updatedAt = NOW): ChatRecord {
   return { id, folder: '/work', updatedAt: new Date(updatedAt).toISOString() } as ChatRecord
 }
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = (): void => {}
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 function rig(options: { running?: ChatRecord[]; startup?: ChatRecord[]; collect?: (chat: ChatRecord) => Promise<unknown> } = {}) {
   const turnListeners: Array<(chat: ChatRecord) => void> = []
   const exitListeners: Array<(chat: ChatRecord) => void> = []
@@ -70,9 +76,9 @@ describe('usage collection', () => {
 
   it('runs a turn-end collect and an exit collect of one chat one after the other, never together', async () => {
     const chat = chatOf('gui'), events: string[] = []
-    const gates: Array<PromiseWithResolvers<void>> = []
+    const gates: Array<{ promise: Promise<void>; resolve: () => void }> = []
     const r = rig({ collect: async (collected) => {
-      const gate = Promise.withResolvers<void>()
+      const gate = deferred()
       gates.push(gate)
       events.push(`start ${collected.id}`)
       await gate.promise
