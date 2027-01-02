@@ -49,26 +49,23 @@ interface World {
 }
 
 /**
- * One repository holding each world repository's increment on a branch of its own off `main`, built once for the file
- * with three git processes; a world repository is a copy of it with the epic branch started at its increment.
+ * One repository per world repository, built once for the file with three git processes each and copied per test. Each
+ * holds only its own increment on the epic branch, so a commit looked up in the wrong repository is not found.
  */
-const template = useTemplate((templateCleanups) => {
-  const { repo, commits: [root = '', api = '', web = ''] } = importGitRepo([
-    { branch: 'increment-root' }, { commit: 'increment of root' }, { switchTo: 'main' },
-    { branch: 'increment-api' }, { commit: 'increment of api' }, { switchTo: 'main' },
-    { branch: 'increment-web' }, { commit: 'increment of web' }, { switchTo: 'main' }
-  ])
-  templateCleanups.push(repo.cleanup)
-  return { repo, increments: { root, api, web } }
+const templates = useTemplate((templateCleanups) => {
+  const build = (name: string) => {
+    const { repo, commits: [increment = ''] } = importGitRepo([{ branch: EPIC }, { commit: `increment of ${name}` }])
+    templateCleanups.push(repo.cleanup)
+    return { repo, increment }
+  }
+  return { root: build('root'), api: build('api'), web: build('web') }
 })
 
 function world(names: (null | 'api' | 'web')[]): World {
   const built = names.map((name) => {
-    const { repo: source, increments } = template()
+    const { repo: source, increment } = templates()[name ?? 'root']
     const repo = copyGitRepo(source)
     repos.push(repo)
-    const increment = increments[name ?? 'root']
-    repo.git('checkout', '-q', '-b', EPIC, increment)
     return { name, repo, increment }
   })
   const gitFor = (repo: string | null) => createGitAdapter(((built.find((entry) => entry.name === repo) ?? built[0]) as Repo).repo.root)
