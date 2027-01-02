@@ -45,7 +45,7 @@ No tool session records usage in this release. The ledger has room for it (a `so
 
 - **Cursor** chats.
 - **Autonomous** chats.
-- **Antigravity** chats, GUI or terminal. `dm usage` still reads their transcripts for a run's metrics; this ledger does not.
+- **Antigravity** chats, GUI or terminal. `dm usage` still reads their transcripts for a run's metrics; this ledger does not. A chat moved from Skitarii to Antigravity keeps the usage of its Skitarii turns.
 - **Codex terminal chats.** Only Codex GUI chats are recorded.
 - **Custom CLIs** you connected yourself.
 - **The Magos arbiter's one-shot checks** of permission prompts.

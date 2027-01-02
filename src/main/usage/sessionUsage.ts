@@ -187,7 +187,9 @@ export function createSessionUsage(options: SessionUsageOptions): SessionUsage {
   }
 
   async function collectNow(chat: ChatRecord): Promise<CollectResult> {
-    const host = options.agentKind(chat)
+    const kind = options.agentKind(chat)
+    // A collect can run after the chat moved from Skitarii to Antigravity: the requests OMP finished before the move are still in its files.
+    const host = kind === 'antigravity' && chat.hostSessions?.omp !== undefined ? 'omp' : kind
     if (host !== 'claude' && host !== 'omp') return { recorded: 0, skipped: 0 }
     const { samples, problem } = await samplesOf(options, host, chat)
     report(chat, problem)

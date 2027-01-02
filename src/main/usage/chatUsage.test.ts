@@ -2,20 +2,28 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Db } from '../../core/db/database'
 import { breakdownOf } from '../../core/space/hostUsage'
 import type { ChatRecord } from '../../shared/agents/chat'
 import type { UsageRecordInput } from '../../shared/usage/usage'
 import { removeScratch } from '../../test/removeScratch'
+import { openAppDatabase } from '../desktop/appDatabase'
 import { ompFilePaths } from '../terminals/ompSession'
 import { type ChatUsageDeps, startChatUsage } from './chatUsage'
-import type { SessionRead, SessionSample } from './sessionSamples'
+import { readSessionSamples, type SessionRead, type SessionSample } from './sessionSamples'
+import { createUsageLedger } from './usageLedger'
 
 const NOW = Date.parse('2027-01-10T00:00:00.000Z')
 const TRACKED = '/repos/tracked'
 const SANCTUM = '/user-data/cults/sanctum'
 
 const dirs: string[] = []
-afterEach(() => { vi.useRealTimers(); for (const dir of dirs.splice(0)) removeScratch(dir) })
+const dbs: Db[] = []
+afterEach(() => {
+  vi.useRealTimers()
+  for (const db of dbs.splice(0)) db.close()
+  for (const dir of dirs.splice(0)) removeScratch(dir)
+})
 
 type ChatListener = (chat: ChatRecord) => void
 
@@ -193,6 +201,105 @@ describe('chat usage: exits', () => {
     r.guiExit(orphan)
     await turns()
     expect(r.read).not.toHaveBeenCalled()
+    expect(r.warnings).toEqual([])
+    await chats.dispose()
+  })
+})
+
+const OMP_SESSION = '01a1e0dd-c6d6-7423-927a-00d64802c690'
+const OMP_KEPT = { sessionId: OMP_SESSION, model: null, thinking: null }
+/** One chat as the store holds it before a move, on Antigravity, and back on Skitarii. */
+const ON_OMP = chatOf('moved', TRACKED)
+const ON_ANTIGRAVITY: ChatRecord = { ...ON_OMP, agent: 'antigravity', sessionId: 'agy-1', hostSessions: { omp: OMP_KEPT } }
+const BACK_ON_OMP: ChatRecord = { ...ON_OMP, sessionId: OMP_SESSION, hostSessions: { omp: OMP_KEPT, antigravity: { ...OMP_KEPT, sessionId: 'agy-1' } } }
+
+/** The ledger's rows, as host and key, for the first `count` requests of `writeRequests`. */
+const rowsOf = (count: number) => Array.from({ length: count }, (_, index) => ['omp', `omp:${OMP_SESSION}:main:m${index + 1}`])
+
+/** Writes the moved chat's OMP session file with its first `count` finished requests. */
+function writeRequests(userData: string, count: number): void {
+  const { sessionDir } = ompFilePaths(userData, ON_OMP.id)
+  mkdirSync(sessionDir, { recursive: true })
+  const at = (minute: number): string => new Date(NOW + minute * 60_000).toISOString()
+  const lines = [{ type: 'session', version: 3, id: OMP_SESSION, timestamp: at(0) }, ...Array.from({ length: count }, (_, index) => ({
+    type: 'message', id: `m${index + 1}`, timestamp: at(index + 1),
+    message: { role: 'assistant', model: 'claude-opus-5-5', usage: { input: 2, output: 8, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { total: 0.5 } } }
+  }))]
+  writeFileSync(join(sessionDir, `2027-01-10T00-00-00-000Z_${OMP_SESSION}.jsonl`), lines.map(line => `${JSON.stringify(line)}\n`).join(''))
+}
+
+/** Collects over the real session reader and ledger; the first read has read its file but answers only once released. */
+function movedRig() {
+  let release = (): void => undefined
+  const held = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  const r = rig({
+    read: async session => {
+      const samples = readSessionSamples(session)
+      reads += 1
+      if (reads === 1) await held
+      return samples
+    },
+    deps: { agents: { get: id => (id === 'omp' || id === 'antigravity' ? { kind: id } : null) } }
+  })
+  const db = openAppDatabase(r.deps.userData)
+  dbs.push(db)
+  const ledger = createUsageLedger({ db, log: { error: () => undefined } })
+  r.deps.ledger = ledger
+  return {
+    ...r, release, requests: (count: number) => { writeRequests(r.deps.userData, count) },
+    recorded: () => ledger.rows({}).map(row => [row.host, row.dedupeKey])
+  }
+}
+
+describe('chat usage: a chat moved between Skitarii and Antigravity', () => {
+  it('records the OMP requests that finished during a slow read, though the chat is on Antigravity once its exit is collected', async () => {
+    const r = movedRig()
+    const chats = startChatUsage(r.deps, idleQuit())
+    await turns()
+    r.store.set(ON_OMP.id, ON_OMP)
+    r.requests(1)
+    r.guiExit(ON_OMP)
+    await vi.waitFor(() => expect(r.read).toHaveBeenCalledTimes(1))
+    r.requests(3)
+    r.guiExit(ON_OMP)
+    r.store.set(ON_OMP.id, ON_ANTIGRAVITY)
+    r.release()
+    await vi.waitFor(() => expect(r.recorded()).toEqual(rowsOf(3)))
+    expect(r.warnings).toEqual([])
+    await chats.dispose()
+  })
+
+  it('records each OMP request once over a move to Antigravity and back, and nothing for the Antigravity turns', async () => {
+    const r = movedRig()
+    r.release()
+    const chats = startChatUsage(r.deps, idleQuit())
+    await turns()
+    r.requests(2)
+    for (const [record, count] of [[ON_OMP, 2], [ON_ANTIGRAVITY, 2], [BACK_ON_OMP, 3], [ON_ANTIGRAVITY, 3]] as const) {
+      const reads = r.read.mock.calls.length
+      r.requests(count)
+      r.store.set(ON_OMP.id, record)
+      r.guiExit(record)
+      await vi.waitFor(() => expect(r.read.mock.calls.length).toBe(reads + 1))
+      await turns()
+      expect(r.recorded()).toEqual(rowsOf(count))
+    }
+    await chats.dispose()
+  })
+})
+
+describe('chat usage: a chat that only ever ran on Antigravity', () => {
+  it('reads and records nothing', async () => {
+    const r = movedRig()
+    const chats = startChatUsage(r.deps, idleQuit())
+    await turns()
+    const antigravity = chatOf('agy', TRACKED, { agent: 'antigravity', sessionId: 'agy-1' })
+    r.store.set(antigravity.id, antigravity)
+    r.guiExit(antigravity)
+    await turns()
+    expect(r.read).not.toHaveBeenCalled()
+    expect(r.recorded()).toEqual([])
     expect(r.warnings).toEqual([])
     await chats.dispose()
   })
