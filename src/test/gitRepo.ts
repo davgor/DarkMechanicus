@@ -1,6 +1,6 @@
 /** A real temporary Git repository, for tests that need real history (ancestry, merges, squashes). Not shipped. */
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { removeScratch } from './removeScratch'
 import { releaseScratch } from './scratchHandles'
@@ -102,16 +102,62 @@ function failureText(error: unknown): string {
 
 /** A git command slower than this is reported, so a stalled CI run shows which command stalled. */
 const SLOW_GIT_MS = 2_000
+/**
+ * How far a file's time may be from the clock a call's start is read from: Windows stamps files from a clock that ticks
+ * about every 16 ms. A stamp this close to the start may be the previous command's, so it is counted apart.
+ */
+const FILE_CLOCK_MS = 20
 
+/** How a git call ended, from what `execFileSync` threw: the signal that killed it, its exit code, or why it never ran. */
+function failedOutcome(error: unknown): string {
+  const { signal, status, code } = error as { signal?: unknown; status?: unknown; code?: unknown }
+  if (typeof signal === 'string') return `killed by ${signal}`
+  return typeof status === 'number' ? `exit code ${status}` : `failed: ${String(code ?? 'no exit code')}`
+}
+
+/** When a call that started at `startedAt` wrote under `.git`, from the file times left there. Never throws. */
+function writesUnderGit(root: string, startedAt: number): string {
+  const folder = join(root, '.git')
+  const after: number[] = []
+  let unclear = 0
+  try {
+    for (const path of ['', ...readdirSync(folder, { recursive: true, encoding: 'utf8' })]) {
+      const { birthtimeMs, mtimeMs } = lstatSync(join(folder, path))
+      const offsets = [birthtimeMs - startedAt, mtimeMs - startedAt]
+      after.push(...offsets.filter((ms) => ms > FILE_CLOCK_MS))
+      if (offsets.some((ms) => Math.abs(ms) <= FILE_CLOCK_MS)) unclear += 1
+    }
+  } catch (error: unknown) {
+    return `the file times under .git could not be read (${String((error as { code?: unknown }).code ?? error)})`
+  }
+  const seconds = (ms: number): string => `${(ms / 1_000).toFixed(1)} s`
+  const [first, last] = after.reduce(([low, high], ms) => [Math.min(low, ms), Math.max(high, ms)], [Infinity, -Infinity])
+  const seen = after.length === 0 ? 'no write seen under .git' : `first write under .git ${seconds(first)} after the call started, last ${seconds(last)}`
+  return unclear === 0 ? seen : `${seen}; ${unclear} more stamped within ${FILE_CLOCK_MS} ms of the start, perhaps before it`
+}
+
+/**
+ * Runs git. A call over `SLOW_GIT_MS`, failed or not, is reported with its start, its outcome and when it wrote under
+ * `.git`; the files are read only then, so other calls pay one clock read. The limits of that report:
+ * - It is not git's own timing. A late first write means the time passed before that write, whether git had started or
+ *   not, and a file git rewrote or removed during the call no longer shows its earlier write.
+ * - A command that only reads, such as `rev-parse`, leaves no file times.
+ * - Only calls through this file are covered, not the git processes the code under test starts.
+ */
 function runGit(deps: GitRepoDeps, root: string, args: string[], input?: string): string {
+  const startedAt = Date.now()
   const started = performance.now()
+  let outcome = 'ok'
   try {
     const stdin = input === undefined ? 'ignore' : 'pipe'
     return deps.execFileSync('git', ['-C', root, ...CONFIG, ...args], { encoding: 'utf8', env: gitEnv(), stdio: [stdin, 'pipe', 'pipe'], ...(input === undefined ? {} : { input }) }).trim()
+  } catch (error: unknown) {
+    outcome = failedOutcome(error)
+    throw error
   } finally {
     const ms = Math.round(performance.now() - started)
     if (ms > SLOW_GIT_MS) {
-      deps.warn(`slow git: git ${args.join(' ')} took ${ms} ms`)
+      deps.warn(`slow git: git ${args.join(' ')} took ${ms} ms (started ${new Date(startedAt).toISOString()}, ${outcome}); ${writesUnderGit(root, startedAt)}`)
     }
   }
 }

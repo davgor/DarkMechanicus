@@ -1,5 +1,6 @@
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGitRepo, importGitRepo, type GitRepo } from './gitRepo'
 import { createTempRepo, type TempRepo } from './tempRepo'
@@ -166,21 +167,75 @@ describe('createGitRepo: any other git failure', () => {
   })
 })
 
+/** When the timed call below starts: later than every real file time, so only the times a test sets can count. */
+const START = Date.parse('2035-01-01T00:00:00.000Z')
+const SLOW = 'slow git: git status --porcelain took 6000 ms (started 2035-01-01T00:00:00.000Z, '
+
+/**
+ * Runs `git status --porcelain` in a real repository with `act` in git's place and the clocks set, so that it starts at
+ * `START` and takes `ms` without waiting. `stamp` leaves a file under `.git` written `offset` ms from that start.
+ */
+function timedCall(ms: number, act: (root: string, stamp: (name: string, offset: number) => void) => void) {
+  const seen = observed()
+  let root: string | null = null
+  const run = (file: string, args: string[], options: ExecFileSyncOptionsWithStringEncoding): string => {
+    if (root === null) return execFileSync(file, args, options)
+    const folder = join(root, '.git')
+    act(root, (name, offset) => {
+      writeFileSync(join(folder, name), '')
+      utimesSync(join(folder, name), new Date(START + offset), new Date(START + offset))
+    })
+    return ''
+  }
+  const repo = track(createGitRepo({ execFileSync: run, ...seen.deps }))
+  seen.warnings.length = 0
+  root = repo.root
+  vi.spyOn(Date, 'now').mockReturnValueOnce(START)
+  vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(ms)
+  const thrown = thrownBy(() => repo.git('status', '--porcelain'))
+  return { thrown, warnings: seen.warnings }
+}
+
 describe('createGitRepo: a slow git command', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('is reported with its arguments and duration, and a fast one is not', () => {
-    const seen = observed()
-    const repo = track(createGitRepo({ ...seen.deps }))
-    expect(seen.warnings).toEqual([])
-    // The clock reads 0 when git starts and 2,500 ms when it returns, as on a stalled runner.
-    vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(2_500)
+  it('is reported with its start, arguments, duration and writes, and a fast one is not', () => {
+    const write = (_root: string, stamp: (name: string, offset: number) => void): void => {
+      stamp('first', 5_100)
+      stamp('last', 5_900)
+      stamp('before', -1_000)
+    }
+    expect(timedCall(2_000, write).warnings).toEqual([])
+    expect(timedCall(6_000, write).warnings).toEqual([`${SLOW}ok); first write under .git 5.1 s after the call started, last 5.9 s`])
+  })
 
-    repo.git('status', '--porcelain')
+  it('that wrote nothing says so, and a file time too close to the start is counted apart', () => {
+    expect(timedCall(6_000, () => undefined).warnings).toEqual([`${SLOW}ok); no write seen under .git`])
+    expect(timedCall(6_000, (_root, stamp) => stamp('previous', -10)).warnings).toEqual([
+      `${SLOW}ok); no write seen under .git; 1 more stamped within 20 ms of the start, perhaps before it`
+    ])
+  })
 
-    expect(seen.warnings).toEqual(['slow git: git status --porcelain took 2500 ms'])
+  it.each([
+    ['exit code 128', gitFailure('fatal: bad object\n')],
+    ['killed by SIGKILL', Object.assign(new Error('spawnSync git'), { status: null, signal: 'SIGKILL' })],
+    ['failed: ENOENT', systemError('ENOENT', 'spawnSync git', 'git')]
+  ])('that fails is reported with "%s", and its error is thrown unchanged', (outcome, failure) => {
+    const { thrown, warnings } = timedCall(6_000, () => { throw failure })
+    expect(thrown).toBe(failure)
+    expect(warnings).toEqual([`${SLOW}${outcome}); no write seen under .git`])
+  })
+
+  it('whose repository is gone is still reported, without hiding its own error', () => {
+    const failure = gitFailure('fatal: not a git repository\n')
+    const gone = timedCall(6_000, (root) => {
+      rmSync(root, { recursive: true })
+      throw failure
+    })
+    expect(gone.thrown).toBe(failure)
+    expect(gone.warnings).toEqual([`${SLOW}exit code 128); the file times under .git could not be read (ENOENT)`])
   })
 })
 

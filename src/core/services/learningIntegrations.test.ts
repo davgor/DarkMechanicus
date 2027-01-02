@@ -10,7 +10,8 @@ import type { SessionRole } from '../../shared/domain/views'
 import { captureError } from '../../test/authoring'
 import { makeBundle, sid } from '../../test/bundles'
 import { seedAttempt, seedRun, type SeededRun } from '../../test/checkpointSeed'
-import { createGitRepo, type GitRepo } from '../../test/gitRepo'
+import { copyGitRepo, importGitRepo, type GitRepo } from '../../test/gitRepo'
+import { useTemplate } from '../../test/gitTemplate'
 import { createTestCtx, type TestCtx, withRole } from '../../test/testContext'
 import { contentHash } from '../canonical'
 import { COMMAND_SCHEMAS } from '../commandSchemas'
@@ -47,12 +48,25 @@ interface World {
   repos: Repo[]
 }
 
-function world(names: (string | null)[]): World {
+/**
+ * One repository per world repository, built once for the file with three git processes each and copied per test. Each
+ * holds only its own increment on the epic branch, so a commit looked up in the wrong repository is not found.
+ */
+const templates = useTemplate((templateCleanups) => {
+  const build = (name: string) => {
+    const { repo, commits: [increment = ''] } = importGitRepo([{ branch: EPIC }, { commit: `increment of ${name}` }])
+    templateCleanups.push(repo.cleanup)
+    return { repo, increment }
+  }
+  return { root: build('root'), api: build('api'), web: build('web') }
+})
+
+function world(names: (null | 'api' | 'web')[]): World {
   const built = names.map((name) => {
-    const repo = createGitRepo()
+    const { repo: source, increment } = templates()[name ?? 'root']
+    const repo = copyGitRepo(source)
     repos.push(repo)
-    repo.branch(EPIC)
-    return { name, repo, increment: repo.commit(`increment of ${name ?? 'root'}`) }
+    return { name, repo, increment }
   })
   const gitFor = (repo: string | null) => createGitAdapter(((built.find((entry) => entry.name === repo) ?? built[0]) as Repo).repo.root)
   const desktop = createTestCtx({ role: 'desktop', gitFor, machineId: THIS_MACHINE, checkout: { branch: 'main', commit: null } })
@@ -84,8 +98,7 @@ async function approvedCard(w: World, beforeClaimKey?: string): Promise<{ packet
   const packet = claimKanbanCard(w.orchestrator, { cardId: card.id })
   const manifests = (packet.learning?.branches ?? []).map((plan) => {
     const entry = w.repos.find((candidate) => candidate.name === plan.repo) as Repo
-    entry.repo.git('branch', plan.branch, plan.base.commit)
-    entry.repo.switchTo(plan.branch)
+    entry.repo.git('checkout', '-q', '-b', plan.branch, plan.base.commit)
     const commit = entry.repo.commit(`guardrail for ${plan.repo ?? 'root'}`)
     entry.repo.switchTo(EPIC)
     return { repo: plan.repo, base: plan.base.commit, branch: plan.branch, commit }

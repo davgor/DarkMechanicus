@@ -3,7 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SprintDelivery } from '../../shared/domain/bundle'
-import { createGitRepo, type GitRepo } from '../../test/gitRepo'
+import { copyGitRepo, createGitRepo, importGitRepo, type GitRepo } from '../../test/gitRepo'
+import { useTemplate } from '../../test/gitTemplate'
 import { createStubGit } from '../../test/repoEnv'
 import { createGitAdapter } from '../repo/git'
 import type { GitAdapter } from '../repo/types'
@@ -20,8 +21,8 @@ const PACKAGED_13 = { version: '1.3.0', packaged: true }
 function commitFiles(repo: GitRepo, files: Record<string, string>, message: string): string {
   for (const [path, text] of Object.entries(files)) {
     writeFileSync(join(repo.root, path), text)
-    repo.git('add', '--', path)
   }
+  repo.git('add', '--', ...Object.keys(files))
   repo.git('commit', '-q', '-m', message)
   return repo.rev('HEAD')
 }
@@ -32,14 +33,24 @@ interface Scene {
   increment: string
 }
 
-/** main holds package.json 1.2.0 and shared.txt; the epic branch holds the increment; main is checked out. */
-function newScene(): Scene {
-  const repo = createGitRepo()
-  commitFiles(repo, { 'package.json': '{"name":"app","version":"1.2.0"}\n', 'shared.txt': SHARED }, 'package')
-  repo.branch(EPIC)
-  const increment = commitFiles(repo, { 'feature.txt': 'feature\n', 'other.txt': 'other\n', 'shared.txt': SHARED.replace('one', 'ONE') }, 'increment')
-  repo.switchTo('main')
+/**
+ * main holds package.json 1.2.0 and shared.txt; the epic branch holds the increment; main is checked out. Built once for
+ * the file with three git processes; each test copies it instead of starting the fourteen that built it commit by commit.
+ */
+const sceneTemplate = useTemplate((templateCleanups): Scene => {
+  const { repo, commits: [, increment = ''] } = importGitRepo([
+    { commit: 'package', files: { 'package.json': '{"name":"app","version":"1.2.0"}\n', 'shared.txt': SHARED } },
+    { branch: EPIC },
+    { commit: 'increment', files: { 'feature.txt': 'feature\n', 'other.txt': 'other\n', 'shared.txt': SHARED.replace('one', 'ONE') } },
+    { switchTo: 'main' }
+  ])
+  templateCleanups.push(repo.cleanup)
   return { repo, increment }
+})
+
+function newScene(): Scene {
+  const { repo, increment } = sceneTemplate()
+  return { repo: copyGitRepo(repo), increment }
 }
 
 function useScene(): () => Scene {
