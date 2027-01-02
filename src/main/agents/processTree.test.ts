@@ -264,19 +264,7 @@ describe('killProcessTree on macOS and Linux', () => {
 
 })
 
-describe('killProcessTree on macOS and Linux: the group and what is left of it', () => {
-  it('keeps checking until the group is empty, so what the child started is gone too', async () => {
-    const w = world('linux', { groupLives: 3 })
-    const child = new FakeProcess(4242)
-
-    const result = killProcessTree(child.asChild(), w.deps)
-    child.end()
-
-    expect(await result).toBe(true)
-    expect(w.signals.filter(([, signal]) => signal === 0)).toHaveLength(4)
-    expect(w.sleeps).toEqual([10, 10, 10])
-  })
-
+describe('killProcessTree on macOS: a group whose members are not collected yet', () => {
   it('keeps checking while macOS refuses the check (EPERM): the members have ended but are not collected yet', async () => {
     const w = world('darwin')
     const answers = ['EPERM', 'EPERM', 'ESRCH']
@@ -293,6 +281,20 @@ describe('killProcessTree on macOS and Linux: the group and what is left of it',
     expect(await result).toBe(true)
     expect(answers).toEqual([])
     expect(w.sleeps).toEqual([10, 10])
+  })
+})
+
+describe('killProcessTree on macOS and Linux: the group and what is left of it', () => {
+  it('keeps checking until the group is empty, so what the child started is gone too', async () => {
+    const w = world('linux', { groupLives: 3 })
+    const child = new FakeProcess(4242)
+
+    const result = killProcessTree(child.asChild(), w.deps)
+    child.end()
+
+    expect(await result).toBe(true)
+    expect(w.signals.filter(([, signal]) => signal === 0)).toHaveLength(4)
+    expect(w.sleeps).toEqual([10, 10, 10])
   })
 
   it('reports a group that never empties as not gone, after a bounded number of checks', async () => {

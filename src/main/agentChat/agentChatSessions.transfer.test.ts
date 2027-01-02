@@ -399,6 +399,7 @@ describe('moving a chat and desktop control (DM-1249)', () => {
     await r.move(chat, { agent: 'antigravity' })
     r.deps.holdsDesktopControl = () => true
     await expectRefused(r, record(r, chat), { agent: 'omp' }, HOLDS)
+    expect(record(r, chat).agent).toBe('antigravity')
   })
 
   it('refuses it when control starts while the move checks the target', async () => {
