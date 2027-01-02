@@ -5,11 +5,9 @@ import { KeyboardSettings } from './KeyboardSettings'
 import { NotificationSettings } from './NotificationSettings'
 import './settings.css'
 
-export type SettingsSectionId = 'appearance' | 'notifications' | 'keyboard'
-
 /** One section of the Settings screen: its heading and the form that edits it. */
 interface SettingsSection {
-  id: SettingsSectionId
+  id: string
   title: string
   Component: ComponentType
 }
@@ -21,13 +19,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'keyboard', title: 'Keyboard', Component: KeyboardSettings }
 ]
 
-const headingId = (section: SettingsSectionId): string => `settings-${section}`
+const headingId = (section: string): string => `settings-${section}`
 
 /**
  * Scrolls a section to the top and moves the focus to its heading. The sections above still load and would push it
  * away, so it is held there until the person scrolls, points or types; the returned function lets go earlier.
  */
-function holdSection(screen: HTMLElement, section: SettingsSectionId): () => void {
+function holdSection(screen: HTMLElement, section: string): () => void {
   const heading = document.getElementById(headingId(section))
   // jsdom has no scrollIntoView.
   const show = (): void => heading?.scrollIntoView?.({ block: 'start' })

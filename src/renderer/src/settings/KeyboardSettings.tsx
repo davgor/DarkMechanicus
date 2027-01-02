@@ -67,19 +67,11 @@ function useReportedSave(): (update: KeymapUpdate) => void {
   }
 }
 
-function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
+function useKeymapForm(keymap: SavedKeymap): KeymapForm {
   const { bindings, system } = useKeymap()
   const save = useReportedSave()
-  const [filter, setFilter] = useState('')
   const [notice, setNotice] = useState<KeymapForm['notice']>(null)
-  const [resetting, setResetting] = useState(false)
-  const [resets, setResets] = useState(0)
-  const filterField = useRef<HTMLInputElement>(null)
-  // The dialog hands the focus back to Reset all keys, which the reset disables; the filter field stays usable.
-  useEffect(() => {
-    if (resets > 0) filterField.current?.focus()
-  }, [resets])
-  const form: KeymapForm = {
+  return {
     keymap,
     bindings,
     system,
@@ -90,6 +82,18 @@ function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
       save(update)
     }
   }
+}
+
+function KeymapEditor({ keymap }: { keymap: SavedKeymap }): JSX.Element {
+  const form = useKeymapForm(keymap)
+  const [filter, setFilter] = useState('')
+  const [resetting, setResetting] = useState(false)
+  const [resets, setResets] = useState(0)
+  const filterField = useRef<HTMLInputElement>(null)
+  // The dialog hands the focus back to Reset all keys, which the reset disables; the filter field stays usable.
+  useEffect(() => {
+    if (resets > 0) filterField.current?.focus()
+  }, [resets])
   const shown = KEYBOARD_COMMANDS.filter((command) => matches(command, form, filter))
   return (
     <div className="keyboard-settings">

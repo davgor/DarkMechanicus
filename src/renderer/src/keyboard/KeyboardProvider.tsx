@@ -6,13 +6,16 @@
  * a rebinding takes effect at once; `useCommandKeys` gives a command's installed keys for its key hint. While a key is
  * being recorded (`useKeyRecorder`) every key press goes to the recorder and runs no command. The listener and the
  * handlers are registered in layout effects, so a key pressed right after the first DOM commit already runs its command.
+ * A command that cannot run now may say why (`refusal`), for the command palette, which reads the registered handlers
+ * through `useCommandHandlers`.
  *
  * A focused chat terminal (`.xterm`) keeps every key the CLI needs, except the chords `leavesTerminal` hands to the
  * app (Cmd chords, and terminal-safe commands other than plain Ctrl+letter). The terminal asks the same rule through
  * `useWindowChord`. Under a modal dialog no command runs.
  */
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type MutableRefObject, type ReactNode
 } from 'react'
 import type { CommandResult } from '../../../shared/desktop/api'
 import type { KeyboardCommandId } from '../../../shared/keyboard/catalog'
@@ -23,12 +26,61 @@ import {
 import { CommandError, errorMessage } from '../api/dm'
 import { useLatest } from '../app/useLatest'
 
-type Handlers = Map<KeyboardCommandId, () => void>
+/** A registered command: what it runs, or why it refuses to run now. */
+interface CommandHandler {
+  run(): void
+  refusal: string | null
+}
+
+/** The registered commands; replaced, never changed in place, so a reader sees each change as a new map. */
+export type CommandHandlers = ReadonlyMap<KeyboardCommandId, CommandHandler>
+
+/** The registered handlers, and who to tell when one comes or goes. */
+interface HandlerStore {
+  add(id: KeyboardCommandId, handler: CommandHandler): () => void
+  current(): CommandHandlers
+  subscribe(listener: () => void): () => void
+}
+
+/**
+ * Of the handlers registered for one command the newest that can run answers; one that only says why it cannot run
+ * answers when none can, so it never takes the place of another component's enabled handler.
+ */
+function createHandlerStore(): HandlerStore {
+  let registered: ReadonlyArray<readonly [KeyboardCommandId, CommandHandler]> = []
+  let handlers: CommandHandlers = new Map()
+  const listeners = new Set<() => void>()
+  const replace = (next: typeof registered): void => {
+    registered = next
+    const answering = new Map<KeyboardCommandId, CommandHandler>()
+    for (const [id, handler] of registered) {
+      if (handler.refusal === null || answering.get(id)?.refusal !== null) answering.set(id, handler)
+    }
+    handlers = answering
+    for (const listener of listeners) listener()
+  }
+  return {
+    add(id, handler) {
+      const entry = [id, handler] as const
+      replace([...registered, entry])
+      return () => replace(registered.filter((other) => other !== entry))
+    },
+    current: () => handlers,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+  }
+}
+
 type Recorder = (event: KeyboardEvent) => void
 
 /** What stays the same while the provider is mounted, so a rebinding re-registers nothing and remounts no terminal. */
 interface Keyboard {
-  add(id: KeyboardCommandId, run: () => void): () => void
+  system: KeyboardSystem
+  handlers: HandlerStore
   /** Whether a focused terminal leaves this key to the app, by the keymap installed when it is asked. */
   windowChord(event: KeyboardEventLike): boolean
   /**
@@ -60,20 +112,26 @@ const NO_OVERRIDES = toSavedKeymap({})
 const KeyboardContext = createContext<Keyboard | null>(null)
 const KeymapContext = createContext<InstalledKeymap | null>(null)
 
+/** The handler of the command the chord is bound to, when it can run now. */
+function runnableHandler(chord: KeyChord, bindings: KeyBindings, handlers: CommandHandlers): CommandHandler | undefined {
+  const id = commandFor(chord, bindings)
+  const handler = id === undefined ? undefined : handlers.get(id)
+  return handler?.refusal === null ? handler : undefined
+}
+
 /** Runs the handler of the command the keystroke is bound to; any other keystroke is left alone. */
-function dispatch(event: KeyboardEvent, system: KeyboardSystem, bindings: KeyBindings, handlers: Handlers): void {
+function dispatch(event: KeyboardEvent, system: KeyboardSystem, bindings: KeyBindings, handlers: CommandHandlers): void {
   if (event.isComposing || event.repeat) return
   const chord = chordOfEvent(event, system)
   if (chord === undefined) return
   const inTerminal = event.target instanceof Element && event.target.closest('.xterm') !== null
   if (inTerminal && !leavesTerminal(chord, bindings)) return
-  const id = commandFor(chord, bindings)
-  const run = id === undefined ? undefined : handlers.get(id)
-  if (run === undefined) return
+  const handler = runnableHandler(chord, bindings, handlers)
+  if (handler === undefined) return
   if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
   event.preventDefault()
   event.stopPropagation()
-  run()
+  handler.run()
 }
 
 /** Hands the key press to the recorder alone; a held key's repeats are swallowed, not recorded again. */
@@ -154,13 +212,13 @@ function useQueuedSave({ current, install }: Pick<StoredKeymap, 'current' | 'ins
 function useKeyListener(
   system: KeyboardSystem,
   installed: MutableRefObject<KeyBindings>,
-  handlers: MutableRefObject<Handlers>,
+  handlers: HandlerStore,
   recorder: MutableRefObject<Recorder | null>
 ): void {
   useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (recorder.current !== null) recordPress(event, recorder.current)
-      else dispatch(event, system, installed.current, handlers.current)
+      else dispatch(event, system, installed.current, handlers.current())
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -174,17 +232,13 @@ export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Ele
   const save = useQueuedSave({ current, install })
   const bindings = useMemo(() => resolveBindings(load.kind === 'loaded' ? load.keymap : NO_OVERRIDES, system), [load, system])
   const installed = useLatest(bindings)
-  const handlers = useRef<Handlers>(new Map())
+  const [handlers] = useState(createHandlerStore)
   const recorder = useRef<Recorder | null>(null)
   useKeyListener(system, installed, handlers, recorder)
 
   const keyboard = useMemo<Keyboard>(() => ({
-    add(id, run) {
-      handlers.current.set(id, run)
-      return () => {
-        if (handlers.current.get(id) === run) handlers.current.delete(id)
-      }
-    },
+    system,
+    handlers,
     windowChord(event) {
       const chord = chordOfEvent(event, system)
       return chord !== undefined && leavesTerminal(chord, installed.current)
@@ -196,7 +250,7 @@ export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Ele
         recorder.current = null
       }
     }
-  }), [save, installed, system])
+  }), [save, installed, handlers, system])
   const keymap = useMemo(() => ({ load, retry, bindings, system }), [load, retry, bindings, system])
 
   return (
@@ -206,16 +260,36 @@ export function KeyboardProvider({ children }: { children: ReactNode }): JSX.Ele
   )
 }
 
+interface CommandOptions {
+  enabled?: boolean
+  /** Why the command cannot run while it is not `enabled`, for the command palette. */
+  refusal?: string
+}
+
 /** Runs `handler` when the person presses a key bound to `id`, while `enabled`. Calls the latest `handler`. */
-export function useCommand(id: KeyboardCommandId, handler: () => void, { enabled = true }: { enabled?: boolean } = {}): void {
+export function useCommand(id: KeyboardCommandId, handler: () => void, { enabled = true, refusal }: CommandOptions = {}): void {
   const keyboard = useContext(KeyboardContext)
   if (keyboard === null) throw new Error(`useCommand('${id}') needs a KeyboardProvider above it.`)
   const latest = useLatest(handler)
   // With the listener: a layout effect, so the command answers its key from the commit that shows it.
   useLayoutEffect(() => {
-    if (!enabled) return undefined
-    return keyboard.add(id, () => latest.current())
-  }, [keyboard, id, enabled, latest])
+    if (!enabled && refusal === undefined) return undefined
+    return keyboard.handlers.add(id, { run: () => latest.current(), refusal: enabled ? null : refusal ?? null })
+  }, [keyboard, id, enabled, refusal, latest])
+}
+
+/** The commands registered now, kept current as screens register and drop theirs. */
+export function useCommandHandlers(): CommandHandlers {
+  const keyboard = useContext(KeyboardContext)
+  if (keyboard === null) throw new Error('useCommandHandlers needs a KeyboardProvider above it.')
+  return useSyncExternalStore(keyboard.handlers.subscribe, keyboard.handlers.current)
+}
+
+/** The running system's keyboard, for writing a chord as the person reads it (`chordLabel`). */
+export function useKeyboardSystem(): KeyboardSystem {
+  const keyboard = useContext(KeyboardContext)
+  if (keyboard === null) throw new Error('useKeyboardSystem needs a KeyboardProvider above it.')
+  return keyboard.system
 }
 
 /** The installed keys of a command, for its key hint (`chordLabel`); empty when it has none. */

@@ -124,7 +124,7 @@ const PAGE_STATE = `({
 
 /**
  * The window's keydown listeners, as Chromium lists them. React adds the app's one, and every command's handler before
- * it, in the effects that run after the commit that puts the footer in the DOM; a key pressed between the two is lost.
+ * it, in the layout effects of the commit that puts the footer in the DOM.
  */
 async function windowKeyListeners(call) {
   const { result } = await call('Runtime.evaluate', { expression: 'window' })
@@ -132,7 +132,42 @@ async function windowKeyListeners(call) {
   return listeners.filter(({ type }) => type === 'keydown')
 }
 
-/** The page's controls: every check reads the real DOM, every key and click is a real input event. */
+/** The mouse events of one click at a point. */
+const clickEvents = (point) => ['mousePressed', 'mouseReleased'].map((type) => ({ type, ...point, button: 'left', clickCount: 1 }))
+
+/** The key and mouse input of the page: every key and click is a real input event. */
+function pageInput(call, evaluate, shows) {
+  /** The centre of the button with this accessible name (or text), scrolled into view. */
+  const centreOf = async (name) => {
+    const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
+    await shows(`the button ${name}`, find)
+    return evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  }
+  return {
+    async press(key) {
+      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+    },
+    /** Clicks the button with this accessible name (or text) at its centre. */
+    async click(name) {
+      for (const event of clickEvents(await centreOf(name))) await call('Input.dispatchMouseEvent', event)
+    },
+    /**
+     * Presses the key and clicks the button with nothing in between: the four input events are sent together, so the
+     * click arrives before the page has answered the key, let alone redrawn for it.
+     */
+    async pressThenClick(key, name) {
+      const point = await centreOf(name)
+      await Promise.all([
+        call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key }),
+        call('Input.dispatchKeyEvent', { type: 'keyUp', ...key }),
+        ...clickEvents(point).map((event) => call('Input.dispatchMouseEvent', event))
+      ])
+    }
+  }
+}
+
+/** The page's controls: every check reads the real DOM. */
 function pageDriver({ call }, out, steps) {
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
@@ -145,40 +180,13 @@ function pageDriver({ call }, out, steps) {
     const { data } = await call('Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(out, file), Buffer.from(data, 'base64'))
   }
-  /** The centre of the button with this accessible name (or text), scrolled into view. */
-  const centreOf = async (name) => {
-    const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
-    await shows(`the button ${name}`, find)
-    return evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
-  }
   return {
     evaluate,
     shows,
     resize,
     capture,
+    ...pageInput(call, evaluate, shows),
     listening: () => until("the app's key listener", STEP_LIMIT_MS, async () => (await windowKeyListeners(call)).some(({ useCapture }) => useCapture)),
-    async press(key) {
-      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
-      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
-    },
-    /** Clicks the button with this accessible name (or text) at its centre. */
-    async click(name) {
-      const point = await centreOf(name)
-      for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
-    },
-    /**
-     * Presses the key and clicks the button with nothing in between: the four input events are sent together, so the
-     * click arrives before the page has answered the key, let alone redrawn for it.
-     */
-    async pressThenClick(key, name) {
-      const point = await centreOf(name)
-      await Promise.all([
-        call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key }),
-        call('Input.dispatchKeyEvent', { type: 'keyUp', ...key }),
-        call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }),
-        call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
-      ])
-    },
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
       await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')

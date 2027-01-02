@@ -15,7 +15,9 @@ import { settle } from '../__mocks__/settle'
 import { SignInTerminal } from '../agents/SignInTerminal'
 import { TerminalPane } from '../agents/TerminalPane'
 import { FakeBackend } from '../epic/__mocks__/fakeBackend'
-import { KeyboardProvider, useCommand, useCommandKeys, useKeymap, useKeyRecorder, useSaveKeymap } from './KeyboardProvider'
+import {
+  KeyboardProvider, useCommand, useCommandHandlers, useCommandKeys, useKeyboardSystem, useKeymap, useKeyRecorder, useSaveKeymap
+} from './KeyboardProvider'
 
 function Command({ id, run, enabled = true }: { id: KeyboardCommandId; run: () => void; enabled?: boolean }): JSX.Element {
   useCommand(id, run, { enabled })
@@ -91,6 +93,39 @@ describe('KeyboardProvider: dispatch', () => {
     expect(fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true })).toBe(true)
     expect(fireEvent.keyDown(window, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })).toBe(true)
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('leaves the key of a command that says why it cannot run untouched', () => {
+    const run = vi.fn()
+    function Refused(): null {
+      useCommand('settings.open', run, { enabled: false, refusal: 'Not now.' })
+      return null
+    }
+    window.dm = new FakeBackend()
+    render(<KeyboardProvider><Refused /></KeyboardProvider>)
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('keeps another component\'s enabled handler when a disabled one registers only why it cannot run', () => {
+    const enabled = vi.fn()
+    const refused = vi.fn()
+    let handlers: ReturnType<typeof useCommandHandlers> = new Map()
+    function Refused(): null {
+      useCommand('settings.open', refused, { enabled: false, refusal: 'Not now.' })
+      handlers = useCommandHandlers()
+      return null
+    }
+    window.dm = new FakeBackend()
+    const view = render(<KeyboardProvider><Command id="settings.open" run={enabled} /><Refused /></KeyboardProvider>)
+    expect(handlers.get('settings.open')?.refusal).toBeNull()
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(false)
+    expect(enabled).toHaveBeenCalledTimes(1)
+    view.rerender(<KeyboardProvider><Refused /></KeyboardProvider>)
+    expect(handlers.get('settings.open')?.refusal).toBe('Not now.')
+    expect(fireEvent.keyDown(window, CTRL_COMMA)).toBe(true)
+    expect(enabled).toHaveBeenCalledTimes(1)
+    expect(refused).not.toHaveBeenCalled()
   })
 
   it('ignores IME composition and key repeat', () => {
@@ -197,6 +232,16 @@ describe('KeyboardProvider: keymap and registration', () => {
   })
 })
 
+describe('KeyboardProvider: hooks outside a provider', () => {
+  it('refuses to read the registered commands or the keyboard system outside a KeyboardProvider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const Handlers = (): JSX.Element => <output>{useCommandHandlers().size}</output>
+    const System = (): JSX.Element => <output>{useKeyboardSystem()}</output>
+    expect(() => render(<Handlers />)).toThrow('useCommandHandlers needs a KeyboardProvider above it.')
+    expect(() => render(<System />)).toThrow('useKeyboardSystem needs a KeyboardProvider above it.')
+  })
+})
+
 describe('KeyboardProvider: hooks outside it', () => {
   it('refuses to register a command, read or save the keymap or record a key outside a KeyboardProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -245,23 +290,23 @@ describe('KeyboardProvider: saving a keymap', () => {
   })
 })
 
+const S = keyChord('S', { ctrl: true, alt: true })
+const addS = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'settings.open': [keyChord(',', { ctrl: true }), S] })
+const dropComma = (current: SavedKeymap): SavedKeymap =>
+  toSavedKeymap({ ...current.commands, 'settings.open': (current.commands['settings.open'] ?? [keyChord(',', { ctrl: true })]).filter((chord) => chord.key !== ',') })
+const removeHelp = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'help.shortcuts': null })
+
+async function mountQueueSaver(): Promise<FakeBackend> {
+  const backend = new FakeBackend()
+  window.dm = backend
+  render(<KeyboardProvider><Saver /><Keys id="settings.open" /><Keys id="help.shortcuts" /></KeyboardProvider>)
+  await settle()
+  return backend
+}
+
 describe('KeyboardProvider: saves asked for in quick succession', () => {
-  const S = keyChord('S', { ctrl: true, alt: true })
-  const addS = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'settings.open': [keyChord(',', { ctrl: true }), S] })
-  const dropComma = (current: SavedKeymap): SavedKeymap =>
-    toSavedKeymap({ ...current.commands, 'settings.open': (current.commands['settings.open'] ?? [keyChord(',', { ctrl: true })]).filter((chord) => chord.key !== ',') })
-  const removeHelp = (current: SavedKeymap): SavedKeymap => toSavedKeymap({ ...current.commands, 'help.shortcuts': null })
-
-  async function mountSaver(): Promise<FakeBackend> {
-    const backend = new FakeBackend()
-    window.dm = backend
-    render(<KeyboardProvider><Saver /><Keys id="settings.open" /><Keys id="help.shortcuts" /></KeyboardProvider>)
-    await settle()
-    return backend
-  }
-
   it('builds the second change on the first while the first is still being saved', async () => {
-    const backend = await mountSaver()
+    const backend = await mountQueueSaver()
     let answer: () => void = () => undefined
     const set = vi.spyOn(backend.settings, 'setKeymap').mockImplementationOnce((next) => new Promise((resolve) => {
       answer = () => resolve({ ok: true, data: next })
@@ -277,7 +322,7 @@ describe('KeyboardProvider: saves asked for in quick succession', () => {
   })
 
   it('builds the second change on the first when it is asked before React has redrawn', async () => {
-    const backend = await mountSaver()
+    const backend = await mountQueueSaver()
     // No act() around the first save: its result is installed, and nothing has rendered, when the second is asked.
     await save(addS)
     expect(hint('settings.open')).toBe('Ctrl+,')
@@ -286,11 +331,14 @@ describe('KeyboardProvider: saves asked for in quick succession', () => {
     expect(hint('settings.open')).toBe('Ctrl+Alt+S')
   })
 
+})
+
+describe('KeyboardProvider: a save that fails or changes nothing', () => {
   it.each([
     ['main refuses', (backend: FakeBackend) => void backend.settings.failures.push({ code: 'internal', message: 'The disk is full.' })],
     ['main cannot be reached', (backend: FakeBackend) => void vi.spyOn(backend.settings, 'setKeymap').mockRejectedValueOnce(new Error('main is gone'))]
   ])('runs the queued save on the installed keymap when the one before it fails because %s', async (_why, fail) => {
-    const backend = await mountSaver()
+    const backend = await mountQueueSaver()
     fail(backend)
     const failed = save(addS).then((result) => result.ok, () => false)
     const kept = save(removeHelp)
@@ -302,7 +350,7 @@ describe('KeyboardProvider: saves asked for in quick succession', () => {
   })
 
   it('saves nothing for a change that returns the keymap it was given', async () => {
-    const backend = await mountSaver()
+    const backend = await mountQueueSaver()
     await act(async () => expect(await save((current) => current)).toEqual({ ok: true, data: toSavedKeymap({}) }))
     expect(backend.settings.savedKeymap).toEqual([])
   })

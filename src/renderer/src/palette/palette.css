@@ -1,0 +1,97 @@
+/* The command palette. Theme tokens come from styles.css. */
+.dialog:has(.palette-rows) {
+  gap: 12px;
+  width: min(680px, 100%);
+  padding: 20px;
+  overflow: hidden;
+}
+
+.dialog:has(.palette-rows) .dialog-body {
+  min-height: 0;
+}
+
+.palette-field {
+  flex-shrink: 0;
+  width: 100%;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 15px;
+}
+
+.palette-rows {
+  height: min(440px, 60vh);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.palette-rows:empty {
+  display: none;
+}
+
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.palette-row:hover {
+  background: var(--hover-wash-strong);
+}
+
+.palette-row[aria-selected='true'] {
+  background: var(--panel-3);
+  border-left-color: var(--ring);
+}
+
+.palette-row[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.palette-kind {
+  flex: 0 0 64px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.palette-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-refusal {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.palette-key {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.palette-empty {
+  margin: 0;
+  padding: 12px 10px;
+  color: var(--ink-soft);
+}

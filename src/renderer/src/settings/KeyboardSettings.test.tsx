@@ -178,6 +178,9 @@ describe('Settings → Keyboard: what the recorder ignores, refuses and cancels 
     expect(within(row('New chat')).queryByRole('alert')).toBeNull()
   })
 
+})
+
+describe('Settings → Keyboard: a full command, IME input and the focus leaving the recorder', () => {
   it('takes at most four keys for a command: Add key then says so and records nothing', async () => {
     await mount({ 'chat.new': FOUR_KEYS })
     await click('Add key to New chat')
@@ -308,6 +311,9 @@ describe('Settings → Keyboard: saving', () => {
     expect(dm.settings.savedKeymap).toHaveLength(2)
   })
 
+})
+
+describe('Settings → Keyboard: a queued change that meets a failure or no longer applies', () => {
   it('saves the change queued behind a refused save, on the keys that stayed installed', async () => {
     await mount()
     const { answer } = holdSaves()
@@ -363,6 +369,9 @@ describe('Settings → Keyboard: saving', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+})
+
+describe('Settings → Keyboard: a save that fails', () => {
   it('keeps the old keys and reports when main refuses the save or cannot be reached', async () => {
     await mount()
     dm.settings.failures.push({ code: 'internal', message: 'The disk is full.' })
@@ -393,6 +402,9 @@ describe('Settings → Keyboard: removing and resetting', () => {
     expect(button('Reset Command palette').disabled).toBe(true)
   })
 
+})
+
+describe('Settings → Keyboard: resetting a row whose catalog key is held elsewhere, and resetting all', () => {
   it.each([
     ['no key', null],
     ['one custom key', [ALT_K]],
@@ -511,6 +523,25 @@ describe('Settings → Keyboard: a refusal goes away', () => {
 })
 
 describe('App: a rebinding made in Settings → Keyboard', () => {
+  it('opens the command palette with the new key, and no longer with the old ones', async () => {
+    new AppHarness().mount()
+    await settle()
+    fireEvent.keyDown(window, CTRL_COMMA)
+    await settle()
+    await record('Command palette', CTRL_ALT_K)
+    await click('Remove Ctrl+K from Command palette')
+    await click('Remove Ctrl+Shift+K from Command palette')
+    expect(keysOf('Command palette')).toEqual(['Ctrl+Alt+K'])
+    const palette = (): HTMLElement | null => screen.queryByRole('combobox', { name: 'Search commands' })
+    fireEvent.keyDown(window, CTRL_K)
+    fireEvent.keyDown(window, { ...CTRL_K, shiftKey: true })
+    await settle()
+    expect(palette()).toBeNull()
+    fireEvent.keyDown(window, CTRL_ALT_K)
+    await settle()
+    expect(palette()).not.toBeNull()
+  })
+
   it('works at once, and again after the app restarts', async () => {
     const app = new AppHarness()
     app.mount()
