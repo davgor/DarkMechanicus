@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentChatSnapshot, AttentionItem } from '../../../shared/agents/agentChat'
 import type { ChatRecord } from '../../../shared/agents/chat'
 import { chatRecord } from '../__mocks__/fixtures'
 import { FakeChatMail } from '../__mocks__/fakeChatMail'
 import { createAgentMailStore, type AgentMailStore } from '../agents/useAgentMail'
 import { AgentTabStrip } from './AgentTabStrip'
+import { KeyboardProvider } from '../keyboard/KeyboardProvider'
 import { installDomShims } from './__mocks__/domShims'
 import { FakeBackend } from './__mocks__/fakeBackend'
 import { fakeOrchestration, readyAgent } from './__mocks__/fakeOrchestration'
@@ -35,6 +36,10 @@ const magos = chatRecord({
 const planner = chatRecord({
   id: 'chat_plan', folder: FOLDER, role: 'planner', epicId: 'ep_1', surface: 'gui', agent: 'omp', title: 'Planner',
   createdAt: '2026-03-01T11:00:00.000Z'
+})
+const planner2 = chatRecord({
+  id: 'chat_plan2', folder: FOLDER, role: 'planner', epicId: 'ep_1', surface: 'gui', agent: 'omp', title: 'Planner 2',
+  createdAt: '2026-03-01T12:00:00.000Z'
 })
 const AGENTS = [readyAgent('omp').agent, readyAgent('claude').agent]
 
@@ -98,12 +103,12 @@ describe('AgentTabStrip: selection', () => {
     expect(within(tabs).getByRole('tab', { name: /^Lexmechanic/ }).getAttribute('aria-selected')).toBe('true')
     expect((await railRow(stage, 'Lexmechanic')).getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(await within(stage).findByRole('region', { name: 'Magos chat' })).toBeTruthy()
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     expect((await railRow(stage, 'Magos')).getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })
     expect(await within(stage).findByRole('region', { name: 'Lexmechanic chat' })).toBeTruthy()
 
     // Arrow keys move within the tablist and follow with focus.
@@ -214,18 +219,61 @@ describe('AgentTabStrip: Ctrl+Tab under a dialog', () => {
     const stage = await agentStage()
     const tabs = strip(stage)
     fireEvent.click(await within(tabs).findByRole('button', { name: 'Stop Lexmechanic' }))
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Stop the Lexmechanic?' })).getByRole('button', { name: 'Cancel' }))
 
     fireEvent.click(within(stage).getByRole('button', { name: 'Start or reopen an agent' }))
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })
     expect(within(tabs).getByRole('tab', { name: /^Magos/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Start an agent' }), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
 
-    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true })
     expect(await within(stage).findByRole('region', { name: 'Lexmechanic chat' })).toBeTruthy()
+  })
+})
+
+describe('AgentTabStrip: Ctrl+Tab over three tabs', () => {
+  const pressCtrlTab = (shiftKey = false): boolean => fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey })
+
+  async function openThree(): Promise<{ selected(): string | null | undefined; tabs: HTMLElement; unmount(): void }> {
+    const view = open(backendWith({ chat_orch: 'idle', chat_plan: 'idle', chat_plan2: 'idle' }), [magos, planner, planner2])
+    const tabs = strip(await agentStage())
+    await waitFor(() => expect(within(tabs).getAllByRole('tab')).toHaveLength(3))
+    const selected = (): string | null | undefined => within(tabs).getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent
+    return { selected, tabs, unmount: view.unmount }
+  }
+
+  it('moves on from the newest selection on each of two presses in a row, and back', async () => {
+    const { selected } = await openThree()
+    expect(selected()).toBe('Magos')
+    pressCtrlTab()
+    pressCtrlTab()
+    expect(selected()).toBe('Lexmechanic-2')
+    pressCtrlTab(true)
+    expect(selected()).toBe('Lexmechanic')
+  })
+
+  it('keeps the selection under the Stop confirmation, and selects the next tab once it closes', async () => {
+    const { selected, tabs } = await openThree()
+    fireEvent.click(within(tabs).getByRole('button', { name: 'Stop Lexmechanic' }))
+    expect(pressCtrlTab()).toBe(true)
+    expect(selected()).toBe('Magos')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Stop the Lexmechanic?' })).getByRole('button', { name: 'Cancel' }))
+    expect(pressCtrlTab()).toBe(false)
+    expect(selected()).toBe('Lexmechanic')
+  })
+
+  it('leaves no keydown listener on the window after unmount', async () => {
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const listeners = (calls: readonly unknown[][]): unknown[] => calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener)
+    const { unmount } = await openThree()
+    expect(listeners(added.mock.calls)).not.toHaveLength(0)
+    unmount()
+    expect(new Set(listeners(removed.mock.calls))).toEqual(new Set(listeners(added.mock.calls)))
+    vi.restoreAllMocks()
   })
 })
 
@@ -308,7 +356,7 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, planner]} run={run} repairs={[]} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} />)
+    render(<KeyboardProvider><AgentTabStrip ws={ws} chats={[magos, planner]} run={run} repairs={[]} selectedId={null} names={new Map([['chat_orch', 'Magos']])} needsYou={new Set()} /></KeyboardProvider>)
     expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual(['Magos'])
     expect(screen.getByRole('tab', { name: 'Magos' }).getAttribute('title')).toMatch(/Stopped/)
   })
@@ -322,8 +370,8 @@ describe('AgentTabStrip alone', () => {
     const ws = {
       folder: folder(), epicId: 'ep_1', dispatch: () => undefined, orchestration: fakeOrchestration({ agents: AGENTS })
     } as unknown as WorkspaceHandle
-    render(<AgentTabStrip ws={ws} chats={[magos, repair]} run={run} repairs={[]} selectedId={repair.id}
-      names={new Map([['chat_orch', 'Magos'], ['chat_repair', 'Techmarine']])} needsYou={new Set()} />)
+    render(<KeyboardProvider><AgentTabStrip ws={ws} chats={[magos, repair]} run={run} repairs={[]} selectedId={repair.id}
+      names={new Map([['chat_orch', 'Magos'], ['chat_repair', 'Techmarine']])} needsYou={new Set()} /></KeyboardProvider>)
     const tab = screen.getByRole('tab', { name: 'Techmarine' }).closest<HTMLElement>('.ats-tab')!
     expect(tab.dataset.role).toBe('Techmarine')
     const art = tab.querySelector('.ats-icon > svg.role-art')!

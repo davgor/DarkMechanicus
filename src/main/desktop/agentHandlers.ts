@@ -69,7 +69,7 @@ export interface AgentHandlers {
 }
 
 /** The whole detection, bounded: a kind that has not answered by then counts as not found. */
-export const DETECT_TIMEOUT_MS = 10_000
+const DETECT_TIMEOUT_MS = 10_000
 
 /** Locates and probes one kind; null when it is not found, or what is found does not answer as that kind's CLI. */
 async function locateVerified(deps: AgentHandlerDeps, kind: BuiltInAgentKind): Promise<(AgentLocation & { version: string | null }) | null> {

@@ -32,7 +32,7 @@ export const ownThemeSchema = z.strictObject({
 export type OwnTheme = z.infer<typeof ownThemeSchema>
 
 /** One token the derivation moved in lightness to reach its contrast pairs. */
-export interface ThemeMove {
+interface ThemeMove {
   token: ColorToken
   from: string
   to: string

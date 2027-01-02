@@ -23,9 +23,9 @@ export const KEYBOARD_COMMAND_IDS = [
 export type KeyboardCommandId = (typeof KEYBOARD_COMMAND_IDS)[number]
 
 /** `window`: fires anywhere in the window; `terminal-safe`: also fires while a terminal has the focus. */
-export type KeyboardCommandScope = 'window' | 'terminal-safe'
+type KeyboardCommandScope = 'window' | 'terminal-safe'
 
-export interface KeyboardCommand {
+interface KeyboardCommand {
   readonly id: KeyboardCommandId
   readonly label: string
   readonly words: readonly string[]

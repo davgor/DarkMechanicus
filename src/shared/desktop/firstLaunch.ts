@@ -5,8 +5,7 @@
  */
 import type { CommandResult } from './api'
 
-export const FIRST_LAUNCH_STATES = ['pending', 'done', 'skipped'] as const
-export type FirstLaunchState = (typeof FIRST_LAUNCH_STATES)[number]
+export type FirstLaunchState = 'pending' | 'done' | 'skipped'
 
 export interface FirstLaunchRecord {
   version: 1
