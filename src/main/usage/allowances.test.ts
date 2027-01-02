@@ -6,6 +6,7 @@ import type { Db } from '../../core/db/database'
 import type { AllowanceReading } from '../../shared/usage/allowance'
 import { openAppDatabase } from '../desktop/appDatabase'
 import { createAllowances } from './allowances'
+import { codexAllowance } from './allowanceSources'
 
 const MINUTE = 60_000
 /** 2026-11-01T10:00:00Z. */
@@ -58,10 +59,10 @@ const OMP_USAGE = {
       orgName: 'Example Org',
       limits: [
         {
-          id: 'openai-codex:7d',
-          label: 'Codex 7 Day',
+          id: 'openai-codex:primary',
+          label: '7 days',
           scope: { provider: 'openai-codex', windowId: '7d', shared: true },
-          window: { id: '7d', label: '7 Day', durationMs: 604800000, resetsAt: CODEX_RESET },
+          window: { id: '7d', label: '7 days', durationMs: 604800000, resetsAt: CODEX_RESET },
           amount: { used: 0, limit: 100, remaining: 100, usedFraction: 0, remainingFraction: 1, unit: 'percent' },
           status: 'ok'
         }
@@ -168,14 +169,21 @@ describe('usage allowances from omp usage --json: refresh and expiry', () => {
 })
 
 describe('usage allowances from live CLI sessions', () => {
-  it('shows a window once when omp and a live Codex update both report it, from the newer report', async () => {
+  it.each([
+    { newer: 'codex_stream', streamAt: T0 + MINUTE, usedFraction: 0.3 },
+    { newer: 'omp_usage', streamAt: T0 - MINUTE, usedFraction: 0 }
+  ])('shows a window that omp and a live Codex session both report once, from the newer source ($newer)', async ({ newer, streamAt, usedFraction }) => {
     const allowances = store(async () => OMP_USAGE, () => T0)
+    const stream = codexAllowance({
+      limitId: 'codex', limitName: null, primary: { usedPercent: 30, windowDurationMins: 10080, resetsAt: CODEX_RESET / 1000 }, secondary: null
+    }, streamAt, new Map())
+    if (!stream) throw new Error('the stream snapshot gave no reading')
+    allowances.ingest(stream)
     await allowances.refresh()
-    allowances.ingest(codexStream([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }], T0 + MINUTE))
     const codex = allowances.read().filter(reading => reading.provider === 'codex')
-    expect(codex).toHaveLength(1)
-    expect(codex[0]).toMatchObject({ source: 'codex_stream' })
-    expect(codex[0].windows).toEqual([{ id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction: 0.3, measuredAt: T0 + MINUTE }])
+    expect(codex.map(reading => [reading.source, reading.windows])).toEqual([[newer, [{
+      id: 'openai-codex:7d', label: 'Codex 7 Day', usedFraction, resetsAt: CODEX_RESET, durationMs: 604800000, measuredAt: Math.max(T0, streamAt)
+    }]]])
   })
 
   it('keeps a reset and duration that a sparse live update leaves out, and the plan', async () => {
@@ -223,7 +231,7 @@ describe('usage allowances: sparse updates, failed saves and several accounts', 
   it('keeps every OMP account window beside a live stream, which is labelled as the current session', async () => {
     const codexReport = (usedFraction: number) => ({
       provider: 'openai-codex', fetchedAt: T0,
-      limits: [{ id: 'openai-codex:7d', label: 'Codex 7 Day', window: { resetsAt: CODEX_RESET, durationMs: 604800000 }, amount: { usedFraction } }]
+      limits: [{ id: 'openai-codex:primary', label: '7 days', window: { resetsAt: CODEX_RESET, durationMs: 604800000 }, amount: { usedFraction } }]
     })
     const allowances = store(async () => ({ reports: [codexReport(0.2), codexReport(0.6)] }), () => T0)
     await allowances.refresh()
