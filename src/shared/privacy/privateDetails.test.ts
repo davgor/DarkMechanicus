@@ -187,13 +187,40 @@ describe('details written encoded', () => {
     expect(found('?file=C%3A%5CUsers%5Cdgorden%5Capp.log', WINDOWS)).toEqual(['path:C%3A%5CUsers%5Cdgorden%5Capp.log'])
     expect(found('%2FUsers%2Fjos%C3%A9%2Fa', { homeDir: '/Users/josé', userName: 'josé' })).toEqual(['path:%2FUsers%2Fjos%C3%A9%2Fa'])
   })
+})
 
+describe('characters of several bytes, and percent signs, written encoded', () => {
   it.each([
     ['three bytes', '山田', '%E5%B1%B1%E7%94%B0'],
     ['four bytes', '𠮷野', '%F0%A0%AE%B7%E9%87%8E']
   ])('finds a home folder whose letters take %s', (_bytes, userName, written) => {
     const path = `%2FUsers%2F${written}%2Fa`
     expect(found(`?file=${path}`, { homeDir: `/Users/${userName}`, userName })).toEqual([`path:${path}`])
+  })
+
+  it.each([
+    ['two bytes, encoded twice', 'josé', '%252FUsers%252Fjos%25C3%25A9%252Fa'],
+    ['two bytes, encoded twice in a plain path', 'josé', '/Users/jos%25C3%25A9/a'],
+    ['two bytes, encoded three times', 'josé', '%25252FUsers%25252Fjos%2525C3%2525A9%25252Fa'],
+    ['three bytes, encoded twice', '山田', '%252FUsers%252F%25E5%25B1%25B1%25e7%2594%25b0%252Fa'],
+    ['three bytes, encoded twice in a plain path', '山田', '/Users/%25E5%25B1%25B1%25E7%2594%25B0/a'],
+    ['four bytes, encoded twice', '𠮷野', '%252FUsers%252F%25F0%25A0%25AE%25B7%25E9%2587%258E%252Fa'],
+    ['four bytes, encoded twice in a plain path', '𠮷野', '/Users/%25F0%25A0%25AE%25B7%25E9%2587%258E/a']
+  ])('hides the whole path of a home folder whose letters take %s', (_bytes, userName, path) => {
+    const context = { homeDir: `/Users/${userName}`, userName }
+    expect(found(path, context)).toEqual([`path:${path}`])
+    expect(withoutPrivateDetails(`?file=${path} ok`, context)).toBe('?file=[hidden path] ok')
+  })
+
+  it('still covers what a percent sign that was itself encoded leaves in a path or an address', () => {
+    // Read as letters, the bytes are a space that ends both; read as the signs they spell, they are part of them.
+    expect(found('%2FUsers%2Fsam%2Fa%25C2%25A0b')).toEqual(['path:%2FUsers%2Fsam%2Fa%25C2%25A0b'])
+    expect(found('sam%25C2%25A0x%40example.com')).toEqual(['email:sam%25C2%25A0x%40example.com'])
+  })
+
+  it('reads an encoded percent sign before plain text as that sign', () => {
+    expect(found('%2FUsers%2Fsam%2F100%25 done, 5%25 of sam')).toEqual(['path:%2FUsers%2Fsam%2F100%25', 'user:sam'])
+    expect(found('%2FUsers%2Fsam%2F50%25Cash%2Fb')).toEqual(['path:%2FUsers%2Fsam%2F50%25Cash%2Fb'])
   })
 
   it('reads no slash from bytes that write it longer than it is', () => {

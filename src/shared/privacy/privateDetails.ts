@@ -54,18 +54,25 @@ const ESCAPE = '\u001b'
 const TERMINAL_CODE = new RegExp(String.raw`(?:[${ESCAPE}\u241b]|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[a-z]|\[\d[\d;:]*m`, 'gi')
 const COLOR = '\0'
 
+/** The one byte of a character, and the bytes of a longer one, each after the first with its own percent sign. */
+const ONE_BYTE = '[0-7][0-9A-Fa-f]'
+const MORE_BYTES = `(?:${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]']
+  .map((first, more) => `${first}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more + 1}}`).join('|')})`
+/** Several one-byte characters in a row, read in one step; a `%25` may belong to what follows it. */
+const RUN = `(?:%(?!25)${ONE_BYTE}){5,}`
+/** One character takes no more than this, unless its percent signs are encoded again; a `RUN` takes more. */
+const LONGEST_CHARACTER = '%F0%9F%98%80'.length
+const IN_CODE = String.raw`\\{1,4}u[0-9A-Fa-f]{4}|\\{1,4}x[0-9A-Fa-f]{2}`
+
 /**
  * One character written as an address (`%2F`, again encoded `%252F`, or the bytes of a longer one, `%C3%A9`) or as code
- * (`\u003c`, `\x3d`, with the backslash itself escaped or not) writes it.
+ * (`\u003c`, `\x3d`, with the backslash itself escaped or not) writes it. The `%25` of `%25C3%25A9` is a percent sign.
  */
-const ENCODED = new RegExp(
-  ['[0-7][0-9A-Fa-f]', ...[1, 2, 3].map((more) =>
-    String.raw`${['[CDcd][0-9A-Fa-f]', '[Ee][0-9A-Fa-f]', '[Ff][0-4]'][more - 1]}(?:%(?:25)*[89ABab][0-9A-Fa-f]){${more}}`)]
-    .map((bytes) => `%(?:25)*${bytes}`)
-    .concat(String.raw`\\{1,4}u[0-9A-Fa-f]{4}`, String.raw`\\{1,4}x[0-9A-Fa-f]{2}`)
-    .join('|'),
-  'g'
-)
+const ENCODED = new RegExp(`${RUN}|%(?:25)*${ONE_BYTE}|%${MORE_BYTES}|${IN_CODE}`, 'g')
+/** The same, but `%25C3%25A9` is the longer character encoded again. */
+const ENCODED_AGAIN = new RegExp(`${RUN}|%(?:25)*(?:${MORE_BYTES}|${ONE_BYTE})|${IN_CODE}`, 'g')
+/** Where the two read a text differently. */
+const LONGER_AGAIN = new RegExp(`%(?:25)+${MORE_BYTES}`)
 /** A space that was written encoded: part of the path or name around it, as `%20` is, yet no part of a word. */
 const ENCODED_SPACE = '\uE020'
 
@@ -112,12 +119,14 @@ const SLASHES = new RegExp(String.raw`[^${PATH_END}\\]+|\\{1,4}/|\\ |${COLOR_IN_
 const BACKSLASHES = new RegExp(String.raw`[^${PATH_END}]+|${COLOR_IN_PATH}`, 'uy')
 
 const SLASH = String.raw`\\{0,4}/{1,3}`
+/** The same where a path starts, read from its first `/`: the backslashes before it, after `before`, are captured. */
+const firstSlash = (before = ''): string => String.raw`/(?<=(${before}\\{0,4})/)/{0,2}`
 const EITHER_SLASH = String.raw`[\\/]{1,4}`
 /** A home folder's name ends here: `/Users/sam-old` and `/Users/sam.old` are someone else's. */
 const NAME_END = String.raw`(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])`
 const DRIVE = `${WORD_START}[a-z]:`
 
-/** The start of a path in the home folder, and the pieces the rest of it is made of. */
+/** The start of a path in the home folder, less the backslashes it captures before it, and the pieces the rest is made of. */
 interface PathStart {
   pattern: RegExp
   piece: RegExp
@@ -155,7 +164,7 @@ function usualHomes(names: readonly string[]): PathStart[] {
   const spelled = names.map(folderName).join('|')
   const windows = [spelled, ...names.flatMap(shortNames)].join('|')
   return [
-    { pattern: new RegExp(`${SLASH}(?:Users|home)${SLASH}(?:${spelled})${NAME_END}`, 'giu'), piece: SLASHES },
+    { pattern: new RegExp(`${firstSlash()}(?:Users|home)${SLASH}(?:${spelled})${NAME_END}`, 'giu'), piece: SLASHES },
     {
       pattern: new RegExp(
         String.raw`(?:${DRIVE}${EITHER_SLASH}|\\{1,4})(?:Users|Documents and Settings)${EITHER_SLASH}(?:${windows})${NAME_END}`,
@@ -168,7 +177,8 @@ function usualHomes(names: readonly string[]): PathStart[] {
 
 /** A home folder kept anywhere else, such as `/root` or `D:\Profiles\sam`, as it is. */
 function homeElsewhere(folders: readonly string[], posix: boolean): PathStart {
-  const start = String.raw`(?:(?<![\p{L}\p{N}_.~-])|${AFTER_BREAK})${posix ? SLASH : ''}`
+  const before = String.raw`(?:(?<![\p{L}\p{N}_.~-])|${AFTER_BREAK})`
+  const start = posix ? firstSlash(before) : before
   const spelled = folders.map(folderName).join(posix ? SLASH : EITHER_SLASH)
   return { pattern: new RegExp(`${start}${spelled}${NAME_END}`, 'giu'), piece: posix ? SLASHES : BACKSLASHES }
 }
@@ -229,7 +239,7 @@ function addPaths(finds: PrivateDetail[], text: string, { pattern, piece }: Path
   pattern.lastIndex = 0
   for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
     const end = pathEnd(text, pattern.lastIndex, piece)
-    finds.push({ start: match.index, end, kind: 'path' })
+    finds.push({ start: match.index - (match[1]?.length ?? 0), end, kind: 'path' })
     pattern.lastIndex = end
   }
 }
@@ -317,7 +327,7 @@ function characterOfBytes(written: string): string | null {
   return String.fromCodePoint(code)
 }
 
-/** The character an `ENCODED` match stands for, or null for bytes that are none. */
+/** The one character a match of `ENCODED` or `ENCODED_AGAIN` stands for, or null for bytes that are none. */
 function character(written: string): string | null {
   if (!written.startsWith('\\')) return characterOfBytes(written)
   const { length } = written
@@ -325,30 +335,77 @@ function character(written: string): string | null {
   return String.fromCharCode(written[length - 3] === 'x' ? low : (byteBefore(written, length - 2) << 8) | low)
 }
 
+/** Whether a match longer than one character's is a `RUN`, whose every third character is a percent sign. */
+function isRun(written: string): boolean {
+  return written[3] === '%' && written[1]! < '8'
+}
+
+/** What a match reads as: itself when its bytes are no character. */
+function readOnce(written: string): string {
+  const read = written.length > LONGEST_CHARACTER && isRun(written) ? decodeURIComponent(written) : character(written) ?? written
+  return read.replaceAll(' ', ENCODED_SPACE)
+}
+
 /**
- * `text` with its encoded characters as they read, and where each character of that starts in `text`; null without any.
- * It runs for every encoded character of a page, so it reads digits by their codes and lets `replace` build the text.
+ * A text with its encoded characters as they read. Each of its `count` parts starts at `starts` in it and at `written` in
+ * the text it was read from, where each of the part's characters takes `steps`.
  */
-function decoded(text: string): { text: string; starts: Uint32Array } | null {
-  let starts: Uint32Array | undefined
-  let length = 0
-  let at = 0
-  const copy = (end: number): void => {
-    while (at < end) starts![length++] = at++
-  }
-  const result = text.replace(ENCODED, (written, index: number) => {
-    const read = character(written)
-    if (read === null) return written
-    starts ??= new Uint32Array(text.length + 1)
-    copy(index)
-    for (let unit = 0; unit < read.length; unit++) starts[length++] = index
-    at = index + written.length
-    return read === ' ' ? ENCODED_SPACE : read
+interface Decoded {
+  text: string
+  starts: Uint32Array
+  written: Uint32Array
+  steps: Uint8Array
+  count: number
+}
+
+/**
+ * `text` with the characters `encoded` matches as they read; null without any. A page can hold hundreds of thousands, and
+ * a coverage run counts each call and branch here, so a run is read in one step, and each writing once for a text.
+ */
+function decoded(text: string, encoded: RegExp): Decoded | null {
+  if (text.search(encoded) === -1) return null
+  // The shortest writing takes three characters and adds one part; a run takes fifteen or more and adds two.
+  const most = Math.ceil(text.length / 3) + 1
+  const starts = new Uint32Array(most)
+  const written = new Uint32Array(most)
+  const steps = new Uint8Array(most).fill(1)
+  const known = new Map<string, string>()
+  let count = 1
+  let saved = 0
+  const result = text.replace(encoded, (match, index: number) => {
+    let read = known.get(match)
+    if (read === undefined) {
+      read = readOnce(match)
+      known.set(match, read)
+    }
+    if (match.length > LONGEST_CHARACTER && isRun(match)) {
+      starts[count] = index - saved
+      written[count] = index
+      steps[count++] = 3
+    }
+    const end = index + match.length
+    saved += match.length - read.length
+    starts[count] = end - saved
+    written[count++] = end
+    return read
   })
-  if (starts === undefined) return null
-  copy(text.length)
-  starts[length] = text.length
-  return { text: result, starts }
+  if (saved === 0) return null
+  return { text: result, starts, written, steps, count }
+}
+
+/** Moves `finds` from the decoded text to the one it was read from. Each pattern's are nearly in order, so the next part is near. */
+function inWritten(finds: PrivateDetail[], { starts, written, steps, count }: Decoded): PrivateDetail[] {
+  let part = 0
+  const at = (index: number): number => {
+    while (starts[part]! > index) part--
+    while (part + 1 < count && starts[part + 1]! <= index) part++
+    return written[part]! + (index - starts[part]!) * steps[part]!
+  }
+  for (const find of finds) {
+    find.start = at(find.start)
+    find.end = at(find.end)
+  }
+  return finds
 }
 
 function search(text: string, context: PrivacyContext): PrivateDetail[] {
@@ -362,17 +419,18 @@ function search(text: string, context: PrivacyContext): PrivateDetail[] {
   return finds
 }
 
-/** Every private detail in `text`, in order and none overlapping. Text with encoded characters is read both ways. */
+/**
+ * Every private detail in `text`, in order and none overlapping. Text with encoded characters is read as it is and
+ * decoded, and in both ways when a longer character may be encoded again, as either can hold a detail the other breaks.
+ */
 export function findPrivateDetails(text: string, context: PrivacyContext): PrivateDetail[] {
   const read = text.replace(TERMINAL_CODE, (code) => COLOR.repeat(code.length))
-  const finds = search(read, context)
-  const plain = decoded(read)
-  if (plain !== null) {
-    for (const { start, end, kind } of search(plain.text, context)) {
-      finds.push({ start: plain.starts[start]!, end: plain.starts[end]!, kind })
-    }
+  const finds = [search(read, context)]
+  for (const encoded of LONGER_AGAIN.test(read) ? [ENCODED, ENCODED_AGAIN] : [ENCODED]) {
+    const plain = decoded(read, encoded)
+    if (plain !== null) finds.push(inWritten(search(plain.text, context), plain))
   }
-  return merged(finds)
+  return merged(finds.flat())
 }
 
 /** `text` with words in place of every private detail, for where nothing can cover it, such as a notification. */

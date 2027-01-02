@@ -142,7 +142,10 @@ beforeEach(() => {
   vi.stubEnv('ELECTRON_RENDERER_URL', '')
   vi.stubEnv('DARKMECHANICUS_HOME', '')
 })
-afterEach(() => vi.unstubAllEnvs())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
 
 /** Electron is ready and the desktop lock has settled: the first window opens in the microtasks after. */
 async function readyAndOpened(): Promise<void> {
@@ -153,11 +156,13 @@ async function readyAndOpened(): Promise<void> {
 
 describe('desktop startup lock', () => {
   it('opens no window until the desktop lock has settled, then exactly one', async () => {
+    vi.useFakeTimers()
     let settle!: () => void
     startup.lockSettled = new Promise<void>((resolve) => { settle = resolve })
     await import('./index')
     await readyAndOpened()
-    await new Promise((resolve) => setImmediate(resolve))
+    // Runs every timer a day would, such as one that opens the window when the lock takes too long.
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
     expect(startup.options).toHaveLength(0)
     settle()
     await startup.lockSettled
