@@ -4,17 +4,17 @@ import { basename, join } from 'node:path'
 import { questionStore, publishChannel } from '../core/humanQuestions'
 import type { Db } from '../core/db/database'
 import { createHash, randomBytes } from 'node:crypto'
-import type { ProjectWorkspace } from './desktop/workspaceClient'
 import { humanWaitCurrent, removeHumanWait } from '../../resources/skitarii/extension/humanWaitLease'
 
-interface Route { folder: string; cardId: string; question: string }
+/** A notice still queued after this long is stale news and is not sent. */
+const NOTICE_TTL = 60 * 60 * 1000
+
 interface Config {
   token: string
   enabled?: boolean
   chat?: number
   since: string
   offset: number
-  routes: Record<string, Route>
 }
 interface Update {
   update_id: number
@@ -37,9 +37,6 @@ function recipientKey(c: Config): string {
   return createHash('sha256').update(c.token + '/' + c.chat).digest('hex')
 }
 
-type FolderList = () => string[]
-type WorkspaceFor = (path: string) => Pick<ProjectWorkspace, 'listKanbanMessages' | 'addKanbanMessage'>
-
 export function registerTelegramIpc(ipc: Pick<IpcMain, 'handle'>, status: () => unknown, pair: () => Promise<string>, setEnabled: (enabled: boolean) => void): void {
   ipc.handle('telegram:status', status)
   ipc.handle('telegram:pair', pair)
@@ -57,7 +54,7 @@ class TelegramHost {
   private code = ''
   private expires = 0
 
-  constructor(private folders: FolderList, private workspace: WorkspaceFor, private db: Db, private home: string) {
+  constructor(private db: Db, private home: string) {
     try {
       if (existsSync(this.file)) this.config = JSON.parse(safeStorage.decryptString(readFileSync(this.file)))
     } catch { this.issue = 'Could not read Telegram configuration.' }
@@ -85,7 +82,7 @@ class TelegramHost {
     const token = clipboard.readText().trim()
     if (typeof token !== 'string' || !/^\d{4,20}:[\w-]{25,100}$/.test(token)) throw new Error('Invalid Telegram token.')
     await call(token, 'getMe', {})
-    this.save({ token, since: new Date().toISOString(), offset: 0, routes: {} })
+    this.save({ token, since: new Date().toISOString(), offset: 0 })
     this.issue = ''
     this.code = randomBytes(12).toString('hex')
     this.expires = Date.now() + 600000
@@ -102,7 +99,7 @@ class TelegramHost {
       }
   }
 
-  private async receive(c: Config, update: Update): Promise<void> {
+  private receive(c: Config, update: Update): void {
     const m = update.message
     if (!m || m.chat.type !== 'private' || m.chat.id !== m.from?.id || !m.text) return
     if (!c.chat) {
@@ -110,28 +107,15 @@ class TelegramHost {
       return
     }
     if (m.chat.id !== c.chat || !m.reply_to_message || c.enabled === false) return
-    await this.routeReply(c, m.reply_to_message.message_id, m.text, update.update_id)
+    this.answer(c, m.reply_to_message.message_id, m.text)
   }
 
-  private async routeReply(c: Config, messageId: number, text: string, updateId: number): Promise<void> {
+  /** Only a sent question takes a reply; a reply to anything else, such as a notice, is ignored. */
+  private answer(c: Config, messageId: number, text: string): void {
     const answered = this.db.get<{ id: string }>(
       "UPDATE questions SET state='answered', answer=? WHERE recipient=? AND message=? AND state='sent' RETURNING id",
       text, recipientKey(c), messageId)
-    if (answered) {
-      removeHumanWait(this.home, answered.id)
-      return
-    }
-    const route = c.routes[messageId]
-    if (route) await this.reply(c, route, text, updateId)
-  }
-
-  private async reply(c: Config, route: Route, body: string, update: number): Promise<void> {
-    if (!this.folders().includes(route.folder)) return
-    const ws = this.workspace(route.folder)
-    const thread = await ws.listKanbanMessages({ cardId: route.cardId })
-    if (this.current(c) && thread.at(-1)?.id === route.question) {
-      await ws.addKanbanMessage({ cardId: route.cardId, body, idempotencyKey: 'telegram-' + update })
-    }
+    if (answered) removeHumanWait(this.home, answered.id)
   }
 
   private async deliverQuestion(c: Config): Promise<void> {
@@ -159,25 +143,46 @@ class TelegramHost {
     }
   }
 
+  private async deliverNotice(c: Config): Promise<void> {
+    if (!this.current(c)) return
+    const pending = this.db.tx(() => {
+      this.db.run("UPDATE notices SET telegram='expired' WHERE telegram='queued' AND created<?", Date.now() - NOTICE_TTL)
+      const row = this.db.get<{ id: string; repo: string; title: string; body: string }>(
+        "SELECT id,repo,title,body FROM notices WHERE telegram='queued' ORDER BY created LIMIT 1")
+      if (row) this.db.run("UPDATE notices SET telegram='sending' WHERE id=?", row.id)
+      return row
+    })
+    if (!pending) return
+    try {
+      const sent = await call<{ message_id: number }>(c.token, 'sendMessage', {
+        chat_id: c.chat, text: basename(pending.repo).slice(0, 200) + '\n\n' + pending.title + '\n' + pending.body
+      })
+      this.db.run("UPDATE notices SET telegram='sent', message=? WHERE id=?", sent.message_id, pending.id)
+    } catch (error) {
+      this.db.run("UPDATE notices SET telegram='delivery_unknown' WHERE id=?", pending.id)
+      throw error
+    }
+  }
+
   async tick(c: Config): Promise<void> {
     const updates = await call<Update[]>(c.token, 'getUpdates', { offset: c.offset, allowed_updates: ['message'] })
     for (const update of updates) {
       if (!this.current(c)) return
-      await this.receive(c, update)
-      if (!this.current(c)) return
+      this.receive(c, update)
       c.offset = update.update_id + 1
       this.save(c)
     }
     if (!c.chat || !this.current(c) || c.enabled === false) return
-    await this.deliverQuestion(c)
-
+    // A question that fails to send must not hold notices back.
+    try { await this.deliverQuestion(c) } finally { await this.deliverNotice(c) }
   }
 }
 
-export function startTelegram(ipc: Pick<IpcMain, 'handle'>, folders: FolderList, workspace: WorkspaceFor, home: string): () => void {
+export function startTelegram(ipc: Pick<IpcMain, 'handle'>, home: string): () => void {
   const db = questionStore(home)
   db.run("UPDATE questions SET state='delivery_unknown' WHERE state='sending'")
-  const host = new TelegramHost(folders, workspace, db, home)
+  db.run("UPDATE notices SET telegram='delivery_unknown' WHERE telegram='sending'")
+  const host = new TelegramHost(db, home)
   host.heartbeat()
   registerTelegramIpc(ipc, () => ({ configured: !!host.config, paired: !!host.config?.chat, enabled: !!host.config && host.config.enabled !== false, issue: host.issue }), () => host.pair(), enabled => host.setEnabled(enabled))
   let busy = false

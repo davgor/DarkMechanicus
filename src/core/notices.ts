@@ -29,17 +29,9 @@ function cleanText(text: string, max: number): string {
   return Array.from(maskSecretText(stripped).replace(/\s+/g, ' ').trim()).slice(0, max).join('')
 }
 
-const SCHEMA = `CREATE TABLE IF NOT EXISTS notices (
-  id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
-  category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
-  telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER
-);`
-
-/** The question store with the notices table ensured. */
+/** The store that holds notices; `questionStore` creates their table. */
 export function noticeStore(home: string): Db {
-  const db = questionStore(home)
-  db.exec(SCHEMA)
-  return db
+  return questionStore(home)
 }
 
 interface NoticeRecord { repo: string; source: 'agent' | 'workflow'; category: string; key?: string; title: string; body: string }

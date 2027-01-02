@@ -17,6 +17,11 @@ export function questionStore(home: string): Db {
     CREATE TABLE IF NOT EXISTS questions (
       id TEXT PRIMARY KEY, repo TEXT NOT NULL, question TEXT NOT NULL, state TEXT NOT NULL,
       recipient TEXT, message INTEGER, answer TEXT, created INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notices (
+      id TEXT PRIMARY KEY, repo TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('agent','workflow')),
+      category TEXT NOT NULL, key TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+      telegram TEXT NOT NULL DEFAULT 'queued', message INTEGER
     );`)
   return db
 }
@@ -34,7 +39,10 @@ export function telegramAvailable(home: string): boolean {
 export function publishChannel(db: Db, enabled: boolean): void {
   db.tx(() => {
     db.run('INSERT OR REPLACE INTO channel VALUES (1,?,?)', Number(enabled), Date.now())
-    if (!enabled) db.run("UPDATE questions SET state='cancelled' WHERE state IN ('queued','wait_queued')")
+    if (!enabled) {
+      db.run("UPDATE questions SET state='cancelled' WHERE state IN ('queued','wait_queued')")
+      db.run("UPDATE notices SET telegram='cancelled' WHERE telegram='queued'")
+    }
   })
 }
 
