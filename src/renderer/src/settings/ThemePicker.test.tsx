@@ -239,6 +239,54 @@ describe('ThemePicker: removing an own theme', () => {
   })
 })
 
+describe('ThemePicker: the focus after Remove, and a tile whose Remove is pending', () => {
+  const removeButton = (name: string): HTMLElement => screen.getByRole('button', { name: `Remove ${name}` })
+
+  it('leaves the focus on Remove when main refuses to remove the worn theme', async () => {
+    await mount({ ownThemes: [GREEN], theme: GREEN.id })
+    act(() => removeButton('Forge green').focus())
+    dm.settings.failures.push({ code: 'internal', message: 'The disk is full.' })
+    await click(removeButton('Forge green'))
+    expect(worn()).toEqual(['AaForge green'])
+    expect(document.activeElement).toBe(removeButton('Forge green'))
+  })
+
+  it('puts the focus on the tile that is worn after Remove is pressed twice', async () => {
+    await mount({ ownThemes: [GREEN], theme: 'light' })
+    const button = removeButton('Forge green')
+    act(() => button.focus())
+    await perform(() => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    expect(dm.settings.savedAppearance).toEqual([{ ...DEFAULT_APPEARANCE_SETTINGS, theme: 'light', ownThemes: [] }])
+    expect(document.activeElement).toBe(tile('Light'))
+  })
+
+  it('leaves the focus where the person moved it before main answered', async () => {
+    await mount({ ownThemes: [GREEN], theme: GREEN.id })
+    const main = holdSaves()
+    act(() => removeButton('Forge green').focus())
+    await click(removeButton('Forge green'))
+    const elsewhere = screen.getByRole('button', { name: 'Make your own' })
+    act(() => elsewhere.focus())
+    await main.answer()
+    expect(worn()).toEqual(['AaMechanicus'])
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('saves no pick of a theme whose Remove was pressed first', async () => {
+    await mount({ ownThemes: [GREEN] })
+    await perform(() => {
+      fireEvent.click(removeButton('Forge green'))
+      fireEvent.click(tile('Forge green'))
+    })
+    expect(dm.settings.savedAppearance).toEqual([{ ...DEFAULT_APPEARANCE_SETTINGS, ownThemes: [] }])
+    expect(dm.settings.appearance.theme).toBe('mechanicus')
+    expect(worn()).toEqual(['AaMechanicus'])
+  })
+})
+
 const form = (): HTMLElement => screen.getByRole('form', { name: 'Make your own theme' })
 const typeName = (value: string): void => void fireEvent.change(within(form()).getByLabelText('Name'), { target: { value } })
 const setColor = (label: RegExp, value: string): void => void fireEvent.change(within(form()).getByLabelText(label), { target: { value } })
@@ -359,6 +407,17 @@ describe('ThemePicker: an open chat terminal', () => {
     expect(kit.latest().looks.at(-1)).toMatchObject({
       theme: { background: '#101820', red: '#ff0033', green: BASE_TOKENS.light['--term-green'] }, minimumContrast: 1
     })
+  })
+})
+
+describe('ThemePicker: an open OMP terminal whose theme has no background', () => {
+  it('stays on the dark terminal background when Light is chosen, so OMP\u2019s light text reads', async () => {
+    installRootTokens()
+    dm.ompTheme = { foreground: '#e6e6e6' }
+    await mount({}, <TerminalPane folder="/a" chat={chatRecord({ id: 'chat_o', folder: '/a', title: 'Fix', agent: 'omp' })} agentName="Agent" kit={kit} scheduler={new ManualScheduler()} />)
+    await click(tile('Light'))
+    expect(root.dataset.theme).toBe('light')
+    expect(kit.latest().looks.at(-1)).toMatchObject({ theme: { background: BASE_TOKENS.dark['--code-bg'], foreground: '#e6e6e6' }, minimumContrast: 1 })
   })
 })
 

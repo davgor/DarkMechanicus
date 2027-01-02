@@ -47,9 +47,10 @@ export function AppearanceSettings(): JSX.Element {
       setPending((count) => count - 1)
     }
   }
-  const change = async (update: AppearanceUpdate): Promise<void> => {
+  const change = async (update: AppearanceUpdate): Promise<boolean> => {
     const refusal = await commit(update)
     if (refusal !== null) toasts.push('error', refusal)
+    return refusal === null
   }
   const saving = pending > 0
   return (

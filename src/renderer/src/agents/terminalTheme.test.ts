@@ -65,6 +65,28 @@ describe('chatTerminalTheme', () => {
     expect(theme.cursor).toBe(terminalTheme(read).cursor)
   })
 
+  it('fills what OMP leaves out from the dark theme when OMP gives no background and a light theme is worn', () => {
+    installRootTokens()
+    document.documentElement.dataset.theme = 'light'
+    const read = rootTokens(document)
+    const theme = chatTerminalTheme(read, 'omp', { foreground: '#e6e6e6', red: '#ff0033' })
+    delete document.documentElement.dataset.theme
+    const dark = terminalTheme(rootTokens(document))
+
+    expect(read('--code-bg')).toBe('#faf7f1')
+    expect(squashed(theme)).toEqual({ ...squashed(dark), foreground: '#e6e6e6', red: '#ff0033' })
+    expect(theme.background).toBe('#100d0c')
+  })
+
+  it('leaves a background OMP gives, and a dark theme that is worn, as they were', () => {
+    installRootTokens()
+    const dark = rootTokens(document)
+    expect(chatTerminalTheme(dark, 'omp', { foreground: '#e6e6e6' })).toEqual({ ...terminalTheme(dark), foreground: '#e6e6e6' })
+    document.documentElement.dataset.theme = 'light'
+    const light = rootTokens(document)
+    expect(chatTerminalTheme(light, 'omp', { background: '#fffdf5' })).toEqual({ ...terminalTheme(light), background: '#fffdf5' })
+  })
+
   it('keeps the app palette for an OMP chat with no theme, and for every other agent', () => {
     installRootTokens()
     const read = rootTokens(document)

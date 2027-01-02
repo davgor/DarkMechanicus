@@ -1,4 +1,5 @@
 import { TERMINAL_COLOR, TERMINAL_COLOR_KEYS, type TerminalColors } from '../../../shared/agents/terminalColors'
+import { BASE_TOKENS, type ColorToken } from '../../../shared/desktop/baseTokens'
 import { contrastRatio, parseColor } from '../../../shared/desktop/contrast'
 
 /**
@@ -68,13 +69,28 @@ export function terminalTheme(read: TokenReader, override: TerminalColors | null
   return theme
 }
 
-/** A chat's theme: an OMP chat takes OMP's theme over the tokens; any other agent keeps the app's palette. */
-export function chatTerminalTheme(read: TokenReader, agent: string, omp: TerminalColors | null): TerminalTheme {
-  return terminalTheme(read, agent === 'omp' ? omp : null)
-}
-
 const WHITE = { r: 255, g: 255, b: 255, a: 1 }
 const BLACK = { r: 0, g: 0, b: 0, a: 1 }
+
+/** Whether the terminal background the tokens give is a light one. */
+function lightGround(read: TokenReader): boolean {
+  const ground = parseColor(read(THEME_TOKENS.background))
+  return ground !== undefined && contrastRatio(ground, BLACK) > contrastRatio(ground, WHITE)
+}
+
+/** Mechanicus's tokens, whatever theme is worn. */
+const darkTokens: TokenReader = (name) => BASE_TOKENS.dark[name as ColorToken] ?? ''
+
+/**
+ * A chat's theme: an OMP chat takes OMP's theme over the tokens; any other agent keeps the app's palette. An OMP theme
+ * is made for a dark terminal unless it says otherwise, so one that gives no background is laid over Mechanicus's
+ * tokens while a light theme is worn: its own light text would not read on a light `--code-bg`.
+ */
+export function chatTerminalTheme(read: TokenReader, agent: string, omp: TerminalColors | null): TerminalTheme {
+  if (agent !== 'omp' || omp === null) return terminalTheme(read)
+  const ownGround = omp.background !== undefined && TERMINAL_COLOR.test(omp.background)
+  return terminalTheme(ownGround || !lightGround(read) ? read : darkTokens, omp)
+}
 
 /**
  * The app's own look. On a light `--code-bg` the ANSI colors are deep enough to read as text, white included, so a CLI
@@ -82,9 +98,7 @@ const BLACK = { r: 0, g: 0, b: 0, a: 1 }
  * pale on pale: there xterm moves each cell's text to 4.5:1. A dark theme prints every color as it is.
  */
 export function appTerminalLook(read: TokenReader): TerminalLook {
-  const ground = parseColor(read(THEME_TOKENS.background))
-  const light = ground !== undefined && contrastRatio(ground, BLACK) > contrastRatio(ground, WHITE)
-  return { theme: terminalTheme(read), minimumContrast: light ? 4.5 : 1 }
+  return { theme: terminalTheme(read), minimumContrast: lightGround(read) ? 4.5 : 1 }
 }
 
 /** Reads tokens as the document root computes them. */
