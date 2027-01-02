@@ -122,6 +122,7 @@ import { inspectExecutable, runProcess } from './agentProbeNode'
 import { currentCodexPath, locateCodex, locateCodexDesktop, type CodexLocatorDeps } from './codexLocator'
 import { openAppDatabase } from './appDatabase'
 import { createUsageLedger, type UsageLedger } from '../usage/usageLedger'
+import { createUsageReport } from '../usage/usageReport'
 import { createAppSettings, type AppSettings } from './appSettings'
 import { createAgentRegistry, type AgentRegistry } from './agentRegistry'
 import { importLegacyAgents } from './agentRegistryImport'
@@ -181,6 +182,7 @@ import { createWorkspacePool, type WorkspacePool } from './workspacePool'
 import { openUtilityWorkspace } from './utilityWorkspace'
 import { createChatGamedevGuidance } from '../gamedev/chatGamedevGuidance'
 import { createSettingsHandlers, registerSettingsIpc } from './settingsIpc'
+import { createUsageHandlers, registerUsageIpc, startUsageChangedPush } from './usageIpc'
 import { createNotifier, type NotificationEvent } from '../notify/notifier'
 import { createNotifyHandlers, registerNotifyIpc } from '../notify/notifyIpc'
 import type { ProjectWorkspace } from './workspaceClient'
@@ -1777,6 +1779,21 @@ function startAllowances(db: Db, agents: AgentRegistry): Allowances {
   return allowances
 }
 
+/** The one usage ledger, with the `usage:*` channels over it and the allowances, and their change push until `stop`. */
+function startUsage(ipc: Pick<IpcMain, 'handle'>, { db, allowances, agents, folders, pool }: {
+  db: Db; allowances: Allowances; agents: Pick<AgentRegistry, 'list'>; folders: Pick<FolderRegistry, 'resolve' | 'list'>; pool: WorkspacePool
+}): { ledger: UsageLedger; stop: () => void } {
+  const ledger = createUsageLedger({ db, log: logger })
+  const report = createUsageReport({ ledger, agents, folders, listEpics: async folder => desktopWorkspace(folders, pool, folder).listEpics() })
+  registerUsageIpc(ipc, createUsageHandlers({
+    report, allowances,
+    onUnexpectedError: (error) => {
+      logger.error('Usage request failed:', error)
+    }
+  }))
+  return { ledger, stop: startUsageChangedPush({ ledger, allowances, windows: () => BrowserWindow.getAllWindows() }) }
+}
+
 export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick<IpcMain, 'handle'>): DesktopBridge {
   const appDb = openAppDatabase(app.getPath('userData'))
   const registry = openFolderRegistry()
@@ -1784,8 +1801,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   // The cult launcher (`startCults`) prepares and starts runs over these same sanctums.
   const sanctums = createSanctumRegistry({ userData: app.getPath('userData') }), gates = withSanctums(registry, sanctums)
   const agents = openAgentRegistry(appDb), allowances = startAllowances(appDb, agents)
-  const lock = desktopLock()
-  const installer = createInstaller(agents, lock.locked)
+  const lock = desktopLock(), installer = createInstaller(agents, lock.locked)
   const pool = openDesktopPool(), folderDefaults = createFolderAgentDefaults({ db: appDb })
   // Which threads of old chats acted on which runs and attempts, as they stored it next to the chats.
   const activity = createActivityBindings({ file: join(app.getPath('userData'), 'agents', 'activity-bindings.jsonl') })
@@ -1811,6 +1827,7 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   const handlers = bridgeHandlers({ registry: gates, pool, releaseFolder: releasing, endAgent, mail, agents, folderDefaults, forge, installer, logins, skills, locked: lock.locked })
   registerDesktopIpc(ipc, handlers)
   startSettings(ipc, settings)
+  const usage = startUsage(ipc, { db: appDb, allowances, agents, folders: gates, pool })
   registerYoloIpc(ipc, createYoloHandlers({ registry, grants, confirm: confirmUnlessLocked(lock.locked, confirmYolo) }))
   startCrossRepoCorrections(ipc, registry, pool, sourceCheckouts)
   startKnowledge(ipc, registry)
@@ -1824,6 +1841,6 @@ export function startDesktopBridge(skills: readonly SkillDefinition[], ipc: Pick
   startAgentChats(ipc, gates, agentChats, { models: chatModels, store, workspaces: pool, chatImages, agents, desktopControl })
   startRestartResume({ registry, pool, store, terminals, agentChats, recovery })
   const cults = startCults({ appDb, registry, gates, sanctums, agents, pool, ipc, processes: { chats, store, agentChats, grants, mailboxes, setCultDispatcher, setCultWake } })
-  const stores = async (): Promise<void> => { notifier.dispose(); await approvals.dispose(); await forge.stop(); await close() }
-  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, usage: createUsageLedger({ db: appDb, log: logger }), locked: lock.locked, lockSettled: lock.settled }
+  const stores = async (): Promise<void> => { notifier.dispose(); usage.stop(); await approvals.dispose(); await forge.stop(); await close() }
+  return { ...stoppingMailFirst(mail, drainingApprovals(endingCults(quit, cults), approvals), stores), github, usage: usage.ledger, locked: lock.locked, lockSettled: lock.settled }
 }

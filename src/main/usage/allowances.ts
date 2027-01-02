@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { Db } from '../../core/db/database'
 import type { AllowanceReading, AllowanceWindow } from '../../shared/usage/allowance'
@@ -31,7 +32,7 @@ interface AllowanceDeps {
   db: Db
   /** Runs `omp usage --json` and returns its parsed document; null when the CLI is not connected or its run failed. */
   readOmpUsage: () => Promise<unknown>
-  /** Records one line when the `omp usage` run throws. Never carries report content. */
+  /** Records one line when the `omp usage` run, a save or a listener fails. Never carries report content. */
   log: (message: string) => void
   now?: () => number
 }
@@ -41,6 +42,8 @@ export interface Allowances {
   refresh(options?: { force?: boolean }): Promise<void>
   /** Merges one live CLI reading into the stored windows of its own source. */
   ingest(reading: AllowanceReading): void
+  /** Calls `listener` after different readings are stored. Returns the function that removes it. */
+  onChanged(listener: () => void): () => void
   /** Windows still in effect. A window past its reset is dropped; a window two sources report shows once, from the newer report. */
   read(): AllowanceReading[]
 }
@@ -122,11 +125,35 @@ function liveReadings(held: Stored['readings'], at: number): AllowanceReading[] 
   })
 }
 
+/** The listeners of the stored readings: `stored` calls each of them when the readings differ from the last stored ones. */
+function createChanges(initial: Stored['readings'], log: AllowanceDeps['log']) {
+  let last = initial
+  const listeners = new Set<() => void>()
+  return {
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    stored(readings: Stored['readings']): void {
+      if (isDeepStrictEqual(readings, last)) return
+      last = readings
+      for (const listener of listeners) {
+        try {
+          listener()
+        } catch {
+          log('an allowance listener failed')
+        }
+      }
+    }
+  }
+}
+
 /** Keeps the last reported allowance windows in `app_meta`, so they survive restarts with their age. */
 export function createAllowances(deps: AllowanceDeps): Allowances {
   const now = deps.now ?? Date.now
   let state = loadState(deps.db.get<{ value: string }>('SELECT value FROM app_meta WHERE key = ?', KEY)?.value)
   let inFlight: Promise<void> | null = null
+  const changes = createChanges(state.readings, deps.log)
 
   function save(): void {
     try {
@@ -136,7 +163,9 @@ export function createAllowances(deps: AllowanceDeps): Allowances {
       )
     } catch {
       deps.log('allowance readings were not saved')
+      return
     }
+    changes.stored(state.readings)
   }
 
   async function runOmp(): Promise<void> {
@@ -167,6 +196,7 @@ export function createAllowances(deps: AllowanceDeps): Allowances {
       state = { ...state, readings: mergeReading(state.readings, reading) }
       save()
     },
+    onChanged: changes.subscribe,
     read() {
       return liveReadings(state.readings, now())
     }
