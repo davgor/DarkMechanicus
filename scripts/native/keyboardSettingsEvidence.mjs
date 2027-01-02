@@ -6,8 +6,9 @@
  * The app runs from the built sources with a temporary profile and `DARKMECHANICUS_HOME`, so it holds no person's
  * data. Real key events (CDP `Input.dispatchKeyEvent`) press the shortcuts. In one launch it opens the help, follows
  * "Change keys…", shows the recorder listening, a reserved key refused and a clash offering Move, then gives
- * "Show keyboard shortcuts" a new key and removes the old one; a second launch on the same profile checks that only
- * the new key opens the help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
+ * "Show keyboard shortcuts" a new key and removes the old one in the same breath, before the row can show the new key,
+ * and checks the row keeps the new key; a second launch on the same profile checks that only the new key opens the
+ * help. Each step is checked in the page before its `<out>/NN-<state>.png`; `<out>/verdict.json`
  * lists the steps; a failed step leaves `failed-<platform>.png` and what the page showed. Exits 1 unless all passed.
  */
 import { spawn } from 'node:child_process'
@@ -144,6 +145,12 @@ function pageDriver({ call }, out, steps) {
     const { data } = await call('Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(out, file), Buffer.from(data, 'base64'))
   }
+  /** The centre of the button with this accessible name (or text), scrolled into view. */
+  const centreOf = async (name) => {
+    const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
+    await shows(`the button ${name}`, find)
+    return evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  }
   return {
     evaluate,
     shows,
@@ -156,10 +163,21 @@ function pageDriver({ call }, out, steps) {
     },
     /** Clicks the button with this accessible name (or text) at its centre. */
     async click(name) {
-      const find = `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`
-      await shows(`the button ${name}`, find)
-      const point = await evaluate(`(() => { const b = ${find}; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      const point = await centreOf(name)
       for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+    },
+    /**
+     * Presses the key and clicks the button with nothing in between: the four input events are sent together, so the
+     * click arrives before the page has answered the key, let alone redrawn for it.
+     */
+    async pressThenClick(key, name) {
+      const point = await centreOf(name)
+      await Promise.all([
+        call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key }),
+        call('Input.dispatchKeyEvent', { type: 'keyUp', ...key }),
+        call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }),
+        call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+      ])
     },
     async shot(state, viewport = VIEWPORT) {
       await resize(viewport)
@@ -239,11 +257,13 @@ async function firstLaunch(page) {
   await page.shows('Move for a clash', `!${HELP} && ${text('.keyboard-notice button')} === 'Move from Show keyboard shortcuts'`)
   await page.shot('clash-offers-move')
   await page.click('Add key to Show keyboard shortcuts')
-  await page.press(KEYS.newHelp)
-  // A removal is built from the keys the row shows, so the new key must show first, as a person would see it.
-  await page.shows('both keys', helpKeys(LABELS.help, LABELS.newHelp))
-  await page.click(`Remove ${LABELS.help} from Show keyboard shortcuts`)
-  await page.shows('the rebound row', helpKeys(LABELS.newHelp))
+  await page.shows('the recorder', `${text('.keyboard-recording')}.includes('Esc cancels')`)
+  // The old key is removed before the row shows the new one: the removal must be made of the keymap with the new key.
+  await page.pressThenClick(KEYS.newHelp, `Remove ${LABELS.help} from Show keyboard shortcuts`)
+  await page.shows('the row with the new key alone', helpKeys(LABELS.newHelp))
+  // Every save has answered by now; a late one must not have taken the new key away.
+  await delay(1_000)
+  if (!(await page.evaluate(helpKeys(LABELS.newHelp)))) throw new Error('The row lost the new key after a quick add and remove')
   await page.shot('rebound')
 }
 
